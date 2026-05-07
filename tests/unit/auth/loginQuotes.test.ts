@@ -20,7 +20,6 @@ describe('getDailyLoginQuote', () => {
   });
 
   it('wraps after the quote list length', () => {
-    const base = new Date(2026, 0, 1);
     for (let offset = 0; offset < LOGIN_QUOTES.length + 3; offset++) {
       const d = new Date(2026, 0, 1 + offset);
       const expected = LOGIN_QUOTES[offset % LOGIN_QUOTES.length];
