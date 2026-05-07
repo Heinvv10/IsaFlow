@@ -23,7 +23,7 @@ export function LoginBrandPanel() {
         className="mb-8 hidden h-auto w-48 brightness-0 invert drop-shadow-2xl sm:block sm:w-56 lg:w-72"
       />
 
-      <div className="mb-5 h-1 w-16 rounded-full bg-teal-300 shadow-[0_0_22px_rgba(45,212,191,0.45)] sm:mb-7" />
+      <div aria-hidden="true" className="mb-5 h-1 w-16 rounded-full bg-teal-300 shadow-[0_0_22px_rgba(45,212,191,0.45)] sm:mb-7" />
 
       <h1 className="max-w-xl text-3xl font-black leading-[1.05] tracking-normal text-white drop-shadow-2xl sm:text-5xl lg:text-6xl">
         Complete Accounting &amp; Practice Management
@@ -34,17 +34,17 @@ export function LoginBrandPanel() {
         <span className="font-semibold text-teal-200">intelligent platform.</span>
       </p>
 
-      <div className="mt-10 hidden max-w-2xl grid-cols-2 gap-3 sm:grid sm:grid-cols-4">
+      <ul role="list" className="mt-10 hidden max-w-2xl grid-cols-2 gap-3 sm:grid sm:grid-cols-4">
         {capabilities.map(({ label, icon: Icon }) => (
-          <div
+          <li
             key={label}
             className="flex min-h-[104px] flex-col items-center justify-center gap-3 border border-white/20 bg-slate-950/25 px-3 py-4 text-center shadow-2xl shadow-slate-950/20 backdrop-blur-md"
           >
-            <Icon className="h-7 w-7 text-teal-200" strokeWidth={1.7} />
+            <Icon className="h-7 w-7 text-teal-200" strokeWidth={1.7} aria-hidden="true" />
             <span className="text-xs font-semibold leading-4 text-white/90">{label}</span>
-          </div>
+          </li>
         ))}
-      </div>
+      </ul>
 
       <figure className="mt-8 hidden max-w-xl border-l-2 border-teal-300/80 bg-slate-950/25 px-5 py-4 shadow-2xl shadow-slate-950/20 backdrop-blur-md sm:block">
         <figcaption className="mb-2 text-[11px] font-semibold uppercase tracking-[0.22em] text-teal-100/90">

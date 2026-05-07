@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { getDailyLoginQuote, LOGIN_QUOTES } from '@/lib/auth/loginQuotes';
+import { getDailyLoginQuote, getLocalDayOfYear, LOGIN_QUOTES } from '@/lib/auth/loginQuotes';
 
 describe('getDailyLoginQuote', () => {
   it('returns the same quote for the same local date', () => {
@@ -20,9 +20,21 @@ describe('getDailyLoginQuote', () => {
   });
 
   it('wraps after the quote list length', () => {
-    const firstDay = new Date(2026, 0, 1);
-    const wrappedDay = new Date(2026, 0, 1 + LOGIN_QUOTES.length);
+    const base = new Date(2026, 0, 1);
+    for (let offset = 0; offset < LOGIN_QUOTES.length + 3; offset++) {
+      const d = new Date(2026, 0, 1 + offset);
+      const expected = LOGIN_QUOTES[offset % LOGIN_QUOTES.length];
+      expect(getDailyLoginQuote(d)).toEqual(expected);
+    }
+  });
+});
 
-    expect(getDailyLoginQuote(wrappedDay)).toEqual(getDailyLoginQuote(firstDay));
+describe('getLocalDayOfYear', () => {
+  it('returns 0 for Jan 1', () => {
+    expect(getLocalDayOfYear(new Date(2026, 0, 1))).toBe(0);
+  });
+
+  it('returns 364 for Dec 31 (non-leap year)', () => {
+    expect(getLocalDayOfYear(new Date(2026, 11, 31))).toBe(364);
   });
 });

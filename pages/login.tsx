@@ -398,15 +398,16 @@ export default function LoginPage() {
   return (
     <div
       className="relative min-h-screen overflow-hidden bg-slate-950 text-slate-900"
-      style={{ fontFamily: 'Inter, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif' }}
     >
-      <img
+      <Image
         src="/landing/login-flow-bg.png"
         alt=""
-        className="absolute inset-0 z-0 h-full w-full object-cover"
+        fill
+        className="object-cover z-0"
+        priority
       />
-      <div className="absolute inset-0 z-[1] bg-[linear-gradient(90deg,rgba(3,12,27,0.42)_0%,rgba(3,12,27,0.16)_44%,rgba(3,12,27,0)_100%)]" />
-      <div className="absolute inset-0 z-[1] bg-[linear-gradient(180deg,rgba(2,8,23,0.22)_0%,rgba(2,8,23,0)_45%,rgba(2,8,23,0.44)_100%)]" />
+      <div aria-hidden="true" className="absolute inset-0 z-[1] bg-[linear-gradient(90deg,rgba(3,12,27,0.42)_0%,rgba(3,12,27,0.16)_44%,rgba(3,12,27,0)_100%)]" />
+      <div aria-hidden="true" className="absolute inset-0 z-[1] bg-[linear-gradient(180deg,rgba(2,8,23,0.22)_0%,rgba(2,8,23,0)_45%,rgba(2,8,23,0.44)_100%)]" />
 
       <nav className="relative z-10 border-b border-white/10 bg-slate-950/75 backdrop-blur-xl">
         <div className="mx-auto flex h-16 max-w-7xl items-center justify-between px-4 sm:px-6 lg:h-20 lg:px-8">
@@ -434,12 +435,6 @@ export default function LoginPage() {
           </div>
 
           <div className="flex items-center gap-3">
-            <Link
-              href="/login"
-              className="hidden px-3 py-2 text-sm font-medium text-white/70 transition-colors hover:text-white sm:inline-flex"
-            >
-              Sign In
-            </Link>
             <Link
               href="/register"
               className="inline-flex items-center justify-center rounded-lg bg-teal-600 px-4 py-2.5 text-sm font-semibold text-white shadow-lg shadow-teal-950/30 transition-colors hover:bg-teal-500"
@@ -512,7 +507,7 @@ export default function LoginPage() {
                   value={email}
                   onChange={e => { clearError(); setTotpError(null); setEmail(e.target.value); }}
                   disabled={isBusy}
-                    className="w-full rounded-lg border border-slate-300 !bg-white px-3 py-3 text-sm !text-slate-950 placeholder-slate-400 transition focus:border-transparent focus:outline-none focus:ring-2 focus:ring-teal-500 disabled:opacity-50"
+                    className="w-full rounded-lg border border-slate-300 bg-white px-3 py-3 text-sm text-slate-950 placeholder-slate-400 transition focus:border-transparent focus:outline-none focus:ring-2 focus:ring-teal-500 disabled:opacity-50"
                   placeholder="you@example.com"
                 />
               </div>
@@ -526,7 +521,6 @@ export default function LoginPage() {
                   <Link
                     href="/forgot-password"
                     className="text-xs font-medium text-teal-700 transition-colors hover:text-teal-600"
-                    tabIndex={-1}
                   >
                     Forgot password?
                   </Link>
@@ -540,7 +534,7 @@ export default function LoginPage() {
                     value={password}
                     onChange={e => { clearError(); setTotpError(null); setPassword(e.target.value); }}
                     disabled={isBusy}
-                    className="w-full rounded-lg border border-slate-300 !bg-white px-3 py-3 pr-10 text-sm !text-slate-950 placeholder-slate-400 transition focus:border-transparent focus:outline-none focus:ring-2 focus:ring-teal-500 disabled:opacity-50"
+                    className="w-full rounded-lg border border-slate-300 bg-white px-3 py-3 pr-10 text-sm text-slate-950 placeholder-slate-400 transition focus:border-transparent focus:outline-none focus:ring-2 focus:ring-teal-500 disabled:opacity-50"
                     placeholder="Enter your password"
                   />
                   <button
