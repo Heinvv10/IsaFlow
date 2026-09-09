@@ -9,6 +9,7 @@ import type { DbRow } from '@/lib/neon';
 import { log } from '@/lib/logger';
 import { createJournalEntry, postJournalEntry } from '../gl/journalEntryService';
 import { getSystemAccount } from '../gl/systemAccountResolver';
+import { lockWriteOffForApproval } from './writeOffLock';
 import type { CustomerWriteOff, WriteOffCreateInput } from '../../types/ar.types';
 import type { JournalLineInput } from '../../types/gl.types';
 
@@ -70,15 +71,38 @@ export async function createWriteOff(companyId: string,
   input: WriteOffCreateInput,
   userId: string
 ): Promise<CustomerWriteOff> {
-  // Validate amount against invoice balance
+  // Validate amount against invoice balance. `amount_paid` reflects only what
+  // has actually been relieved, so — exactly as createCustomerPayment does for
+  // draft receipts — the amounts already claimed by OTHER draft write-offs and
+  // by draft receipt allocations have to come off too. Without that, two drafts
+  // each claim the full balance and both approve (K-055).
   const invRows = (await sql`
     SELECT total_amount, amount_paid FROM customer_invoices
     WHERE id = ${input.invoiceId}::UUID AND company_id = ${companyId}
   `) as Row[];
   if (!invRows[0]) throw new Error('Invoice not found');
-  const balance = Number(invRows[0].total_amount) - Number(invRows[0].amount_paid);
+  const pendingRows = (await sql`
+    SELECT COALESCE((
+             SELECT SUM(wo.amount) FROM customer_write_offs wo
+             WHERE wo.invoice_id = ${input.invoiceId}::UUID
+               AND wo.company_id = ${companyId}::UUID AND wo.status = 'draft'
+           ), 0) AS pending_write_offs,
+           COALESCE((
+             SELECT SUM(cpa.amount_allocated)
+             FROM customer_payment_allocations cpa
+             JOIN customer_payments cp ON cp.id = cpa.payment_id
+             WHERE cpa.invoice_id = ${input.invoiceId}::UUID
+               AND cp.company_id = ${companyId}::UUID AND cp.status = 'draft'
+           ), 0) AS pending_receipts
+  `) as Row[];
+  const pending = Number(pendingRows[0]?.pending_write_offs ?? 0)
+    + Number(pendingRows[0]?.pending_receipts ?? 0);
+  const balance = Number(invRows[0].total_amount) - Number(invRows[0].amount_paid) - pending;
   if (input.amount > balance + 0.01) {
-    throw new Error(`Write-off amount R${input.amount.toFixed(2)} exceeds invoice balance R${balance.toFixed(2)}`);
+    throw new Error(
+      `Write-off amount R${input.amount.toFixed(2)} exceeds invoice balance R${balance.toFixed(2)}`
+      + (pending > 0 ? ` (R${pending.toFixed(2)} already pending on drafts)` : ''),
+    );
   }
 
   const rows = (await sql`
@@ -96,24 +120,29 @@ export async function createWriteOff(companyId: string,
 }
 
 export async function approveWriteOff(companyId: string, id: string, userId: string): Promise<CustomerWriteOff> {
-  const woRows = (await sql`
-    SELECT wo.*, ci.invoice_number FROM customer_write_offs wo
-    LEFT JOIN customer_invoices ci ON ci.id = wo.invoice_id
-    WHERE wo.id = ${id} AND wo.company_id = ${companyId}
-  `) as Row[];
-  if (!woRows[0]) throw new Error('Write-off not found');
-  if (woRows[0].status !== 'draft') throw new Error('Write-off is not in draft status');
+  // Locks the write-off AND its invoice, and returns the invoice figures read
+  // under that lock. Everything below — the status guard and the balance
+  // re-check — happens before the first write, because withAuth COMMITs on a
+  // 4xx and a refusal raised after the journal was posted would persist it.
+  const wo = await lockWriteOffForApproval(companyId, id);
+  if (!wo) throw new Error('Write-off not found');
+  if (wo.status !== 'draft') throw new Error('Write-off is not in draft status');
 
-  const wo = woRows[0];
   const amount = Number(wo.amount);
 
-  // Fetch invoice VAT details for SA VAT Act §22(3) bad debt VAT recovery
-  const invVatRows = (await sql`
-    SELECT total_amount, tax_amount FROM customer_invoices
-    WHERE id = ${wo.invoice_id}::UUID AND company_id = ${companyId}
-  `) as Row[];
-  const invTotal = Number(invVatRows[0]?.total_amount || 0);
-  const invTaxAmount = Number(invVatRows[0]?.tax_amount || 0);
+  // Re-validate against the balance as it stands NOW. Creation checked it once,
+  // against a balance that later approvals and receipts have since moved; a
+  // debt owed once cannot be relieved twice (K-055).
+  const invTotal = Number(wo.invoice_total_amount || 0);
+  const invTaxAmount = Number(wo.invoice_tax_amount || 0);
+  const remaining = invTotal - Number(wo.invoice_amount_paid || 0);
+  if (amount > remaining + 0.01) {
+    throw new Error(
+      `Write-off amount R${amount.toFixed(2)} exceeds the remaining invoice balance R${remaining.toFixed(2)}`,
+    );
+  }
+
+  // SA VAT Act §22(3) bad debt VAT recovery, off the same locked read.
   const vatRecoverable = invTotal > 0 && invTaxAmount > 0
     ? Math.round((amount / invTotal) * invTaxAmount * 100) / 100
     : 0;
@@ -162,15 +191,20 @@ export async function approveWriteOff(companyId: string, id: string, userId: str
     WHERE id = ${wo.invoice_id}::UUID AND company_id = ${companyId}
   `;
 
+  // `AND status = 'draft'` restates the guard at the write, as cancelWriteOff
+  // already does. The lock above makes it unreachable; it stays so the
+  // invariant lives in the statement and not only in the caller's discipline.
   const updated = (await sql`
     UPDATE customer_write_offs
     SET status = 'approved', approved_by = ${userId}::UUID, approved_at = NOW(),
         gl_journal_entry_id = ${je.id}::UUID
-    WHERE id = ${id} AND company_id = ${companyId} RETURNING *
+    WHERE id = ${id} AND company_id = ${companyId} AND status = 'draft' RETURNING *
   `) as Row[];
+  const approved = updated[0];
+  if (!approved) throw new Error(`Write-off ${id} is no longer in draft status`);
 
   log.info('Approved write-off', { id, journalEntryId: je.id }, 'accounting');
-  return mapRow(updated[0]!);
+  return mapRow(approved);
 }
 
 export async function cancelWriteOff(companyId: string, id: string): Promise<void> {

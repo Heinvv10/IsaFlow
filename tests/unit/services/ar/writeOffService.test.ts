@@ -31,6 +31,7 @@ vi.mock('@/modules/accounting/services/gl/systemAccountResolver', () => ({
   getSystemAccount: vi.fn(),
 }));
 
+import { als } from '@/lib/als';
 import { sql } from '@/lib/neon';
 import {
   createJournalEntry,
@@ -56,6 +57,19 @@ function sqlCallTouches(call: unknown[], textFragment: string, value: unknown): 
   return text.includes(textFragment) && values.includes(value);
 }
 
+/**
+ * `lockWriteOffForApproval` reads the write-off and its invoice in one locked
+ * SELECT, so the invoice figures arrive on this row rather than in a second
+ * query, and the helper needs an ALS request transaction to lock inside.
+ */
+const fakeClient = { query: vi.fn().mockResolvedValue({ rows: [] }) };
+function inRequestTx<T>(fn: () => Promise<T>): Promise<T> {
+  return als.run(
+    { client: fakeClient, userId: USER_ID, companyId: COMPANY_ID, claims: {} } as never,
+    fn,
+  );
+}
+
 function writeOffRow(overrides: Record<string, unknown> = {}) {
   return {
     id: WO_ID,
@@ -63,6 +77,9 @@ function writeOffRow(overrides: Record<string, unknown> = {}) {
     client_id: 'client-uuid',
     invoice_id: INVOICE_ID,
     invoice_number: 'INV-001',
+    invoice_total_amount: 1000,
+    invoice_tax_amount: 130.43,
+    invoice_amount_paid: 0,
     amount: 500,
     reason: 'Uncollectible',
     write_off_date: new Date(2026, 6, 4),
@@ -103,12 +120,11 @@ beforeEach(() => {
 describe('approveWriteOff — no sourceDocumentId, linked via gl_journal_entry_id', () => {
   it('does not pass sourceDocumentId to createJournalEntry (would violate fk_gl_je_source_document)', async () => {
     mockSql
-      .mockResolvedValueOnce([writeOffRow()]) // SELECT customer_write_offs JOIN customer_invoices
-      .mockResolvedValueOnce([{ total_amount: 1000, tax_amount: 130.43 }]) // SELECT invoice VAT details
+      .mockResolvedValueOnce([writeOffRow()]) // locked SELECT write-off JOIN invoice
       .mockResolvedValueOnce([]) // UPDATE customer_invoices
       .mockResolvedValueOnce([writeOffRow({ status: 'approved', gl_journal_entry_id: JE_ID })]); // UPDATE ... RETURNING *
 
-    await approveWriteOff(COMPANY_ID, WO_ID, USER_ID);
+    await inRequestTx(() => approveWriteOff(COMPANY_ID, WO_ID, USER_ID));
 
     expect(mockCreateJournalEntry).toHaveBeenCalledTimes(1);
     const [, journalInput] = mockCreateJournalEntry.mock.calls[0]!;
@@ -118,14 +134,13 @@ describe('approveWriteOff — no sourceDocumentId, linked via gl_journal_entry_i
   it('persists gl_journal_entry_id on the write-off when approving', async () => {
     mockSql
       .mockResolvedValueOnce([writeOffRow()])
-      .mockResolvedValueOnce([{ total_amount: 1000, tax_amount: 130.43 }])
       .mockResolvedValueOnce([])
       .mockResolvedValueOnce([writeOffRow({ status: 'approved', gl_journal_entry_id: JE_ID })]);
 
-    const result = await approveWriteOff(COMPANY_ID, WO_ID, USER_ID);
+    const result = await inRequestTx(() => approveWriteOff(COMPANY_ID, WO_ID, USER_ID));
 
     expect(result.glJournalEntryId).toBe(JE_ID);
-    const updateCall = mockSql.mock.calls[3]!;
+    const updateCall = mockSql.mock.calls[2]!;
     expect(sqlCallTouches(updateCall, 'gl_journal_entry_id', JE_ID)).toBe(true);
   });
 });
