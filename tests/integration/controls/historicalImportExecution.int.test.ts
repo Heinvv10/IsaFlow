@@ -6,6 +6,8 @@ import {provisionForensicFixture,validateFixtureTarget,type ForensicFixture} fro
 import {withControlRequest,requireControlTx} from '@/modules/accounting/services/controls/context';
 import {storeHistoricalImportSource} from '@/modules/accounting/services/controls/historicalImportSourceService';
 import {prepareHistoricalImport} from '@/modules/accounting/services/controls/historicalImportPreparation';
+import {cancelSupplierInvoice} from '@/modules/accounting/services/ap/supplierInvoiceWorkflowService';
+import {processSupplierPayment} from '@/modules/accounting/services/ap/supplierPaymentWorkflowService';
 import {cancelCustomerInvoice} from '@/modules/accounting/services/ar/customerInvoiceCancelService';
 import {confirmCustomerPayment} from '@/modules/accounting/services/ar/customerPaymentAllocationService';
 import {historicalImportInvoiceEvidence} from '@/modules/accounting/services/controls/historicalImportInvoiceEvidence';
@@ -14,7 +16,7 @@ import {requestOperationApproval,decideOperationApproval} from '@/modules/accoun
 import type {ControlTx,OperationRef} from '@/modules/accounting/services/controls/contracts';
 process.env.ENCRYPTION_KEY=randomBytes(32).toString('hex');process.env.CONTROL_FINGERPRINT_KEY=randomBytes(32).toString('hex');
 const config=fixtureConfigFromEnv(process.env),target=validateFixtureTarget(config),pool=new Pool({connectionString:target.connectionString,ssl:false,max:4,statement_timeout:10000});
-let fixture:ForensicFixture;const customer=randomUUID(),period=randomUUID(),revenue=randomUUID(),bank=randomUUID();
+let fixture:ForensicFixture;const customer=randomUUID(),supplier=randomUUID(),period=randomUUID(),revenue=randomUUID(),bank=randomUUID();
 const scopes=['read:imports','write:imports','read:invoices','write:invoices','read:reports','write:journals','write:post','write:approvals'];
 async function actor<T>(person:'u1'|'u2'|'u3',fn:(ctx:ControlTx)=>Promise<T>,bearer=false){const client=await pool.connect(),user=fixture[person];try{
  await client.query('BEGIN');await client.query('SET LOCAL ROLE app_user');const claims={sub:user.id,company_id:user.companyId,role:'authenticated'};
@@ -29,21 +31,23 @@ beforeAll(async()=>{
  await pool.query("UPDATE companies SET default_currency='ZAR',lockdown_enabled=false WHERE id=$1",[fixture.companyA]);
  await pool.query('UPDATE personal_access_tokens SET scopes=$2::text[] WHERE company_id=$1',[fixture.companyA,scopes]);
  await pool.query("INSERT INTO customers(id,company_id,name) VALUES($1,$2,'Synthetic historical execution customer')",[customer,fixture.companyA]);
- for(const [id,code,type,subtype] of [[randomUUID(),'HI-C','asset','receivable'],[revenue,'HI-R','revenue','default_revenue'],[randomUUID(),'HI-V','liability','vat_output'],[bank,'HI-B','asset','bank']])
-  await pool.query('INSERT INTO gl_accounts(id,company_id,account_code,account_name,account_type,account_subtype,normal_balance,is_active,level,is_system_account) VALUES($1,$2,$3,$3,$4,$5,$6,true,3,true)',[id,fixture.companyA,code,type,subtype,type==='asset'?'debit':'credit']);
+ await pool.query("INSERT INTO suppliers(id,company_id,name) VALUES($1,$2,'Synthetic historical execution supplier')",[supplier,fixture.companyA]);
+ for(const [id,code,type,subtype] of [[randomUUID(),'HI-C','asset','receivable'],[revenue,'HI-R','revenue','default_revenue'],[randomUUID(),'HI-V','liability','vat_output'],[bank,'HI-B','asset','bank'],[randomUUID(),'HI-P','liability','payable'],[randomUUID(),'HI-E','expense','default_expense'],[randomUUID(),'HI-I','asset','vat_input']])
+  await pool.query('INSERT INTO gl_accounts(id,company_id,account_code,account_name,account_type,account_subtype,normal_balance,is_active,level,is_system_account) VALUES($1,$2,$3,$3,$4,$5,$6,true,3,true)',[id,fixture.companyA,code,type,subtype,['liability','revenue'].includes(type)?'credit':'debit']);
  await pool.query("INSERT INTO fiscal_periods(id,company_id,period_name,period_number,fiscal_year,start_date,end_date,status) VALUES($1,$2,'Synthetic historical February',2,2023,'2023-02-01','2023-02-28','closed')",[period,fixture.companyA]);
  await pool.query("INSERT INTO fiscal_periods(company_id,period_name,period_number,fiscal_year,start_date,end_date,status) VALUES($1,'Synthetic historical corrections',3,2023,'2023-03-01','2023-03-31','open')",[fixture.companyA]);
+ await pool.query("INSERT INTO fiscal_periods(company_id,period_name,period_number,fiscal_year,start_date,end_date,status) VALUES($1,'Synthetic current corrections',9,2026,'2026-09-01','2026-09-30','open')",[fixture.companyA]);
 });
 afterAll(async()=>{await pool.end();});
-async function prepared():Promise<OperationRef>{
- const key=randomUUID();
- const body={version:1,sourceSystem:'csv',sourceKey:key,kind:'customer_invoice',mode:'post_journal',accountingDate:'2023-02-28',currency:'ZAR',records:[
-  {recordId:'1',accountCode:'HI-C',debit:'115',credit:'0',description:'Historical receivable'},
-  {recordId:'2',accountCode:'HI-R',debit:'0',credit:'100',description:'Historical revenue'},
-  {recordId:'3',accountCode:'HI-V',debit:'0',credit:'15',description:'Historical output VAT'}],
- document:{partyId:customer,invoiceNumber:key,dueDate:'2023-03-31',subtotal:'100',taxAmount:'15',totalAmount:'115',amountPaid:'0',settlements:[]}};
+async function prepared(kind:'customer_invoice'|'supplier_invoice'|'gl'|'opening_balance'='customer_invoice'):Promise<OperationRef>{
+ const key=randomUUID(),ar=kind!=='supplier_invoice',invoice=kind==='customer_invoice'||kind==='supplier_invoice';
+ const body={version:1,sourceSystem:'csv',sourceKey:key,kind,mode:'post_journal',accountingDate:'2023-02-28',currency:'ZAR',records:[
+  {recordId:'1',accountCode:ar?'HI-C':'HI-P',debit:ar?'115':'0',credit:ar?'0':'115',description:'Historical receivable'},
+  {recordId:'2',accountCode:ar?'HI-R':'HI-E',debit:ar?'0':'100',credit:ar?'100':'0',description:'Historical revenue'},
+  {recordId:'3',accountCode:ar?'HI-V':'HI-I',debit:ar?'0':'15',credit:ar?'15':'0',description:'Historical output VAT'}],
+ ...(invoice?{document:{partyId:ar?customer:supplier,invoiceNumber:key,dueDate:'2023-03-31',subtotal:'100',taxAmount:'15',totalAmount:'115',amountPaid:'0',settlements:[]}}:{})};
  const source=await actor('u1',ctx=>storeHistoricalImportSource(ctx,{bytes:Buffer.from(JSON.stringify(body)),mimeType:'application/json'}));
- const result=await actor('u1',ctx=>prepareHistoricalImport(ctx,{sourceSystem:'csv',sourceKey:key,kind:'customer_invoice',mode:'post_journal',accountingDate:'2023-02-28',evidenceId:source.sourceId,sourceRecordIds:['1','2','3']}));
+ const result=await actor('u1',ctx=>prepareHistoricalImport(ctx,{sourceSystem:'csv',sourceKey:key,kind,mode:'post_journal',accountingDate:'2023-02-28',evidenceId:source.sourceId,sourceRecordIds:['1','2','3']}));
  return{entityType:'historical_import',entityId:result.importId,operation:'historical_import.post'};
 }
 async function approved(ref:OperationRef){const approval=await actor('u1',ctx=>requestOperationApproval(ctx,ref));
@@ -122,4 +126,23 @@ it('rolls back a real journal prefix when a caught subledger SQL failure occurs,
 it('records actual PAT provenance on the historical journal, without caller-supplied human actor metadata',async()=>{
  const ref=await prepared(),id=await approved(ref),result=await actor('u1',ctx=>executeHistoricalImport(ctx,ref,id),true);
  expect((await pool.query('SELECT actor_type,actor_token_jti,posting_agent,source_document_hash FROM gl_journal_entries WHERE company_id=$1 AND id=$2',[fixture.companyA,result.journalEntryId])).rows[0]).toMatchObject({actor_type:'agent',actor_token_jti:fixture.u1.tokens[1]!.id,posting_agent:'mcp:historical_import:v1',source_document_hash:expect.stringMatching(/^[a-f0-9]{64}$/)});
+});
+
+it.each(['gl','opening_balance','supplier_invoice'] as const)('executes the approved exact %s source group',async kind=>{
+ const ref=await prepared(kind),approval=await approved(ref),result=await actor('u1',ctx=>executeHistoricalImport(ctx,ref,approval));
+ expect(result).toMatchObject({kind,amount:'115',currency:'ZAR'});
+ if(kind==='supplier_invoice')expect(await actor('u2',ctx=>historicalImportInvoiceEvidence(ctx,kind,result.documentId!))).toMatchObject({subtotal:'100',taxAmount:'15',totalAmount:'115'});
+ else expect(result.documentId).toBeUndefined();
+});
+it('keeps an imported supplier source-summary invoice cancellable through the shared AP path',async()=>{
+ const ref=await prepared('supplier_invoice'),approval=await approved(ref),result=await actor('u1',ctx=>executeHistoricalImport(ctx,ref,approval));
+ await actor('u1',()=>cancelSupplierInvoice(fixture.companyA,result.documentId!,fixture.u1.id));
+ expect((await pool.query('SELECT status FROM supplier_invoices WHERE company_id=$1 AND id=$2',[fixture.companyA,result.documentId])).rows[0].status).toBe('cancelled');
+});
+it('keeps an imported supplier source-summary invoice payable through the shared AP path',async()=>{
+ const ref=await prepared('supplier_invoice'),approval=await approved(ref),result=await actor('u1',ctx=>executeHistoricalImport(ctx,ref,approval)),payment=randomUUID();
+ await pool.query("INSERT INTO supplier_payments(id,company_id,supplier_id,payment_date,total_amount,bank_account_id,status,created_by) VALUES($1,$2,$3,'2023-03-01',115,$4,'approved',$5)",[payment,fixture.companyA,supplier,bank,fixture.u1.id]);
+ await pool.query('INSERT INTO payment_allocations(payment_id,invoice_id,amount_allocated) VALUES($1,$2,115)',[payment,result.documentId]);
+ await actor('u1',()=>processSupplierPayment(fixture.companyA,payment,fixture.u1.id));
+ expect((await pool.query('SELECT status,amount_paid::text FROM supplier_invoices WHERE company_id=$1 AND id=$2',[fixture.companyA,result.documentId])).rows[0]).toMatchObject({status:'paid',amount_paid:'115.00'});
 });
