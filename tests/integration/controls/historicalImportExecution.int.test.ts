@@ -4,13 +4,17 @@ import {Pool} from 'pg';
 import {fixtureConfigFromEnv} from '../../../scripts/forensic/fixture-bootstrap';
 import {provisionForensicFixture,validateFixtureTarget,type ForensicFixture} from '../forensic-fixture';
 import {withControlRequest,requireControlTx} from '@/modules/accounting/services/controls/context';
-import {storeHistoricalImportSource} from '@/modules/accounting/services/controls/historicalImportSourceService';
+import {storeHistoricalImportSource,readHistoricalImportSource} from '@/modules/accounting/services/controls/historicalImportSourceService';
 import {prepareHistoricalImport} from '@/modules/accounting/services/controls/historicalImportPreparation';
 import {cancelSupplierInvoice} from '@/modules/accounting/services/ap/supplierInvoiceWorkflowService';
 import {processSupplierPayment} from '@/modules/accounting/services/ap/supplierPaymentWorkflowService';
 import {cancelCustomerInvoice} from '@/modules/accounting/services/ar/customerInvoiceCancelService';
 import {confirmCustomerPayment} from '@/modules/accounting/services/ar/customerPaymentAllocationService';
 import {historicalImportInvoiceEvidence} from '@/modules/accounting/services/controls/historicalImportInvoiceEvidence';
+import {executeControlledOperation} from '@/modules/accounting/services/controls/approvalExecutionService';
+import {materializeHistoricalImportOperation} from '@/modules/accounting/services/controls/historicalImportMaterializer';
+import {registerGeneratedJournal} from '@/modules/accounting/services/controls/generatedJournalPermit';
+import {postJournalEntry} from '@/modules/accounting/services/gl/journalEntryPostingService';
 import {executeHistoricalImport} from '@/modules/accounting/services/controls/historicalImportExecution';
 import {requestOperationApproval,decideOperationApproval} from '@/modules/accounting/services/controls/approvalRequestService';
 import type {ControlTx,OperationRef} from '@/modules/accounting/services/controls/contracts';
@@ -56,7 +60,8 @@ it('posts a genuinely evidenced independently approved historical invoice once a
  const ref=await prepared();
  await expect(actor('u1',ctx=>executeHistoricalImport(ctx,ref))).rejects.toThrow('Independent');
  const approval=await actor('u1',ctx=>requestOperationApproval(ctx,ref));
- await expect(actor('u1',ctx=>decideOperationApproval(ctx,approval.id,'approved'),true)).rejects.toThrow('Self');
+ await expect(actor('u1',ctx=>decideOperationApproval(ctx,approval.id,'approved'),true)).rejects.toThrow('human');
+ await expect(actor('u1',ctx=>decideOperationApproval(ctx,approval.id,'approved'))).rejects.toThrow('Self');
  await actor('u2',ctx=>decideOperationApproval(ctx,approval.id,'approved'));
  const results=await Promise.all([actor('u1',ctx=>executeHistoricalImport(ctx,ref,approval.id)),actor('u1',ctx=>executeHistoricalImport(ctx,ref,approval.id))]);
  expect(results[0]).toEqual(results[1]);const result=results[0]!;expect(result).toMatchObject({importId:ref.entityId,amount:'115',currency:'ZAR',accountingDate:'2023-02-28'});
@@ -66,6 +71,13 @@ it('posts a genuinely evidenced independently approved historical invoice once a
  expect((await pool.query("SELECT id FROM control_operation_effects WHERE company_id=$1 AND entity_id=$2 AND operation='historical_import.post'",[fixture.companyA,ref.entityId])).rows).toHaveLength(1);
  expect(await actor('u1',ctx=>executeHistoricalImport(ctx,ref))).toEqual(result);
  expect(await actor('u2',ctx=>historicalImportInvoiceEvidence(ctx,'customer_invoice',result.documentId!))).toMatchObject({subtotal:'100',taxAmount:'15',totalAmount:'115',importId:ref.entityId});
+ try{
+  await pool.query('UPDATE personal_access_tokens SET scopes=$3::text[] WHERE company_id=$1 AND id=$2',[fixture.companyA,fixture.u2.tokens[0]!.id,['read:invoices']]);
+  const summary=await actor('u2',ctx=>historicalImportInvoiceEvidence(ctx,'customer_invoice',result.documentId!),true);
+  expect(summary).toMatchObject({subtotal:'100',taxAmount:'15',totalAmount:'115'});
+  await expect(actor('u2',ctx=>readHistoricalImportSource(ctx,summary!.sourceId),true)).rejects.toThrow('Current permissions');
+ }finally{await pool.query('UPDATE personal_access_tokens SET scopes=$3::text[] WHERE company_id=$1 AND id=$2',[fixture.companyA,fixture.u2.tokens[0]!.id,scopes]);}
+
  try{await pool.query('UPDATE customer_invoices SET total_amount=116 WHERE company_id=$1 AND id=$2',[fixture.companyA,result.documentId]);
   await expect(actor('u2',ctx=>historicalImportInvoiceEvidence(ctx,'customer_invoice',result.documentId!))).rejects.toThrow('header differs');}
  finally{await pool.query('UPDATE customer_invoices SET total_amount=115 WHERE company_id=$1 AND id=$2',[fixture.companyA,result.documentId]);}
@@ -145,4 +157,21 @@ it('keeps an imported supplier source-summary invoice payable through the shared
  await pool.query('INSERT INTO payment_allocations(payment_id,invoice_id,amount_allocated) VALUES($1,$2,115)',[payment,result.documentId]);
  await actor('u1',()=>processSupplierPayment(fixture.companyA,payment,fixture.u1.id));
  expect((await pool.query('SELECT status,amount_paid::text FROM supplier_invoices WHERE company_id=$1 AND id=$2',[fixture.companyA,result.documentId])).rows[0]).toMatchObject({status:'paid',amount_paid:'115.00'});
+});
+
+it('rechecks the exact registered historical child plan at the final shared posting boundary',async()=>{
+ const ref=await prepared(),approval=await approved(ref),journal=randomUUID();
+ await expect(actor('u1',ctx=>executeControlledOperation(ctx,ref,approval,async permit=>{
+  const material=await materializeHistoricalImportOperation(ctx,ref),facts=material.observedSources[0]!.facts as {period:{id:string};source:{contentHash:string};plan:Array<{glAccountId:string;debit:string;credit:string;description:string;vatType?:string}>};
+  await ctx.sql`INSERT INTO gl_journal_entries(id,company_id,entry_number,entry_date,fiscal_period_id,description,source,source_record_id,status,created_by,source_document_hash)
+   VALUES(${journal}::uuid,${fixture.companyA}::uuid,${`HI-${ref.entityId}`},${permit.accountingDate}::date,${facts.period.id}::uuid,
+    'Synthetic historical child mutation','auto_gl_import',${ref.entityId}::uuid,'draft',${fixture.u1.id}::uuid,${facts.source.contentHash})`;
+  for(const line of facts.plan)await ctx.sql`INSERT INTO gl_journal_lines(company_id,journal_entry_id,gl_account_id,debit,credit,description,vat_type)
+   VALUES(${fixture.companyA}::uuid,${journal}::uuid,${line.glAccountId}::uuid,${line.debit},${line.credit},${line.description},${line.vatType??null})`;
+  const parentControl={permit,parent:ref};await registerGeneratedJournal(ctx,parentControl,journal,'journal.post');
+  // Simulate a faulty internal importer mutating a valid registered child. Amount remains identical.
+  await ctx.sql`UPDATE gl_journal_lines SET gl_account_id=${bank}::uuid WHERE company_id=${fixture.companyA}::uuid AND journal_entry_id=${journal}::uuid AND debit>0`;
+  await postJournalEntry(fixture.companyA,journal,fixture.u1.id,{parentControl});return{journalEntryId:journal};
+ }))).rejects.toThrow();
+ expect((await pool.query('SELECT id FROM gl_journal_entries WHERE company_id=$1 AND id=$2',[fixture.companyA,journal])).rows).toHaveLength(0);
 });
