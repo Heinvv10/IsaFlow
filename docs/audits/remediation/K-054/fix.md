@@ -26,8 +26,8 @@ limit, not an opportunistic refactor.
 
 **Tests.** `tests/integration/k054-confirm-payment-double-allocate.int.test.ts`
 (1, the validator's RED, unchanged) and
-`tests/integration/k054-payment-status-guard-cases.int.test.ts` (4: confirm
-retry, double cancel, wrong tenant, AP approve/process retry). Real PostgreSQL.
+`tests/integration/k054-payment-status-guard-cases.int.test.ts` (3: confirm
+retry, double cancel, wrong tenant). Real PostgreSQL.
 Mutation check in `green.log`: reverting the service change puts the race proof
 back to RED.
 
