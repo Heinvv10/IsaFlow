@@ -176,10 +176,12 @@ it('applies and reverses supplier bank cash and reports immutable accounting dat
  const approval=await actor(()=>requestOperationApproval(requireControlTx(),application.operation));
  await actor(()=>decideOperationApproval(requireControlTx(),approval.id,'approved'),'u2');
  await actor(()=>executeCashApplication(requireControlTx(),application.intentId,{approvalId:approval.id}));
+ expect((await pool.query('SELECT paid_at FROM supplier_invoices WHERE company_id=$1 AND id=$2',[fixture.companyA,supplier.invoice])).rows[0].paid_at).not.toBeNull();
  const inverse=await actor(()=>prepareCashApplicationReversal(requireControlTx(),{originalIntentId:application.intentId,reversalDate:'2026-09-11',reason:'Synthetic supplier unapply'}));
  const inverseApproval=await actor(()=>requestOperationApproval(requireControlTx(),inverse.operation));
  await actor(()=>decideOperationApproval(requireControlTx(),inverseApproval.id,'approved'),'u2');
  await actor(()=>executeCashApplicationReversal(requireControlTx(),inverse.intentId,{approvalId:inverseApproval.id}));
+ expect((await pool.query('SELECT paid_at FROM supplier_invoices WHERE company_id=$1 AND id=$2',[fixture.companyA,supplier.invoice])).rows[0].paid_at).toBeNull();
  for(const [asAt,expected] of [['2026-09-09',115],['2026-09-10',0],['2026-09-11',115]] as const){
   const report=await actor(()=>getUnappliedPayments(fixture.companyA,{asAt,limit:500}));
   expect(report.rows.find(row=>row.paymentId===posted.paymentId)?.unappliedAmount??0).toBe(expected);
