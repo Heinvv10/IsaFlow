@@ -1,3 +1,4 @@
+import {materializeCashApplicationOperation} from '../shared/cashApplicationMaterial';
 import {materializeBankAllocationOperation} from '../bank/bankAllocationMaterial';
 import {materializeBankTransferOperation} from './bankTransferOperationMaterializer';
 import {materializeAssetDepreciationOperation} from './assetDepreciationOperationMaterializer';
@@ -24,6 +25,8 @@ export function canonicalOperationRef(ref: OperationRef): OperationRef {
   if(!validId)throw new Error('Invalid operation reference');
   const operations = ref.entityType === 'supplier_invoice'
     ? ['supplier_invoice.approve', 'supplier_invoice.post', 'supplier_invoice.cancel']
+    : ref.entityType === 'cash_application_intent' ? ['cash_application.apply']
+    : ref.entityType === 'cash_application_reversal_intent' ? ['cash_application.reverse']
     : ref.entityType === 'bank_allocation_reversal_intent' ? ['bank_allocation.reverse']
     : ref.entityType === 'bank_allocation_intent' ? ['bank_allocation.post']
     : ref.entityType === 'bank_transfer_intent' ? ['bank_transfer.post']
@@ -89,6 +92,7 @@ export async function reserveOperationExposure(ctx: ControlTx, material: Operati
 
 /** Authoritative source material is shared by approval, execution and after-effect evidence. */
 export async function materializeOperation(ctx:ControlTx,ref:OperationRef):Promise<ApMaterial>{
+  if(['cash_application_intent','cash_application_reversal_intent'].includes(ref.entityType))return materializeCashApplicationOperation(ctx,ref);
   if(['bank_allocation_intent','bank_allocation_reversal_intent'].includes(ref.entityType))return materializeBankAllocationOperation(ctx,ref);
   if(ref.entityType==='bank_transfer_intent')return materializeBankTransferOperation(ctx,ref);
   if(ref.entityType==='asset_depreciation_intent')return materializeAssetDepreciationOperation(ctx,ref);
