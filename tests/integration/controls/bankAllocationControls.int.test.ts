@@ -32,7 +32,7 @@ async function actor<T>(fn:()=>Promise<T>){
 it('refuses customer receipt creation through bank allocation without the required independent approval',async()=>{
  const tx=randomUUID(),rule=randomUUID();
  await pool.query("INSERT INTO bank_transactions(id,company_id,bank_account_id,transaction_date,amount,description,status) VALUES($1,$2,$3,'2026-09-09',115,'Synthetic receipt','imported')",[tx,fixture.companyA,bank]);
- await pool.query("INSERT INTO approval_rules(id,company_id,name,document_type,condition_field,condition_operator,condition_value,approver_role) VALUES($1,$2,'Synthetic receipt approval','customer_payment','amount','any',0,'admin')",[rule,fixture.companyA]);
+ await pool.query("INSERT INTO approval_rules(id,company_id,name,document_type,condition_field,condition_operator,condition_value,approver_role) VALUES($1,$2,'Synthetic receipt approval','payment','amount','any',0,'admin')",[rule,fixture.companyA]);
  await expect(actor(()=>allocateTransaction(fixture.companyA,tx,null,fixture.u1.id,undefined,'customer',customer,undefined,undefined,undefined,undefined,undefined,{autoApply:false}))).rejects.toThrow(/approval|intent/i);
  expect((await pool.query('SELECT id FROM customer_payments WHERE company_id=$1 AND client_id=$2',[fixture.companyA,customer])).rows).toHaveLength(0);
  expect((await pool.query('SELECT status FROM bank_transactions WHERE company_id=$1 AND id=$2',[fixture.companyA,tx])).rows[0].status).toBe('imported');
