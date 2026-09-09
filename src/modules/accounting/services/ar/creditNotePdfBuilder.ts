@@ -28,9 +28,12 @@ export async function generateCreditNotePdf(companyId: string, creditNoteId: str
            c.contact_person AS client_contact,
            s.name AS supplier_name,
            ci.invoice_number AS original_invoice_number,
-           u.full_name AS approved_by_name
+           NULLIF(TRIM(CONCAT_WS(' ', u.first_name, u.last_name)), '') AS approved_by_name
     FROM credit_notes cn
-    LEFT JOIN customers c ON c.id = COALESCE(cn.client_id, cn.customer_id)
+    -- credit_notes has no customer_id (the COALESCE that used to be here is the
+    -- customer_invoices idiom, and 42703 killed every credit-note PDF), and
+    -- users has first_name / last_name, not full_name.
+    LEFT JOIN customers c ON c.id = cn.client_id
     LEFT JOIN suppliers s ON s.id = cn.supplier_id
     LEFT JOIN customer_invoices ci ON ci.id = cn.customer_invoice_id
     LEFT JOIN users u ON u.id = cn.approved_by::TEXT

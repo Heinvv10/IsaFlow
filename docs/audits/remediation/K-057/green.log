@@ -1,0 +1,30 @@
+K-057 — GREEN
+
+$ bun run test:integration -- tests/integration/k057-credit-note-pdf-missing-column.int.test.ts \
+                             tests/integration/k057-credit-note-pdf-adjacent.int.test.ts
+ Test Files  2 passed (2)
+      Tests  7 passed (7)
+
+MUTATION CHECK (both halves, then each half alone)
+Both columns restored (u.full_name + COALESCE(cn.client_id, cn.customer_id)):
+ Test Files  2 failed (2)   Tests  7 failed (7)
+Only u.full_name restored (the COALESCE fix kept):
+ Test Files  2 failed (2)   Tests  7 failed (7)
+The second run is the point the validator made: fixing one column only surfaces
+the other, so a partial fix is still a total outage. Change restored and re-run
+GREEN (7 passed) before committing.
+
+$ bunx tsc --noEmit                                     -> exit 0
+$ bunx eslint src/.../ar/creditNotePdfBuilder.ts         -> exit 0
+
+FULL UNIT SUITE (DATABASE_URL unset)
+$ env -u DATABASE_URL bunx vitest run
+ Test Files  5 failed | 788 passed | 36 skipped (829)
+      Tests  11 failed | 9430 passed | 234 skipped (9675)
+Every failure is a 10s "Test timed out" under machine load, in
+bankAllocationUnwind, trackerExclusion, bankAllocationDateShift,
+bankAllocationService and cashFlowReport. The set differs run to run, which is
+what a load flake looks like. All five pass together in isolation:
+  $ env -u DATABASE_URL bunx vitest run <those five files>
+   Test Files  5 passed (5)   Tests  27 passed (27)
+None of them import creditNotePdfBuilder or invoicePdfService.
