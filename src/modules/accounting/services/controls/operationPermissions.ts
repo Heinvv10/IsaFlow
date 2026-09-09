@@ -1,4 +1,6 @@
 const operations: Record<string,{read:string;write:string;rule:'supplier_invoice'|'payment'|'journal_entry'|'payroll_run'|'fiscal_period'|'fiscal_year'|'company_lockdown'|'vat_period'|'asset_depreciation'|'customer_invoice'|'credit_note'|'payment_release'}>={
+  'cash_application.apply':{read:'read:bank-tx',write:'write:bank-tx',rule:'payment'},
+  'cash_application.reverse':{read:'read:bank-tx',write:'write:bank-tx',rule:'payment'},
   'bank_allocation.post':{read:'read:bank-tx',write:'write:bank-tx',rule:'payment'},
   'bank_allocation.reverse':{read:'read:bank-tx',write:'write:bank-tx',rule:'payment'},
   'bank_transfer.post':{read:'read:bank-tx',write:'write:bank-tx',rule:'payment'},

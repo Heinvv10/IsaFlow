@@ -91,3 +91,13 @@ it('refuses a target invoice date that no longer agrees with its actual posted j
  await pool.query("UPDATE customer_invoices SET invoice_date='2026-09-10' WHERE company_id=$1 AND id=$2",[fixture.companyA,invoice]);
  await expect(actor(()=>loadCashApplicationSources(requireControlTx(),{version:1,kind:'customer',paymentId:posted.paymentId!,accountingDate:'2026-09-10',applications:[{invoiceId:invoice,amount:'115.00'}]}))).rejects.toThrow(/date|journal/i);
 });
+
+it('binds fresh application approval to original maker and permits an independent decision',async()=>{
+ const {invoice,posted}=await postedCash();
+ const prepared=await actor(()=>prepareCashApplication(requireControlTx(),{version:1,kind:'customer',paymentId:posted.paymentId!,accountingDate:'2026-09-10',applications:[{invoiceId:invoice,amount:'115.00'}]}));
+ await expect(actor(()=>requestOperationApproval(requireControlTx(),prepared.operation as Parameters<typeof requestOperationApproval>[1]),'u2')).rejects.toThrow('Original intent requester');
+ const approval=await actor(()=>requestOperationApproval(requireControlTx(),prepared.operation as Parameters<typeof requestOperationApproval>[1]));
+ await expect(actor(()=>decideOperationApproval(requireControlTx(),approval.id,'approved'))).rejects.toThrow(/Self/);
+ await actor(()=>decideOperationApproval(requireControlTx(),approval.id,'approved'),'u2');
+ expect((await pool.query('SELECT amount_paid::text FROM customer_invoices WHERE company_id=$1 AND id=$2',[fixture.companyA,invoice])).rows[0].amount_paid).toBe('0.00');
+});
