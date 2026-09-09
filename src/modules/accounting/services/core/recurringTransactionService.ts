@@ -3,10 +3,13 @@
  * CRUD + execute for recurring journal/invoice templates.
  */
 
-import { sql } from '@/lib/neon';
+import { sql, withSavepoint } from '@/lib/neon';
 import { log } from '@/lib/logger';
 import type { DbRow } from '@/types/db';
-import { computeFingerprint } from '../capture/captureDeduplicationService';
+import {
+  createRecurringCustomerInvoice,
+  createRecurringSupplierInvoice,
+} from './recurringTransactionInvoices';
 
 
 export interface RecurringTemplate {
@@ -128,7 +131,31 @@ export async function deleteRecurringTemplate(companyId: string, id: string): Pr
   log.info('Recurring template deleted', { id }, 'recurring');
 }
 
+/**
+ * Savepoint names are sequenced, never a constant: Postgres SHADOWS a
+ * re-declared savepoint name, so two live subtransactions sharing one would
+ * make `ROLLBACK TO` unwind the wrong one. Same convention as neon.ts.
+ */
+let execSeq = 0;
+
+/**
+ * The whole run is one subtransaction. The route catches every error and
+ * answers 400, and withAuth COMMITs on a 4xx — so without a savepoint a
+ * failure after the header INSERT (a missing system account, a refused
+ * period) would COMMIT the draft invoice and its items while reporting that
+ * the run failed. Rolling back to the savepoint also leaves the request
+ * transaction usable instead of poisoned with 25P02.
+ */
 export async function executeRecurring(
+  companyId: string,
+  templateId: string,
+  userId: string,
+): Promise<{ entityType: string; entityId: string; posted: boolean }> {
+  return withSavepoint(`recurring_txn_exec_${++execSeq}`, () =>
+    runRecurringTemplate(companyId, templateId, userId));
+}
+
+async function runRecurringTemplate(
   companyId: string,
   templateId: string,
   userId: string,
@@ -160,86 +187,9 @@ export async function executeRecurring(
       posted = true;
     }
   } else if (template.entityType === 'customer_invoice') {
-    // BL-56: populate invoice_number, customer_id, created_by (all NOT-NULL)
-    const data = template.templateData as Record<string, unknown>;
-    // Generate a deterministic recurring invoice number: RINV-<template-slug>-<YYYY-MM>
-    const slugCI = template.name.replace(/[^A-Za-z0-9]/g, '-').toUpperCase().slice(0, 20);
-    const periodCI = new Date().toISOString().slice(0, 7).replace('-', '');
-    const invoiceNumberCI = `RINV-${slugCI}-${periodCI}`;
-    const clientIdCI = data.clientId ? String(data.clientId) : null;
-    const ciRows = (await sql`
-      INSERT INTO customer_invoices (
-        company_id, invoice_number, client_id, customer_id, invoice_date, due_date,
-        notes, subtotal, tax_amount, total_amount, status, created_by
-      ) VALUES (
-        ${companyId}::UUID,
-        ${invoiceNumberCI},
-        ${clientIdCI},
-        ${clientIdCI},
-        CURRENT_DATE,
-        CURRENT_DATE::DATE + INTERVAL '30 days',
-        ${String(data.notes || template.name)},
-        ${Number(data.subtotal || 0)},
-        ${Number(data.vatAmount || 0)},
-        ${Number(data.totalAmount || 0)},
-        'draft',
-        ${userId}::UUID
-      ) RETURNING id
-    `) as DbRow[];
-    entityId = String(ciRows[0]?.id);
-    if (template.autoPost) {
-      const postResult = (await sql`UPDATE customer_invoices SET status = 'posted' WHERE id = ${entityId}::UUID AND company_id = ${companyId}::UUID RETURNING id`) as DbRow[];
-      if (postResult.length === 0) throw new Error(`Customer invoice not found for auto-post: ${entityId}`);
-      posted = true;
-    }
+    ({ entityId, posted } = await createRecurringCustomerInvoice(companyId, template, userId));
   } else {
-    // BL-57: populate invoice_number, created_by (NOT-NULL)
-    const data = template.templateData as Record<string, unknown>;
-    // Generate a deterministic recurring supplier invoice number: RSINV-<template-slug>-<YYYY-MM>
-    const slugSI = template.name.replace(/[^A-Za-z0-9]/g, '-').toUpperCase().slice(0, 20);
-    const periodSI = new Date().toISOString().slice(0, 7).replace('-', '');
-    const invoiceNumberSI = `RSINV-${slugSI}-${periodSI}`;
-    const recSupplierId = String(data.supplierId || '');
-    const recTotal = Number(data.totalAmount || 0);
-
-    // Fetch supplier vat_number for fingerprint
-    let recVatNumber: string | null = null;
-    if (recSupplierId) {
-      const [recSupRow] = (await sql`
-        SELECT vat_number FROM suppliers
-        WHERE id = ${recSupplierId}::UUID AND company_id = ${companyId}::UUID
-      `) as DbRow[];
-      recVatNumber = recSupRow?.vat_number ?? null;
-    }
-    const recFingerprint = computeFingerprint(recVatNumber, invoiceNumberSI, recTotal);
-
-    const siRows = (await sql`
-      INSERT INTO supplier_invoices (
-        company_id, invoice_number, supplier_id, invoice_date, due_date,
-        reference, notes, subtotal, tax_amount, total_amount, status, created_by,
-        duplicate_fingerprint
-      ) VALUES (
-        ${companyId}::UUID,
-        ${invoiceNumberSI},
-        ${recSupplierId},
-        CURRENT_DATE,
-        CURRENT_DATE::DATE + INTERVAL '30 days',
-        ${String(data.reference || 'AUTO-REC')},
-        ${String(data.notes || data.description || template.name)},
-        ${Number(data.subtotal || 0)},
-        ${Number(data.vatAmount || 0)},
-        ${recTotal},
-        'draft',
-        ${userId}::UUID,
-        ${recFingerprint}
-      ) RETURNING id
-    `) as DbRow[];
-    entityId = String(siRows[0]?.id);
-    if (template.autoPost) {
-      const postResult = (await sql`UPDATE supplier_invoices SET status = 'posted' WHERE id = ${entityId}::UUID AND company_id = ${companyId}::UUID RETURNING id`) as DbRow[];
-      if (postResult.length === 0) throw new Error(`Supplier invoice not found for auto-post: ${entityId}`);
-      posted = true;
-    }
+    ({ entityId, posted } = await createRecurringSupplierInvoice(companyId, template, userId));
   }
 
   // Advance schedule
