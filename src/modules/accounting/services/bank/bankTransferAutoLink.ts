@@ -104,3 +104,41 @@ export async function autoLinkCounterpartyTransfer(input: TransferAutoLinkInput)
     log.warn('Failed to auto-link counterparty transfer — non-fatal', { bankTxId, counterpartyAccountId, error: linkErr }, 'accounting');
   }
 }
+
+/**
+ * Undo `autoLinkCounterpartyTransfer` for one journal: return every OTHER bank
+ * line this journal linked to the feed, with its transfer link cleared.
+ *
+ * Called by `reverseReconciledTransaction` (K-069). Reversing one leg used to
+ * reset only that row, so the auto-linked counterparty stayed `'allocated'`
+ * against a journal that had just been contra'd: missing from the feed,
+ * overstating the reconciled set, and — because the duplicate guard in
+ * `allocateTransaction` selects on `counterparty_account_id = <bank> AND
+ * transfer_journal_entry_id IS NOT NULL` — permanently un-repostable.
+ *
+ * Scoped by `transfer_journal_entry_id` so it can only reach lines this journal
+ * actually linked, never an unrelated transfer, and by `company_id` so it can
+ * never cross a tenant. `id <> reversedTxId` leaves the caller's own reset as
+ * the single writer of the reversed row itself.
+ *
+ * NOT best-effort and NOT savepointed here, unlike the auto-link: the caller
+ * runs this inside its own `bank_reverse_reconciled` savepoint, and a failure
+ * must take the whole reversal back rather than be swallowed.
+ */
+export async function unlinkCounterpartyTransfer(
+  companyId: string,
+  journalEntryId: string,
+  reversedTxId: string,
+): Promise<void> {
+  await sql`
+    UPDATE bank_transactions
+    SET status = 'imported', matched_journal_line_id = NULL, reconciliation_id = NULL,
+        linked_po_id = NULL, allocation_type = NULL, allocated_entity_name = NULL,
+        allocation_rule_id = NULL, allocation_rule_name = NULL,
+        allocation_batch_id = NULL, counterparty_account_id = NULL,
+        transfer_journal_entry_id = NULL, updated_at = NOW()
+    WHERE company_id = ${companyId}::UUID
+      AND transfer_journal_entry_id = ${journalEntryId}::UUID
+      AND id <> ${reversedTxId}::UUID
+  `;
+}

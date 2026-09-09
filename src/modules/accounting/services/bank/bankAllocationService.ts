@@ -21,7 +21,7 @@ import { autoApplyCustomerReceipt } from '../ar/customerAutoAllocate';
 import { unwindBankAllocationApplication } from './bankAllocationUnwind';
 import type { BankAllocationUnwindResult } from './bankAllocationUnwind';
 import { lockBankTransactionForUpdate } from './bankTxLock';
-import { autoLinkCounterpartyTransfer } from './bankTransferAutoLink';
+import { autoLinkCounterpartyTransfer, unlinkCounterpartyTransfer } from './bankTransferAutoLink';
 
 
 type Row = DbRow;
@@ -736,8 +736,19 @@ export async function reverseReconciledTransaction(
             -- owns a journal here, and a later re-allocation must not be swept
             -- up by reverse_bank_allocation_batch.
             allocation_batch_id = NULL,
+            -- K-069: the transfer link has to go too. The duplicate guard in
+            -- allocateTransaction selects on counterparty_account_id = this bank
+            -- AND transfer_journal_entry_id IS NOT NULL, so leaving either
+            -- column set makes the reversed transfer permanently un-repostable.
+            counterparty_account_id = NULL, transfer_journal_entry_id = NULL,
             updated_at = NOW()
         WHERE id = ${bankTxId}::UUID AND company_id = ${companyId}::UUID`;
+
+      // K-069: and the OTHER leg. Inside the same savepoint on purpose — a
+      // later failure must take this back with the reversal (K-021).
+      if (journalEntryId) {
+        await unlinkCounterpartyTransfer(companyId, journalEntryId, bankTxId);
+      }
     } catch (resetErr) {
       log.error('Bank transaction reset failed after GL reversal — rolling the reversal back',
         { bankTxId, journalEntryId, error: resetErr }, 'accounting');

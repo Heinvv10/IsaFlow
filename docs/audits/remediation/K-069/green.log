@@ -1,0 +1,62 @@
+$ node scripts/check-runtime.mjs && vitest run --config vitest.integration.config.ts "tests/integration/k069-transfer-reversal-leaves-counterparty.int.test.ts"
+
+ RUN  v4.1.2 /home/hein/Workspace/IsaFlow/.worktrees/fix-K-065
+
+{"level":"info","message":"Created fiscal year","timestamp":"2026-09-09T09:47:49.951Z","component":"accounting","data":{"companyId":"83db9599-b030-4cde-a32b-d692e7242add","year":2027,"startMonth":3,"range":{"startDate":"2026-03-01","endDate":"2027-02-28"}}}
+{"level":"info","message":"Auto-created fiscal year for a journal date","timestamp":"2026-09-09T09:47:49.951Z","component":"accounting","data":{"companyId":"83db9599-b030-4cde-a32b-d692e7242add","year":2027}}
+{"level":"info","message":"Created journal entry","timestamp":"2026-09-09T09:47:49.960Z","component":"accounting","data":{"entryId":"e6c0fad4-c9e4-4d07-8eba-52e8c133392d","entryNumber":"JE-2026-00001","lineCount":2}}
+{"level":"info","message":"Posted journal entry","timestamp":"2026-09-09T09:47:49.970Z","component":"accounting","data":{"id":"e6c0fad4-c9e4-4d07-8eba-52e8c133392d","entryNumber":"JE-2026-00001"}}
+{"level":"info","message":"Allocated bank transaction","timestamp":"2026-09-09T09:47:49.976Z","component":"accounting","data":{"bankTxId":"6c1fca5f-d184-4048-b13e-ea7b4499f037","journalEntryId":"e6c0fad4-c9e4-4d07-8eba-52e8c133392d","allocType":"transfer","contraAccountId":"741c8d6a-7bbb-487f-a31d-f57f18a5e9d2"}}
+{"level":"info","message":"Auto-linked counterparty transfer transaction","timestamp":"2026-09-09T09:47:49.979Z","component":"accounting","data":{"sourceTxId":"6c1fca5f-d184-4048-b13e-ea7b4499f037","cpTxId":"d7e01dcd-6195-4522-857d-fd26b1ab8679","jeId":"e6c0fad4-c9e4-4d07-8eba-52e8c133392d"}}
+{"level":"info","message":"Created journal entry","timestamp":"2026-09-09T09:47:50.014Z","component":"accounting","data":{"entryId":"1b9bccc5-b963-486a-a956-d975713cfd5e","entryNumber":"JE-2026-00002","lineCount":2}}
+{"level":"info","message":"Posted journal entry","timestamp":"2026-09-09T09:47:50.018Z","component":"accounting","data":{"id":"1b9bccc5-b963-486a-a956-d975713cfd5e","entryNumber":"JE-2026-00002"}}
+{"level":"info","message":"Reversed journal entry","timestamp":"2026-09-09T09:47:50.019Z","component":"accounting","data":{"originalId":"e6c0fad4-c9e4-4d07-8eba-52e8c133392d","reversalId":"1b9bccc5-b963-486a-a956-d975713cfd5e"}}
+{"level":"info","message":"Reversed reconciled bank transaction","timestamp":"2026-09-09T09:47:50.021Z","component":"accounting","data":{"bankTxId":"6c1fca5f-d184-4048-b13e-ea7b4499f037","userId":"da4554c7-64d0-41cd-9450-de1c7ff784d4"}}
+{"level":"info","message":"Created journal entry","timestamp":"2026-09-09T09:47:50.074Z","component":"accounting","data":{"entryId":"92cf4e93-65d6-4897-94b6-82399dfc062a","entryNumber":"JE-2026-00003","lineCount":2}}
+{"level":"info","message":"Posted journal entry","timestamp":"2026-09-09T09:47:50.079Z","component":"accounting","data":{"id":"92cf4e93-65d6-4897-94b6-82399dfc062a","entryNumber":"JE-2026-00003"}}
+{"level":"info","message":"Allocated bank transaction","timestamp":"2026-09-09T09:47:50.081Z","component":"accounting","data":{"bankTxId":"3d65dadf-ec89-45f8-944c-a299d3f7bcd6","journalEntryId":"92cf4e93-65d6-4897-94b6-82399dfc062a","allocType":"transfer","contraAccountId":"741c8d6a-7bbb-487f-a31d-f57f18a5e9d2"}}
+{"level":"info","message":"Auto-linked counterparty transfer transaction","timestamp":"2026-09-09T09:47:50.082Z","component":"accounting","data":{"sourceTxId":"3d65dadf-ec89-45f8-944c-a299d3f7bcd6","cpTxId":"07a38513-6393-4da1-88db-0dac0e77e3e6","jeId":"92cf4e93-65d6-4897-94b6-82399dfc062a"}}
+{"level":"info","message":"Created journal entry","timestamp":"2026-09-09T09:47:50.093Z","component":"accounting","data":{"entryId":"c24e9709-58d6-42af-b69a-66123c394793","entryNumber":"JE-2026-00004","lineCount":2}}
+{"level":"info","message":"Posted journal entry","timestamp":"2026-09-09T09:47:50.097Z","component":"accounting","data":{"id":"c24e9709-58d6-42af-b69a-66123c394793","entryNumber":"JE-2026-00004"}}
+{"level":"info","message":"Reversed journal entry","timestamp":"2026-09-09T09:47:50.098Z","component":"accounting","data":{"originalId":"92cf4e93-65d6-4897-94b6-82399dfc062a","reversalId":"c24e9709-58d6-42af-b69a-66123c394793"}}
+{"level":"info","message":"Reversed reconciled bank transaction","timestamp":"2026-09-09T09:47:50.099Z","component":"accounting","data":{"bankTxId":"3d65dadf-ec89-45f8-944c-a299d3f7bcd6","userId":"da4554c7-64d0-41cd-9450-de1c7ff784d4"}}
+{"level":"info","message":"Created journal entry","timestamp":"2026-09-09T09:47:50.108Z","component":"accounting","data":{"entryId":"12974191-11e3-4663-8cbd-a3c95ee51718","entryNumber":"JE-2026-00005","lineCount":2}}
+{"level":"info","message":"Posted journal entry","timestamp":"2026-09-09T09:47:50.111Z","component":"accounting","data":{"id":"12974191-11e3-4663-8cbd-a3c95ee51718","entryNumber":"JE-2026-00005"}}
+{"level":"info","message":"Allocated bank transaction","timestamp":"2026-09-09T09:47:50.113Z","component":"accounting","data":{"bankTxId":"3d65dadf-ec89-45f8-944c-a299d3f7bcd6","journalEntryId":"12974191-11e3-4663-8cbd-a3c95ee51718","allocType":"transfer","contraAccountId":"741c8d6a-7bbb-487f-a31d-f57f18a5e9d2"}}
+{"level":"info","message":"Auto-linked counterparty transfer transaction","timestamp":"2026-09-09T09:47:50.115Z","component":"accounting","data":{"sourceTxId":"3d65dadf-ec89-45f8-944c-a299d3f7bcd6","cpTxId":"07a38513-6393-4da1-88db-0dac0e77e3e6","jeId":"12974191-11e3-4663-8cbd-a3c95ee51718"}}
+{"level":"info","message":"Created journal entry","timestamp":"2026-09-09T09:47:50.138Z","component":"accounting","data":{"entryId":"cc6dc424-3569-4b3c-a3bc-4c8e52cb87f0","entryNumber":"JE-2026-00006","lineCount":2}}
+{"level":"info","message":"Posted journal entry","timestamp":"2026-09-09T09:47:50.143Z","component":"accounting","data":{"id":"cc6dc424-3569-4b3c-a3bc-4c8e52cb87f0","entryNumber":"JE-2026-00006"}}
+{"level":"info","message":"Allocated bank transaction","timestamp":"2026-09-09T09:47:50.144Z","component":"accounting","data":{"bankTxId":"fdd72657-f518-4f32-9b7c-aaa985e48a9e","journalEntryId":"cc6dc424-3569-4b3c-a3bc-4c8e52cb87f0","allocType":"transfer","contraAccountId":"741c8d6a-7bbb-487f-a31d-f57f18a5e9d2"}}
+{"level":"info","message":"Auto-linked counterparty transfer transaction","timestamp":"2026-09-09T09:47:50.146Z","component":"accounting","data":{"sourceTxId":"fdd72657-f518-4f32-9b7c-aaa985e48a9e","cpTxId":"1c75555c-ff61-4237-9019-98b055057717","jeId":"cc6dc424-3569-4b3c-a3bc-4c8e52cb87f0"}}
+{"level":"info","message":"Created journal entry","timestamp":"2026-09-09T09:47:50.164Z","component":"accounting","data":{"entryId":"fae9d33e-9984-4658-a985-3c6ef988eca4","entryNumber":"JE-2026-00007","lineCount":2}}
+{"level":"info","message":"Posted journal entry","timestamp":"2026-09-09T09:47:50.195Z","component":"accounting","data":{"id":"fae9d33e-9984-4658-a985-3c6ef988eca4","entryNumber":"JE-2026-00007"}}
+{"level":"info","message":"Reversed journal entry","timestamp":"2026-09-09T09:47:50.197Z","component":"accounting","data":{"originalId":"cc6dc424-3569-4b3c-a3bc-4c8e52cb87f0","reversalId":"fae9d33e-9984-4658-a985-3c6ef988eca4"}}
+{"level":"info","message":"Reversed reconciled bank transaction","timestamp":"2026-09-09T09:47:50.200Z","component":"accounting","data":{"bankTxId":"fdd72657-f518-4f32-9b7c-aaa985e48a9e","userId":"da4554c7-64d0-41cd-9450-de1c7ff784d4"}}
+{"level":"info","message":"Created journal entry","timestamp":"2026-09-09T09:47:50.239Z","component":"accounting","data":{"entryId":"ea0dd3e9-a09f-4594-aab2-8feada8e273a","entryNumber":"JE-2026-00008","lineCount":2}}
+{"level":"info","message":"Posted journal entry","timestamp":"2026-09-09T09:47:50.247Z","component":"accounting","data":{"id":"ea0dd3e9-a09f-4594-aab2-8feada8e273a","entryNumber":"JE-2026-00008"}}
+{"level":"info","message":"Allocated bank transaction","timestamp":"2026-09-09T09:47:50.248Z","component":"accounting","data":{"bankTxId":"a6748278-3a77-423f-b9e7-5a0d033f32b3","journalEntryId":"ea0dd3e9-a09f-4594-aab2-8feada8e273a","allocType":"transfer","contraAccountId":"741c8d6a-7bbb-487f-a31d-f57f18a5e9d2"}}
+{"level":"info","message":"Auto-linked counterparty transfer transaction","timestamp":"2026-09-09T09:47:50.250Z","component":"accounting","data":{"sourceTxId":"a6748278-3a77-423f-b9e7-5a0d033f32b3","cpTxId":"904bfd77-056f-4409-af8e-ea9195c5906c","jeId":"ea0dd3e9-a09f-4594-aab2-8feada8e273a"}}
+{"level":"info","message":"Created journal entry","timestamp":"2026-09-09T09:47:50.271Z","component":"accounting","data":{"entryId":"4701c9ca-304a-486d-9276-294272ff8a71","entryNumber":"JE-2026-00009","lineCount":2}}
+{"level":"info","message":"Posted journal entry","timestamp":"2026-09-09T09:47:50.277Z","component":"accounting","data":{"id":"4701c9ca-304a-486d-9276-294272ff8a71","entryNumber":"JE-2026-00009"}}
+{"level":"info","message":"Reversed journal entry","timestamp":"2026-09-09T09:47:50.278Z","component":"accounting","data":{"originalId":"ea0dd3e9-a09f-4594-aab2-8feada8e273a","reversalId":"4701c9ca-304a-486d-9276-294272ff8a71"}}
+{"level":"info","message":"Reversed reconciled bank transaction","timestamp":"2026-09-09T09:47:50.279Z","component":"accounting","data":{"bankTxId":"a6748278-3a77-423f-b9e7-5a0d033f32b3","userId":"da4554c7-64d0-41cd-9450-de1c7ff784d4"}}
+
+ Test Files  1 passed (1)
+      Tests  4 passed (4)
+   Start at  11:47:47
+   Duration  3.13s (transform 1.10s, setup 0ms, import 1.53s, tests 590ms, environment 0ms)
+
+
+=== Mutation check (K-069) ===
+With `counterparty_account_id`/`transfer_journal_entry_id` removed from the
+reversed row's reset and the `unlinkCounterpartyTransfer` call disabled:
+  × returns the counterparty line to the feed when the transfer is reversed
+  × lets the transfer be re-allocated after the reversal
+  Tests  2 failed | 2 passed (4)
+Restored -> 4 passed (4), as above.
+
+=== Full unit suite (no DATABASE_URL) ===
+See docs/audits/remediation/K-065/green.log — one run covers both commits on
+this branch. Same five pre-existing timeout failures with and without the
+change; bankAllocationService.test.ts, bankAllocationDateShift.test.ts and
+bankAllocationUnwind.test.ts all pass in isolation with the change applied.
