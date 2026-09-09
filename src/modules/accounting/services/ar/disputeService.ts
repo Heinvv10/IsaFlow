@@ -18,6 +18,7 @@
 import { sql, type DbRow } from '@/lib/neon';
 import { log } from '@/lib/logger';
 import { createCreditNote } from '@/modules/accounting/services/ar/creditNoteService';
+import { disputeCreditRate, splitDisputedGross } from './disputeCreditSplit';
 
 export type DisputeStatus = 'open' | 'resolved' | 'withdrawn' | 'rejected';
 export type DisputeResolutionMode =
@@ -288,7 +289,7 @@ export async function resolveDispute(
     }
 
     const invoiceRows = (await sql`
-      SELECT client_id FROM customer_invoices
+      SELECT client_id, subtotal, tax_amount FROM customer_invoices
       WHERE id = ${existing[0].customer_invoice_id}::uuid
         AND company_id = ${companyId}::uuid
       LIMIT 1
@@ -299,6 +300,29 @@ export async function resolveDispute(
       throw new Error('Cannot auto-create credit note: invoice has no client');
     }
 
+    // K-056: disputed_amount is a GROSS figure, so the note has to inherit the
+    // invoice's VAT treatment instead of booking the whole gross as net.
+    // customer_invoice_items has no company_id; it is fenced through its parent.
+    const lineId = existing[0].customer_invoice_line_id;
+    const lineRows = lineId != null
+      ? ((await sql`
+          SELECT it.tax_rate
+          FROM customer_invoice_items it
+          JOIN customer_invoices ci ON ci.id = it.invoice_id
+          WHERE it.id = ${String(lineId)}::uuid
+            AND ci.id = ${existing[0].customer_invoice_id}::uuid
+            AND ci.company_id = ${companyId}::uuid
+          LIMIT 1
+        `) as DbRow[])
+      : [];
+
+    const rate = disputeCreditRate(
+      lineRows[0]?.tax_rate != null ? Number(lineRows[0].tax_rate) : null,
+      Number(invoiceRows[0]?.subtotal ?? 0),
+      Number(invoiceRows[0]?.tax_amount ?? 0),
+    );
+    const split = splitDisputedGross(Number(existing[0].disputed_amount), rate);
+
     const cn = await createCreditNote(
       companyId,
       {
@@ -307,8 +331,9 @@ export async function resolveDispute(
         customerInvoiceId: String(existing[0].customer_invoice_id),
         creditDate: input.creditDate,
         reason: `Dispute resolution: ${existing[0].reason ?? ''}`.slice(0, 500),
-        subtotal: Number(existing[0].disputed_amount),
-        taxRate: 0,
+        subtotal: split.subtotal,
+        taxRate: split.taxRate,
+        taxAmount: split.taxAmount,
       },
       userId,
     );

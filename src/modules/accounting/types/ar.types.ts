@@ -101,6 +101,13 @@ export interface CreditNoteCreateInput {
   reason?: string;
   subtotal: number;
   taxRate?: number;
+  /**
+   * Explicit VAT for the note. Callers that start from a VAT-INCLUSIVE gross
+   * (dispute resolution) derive the split themselves and pass both halves, so
+   * subtotal + taxAmount reproduces that gross to the cent. Left unset, the
+   * VAT is computed from subtotal x taxRate as before.
+   */
+  taxAmount?: number;
   projectId?: string;
 }
 

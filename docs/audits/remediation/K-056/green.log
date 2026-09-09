@@ -1,0 +1,40 @@
+K-056 — GREEN
+
+$ bun run test:integration -- tests/integration/k056-dispute-credit-vat-split.int.test.ts \
+                             tests/integration/k056-dispute-credit-vat-split-adjacent.int.test.ts
+ Test Files  2 passed (2)
+      Tests  7 passed (7)
+
+$ bunx vitest run tests/unit/services/disputeCreditSplit.test.ts
+ Test Files  1 passed (1)
+      Tests  7 passed (7)
+
+MUTATION CHECK
+Production change temporarily reverted in disputeService.ts (back to
+`subtotal: Number(existing[0].disputed_amount), taxRate: 0`):
+ Test Files  2 failed (2)
+      Tests  5 failed | 2 passed (7)
+The 2 that still passed are the zero-rated case and the cross-tenant refusal —
+both assert behaviour the fix deliberately leaves unchanged. Change restored and
+re-run GREEN (7 passed) before committing.
+
+$ bunx tsc --noEmit           -> exit 0
+$ bunx eslint <changed files> -> exit 0
+
+FULL UNIT SUITE (DATABASE_URL unset)
+$ env -u DATABASE_URL bunx vitest run
+ Test Files  2 failed | 791 passed | 36 skipped (829)
+      Tests  2 failed | 9439 passed | 234 skipped (9675)
+Both failures are 10s "Test timed out" flakes under machine load, in
+tests/unit/services/bank/bankAllocationUnwind.test.ts and
+tests/unit/components/trackerExclusion.test.ts. A second full run timed out a
+DIFFERENT set (bankAllocationDateShift, bankAllocationService, cashFlowReport,
+trackerExclusion), which is what a load flake looks like and not a deterministic
+break. Every one of those files passes in isolation:
+  $ env -u DATABASE_URL bunx vitest run tests/unit/services/bank/bankAllocationDateShift.test.ts \
+      tests/unit/services/bankAllocationService.test.ts tests/unit/services/cashFlowReport.test.ts \
+      tests/unit/components/trackerExclusion.test.ts
+   Test Files  4 passed (4)   Tests  12 passed (12)
+  $ env -u DATABASE_URL bunx vitest run tests/unit/services/bank/bankAllocationUnwind.test.ts
+   Test Files  1 passed (1)   Tests  15 passed (15)
+None of them import the dispute or credit-note services this change touches.
