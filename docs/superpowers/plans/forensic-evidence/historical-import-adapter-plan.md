@@ -51,3 +51,11 @@ Keep639 columns unchanged if root approves an envelope-only versioned extension.
 - Root local HTTP/UI acceptance shows retained original evidence, derived immutable dates/accounts/amounts, human independent decision, execution and replay. Production remains unverified.
 
 Next action: root reviews/fixes H3 three confirmed REDs while worker prepares pure original CSV/Sage extractor tests. Freeze artifact envelope extension before changing source decoder/storage. No migrations or financial adapter wiring until agreed interfaces and genuine RED.
+
+## Original CSV checkpoint
+
+Root accepted artifactVersion2 envelope contract above,5MiB artifact/1000records per group/100groups synchronous limits. Root ef835b03 independently reviewed clean and cherry-picked2943b9e5. Authorized read-only local Sage schema probe confirms raw_data/document_number/sage_account_id/tax/subtotal/outstanding fields absent; durable historical-sage-schema.json. Preserve sufficient exact persisted columns, refuse missing invoice financial evidence; do not invent missing tax.
+
+Implemented pure original CSV tokenizer/group extractor and versioned encrypted source decoder/storage extension. Original bytes remain unchanged; frozen mapping/selector reproduces exact group normalization. Unknown extractor/version, malformed CSV, invalid UTF8, duplicate/unknown columns and unsupported populated cost-centre dimension refuse. Exact money never crosses Number(). Every date/reference group is reported including invalid groups; no silent mapped subset/truncation. Bounds apply before financial effects. No legacy caller/UI route is wired yet.
+
+Tests-first: missing CSV extractor module RED→5unitGREEN; actual original CSV protected decoder1RED→10sourceunitGREEN. Combined29unitGREEN, source typecheck23607GREEN, scoped source lintGREEN. Actual historical execution suite14PGGREEN, including original two-date CSV bytes retained separately with exact selected groups, independent approvals/execution/replay and prior13 historical adversarial/downstream cases. Poolclosed and leasesreturned. Durable logs historical-original-csv-{execution-pg,unit,lint}.log, historical-csv-source-ts.log and original RED logs under sibling artifacts/historical-import. Named source review pending; legacy CSV UI/API and actual Sage staged-source adapters remain H4 work.
