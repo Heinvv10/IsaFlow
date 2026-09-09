@@ -12,7 +12,7 @@ import { log } from '@/lib/logger';
 import {
   generateStandardBankACB, generateFNBEFT, generateABSAEFT,
   generateNedbankEFT, generateCapitecEFT, validateEFTBatch,
-  type EFTBatchHeader, type EFTPayment,
+  type EFTBankFormat, type EFTBatchHeader, type EFTPayment,
 } from '@/modules/accounting/services/ap/eftService';
 
 type Row = Record<string, unknown>;
@@ -22,7 +22,7 @@ function toEFTAccountType(value: unknown): EFTAccountType {
   return value === 'savings' || value === 'transmission' || value === 'current' ? value : 'current';
 }
 
-const GENERATORS: Record<string, typeof generateStandardBankACB> = {
+const GENERATORS: Record<EFTBankFormat, typeof generateStandardBankACB> = {
   standard_bank: generateStandardBankACB,
   fnb: generateFNBEFT,
   absa: generateABSAEFT,
@@ -30,17 +30,42 @@ const GENERATORS: Record<string, typeof generateStandardBankACB> = {
   capitec: generateCapitecEFT,
 };
 
-async function handler(req: CompanyAuthedRequest, res: NextApiResponse) {
+function toBankFormat(value: unknown): EFTBankFormat | null {
+  return typeof value === 'string' && Object.prototype.hasOwnProperty.call(GENERATORS, value)
+    ? value as EFTBankFormat
+    : null;
+}
+
+/** `date` columns come back from pg as Date; render the calendar day, not UTC. */
+function toISODate(value: unknown): string {
+  if (value instanceof Date) {
+    const month = String(value.getMonth() + 1).padStart(2, '0');
+    const day = String(value.getDate()).padStart(2, '0');
+    return `${value.getFullYear()}-${month}-${day}`;
+  }
+  return String(value).slice(0, 10);
+}
+
+export async function handler(req: CompanyAuthedRequest, res: NextApiResponse) {
   if (req.method !== 'POST') return apiResponse.methodNotAllowed(res, req.method!, ['POST']);
 
   const { companyId } = req;
   const { batchId, bank } = req.body;
   if (!batchId) return apiResponse.badRequest(res, 'batchId is required');
-  if (!bank || !GENERATORS[bank]) return apiResponse.badRequest(res, `Invalid bank. Supported: ${Object.keys(GENERATORS).join(', ')}`);
+  const bankFormat = toBankFormat(bank);
+  if (!bankFormat) return apiResponse.badRequest(res, `Invalid bank. Supported: ${Object.keys(GENERATORS).join(', ')}`);
 
-  // Get batch details — scoped to company
-  const batches = await sql`SELECT * FROM supplier_payment_batches WHERE id = ${batchId} AND company_id = ${companyId}::UUID` as Row[];
-  if (!batches[0]) return apiResponse.notFound(res, 'Batch', batchId);
+  // Batch, the company paying, and the bank account it pays from — scoped to company
+  const batches = await sql`
+    SELECT b.batch_number, b.batch_date, c.name AS company_name,
+           ga.bank_account_number, ga.bank_branch_code, ga.bank_account_type
+    FROM supplier_payment_batches b
+    JOIN companies c ON c.id = b.company_id
+    LEFT JOIN gl_accounts ga ON ga.id = b.bank_account_id AND ga.company_id = b.company_id
+    WHERE b.id = ${batchId} AND b.company_id = ${companyId}::UUID
+  ` as Row[];
+  const batch = batches[0];
+  if (!batch) return apiResponse.notFound(res, 'Batch', batchId);
 
   // Get payments in batch — scoped to company via batch ownership already validated above
   const payments = await sql`
@@ -55,12 +80,12 @@ async function handler(req: CompanyAuthedRequest, res: NextApiResponse) {
 
   // Build EFT header and payments
   const header: EFTBatchHeader = {
-    companyName: String(batches[0].company_name || (await sql`SELECT name FROM companies WHERE id = ${req.companyId} LIMIT 1` as Row[])[0]?.name || 'Unknown Company'),
-    bankAccountNumber: String(batches[0].bank_account_number || ''),
-    branchCode: String(batches[0].bank_branch_code || ''),
-    accountType: 'current',
-    batchReference: String(batches[0].batch_number || batchId),
-    actionDate: String(batches[0].payment_date || new Date().toISOString().split('T')[0]),
+    companyName: String(batch.company_name || ''),
+    bankAccountNumber: String(batch.bank_account_number || ''),
+    branchCode: String(batch.bank_branch_code || ''),
+    accountType: batch.bank_account_type === 'savings' ? 'savings' : 'current',
+    batchReference: String(batch.batch_number || batchId),
+    actionDate: toISODate(batch.batch_date),
   };
 
   const eftPayments: EFTPayment[] = payments.map((p: Row) => ({
@@ -68,26 +93,26 @@ async function handler(req: CompanyAuthedRequest, res: NextApiResponse) {
     beneficiaryAccountNumber: String(p.bank_account_number || ''),
     beneficiaryBranchCode: String(p.bank_branch_code || ''),
     beneficiaryAccountType: toEFTAccountType(p.bank_account_type),
-    amount: Number(p.amount || 0),
+    amount: Number(p.total_amount || 0),
     reference: String(p.reference || p.id || ''),
-    beneficiaryBank: String(p.bank_name || bank),
+    beneficiaryBank: String(p.bank_name || bankFormat),
   }));
 
   // Validate
-  const validation = validateEFTBatch(header, eftPayments);
+  const validation = validateEFTBatch(header, eftPayments, bankFormat);
   if (!validation.valid) return apiResponse.badRequest(res, 'EFT validation failed', validation.errors);
 
   // Generate
-  const generator = GENERATORS[bank]!;
+  const generator = GENERATORS[bankFormat];
   const fileContent = generator(header, eftPayments);
-  const filename = `EFT-${bank}-${header.batchReference}-${header.actionDate}.txt`;
+  const filename = `EFT-${bankFormat}-${header.batchReference}-${header.actionDate}.txt`;
 
-  log.info('EFT file generated', { bank, batchId, payments: payments.length, total: validation.totalAmount }, 'accounting');
+  log.info('EFT file generated', { bank: bankFormat, batchId, payments: payments.length, total: validation.totalAmount }, 'accounting');
 
   return apiResponse.success(res, {
     filename,
     content: fileContent,
-    bank,
+    bank: bankFormat,
     paymentCount: validation.paymentCount,
     totalAmount: validation.totalAmount,
   });

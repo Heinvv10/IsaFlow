@@ -1,0 +1,50 @@
+K-067 / R-028 — proof runs (worktree .worktrees/fix-K-067, off origin/master 31fc2f10)
+
+RED (validator, origin/master): docs/audits/remediation/K-067/red.log — 3 tests, 3 failed.
+
+GREEN — EFT unit tests
+  bunx vitest run tests/unit/eft/
+  Test Files 3 passed (3) | Tests 58 passed (58)
+    k067-eft-padleft-truncation.test.ts  3
+    k067-eft-field-limits.test.ts       25
+    eft-generation.test.ts              30
+
+GREEN — full unit suite, DATABASE_URL unset (bunx vitest run)
+  Test Files 5 failed | 789 passed | 36 skipped (830)
+  Tests     10 failed | 9456 passed | 234 skipped (9700)
+  The 5 failing files are PRE-EXISTING flakes under parallel-agent machine load
+  (21 concurrent tsc processes at the time), all "Test timed out in 10000ms":
+    tests/unit/components/trackerExclusion.test.ts
+    tests/unit/services/bankAllocationService.test.ts
+    tests/unit/services/bank/bankAllocationDateShift.test.ts
+    tests/unit/services/bank/bankAllocationUnwind.test.ts
+    tests/unit/services/cashFlowReport.test.ts
+  Re-run of exactly those five files in isolation: 5 passed (5), 27 tests passed.
+  An earlier full run on the same tree failed a DIFFERENT set (7 files / 14 tests),
+  which is what identifies them as load flakes rather than regressions. None import
+  eftService, eftValidation or eftFieldFormat.
+
+GREEN — real DB (fixture: isaflow_schema_fixture, production schema, zero rows)
+  bun run test:integration -- tests/integration/api/r028-eft-generate-batch-export.test.ts
+  Test Files 1 passed (1) | Tests 5 passed (5)
+
+MUTATION CHECK (production code temporarily reverted, then restored)
+  A. padLeft/padRight put back to substring truncation
+     → tests/unit/eft/: 3 files failed, 15 of 58 tests failed.
+  B. validateEFTBatch stops calling eftLengthErrors for payments
+     → tests/unit/eft/: 2 files failed, 7 of 58 tests failed.
+  C. route reverted to `amount: Number(p.amount || 0)`
+     → integration: 3 of 5 tests failed ("Amount must be greater than zero").
+  D. route header reverted to reading bank_account_number / bank_branch_code /
+     payment_date off the batch row (columns that do not exist there)
+     → integration: 2 of 5 tests failed.
+  After restoring: unit 58/58, integration 5/5.
+
+RE-RUN after the R-028 route fix landed (truncation path now reachable)
+  bunx vitest run tests/unit/eft/  → 3 files passed, 58 tests passed
+  bun run test:integration -- tests/integration/api/r028-eft-generate-batch-export.test.ts
+                                   → 1 file passed, 5 tests passed
+
+GATES
+  bunx tsc --noEmit — clean (exit 0)
+  bunx eslint on every changed src/pages file — clean (no output)
