@@ -1,0 +1,41 @@
+K-060 — GREEN evidence (fixture DB isaflow_schema_fixture, app_user role)
+
+1. RED reproduced on this branch before the fix (origin/master code + validator test):
+   tests/integration/k060-quote-number-crosses-tenants.int.test.ts
+   AssertionError: expected 'QUO-00043' to be 'QUO-00001'  → 1 failed (1)
+
+2. Migration 628 applied to the fixture DB:
+   psql -f scripts/migrations/sql/628_customer_quotes_company_number_unique.sql
+   → DO / CREATE INDEX; \d customer_quotes shows
+     "uq_customer_quotes_company_quote_number" UNIQUE, btree (company_id, quote_number)
+
+3. Fail-closed proven: index dropped, two rows with the same (company_id, quote_number)
+   inserted, migration re-run →
+   ERROR: Migration 628 aborted: 1 duplicate (company_id, quote_number) pair(s) ...
+   exit=3, pg_indexes count for the index = 0 (nothing half-applied).
+   Rows removed, migration re-run → DO / CREATE INDEX.
+
+4. GREEN on real Postgres:
+   k060-quote-number-crosses-tenants.int.test.ts   1 passed (1)
+   k060-quote-number-sequence.int.test.ts          3 passed (3)
+   Combined run: Test Files 2 passed (2), Tests 4 passed (4).
+   The interleave test's log timestamps show the second create waiting 300ms on the
+   unique index (QUO-00012 at 14.602Z, QUO-00013 at 14.933Z) — the 23505 retry ran.
+
+5. Mutation checks (production change reverted one piece at a time, then restored):
+   - drop `WHERE company_id = ...` from nextQuoteNumber → cross-tenant test 1 failed (1)
+   - restore `ORDER BY created_at DESC`               → sequence tests 2 failed | 1 passed (3)
+   - disable the `code === '23505'` retry branch      → sequence tests 1 failed | 2 passed (3)
+   After restoring: 4 passed (4).
+
+6. Full unit suite, no fixture env sourced (DATABASE_URL unset), `bunx vitest run`:
+   With the fix: Test Files 5 failed | 787 passed | 36 skipped (828)
+                 Tests 10 failed | 9428 passed | 234 skipped (9672)
+   Same command with quoteService.ts and quoteService.test.ts checked out from
+   origin/master: identical 5 files / 10 tests, same names.
+   The 10 are pre-existing full-suite flakes in trackerExclusion, bankAllocationService,
+   bankAllocationDateShift, bankAllocationUnwind and cashFlowReport — all 8 of those
+   files pass in isolation both with and without this change (50 passed (50)).
+   tests/unit/services/ar/quoteService.test.ts: 7 passed (7).
+
+7. bunx tsc --noEmit → exit 0. bunx eslint on the changed src file → exit 0, no output.

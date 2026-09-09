@@ -28,6 +28,11 @@ vi.mock('@/lib/neon', () => {
   return {
     sql: sqlMock,
     withTransaction: vi.fn(),
+    // createQuote wraps its header INSERT in a savepoint so a 23505 on the
+    // (company_id, quote_number) unique index (migration 628) can be retried
+    // without poisoning the request transaction. Pass-through here: the unit
+    // suite has no transaction, and withSavepoint itself no-ops without one.
+    withSavepoint: (_name: string, fn: () => Promise<unknown>) => fn(),
     // Minimal faithful fmtDate: mapQuote serializes pg DATE via fmtDate (P1.2).
     fmtDate: (d: unknown) =>
       d instanceof Date

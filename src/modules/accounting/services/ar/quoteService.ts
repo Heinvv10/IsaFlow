@@ -3,7 +3,7 @@
  * Convert operations split to quoteConvertService.ts
  */
 
-import { sql } from '@/lib/neon';
+import { sql, withSavepoint } from '@/lib/neon';
 import { fmtDate } from '@/lib/fmtDate';
 import type { DbRow } from '@/lib/neon';
 import { log } from '@/lib/logger';
@@ -82,9 +82,23 @@ function mapLine(r: Row): QuoteLine {
   };
 }
 
-async function nextQuoteNumber(): Promise<string> {
+/**
+ * K-060: this SELECT carried no company predicate and ordered by `created_at`.
+ * Under `withAuth` every request query runs as `app_user`, and the
+ * `customer_quotes` RLS policy admits every company the USER belongs to — not
+ * the company the request is scoped to — so a user in two companies numbered
+ * company A's first quote from company B's latest. Ordering is by the numeric
+ * suffix, not text or insert time: 'QUO-00010' sorts below 'QUO-00009' as text,
+ * and a back-dated insert is newer by `created_at` while being lower by number.
+ * Rows whose number is not QUO-<digits> (imports, legacy) are ignored.
+ */
+async function nextQuoteNumber(companyId: string): Promise<string> {
   const rows = (await sql`
-    SELECT quote_number FROM customer_quotes ORDER BY created_at DESC LIMIT 1
+    SELECT quote_number FROM customer_quotes
+     WHERE company_id = ${companyId}::UUID
+       AND quote_number ~ '^QUO-[0-9]+$'
+     ORDER BY (substring(quote_number FROM 5))::BIGINT DESC
+     LIMIT 1
   `) as Row[];
   if (rows.length === 0) return 'QUO-00001';
   const last = String(rows[0]!.quote_number);
@@ -179,18 +193,38 @@ export async function getQuote(companyId: string, id: string): Promise<Quote | n
 
 export async function createQuote(companyId: string, input: QuoteInput, userId?: string): Promise<Quote> {
   assertValidLines(input.lines);
-  const quoteNumber = await nextQuoteNumber();
   const { subtotal, taxAmount, total } = calcTotals(input.lines);
   const qd = input.quoteDate || fmtDate(new Date()); // local date — toISOString rolls back a day before 02:00 SAST
 
-  const rows = (await sql`
-    INSERT INTO customer_quotes (company_id, quote_number, client_id, customer_name, quote_date, expiry_date,
-      subtotal, tax_amount, total, notes, terms, created_by)
-    VALUES (${companyId}, ${quoteNumber}, ${input.clientId || null}, ${input.customerName}, ${qd},
-      ${input.expiryDate || null}, ${subtotal}, ${taxAmount}, ${total},
-      ${input.notes || null}, ${input.terms || null}, ${userId || null})
-    RETURNING *
-  `) as Row[];
+  // max+1 is not atomic: two concurrent creates read the same number. The
+  // unique index from migration 628 turns that silent duplicate into a 23505,
+  // and the loser re-reads and retries — the same savepoint-isolated retry the
+  // invoice paths use. Without the savepoint the unique violation poisons the
+  // request transaction withAuth opened for RLS and the retry's own SELECT
+  // returns "current transaction is aborted".
+  let quoteNumber = await nextQuoteNumber(companyId);
+  let rows: Row[] = [];
+  for (let attempt = 0; attempt < 5; attempt++) {
+    try {
+      rows = await withSavepoint(`quote_insert_${attempt}`, async () => (await sql`
+        INSERT INTO customer_quotes (company_id, quote_number, client_id, customer_name, quote_date, expiry_date,
+          subtotal, tax_amount, total, notes, terms, created_by)
+        VALUES (${companyId}, ${quoteNumber}, ${input.clientId || null}, ${input.customerName}, ${qd},
+          ${input.expiryDate || null}, ${subtotal}, ${taxAmount}, ${total},
+          ${input.notes || null}, ${input.terms || null}, ${userId || null})
+        RETURNING *
+      `) as Row[]);
+      break;
+    } catch (insertErr) {
+      // SQLSTATE, not message text — pg localises and rewords messages.
+      const code = (insertErr as { code?: string }).code;
+      if (code === '23505' && attempt < 4) {
+        quoteNumber = await nextQuoteNumber(companyId);
+        continue;
+      }
+      throw insertErr;
+    }
+  }
 
   const quote = mapQuote(rows[0]!);
   for (let i = 0; i < input.lines.length; i++) {
