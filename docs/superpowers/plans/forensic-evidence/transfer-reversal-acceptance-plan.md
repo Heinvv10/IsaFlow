@@ -10,3 +10,7 @@ Base 6559af16d, independently reviewed producer. Own only new bankTransferRevers
 6. Inject exact synthetic-company bank reset failure inside actual execution; catch inside request transaction and verify savepoint rollback of bank/journal/event/effect/approval state. Retry after removing fixture trigger succeeds.
 
 Shared-service acceptance does not establish feed-ID reader/adapter resolution or legacy auto-link safety. Tests use only the validated synthetic localhost fixture, with serialized database lease. Every fixture closes its pool.
+
+## Initial actual RED
+
+Committed tests 5d173ec12, selected first scenario only against source 6559af16d. Run 37fa3b terminated 1: one failed, ten skipped; fixture pool closed. Actual shared transfer preparation, mandatory independent approval and journal posting succeeded. Inverse preparation failed `Transfer source is no longer imported` at loadBankTransferState:23 through loadBankAllocationOriginal calling loadBankAllocationSources without postExecution. Durable log: forensic artifacts/transfer-reversal-initial-red.log. This is a business-path RED; remaining ten scenarios await root implementation and serialized full-suite verification.
