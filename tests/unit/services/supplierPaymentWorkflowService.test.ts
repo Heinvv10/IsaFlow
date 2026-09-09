@@ -42,6 +42,7 @@ vi.mock('@/modules/accounting/services/ap/supplierPaymentService', () => ({
   getSupplierPaymentById: (...args: unknown[]) => getSupplierPaymentById(...args),
 }));
 
+import { als } from '@/lib/als';
 import { sql } from '@/lib/neon';
 import { processSupplierPayment } from '@/modules/accounting/services/ap/supplierPaymentWorkflowService';
 
@@ -52,6 +53,19 @@ const FOREIGN_BANK_ACCT = 'gl-bank-belongs-to-company-b';
 const USER_ID = 'user-1';
 
 const sqlMock = sql as unknown as ReturnType<typeof vi.fn>;
+
+/**
+ * `lockSupplierPaymentForUpdate` takes `FOR UPDATE` on the payment before the
+ * status guard, so it needs an ALS request transaction and its locked SELECT is
+ * now the first `sql` call the service makes.
+ */
+const fakeClient = { query: vi.fn().mockResolvedValue({ rows: [] }) };
+function inRequestTx<T>(fn: () => Promise<T>): Promise<T> {
+  return als.run(
+    { client: fakeClient, userId: USER_ID, companyId: COMPANY_A, claims: {} } as never,
+    fn,
+  );
+}
 
 function makeApprovedPayment() {
   return {
@@ -89,12 +103,14 @@ describe('processSupplierPayment — bank account tenant isolation', () => {
   });
 
   it('scopes the bank-account lookup to companyId', async () => {
-    // call 0 = bank account lookup; call 1 = UPDATE supplier_payments RETURNING *
+    // call 0 = locked payment SELECT; 1 = bank account lookup;
+    // 2 = UPDATE supplier_payments RETURNING *
     sqlMock
+      .mockResolvedValueOnce([{ id: PAYMENT_ID, status: 'approved' }])
       .mockResolvedValueOnce([{ id: FOREIGN_BANK_ACCT }])
       .mockResolvedValueOnce([makeProcessedRow()]);
 
-    await processSupplierPayment(COMPANY_A, PAYMENT_ID, USER_ID);
+    await inRequestTx(() => processSupplierPayment(COMPANY_A, PAYMENT_ID, USER_ID));
 
     const bankLookup = sqlMock.mock.calls.find((args) =>
       /FROM\s+gl_accounts/i.test((args[0] as readonly string[]).join(' ')),
@@ -109,9 +125,11 @@ describe('processSupplierPayment — bank account tenant isolation', () => {
 
   it('fails closed when the bank account does not belong to the company', async () => {
     // Scoped lookup returns no row (foreign account filtered out by company_id).
-    sqlMock.mockResolvedValueOnce([]);
+    sqlMock
+      .mockResolvedValueOnce([{ id: PAYMENT_ID, status: 'approved' }])
+      .mockResolvedValueOnce([]);
 
-    await expect(processSupplierPayment(COMPANY_A, PAYMENT_ID, USER_ID)).rejects.toThrow(
+    await expect(inRequestTx(() => processSupplierPayment(COMPANY_A, PAYMENT_ID, USER_ID))).rejects.toThrow(
       /bank account not found/i,
     );
   });

@@ -14,7 +14,8 @@ import { defaultHumanMeta, actorMeta, type PostingActorOpts } from '../gl/journa
 import { getSystemAccount } from '../gl/systemAccountResolver';
 import { assertNoInactiveAccountLines } from '../gl/journalEntryPostingService';
 import { getPeriodStatusForDate } from '../gl/periodStatusService';
-import { getCustomerPaymentById } from './customerPaymentService';
+import { getCustomerPaymentById, mapPaymentRow } from './customerPaymentService';
+import { lockCustomerPaymentForUpdate } from '../core/paymentLock';
 import type { CustomerPayment } from '../../types/ar.types';
 import type { JournalLineInput } from '../../types/gl.types';
 
@@ -36,9 +37,20 @@ export async function confirmCustomerPayment(
   opts?: { postingAgent?: string },
 ): Promise<CustomerPayment> {
   try {
+    // Lock BEFORE the guard. `getCustomerPaymentById` is a plain SELECT, so two
+    // overlapping confirmations of one receipt both read 'draft', both post a
+    // DR Bank / CR AR journal and both add the allocation to
+    // `customer_invoices.amount_paid` (K-054). The lock is taken before any
+    // write on purpose: withAuth COMMITs on a 4xx, so a refusal raised after
+    // the journal was posted would persist the very duplicate it rejects.
+    const locked = await lockCustomerPaymentForUpdate(companyId, id);
+    if (!locked) throw new Error(`Payment ${id} not found`);
+    if (String(locked.status) !== 'draft') {
+      throw new Error(`Cannot confirm payment with status: ${String(locked.status)}`);
+    }
+
     const payment = await getCustomerPaymentById(companyId, id);
     if (!payment) throw new Error(`Payment ${id} not found`);
-    if (payment.status !== 'draft') throw new Error(`Cannot confirm payment with status: ${payment.status}`);
 
     // Auto-post GL: DR Bank, CR Accounts Receivable
     const arAccount = await getSystemAccount('receivable', companyId);
@@ -82,13 +94,17 @@ export async function confirmCustomerPayment(
       `;
     }
 
+    // `AND status = 'draft'` restates the guard at the write. The lock above
+    // already makes this unreachable; it stays so the invariant is enforced by
+    // the statement itself and not only by the caller's discipline.
     const updatedRows = (await sql`
       UPDATE customer_payments
       SET status = 'confirmed', confirmed_by = ${userId}::UUID, confirmed_at = NOW(),
           gl_journal_entry_id = ${je.id}::UUID
-      WHERE id = ${id} AND company_id = ${companyId}::UUID RETURNING *
+      WHERE id = ${id} AND company_id = ${companyId}::UUID AND status = 'draft' RETURNING *
     `) as Row[];
-    const updated = updatedRows[0] as Row;
+    const updated = updatedRows[0];
+    if (!updated) throw new Error(`Cannot confirm payment ${id}: it is no longer in draft status`);
 
     log.info('Confirmed customer payment', { id, journalEntryId: je.id }, 'accounting');
     return mapPaymentRow(updated);
@@ -105,11 +121,17 @@ export async function cancelCustomerPayment(
   reason?: string,
 ): Promise<CustomerPayment> {
   try {
+    // Same check-then-act as confirmCustomerPayment above, same remedy: lock
+    // the row before the guard so a second cancellation cannot reverse the
+    // journal and un-apply the allocations a second time.
+    const locked = await lockCustomerPaymentForUpdate(companyId, id);
+    if (!locked) throw new Error(`Payment ${id} not found`);
+    if (String(locked.status) !== 'confirmed') {
+      throw new Error(`Cannot cancel payment with status: ${String(locked.status)}`);
+    }
+
     const payment = await getCustomerPaymentById(companyId, id);
     if (!payment) throw new Error(`Payment ${id} not found`);
-    if (payment.status !== 'confirmed') {
-      throw new Error(`Cannot cancel payment with status: ${payment.status}`);
-    }
 
     // Reverse GL journal entry
     if (payment.glJournalEntryId) {
@@ -137,11 +159,13 @@ export async function cancelCustomerPayment(
       UPDATE customer_payments
       SET status = 'cancelled',
           description = COALESCE(description, '') || ${cancelNote}
-      WHERE id = ${id} AND company_id = ${companyId} RETURNING *
+      WHERE id = ${id} AND company_id = ${companyId} AND status = 'confirmed' RETURNING *
     `) as Row[];
+    const cancelled = updated[0];
+    if (!cancelled) throw new Error(`Cannot cancel payment ${id}: it is no longer confirmed`);
 
     log.info('Cancelled customer payment', { id, reason }, 'accounting');
-    return mapPaymentRow(updated[0]!);
+    return mapPaymentRow(cancelled);
   } catch (err) {
     log.error('Failed to cancel customer payment', { id, error: err }, 'accounting');
     throw err;
@@ -267,31 +291,4 @@ export async function postCustomerInvoiceToGL(
     log.error('Failed to post customer invoice to GL', { invoiceId, error: err }, 'accounting');
     throw err;
   }
-}
-
-// ── Private mapper ────────────────────────────────────────────────────────────
-import type { CustomerPaymentStatus } from '../../types/ar.types';
-
-function mapPaymentRow(row: Row): CustomerPayment {
-  return {
-    id: String(row.id),
-    paymentNumber: row.payment_number ? String(row.payment_number) : '',
-    clientId: String(row.client_id),
-    paymentDate: fmtDate(row.payment_date),
-    totalAmount: Number(row.total_amount),
-    paymentMethod: String(row.payment_method) as CustomerPayment['paymentMethod'],
-    bankReference: row.bank_reference ? String(row.bank_reference) : undefined,
-    bankAccountId: row.bank_account_id ? String(row.bank_account_id) : undefined,
-    description: row.description ? String(row.description) : undefined,
-    status: String(row.status) as CustomerPaymentStatus,
-    glJournalEntryId: row.gl_journal_entry_id ? String(row.gl_journal_entry_id) : undefined,
-    projectId: row.project_id ? String(row.project_id) : undefined,
-    createdBy: String(row.created_by),
-    confirmedBy: row.confirmed_by ? String(row.confirmed_by) : undefined,
-    confirmedAt: row.confirmed_at ? String(row.confirmed_at) : undefined,
-    createdAt: String(row.created_at),
-    updatedAt: String(row.updated_at),
-    clientName: row.client_name ? String(row.client_name) : undefined,
-    allocatedAmount: row.allocated_amount !== undefined ? Number(row.allocated_amount) : 0,
-  };
 }

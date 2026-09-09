@@ -11,6 +11,7 @@ import { createJournalEntry, postJournalEntry, reverseJournalEntry } from '../gl
 import { getSystemAccount } from '../gl/systemAccountResolver';
 import { defaultHumanMeta } from '../gl/journalEntryMeta';
 import { getSupplierPaymentById } from './supplierPaymentService';
+import { lockSupplierPaymentForUpdate } from '../core/paymentLock';
 import type { SupplierPayment } from '../../types/ap.types';
 import type { JournalLineInput } from '../../types/gl.types';
 type Row = DbRow;
@@ -21,18 +22,25 @@ export async function approveSupplierPayment(
   userId: string,
 ): Promise<SupplierPayment> {
   try {
-    const payment = await getSupplierPaymentById(companyId, id);
-    if (!payment) throw new Error(`Payment ${id} not found`);
-    if (payment.status !== 'draft') throw new Error(`Cannot approve payment with status: ${payment.status}`);
+    // AP mirror of confirmCustomerPayment (K-054/K-065): `getSupplierPaymentById`
+    // is a plain SELECT, so lock the row before the status guard and restate
+    // that status at the write.
+    const locked = await lockSupplierPaymentForUpdate(companyId, id);
+    if (!locked) throw new Error(`Payment ${id} not found`);
+    if (String(locked.status) !== 'draft') {
+      throw new Error(`Cannot approve payment with status: ${String(locked.status)}`);
+    }
 
     const rows = (await sql`
       UPDATE supplier_payments
       SET status = 'approved', approved_by = ${userId}::UUID, approved_at = NOW()
-      WHERE id = ${id} AND company_id = ${companyId}::UUID
+      WHERE id = ${id} AND company_id = ${companyId}::UUID AND status = 'draft'
       RETURNING *
     `) as Row[];
+    const approved = rows[0];
+    if (!approved) throw new Error(`Cannot approve payment ${id}: it is no longer in draft status`);
 
-    return mapPaymentRow(rows[0]!);
+    return mapPaymentRow(approved);
   } catch (err) {
     log.error('Failed to approve supplier payment', { id, error: err }, 'accounting');
     throw err;
@@ -53,9 +61,17 @@ export async function processSupplierPayment(
   opts?: { postingAgent?: string },
 ): Promise<SupplierPayment> {
   try {
+    // Lock BEFORE the guard and BEFORE any write: two overlapping requests to
+    // process one approved payment otherwise both post an
+    // `auto_supplier_payment` journal and both add the allocation to
+    // `supplier_invoices.amount_paid` (K-065). withAuth COMMITs on a 4xx, so a
+    // refusal raised after the journal was posted would persist the duplicate.
+    const locked = await lockSupplierPaymentForUpdate(companyId, id);
+    if (!locked) throw new Error(`Payment ${id} not found`);
+    if (String(locked.status) !== 'approved') throw new Error(`Payment must be approved before processing`);
+
     const payment = await getSupplierPaymentById(companyId, id);
     if (!payment) throw new Error(`Payment ${id} not found`);
-    if (payment.status !== 'approved') throw new Error(`Payment must be approved before processing`);
 
     const apAccount = await getSystemAccount('payable', companyId);
     const bankAccount = payment.bankAccountId
@@ -109,10 +125,11 @@ export async function processSupplierPayment(
       UPDATE supplier_payments
       SET status = 'processed', processed_at = NOW(),
           gl_journal_entry_id = ${journalEntry.id}::UUID
-      WHERE id = ${id} AND company_id = ${companyId}::UUID
+      WHERE id = ${id} AND company_id = ${companyId}::UUID AND status = 'approved'
       RETURNING *
     `) as Row[];
-    const updated = updatedRows[0] as Row;
+    const updated = updatedRows[0];
+    if (!updated) throw new Error(`Cannot process payment ${id}: it is no longer approved`);
 
     log.info('Processed supplier payment', { id, journalEntryId: journalEntry.id }, 'accounting');
     return mapPaymentRow(updated);

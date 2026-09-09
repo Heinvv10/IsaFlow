@@ -180,7 +180,11 @@ export {
   postCustomerInvoiceToGL,
 } from './customerPaymentAllocationService';
 
-function mapPaymentRow(row: Row): CustomerPayment {
+/**
+ * Exported for customerPaymentAllocationService, which was split out of this
+ * file for the 300-line limit and carried a byte-identical private copy.
+ */
+export function mapPaymentRow(row: Row): CustomerPayment {
   return {
     id: String(row.id),
     paymentNumber: row.payment_number ? String(row.payment_number) : '',
