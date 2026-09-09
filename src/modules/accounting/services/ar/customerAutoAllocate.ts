@@ -24,6 +24,7 @@ import {
   applyReceiptPlan,
 } from './receiptApplicationService';
 import { journalIsInAPeriod } from '../shared/journalPeriodVisibility';
+import { resolveUserUuid } from '../gl/journalEntryCrudService';
 import {
   EPS,
   parseAutoAllocateStrategy,
@@ -146,4 +147,70 @@ export async function autoApplyCustomerReceipt(args: {
     unappliedRemainder: plan.unappliedAfter,
     strategy,
   };
+}
+
+/**
+ * Create the receipt document for a customer bank line, and apply it when the
+ * customer says to.
+ *
+ * The AR twin of `recordSupplierBankPayment`, and needed for the same reason.
+ * `allocateTransaction` inserts the `customer_payments` row itself, so the
+ * ATTENDED path has always had one — but `autoPostRuleLine` posts its OWN
+ * journal and never called in here, so an unattended rule sweep credited
+ * Accounts Receivable with no receipt behind any of it: cash on the control
+ * account that no statement, no `list_unapplied_receipts` and no apply tool can
+ * reach, while the customer still reads as owing the full invoice.
+ *
+ * `journalEntryId` is the journal the caller has ALREADY posted for this line —
+ * the receipt carries it so the pair can be reversed together. NO JOURNAL POSTS
+ * HERE, and nothing is caught: see this file's header.
+ */
+export async function recordCustomerBankReceipt(args: {
+  companyId: string;
+  customerId: string;
+  bankTxId: string;
+  bankAccountId: string;
+  journalEntryId: string;
+  /** The absolute value of the bank line. */
+  amount: number;
+  paymentDate: string;
+  description: string;
+  userId: string;
+}): Promise<CustomerReceiptApplication & { paymentId: string }> {
+  const {
+    companyId, customerId, bankTxId, bankAccountId, journalEntryId,
+    amount, paymentDate, description, userId,
+  } = args;
+
+  // `created_by` is uuid-typed and NOT NULL, and a GoTrue user id is not always
+  // uuid-shaped — the same resolution the AP twin does.
+  const createdBy = await resolveUserUuid(userId);
+
+  // `confirmed`, matching the attended path: the journal has posted, so the
+  // cash is in the ledger and a `draft` receipt would be refused by
+  // `planReceiptApplication` as having no journal behind it.
+  const paymentRows = (await sql`
+    INSERT INTO customer_payments (
+      company_id, client_id, payment_date, total_amount, payment_method,
+      bank_reference, bank_account_id, description, status,
+      gl_journal_entry_id, created_by, confirmed_by, confirmed_at
+    ) VALUES (
+      ${companyId}::UUID, ${customerId}::UUID, ${paymentDate}::DATE,
+      ${amount}, 'eft',
+      ${bankTxId}, ${bankAccountId}::UUID, ${description}, 'confirmed',
+      ${journalEntryId}::UUID, ${createdBy}::UUID, ${createdBy}::UUID, NOW()
+    )
+    RETURNING id
+  `) as DbRow[];
+  const paymentId = String(paymentRows[0]!.id);
+
+  const applied = await autoApplyCustomerReceipt({
+    companyId, customerId, paymentId, journalEntryId, amount, userId,
+  });
+  if (applied.strategy === 'off') {
+    log.info('Customer bank receipt recorded, left unapplied', {
+      bankTxId, customerId, paymentId, amount,
+    }, 'accounting');
+  }
+  return { ...applied, paymentId };
 }

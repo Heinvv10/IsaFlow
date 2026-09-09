@@ -265,6 +265,7 @@ export async function applyRules(
               ? ruleAccountIsBank.get(ruleGlAccountId) : false,
             bankGlAccountId: bankGlAccountId!, apAccountId, arAccountId,
             supplierName, supplierId: ruleSupplierId ?? null, customerName,
+            customerId: ruleClientId ?? null,
           }));
         } catch (lineErr) {
           // Another request is holding this row. One contended transaction must

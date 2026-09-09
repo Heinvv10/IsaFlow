@@ -1,0 +1,40 @@
+K-070 — GREEN
+
+Integration (real PostgreSQL fixture, DATABASE_URL sourced):
+  bun run test:integration -- tests/integration/k070-customer-rule-no-ar-subledger.int.test.ts
+  Test Files  1 passed (1)
+  Tests  5 passed (5)
+    · creates the receipt, applies it oldest-first, and leaves the journal balanced
+    · leaves a second company's customer and invoice untouched
+    · does not create a second receipt when the same line is swept again
+    · creates no receipt for a customer REFUND, which is money going out
+    · records the receipt but applies nothing when the customer opted out
+
+MUTATION CHECK. The production guard in bankRuleAutoPostLine.ts was temporarily
+changed to `if (false && allocType === 'customer' && customerId && isDeposit)`
+and the same file re-run:
+  Tests  2 failed | 3 passed (5)
+    × creates the receipt, applies it oldest-first, and leaves the journal balanced
+    × records the receipt but applies nothing when the customer opted out
+The three that stayed green are the guard cases (other tenant, re-sweep, refund),
+which assert that NOTHING happens and so cannot go red on removal. The file was
+restored from a byte copy afterwards and re-verified (`grep -c "if (false"` = 0).
+
+FULL UNIT SUITE (no DATABASE_URL in the environment): `bunx vitest run`
+  Test Files  5 failed | 787 passed | 36 skipped (828)
+  Tests  10 failed | 9428 passed | 234 skipped (9672)
+The 10 failures are `Error: Test timed out in 10000ms` on a box running many
+parallel agent sessions; the failing set differed between two runs (14 failures
+across 8 files, then 10 across 5) and every named file passes in isolation:
+  bunx vitest run tests/unit/services/bank/bankAllocationDateShift.test.ts \
+    tests/unit/services/bankAllocationService.test.ts \
+    tests/unit/components/trackerExclusion.test.ts \
+    tests/unit/services/bank/bankRuleSupplierDocument.test.ts \
+    tests/unit/services/ar/customerAutoAllocate.test.ts
+  Test Files  5 passed (5)   Tests  22 passed (22)
+  bunx vitest run tests/unit/services/bank/bankAllocationUnwind.test.ts \
+    tests/unit/services/cashFlowReport.test.ts
+  Test Files  2 passed (2)   Tests  17 passed (17)
+
+bunx tsc --noEmit            → exit 0, no output
+bunx eslint <3 changed src>  → exit 0, no output

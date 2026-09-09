@@ -10,6 +10,7 @@
 import { sql } from '@/lib/neon';
 import { fmtDate } from '@/lib/fmtDate';
 import { recordSupplierBankPayment } from '../ap/supplierAutoAllocate';
+import { recordCustomerBankReceipt } from '../ar/customerAutoAllocate';
 import {
   createJournalEntry,
   postJournalEntry,
@@ -70,12 +71,18 @@ export interface AutoPostLineInput {
    */
   supplierId: string | null;
   customerName: string | null;
+  /**
+   * The rule's customer. Needed as well as the NAME for the same reason
+   * `supplierId` is: this path creates the receipt DOCUMENT for the cash.
+   */
+  customerId: string | null;
 }
 
 export async function autoPostRuleLine(input: AutoPostLineInput): Promise<AutoPostOutcome> {
   const {
     companyId, userId, tx, rule, ruleName, allocType, ruleGlAccountId,
     bankGlAccountId, apAccountId, arAccountId, supplierName, supplierId, customerName,
+    customerId,
   } = input;
 
   // findMatchingTxs read every candidate in one query, possibly seconds
@@ -245,6 +252,29 @@ export async function autoPostRuleLine(input: AutoPostLineInput): Promise<AutoPo
       await recordSupplierBankPayment({
         companyId,
         supplierId,
+        bankTxId: String(tx.id),
+        bankAccountId: bankGlAccountId,
+        journalEntryId: je.id,
+        amount: totalAmount,
+        paymentDate: entryDate,
+        description: entryDesc,
+        userId,
+      });
+    }
+
+    // THE AR MIRROR OF THE BLOCK ABOVE, missing for exactly the same reason:
+    // this function posts its own journal, so the `customer_payments` row
+    // `allocateTransaction` inserts was never created here. A sweep credited
+    // Accounts Receivable hundreds of times with no receipt behind any of it —
+    // cash on the control account that no statement, no
+    // `list_unapplied_receipts` and no apply tool can reach, while the customer
+    // still reads as owing the full invoice. `isDeposit` gates it as
+    // `!isDeposit` gates the supplier arm: a customer REFUND is money going out
+    // and is not a receipt. Not caught, same as above.
+    if (allocType === 'customer' && customerId && isDeposit) {
+      await recordCustomerBankReceipt({
+        companyId,
+        customerId,
         bankTxId: String(tx.id),
         bankAccountId: bankGlAccountId,
         journalEntryId: je.id,
