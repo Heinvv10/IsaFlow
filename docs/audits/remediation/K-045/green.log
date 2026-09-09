@@ -1,0 +1,17 @@
+=== GREEN (K-045, 4 tests) ===
+ Test Files  1 passed (1)
+      Tests  4 passed (4)
+
+=== M1: remove the supplier_invoices UNION branch ===
+⎯⎯⎯⎯⎯⎯⎯ Failed Tests 2 ⎯⎯⎯⎯⎯⎯⎯
+ Test Files  1 failed (1)
+      Tests  2 failed | 2 passed (4)
+
+=== M2: drop the company_id predicate from the new branch (tenant leak) ===
+⎯⎯⎯⎯⎯⎯⎯ Failed Tests 1 ⎯⎯⎯⎯⎯⎯⎯
+ Test Files  1 failed (1)
+      Tests  1 failed | 3 passed (4)
+
+=== restored; GREEN again ===
+ Test Files  1 passed (1)
+      Tests  4 passed (4)

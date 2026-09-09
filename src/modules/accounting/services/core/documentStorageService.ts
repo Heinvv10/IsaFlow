@@ -83,6 +83,12 @@ export function mapRow(
 export async function verifyEntityOwnership(entityId: string, companyId: string): Promise<boolean> {
   const [owner] = await sql`
     SELECT 1 AS ok FROM sage_supplier_invoices WHERE id = ${entityId}::uuid AND company_id = ${companyId}
+    -- The LIVE AP bill table, alongside the Sage staging one. Only
+    -- sage_supplier_invoices was unioned, so entity_type 'supplier_invoice'
+    -- resolved for a migrated bill and not for a natively captured one: the
+    -- upload route refused it (documents.ts:118) and listEntityDocuments
+    -- answered entity_not_found, so a real bill could carry no proof at all.
+    UNION ALL SELECT 1 FROM supplier_invoices WHERE id = ${entityId}::uuid AND company_id = ${companyId}
     UNION ALL SELECT 1 FROM customer_invoices WHERE id = ${entityId}::uuid AND company_id = ${companyId}
     UNION ALL SELECT 1 FROM supplier_payments WHERE id = ${entityId}::uuid AND company_id = ${companyId}
     UNION ALL SELECT 1 FROM customer_payments WHERE id = ${entityId}::uuid AND company_id = ${companyId}
