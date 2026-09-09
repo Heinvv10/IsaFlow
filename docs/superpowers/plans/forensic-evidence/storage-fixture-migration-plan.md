@@ -28,3 +28,13 @@ Initial state: exact plan/source audit only. Existing raw column uses identified
 - All touched test files remain under300lines. Final sourceTS/scoped supported lint slot not yet requested/granted; tests are outside the repository typed ESLint project, so their execution evidence is actual Vitest PG. No transport/production verification claimed.
 
 SourceTS25487 terminal0; heavy slot returned. Root independently reviewing exact fixture089aaa71f againstb7af33e9d. Final combined actual acceptance remains queued behind invoice source correction and central DB lease; no process left running.
+
+## Final accepted invoice source and capture fixtures
+
+Root independently reviewed invoice sourcef5b76b6c7 and permitted its exact tests/source/ledger stack. Cherried b829288a2,c6345056f,f5b76b6c7,3ace1f44b,3765144d5 as2b1e44562,14097ac74,160a19924,4ae55053e,e0540f1dd; skipped duplicatebd37fixture. All source edits remain root/invoice-worker authored dependencies.
+
+PG41450 terminal0:119tests across11 serialized suites GREEN after actual invoice source repair. Durable storage-fixtures-final-combined.log. Includes original six source/approval suites, bank allocation, payment release, captured source/consumer411 and new invoice evidence411.
+
+Remaining dependent capture audit found two raw-only seeds. Baseline87697:23pass1fail; actual snapshot statement preparation refused absent storage. Converted both auditSnapshotCapture seeds to shared actualHTTP. Schema-only bankStatementAttestationSchema seed remained passing until a new test-first transactional411 column drop reproduced42703; removed raw payload field while preserving deliberate metadata/FK-only assertions. AlwaysROLLBACK restores schema, no persistent migration.
+
+PG11520 terminal0:24capture/schema tests GREEN, storage-fixtures-capture-schema-green.log. This adds to119tests for143actual tests across two final serialized runs on unchanged production source. All pools and local servers closed and DB lease returned. No remaining raw-only seeds found in controls tests; remaining references are valid hash/size metadata or deliberate transactional column-drop regressions. Final two-fixture correction awaits independent named review. No finalCI, external provider integration or production object storage claim.
