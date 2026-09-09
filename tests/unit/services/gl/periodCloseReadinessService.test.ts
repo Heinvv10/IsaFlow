@@ -11,7 +11,9 @@
  *  7. Sub-ledger negative balance (−1000 vs −1000.005, within tolerance).
  *  8. getCloseReadiness returns null when period not found.
  *  9. SQL shape: bank check filters status IN ('imported','matched') — not NOT IN.
- * 10. SQL shape: AR check includes 'sent' status.
+ * 10. SQL shape: both sub-ledger checks are AS AT period end — the population
+ *     excludes only what never reached the GL and what the GL has reversed,
+ *     and the settlement rewind is called with the period end date.
  * 11. SQL shape: each check references its expected table.
  * 12. Promise.allSettled isolation: one check throwing → others still report.
  * 13. Fix-link hrefs correct for each failing check.
@@ -28,10 +30,23 @@
 import { describe, it, expect, vi, beforeEach, afterEach, type MockedFunction } from 'vitest';
 
 vi.mock('@/lib/neon', () => ({
-  sql: vi.fn(),
+  // `unsafe` is part of the real client: the sub-ledger checks splice the
+  // point-in-time paid expression through it.
+  sql: Object.assign(vi.fn(), { unsafe: vi.fn((frag: string) => frag) }),
   // withSavepoint degrades to a plain fn() call when there is no request tx
   // (as in these unit tests and prod cron paths) — it just runs the check.
   withSavepoint: vi.fn((_name: string, fn: () => Promise<unknown>) => fn()),
+}));
+// The settlement rewind is a NESTED `sql` fragment. Left real, it would call
+// the mocked `sql` several times per statement and eat the queued responses,
+// silently handing invoice rows to a fragment. It is stubbed here so the queue
+// stays one entry per statement; its behaviour is proven against Postgres in
+// tests/integration/k050-close-readiness-as-at-subledger.int.test.ts, and the
+// date it is called with is asserted below.
+vi.mock('@/modules/accounting/services/shared/agingRewind', () => ({
+  rewindAmount: vi.fn(() => ({ rewind: 'fragment' })),
+  effectivePaidExpr: vi.fn((side: 'ar' | 'ap') =>
+    `COALESCE(${side === 'ar' ? 'ci' : 'si'}.amount_paid, 0)`),
 }));
 vi.mock('@/lib/logger', () => ({
   log: { info: vi.fn(), error: vi.fn(), warn: vi.fn() },
@@ -41,6 +56,7 @@ vi.mock('@/modules/accounting/services/gl/fiscalPeriodService', () => ({
 }));
 
 import { sql, withSavepoint } from '@/lib/neon';
+import { rewindAmount } from '@/modules/accounting/services/shared/agingRewind';
 import { log } from '@/lib/logger';
 import { getFiscalPeriodById } from '@/modules/accounting/services/gl/fiscalPeriodService';
 import { getCloseReadiness } from '@/modules/accounting/services/gl/periodCloseReadinessService';
@@ -545,7 +561,9 @@ describe('arSubLedgerCheck', () => {
     expect(item.status).toBe('pass');
   });
 
-  it("SQL includes 'sent' in AR status filter", async () => {
+  it('AR population excludes only what never reached the GL or was reversed', async () => {
+    // NOT the open-status set: 'paid' is excluded only by TODAY's settlement,
+    // which is exactly what the rewind undoes. Keeping it out is the defect.
     mockSql
       .mockResolvedValueOnce([{ ar_total: '0' }])
       .mockResolvedValueOnce([{ gl_balance: '0' }]);
@@ -553,7 +571,19 @@ describe('arSubLedgerCheck', () => {
 
     const invoiceQueryTemplate = mockSql.mock.calls[0]![0] as TemplateStringsArray;
     const invoiceQuery = invoiceQueryTemplate.join('?');
-    expect(invoiceQuery).toContain("'sent'");
+    expect(invoiceQuery).toContain("NOT IN ('draft', 'pending_approval', 'cancelled')");
+    expect(invoiceQuery).not.toContain("IN ('approved', 'sent', 'partially_paid', 'overdue')");
+  });
+
+  it('rewinds the AR sub-ledger to the period end date, not to today', async () => {
+    mockSql
+      .mockResolvedValueOnce([{ ar_total: '0' }])
+      .mockResolvedValueOnce([{ gl_balance: '0' }]);
+    await arSubLedgerCheck(COMPANY_A, PERIOD);
+
+    expect(rewindAmount).toHaveBeenCalledWith(
+      expect.objectContaining({ companyId: COMPANY_A, asAtStr: PERIOD.endDate, side: 'ar' }),
+    );
   });
 
   it('SQL references customer_invoices and gl_journal_lines', async () => {
@@ -568,14 +598,17 @@ describe('arSubLedgerCheck', () => {
     expect(glTemplate.join('?')).toContain('gl_journal_lines');
   });
 
-  it('company_id is first interpolated arg in both SQL calls', async () => {
+  it('company_id is interpolated into both SQL calls', async () => {
     mockSql
       .mockResolvedValueOnce([{ ar_total: '0' }])
       .mockResolvedValueOnce([{ gl_balance: '0' }]);
     await arSubLedgerCheck(COMPANY_A, PERIOD);
 
-    expect(mockSql.mock.calls[0]![1]).toBe(COMPANY_A);
-    expect(mockSql.mock.calls[1]![1]).toBe(COMPANY_A);
+    // Membership, not position: the sub-ledger query interpolates the paid
+    // expression and the rewind fragment before it reaches the WHERE clause.
+    for (const call of mockSql.mock.calls) {
+      expect((call as unknown[]).slice(1)).toContain(COMPANY_A);
+    }
   });
 });
 
@@ -618,7 +651,9 @@ describe('apSubLedgerCheck', () => {
     expect(item.status).toBe('fail');
   });
 
-  it("SQL does NOT include 'overdue' in AP status filter", async () => {
+  it('AP population excludes only what never reached the GL or was reversed', async () => {
+    // 'paid' is excluded only by today's settlement and 'disputed' is still
+    // owed, so both belong in an as-at population.
     mockSql
       .mockResolvedValueOnce([{ ap_total: '0' }])
       .mockResolvedValueOnce([{ gl_balance: '0' }]);
@@ -626,10 +661,21 @@ describe('apSubLedgerCheck', () => {
 
     const invTemplate = mockSql.mock.calls[0]![0] as TemplateStringsArray;
     const invQuery = invTemplate.join('?');
-    expect(invQuery).not.toContain("'overdue'");
-    // Must include approved and partially_paid
-    expect(invQuery).toContain("'approved'");
-    expect(invQuery).toContain("'partially_paid'");
+    expect(invQuery).toContain("NOT IN ('draft', 'pending_approval', 'cancelled')");
+    expect(invQuery).not.toContain("IN ('approved', 'partially_paid')");
+    // The GENERATED `balance` column is total_amount - CURRENT amount_paid.
+    expect(invQuery).not.toContain('SUM(si.balance)');
+  });
+
+  it('rewinds the AP sub-ledger to the period end date, not to today', async () => {
+    mockSql
+      .mockResolvedValueOnce([{ ap_total: '0' }])
+      .mockResolvedValueOnce([{ gl_balance: '0' }]);
+    await apSubLedgerCheck(COMPANY_A, PERIOD);
+
+    expect(rewindAmount).toHaveBeenCalledWith(
+      expect.objectContaining({ companyId: COMPANY_A, asAtStr: PERIOD.endDate, side: 'ap' }),
+    );
   });
 
   it('SQL references supplier_invoices and gl_journal_lines', async () => {
@@ -644,14 +690,17 @@ describe('apSubLedgerCheck', () => {
     expect(glTemplate.join('?')).toContain('gl_journal_lines');
   });
 
-  it('company_id is first interpolated arg in both SQL calls', async () => {
+  it('company_id is interpolated into both SQL calls', async () => {
     mockSql
       .mockResolvedValueOnce([{ ap_total: '0' }])
       .mockResolvedValueOnce([{ gl_balance: '0' }]);
     await apSubLedgerCheck(COMPANY_A, PERIOD);
 
-    expect(mockSql.mock.calls[0]![1]).toBe(COMPANY_A);
-    expect(mockSql.mock.calls[1]![1]).toBe(COMPANY_A);
+    // Membership, not position: the sub-ledger query interpolates the paid
+    // expression and the rewind fragment before it reaches the WHERE clause.
+    for (const call of mockSql.mock.calls) {
+      expect((call as unknown[]).slice(1)).toContain(COMPANY_A);
+    }
   });
 });
 

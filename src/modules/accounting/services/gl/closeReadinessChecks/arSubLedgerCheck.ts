@@ -4,8 +4,18 @@
  * Compares open customer invoice balances (sub-ledger) against the posted
  * receivable GL control account balance.
  *
- * AR_OPEN_STATUSES = ['approved', 'sent', 'partially_paid', 'overdue']
- * Canonical set per src/lib/constants/invoiceStatuses.ts and debtorsManagerService.
+ * BOTH SIDES ARE AS AT period end. The GL side always was (`je.entry_date <=
+ * endDate`); the sub-ledger side used to read `ci.status` and `ci.amount_paid`
+ * as they stand TODAY, so an invoice raised inside the period and settled after
+ * it left the sub-ledger sum while its GL debit stayed inside the window — a
+ * variance equal to every post-period receipt. The rewind is the same one the
+ * aging reports and the AR subledger use (services/shared/agingRewind.ts), so
+ * there is one answer to "what was owed on a date".
+ *
+ * The status set is therefore no longer the OPEN set: 'paid' is excluded only
+ * by today's settlement, which is exactly what is being rewound. What is left
+ * out is what never reached the GL ('draft', 'pending_approval') and what the
+ * GL has had reversed ('cancelled').
  *
  * account_subtype = 'receivable' is the canonical seeded value
  * (see migrations 204, 254 and migrationValidationService.ts).
@@ -13,6 +23,8 @@
 
 import { sql } from '@/lib/neon';
 import type { DbRow } from '@/lib/neon';
+import { fmtDate } from '@/lib/fmtDate';
+import { effectivePaidExpr, rewindAmount } from '../../shared/agingRewind';
 import type { ChecklistItem } from '../periodCloseReadinessService';
 
 type Row = DbRow;
@@ -27,14 +39,22 @@ export async function arSubLedgerCheck(
   companyId: string,
   period: { endDate: string },
 ): Promise<ChecklistItem> {
-  // AR sub-ledger: sum of open customer invoice balances as of period end.
-  // Uses canonical AR_OPEN_STATUSES; 'sent' is required — invoices emailed but
-  // unpaid are outstanding and must be included.
+  // Both bounds of the rewind window come from the SAME clock, never
+  // CURRENT_DATE: the session is UTC and the business runs UTC+2, so for two
+  // hours every night CURRENT_DATE is the previous day and settlement dated
+  // today would silently drop out of the window.
+  const todayStr = fmtDate(new Date());
+  const paid = effectivePaidExpr('ar');
+
+  // AR sub-ledger: customer invoice balances AS AT period end.
   const invRows = (await sql`
-    SELECT COALESCE(SUM(ci.total_amount - COALESCE(ci.amount_paid, 0)), 0) AS ar_total
+    SELECT COALESCE(SUM(ci.total_amount - ${sql.unsafe(paid)}), 0) AS ar_total
     FROM customer_invoices ci
+    LEFT JOIN LATERAL (
+      ${rewindAmount({ companyId, asAtStr: period.endDate, todayStr, side: 'ar' })}
+    ) unpaid ON TRUE
     WHERE ci.company_id = ${companyId}::UUID
-      AND ci.status IN ('approved', 'sent', 'partially_paid', 'overdue')
+      AND ci.status NOT IN ('draft', 'pending_approval', 'cancelled')
       AND ci.invoice_date <= ${period.endDate}::date
   `) as Row[];
 
@@ -62,7 +82,7 @@ export async function arSubLedgerCheck(
       key: 'ar_ties',
       label: 'AR sub-ledger ties to GL',
       status: 'pass',
-      reason: `AR sub-ledger (R${arTotal.toFixed(2)}) matches GL receivable control account.`,
+      reason: `AR sub-ledger as at period end (R${arTotal.toFixed(2)}) matches GL receivable control account.`,
       fixHref: '/accounting/customer-invoices',
     };
   }
@@ -71,7 +91,7 @@ export async function arSubLedgerCheck(
     key: 'ar_ties',
     label: 'AR sub-ledger ties to GL',
     status: diff > SUB_LEDGER_FAIL_THRESHOLD ? 'fail' : 'warn',
-    reason: `AR sub-ledger R${arTotal.toFixed(2)} vs GL receivable R${glBalance.toFixed(2)} — difference R${diff.toFixed(2)}.`,
+    reason: `AR sub-ledger as at period end R${arTotal.toFixed(2)} vs GL receivable R${glBalance.toFixed(2)} — difference R${diff.toFixed(2)}.`,
     fixHref: '/accounting/customer-invoices',
   };
 }

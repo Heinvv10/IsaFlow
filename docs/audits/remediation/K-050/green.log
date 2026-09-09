@@ -1,0 +1,44 @@
+### Integration (real Postgres, fixture DB) — with the fix
+ RUN  v4.1.2 /home/hein/Workspace/IsaFlow/.worktrees/fix-K-050
+
+
+ Test Files  1 passed (1)
+      Tests  7 passed (7)
+   Start at  11:49:27
+   Duration  3.51s (transform 856ms, setup 0ms, import 1.33s, tests 1.36s, environment 0ms)
+
+
+### Unit — periodCloseReadinessService.test.ts (no DATABASE_URL)
+ Test Files  1 passed (1)
+      Tests  53 passed (53)
+
+### Full unit suite, `env -u DATABASE_URL bunx vitest run`
+ with the fix : Test Files 5 failed | 787 passed | 36 skipped (828)
+                Tests      10 failed | 9430 passed | 234 skipped (9674)
+ origin/master: Test Files 5 failed | 787 passed | 36 skipped (828)
+   (baseline)   Tests      11 failed | 9427 passed | 234 skipped (9672)
+ Pre-existing failures, identical on both: bankAllocationService,
+ bank/bankAllocationDateShift, bank/bankAllocationUnwind, cashFlowReport.
+ trackerExclusion.test.ts also failed in the fixed run and passes on its own
+ (3/3) — flaky under full-suite parallelism, unrelated to this change.
+
+### Mutation checks
+ 1. Production files reverted to origin/master, tests re-run:
+      integration  4 failed | 3 passed (7)
+        x ties AR to the GL as at period end when the invoice was settled after it
+        x ties AP to the GL as at period end when the bill was paid after it
+        x ignores a credit note approved after period end
+        x keeps a credit note that was in force at period end and cancelled since
+      unit         4 failed | 49 passed (53)
+        x AR/AP population excludes only what never reached the GL or was reversed
+        x rewinds the AR/AP sub-ledger to the period end date, not to today
+    Both restored afterwards.
+ 2. Date boundary. agingRewind's `payment_date > asAt` mutated to `>=`:
+      integration  2 failed | 5 passed (7)
+        x ties AR to the GL as at period end when the invoice was settled after it
+        x drops an invoice receipted ON period end from both sides
+    agingRewind.ts restored (git diff clean).
+
+### Gates
+ bunx tsc --noEmit                  exit 0 (33s)
+ bunx eslint <two changed src files> exit 0

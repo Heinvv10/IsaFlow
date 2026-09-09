@@ -4,10 +4,17 @@
  * Compares open supplier invoice balances (sub-ledger) against the posted
  * payable GL control account balance.
  *
- * AP_OPEN_STATUSES = ['approved', 'partially_paid']
- * Canonical set per src/lib/constants/invoiceStatuses.ts.
- * Note: supplier_invoices do NOT use an 'overdue' status — past-due invoices
- * remain 'approved' in this system (see AP_OPEN_STATUSES comment).
+ * BOTH SIDES ARE AS AT period end. The GL side always was (`je.entry_date <=
+ * endDate`); the sub-ledger side used to read `si.status` and the GENERATED
+ * `si.balance` (total_amount - CURRENT amount_paid), so an invoice raised
+ * inside the period and paid after it left the sub-ledger sum while its GL
+ * credit stayed inside the window. The rewind is the same one the aging
+ * reports and the AP subledger use (services/shared/agingRewind.ts).
+ *
+ * The status set is therefore no longer the OPEN set: 'paid' is excluded only
+ * by today's settlement, which is exactly what is being rewound, and
+ * 'disputed' is still owed. What is left out is what never reached the GL
+ * ('draft', 'pending_approval') and what the GL has had reversed ('cancelled').
  *
  * account_subtype = 'payable' is the canonical seeded value
  * (see migrations 204, 254 and migrationValidationService.ts).
@@ -15,6 +22,8 @@
 
 import { sql } from '@/lib/neon';
 import type { DbRow } from '@/lib/neon';
+import { fmtDate } from '@/lib/fmtDate';
+import { effectivePaidExpr, rewindAmount } from '../../shared/agingRewind';
 import type { ChecklistItem } from '../periodCloseReadinessService';
 
 type Row = DbRow;
@@ -29,14 +38,20 @@ export async function apSubLedgerCheck(
   companyId: string,
   period: { endDate: string },
 ): Promise<ChecklistItem> {
-  // AP sub-ledger: sum of open supplier invoice balances as of period end.
-  // Uses canonical AP_OPEN_STATUSES = ['approved', 'partially_paid'].
-  // 'overdue' is intentionally excluded — supplier invoices don't use that status.
+  // Both bounds of the rewind window come from the SAME clock, never
+  // CURRENT_DATE — see the AR check for why.
+  const todayStr = fmtDate(new Date());
+  const paid = effectivePaidExpr('ap');
+
+  // AP sub-ledger: supplier invoice balances AS AT period end.
   const invRows = (await sql`
-    SELECT COALESCE(SUM(si.balance), 0) AS ap_total
+    SELECT COALESCE(SUM(si.total_amount - ${sql.unsafe(paid)}), 0) AS ap_total
     FROM supplier_invoices si
+    LEFT JOIN LATERAL (
+      ${rewindAmount({ companyId, asAtStr: period.endDate, todayStr, side: 'ap' })}
+    ) unpaid ON TRUE
     WHERE si.company_id = ${companyId}::UUID
-      AND si.status IN ('approved', 'partially_paid')
+      AND si.status NOT IN ('draft', 'pending_approval', 'cancelled')
       AND si.invoice_date <= ${period.endDate}::date
   `) as Row[];
 
@@ -64,7 +79,7 @@ export async function apSubLedgerCheck(
       key: 'ap_ties',
       label: 'AP sub-ledger ties to GL',
       status: 'pass',
-      reason: `AP sub-ledger (R${apTotal.toFixed(2)}) matches GL payable control account.`,
+      reason: `AP sub-ledger as at period end (R${apTotal.toFixed(2)}) matches GL payable control account.`,
       fixHref: '/accounting/supplier-invoices',
     };
   }
@@ -73,7 +88,7 @@ export async function apSubLedgerCheck(
     key: 'ap_ties',
     label: 'AP sub-ledger ties to GL',
     status: diff > SUB_LEDGER_FAIL_THRESHOLD ? 'fail' : 'warn',
-    reason: `AP sub-ledger R${apTotal.toFixed(2)} vs GL payable R${glBalance.toFixed(2)} — difference R${diff.toFixed(2)}.`,
+    reason: `AP sub-ledger as at period end R${apTotal.toFixed(2)} vs GL payable R${glBalance.toFixed(2)} — difference R${diff.toFixed(2)}.`,
     fixHref: '/accounting/supplier-invoices',
   };
 }
