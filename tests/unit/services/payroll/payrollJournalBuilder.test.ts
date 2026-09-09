@@ -129,28 +129,37 @@ describe('buildPayrollJournalPlan — the employment cost the ledger never sees'
   });
 });
 
-describe('buildPayrollJournalPlan — ETI unbalances the journal, and the plan says so', () => {
-  // FINDING, not a bug in this builder. postPayrollRunJournal subtracts ETI
-  // from the labour DEBIT and credits it nowhere, so credits exceed debits by
-  // exactly the ETI every time. Algebraically:
-  //   credits = paye + uif + sdl + net + (gross − paye − employeeUif − net)
+describe('buildPayrollJournalPlan — a run claiming ETI', () => {
+  // This block asserted the OPPOSITE until K-079: the builder subtracted ETI
+  // from the labour DEBIT and credited it nowhere, so credits exceeded debits
+  // by exactly the ETI, the builder raised its own 'unbalanced' blocker, and
+  // the run sat approved with no journal and no route to one. Algebraically:
+  //   credits = paye + uif + sdl + net + (gross - paye - employeeUif - net)
   //           = gross + employerUif + sdl
-  //   debits  = gross + employerUif + sdl − eti
-  // ETI is an offset against PAYE remitted to SARS, so the correct treatment
-  // reduces CR 2140, not DR 5200. Every one of the 86 production pay runs has
-  // total_eti = 0.00, which is why nobody has hit it — but the ETI engine
-  // exists, and the first run that claims ETI will fail to post.
-  //
-  // The plan reports what WOULD happen rather than quietly correcting it: a
-  // dry run that balanced a journal the live path rejects is worse than no dry
-  // run. Changing the poster's accounting treatment is a decision for a human.
-  it('reports the unbalanced blocker, and the gap is exactly the ETI', async () => {
+  //   debits  = gross + employerUif + sdl - eti
+  // ETI is an offset against the PAYE remitted to SARS, so the reduction
+  // belongs on CR 2140, which is where it now is.
+  it('balances, and credits PAYE net of the incentive', async () => {
     routeMock(standardRoutes({ header: [{ ...HEADER, total_eti: 500 }] }));
     const plan = await buildPayrollJournalPlan(COMPANY, RUN);
 
-    expect(plan!.blockers.map((b) => b.code)).toContain('unbalanced');
-    expect(plan!.totalCredit - plan!.totalDebit).toBeCloseTo(500, 2);
+    expect(plan!.blockers.map((b) => b.code)).not.toContain('unbalanced');
+    expect(plan!.totalDebit).toBeCloseTo(plan!.totalCredit, 2);
     expect(plan!.totals.eti).toBe(500);
+
+    const paye = plan!.lines.find((l) => l.accountCode === '2140');
+    expect(paye!.credit).toBeCloseTo(Number(HEADER.total_paye) - 500, 2);
+  });
+
+  it('blocks rather than posting a negative credit when ETI exceeds PAYE', async () => {
+    // The ordinary ETI case: low-wage employees below the PAYE threshold.
+    // gl_journal_lines CHECKs credit >= 0, so paye - eti < 0 cannot post.
+    routeMock(standardRoutes({ header: [{ ...HEADER, total_paye: 100, total_eti: 500 }] }));
+    const plan = await buildPayrollJournalPlan(COMPANY, RUN);
+
+    const blocker = plan!.blockers.find((b) => b.code === 'eti_exceeds_paye');
+    expect(blocker).toBeDefined();
+    expect(blocker!.detail).toContain('400.00');
   });
 });
 

@@ -119,6 +119,13 @@ export async function buildPayrollJournalPlan(
   const employerUif = round2(uif / 2);
   const employeeUif = round2(uif / 2);
   const labourDebit = round2(gross + employerUif + sdl - eti);
+  // ETI is an offset against the PAYE remitted to SARS, not a credit to an
+  // account of the employer's own: the PAYE withheld from employees is still
+  // owed, but part of it is settled by the incentive rather than by cash. The
+  // reduction belongs here, matching the reduced labour debit above — without
+  // it the credits exceed the debits by exactly the ETI and nothing can post.
+  // This is the same figure emp201Service declares as payePayable.
+  const payeCredit = round2(paye - eti);
   const otherDeductions = round2(gross - paye - employeeUif - net);
 
   const accounts = await resolveAccounts(companyId);
@@ -136,6 +143,16 @@ export async function buildPayrollJournalPlan(
     blockers.push({
       code: 'missing_other_deductions_account',
       detail: `The run carries R${otherDeductions.toFixed(2)} of voluntary deductions but the company has no GL account 2175 (Other Employee Deductions Payable).`,
+    });
+  }
+  if (payeCredit < -0.005) {
+    // gl_journal_lines CHECKs credit >= 0, so this cannot post at all. The
+    // excess is not lost — SARS carries unused ETI forward — but a carry
+    // forward is not a payroll journal line, and inventing one here would be
+    // an accounting decision this builder has no standing to make.
+    blockers.push({
+      code: 'eti_exceeds_paye',
+      detail: `The run claims R${eti.toFixed(2)} of ETI against only R${paye.toFixed(2)} of PAYE. ETI can only be set off against the PAYE it reduces; the R${(eti - paye).toFixed(2)} excess carries forward and has no line in this journal.`,
     });
   }
   if (status !== 'approved') {
@@ -192,7 +209,7 @@ export async function buildPayrollJournalPlan(
     lines.push(line('5200', labourDebit, 0, 'Labour costs — gross pay + statutory employer contributions − ETI'));
   }
 
-  lines.push(line('2140', 0, paye, 'PAYE payable'));
+  lines.push(line('2140', 0, payeCredit, 'PAYE payable — net of the ETI set off against it'));
   lines.push(line('2150', 0, uif, 'UIF payable (employee + employer)'));
   lines.push(line('2160', 0, sdl, 'SDL payable'));
   lines.push(line('1110', 0, net, 'Net pay — bank disbursement'));

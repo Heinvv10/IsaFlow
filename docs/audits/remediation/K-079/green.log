@@ -1,0 +1,34 @@
+K-079 — GREEN, mutation checks, and gates
+Branch fix/audit-k079-k080-eti, worktree .worktrees/fix-K-079, off origin/master as at fetch time, 31fc2f10. origin/master has since advanced to
+851f384f; only .claude.md/AGENTS.md overlap those commits.
+RED confirmed by the validator at origin/master: see red.log (3 of 4 failing).
+
+$ bunx vitest run tests/unit/services/payroll/payrollJournalBuilder-k079-eti-balance.test.ts
+      Tests  4 passed (4)
+
+$ bunx vitest run tests/unit/services/payroll/payrollJournalBuilder-k079-adjacent.test.ts
+      Tests  9 passed (9)
+
+$ bunx vitest run tests/unit/services/payroll/payrollJournalBuilder.test.ts
+      Tests  16 passed (16)
+  (the block at :132-153 asserted the unbalanced behaviour as a known finding; rewritten)
+
+MUTATION CHECKS — production code reverted one change at a time, tests re-run, then restored.
+ 1. `const payeCredit = round2(paye - eti)` → `round2(paye)`
+      Tests  11 failed | 18 passed (29)   [the three builder test files]
+ 2. `if (payeCredit < -0.005)` → `if (false)`
+      Tests  2 failed | 23 passed (25)
+ restored → tests/unit/services/payroll: 381 passed | 2 skipped (383)
+
+$ env -u DATABASE_URL bunx vitest run          # FULL unit suite, no fixture env
+ Test Files  796 passed | 36 skipped (832)
+      Tests  9485 passed | 234 skipped (9719)
+
+$ bunx tsc --noEmit                                     → exit 0
+$ bunx eslint <the 5 changed src files>                 → exit 0
+$ bun run agent-docs:check                              → OK: 74 mirrors match
+
+Note: eslint cannot parse files under tests/ — tsconfig excludes tests/**, so the project
+service rejects them. That is pre-existing and applies to every test file in the repo.
+
+Not done: no migration (none needed); no production database query of any kind.

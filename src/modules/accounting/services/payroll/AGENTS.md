@@ -6,7 +6,7 @@
 South African payroll: PAYE, UIF, SDL, ETI + run lifecycle, leave, termination/IRP5 prep, tax directives, UIF declarations. Pure engines have no DB; DB services are all company-scoped.
 
 ## Modules
-- **Pure engines (no DB)**: `payrollTypes.ts`, `taxTables.ts` (TAX_2025/2026; SA tax year ends Feb → March N ⇒ tax year N+1), `payeEngine.ts` (annual→rebates→medical credits→monthly), `uifEngine.ts` (1%+1%, capped at ceiling), `sdlEngine.ts` (1% leviable; exempt < R500 000 annual), `etiEngine.ts` (18–35, non-UIF-excluded, ≤24m employed), `payrollCalculator.ts` (`calculatePayrollLine` orchestrator), `validationEngine.ts`, `irp5ValidationEngine.ts`, `payrollJournalSplitBuilder.ts`.
+- **Pure engines (no DB)**: `payrollTypes.ts`, `taxTables.ts` (TAX_2025/2026; SA tax year ends Feb → March N ⇒ tax year N+1; ETI bands are a SEPARATE effective-dated table selected by period date via `getEtiTable`, because they changed on 1 Apr 2025 mid-tax-year), `payeEngine.ts` (annual→rebates→medical credits→monthly), `uifEngine.ts` (1%+1%, capped at ceiling), `sdlEngine.ts` (1% leviable; exempt < R500 000 annual), `etiEngine.ts` (18–35, non-UIF-excluded, ≤24m employed; SARS band table, 160-hour normalisation), `payrollCalculator.ts` (`calculatePayrollLine` orchestrator), `validationEngine.ts`, `irp5ValidationEngine.ts`, `payrollJournalSplitBuilder.ts`.
 - **Run lifecycle**: `payrollRunService.ts` (CRUD + `calculatePayrollRun` populates lines), `payrollRunLock.ts` (period lock), `payrollApprovalService.ts` (`approvePayrollRun` → approved + posts JE), `payrollJournalPostingService.ts` (`postPayrollRunJournal` / `reversePayrollRunJournal`), `payrollBatchService.ts`, `payrollBulkEmployeeService.ts`.
 - **Employees + history**: `payrollEmployeeService.ts`, `payrollEmployeeComponentService.ts`, `payrollEmployeeHistoryService.ts`, `payrollComponentService.ts`, `payPackageService.ts`, `payScaleService.ts`, `sarsCodesService.ts`.
 - **Leave**: `payrollLeaveService.ts`, `leaveAccrualService.ts` (pure BCEA accrual), `payrollTerminationService.ts`.
@@ -21,7 +21,7 @@ Invoked by `withCompany`-wrapped API routes in `pages/api/accounting/payroll/*`.
 ## Main function signatures
 - `createPayrollRun(companyId, input) / getPayrollRun(companyId, id) / calculatePayrollRun(runId, companyId)`.
 - `approvePayrollRun(companyId, runId, userId)` — status `draft|calculated|processed → approved`, posts JE, links `payroll_run_headers.journal_entry_id`.
-- `postPayrollRunJournal(companyId, runId, userId)` — DR 5200 Labour = gross + (total_uif÷2) + sdl − eti; CR 2140 PAYE; CR 2150 UIF (employee+employer combined); CR 2160 SDL; CR 1110 Bank (net).
+- `postPayrollRunJournal(companyId, runId, userId)` — DR 5200 Labour = gross + (total_uif÷2) + sdl − eti; CR 2140 PAYE = paye − eti (the ETI offsets the PAYE remitted, matching emp201Service's `payePayable`); CR 2150 UIF (employee+employer combined); CR 2160 SDL; CR 1110 Bank (net).
 - `calculatePayrollLine(input): PayrollLineResult` — pure orchestrator.
 - `markUifDeclarationPaid(companyId, declarationId, userId)` — idempotent (returns existing row when already paid).
 - `applyTaxDirective(companyId, directiveId, input)` — one payment per directive.
@@ -44,6 +44,8 @@ Invoked by `withCompany`-wrapped API routes in `pages/api/accounting/payroll/*`.
 - `scripts/migrations/sql/*payroll*`, `*uif*`, `*tax_directive*`, `*leave_accrual*`.
 
 ## Recent changes
+- 2026-09-09 (K-080): ETI bands are effective-dated on the PERIOD date, not the tax year — 1 Mar 2022 table (min wage R2,000, taper from R4,500, ceiling R6,500) and 1 Apr 2025 table (R2,500 / R5,500 / R7,500). Below the minimum wage the incentive is 75%/60% of remuneration, not nil. `EtiInput.hoursWorked` grosses a part-month up to 160 hours and prorates the result back.
+- 2026-09-09 (K-079): CR 2140 is `paye − eti`; a run claiming ETI used to be unbalanced by exactly the ETI and could never post. `eti > paye` is a new blocker (`eti_exceeds_paye`) because `gl_journal_lines` CHECKs `credit >= 0`.
 - 2026-06-11: parallel-run comparison (Workstream C) — external payslip import (mig 495, amounts in integer CENTS) + pure cent-level comparator + CSV export; routes `pages/api/payroll/parallel-run/*`, page `/payroll/parallel-run`.
 - 2026-04-24: leave balance INSERTs supply `company_id` for RLS.
 - 2026-04-24: leave accrual — EXCLUDED out of scope in RETURNING.

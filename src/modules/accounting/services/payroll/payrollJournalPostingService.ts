@@ -27,6 +27,7 @@ const BLOCKER_MESSAGES: Record<string, (detail: string) => string> = {
   missing_other_deductions_account: (d) => d,
   run_not_approved: (d) => d,
   unbalanced: (d) => d,
+  eti_exceeds_paye: (d) => d,
 };
 
 // ── postPayrollRunJournal ────────────────────────────────────────────────────

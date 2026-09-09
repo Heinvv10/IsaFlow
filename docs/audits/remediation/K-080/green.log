@@ -1,5 +1,6 @@
 K-080 — GREEN, mutation checks, and gates
-Branch fix/audit-k079-k080-eti, worktree .worktrees/fix-K-079, off origin/master (5661d6f0).
+Branch fix/audit-k079-k080-eti, worktree .worktrees/fix-K-079, off origin/master as at fetch time, 31fc2f10. origin/master has since advanced to
+851f384f; only .claude.md/AGENTS.md overlap those commits.
 RED confirmed by the validator at origin/master: see red.log (10 of 11 failing).
 
 $ bunx vitest run tests/unit/services/payroll/etiEngine-k080-sars-tables.test.ts
