@@ -1,3 +1,5 @@
+import {requestOperationApproval,decideOperationApproval} from '@/modules/accounting/services/controls/approvalRequestService';
+import {executeBankStatementAttestation} from '@/modules/accounting/services/controls/bankStatementAttestationEffect';
 import {afterAll,beforeEach,expect,it} from 'vitest';
 import {randomUUID,randomBytes,createHash} from 'node:crypto';
 import {Pool} from 'pg';
@@ -11,7 +13,8 @@ import type {ControlTx} from '@/modules/accounting/services/controls/contracts';
 const config=fixtureConfigFromEnv(process.env),target=validateFixtureTarget(config);
 const pool=new Pool({connectionString:target.connectionString,ssl:false,max:2});let fixture:ForensicFixture,account:string,document:string,hash:string;
 process.env.ENCRYPTION_KEY=randomBytes(32).toString('hex');
-async function actor<T>(fn:(ctx:ControlTx)=>Promise<T>,person:'u1'|'u3'='u1'){
+process.env.CONTROL_FINGERPRINT_KEY=randomBytes(32).toString('hex');
+async function actor<T>(fn:(ctx:ControlTx)=>Promise<T>,person:'u1'|'u2'|'u3'='u1'){
  const client=await pool.connect(),user=fixture[person];try{
   await client.query('BEGIN');await client.query('SET LOCAL ROLE app_user');
   const claims={sub:user.id,company_id:user.companyId,role:'authenticated'};
@@ -52,4 +55,17 @@ it.each(['account','currency'] as const)('invalidates prepared statement after c
  if(kind==='account')await pool.query('UPDATE gl_accounts SET is_active=false WHERE company_id=$1 AND id=$2',[fixture.companyA,account]);
  else await pool.query("UPDATE companies SET default_currency='USD' WHERE id=$1",[fixture.companyA]);
  await expect(actor(ctx=>materializeBankStatementAttestation(ctx,prepared.operation))).rejects.toThrow();
+});
+
+it('commits an independently approved local statement effect once through central dispatch',async()=>{
+ const prepared=await actor(ctx=>prepareBankStatementAttestation(ctx,input()));
+ await expect(actor(ctx=>requestOperationApproval(ctx,prepared.operation),'u2')).rejects.toThrow('Original intent requester');
+ const approval=await actor(ctx=>requestOperationApproval(ctx,prepared.operation));
+ await expect(actor(ctx=>decideOperationApproval(ctx,approval.id,'approved'))).rejects.toThrow(/Self/);
+ await actor(ctx=>decideOperationApproval(ctx,approval.id,'approved'),'u2');
+ const result=await actor(ctx=>executeBankStatementAttestation(ctx,prepared.intentId,approval.id));
+ expect(result.status).toBe('locally_reviewed');
+ expect(await actor(ctx=>executeBankStatementAttestation(ctx,prepared.intentId))).toEqual(result);
+ expect((await actor(ctx=>queryVerifiedBankStatements(ctx,null))).populationCount).toBe(1);
+ expect((await pool.query('SELECT COUNT(*)::int AS n FROM gl_journal_entries WHERE company_id=$1',[fixture.companyA])).rows[0].n).toBe(0);
 });
