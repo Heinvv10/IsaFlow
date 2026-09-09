@@ -1,4 +1,4 @@
-import { getTaxYearConfig } from './taxTables';
+import { getEtiTable } from './taxTables';
 import { getAge } from './payeEngine';
 import type { EtiInput, EtiMissingInput, EtiResult } from './payrollTypes';
 
@@ -9,10 +9,31 @@ function monthsBetween(start: Date, end: Date): number {
   );
 }
 
-export function calculateEti(input: EtiInput, taxYear: number): EtiResult {
-  const config = getTaxYearConfig(taxYear);
+/** SARS reads the ETI table off a 160 ordinary-hour month. */
+const ETI_NORMAL_HOURS = 160;
+
+/**
+ * The incentive for one employee for one month, per the SARS band table in
+ * force on `input.periodDate`.
+ *
+ * `_taxYear` is retained for the existing call sites and is deliberately
+ * unused: the bands changed on 1 April 2025, a month into tax year 2026, so
+ * the tax year cannot select the table. See `getEtiTable` in taxTables.ts for
+ * the bands and their SARS sources.
+ */
+export function calculateEti(input: EtiInput, _taxYear?: number): EtiResult {
+  const table = getEtiTable(input.periodDate);
   const age = getAge(input.dateOfBirth, input.periodDate);
   const monthsEmployed = monthsBetween(input.employmentStartDate, input.periodDate) + 1;
+
+  // An employee who worked less than a full 160-hour month has remuneration
+  // grossed up to 160 hours before the table is read, and the incentive
+  // reduced back in the same proportion (SARS PAYE-GEN-01-G05). Nobody is
+  // grossed DOWN for working more than 160 hours.
+  const hours = input.hoursWorked;
+  const hoursFactor =
+    hours != null && hours > 0 && hours < ETI_NORMAL_HOURS ? hours / ETI_NORMAL_HOURS : 1;
+  const remuneration = input.monthlyRemuneration / hoursFactor;
 
   if (age < 18 || age > 35) {
     return {
@@ -36,12 +57,12 @@ export function calculateEti(input: EtiInput, taxYear: number): EtiResult {
       monthlyEti: 0,
     };
   }
-  if (input.monthlyRemuneration > config.etiWageCeiling) {
+  if (remuneration >= table.ceiling) {
     return {
       isEligible: false,
       isDeterminable: true,
       missingInputs: [],
-      ineligibilityReason: `Wage exceeds ETI wage ceiling of R${config.etiWageCeiling.toLocaleString()}`,
+      ineligibilityReason: `Wage reaches the ETI wage ceiling of R${table.ceiling.toLocaleString()}`,
       monthsEmployed,
       employmentYear: null,
       monthlyEti: 0,
@@ -60,19 +81,20 @@ export function calculateEti(input: EtiInput, taxYear: number): EtiResult {
   }
 
   const employmentYear: 1 | 2 = monthsEmployed <= 12 ? 1 : 2;
-  const maxEti = employmentYear === 1 ? config.etiYearOneMax : config.etiYearTwoMax;
+  // The second 12 months are half the first throughout the table.
+  const yearFactor = employmentYear === 1 ? 1 : 0.5;
 
-  let monthlyEti: number;
-  if (input.monthlyRemuneration <= config.etiWageFloor) {
-    monthlyEti = 0;
-  } else if (input.monthlyRemuneration <= 4_500) {
-    monthlyEti = maxEti;
+  let normalisedEti: number;
+  if (remuneration < table.minimumWage) {
+    // Below the minimum wage the incentive is a share of remuneration, not nil.
+    normalisedEti = remuneration * table.belowMinimumShare * yearFactor;
+  } else if (remuneration <= table.flatUpTo) {
+    normalisedEti = table.yearOneMax * yearFactor;
   } else {
-    const taper =
-      (config.etiWageCeiling - input.monthlyRemuneration) /
-      (config.etiWageCeiling - 4_500);
-    monthlyEti = maxEti * taper;
+    normalisedEti =
+      (table.yearOneMax - table.taperRate * (remuneration - table.flatUpTo)) * yearFactor;
   }
+  const monthlyEti = normalisedEti * hoursFactor;
 
   return {
     isEligible: true,
@@ -103,7 +125,7 @@ export function resolveEtiForEmployee(
     dateOfBirth?: Date | null;
     employmentStartDate?: Date | null;
   },
-  taxYear: number,
+  _taxYear?: number,
 ): EtiResult {
   const missingInputs: EtiMissingInput[] = [];
   if (!input.dateOfBirth) missingInputs.push('date_of_birth');
@@ -127,6 +149,5 @@ export function resolveEtiForEmployee(
       dateOfBirth: input.dateOfBirth as Date,
       employmentStartDate: input.employmentStartDate as Date,
     },
-    taxYear,
   );
 }

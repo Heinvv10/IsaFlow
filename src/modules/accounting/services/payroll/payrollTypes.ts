@@ -67,6 +67,12 @@ export interface EtiInput {
   periodDate: Date;
   monthlyRemuneration: number;
   isUifExcluded: boolean;
+  /**
+   * Ordinary hours the employee worked in the month. SARS grosses remuneration
+   * up to 160 hours before reading the band table and reduces the incentive
+   * back in the same proportion. Absent or >= 160 means no normalisation.
+   */
+  hoursWorked?: number;
 }
 
 /** An employee field the ETI engine needs and may not have. */

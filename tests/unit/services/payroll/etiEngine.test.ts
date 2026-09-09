@@ -52,7 +52,7 @@ describe('ETI engine — eligibility', () => {
     expect(result.ineligibilityReason).toContain('UIF');
   });
 
-  it('wage above R7,500 → ineligible', () => {
+  it('wage above the ceiling → ineligible', () => {
     const result = calculateEti({
       dateOfBirth: dob(25),
       employmentStartDate: startDate(3),
@@ -79,8 +79,10 @@ describe('ETI engine — year 1 calculations', () => {
     expect(result.monthlyEti).toBeCloseTo(1_500, 2);
   });
 
-  it('wage R6,000 in year 1 → R750 (linear taper)', () => {
-    // 1500 × (7500 - 6000) / 3000 = 750
+  it('wage R6,000 in year 1 → R375 (SARS taper)', () => {
+    // March 2025 period → the 1 Mar 2022 table: 1500 - 0.75 × (6000 - 4500) = 375.
+    // This asserted R750 until K-080: the engine tapered 1500 over 4500→7500,
+    // which is the old taper start bolted to the post-April-2025 ceiling.
     const result = calculateEti({
       dateOfBirth: dob(25),
       employmentStartDate: startDate(8),
@@ -89,10 +91,10 @@ describe('ETI engine — year 1 calculations', () => {
       isUifExcluded: false,
     }, 2025);
     expect(result.isEligible).toBe(true);
-    expect(result.monthlyEti).toBeCloseTo(750, 2);
+    expect(result.monthlyEti).toBeCloseTo(375, 2);
   });
 
-  it('wage exactly R7,500 in year 1 → R0 (at ceiling)', () => {
+  it('wage R7,500 in year 1 → ineligible (past the R6,500 ceiling of that table)', () => {
     const result = calculateEti({
       dateOfBirth: dob(25),
       employmentStartDate: startDate(6),
@@ -100,7 +102,9 @@ describe('ETI engine — year 1 calculations', () => {
       monthlyRemuneration: 7_500,
       isUifExcluded: false,
     }, 2025);
-    expect(result.isEligible).toBe(true);
+    // R7,500 only became the ceiling on 1 April 2025. In March 2025 it was
+    // R6,500, so this employee never qualified.
+    expect(result.isEligible).toBe(false);
     expect(result.monthlyEti).toBeCloseTo(0, 2);
   });
 });

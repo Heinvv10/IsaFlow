@@ -1,0 +1,33 @@
+K-080 — GREEN, mutation checks, and gates
+Branch fix/audit-k079-k080-eti, worktree .worktrees/fix-K-079, off origin/master (5661d6f0).
+RED confirmed by the validator at origin/master: see red.log (10 of 11 failing).
+
+$ bunx vitest run tests/unit/services/payroll/etiEngine-k080-sars-tables.test.ts
+      Tests  11 passed (11)
+
+$ bunx vitest run tests/unit/services/payroll/etiEngine-k080-boundaries.test.ts
+      Tests  22 passed (22)
+
+$ bunx vitest run tests/unit/services/payroll/etiEngine.test.ts
+      Tests  9 passed (9)
+  (two cases rewritten: they asserted the pre-fix taper and ceiling for a March-2025 period)
+
+MUTATION CHECKS — production code reverted one change at a time, tests re-run, then restored.
+ 1. `normalisedEti = remuneration * table.belowMinimumShare * yearFactor` → `= 0`
+      Tests  7 failed | 26 passed (33)
+ 2. taxTables ETI_TABLES second entry `from: '2025-04-01'` → `'2029-04-01'`
+      Tests  16 failed | 17 passed (33)
+ 3. hoursFactor expression → constant `1`
+      Tests  3 failed | 19 passed (22)
+ restored → Tests  33 passed (33)
+
+$ env -u DATABASE_URL bunx vitest run          # FULL unit suite, no fixture env
+ Test Files  796 passed | 36 skipped (832)
+      Tests  9485 passed | 234 skipped (9719)
+ (run after both K-079 and K-080 changes were in the tree — they ship on one branch)
+
+$ bunx tsc --noEmit                                     → exit 0
+$ bunx eslint <the 5 changed src files>                 → exit 0
+$ bun run agent-docs:check                              → OK: 74 mirrors match
+
+Not done: no migration (none needed); no production database query of any kind.
