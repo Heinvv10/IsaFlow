@@ -86,7 +86,7 @@ async function handler(req: AuthenticatedNextApiRequest, res: NextApiResponse) {
     const invoicesRaw = await sql`
       SELECT id, invoice_number, invoice_date, total_amount, status
       FROM customer_invoices
-      WHERE client_id   = ${customerId}::UUID
+      WHERE COALESCE(client_id, customer_id) = ${customerId}::UUID
         AND company_id  = ${companyId}::UUID
         AND status     != 'cancelled'
         AND invoice_date BETWEEN ${from}::DATE AND ${to}::DATE
@@ -140,7 +140,7 @@ async function handler(req: AuthenticatedNextApiRequest, res: NextApiResponse) {
       SELECT
         COALESCE((
           SELECT SUM(total_amount::numeric) FROM customer_invoices
-          WHERE client_id = ${customerId}::UUID AND company_id = ${companyId}::UUID
+          WHERE COALESCE(client_id, customer_id) = ${customerId}::UUID AND company_id = ${companyId}::UUID
             AND status != 'cancelled' AND invoice_date BETWEEN ${from}::DATE AND ${to}::DATE
         ), 0) AS total_invoiced,
         COALESCE((
