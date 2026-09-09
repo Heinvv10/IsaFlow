@@ -1,0 +1,26 @@
+K-061 — GREEN
+
+$ bun run test:integration -- tests/integration/k061-customer-merge-nonexistent-column.int.test.ts
+ Test Files  1 passed (1)
+      Tests  3 passed (3)
+
+Mutation check — production change reverted (git checkout -- pages/api/accounting/customer-merge.ts),
+same test file re-run against the fixture DB:
+ Test Files  1 failed (1)
+      Tests  2 failed | 1 passed (3)
+(The surviving test is the cross-company one: the merge is rejected at step 1 before any
+UPDATE runs, so it passes either way. The two that measure the defect go RED.)
+Production change restored; git diff --stat shows the fix back in place.
+
+Full unit suite, DATABASE_URL unset (env -u DATABASE_URL bunx vitest run), whole branch:
+ Test Files  5 failed | 787 passed | 36 skipped (828)
+      Tests  10 failed | 9428 passed | 234 skipped (9672)
+The failures are pre-existing full-suite flakiness, not this change: the 8 files that
+failed (auth/suspendedUserDenied, auth/withAuth-commit-order, components/trackerExclusion,
+mcp/actorPropagation, services/bankAllocationService, bank/bankAllocationDateShift,
+bank/bankAllocationUnwind, services/cashFlowReport) pass 50/50 when run on their own,
+both with the three production files reverted to origin/master and with the fix applied.
+None of them import dunningCronService, customer-merge or customer-statement.
+
+$ bunx tsc --noEmit                -> exit 0, no output
+$ bunx eslint <3 changed files>    -> exit 0, no output

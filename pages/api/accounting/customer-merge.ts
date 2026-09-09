@@ -50,19 +50,24 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
         throw new Error('One or both customers not found or do not belong to this company');
       }
 
-      // 2. Re-parent customer_invoices
+      // 2. Re-parent customer_invoices. Both columns name the customer
+      // (client_id is the modern one, nullable; customer_id is NOT NULL and is
+      // all the migration importer writes), so move whichever ones point at the
+      // source and leave a NULL client_id NULL.
       await tx`
         UPDATE customer_invoices
-        SET customer_id = ${target_id}
-        WHERE customer_id = ${source_id}
+        SET customer_id = ${target_id},
+            client_id = CASE WHEN client_id IS NULL THEN NULL ELSE ${target_id}::uuid END
+        WHERE COALESCE(client_id, customer_id) = ${source_id}
           AND company_id = ${companyId}
       `;
 
-      // 3. Re-parent customer_payments
+      // 3. Re-parent customer_payments (keyed by client_id — the table has no
+      // customer_id column)
       await tx`
         UPDATE customer_payments
-        SET customer_id = ${target_id}
-        WHERE customer_id = ${source_id}
+        SET client_id = ${target_id}
+        WHERE client_id = ${source_id}
           AND company_id = ${companyId}
       `;
 
@@ -90,10 +95,12 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
           AND company_id = ${companyId}
       `;
 
-      // 7. Soft-delete the source customer
+      // 7. Soft-delete the source customer. Step 1 gates on deleted_at, so
+      // stamping it is what stops a merged customer being merged again.
       await tx`
         UPDATE customers
         SET is_active = false,
+            deleted_at = NOW(),
             name = name || ' [MERGED]'
         WHERE id = ${source_id}
           AND company_id = ${companyId}
