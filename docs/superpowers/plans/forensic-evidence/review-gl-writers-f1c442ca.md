@@ -17,3 +17,9 @@ Reproduced with the exact committed page extracted using `git show f1c442ca:page
 Bind response acceptance to the submitted input generation, prevent mutable inputs from diverging during the request, and show the immutable accounts under review. Preserve the old intent for recovery without allowing misleading confirmation.
 
 Both findings sent directly to GL author and root. Re-review and corrected PostgreSQL/UI evidence are required before integration. No other confirmed issue identified in this bounded review; incomplete legacy adapters/year-end/import authority are explicitly acknowledged by the author and are not represented as complete here.
+
+## Corrective re-review: 3cf82b37
+
+Reviewed exact `3cf82b3796639b9a3ad298693161f982aebc1a57`, both original findings and bounded added legacy adapters. No remaining confirmed blocker within this scope. The company lockdown guard executes before the empty/nonempty plan branch and all asset ledger writes. Input changes synchronously increment a revision; stale preparation responses are discarded, posting rechecks the revision, and frozen account labels are displayed. Legacy adapters now call persisted-source preparation/execution and propagate durable intent metadata instead of using caller amounts.
+
+Reviewer independently extracted the exact corrected page and its committed race test into an isolated fixture and ran Vitest: one happy-dom test passed (`/tmp/gl-review-race-green.log`). The author reports nine PostgreSQL cases passing; the reviewer inspected the new zero-policy/nonzero-tax regression and its unchanged ledger/tax assertions, without repeating PostgreSQL during the serialized lease. No claim of global programme completion or production verification. Temporary reviewer source copies/tests were removed after the author preserved the regression in the named commit.
