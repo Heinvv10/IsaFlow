@@ -56,7 +56,7 @@ export function detectDocumentCategory(extracted: ExtractedDocument): 'invoice' 
   return 'invoice';
 }
 
-const MIME_TO_EXT: Record<string, string> = {
+const EXT_TO_MIME: Record<string, string> = {
   pdf: 'application/pdf',
   jpeg: 'image/jpeg',
   jpg: 'image/jpeg',
@@ -65,15 +65,30 @@ const MIME_TO_EXT: Record<string, string> = {
   tiff: 'image/tiff',
 };
 
-function fileTypeToMime(fileType: string): string {
-  return MIME_TO_EXT[fileType.toLowerCase()] ?? 'application/octet-stream';
+const MIME_ALIASES: Record<string, string> = { 'image/jpg': 'image/jpeg' };
+
+const SUPPORTED_MIMES = new Set(Object.values(EXT_TO_MIME));
+
+/**
+ * captured_documents.file_type is not written consistently: the upload route
+ * and the WhatsApp inbound service store an extension key ('pdf'), while the
+ * IMAP mirror stores the attachment MIME ('application/pdf'). Accept both.
+ * Returns null when the value names no supported type — the caller must not
+ * treat that as a successful empty extraction.
+ */
+function fileTypeToMime(fileType: string): string | null {
+  const clean = fileType.toLowerCase().split(';')[0]!.trim();
+  const fromExt = EXT_TO_MIME[clean];
+  if (fromExt) return fromExt;
+  const alias = MIME_ALIASES[clean] ?? clean;
+  return SUPPORTED_MIMES.has(alias) ? alias : null;
 }
 
 /**
  * VLM/OCR extraction for the given mime type.
  * Fetches raw bytes from captured_documents.raw_bytes, routes to the PDF or
- * image extractor, returns null only when bytes are missing or the mime type
- * isn't supported.
+ * image extractor, returns null only when bytes are missing. The caller has
+ * already resolved the mime type to a supported one.
  */
 async function resolveExtraction(
   documentId: string,
@@ -81,16 +96,6 @@ async function resolveExtraction(
   mimeType: string,
   captureEventId: string,
 ): Promise<ExtractedDocument | null> {
-  const isPdf = mimeType === 'application/pdf';
-  const isImage = mimeType.startsWith('image/');
-
-  if (!isPdf && !isImage) {
-    log.warn('routeEvent: unsupported mime type, skipping extraction', {
-      captureEventId, mimeType,
-    }, 'capture-router');
-    return null;
-  }
-
   const raw = await fetchRawBytes(documentId, companyId);
   if (!raw) {
     log.warn('routeEvent: no raw bytes on captured document', {
@@ -99,7 +104,7 @@ async function resolveExtraction(
     return null;
   }
 
-  if (isPdf) return extractFromPdf(raw.buffer);
+  if (mimeType === 'application/pdf') return extractFromPdf(raw.buffer);
   return extractFromImage(raw.buffer, mimeType);
 }
 
@@ -141,6 +146,22 @@ export async function routeEvent(captureEventId: string, companyId: string): Pro
 
   try {
     const mimeType = fileTypeToMime(fileType);
+
+    if (mimeType === null) {
+      // Honest skip: no extractor handles this file, so the event is not
+      // 'extracted'. Marking it so would look like a successful empty read.
+      log.warn('routeEvent: unsupported file type, no extraction attempted', {
+        captureEventId, fileType,
+      }, 'capture-router');
+      await sql`
+        UPDATE capture_events
+        SET status = 'failed',
+            error = ${`Unsupported file type: ${fileType}`},
+            updated_at = NOW()
+        WHERE id = ${captureEventId}::uuid AND company_id = ${companyId}
+      `;
+      return;
+    }
 
     const extracted: ExtractedDocument | null = await resolveExtraction(
       documentId, companyId, mimeType, captureEventId,

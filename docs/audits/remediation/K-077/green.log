@@ -1,0 +1,30 @@
+K-077 GREEN — fix/audit-k077-k078-capture
+
+Unit (validator RED file + adjacent cases):
+  tests/unit/services/capture/captureRouter-k077-mime-vs-extension.test.ts .... 8 passed
+Existing suite the fix touches:
+  tests/unit/services/capture/captureRouterService.test.ts ................... 22 passed
+Real DB (disposable fixture, production schema):
+  tests/integration/capture-mirror-file-type.int.test.ts ..................... 3 passed
+    - scanConnection writes file_type = 'pdf' and the document extracts
+    - a legacy row with file_type = 'application/pdf' re-extracts; the second
+      company's identical row stays 'received' with no vendor_name
+    - file_type 'application/msword' ends at 'failed' with the type in error
+
+Mutation check (production change reverted, tests unchanged):
+  git checkout origin/master -- captureRouterService.ts imapMirrorService.ts
+    unit file ......... 6 failed | 2 passed (8)
+    integration file .. 3 failed (3)
+  restored -> both GREEN again.
+
+Full unit suite, DATABASE_URL unset:
+  bunx vitest run -> 830 files, 9689 tests: 16 failed | 9439 passed | 234 skipped
+  9 failing files: tests/unit/auth/{suspendedIdentityPaths,suspendedUserDenied,
+  withAuth-commit-order,withPlatformAdmin}, tests/unit/components/trackerExclusion,
+  tests/unit/services/bankAllocationService, tests/unit/services/bank/
+  {bankAllocationDateShift,bankAllocationUnwind}, tests/unit/services/cashFlowReport.
+  None touch capture. Re-run in isolation: 9 files / 57 tests all passed —
+  timeouts under load from the parallel agent sessions on this box, not this change.
+
+bunx tsc --noEmit ... clean (exit 0)
+bunx eslint on the 4 changed src/pages files ... clean (exit 0)

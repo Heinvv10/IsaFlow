@@ -227,14 +227,17 @@ describe('routeEvent', () => {
 
   // ── Unsupported mime type ─────────────────────────────────────────────────
 
-  it('still transitions to extracted for unsupported mime (no extraction attempted)', async () => {
+  it('transitions to failed for unsupported mime (no extraction attempted)', async () => {
+    // K-077: 'extracted' here would read as a successful empty extraction.
     vi.mocked(sql).mockResolvedValueOnce([makeEventRow({ file_type: 'docx' })] as never);
     vi.mocked(sql).mockResolvedValueOnce([] as never); // extracting
-    vi.mocked(sql).mockResolvedValueOnce([] as never); // extracted (null data)
+    vi.mocked(sql).mockResolvedValueOnce([] as never); // failed
 
     await routeEvent(EVENT_ID, COMPANY_ID);
 
     expect(vi.mocked(sql)).toHaveBeenCalledTimes(3);
+    const last = vi.mocked(sql).mock.calls[2]!;
+    expect(String((last[0] as TemplateStringsArray).join('?'))).toContain("status = 'failed'");
   });
 });
 

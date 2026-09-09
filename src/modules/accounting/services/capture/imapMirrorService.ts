@@ -48,14 +48,20 @@ export interface ScanResult {
   errors: number;
 }
 
-const ATTACHMENT_MIME_ALLOW = new Set([
-  'application/pdf',
-  'image/png',
-  'image/jpeg',
-  'image/jpg',
-  'image/webp',
-  'image/tiff',
-]);
+/**
+ * Attachment MIME → the extension key captured_documents.file_type carries.
+ * The capture router keys its extractors off that column, and the upload and
+ * WhatsApp producers both store the extension form, so the mirror must too.
+ */
+const MIME_TO_FILE_TYPE: Record<string, string> = {
+  'application/pdf': 'pdf',
+  'image/png': 'png',
+  'image/jpeg': 'jpeg',
+  'image/jpg': 'jpeg',
+  'image/webp': 'webp',
+  'image/tiff': 'tiff',
+};
+const ATTACHMENT_MIME_ALLOW = new Set(Object.keys(MIME_TO_FILE_TYPE));
 const INVOICE_SUBJECT_HINTS = [
   /invoice/i, /tax\s*invoice/i, /receipt/i, /statement/i,
   /credit\s*note/i, /bill/i, /purchase\s*order/i,
@@ -210,11 +216,19 @@ async function ingestAttachment(
   conn: MirrorConnection,
   parsed: ParsedMail,
   att: Attachment,
-): Promise<string> {
+): Promise<string | null> {
   const content = att.content as Buffer;
   const sha = sha256(content);
   const mime = (att.contentType ?? 'application/octet-stream').toLowerCase();
   const filename = att.filename ?? `mirror-${sha.slice(0, 8)}`;
+
+  const fileType = MIME_TO_FILE_TYPE[mime];
+  if (!fileType) {
+    log.warn('mirror ingest: unsupported attachment mime, skipping', {
+      connectionId: conn.id, mime,
+    }, 'imap-mirror');
+    return null;
+  }
 
   // Create captured_documents row first — storeCapturedBytes needs the id
   // so it can scope the storage key.
@@ -223,7 +237,7 @@ async function ingestAttachment(
       company_id, file_name, file_type, file_size, status,
       raw_bytes_sha256, raw_bytes_size
     ) VALUES (
-      ${conn.companyId}::uuid, ${filename}, ${mime}, ${content.length},
+      ${conn.companyId}::uuid, ${filename}, ${fileType}, ${content.length},
       'pending', ${sha}, ${content.length}
     )
     RETURNING id
@@ -342,12 +356,19 @@ export async function scanConnection(conn: MirrorConnection): Promise<ScanResult
         try {
           for (const att of attachments) {
             const eventId = await ingestAttachment(conn, parsed, att);
-            eventIds.push(eventId);
+            if (eventId !== null) eventIds.push(eventId);
           }
-          result.ingested += eventIds.length;
-          await logScanEntry(conn, { imapUid: String(uid), sender: fromAddr,
-            subject, attachmentCount: attachments.length,
-            outcome: 'ingested', captureEventIds: eventIds });
+          if (eventIds.length === 0) {
+            result.skipped += 1;
+            await logScanEntry(conn, { imapUid: String(uid), sender: fromAddr,
+              subject, attachmentCount: attachments.length,
+              outcome: 'skipped_no_attachment' });
+          } else {
+            result.ingested += eventIds.length;
+            await logScanEntry(conn, { imapUid: String(uid), sender: fromAddr,
+              subject, attachmentCount: attachments.length,
+              outcome: 'ingested', captureEventIds: eventIds });
+          }
         } catch (ingestErr) {
           const msg = ingestErr instanceof Error ? ingestErr.message : String(ingestErr);
           result.errors += 1;
