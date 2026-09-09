@@ -1,4 +1,6 @@
 import { materializePayrollOperation } from './payrollOperationMaterializer';
+import { materializePaymentBatchOperation } from '../ap/paymentBatchMaterializer';
+import { materializePaymentReleaseOperation } from '../ap/paymentReleaseMaterializer';
 import { materializePeriodOperation } from './periodOperationMaterializer';
 import { isRealCalendarDate } from '@/lib/validation';
 import { materializeGlOperation } from './glOperationMaterializer';
@@ -20,6 +22,8 @@ export function canonicalOperationRef(ref: OperationRef): OperationRef {
   if(!validId)throw new Error('Invalid operation reference');
   const operations = ref.entityType === 'supplier_invoice'
     ? ['supplier_invoice.approve', 'supplier_invoice.post', 'supplier_invoice.cancel']
+    : ref.entityType === 'supplier_payment_batch' ? ['supplier_payment_batch.process']
+    : ref.entityType === 'payment_release_intent' ? ['payment_release.dispatch']
     : ref.entityType === 'supplier_payment' ? ['supplier_payment.process', 'supplier_payment.void']
       : ref.entityType === 'journal_entry' ? ['journal.post','journal.reverse']
         : ref.entityType === 'payroll_run' ? ['payroll_run.post','payroll_run.reopen']
@@ -76,6 +80,8 @@ export async function reserveOperationExposure(ctx: ControlTx, material: Operati
 
 /** Authoritative source material is shared by approval, execution and after-effect evidence. */
 export async function materializeOperation(ctx:ControlTx,ref:OperationRef):Promise<ApMaterial>{
+  if(ref.entityType==='supplier_payment_batch')return materializePaymentBatchOperation(ctx,ref);
+  if(ref.entityType==='payment_release_intent')return materializePaymentReleaseOperation(ctx,ref);
   if(ref.entityType==='payroll_run')return materializePayrollOperation(ctx,ref);
   if(['fiscal_period','fiscal_year','vat_period','company_lockdown_intent'].includes(ref.entityType))return materializePeriodOperation(ctx,ref);
   return ref.entityType==='journal_entry' ? materializeGlOperation(ctx,ref) : materializeApOperation(ctx,ref);
