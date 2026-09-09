@@ -4,6 +4,11 @@
  * Pure business logic — no database dependencies.
  */
 
+import {
+  EFTFieldOverflowError, formatEFTAmount, padLeft, padRight, type EFTBankFormat,
+} from './eftFieldFormat';
+import { validateBankAccount, validateEFTBatch } from './eftValidation';
+
 export interface EFTPayment {
   beneficiaryName: string;
   beneficiaryAccountNumber: string;
@@ -30,22 +35,13 @@ export interface EFTValidationResult {
   paymentCount: number;
 }
 
+export { EFTFieldOverflowError, formatEFTAmount, padLeft, padRight };
+export { validateBankAccount, validateEFTBatch };
+export type { EFTBankFormat };
+
 // ═══════════════════════════════════════════════════════════════════════════
 // FORMATTING UTILITIES
 // ═══════════════════════════════════════════════════════════════════════════
-
-export function formatEFTAmount(amount: number): string {
-  return String(Math.round(amount * 100));
-}
-
-export function padRight(str: string, length: number): string {
-  return str.substring(0, length).padEnd(length, ' ');
-}
-
-export function padLeft(str: string, length: number): string {
-  const s = String(str);
-  return s.length > length ? s.substring(s.length - length) : s.padStart(length, '0');
-}
 
 function formatEFTDate(dateStr: string): string {
   return dateStr.replace(/-/g, '').substring(2); // YYMMDD
@@ -60,39 +56,6 @@ function accountTypeCode(type: string): string {
   }
 }
 
-// ═══════════════════════════════════════════════════════════════════════════
-// VALIDATION
-// ═════════════════════���═════════════════════════════════════════════════════
-
-export function validateBankAccount(accountNumber: string, branchCode: string): { valid: boolean; error?: string } {
-  if (!accountNumber || accountNumber.trim() === '') return { valid: false, error: 'Account number is required' };
-  if (!branchCode || branchCode.trim() === '') return { valid: false, error: 'Branch code is required' };
-  if (!/^\d+$/.test(accountNumber)) return { valid: false, error: 'Account number must contain only digits' };
-  if (!/^\d{6}$/.test(branchCode)) return { valid: false, error: 'Branch code must be exactly 6 digits' };
-  return { valid: true };
-}
-
-export function validateEFTBatch(header: EFTBatchHeader, payments: EFTPayment[]): EFTValidationResult {
-  const errors: string[] = [];
-
-  if (!payments || payments.length === 0) {
-    errors.push('At least one payment is required');
-    return { valid: false, errors, totalAmount: 0, paymentCount: 0 };
-  }
-
-  let totalAmount = 0;
-  for (let i = 0; i < payments.length; i++) {
-    const p = payments[i]!;
-    if (!p.beneficiaryName || p.beneficiaryName.trim() === '') errors.push(`Payment ${i + 1}: Beneficiary name is required`);
-    if (!p.beneficiaryAccountNumber || p.beneficiaryAccountNumber.trim() === '') errors.push(`Payment ${i + 1}: Account number is required`);
-    if (!p.amount || p.amount <= 0) errors.push(`Payment ${i + 1}: Amount must be greater than zero`);
-    totalAmount += p.amount || 0;
-  }
-
-  totalAmount = Math.round(totalAmount * 100) / 100;
-  return { valid: errors.length === 0, errors, totalAmount, paymentCount: payments.length };
-}
-
 // ═════════════════════════════════════════════════════���═════════════════════
 // STANDARD BANK ACB FORMAT
 // ══════��═══════════════════════════════════════════════════════��════════════
@@ -105,33 +68,33 @@ export function generateStandardBankACB(header: EFTBatchHeader, payments: EFTPay
   // Header record
   lines.push(
     'H' +
-    padLeft(header.branchCode, 6) +
-    padLeft(header.bankAccountNumber, 11) +
-    padRight(header.companyName, 30) +
+    padLeft(header.branchCode, 6, 'Batch branch code') +
+    padLeft(header.bankAccountNumber, 11, 'Batch account number') +
+    padRight(header.companyName, 30, 'Batch name') +
     date +
-    padRight(header.batchReference, 20) +
-    padLeft(String(payments.length), 6)
+    padRight(header.batchReference, 20, 'Batch reference') +
+    padLeft(String(payments.length), 6, 'Batch payment count')
   );
 
   // Transaction records
   for (const p of payments) {
     lines.push(
       'T' +
-      padLeft(p.beneficiaryBranchCode, 6) +
-      padLeft(p.beneficiaryAccountNumber, 11) +
+      padLeft(p.beneficiaryBranchCode, 6, 'Payment branch code') +
+      padLeft(p.beneficiaryAccountNumber, 11, 'Payment account number') +
       accountTypeCode(p.beneficiaryAccountType) +
-      padLeft(formatEFTAmount(p.amount), 11) +
-      padRight(p.beneficiaryName, 30) +
-      padRight(p.reference, 20)
+      padLeft(formatEFTAmount(p.amount), 11, 'Payment amount') +
+      padRight(p.beneficiaryName, 30, 'Payment name') +
+      padRight(p.reference, 20, 'Payment reference')
     );
   }
 
   // Trailer record
   lines.push(
     'Z' +
-    padLeft(String(payments.length), 6) +
-    padLeft(String(totalCents), 12) +
-    padRight('', 62)
+    padLeft(String(payments.length), 6, 'Batch payment count') +
+    padLeft(String(totalCents), 12, 'Batch total') +
+    padRight('', 62, 'Batch filler')
   );
 
   return lines.join('\n');
@@ -149,32 +112,32 @@ export function generateFNBEFT(header: EFTBatchHeader, payments: EFTPayment[]): 
   // Header
   lines.push(
     'EFT' +
-    padLeft(header.branchCode, 6) +
-    padLeft(header.bankAccountNumber, 11) +
+    padLeft(header.branchCode, 6, 'Batch branch code') +
+    padLeft(header.bankAccountNumber, 11, 'Batch account number') +
     date +
-    padRight(header.companyName, 30) +
-    padRight(header.batchReference, 12)
+    padRight(header.companyName, 30, 'Batch name') +
+    padRight(header.batchReference, 12, 'Batch reference')
   );
 
   // Transactions
   for (const p of payments) {
     lines.push(
       'STD' +
-      padLeft(p.beneficiaryBranchCode, 6) +
-      padLeft(p.beneficiaryAccountNumber, 11) +
+      padLeft(p.beneficiaryBranchCode, 6, 'Payment branch code') +
+      padLeft(p.beneficiaryAccountNumber, 11, 'Payment account number') +
       accountTypeCode(p.beneficiaryAccountType) +
-      padLeft(formatEFTAmount(p.amount), 11) +
-      padRight(p.beneficiaryName, 30) +
-      padRight(p.reference, 12)
+      padLeft(formatEFTAmount(p.amount), 11, 'Payment amount') +
+      padRight(p.beneficiaryName, 30, 'Payment name') +
+      padRight(p.reference, 12, 'Payment reference')
     );
   }
 
   // Trailer
   lines.push(
     'END' +
-    padLeft(String(payments.length), 6) +
-    padLeft(String(totalCents), 12) +
-    padRight('', 50)
+    padLeft(String(payments.length), 6, 'Batch payment count') +
+    padLeft(String(totalCents), 12, 'Batch total') +
+    padRight('', 50, 'Batch filler')
   );
 
   return lines.join('\n');
@@ -191,29 +154,29 @@ export function generateABSAEFT(header: EFTBatchHeader, payments: EFTPayment[]):
 
   lines.push(
     '04' + date +
-    padLeft(header.branchCode, 6) +
-    padLeft(header.bankAccountNumber, 11) +
-    padRight(header.companyName, 30) +
-    padRight(header.batchReference, 12)
+    padLeft(header.branchCode, 6, 'Batch branch code') +
+    padLeft(header.bankAccountNumber, 11, 'Batch account number') +
+    padRight(header.companyName, 30, 'Batch name') +
+    padRight(header.batchReference, 12, 'Batch reference')
   );
 
   for (const p of payments) {
     lines.push(
       '50' +
-      padLeft(p.beneficiaryBranchCode, 6) +
-      padLeft(p.beneficiaryAccountNumber, 11) +
+      padLeft(p.beneficiaryBranchCode, 6, 'Payment branch code') +
+      padLeft(p.beneficiaryAccountNumber, 11, 'Payment account number') +
       accountTypeCode(p.beneficiaryAccountType) +
-      padLeft(formatEFTAmount(p.amount), 11) +
-      padRight(p.beneficiaryName, 30) +
-      padRight(p.reference, 12)
+      padLeft(formatEFTAmount(p.amount), 11, 'Payment amount') +
+      padRight(p.beneficiaryName, 30, 'Payment name') +
+      padRight(p.reference, 12, 'Payment reference')
     );
   }
 
   lines.push(
     '92' +
-    padLeft(String(payments.length), 6) +
-    padLeft(String(totalCents), 12) +
-    padRight('', 50)
+    padLeft(String(payments.length), 6, 'Batch payment count') +
+    padLeft(String(totalCents), 12, 'Batch total') +
+    padRight('', 50, 'Batch filler')
   );
 
   return lines.join('\n');
@@ -231,29 +194,29 @@ export function generateNedbankEFT(header: EFTBatchHeader, payments: EFTPayment[
   lines.push(
     'HDR' +
     date +
-    padLeft(header.branchCode, 6) +
-    padLeft(header.bankAccountNumber, 11) +
-    padRight(header.companyName, 30) +
-    padRight(header.batchReference, 12)
+    padLeft(header.branchCode, 6, 'Batch branch code') +
+    padLeft(header.bankAccountNumber, 11, 'Batch account number') +
+    padRight(header.companyName, 30, 'Batch name') +
+    padRight(header.batchReference, 12, 'Batch reference')
   );
 
   for (const p of payments) {
     lines.push(
       'TXN' +
-      padLeft(p.beneficiaryBranchCode, 6) +
-      padLeft(p.beneficiaryAccountNumber, 11) +
+      padLeft(p.beneficiaryBranchCode, 6, 'Payment branch code') +
+      padLeft(p.beneficiaryAccountNumber, 11, 'Payment account number') +
       accountTypeCode(p.beneficiaryAccountType) +
-      padLeft(formatEFTAmount(p.amount), 11) +
-      padRight(p.beneficiaryName, 30) +
-      padRight(p.reference, 12)
+      padLeft(formatEFTAmount(p.amount), 11, 'Payment amount') +
+      padRight(p.beneficiaryName, 30, 'Payment name') +
+      padRight(p.reference, 12, 'Payment reference')
     );
   }
 
   lines.push(
     'TRL' +
-    padLeft(String(payments.length), 6) +
-    padLeft(String(totalCents), 12) +
-    padRight('', 50)
+    padLeft(String(payments.length), 6, 'Batch payment count') +
+    padLeft(String(totalCents), 12, 'Batch total') +
+    padRight('', 50, 'Batch filler')
   );
 
   return lines.join('\n');

@@ -15,6 +15,7 @@ import {
   formatEFTAmount,
   padRight,
   padLeft,
+  EFTFieldOverflowError,
   type EFTPayment,
   type EFTBatchHeader,
   type EFTValidationResult,
@@ -261,11 +262,11 @@ describe('EFT Formatting Utilities', () => {
 
   it('pads right with spaces', () => {
     expect(padRight('ABC', 10)).toBe('ABC       ');
-    expect(padRight('ABCDEFGHIJ', 5)).toBe('ABCDE');
+    expect(() => padRight('ABCDEFGHIJ', 5)).toThrow(EFTFieldOverflowError);
   });
 
   it('pads left with zeros', () => {
     expect(padLeft('123', 10)).toBe('0000000123');
-    expect(padLeft('1234567890', 5)).toBe('67890');
+    expect(() => padLeft('1234567890', 5)).toThrow(EFTFieldOverflowError);
   });
 });
