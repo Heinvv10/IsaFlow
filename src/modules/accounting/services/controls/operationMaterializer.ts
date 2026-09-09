@@ -1,3 +1,4 @@
+import {materializeHistoricalImportOperation} from './historicalImportMaterializer';
 import {materializeBankTransferOperation} from './bankTransferOperationMaterializer';
 import {materializeAssetDepreciationOperation} from './assetDepreciationOperationMaterializer';
 import {materializeArOperation} from './arOperationMaterializer';
@@ -23,7 +24,7 @@ export function canonicalOperationRef(ref: OperationRef): OperationRef {
     : ref.entityType==='vat_period' ? dates.length===2 && dates.every(isRealCalendarDate) && dates[0]!<=dates[1]!
       : /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(ref.entityId);
   if(!validId)throw new Error('Invalid operation reference');
-  const operations = ref.entityType === 'supplier_invoice'
+  const operations = ref.entityType==='historical_import'?['historical_import.post']:ref.entityType === 'supplier_invoice'
     ? ['supplier_invoice.approve', 'supplier_invoice.post', 'supplier_invoice.cancel']
     : ref.entityType === 'bank_transfer_intent' ? ['bank_transfer.post']
     : ref.entityType === 'asset_depreciation_intent' ? ['asset_depreciation.post']
@@ -62,6 +63,12 @@ export async function loadOperationMaterial(ctx: ControlTx, input: OperationRef)
   await ctx.sql`SELECT pg_advisory_xact_lock(hashtextextended(${`control-policy:${ctx.principal.companyId}`},0))`;
   const rules = await loadApprovalRules(ctx, operationRuleType(ref.operation));
   const material = await materializeOperation(ctx, ref);
+  if(ref.entityType==='historical_import'){
+    const facts=material.observedSources[0]!.facts as {source:{normalized:{kind:string}}};
+    const kind=facts.source.normalized.kind;
+    const domain=kind==='customer_invoice'?'customer_invoice':kind==='supplier_invoice'?'supplier_invoice':'journal_entry';
+    rules.push(...await loadApprovalRules(ctx,domain));
+  }
   const [clock] = await ctx.sql`SELECT (clock_timestamp() AT TIME ZONE 'Africa/Johannesburg')::date::text AS day` as Array<{ day: string }>;
   if (!clock) throw new Error('Execution clock unavailable');
   const binding = { ...material.binding, policies: await matchOperationPolicies(ctx, rules, material, clock.day) };
@@ -90,6 +97,7 @@ export async function reserveOperationExposure(ctx: ControlTx, material: Operati
 
 /** Authoritative source material is shared by approval, execution and after-effect evidence. */
 export async function materializeOperation(ctx:ControlTx,ref:OperationRef):Promise<ApMaterial>{
+  if(ref.entityType==='historical_import')return materializeHistoricalImportOperation(ctx,ref);
   if(ref.entityType==='bank_transfer_intent')return materializeBankTransferOperation(ctx,ref);
   if(ref.entityType==='asset_depreciation_intent')return materializeAssetDepreciationOperation(ctx,ref);
   if(['customer_invoice','customer_payment','credit_note','credit_note_application','recurring_invoice_run'].includes(ref.entityType))return materializeArOperation(ctx,ref);
