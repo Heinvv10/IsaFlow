@@ -11,6 +11,7 @@ import { createJournalEntry, postJournalEntry, reverseJournalEntry } from '../gl
 import { getSystemAccount } from '../gl/systemAccountResolver';
 import { defaultHumanMeta } from '../gl/journalEntryMeta';
 import { getSupplierPaymentById } from './supplierPaymentService';
+import { lockSupplierPaymentForUpdate } from '../core/paymentLock';
 import type { SupplierPayment } from '../../types/ap.types';
 import type { JournalLineInput } from '../../types/gl.types';
 type Row = DbRow;
@@ -52,7 +53,35 @@ export async function processSupplierPayment(
   userId: string,
   opts?: { postingAgent?: string },
 ): Promise<SupplierPayment> {
+  // SAVEPOINT for the same reason voidSupplierPayment has one: the routes map a
+  // service error to 400 and withAuth COMMITs on <5xx, so the guarded flip below
+  // refusing after the journal is posted would otherwise leave that journal and
+  // the moved amount_paid standing under a payment still reading 'approved'.
+  return withSavepoint('process_supplier_payment', () =>
+    processSupplierPaymentInner(companyId, id, userId, opts),
+  );
+}
+
+async function processSupplierPaymentInner(
+  companyId: string,
+  id: string,
+  userId: string,
+  opts?: { postingAgent?: string },
+): Promise<SupplierPayment> {
   try {
+    // Lock BEFORE the read (K-065). getSupplierPaymentById is a plain SELECT and
+    // the flip at the end of this function used to name only id + company_id, so
+    // two overlapping requests both read 'approved', both posted a DR AP / CR Bank
+    // journal and both moved amount_paid — one payment, two journals, the payable
+    // debited twice. Same shape and same remedy as approveSupplierInvoice.
+    //
+    // Taken BEFORE the read, not instead of it: the lock returns the bare row,
+    // while the posting below needs the payment's allocations. Once the lock is
+    // held the read sees the settled state — a caller that blocked here re-reads
+    // 'processed' and refuses on the next line.
+    if (!(await lockSupplierPaymentForUpdate(companyId, id))) {
+      throw new Error(`Payment ${id} not found`);
+    }
     const payment = await getSupplierPaymentById(companyId, id);
     if (!payment) throw new Error(`Payment ${id} not found`);
     if (payment.status !== 'approved') throw new Error(`Payment must be approved before processing`);
@@ -105,13 +134,21 @@ export async function processSupplierPayment(
       `;
     }
 
+    // Guarded flip: only a still-approved payment can be processed. The lock
+    // above already serialises the two callers; this predicate is what makes a
+    // lost race REFUSE instead of silently overwriting the winner's
+    // gl_journal_entry_id, which would orphan the winner's journal where no
+    // reversal can reach it. Mirrors voidSupplierPaymentInner's flip.
     const updatedRows = (await sql`
       UPDATE supplier_payments
       SET status = 'processed', processed_at = NOW(),
           gl_journal_entry_id = ${journalEntry.id}::UUID
-      WHERE id = ${id} AND company_id = ${companyId}::UUID
+      WHERE id = ${id} AND company_id = ${companyId}::UUID AND status = 'approved'
       RETURNING *
     `) as Row[];
+    if (updatedRows.length !== 1) {
+      throw new Error('Payment state changed concurrently — processing aborted');
+    }
     const updated = updatedRows[0] as Row;
 
     log.info('Processed supplier payment', { id, journalEntryId: journalEntry.id }, 'accounting');

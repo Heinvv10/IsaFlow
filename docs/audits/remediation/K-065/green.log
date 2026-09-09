@@ -1,0 +1,43 @@
+$ node scripts/check-runtime.mjs && vitest run --config vitest.integration.config.ts "tests/integration/k065-supplier-payment-double-process.int.test.ts"
+
+ RUN  v4.1.2 /home/hein/Workspace/IsaFlow/.worktrees/fix-K-065
+
+{"level":"info","message":"Created fiscal year","timestamp":"2026-09-09T09:47:45.478Z","component":"accounting","data":{"companyId":"36398606-7c94-4f1f-a740-61d3d8a0ce7b","year":2027,"startMonth":3,"range":{"startDate":"2026-03-01","endDate":"2027-02-28"}}}
+{"level":"info","message":"Auto-created fiscal year for a journal date","timestamp":"2026-09-09T09:47:45.478Z","component":"accounting","data":{"companyId":"36398606-7c94-4f1f-a740-61d3d8a0ce7b","year":2027}}
+{"level":"info","message":"Created journal entry","timestamp":"2026-09-09T09:47:45.497Z","component":"accounting","data":{"entryId":"64218fc9-e4a1-4041-8e2e-6334a439bc8d","entryNumber":"JE-2026-00001","lineCount":2}}
+{"level":"info","message":"Posted journal entry","timestamp":"2026-09-09T09:47:45.518Z","component":"accounting","data":{"id":"64218fc9-e4a1-4041-8e2e-6334a439bc8d","entryNumber":"JE-2026-00001"}}
+{"level":"info","message":"Processed supplier payment","timestamp":"2026-09-09T09:47:45.525Z","component":"accounting","data":{"id":"27a54bb3-71ff-42a7-b83a-a947422bb275","journalEntryId":"64218fc9-e4a1-4041-8e2e-6334a439bc8d"}}
+{"level":"error","message":"Failed to process supplier payment","timestamp":"2026-09-09T09:47:45.558Z","component":"accounting","data":{"id":"27a54bb3-71ff-42a7-b83a-a947422bb275","error":{"name":"Error","message":"Payment must be approved before processing","stack":"Error: Payment must be approved before processing\n    at processSupplierPaymentInner (/home/hein/Workspace/IsaFlow/.worktrees/fix-K-065/src/modules/accounting/services/ap/supplierPaymentWorkflowService.ts:87:46)\n    at processTicksAndRejections (node:internal/process/task_queues:95:5)\n    at withSavepoint (/home/hein/Workspace/IsaFlow/.worktrees/fix-K-065/src/lib/neon.ts:425:20)\n    at /home/hein/Workspace/IsaFlow/.worktrees/fix-K-065/tests/integration/k065-supplier-payment-double-process.int.test.ts:139:7\n    at file:///home/hein/Workspace/IsaFlow/.worktrees/audit-remediation-20260908/node_modules/@vitest/runner/dist/chunk-artifact.js:1893:20"}}}
+{"level":"info","message":"Created journal entry","timestamp":"2026-09-09T09:47:45.644Z","component":"accounting","data":{"entryId":"77f2fa5f-321d-4c74-a736-b7084062f20b","entryNumber":"JE-2026-00002","lineCount":2}}
+{"level":"info","message":"Posted journal entry","timestamp":"2026-09-09T09:47:45.655Z","component":"accounting","data":{"id":"77f2fa5f-321d-4c74-a736-b7084062f20b","entryNumber":"JE-2026-00002"}}
+{"level":"info","message":"Processed supplier payment","timestamp":"2026-09-09T09:47:45.658Z","component":"accounting","data":{"id":"7d0ff95f-09b7-4678-aaa5-5c713f6e8045","journalEntryId":"77f2fa5f-321d-4c74-a736-b7084062f20b"}}
+{"level":"error","message":"Failed to process supplier payment","timestamp":"2026-09-09T09:47:45.674Z","component":"accounting","data":{"id":"7d0ff95f-09b7-4678-aaa5-5c713f6e8045","error":{"name":"Error","message":"Payment must be approved before processing","stack":"Error: Payment must be approved before processing\n    at processSupplierPaymentInner (/home/hein/Workspace/IsaFlow/.worktrees/fix-K-065/src/modules/accounting/services/ap/supplierPaymentWorkflowService.ts:87:46)\n    at processTicksAndRejections (node:internal/process/task_queues:95:5)\n    at withSavepoint (/home/hein/Workspace/IsaFlow/.worktrees/fix-K-065/src/lib/neon.ts:425:20)\n    at /home/hein/Workspace/IsaFlow/.worktrees/fix-K-065/tests/integration/k065-supplier-payment-double-process.int.test.ts:211:5\n    at file:///home/hein/Workspace/IsaFlow/.worktrees/audit-remediation-20260908/node_modules/@vitest/runner/dist/chunk-artifact.js:1893:20"}}}
+{"level":"error","message":"Failed to process supplier payment","timestamp":"2026-09-09T09:47:45.684Z","component":"accounting","data":{"id":"05ed6830-dc2f-4096-aa16-5a6dc84de292","error":{"name":"Error","message":"Payment 05ed6830-dc2f-4096-aa16-5a6dc84de292 not found","stack":"Error: Payment 05ed6830-dc2f-4096-aa16-5a6dc84de292 not found\n    at processSupplierPaymentInner (/home/hein/Workspace/IsaFlow/.worktrees/fix-K-065/src/modules/accounting/services/ap/supplierPaymentWorkflowService.ts:83:13)\n    at processTicksAndRejections (node:internal/process/task_queues:95:5)\n    at withSavepoint (/home/hein/Workspace/IsaFlow/.worktrees/fix-K-065/src/lib/neon.ts:425:20)\n    at /home/hein/Workspace/IsaFlow/.worktrees/fix-K-065/tests/integration/k065-supplier-payment-double-process.int.test.ts:240:5\n    at file:///home/hein/Workspace/IsaFlow/.worktrees/audit-remediation-20260908/node_modules/@vitest/runner/dist/chunk-artifact.js:1893:20"}}}
+
+ Test Files  1 passed (1)
+      Tests  3 passed (3)
+   Start at  11:47:43
+   Duration  2.55s (transform 786ms, setup 0ms, import 1.14s, tests 673ms, environment 0ms)
+
+
+=== Mutation check (K-065) ===
+With `lockSupplierPaymentForUpdate` and `AND status = 'approved'` temporarily
+removed from processSupplierPaymentInner, the same file runs:
+  × processes ONE journal when two overlapping requests process the same approved payment
+  AssertionError: expected 2 to be 1
+  Tests  1 failed | 2 passed (3)
+Both guards restored -> 3 passed (3), as above.
+
+=== Full unit suite (no DATABASE_URL) ===
+bunx vitest run  ->  Test Files 5 failed | 787 passed | 36 skipped (828)
+                     Tests 11 failed | 9427 passed | 234 skipped (9672)
+Baseline: the SAME two source files reverted to origin/master in this worktree ->
+                     Test Files 5 failed | 787 passed | 36 skipped (828)
+                     Tests 10 failed | 9428 passed | 234 skipped (9672)
+Same five files fail either way (bankAllocationUnwind, trackerExclusion,
+bankAllocationDateShift, cashFlowReport, bankAllocationService), all with
+"Test timed out in 10000ms" under full-suite load; cashFlowReport contributes 1
+or 2 depending on the run. Pre-existing and flaky, not caused by this change.
+Each of those five files passes on its own with the change in place (24 passed).
+tests/unit/services/supplierPaymentWorkflowService.test.ts needed `withSavepoint`
+added to its `@/lib/neon` mock and a `core/paymentLock` mock: 2 passed.

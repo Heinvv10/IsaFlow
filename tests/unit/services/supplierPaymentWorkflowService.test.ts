@@ -20,6 +20,10 @@ vi.mock('@/lib/neon', () => {
   return {
     sql: sqlMock,
     withTransaction: vi.fn((cb: (tx: typeof sqlMock) => unknown) => cb(sqlMock)),
+    // processSupplierPayment wraps its body in a savepoint (K-065) so a refusal
+    // after the journal is posted cannot be committed by withAuth. Passthrough
+    // here: this suite is about the bank-account lookup, not the rollback.
+    withSavepoint: vi.fn((_name: string, fn: () => unknown) => fn()),
     fmtDate: (d: unknown) => (d instanceof Date ? d.toISOString().split('T')[0] : String(d)),
   };
 });
@@ -40,6 +44,13 @@ vi.mock('@/modules/accounting/services/gl/systemAccountResolver', () => ({
 const getSupplierPaymentById = vi.fn();
 vi.mock('@/modules/accounting/services/ap/supplierPaymentService', () => ({
   getSupplierPaymentById: (...args: unknown[]) => getSupplierPaymentById(...args),
+}));
+
+// K-065: the row lock taken before the read. Returning a row means "found";
+// the lock itself is proved against real PostgreSQL in
+// tests/integration/k065-supplier-payment-double-process.int.test.ts.
+vi.mock('@/modules/accounting/services/core/paymentLock', () => ({
+  lockSupplierPaymentForUpdate: vi.fn().mockResolvedValue({ id: 'pay-1' }),
 }));
 
 import { sql } from '@/lib/neon';
