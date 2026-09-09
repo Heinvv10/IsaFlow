@@ -1,0 +1,27 @@
+K-078 GREEN — fix/audit-k077-k078-capture
+
+Unit (validator RED file + adjacent cases):
+  tests/unit/services/capture/supplierRules-k078-self-promotion.test.ts ...... 9 passed
+Existing suite for the same service (untouched, still green):
+  tests/unit/services/capture/supplierRulesService.test.ts ................. 19 passed
+Real DB (disposable fixture, production schema):
+  tests/integration/supplier-rule-self-promotion.int.test.ts ................. 4 passed
+    - five rule:<id> postings leave learned_sample_count=4, auto_publish=false
+    - all five history rows still land, stamped rule:<id>
+    - a human:<uid> confirmation then promotes: count 5, auto_publish true
+    - the second company's identical rule stays 4/false with zero history rows
+
+Mutation check (production change reverted, tests unchanged):
+  git checkout origin/master -- supplierRulesService.ts "capture/[id]/post.ts"
+    unit file ......... 5 failed | 4 passed (9)
+    integration file .. 3 failed | 1 passed (4)
+  restored -> both GREEN again.
+
+Test-harness note: the RED file's beforeEach was changed from vi.clearAllMocks()
+to vi.resetAllMocks(). A rule-sourced coding deliberately issues no UPDATE, so
+clearAllMocks left an unconsumed mockResolvedValueOnce queued into the next test
+and shifted its call sequence. No assertion was changed.
+
+Full unit suite, DATABASE_URL unset: see K-077/green.log (shared run).
+bunx tsc --noEmit ... clean (exit 0)
+bunx eslint on the 4 changed src/pages files ... clean (exit 0)

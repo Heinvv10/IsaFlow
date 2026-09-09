@@ -182,7 +182,9 @@ async function handler(req: CompanyAuthedRequest, res: NextApiResponse) {
     vatCode: codingRule?.defaultVatCode ?? extracted.vendorVatNumber ?? null,
     costCentreId: codingRule?.defaultCostCentreId ?? null,
     projectId: codingRule?.defaultProjectId ?? null,
-    postedBy: `human:${userId}`,
+    // The coding above is the rule's own defaults, not a choice this user made
+    // — stamp the rule as its source so the learning loop cannot count it.
+    postedBy: codingRule ? `rule:${codingRule.id}` : `human:${userId}`,
   });
 
   log.info('Capture event posted', {

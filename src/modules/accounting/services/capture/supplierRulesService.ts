@@ -251,7 +251,15 @@ export async function recordCoding(
     return { promoted: false, sampleCount: 1 };
   }
 
-  // 4. GL matches — increment sample count
+  // 4. GL matches — but only a coding a human actually supplied counts as a
+  // confirmation. capture/[id]/post.ts replays the rule's own defaults back
+  // into this function; counting those would let a rule promote itself to
+  // auto_publish on its own output. The history row above is already written.
+  if (!entry.postedBy.startsWith('human:')) {
+    return { promoted: false, sampleCount: rule.learnedSampleCount };
+  }
+
+  // 5. Increment sample count
   const newCount = rule.learnedSampleCount + 1;
   const shouldPromote = !rule.autoPublish && newCount >= PROMOTION_THRESHOLD;
 
