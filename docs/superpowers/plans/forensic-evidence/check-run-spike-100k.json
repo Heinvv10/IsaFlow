@@ -1,0 +1,1497 @@
+{
+ "title": "T1 check-run measurement spike, 100k journals (plan 2026-09-10-forensic-check-runs.md \u00a73)",
+ "status": "THROWAWAY: spike branch spike/check-run-measurements-20260910, never merged",
+ "planCommit": "e9b067fba",
+ "measuredAt": "2026-09-10 (SAST), 10:27-11:40",
+ "environment": {
+  "database": "disposable docker container isaflow-spike-pg-20260910, image pgvector/pgvector:pg16 (mirrors isaflow-forensic-pg-20260909), 127.0.0.1:34211, torn down after the run",
+  "serverVersion": "16.11 (Debian 16.11-1.pgdg12+1)",
+  "serverSettings": {
+   "shared_buffers": "1GB",
+   "work_mem": "4MB (default; M2 also at 64MB)",
+   "max_wal_size": "8GB",
+   "shm_size": "1g",
+   "ssl": "on (self-signed; repo applier requires TLS)"
+  },
+  "client": "bun 1.3.9 (harness) against node_modules of mcp-forensic-integration-20260909; node 22.23.1 selected via nvm",
+  "host": "velo-server, 32 vCPU, shared with other heavy jobs; 1-minute load average recorded beside every timing",
+  "loadAverageRangeObserved": [
+   12.3,
+   52.5
+  ],
+  "schema": {
+   "method": "scripts/spike/apply-migrations-multipass.ts: repeated passes over all 364 migrations, each file in its own transaction, until no progress. A single ordered pass cannot build a fresh database (220_multi_company_scoping needs companies/company_users from 236).",
+   "applied": "339 of 364 by the multi-pass applier, plus the 6 CREATE INDEX CONCURRENTLY files (290, 292, 326, 328, 329, 330) run outside a transaction",
+   "manualFixes": [
+    "companies pre-created from 236 before pass 1",
+    "default company 00000000-...-0001 inserted for 220 backfills",
+    "company_users.user_id altered uuid->text to match production (348 comment: ids are text)",
+    "captured_documents.company_id + tenant_isolation policy from 253 line 154 (253 fails on an unrelated sku column)",
+    "pgrowlocks extension for M7 lock counting"
+   ],
+   "unappliedAndWhy": "remaining files are data backfills for real tenants (479, 484, 523, 524, 606, 615), triggers/columns already present (000-203, 284, 406), or tables absent in a fresh chain (309, 311, 436, 642). None touch the tables measured."
+  },
+  "checkRunTables": "scripts/spike/check-run-tables.sql: stand-in for migration 676 (\u00a72.1) with the lease-checking RLS WITH CHECK; no result_check_run_id column; intent kind stays audit_snapshot"
+ },
+ "seeding": {
+  "method": "set-based INSERT ... SELECT over generate_series, not row-by-row",
+  "fixtureA": {
+   "file": "scripts/spike/seed.sql",
+   "wallMs": 60438,
+   "rows": {
+    "gl_journal_entries": 100000,
+    "gl_journal_lines": 650000,
+    "control_change_events_journal": 1000000,
+    "control_change_events_period_close_lock": 28,
+    "control_entity_versions": 100000,
+    "approval_rules_active": 10,
+    "fiscal_periods": 24
+   },
+   "shape": "posted_at over all 24 SAST hours and 7 weekdays across 700 days; 25 posters; 17,500 (day, person, currency) slabs, max 6 rows, mean 5.71; 0-20 change events per journal (4,761 journals with 0); 2% reversals",
+   "divergences": [
+    "gl_journal_lines balance trigger disabled during seeding only",
+    "change events share a pool of 1000 control_protected_evidence rows (production is 1:1; no measured query reads that table)",
+    "first seeding had a degenerate slab distribution (100 slabs of 1000 rows); re-seeded, and run1 from that fixture is excluded"
+   ]
+  },
+  "fixtureB": {
+   "files": [
+    "scripts/spike/seed-invoices.sql",
+    "scripts/spike/seed-evidence-company.sql"
+   ],
+   "wallMs": 7541,
+   "rows": {
+    "supplier_invoices": 100000,
+    "supplier_payments": 204466,
+    "payment_allocations": 204466,
+    "captured_documents": 20000
+   },
+   "shape": "allocations per invoice 0-3 for most, 40 on every 97th, 150 on every 997th; one payment per allocation (the legacy unique index forbids two per payment/invoice pair); documents 2-33 KiB, 358.4 MB total, real sha256 recorded",
+   "storage": "scripts/spike/storage-server.ts serves real bytes on /storage/v1/object/<bucket>/<company>/<doc> over loopback HTTP. No Kong hop, TLS or auth, so per-object IO is a lower bound on production",
+   "divergence": "documents belong to a second company with RFC-4122-valid ids; zod 4 uuid() in capturedEvidenceStorage.ts rejects the fixture-A identifiers"
+  }
+ },
+ "measurements": {
+  "M1": {
+   "what": "journal cursor, one REPEATABLE READ transaction: DECLARE NO SCROLL CURSOR over the \u00a72.3 SELECT with the plan ORDER BY, FETCH 1000, slab carry-over, real analyseJournalRisks per slab, per-parent change keyset (M3) inside the loop",
+   "units": "ms",
+   "harness": "scripts/spike/m1-m4.ts run + journalCursorSql.ts",
+   "runs": {
+    "run3": {
+     "load": [
+      27.47,
+      23.05
+     ],
+     "fetchRows": 1000,
+     "declareCursorMs": 21.040163,
+     "firstFetchMs": 2704.960967,
+     "totalStreamMs": 110559.685695,
+     "totalTxnMs": 110571.4377,
+     "populationCount": 100000,
+     "fetchLatencyMs": {
+      "n": 101,
+      "min": 0.149072,
+      "p50": 2.371768,
+      "p95": 4.754267,
+      "p99": 21.828053,
+      "max": 2704.960967,
+      "mean": 29.557227792079207,
+      "sum": 2985.280007
+     },
+     "analyseSlabMs": {
+      "n": 17500,
+      "min": 0.051137,
+      "p50": 0.132601,
+      "p95": 0.243841,
+      "p99": 0.320226,
+      "max": 6.585513,
+      "mean": 0.1460080364571427,
+      "sum": 2555.140637999997
+     },
+     "slabCount": 17500,
+     "findingCount": 100000
+    },
+    "run4": {
+     "load": [
+      23.05,
+      18.78
+     ],
+     "fetchRows": 1000,
+     "declareCursorMs": 22.613245,
+     "firstFetchMs": 2846.444142,
+     "totalStreamMs": 101914.489385,
+     "totalTxnMs": 101925.843081,
+     "populationCount": 100000,
+     "fetchLatencyMs": {
+      "n": 101,
+      "min": 0.080102,
+      "p50": 2.256539,
+      "p95": 4.498501,
+      "p99": 6.800406,
+      "max": 2846.444142,
+      "mean": 30.675013366336636,
+      "sum": 3098.17635
+     },
+     "analyseSlabMs": {
+      "n": 17500,
+      "min": 0.049884,
+      "p50": 0.12161,
+      "p95": 0.230025,
+      "p99": 0.308944,
+      "max": 3.927921,
+      "mean": 0.134977711828572,
+      "sum": 2362.1099570000097
+     },
+     "slabCount": 17500,
+     "findingCount": 100000
+    }
+   },
+   "summary": {
+    "totalTxnMs": [
+     110571,
+     101926
+    ],
+    "firstFetchMs": [
+     2705,
+     2846
+    ],
+    "perFetchP50Ms": [
+     2.371768,
+     2.256539
+    ],
+    "perFetchP95Ms": [
+     4.754267,
+     4.498501
+    ],
+    "note": "the first FETCH absorbs the whole sort (2.7-2.8 s); later FETCHes are 2-8 ms. 94% of wall is M3 child queries"
+   },
+   "superseded": {
+    "run2": {
+     "why": "harness issued an extra empty terminating child page per parent (190,478 queries instead of 95,239); kept to show load sensitivity",
+     "load": [
+      40.23,
+      30.79
+     ],
+     "totalTxnMs": 199104.829077,
+     "childQueries": 190478
+    }
+   },
+   "divergences": [
+    "no assertEffectivePermission in the cursor (plan asserts once; M5 measures it)",
+    "plain pg client, not the sql template",
+    "lines/changes jsonb facts and COUNT(*) OVER() removed as \u00a72.3 specifies"
+   ]
+  },
+  "M2": {
+   "what": "EXPLAIN (ANALYZE, BUFFERS) of the cursor SELECT, with and without an expression index matching the plan ORDER BY",
+   "units": "temp blocks of 8 KiB; ms",
+   "harness": "scripts/spike/m1-m4.ts m2",
+   "latest": {
+    "withoutIndex": {
+     "sortMethods": [
+      "external merge",
+      "external merge",
+      "external merge",
+      "quicksort"
+     ],
+     "sortSpaceUsedKb": [
+      5728,
+      5720,
+      5344,
+      25
+     ],
+     "sortSpaceType": [
+      "Disk",
+      "Disk",
+      "Disk",
+      "Memory"
+     ],
+     "executionMs": 8533.203,
+     "tempReadBlocks": 14693,
+     "tempWrittenBlocks": 14714,
+     "workMem": "4MB"
+    },
+    "timezoneFnVolatility": "i",
+    "indexBuildMs": 186.195789,
+    "indexSizeBytes": "10559488",
+    "withIndex": {
+     "sortMethods": [
+      "external merge",
+      "external merge",
+      "external merge",
+      "quicksort"
+     ],
+     "sortSpaceUsedKb": [
+      5728,
+      5088,
+      5984,
+      25
+     ],
+     "sortSpaceType": [
+      "Disk",
+      "Disk",
+      "Disk",
+      "Memory"
+     ],
+     "executionMs": 2590.018,
+     "tempReadBlocks": 14700,
+     "tempWrittenBlocks": 14721,
+     "workMem": "4MB",
+     "usedIndex": false
+    },
+    "withIndexForced": {
+     "sortMethods": [
+      "quicksort"
+     ],
+     "sortSpaceUsedKb": [
+      25
+     ],
+     "sortSpaceType": [
+      "Memory"
+     ],
+     "executionMs": 2564.897,
+     "tempReadBlocks": 0,
+     "tempWrittenBlocks": 0,
+     "workMem": "4MB",
+     "usedIndex": true
+    },
+    "withIndexWorkMem64MB": {
+     "sortMethods": [
+      "quicksort",
+      "quicksort",
+      "quicksort",
+      "quicksort"
+     ],
+     "sortSpaceUsedKb": [
+      7764,
+      7766,
+      7862,
+      25
+     ],
+     "sortSpaceType": [
+      "Memory",
+      "Memory",
+      "Memory",
+      "Memory"
+     ],
+     "executionMs": 2471.384,
+     "tempReadBlocks": 0,
+     "tempWrittenBlocks": 0,
+     "workMem": "64MB"
+    },
+    "orderByAsWritten": "ORDER BY ((COALESCE(j.posted_at,j.created_at)) AT TIME ZONE 'Africa/Johannesburg')::date,\n  COALESCE(j.posted_by,j.created_by)::text, c.default_currency, j.id"
+   },
+   "findings": [
+    "at work_mem=4MB the sort spills: external merge, 2 x ~8.4 MB on disk (parallel workers), ~14.7k temp blocks written",
+    "the plan ORDER BY is directly indexable: timezone(text, timestamptz) is IMMUTABLE in PG16 (provolatile=i); no wrapper function is needed",
+    "the planner does not choose the index on cost; with enable_seqscan/enable_sort off it does, temp drops to 0 and wall is unchanged",
+    "SET LOCAL work_mem=64MB removes the spill with no index (0 temp blocks)",
+    "withoutIndex executionMs was 2,356 ms and 2,368 ms in two runs and 8,533 ms in the final one (first query after other runs, load 13). Treat that value as noise"
+   ]
+  },
+  "M3": {
+   "what": "per-parent child keyset cost",
+   "units": "ms",
+   "changesPerJournal": {
+    "harness": "CHANGE_KEYSET_SQL in journalCursorSql.ts, keyset (occurred_at,id), period-history LATERAL, maxChildrenPerParent=200, stops on a short page",
+    "run3": {
+     "maxChildrenPerParent": 200,
+     "childQueries": 95239,
+     "childRows": 1000000,
+     "overflowParents": 0,
+     "childQueryMs": {
+      "n": 95239,
+      "min": 0.199818,
+      "p50": 0.940489,
+      "p95": 2.273613,
+      "p99": 3.144981,
+      "max": 47.807441,
+      "mean": 1.09393418077678,
+      "sum": 104185.19744299974
+     },
+     "childTotalMs": 104185.19744299974
+    },
+    "run4": {
+     "maxChildrenPerParent": 200,
+     "childQueries": 95239,
+     "childRows": 1000000,
+     "overflowParents": 0,
+     "childQueryMs": {
+      "n": 95239,
+      "min": 0.21149,
+      "p50": 0.918979,
+      "p95": 1.889205,
+      "p99": 2.547128,
+      "max": 14.231303,
+      "mean": 1.0056098622623006,
+      "sum": 95773.27767199925
+     },
+     "childTotalMs": 95773.27767199925
+    }
+   },
+   "changesBatchedPerFetch": {
+    "what": "NOT the plan: one query per FETCH (entity_id = ANY), no period-history LATERAL. Measured as the alternative",
+    "runs": [
+     {
+      "note": "one query per FETCH slab, no per-parent period-history LATERAL",
+      "parents": 95239,
+      "queries": 100,
+      "rows": 1000000,
+      "totalMs": 6463.73163,
+      "batchQueryMs": {
+       "n": 100,
+       "min": 21.203512,
+       "p50": 28.596765,
+       "p95": 93.857219,
+       "p99": 175.502298,
+       "max": 215.291695,
+       "mean": 38.213298739999985,
+       "sum": 3821.329873999998
+      }
+     }
+    ]
+   },
+   "allocationsPerPayment": {
+    "harness": "scripts/spike/m7-m8.ts, keyset on allocation id, LIMIT 151",
+    "run": {
+     "parents": 75282,
+     "childQueries": 75282,
+     "childRows": 204466,
+     "wallMs": 4781.296903,
+     "childQueryMs": {
+      "n": 75282,
+      "min": 0.039164,
+      "p50": 0.05303,
+      "p95": 0.102274,
+      "p99": 0.179309,
+      "max": 4.076559,
+      "mean": 0.06325158373847725,
+      "sum": 4761.705727000044
+     },
+     "maxChildren": 150
+    },
+    "previousRun": {
+     "parents": 75282,
+     "childQueries": 75282,
+     "childRows": 204466,
+     "wallMs": 5800.544432,
+     "childQueryMs": {
+      "n": 75282,
+      "min": 0.039264,
+      "p50": 0.059663,
+      "p95": 0.145896,
+      "p99": 0.259622,
+      "max": 6.166027,
+      "mean": 0.07671736861401175,
+      "sum": 5775.436944000033
+     },
+     "maxChildren": 150
+    }
+   }
+  },
+  "M4": {
+   "what": "preceding count(*) vs streamed count",
+   "units": "ms",
+   "run3": {
+    "precedingCountMs_cold": 9.495763,
+    "precedingCount": 100000,
+    "precedingCountMs_warm": 7.468605
+   },
+   "run4": {
+    "precedingCountMs_cold": 11.063613,
+    "precedingCount": 100000,
+    "precedingCountMs_warm": 8.822252
+   },
+   "streamedCount": 100000,
+   "agrees": true
+  },
+  "M5": {
+   "what": "real assertEffectivePermission under authMethod=job (real sealed intent, real claimAuditJobForWorker lease, real withControlJobRequest ctx), with per-phase query counts from a wrapped PoolClient",
+   "units": "ms; queries",
+   "harness": "scripts/spike/m5.ts",
+   "run": {
+    "claimMs": 37.610459,
+    "claimQueries": 13,
+    "leaseGeneration": 1,
+    "firstAssertMs": 11.091341,
+    "firstAssertQueries": 4,
+    "assertEffectivePermissionJobMs": {
+     "n": 500,
+     "min": 8.512698,
+     "p50": 9.890041,
+     "p95": 11.453225,
+     "p99": 13.151324,
+     "max": 41.658038,
+     "mean": 10.106932994000003,
+     "sum": 5053.466497000001
+    },
+    "queriesPerAssert": 4,
+    "assertCalls": 500,
+    "totalQueries": 2031,
+    "queriesByPhase": {
+     "setup": 7,
+     "claim": 19,
+     "assertOnce": 4,
+     "assertRepeat": 2000,
+     "after": 1
+    }
+   },
+   "decryptOnly": {
+    "what": "src/lib/encryption decrypt() alone: PBKDF2-SHA256 100k iterations to derive the key on every call",
+    "units": "ms",
+    "decryptMs": {
+     "n": 100,
+     "p50": 8.720541,
+     "p95": 9.427878,
+     "max": 14.263637
+    }
+   },
+   "queryCountsPerPhase": {
+    "claim": 13,
+    "firstAssert": 4,
+    "perAssert": 4,
+    "thresholdLoad": 1,
+    "cursorDeclare": 1,
+    "fetches": 101,
+    "childKeysetQueries": 95239,
+    "sealedInsertBatches": 100,
+    "note": "the cursor/child/insert counts come from M1/M3/M6 at 100k; claim/assert counts are from the wrapped client"
+   },
+   "finding": "about 10 ms per call, ~8.7 ms of it key derivation. One call per journal would add ~17 minutes at 100k. Assert-once-before-cursor (plan \u00a72.3) is required, not optional"
+  },
+  "M6": {
+   "what": "batched sealed inserts of 100k findings (unnest, 1000 per batch) in one RR transaction, as owner (RLS bypassed) and as app_user under the lease-checking WITH CHECK",
+   "units": "ms; bytes",
+   "harness": "scripts/spike/m6-m12.ts m6 + checkFindingSeal.ts",
+   "run": {
+    "loadAtStart": 34.9,
+    "findings": 100000,
+    "batchSize": 1000,
+    "sealMs": 1994.435926,
+    "sealedBytesTotal": 74355557,
+    "sealedBytesPerFinding": 743.55557,
+    "asOwnerRlsBypassed": {
+     "wallMs": 2582.14104,
+     "walBytes": 123752488,
+     "batchMs": {
+      "n": 100,
+      "min": 18.281398,
+      "p50": 21.505994,
+      "p95": 56.061085,
+      "p99": 72.048757,
+      "max": 80.912031,
+      "mean": 25.649124689999994,
+      "sum": 2564.9124689999994
+     },
+     "rowsPerSecond": 38727.55145861436,
+     "tableBytesAfter": 114507776
+    },
+    "asAppUserWithRls": {
+     "wallMs": 2489.159068,
+     "walBytes": 123798872,
+     "batchMs": {
+      "n": 100,
+      "min": 19.417706,
+      "p50": 22.715811,
+      "p95": 32.941801,
+      "p99": 68.296634,
+      "max": 69.425517,
+      "mean": 24.87904336,
+      "sum": 2487.904336
+     },
+     "rowsPerSecond": 40174.21035303639,
+     "tableBytesAfter": 229031936
+    },
+    "m10JobId": "f8440904-bca4-4286-849a-4c17982535ec",
+    "rlsWithCheckOverheadMs": -92.98197200000004,
+    "rlsWithCheckOverheadPerRowMs": -0.0009298197200000004,
+    "loadAtEnd": 33.46
+   },
+   "sealDivergence": "per-finding seal uses the auditSnapshotSeal construction (canonicalJson, sha256, HMAC over {domain,keyId,canonicalHash}) with domain isaflow:audit-check-run:v1, without the whole-snapshot zod/normalisation, so cost is a lower bound",
+   "finding": "100k rows in ~2.5 s, 124 MB WAL, 114 MB table; RLS WITH CHECK overhead is within noise (-93 ms). M12 proves the policy is really evaluated"
+  },
+  "M7": {
+   "what": "real loadOwnedCapturedEvidence for 20k documents inside ONE REPEATABLE READ transaction; concurrent UPDATE of 50 already-read rows at the midpoint with lock_timeout=5s",
+   "units": "ms; bytes; rows",
+   "harness": "scripts/spike/m7-m8.ts",
+   "run": {
+    "isolation": "REPEATABLE READ",
+    "wallMs": 266225.501213,
+    "documents": 20000,
+    "bytesRead": 358400000,
+    "recordedHashVerified": 20000,
+    "nullResults": 0,
+    "perDocumentMs": {
+     "n": 20000,
+     "min": 9.053717,
+     "p50": 11.945805,
+     "p95": 19.376012,
+     "p99": 27.960051,
+     "max": 100.829929,
+     "mean": 13.054067186150101,
+     "sum": 261081.34372300204
+    },
+    "throughputDocsPerSecond": 75.1242833946194,
+    "forShareRowsMarkedAtEnd": 20000,
+    "pgLocksMidRun": [
+     {
+      "locktype": "advisory",
+      "mode": "ExclusiveLock",
+      "n": 1
+     },
+     {
+      "locktype": "relation",
+      "mode": "AccessShareLock",
+      "n": 3
+     },
+     {
+      "locktype": "relation",
+      "mode": "RowShareLock",
+      "n": 22
+     },
+     {
+      "locktype": "transactionid",
+      "mode": "ExclusiveLock",
+      "n": 1
+     },
+     {
+      "locktype": "virtualxid",
+      "mode": "ExclusiveLock",
+      "n": 1
+     }
+    ],
+    "tupleLocksMidRun": 0,
+    "pgLocksAtEnd": [
+     {
+      "locktype": "advisory",
+      "mode": "ExclusiveLock",
+      "n": 1
+     },
+     {
+      "locktype": "relation",
+      "mode": "AccessShareLock",
+      "n": 3
+     },
+     {
+      "locktype": "relation",
+      "mode": "RowShareLock",
+      "n": 22
+     },
+     {
+      "locktype": "transactionid",
+      "mode": "ExclusiveLock",
+      "n": 1
+     },
+     {
+      "locktype": "virtualxid",
+      "mode": "ExclusiveLock",
+      "n": 1
+     }
+    ],
+    "concurrentWriter": {
+     "rowsTargeted": 50,
+     "elapsedMs": 5004.508954,
+     "lockTimeoutTripped": true,
+     "error": "canceling statement due to lock timeout",
+     "lockTimeout": "5s"
+    }
+   },
+   "previousRun": {
+    "isolation": "REPEATABLE READ",
+    "wallMs": 254046.791627,
+    "documents": 20000,
+    "bytesRead": 358400000,
+    "recordedHashVerified": 20000,
+    "nullResults": 0,
+    "perDocumentMs": {
+     "n": 20000,
+     "min": 8.981058,
+     "p50": 11.468027,
+     "p95": 17.419802,
+     "p99": 24.989234,
+     "max": 173.452945,
+     "mean": 12.444873613249984,
+     "sum": 248897.47226499967
+    },
+    "throughputDocsPerSecond": 78.7256547186184,
+    "pgLocksMidRun": [
+     {
+      "locktype": "advisory",
+      "mode": "ExclusiveLock",
+      "n": 1
+     },
+     {
+      "locktype": "relation",
+      "mode": "AccessShareLock",
+      "n": 3
+     },
+     {
+      "locktype": "relation",
+      "mode": "RowShareLock",
+      "n": 22
+     },
+     {
+      "locktype": "transactionid",
+      "mode": "ExclusiveLock",
+      "n": 1
+     },
+     {
+      "locktype": "virtualxid",
+      "mode": "ExclusiveLock",
+      "n": 1
+     }
+    ],
+    "tupleLocksMidRun": 0,
+    "pgLocksAtEnd": [
+     {
+      "locktype": "advisory",
+      "mode": "ExclusiveLock",
+      "n": 1
+     },
+     {
+      "locktype": "relation",
+      "mode": "AccessShareLock",
+      "n": 3
+     },
+     {
+      "locktype": "relation",
+      "mode": "RowShareLock",
+      "n": 22
+     },
+     {
+      "locktype": "transactionid",
+      "mode": "ExclusiveLock",
+      "n": 1
+     },
+     {
+      "locktype": "virtualxid",
+      "mode": "ExclusiveLock",
+      "n": 1
+     }
+    ],
+    "concurrentWriter": {
+     "rowsTargeted": 50,
+     "elapsedMs": 5005.400013,
+     "lockTimeoutTripped": true,
+     "error": "canceling statement due to lock timeout",
+     "lockTimeout": "5s"
+    }
+   },
+   "assertPermissionBaselineMs": {
+    "n": 100,
+    "min": 9.439072,
+    "p50": 11.741922,
+    "p95": 14.184817,
+    "p99": 15.907348,
+    "max": 26.133781,
+    "mean": 12.05907224,
+    "sum": 1205.907224
+   },
+   "forShareLocksHeldAtCommit": 20000,
+   "lockCountMethod": "pgrowlocks(captured_documents) WHERE \"For Share\" = ANY(modes), read just before COMMIT. Row share locks are not listed in pg_locks. The earlier run used the wrong mode string (\"Share\") and reported 0, so that count is discarded",
+   "leaseFinding": "with the legacy AUDIT_JOB_LIMITS.leaseSeconds=90 the run failed mid-way with \"Audit job lease expired or was replaced\" (each call reloads the delegation). The spike widened the lease to 3600 s to finish the measurement",
+   "lockTimeoutTripRate": "2 of 2 full runs and 1 of 1 smoke run (500 docs)"
+  },
+  "M8": {
+   "what": "same 20k documents in 20 short READ COMMITTED transactions of 1000, hash re-check per slab, concurrent writer between slabs",
+   "units": "ms",
+   "harness": "scripts/spike/m7-m8.ts",
+   "run": {
+    "isolation": "READ COMMITTED per slab",
+    "slabs": 20,
+    "wallMs": 227856.985592,
+    "documents": 20000,
+    "bytesRead": 358400000,
+    "perDocumentMs": {
+     "n": 20000,
+     "min": 8.644318,
+     "p50": 10.539764,
+     "p95": 15.638765,
+     "p99": 22.343553,
+     "max": 131.091138,
+     "mean": 11.33599159824996,
+     "sum": 226719.8319649992
+    },
+    "perSlabMs": {
+     "n": 20,
+     "min": 10080.946075,
+     "p50": 10848.126731,
+     "p95": 13342.738173,
+     "p99": 14873.583812,
+     "max": 14873.583812,
+     "mean": 11392.56891665,
+     "sum": 227851.378333
+    },
+    "throughputDocsPerSecond": 87.77435525199098,
+    "hashRecheckMismatches": 0,
+    "concurrentWriter": {
+     "rowsTargeted": 50,
+     "elapsedMs": 5.027361,
+     "lockTimeoutTripped": false,
+     "error": null
+    }
+   },
+   "previousRun": {
+    "isolation": "READ COMMITTED per slab",
+    "slabs": 20,
+    "wallMs": 235215.146767,
+    "documents": 20000,
+    "bytesRead": 358400000,
+    "perDocumentMs": {
+     "n": 20000,
+     "min": 8.715977,
+     "p50": 10.876018,
+     "p95": 16.487464,
+     "p99": 22.589769,
+     "max": 83.016573,
+     "mean": 11.716849093400016,
+     "sum": 234336.98186800032
+    },
+    "perSlabMs": {
+     "n": 20,
+     "min": 10301.455298,
+     "p50": 11064.83154,
+     "p95": 13293.492822,
+     "p99": 14641.254272,
+     "max": 14641.254272,
+     "mean": 11760.4711137,
+     "sum": 235209.42227399998
+    },
+    "throughputDocsPerSecond": 85.02853780845861,
+    "hashRecheckMismatches": 0,
+    "concurrentWriter": {
+     "rowsTargeted": 50,
+     "elapsedMs": 5.017609,
+     "lockTimeoutTripped": false,
+     "error": null
+    }
+   },
+   "lockTimeoutTripRate": "0 of 2 full runs"
+  },
+  "M9": {
+   "what": "age(backend_xmin) of the run backend, sampled every 2 s from a second connection",
+   "run3": {
+    "unit": "transactions (age of backend_xmin)",
+    "maxAge": 0,
+    "sampleIntervalSec": 2,
+    "nSamples": 56,
+    "samples": [
+     [
+      0.002,
+      0,
+      27.47
+     ],
+     [
+      2.004,
+      0,
+      27.47
+     ],
+     [
+      4.005,
+      0,
+      27.51
+     ],
+     [
+      6.006,
+      0,
+      27.51
+     ],
+     [
+      8.006,
+      0,
+      26.59
+     ],
+     [
+      10.007,
+      0,
+      26.59
+     ],
+     [
+      12.008,
+      0,
+      26.59
+     ],
+     [
+      14.008,
+      0,
+      26.14
+     ],
+     [
+      16.008,
+      0,
+      26.14
+     ],
+     [
+      18.009,
+      0,
+      24.93
+     ],
+     [
+      20.011,
+      0,
+      24.93
+     ],
+     [
+      22.011,
+      0,
+      24.93
+     ],
+     [
+      24.012,
+      0,
+      23.65
+     ],
+     [
+      26.013,
+      0,
+      23.65
+     ],
+     [
+      28.013,
+      0,
+      23.2
+     ],
+     [
+      30.014,
+      0,
+      23.2
+     ],
+     [
+      32.016,
+      0,
+      23.2
+     ],
+     [
+      34.016,
+      0,
+      22.3
+     ],
+     [
+      36.017,
+      0,
+      22.3
+     ],
+     [
+      38.018,
+      0,
+      21.88
+     ],
+     [
+      40.019,
+      0,
+      21.88
+     ],
+     [
+      42.019,
+      0,
+      21.88
+     ],
+     [
+      44.02,
+      0,
+      21.57
+     ],
+     [
+      46.021,
+      0,
+      21.57
+     ],
+     [
+      48.024,
+      0,
+      20.96
+     ],
+     [
+      50.025,
+      0,
+      20.96
+     ],
+     [
+      52.027,
+      0,
+      20.96
+     ],
+     [
+      54.027,
+      0,
+      21.85
+     ],
+     [
+      56.029,
+      0,
+      21.85
+     ],
+     [
+      58.029,
+      0,
+      22.42
+     ],
+     [
+      60.03,
+      0,
+      22.42
+     ],
+     [
+      62.032,
+      0,
+      22.42
+     ],
+     [
+      64.032,
+      0,
+      25.59
+     ],
+     [
+      66.034,
+      0,
+      25.59
+     ],
+     [
+      68.035,
+      0,
+      24.42
+     ],
+     [
+      70.035,
+      0,
+      24.42
+     ],
+     [
+      72.036,
+      0,
+      24.42
+     ],
+     [
+      74.043,
+      0,
+      23.1
+     ],
+     [
+      76.045,
+      0,
+      23.1
+     ],
+     [
+      78.046,
+      0,
+      21.89
+     ],
+     [
+      80.047,
+      0,
+      21.89
+     ],
+     [
+      82.048,
+      0,
+      21.89
+     ],
+     [
+      84.048,
+      0,
+      21.98
+     ],
+     [
+      86.048,
+      0,
+      21.98
+     ],
+     [
+      88.051,
+      0,
+      25.59
+     ],
+     [
+      90.052,
+      0,
+      25.59
+     ],
+     [
+      92.052,
+      0,
+      25.59
+     ],
+     [
+      94.052,
+      0,
+      24.42
+     ],
+     [
+      96.052,
+      0,
+      24.42
+     ],
+     [
+      98.053,
+      0,
+      23.75
+     ],
+     [
+      100.053,
+      0,
+      23.75
+     ],
+     [
+      102.054,
+      0,
+      23.75
+     ],
+     [
+      104.055,
+      0,
+      22.97
+     ],
+     [
+      106.055,
+      0,
+      22.97
+     ],
+     [
+      108.062,
+      0,
+      23.05
+     ],
+     [
+      110.064,
+      0,
+      23.05
+     ]
+    ],
+    "sampleColumns": [
+     "tSec",
+     "age",
+     "load1m"
+    ]
+   },
+   "run4": {
+    "unit": "transactions (age of backend_xmin)",
+    "maxAge": 0,
+    "sampleIntervalSec": 2,
+    "nSamples": 51,
+    "samples": [
+     [
+      0.003,
+      null,
+      23.05
+     ],
+     [
+      2.004,
+      0,
+      24.09
+     ],
+     [
+      4.005,
+      0,
+      24.09
+     ],
+     [
+      6.006,
+      0,
+      24.32
+     ],
+     [
+      8.006,
+      0,
+      24.32
+     ],
+     [
+      10.007,
+      0,
+      24.32
+     ],
+     [
+      12.009,
+      0,
+      24.45
+     ],
+     [
+      14.009,
+      0,
+      24.45
+     ],
+     [
+      16.01,
+      0,
+      25.46
+     ],
+     [
+      18.011,
+      0,
+      25.46
+     ],
+     [
+      20.012,
+      0,
+      25.46
+     ],
+     [
+      22.013,
+      0,
+      27.42
+     ],
+     [
+      24.015,
+      0,
+      27.42
+     ],
+     [
+      26.016,
+      0,
+      27.15
+     ],
+     [
+      28.018,
+      0,
+      27.15
+     ],
+     [
+      30.02,
+      0,
+      27.15
+     ],
+     [
+      32.02,
+      0,
+      31.7
+     ],
+     [
+      34.02,
+      0,
+      31.7
+     ],
+     [
+      36.021,
+      0,
+      29.8
+     ],
+     [
+      38.022,
+      0,
+      29.8
+     ],
+     [
+      40.022,
+      0,
+      29.8
+     ],
+     [
+      42.024,
+      0,
+      28.3
+     ],
+     [
+      44.024,
+      0,
+      28.3
+     ],
+     [
+      46.024,
+      0,
+      27.07
+     ],
+     [
+      48.025,
+      0,
+      27.07
+     ],
+     [
+      50.025,
+      0,
+      27.07
+     ],
+     [
+      52.025,
+      0,
+      25.55
+     ],
+     [
+      54.025,
+      0,
+      25.55
+     ],
+     [
+      56.025,
+      0,
+      24.46
+     ],
+     [
+      58.027,
+      0,
+      24.46
+     ],
+     [
+      60.028,
+      0,
+      24.46
+     ],
+     [
+      62.029,
+      0,
+      23.46
+     ],
+     [
+      64.029,
+      0,
+      23.46
+     ],
+     [
+      66.03,
+      0,
+      22.46
+     ],
+     [
+      68.03,
+      0,
+      22.46
+     ],
+     [
+      70.03,
+      0,
+      22.46
+     ],
+     [
+      72.03,
+      0,
+      21.71
+     ],
+     [
+      74.03,
+      0,
+      21.71
+     ],
+     [
+      76.031,
+      0,
+      21.65
+     ],
+     [
+      78.033,
+      0,
+      21.65
+     ],
+     [
+      80.033,
+      0,
+      21.65
+     ],
+     [
+      82.034,
+      0,
+      21.68
+     ],
+     [
+      84.034,
+      0,
+      21.68
+     ],
+     [
+      86.035,
+      0,
+      20.58
+     ],
+     [
+      88.035,
+      0,
+      20.58
+     ],
+     [
+      90.035,
+      0,
+      20.58
+     ],
+     [
+      92.035,
+      0,
+      20.21
+     ],
+     [
+      94.035,
+      0,
+      20.21
+     ],
+     [
+      96.035,
+      0,
+      19.72
+     ],
+     [
+      98.035,
+      0,
+      19.72
+     ],
+     [
+      100.036,
+      0,
+      19.72
+     ]
+    ],
+    "sampleColumns": [
+     "tSec",
+     "age",
+     "load1m"
+    ]
+   },
+   "limitation": "this database had no other writers, so xmin age stayed 0-1 transactions. The number that matters is xmin held for ~100-110 s (the M1 wall). Production age = production XID rate x that duration. Autovacuum interaction was not measurable here"
+  },
+  "M10": {
+   "what": "page 100k sealed findings back by ordinal (1000/page) and verify every envelope",
+   "units": "ms; bytes",
+   "harness": "scripts/spike/m6-m12.ts m10",
+   "run": {
+    "rowsVerified": 100000,
+    "wallMs": 1183.330116,
+    "pageMs": {
+     "n": 101,
+     "min": 2.659506,
+     "p50": 5.049613,
+     "p95": 9.819177,
+     "p99": 10.34444,
+     "max": 22.204794,
+     "mean": 5.740678415841583,
+     "sum": 579.8085199999999
+    },
+    "verifyMs": {
+     "n": 100,
+     "min": 3.636362,
+     "p50": 5.732735,
+     "p95": 8.589173,
+     "p99": 9.091692,
+     "max": 10.058659,
+     "mean": 5.999645359999999,
+     "sum": 599.9645359999998
+    },
+    "rssStartBytes": 52953088,
+    "rssPeakBytes": 110407680,
+    "rssDeltaBytes": 57454592,
+    "pageSize": 1000
+   }
+  },
+  "M11": {
+   "what": "insert phase killed at 25/50/75% via pg_terminate_backend of the writing backend; count visible rows, reclaim at generation+1 with the poller predicate, re-run the insert phase",
+   "units": "ms",
+   "harness": "scripts/spike/m6-m12.ts m11",
+   "run": {
+    "killAt25pct": {
+     "rowsWrittenBeforeKill": 25000,
+     "killed": true,
+     "msToKillPoint": 522.162314,
+     "rowsVisibleAfterKill": 0,
+     "reclaimMs": 118.791792,
+     "newGeneration": "2",
+     "rerunMs": 2078.330703,
+     "totalRecoveryMs": 2197.122495
+    },
+    "killAt50pct": {
+     "rowsWrittenBeforeKill": 50000,
+     "killed": true,
+     "msToKillPoint": 1030.570593,
+     "rowsVisibleAfterKill": 0,
+     "reclaimMs": 70.930751,
+     "newGeneration": "2",
+     "rerunMs": 2034.209548,
+     "totalRecoveryMs": 2105.140299
+    },
+    "killAt75pct": {
+     "rowsWrittenBeforeKill": 75000,
+     "killed": true,
+     "msToKillPoint": 2074.944842,
+     "rowsVisibleAfterKill": 0,
+     "reclaimMs": 56.997128,
+     "newGeneration": "2",
+     "rerunMs": 3151.499157,
+     "totalRecoveryMs": 3208.496285
+    }
+   },
+   "runtimeCapInForce": "NONE. Not run under the systemd unit, so RuntimeMaxSec=65s (auditJobProcessProtocol.ts:28) and AUDIT_PROCESS_LIMITS.maxRuntimeMs=65000 were not in force. There was no unit to check with systemctl show, and the kill is a direct backend termination",
+   "divergences": [
+    "kills the database backend, not a SIGKILLed worker process. The server-side effect (full rollback) is the same, but worker restart time is not included",
+    "re-run covers the insert phase only; full recovery = reclaim + full phase A (~102-116 s from M1+M6)"
+   ]
+  },
+  "M12": {
+   "what": "(a) sealed inserts under the RLS WITH CHECK crossing a 3 s lease via a 4 s stall; (b) lease-fenced final UPDATE after a 2 s lease expired",
+   "harness": "scripts/spike/m6-m12.ts m12",
+   "run": {
+    "insertsCrossingExpiry": {
+     "leaseSeconds": 3,
+     "elapsedMs": 4086.883214,
+     "refusedByRls": true,
+     "error": "new row violates row-level security policy for table \"control_audit_check_findings\"",
+     "rowsVisibleAfterRefusal": 0
+    },
+    "leaseFencedFinalUpdate": {
+     "leaseSeconds": 2,
+     "waitedMs": 2500,
+     "rowsUpdated": 0,
+     "verdict": "refused after expiry (fence holds)"
+    }
+   },
+   "runtimeCapInForce": "NONE, same as M11. The lease boundary was measured directly with short leases and no unit timer"
+  },
+  "M13": {
+   "what": "concurrent UPDATE on gl_journal_entries (one day, lock_timeout 5s) while the M1 RR transaction is open",
+   "units": "ms",
+   "run3": {
+    "concurrentUpdateMs": 8.48816,
+    "lockTimeoutTripped": false,
+    "error": null
+   },
+   "run4": {
+    "concurrentUpdateMs": 9.11937,
+    "lockTimeoutTripped": false,
+    "error": null
+   },
+   "finding": "no blocking. The journal cursor takes no row locks"
+  }
+ },
+ "proposedLimits": {
+  "journal_risk_checks": {
+   "maxRuntimeMs": {
+    "value": 300000,
+    "from": "M1 total 102-111 s + M6 ~2.5 s + seal ~2 s + M10 re-read ~1 s = ~116 s at load 18-27. run2 showed a +35% swing at load 40. 300 s is ~2.6x the worst clean measurement"
+   },
+   "graceMs": {
+    "value": 30000,
+    "from": "M11 reclaim 57-119 ms; post-stream work (re-read, header, fenced UPDATE) ~1-3 s. Covers a stall, not a second phase"
+   },
+   "idleMs": {
+    "value": 15000,
+    "from": "largest client gap inside the transaction is sealing 100k findings (~2 s, M6) plus slab analysis (max 4.8 ms). The first FETCH (2.7-4.1 s) is server time and does not count as idle"
+   },
+   "fetchRows": {
+    "value": 1000,
+    "from": "M1 per-FETCH p50 2.3 ms, p95 4.5-8 ms at 1000; the sort cost lands on the first FETCH regardless"
+   },
+   "maxChildrenPerParent": {
+    "value": 1000,
+    "from": "M3: cost is per query, not per row (p50 0.9 ms for up to 20 rows; allocations page of up to 151 rows p99 0.26 ms). Fixture max was 150, so values above that are extrapolated"
+   },
+   "maxSlabRows": {
+    "value": 1000,
+    "from": "M1: realistic slabs are at most 6 rows (analyse p99 0.5 ms). The superseded degenerate fixture had 1000-row slabs at analyse p99 131 ms, max 174 ms. analyseJournalRisks grows groups with [...spread], which is quadratic per group, so going higher is not free"
+   },
+   "maxFindings": {
+    "value": 100000,
+    "from": "M6/M10 measured at exactly 100k: 2.5 s insert, 124 MB WAL, 1.2 s verified re-read, +57-61 MB RSS; equals AUDIT_JOB_LIMITS.maxRecords"
+   },
+   "maxThresholds": {
+    "value": 100,
+    "from": "10 rules measured (analyse total 2.4-2.6 s per run). Cost is linear in thresholds, so 100 is ~25 s (extrapolated). Matches the sync detector usable.slice(0,100)"
+   }
+  }
+ },
+ "goNoGo": {
+  "verdict": "GO",
+  "ceilingMs": 600000,
+  "evidence": "M1+M3+M6 about 116 s at load 18-27. The worst observed, a superseded harness with doubled child queries at load 40, was 199 s. Both are well under 600 s. M11 rolls back to 0 visible rows and reclaims in under 120 ms, so three attempts is about 6 minutes worst case",
+  "conditions": [
+   "claim must set lease_expires_at = now + maxRuntimeMs + graceMs; the legacy 90 s lease demonstrably cannot cover a long phase (M7)",
+   "the check-run unit needs its own RuntimeMaxSec above maxRuntimeMs; 65 s would kill every 100k run",
+   "permissions asserted once before the cursor (M5: ~10 ms and 4 queries per call)",
+   "recommended, not required: fetch children per FETCH slab (M3 batched ~5.7-6.5 s) instead of per parent (~96-104 s). This removes about 94% of wall and most of the load sensitivity"
+  ]
+ },
+ "evidenceDesign": {
+  "M7vsM8": "throughput is the same (75-79 vs 85-88 docs/s). In-transaction verification holds 20,000 FOR SHARE row locks until COMMIT and blocked a concurrent writer to lock_timeout in every run. Per-slab READ COMMITTED released them (writer 5 ms) with 0 hash-recheck mismatches. Per-document cost (~11-12 ms) is almost entirely the per-call permission reload (baseline 10.5-14.3 ms, decrypt 8.7 ms), not IO. 20k documents take ~4 min either way, which exceeds the 90 s legacy lease"
+ }
+}
