@@ -56,13 +56,14 @@ async function inTx<T>(fn: () => Promise<T>): Promise<T> {
   }
 }
 
-async function seedEntry(): Promise<string> {
+async function seedEntry(approvedAt: 'now' | 'undated' = 'now'): Promise<string> {
   const id = crypto.randomUUID();
   await pool.query(
     `INSERT INTO time_entries(id,company_id,user_id,task_description,entry_date,hours,rate,billable,invoiced,status,
                               practice_client_id,customer_id,applied_rate,line_total,origin,approved_at)
-     VALUES($1,$2,$3,'Audit fieldwork','2026-02-05',2,250,true,false,'approved',$4,$5,250,500,'manual',NOW())`,
-    [id, company, user, practiceClient, customer]);
+     VALUES($1,$2,$3,'Audit fieldwork','2026-02-05',2,250,true,false,'approved',$4,$5,250,500,'manual',
+            CASE WHEN $6 THEN NOW() END)`,
+    [id, company, user, practiceClient, customer, approvedAt === 'now']);
   return id;
 }
 
@@ -130,6 +131,18 @@ it('cancelling the draft releases the time: WIP, selectable, and billable again 
   expect(second.invoiceId).not.toBe(first.invoiceId);
   expect(await entryInvoice(entry)).toBe(second.invoiceId);
   expect(await boardEntry(entry)).toMatchObject({ held: true, heldByInvoiceNumber: second.invoiceNumber });
+});
+
+it('time approved with no approved_at (the pre-2026-09-10 approve path) is held, released and re-billable too', async () => {
+  const entry = await seedEntry('undated');
+  expect(await boardEntry(entry)).toMatchObject({ held: false });
+  const first = await bill(entry);
+  expect(await boardEntry(entry)).toMatchObject({ held: true, heldByInvoiceNumber: first.invoiceNumber });
+  await inTx(() => cancelCustomerInvoice(company, first.invoiceId, user));
+  expect(await boardEntry(entry)).toMatchObject({ held: false, heldByInvoiceNumber: null });
+  const second = await bill(entry);
+  expect(await entryInvoice(entry)).toBe(second.invoiceId);
+  await expect(bill(entry)).rejects.toThrow('no eligible approved time entries');
 });
 
 it('cancelling releases the time to the legacy route too', async () => {

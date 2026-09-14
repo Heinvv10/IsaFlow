@@ -23,6 +23,8 @@
  *   future       billed to an approved invoice dated FUT        WIP at every date up to today
  *   delDraft     billed to a soft-deleted draft                 WIP always
  *   delIssued    approved at IVD, deleted, reversal dated REV   WIP [APP, IVD), AR [IVD, REV), WIP from REV
+ *   undated      billed to a draft, approved_at NULL (approved   WIP from its work date APP, always
+ *                by the pre-2026-09-10 approveEntries path)
  */
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { randomUUID } from 'crypto';
@@ -54,7 +56,7 @@ const at = (d: string) => `${d}T12:00:00+02:00`;
 
 interface Shape {
   key: string; amount: number; invoiceStatus: string; invoiceDate: string;
-  entryStatus?: 'billed' | 'invoiced'; deleted?: boolean; reversedOn?: string;
+  entryStatus?: 'billed' | 'invoiced'; deleted?: boolean; reversedOn?: string; undatedApproval?: boolean;
   /** Is the entry in WIP as at `d`? (It is in the ageing exactly when it is not.) */
   wip: (d: string) => boolean;
 }
@@ -69,6 +71,7 @@ const SHAPES: Shape[] = [
   { key: 'delDraft', amount: 11, invoiceStatus: 'draft', invoiceDate: IVD, deleted: true, wip: () => true },
   { key: 'delIssued', amount: 7, invoiceStatus: 'approved', invoiceDate: IVD, deleted: true, reversedOn: REV,
     wip: (d) => d < IVD || d >= REV },
+  { key: 'undated', amount: 3, invoiceStatus: 'draft', invoiceDate: IVD, undatedApproval: true, wip: () => true },
 ];
 
 const clientOf = new Map<string, string>();
@@ -103,7 +106,7 @@ async function seed(s: Shape): Promise<void> {
     INSERT INTO time_entries (company_id, user_id, task_description, entry_date, hours, line_total, billable,
       status, practice_client_id, approved_at, billed_at, invoice_id, invoiced)
     VALUES (${COMPANY}::UUID, ${USER}::UUID, ${TAG}, ${APP}::date, 1, ${s.amount}, true, ${status}, ${pc!.id}::UUID,
-      ${at(APP)}::timestamptz, ${status === 'billed' ? at(s.invoiceDate > TODAY ? TODAY : s.invoiceDate) : null}::timestamptz,
+      ${s.undatedApproval ? null : at(APP)}::timestamptz, ${status === 'billed' ? at(s.invoiceDate > TODAY ? TODAY : s.invoiceDate) : null}::timestamptz,
       ${inv!.id}::UUID, ${status === 'invoiced'})`;
 }
 

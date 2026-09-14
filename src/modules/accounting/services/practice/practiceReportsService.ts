@@ -1,5 +1,6 @@
 import { sql } from '@/lib/neon';
 import { log } from '@/lib/logger';
+import { fmtDate } from '@/lib/fmtDate';
 import type { DbRow } from '@/types/db';
 import { wipInForceAsOf, billingExitedAsOf } from './wipAsOf';
 
@@ -65,8 +66,9 @@ export interface ServiceMixRow {
 
 // ─── Helpers ─────────────────────────────────────────────────────────────────
 
+// SAST, the ageing's clock (fmtDate): UTC put an invoice issued today in both WIP and AR before 02:00.
 function todayString(): string {
-  return new Date().toISOString().split('T')[0]!;
+  return fmtDate(new Date());
 }
 
 function weekdays(start: string, end: string): string[] {

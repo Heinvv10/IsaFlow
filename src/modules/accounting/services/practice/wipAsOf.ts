@@ -37,11 +37,23 @@
  * WIP may be understated, never inflated by work that has since left.
  *
  * UNDATED APPROVAL. `timeTrackingService.approveEntries` did not set
- * approved_at before R-059. An entry that is `approved` now with no
- * approved_at is in force from its work date, capped at today. An entry that
- * has since left with no approved_at is not counted at any date:
- * time-entries-invoice.ts invoices drafts and submitted entries too, so there
- * is no evidence it was ever WIP.
+ * approved_at before R-059 (e5d0d49df, 2026-09-10), and its WHERE has no
+ * practice filter. An entry with no approved_at is in force from its work date,
+ * capped at today (`approvedOn`), when it is certain to have been approved:
+ *
+ *   approved   — it is approved now;
+ *   billed     — markEntriesBilled takes only `status = 'approved'` (R-078 r2:
+ *                without this, practice time approved by the old path left
+ *                WIP on a DRAFT bill and a cancel stranded it — in no report
+ *                and not re-billable).
+ *
+ * A legacy `invoiced` entry with no approved_at is NOT counted at any date,
+ * decided deliberately: time-entries-invoice.ts invoices draft and submitted
+ * entries too, so the column is no evidence the time was ever approved, and
+ * WIP is approved work only. It is either never-approved time (correctly not
+ * WIP) or time approved by the old path and then invoiced; the two are
+ * indistinguishable, and counting both would put unapproved work in WIP. The
+ * second group is counted by the impact SQL in R-078/fix.md.
  *
  * Dates are `::DATE` in the UTC session, as the bucket arithmetic in
  * getWipAging has always been. Fragments are over `time_entries te`.
@@ -67,14 +79,21 @@ export function billingExitedAsOf(companyId: string, asOfDate: string) {
   END)`;
 }
 
+/** The approval date, with the undated fallback for the statuses certain to have been approved. */
+function approvedOn(todayStr: string) {
+  return sql`(CASE WHEN te.status IN ('approved', 'billed')
+    THEN COALESCE(te.approved_at::DATE, LEAST(te.entry_date, ${todayStr}::DATE))
+    ELSE te.approved_at::DATE END)`;
+}
+
 /** A predicate over `time_entries te`: in WIP at the end of `asOfDate`. */
 export function wipInForceAsOf(companyId: string, asOfDate: string, todayStr: string) {
   return sql`(
     (te.status = 'approved'
-      AND COALESCE(te.approved_at::DATE, LEAST(te.entry_date, ${todayStr}::DATE)) <= ${asOfDate}::DATE
+      AND ${approvedOn(todayStr)} <= ${asOfDate}::DATE
       AND (te.billed_at IS NULL OR te.billed_at::DATE > ${asOfDate}::DATE))
     OR (te.status IN ('billed', 'invoiced')
-      AND te.approved_at::DATE <= ${asOfDate}::DATE
+      AND ${approvedOn(todayStr)} <= ${asOfDate}::DATE
       AND NOT ${billingExitedAsOf(companyId, asOfDate)})
     OR (te.status = 'not_billable'
       AND te.approved_at::DATE <= ${asOfDate}::DATE
@@ -97,10 +116,14 @@ export function wipClaimReleased(companyId: string) {
                   AND ci.status = 'cancelled'))`;
 }
 
-/** Billable on the practice WIP → invoice path: approved and unbilled, or released by a cancel. */
+/**
+ * Billable on the practice WIP → invoice path: approved and unbilled, or
+ * released by a cancel — when it was approved: a `billed` entry always was
+ * (see UNDATED APPROVAL); a legacy `invoiced` one only if approved_at says so.
+ */
 export function practiceBillable(companyId: string) {
   return sql`((te.status = 'approved' AND te.billed_at IS NULL)
-    OR (te.approved_at IS NOT NULL AND ${wipClaimReleased(companyId)}))`;
+    OR ((te.status = 'billed' OR te.approved_at IS NOT NULL) AND ${wipClaimReleased(companyId)}))`;
 }
 
 /** Billable on the legacy time-entries-invoice path: never invoiced, or released by a cancel. */

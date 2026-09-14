@@ -155,6 +155,33 @@ The refusal only leaves the user a way out if cancel works for every status that
 
 `tests/integration/r078-draft-throwaway-e2e.int.test.ts` drives the whole path through the routes: WIP invoice → soft-delete (400, names cancel, `deleted_at` stays null) → cancel via `customer-invoices-detail` (200) → re-bill (201) → re-bill again (400; entry still on the second invoice) → second invoice issued. At every step it checks the WIP ageing, revenue pipeline, WIP board and job-cost unbilled figure. All four say R500 (in WIP) through steps 1–5 and 0 after the issue. The board's `held` goes false → true → true → false → true → true. Mutations E1 (soft-delete guard off), E2 (release keyed on 'void'), E3 (status leg dropped) each turn it red.
 
+## Round 2 (blind review of `4be6dfd00`: 1 MEDIUM, 2 LOW)
+
+**MEDIUM-1: undated approval.** Practice time approved through `timeTrackingService.approveEntries` before e5d0d49df (2026-09-10) has a NULL `approved_at`, because that path has no practice filter. The billed arm required `approved_at <= D`, so such an entry still left WIP when it went on a draft. After a cancel the release arm's `approved_at IS NOT NULL` stranded it: in no report, and not re-billable on the practice path.
+- Fix: `wipAsOf.approvedOn` gives `approved` **and `billed`** entries the undated fallback `COALESCE(approved_at, LEAST(entry_date, today))`. A billed entry is certain to have been approved, because `markEntriesBilled` takes only `status = 'approved'`.
+- `practiceBillable` releases a cancelled `billed` entry whatever its `approved_at`.
+- **Decision, written into `wipAsOf.ts`:** a legacy `invoiced` entry with NULL `approved_at` keeps NO fallback and is not WIP at any date. `time-entries-invoice.ts` also invoices draft and submitted time, so the column is no evidence of approval, and WIP is approved work only. Counting it would put unapproved work in WIP.
+  - The cost: legacy time that was approved by the old path and then invoiced to a draft is in neither report while the draft stands.
+  - That group is indistinguishable from never-approved time, and the second impact query sizes it.
+- Tests:
+  - shape `undated` in `r078-wip-until-issued`: WIP at every date, and it reconciles;
+  - "time approved with no approved_at … held, released and re-billable" in `r078-wip-release-on-cancel`;
+  - the decision, pinned in `r078-round2-edges`.
+
+**LOW-1: clock.** `practiceReportsService.todayString()` used UTC (`toISOString`), while the board, jobCost and the AR ageing use SAST (`fmtDate`). Between 00:00 and 02:00 SAST an invoice issued today was in the default-date WIP ageing and in AR at the same time. Now `fmtDate(new Date())`. `r078-round2-edges` sets the clock to 00:30 SAST: aging, pipeline and board are 0, AR is 700.
+
+**LOW-2:** F2's double-bill sentence is corrected in place (see F2).
+
+Round-2 mutations, each red and each restored byte-identical:
+
+| # | Mutation | Red |
+|---|---|---|
+| R2a | `todayString` back to UTC | the 00:30 SAST case |
+| R2b | no undated fallback for `billed` | 9 of 10 in `r078-wip-until-issued` |
+| R2c | same, against the release file | the undated release case |
+| R2d | release arm requires `approved_at` again | the undated release case |
+| R2e | the fallback extended to legacy `invoiced` | the decision case |
+
 ## Mutations (each applied to the file, test run, file restored byte-identical, `cmp` true)
 
 | # | Mutation | Red |
@@ -245,14 +272,32 @@ UNION ALL SELECT 'time_entries.practice_client_id', te.company_id, count(*) FROM
   JOIN practice_clients p ON p.id = te.practice_client_id WHERE p.company_id <> te.company_id GROUP BY 1, 2;
 
 -- R-078: time that was in NEITHER WIP nor AR until this change, and moves into today's WIP.
+-- `undated_approval` = a practice `billed` entry with NULL approved_at (approved by the pre-2026-09-10
+-- approveEntries path); round 2 counts it from its entry date. Legacy `invoiced` + NULL approved_at
+-- is excluded here because it stays out of WIP by decision — the next query counts it.
 SELECT te.company_id, ci.status, (ci.deleted_at IS NOT NULL) AS deleted,
-       (ci.invoice_date > CURRENT_DATE) AS future_dated, count(*) AS entries, sum(te.line_total) AS value
+       (ci.invoice_date > CURRENT_DATE) AS future_dated, (te.approved_at IS NULL) AS undated_approval,
+       count(*) AS entries, sum(te.line_total) AS value
 FROM time_entries te
 JOIN customer_invoices ci ON ci.id = te.invoice_id AND ci.company_id = te.company_id
-WHERE te.status IN ('billed', 'invoiced') AND te.billable AND te.approved_at IS NOT NULL
+WHERE te.status IN ('billed', 'invoiced') AND te.billable
+  AND (te.approved_at IS NOT NULL OR te.status = 'billed')
   AND (COALESCE(ci.status, '') IN ('draft', 'pending_approval', 'cancelled')
        OR ci.deleted_at IS NOT NULL OR ci.invoice_date > CURRENT_DATE)
-GROUP BY 1, 2, 3, 4 ORDER BY 1;
+GROUP BY 1, 2, 3, 4, 5 ORDER BY 1;
+
+-- R-078 round 2: legacy `invoiced` time with NO approved_at on an invoice that is not issued. By
+-- decision it is not WIP (the legacy route also invoices draft/submitted time, so the column is no
+-- evidence of approval); it is therefore in neither report while the invoice stays unissued. Those
+-- approved by the old path before 2026-09-10 cannot be told apart from never-approved time — this
+-- is the size of that ambiguity.
+SELECT te.company_id, ci.status, count(*) AS entries, sum(te.line_total) AS value
+FROM time_entries te
+JOIN customer_invoices ci ON ci.id = te.invoice_id AND ci.company_id = te.company_id
+WHERE te.status = 'invoiced' AND te.billable AND te.approved_at IS NULL
+  AND (COALESCE(ci.status, '') IN ('draft', 'pending_approval', 'cancelled')
+       OR ci.deleted_at IS NOT NULL OR ci.invoice_date > CURRENT_DATE)
+GROUP BY 1, 2 ORDER BY 1;
 
 -- R-078: invoices ALREADY soft-deleted while carrying billed time. Their time is WIP again but is
 -- not re-billable (a soft-delete never releases). Each needs a human decision: undo and cancel, or leave.
@@ -272,7 +317,7 @@ GROUP BY 1, 2, 3, 4, 5;
 
 The fix would route the revenue leg through `wipAsOf.billingExitedAsOf` at the period end and include `'invoiced'`. That changes a reported revenue figure, so it needs a decision.
 
-**F2 — `markAsInvoiced` writes an unfenced invoice id and skips the billed check.** `reports/timeTrackingReportService.markAsInvoiced`, reached from `pages/api/accounting/time-entries-action.ts` (the `markInvoiced` action), writes `invoice_id = <body invoiceId>` with no check that the invoice belongs to the company. That is the R-067 class, with the parent being `customer_invoices`. Its WHERE is `status = 'approved' AND billable`, with no `invoiced = false` and no `billed_at IS NULL`. It can therefore re-point an entry already billed on the practice path onto a second invoice. A foreign or non-existent id does not resolve for the company, so `billingExitedAsOf` treats the entry as always exited: WIP is understated, never inflated.
+**F2 — `markAsInvoiced` writes an unfenced invoice id and skips the billed check.** `reports/timeTrackingReportService.markAsInvoiced`, reached from `pages/api/accounting/time-entries-action.ts` (the `markInvoiced` action), writes `invoice_id = <body invoiceId>` with no check that the invoice belongs to the company. That is the R-067 class, with the parent being `customer_invoices`. Its WHERE is `status = 'approved' AND billable`. *(Round 2 correction: round 1 said this could re-point an entry already billed on the practice path onto a second invoice. It cannot. `markEntriesBilled` sets `status = 'billed'`, no writer returns a billed entry to `'approved'`, and the reviewer measured `updated: 0` on exactly that input. Only the unfenced `invoice_id` half of F2 stands.)* A foreign or non-existent id does not resolve for the company, so `billingExitedAsOf` treats the entry as always exited: WIP is understated, never inflated.
 
 **F3 — Practice user-id columns are written unchecked.** These all take a user id from the request body with no check that the user belongs to the company:
 - `practice_clients.assigned_partner_id` / `assigned_manager_id` (`create/updatePracticeClient`);
