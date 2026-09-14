@@ -179,24 +179,55 @@ of intent.
 
 ## Gates
 
-**Full `env -u DATABASE_URL bun run ci`: NOT YET RUN to completion.** The first attempt was stopped
-by me at load 73 (other fixers' CI runs), and at 08:47 SAST the shared `node_modules` every worktree
-links to was emptied by something outside this branch, so no gate can run until it is restored.
-What did run, on this tree, before that:
+**Full gate on `df7c01b0b`** — `bash <scratchpad>/ci-slot.sh env -u DATABASE_URL bun run ci`, worktree on
+its own (hard-linked, not symlinked) `node_modules`. **Exit 0.**
 
-- `bun run type-check` → `$ tsc --noEmit`, no errors (exit 0).
-- `bunx eslint --report-unused-disable-directives` on the nine changed source files → exit 0.
-- Unit: `r077-extraction-refusal`, `k072-posting-fence-refusal` → 24 passed; `capturePostFingerprint`
-  → 5 passed; `postExpenseZeroVatLine` → 11 passed; `receiptZeroVatLine` → 8 passed.
-- Integration (`--no-file-parallelism`, fixture DB), 20 files — every `k072-*`, `r058-*`, `r075*`,
-  `capture-inbox-routing`, and the two new files: **Tests 184 passed, 9 failed (193)**. All 9 are in
-  `k072-capture-vat-unread` and `k072-vat-declaration` and are `429 RATE_LIMIT` ("AI request limit
-  reached") from `ai-invoice-pipeline`'s per-IP limiter (20 per 15 min) on the helper's shared
-  `127.0.0.79`, exhausted by this and parallel runs. Both files passed in full on the same code in the
-  preceding run (18 files, the only failures then were the three test-contract updates listed above,
-  since fixed). Attribution on a clean master archive was attempted and blocked by the empty
-  `node_modules`; re-run due once it is restored.
-- New files alone: `r088-capture-content-duplicate` 10 passed, `r077-capture-unextracted-post` 5 passed.
+```
+[ci-slot] got slot 1 at 09:14:47
+[ci] type-check PASS
+[ci] lint PASS
+[ci] agent-docs PASS
+[ci] security-guards PASS
+[ci] user-id-casts PASS
+[ci] is-active-filters PASS
+[ci] raw-transactions PASS
+[ci] vat-guard-coverage PASS
+[ci] self-defining-universe PASS
+[ci] findings-numbering PASS
+[ci] migration-rls PASS
+ Test Files  970 passed (970)
+      Tests  13353 passed | 5 skipped (13358)
+[ci] unit-tests PASS
+ Test Files  91 passed (91)
+      Tests  564 passed (564)
+[ci] component-tests PASS
+[ci] migration-naming PASS
+[ci] build PASS
+[ci] all checks passed
+[ci-slot] exit 0
+```
+
+Two earlier attempts are void and not evidence: one was stopped by me at load 73, and one died on
+`tsc: command not found` while the shared `node_modules` had been emptied (08:47–08:55; root cause
+found by the lead: `next build` deleting through a symlinked `node_modules`).
+
+**Integration** (fixture DB, `--no-file-parallelism`). Twenty capture files together — every
+`k072-*`, `r058-*`, `r075*`, `capture-inbox-routing`, and the two new files — gave **184 passed,
+9 failed (193)**. All 9 were `429 RATE_LIMIT` in `k072-capture-vat-unread` and
+`k072-vat-declaration`: the shared limiter key `ai:ai-invoice-pipeline:ip:127.0.0.79` in the
+fixture's `rate_limit_counters` had reached 91 (limit 20 per 15 min) in a window that parallel runs
+opened at 06:36:15Z. Nothing was reset; after that window lapsed, each file run ALONE, sequentially, on
+`df7c01b0b`:
+
+```
+k072-capture-vat-unread.int.test.ts        Test Files 1 passed (1)  Tests 10 passed (10)  exit 0
+k072-vat-declaration.int.test.ts           Test Files 1 passed (1)  Tests 39 passed (39)  exit 0
+r088-capture-content-duplicate.int.test.ts Test Files 1 passed (1)  Tests 10 passed (10)  exit 0
+r077-capture-unextracted-post.int.test.ts  Test Files 1 passed (1)  Tests  5 passed (5)   exit 0
+```
+
+(If a reset is ever needed: `DELETE FROM rate_limit_counters WHERE key = 'ai:ai-invoice-pipeline:ip:127.0.0.79'`
+on `isaflow_schema_fixture` only.)
 
 ## Production impact SQL — for Hein, NOT run (never connected to `isaflow`)
 
