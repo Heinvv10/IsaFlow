@@ -80,16 +80,30 @@ export function mapRow(
   };
 }
 
+/**
+ * Parent table for every `procurement_documents.entity_type`. This is the
+ * single source of truth for `verifyEntityOwnership` below AND the list the
+ * table's `tenant_isolation_via_parent` RLS policy (migration 497) must keep
+ * matching branch-for-branch — R-080's fixer found the two had drifted apart
+ * (the policy covers purchase_orders, the helper didn't), which fails closed
+ * but leaves no one source either side can trust. A test reads the live
+ * policy from pg_policies and asserts its entity types equal this list.
+ */
+export const OWNERSHIP_PARENT_TABLES: ReadonlyArray<{ entityType: string; table: string }> = [
+  { entityType: 'supplier_invoice', table: 'sage_supplier_invoices' },
+  { entityType: 'customer_invoice', table: 'customer_invoices' },
+  { entityType: 'supplier_payment', table: 'supplier_payments' },
+  { entityType: 'customer_payment', table: 'customer_payments' },
+  { entityType: 'credit_note', table: 'credit_notes' },
+  { entityType: 'purchase_order', table: 'purchase_orders' },
+];
+
 /** Verify an entity belongs to the given company by checking all parent tables */
 export async function verifyEntityOwnership(entityId: string, companyId: string): Promise<boolean> {
-  const [owner] = await sql`
-    SELECT 1 AS ok FROM sage_supplier_invoices WHERE id = ${entityId}::uuid AND company_id = ${companyId}
-    UNION ALL SELECT 1 FROM customer_invoices WHERE id = ${entityId}::uuid AND company_id = ${companyId}
-    UNION ALL SELECT 1 FROM supplier_payments WHERE id = ${entityId}::uuid AND company_id = ${companyId}
-    UNION ALL SELECT 1 FROM customer_payments WHERE id = ${entityId}::uuid AND company_id = ${companyId}
-    UNION ALL SELECT 1 FROM credit_notes WHERE id = ${entityId}::uuid AND company_id = ${companyId}
-    LIMIT 1
-  `;
+  const unionSql = OWNERSHIP_PARENT_TABLES
+    .map(({ table }) => `SELECT 1 FROM ${table} WHERE id = $1::uuid AND company_id = $2`)
+    .join(' UNION ALL ');
+  const [owner] = await sql.unsafe<{ ok: number }>(`${unionSql} LIMIT 1`, [entityId, companyId]);
   return !!owner;
 }
 

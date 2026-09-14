@@ -18,7 +18,11 @@ const { sqlMock, logMock } = vi.hoisted(() => {
     vi.fn((_strings: TemplateStringsArray, ..._values: unknown[]) => {
       return { _isSqlFragment: true };
     }),
-    { unsafe: vi.fn(() => '') }
+    // verifyEntityOwnership (BL-85) builds its query with sql.unsafe(text, values)
+    // rather than the tagged template — this must resolve like a query, not just
+    // return a string, and its (text, values) call shape is what the BL-85 tests
+    // below inspect.
+    { unsafe: vi.fn((_text: string, _values?: unknown[]) => Promise.resolve([])) }
   );
   const logMock = {
     info: vi.fn(),
@@ -162,36 +166,36 @@ describe('BL-85: verifyEntityOwnership — rejects cross-company entity access',
 
   it('returns false when entity belongs to a different company (0 rows returned)', async () => {
     // Simulate DB returning no rows — COMPANY_B's entity not visible to COMPANY_A
-    vi.mocked(sql).mockResolvedValueOnce([] as never);
+    vi.mocked(sql.unsafe).mockResolvedValueOnce([]);
 
     const owned = await verifyEntityOwnership(B185_ENTITY_B, COMPANY_A);
     expect(owned).toBe(false);
   });
 
   it('includes both entityId and companyId in SQL values', async () => {
-    vi.mocked(sql).mockResolvedValueOnce([] as never);
+    vi.mocked(sql.unsafe).mockResolvedValueOnce([]);
 
     await verifyEntityOwnership(B185_ENTITY_B, COMPANY_A);
 
-    const values = flatSqlValues();
+    const [, values] = vi.mocked(sql.unsafe).mock.calls[0] as [string, unknown[]];
     expect(values).toContain(B185_ENTITY_B);
     expect(values).toContain(COMPANY_A);
   });
 
   it('returns true when entity belongs to the requesting company', async () => {
     // Simulate DB returning 1 row — entity is owned by the caller
-    vi.mocked(sql).mockResolvedValueOnce([{ id: B185_ENTITY_B }] as never);
+    vi.mocked(sql.unsafe).mockResolvedValueOnce([{ id: B185_ENTITY_B }]);
 
     const owned = await verifyEntityOwnership(B185_ENTITY_B, COMPANY_B);
     expect(owned).toBe(true);
   });
 
   it('does NOT include COMPANY_B id when COMPANY_A queries', async () => {
-    vi.mocked(sql).mockResolvedValueOnce([] as never);
+    vi.mocked(sql.unsafe).mockResolvedValueOnce([]);
 
     await verifyEntityOwnership(B185_ENTITY_B, COMPANY_A);
 
-    const values = flatSqlValues();
+    const [, values] = vi.mocked(sql.unsafe).mock.calls[0] as [string, unknown[]];
     expect(values).not.toContain(COMPANY_B);
   });
 });
