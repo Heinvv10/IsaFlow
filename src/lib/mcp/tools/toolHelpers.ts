@@ -177,6 +177,9 @@ const REFUSAL_CODES: ReadonlySet<string> = new Set([
   'PAYROLL_RUN_JOURNAL_POSTED',
   'RECEIPT_REFUSED',
   'RECLASS_LINE_LOCK_TIMEOUT',
+  // Re-marking a statement already marked reconciled (R-087 review round 1,
+  // L3). No id, amount, or table beyond the caller's own statement.
+  'RECONCILIATION_ALREADY_RECONCILED',
   // Rematch of a statement already marked reconciled (R-059 r11). The message
   // names no id, amount or table, and the service reads the statement by
   // company_id, so it can only ever describe the caller's own statement.

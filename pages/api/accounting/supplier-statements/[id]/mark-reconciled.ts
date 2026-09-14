@@ -14,6 +14,7 @@ import { log } from '@/lib/logger';
 import {
   markReconciled,
   ReconciliationVarianceError,
+  ReconciliationAlreadyReconciledError,
 } from '@/modules/accounting/services/capture/supplierStatementReconService';
 
 async function handler(req: NextApiRequest, res: NextApiResponse) {
@@ -35,6 +36,10 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
     // refusing here left nothing to roll back — 4xx is safe even though
     // withAuth commits it.
     if (err instanceof ReconciliationVarianceError) return apiResponse.badRequest(res, err.message);
+    // Already reconciled (R-087 review round 1, L3): a conflict with the
+    // current state, same status rematch.ts uses for its own closed-statement
+    // refusal — nothing was written before the throw.
+    if (err instanceof ReconciliationAlreadyReconciledError) return apiResponse.conflict(res, err.message);
     throw err;
   }
 

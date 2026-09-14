@@ -82,6 +82,45 @@ type DbRow = Record<string, unknown>;
 // ---------------------------------------------------------------------------
 
 /**
+ * The fresh line match Rematch would produce, RIGHT NOW, without persisting it.
+ * Reads the statement's own lines (excluding the synthetic `missing_in_statement`
+ * ones, which have no statement-side reference to re-match) and rebuilds them
+ * against the CURRENT supplier_invoices population — the same
+ * `loadSupplierInvoices` + `buildInserts` pair Rematch persists.
+ *
+ * Both Rematch (which persists the result) and markReconciled (which only
+ * reads the counts off it, R-087 review round 1 M1) call this ONE function,
+ * so a statement's mismatch counts can never be computed two different ways.
+ */
+async function buildFreshLineInserts(
+  companyId: string,
+  reconciliationId: string,
+  supplierId: string,
+  periodStart: string | null,
+  periodEnd: string | null,
+) {
+  const existingLines = (await sql`
+    SELECT * FROM supplier_statement_lines
+    WHERE reconciliation_id = ${reconciliationId}::uuid
+      AND mismatch_reason IS DISTINCT FROM 'missing_in_statement'
+    ORDER BY line_date ASC NULLS FIRST, created_at ASC
+  `) as DbRow[];
+
+  const invoices = await loadSupplierInvoices(companyId, supplierId, periodStart, periodEnd);
+
+  const syntheticLines = existingLines.map((r) => ({
+    date: toDateStr(r.line_date) ?? undefined,
+    reference: toStr(r.reference) ?? undefined,
+    description: toStr(r.description) ?? undefined,
+    debit: toNum(r.debit) || undefined,
+    credit: toNum(r.credit) || undefined,
+    runningBalance: r.running_balance != null ? toNum(r.running_balance) : undefined,
+  }));
+
+  return buildInserts(reconciliationId, syntheticLines, invoices).inserts;
+}
+
+/**
  * Our side of the variance: what we owed this supplier ON THE STATEMENT DATE —
  * the date the supplier's closing balance is struck at — from the AP ageing's
  * own rewind (R-059). It used to be today's si.balance over every non-paid,
@@ -236,30 +275,13 @@ export async function rematchLines(
   // without the variance write, which would split counts from variance (R-059 r11).
   if (String(header.status) === 'reconciled') throw new ReconciliationClosedError(reconciliationId);
 
-  const existingLines = (await sql`
-    SELECT * FROM supplier_statement_lines
-    WHERE reconciliation_id = ${reconciliationId}::uuid
-      AND mismatch_reason IS DISTINCT FROM 'missing_in_statement'
-    ORDER BY line_date ASC NULLS FIRST, created_at ASC
-  `) as DbRow[];
-
-  const invoices = await loadSupplierInvoices(
+  const inserts = await buildFreshLineInserts(
     companyId,
+    reconciliationId,
     header.supplier_id as string,
     toDateStr(header.period_start),
     toDateStr(header.period_end),
   );
-
-  const syntheticLines = existingLines.map((r) => ({
-    date: toDateStr(r.line_date) ?? undefined,
-    reference: toStr(r.reference) ?? undefined,
-    description: toStr(r.description) ?? undefined,
-    debit: toNum(r.debit) || undefined,
-    credit: toNum(r.credit) || undefined,
-    runningBalance: r.running_balance != null ? toNum(r.running_balance) : undefined,
-  }));
-
-  const { inserts } = buildInserts(reconciliationId, syntheticLines, invoices);
   await persistLinesAndUpdateCounts(reconciliationId, inserts);
 
   // Re-measure our side too. Rematch re-reads the bills, so the counts move —
@@ -305,6 +327,21 @@ export class ReconciliationVarianceError extends Error {
   }
 }
 
+/**
+ * Re-marking an already-reconciled statement (R-087 review round 1, L3): a
+ * second call must not rewrite the variance/balance/reconciled_by it was
+ * reconciled at, so it is refused BEFORE the recompute. The message does not
+ * say "Rematch it first" — Rematch itself refuses a reconciled statement
+ * (`ReconciliationClosedError`), so that would send the caller to a dead end.
+ */
+export class ReconciliationAlreadyReconciledError extends Error {
+  readonly code = 'RECONCILIATION_ALREADY_RECONCILED';
+  constructor(readonly reconciliationId: string) {
+    super('This statement is already reconciled.');
+    this.name = 'ReconciliationAlreadyReconciledError';
+  }
+}
+
 export async function markReconciled(
   companyId: string,
   reconciliationId: string,
@@ -318,6 +355,7 @@ export async function markReconciled(
     FOR UPDATE
   `) as DbRow[];
   if (!header) throw new Error(`Reconciliation ${reconciliationId} not found`);
+  if (String(header.status) === 'reconciled') throw new ReconciliationAlreadyReconciledError(reconciliationId);
 
   const statementDate = toDateStr(header.statement_date);
   if (!statementDate) throw new Error(`Reconciliation ${reconciliationId} has no statement date`);
@@ -328,11 +366,22 @@ export async function markReconciled(
     companyId, header.supplier_id as string, statementDate, toNum(header.supplier_balance),
   );
 
-  if (!canMarkReconciled({
-    variance,
-    missingInIsaflowCount: toNum(header.missing_in_isaflow_count),
-    amountDiffCount: toNum(header.amount_diff_count),
-  })) {
+  // The mismatch counts are recomputed the same way (R-087 review round 1
+  // M1): the STORED missing_in_isaflow_count/amount_diff_count are only as
+  // fresh as the last Rematch, exactly like the stored variance the original
+  // fix already stopped trusting. Rematch, then cancel a matched bill and
+  // capture a new one of the same total: the stored counts stay 0 and the
+  // stored variance stays nil while a fresh match shows a line missing in
+  // IsaFlow. Gating on stale counts beside a fresh variance is the same
+  // split-moment bug R-059 round 10 removed from Rematch itself.
+  const freshInserts = await buildFreshLineInserts(
+    companyId, reconciliationId, header.supplier_id as string,
+    toDateStr(header.period_start), toDateStr(header.period_end),
+  );
+  const missingInIsaflowCount = freshInserts.filter((l) => l.mismatchReason === 'missing_in_isaflow').length;
+  const amountDiffCount = freshInserts.filter((l) => l.mismatchReason === 'amount_diff').length;
+
+  if (!canMarkReconciled({ variance, missingInIsaflowCount, amountDiffCount })) {
     throw new ReconciliationVarianceError(reconciliationId, variance);
   }
 
@@ -340,7 +389,8 @@ export async function markReconciled(
     UPDATE supplier_statement_reconciliations
     SET status = 'reconciled', reconciled_at = NOW(),
         reconciled_by = ${userId}::uuid, updated_at = NOW(),
-        isaflow_balance = ${isaflowBalance}, variance = ${variance}
+        isaflow_balance = ${isaflowBalance}, variance = ${variance},
+        missing_in_isaflow_count = ${missingInIsaflowCount}, amount_diff_count = ${amountDiffCount}
     WHERE id = ${reconciliationId}::uuid AND company_id = ${companyId}
     RETURNING id
   `) as DbRow[];

@@ -15,11 +15,13 @@ tool) bypassed it entirely.
 ## Reproduction (before the fix)
 
 `tests/integration/r087-supplier-statement-mark-reconciled-gate.int.test.ts`, run against
-the pre-fix service+route (verified by `git stash`-ing the fix and re-running): a
-reconciliation header stored `variance = 0` (struck at creation, before a 300 bill was
-raised for the same supplier). POSTing `/mark-reconciled` returned 200 and flipped
-`status` to `'reconciled'` regardless. Restoring the fix, the same request now returns
-a 4xx and the row is untouched.
+a WIP commit of the pre-fix service+route (checked out into a scratch worktree; `git
+stash` is forbidden in this repo because `refs/stash` is shared across every worktree
+and session — corrected here after review round 1 flagged that the original writeup
+described using it): a reconciliation header stored `variance = 0` (struck at creation,
+before a 300 bill was raised for the same supplier). POSTing `/mark-reconciled` returned
+200 and flipped `status` to `'reconciled'` regardless. On the fixed commit, the same
+request now returns a 4xx and the row is untouched.
 
 ## Root cause
 
@@ -39,16 +41,22 @@ Two related gaps:
 
 1. `SELECT ... FOR UPDATE`s the header row (same lock discipline as `rematchLines`,
    which already held the row for its own check-then-act).
-2. Recomputes the variance THROUGH `measureOurSide` — the one function creation and
+2. Refuses immediately, before any recompute, if the statement is already
+   `'reconciled'` (round 2, L3 below).
+3. Recomputes the variance THROUGH `measureOurSide` — the one function creation and
    Rematch already call — against the AP ageing **as at the statement date**, not
    today, and not the stored column.
-3. Refuses with a typed `ReconciliationVarianceError` (a 4xx, thrown before any write)
-   when the recomputed variance is non-zero, OR when `missing_in_isaflow_count` /
-   `amount_diff_count` (the counts from the last Rematch's line-matching) are nonzero
-   — the same three-part rule the UI's `canReconcile` flag already enforced.
-4. Only on success does it write: `status = 'reconciled'`, plus the freshly recomputed
-   `isaflow_balance` / `variance` (so the row reflects what it was actually judged
-   against, not a stale figure from the last Rematch).
+4. Recomputes the mismatch counts THROUGH `buildFreshLineInserts` — the same
+   `loadSupplierInvoices` + `buildInserts` pair Rematch persists, extracted into one
+   function both now call — instead of trusting the stored
+   `missing_in_isaflow_count` / `amount_diff_count` (round 2, M1 below).
+5. Refuses with a typed `ReconciliationVarianceError` (a 4xx, thrown before any write)
+   when the recomputed variance is non-zero, OR when the FRESH mismatch counts are
+   nonzero — the same three-part rule the UI's `canReconcile` flag already enforced,
+   now with both halves measured at the same moment.
+6. Only on success does it write: `status = 'reconciled'`, plus the freshly recomputed
+   `isaflow_balance` / `variance` / mismatch counts (so the row reflects what it was
+   actually judged against, not a stale figure from the last Rematch).
 
 **One function, not two copies.** `src/modules/accounting/services/capture/supplierStatementReconGate.ts`
 is a new, zero-import module exporting `canMarkReconciled(recon)`. Both the server
@@ -84,18 +92,29 @@ no "mark reconciled" action to gate on the customer side. Confirmed by grep for
 `bankReconciliationService.completeReconciliation` (`src/modules/accounting/services/bank/bankReconciliationService.ts:111`)
 already has a variance gate: `if (Math.abs(recon.difference) > 0.01) throw new Error(...)`.
 Two things are worse than R-087's fix, worth a follow-up item (not fixed here — out of
-this item's scope, register decides the R-id):
+this item's scope, register decides the R-id). **Corrected after review round 1 (L5):**
+the route (`pages/api/accounting/bank-reconciliations-action.ts:63-66`) actually answers
+**400**, not 500 — it catches every thrown error, generic or typed, and maps all of them
+to 400. The real defect is the OPPOSITE of what the original writeup here claimed: that
+catch-all also swallows a genuine server fault raised mid-write inside
+`createAdjustmentEntry` (journal posted, then a later step throws) as a 400, and
+`withAuth` COMMITs a 4xx — so an unrelated bug there could commit a partial write, not
+just mis-report a real variance refusal as a client error.
 
 1. **No row lock.** `getReconciliationById` then the gate then the transaction is
    check-then-act with no `FOR UPDATE` — a concurrent adjustment or feed change
    between the read and the `UPDATE ... SET status = 'completed'` isn't excluded.
-2. **Plain `Error`, not a typed 4xx.** `withErrorHandler` maps an un-typed thrown
-   `Error` to 500 (`src/lib/api-error-handler.ts`), not the caller-fixable 4xx this
-   register class calls for — a client can't distinguish "you have a real
-   variance" from a server bug by status code alone. (Not registered as a defect this
-   round, since the CALLER of `completeReconciliation` — the route — is not in
-   `affectedPaths` for R-087; flagging for the lead to decide whether it's worth its
-   own item.)
+   Confirmed reachable by the round-1 reviewer (probe B1): a bank line posted for 50
+   in a still-open transaction, then a concurrent `completeReconciliation` that read
+   the difference before that commit, produced `status = 'completed'` with
+   `difference = -50.00` on the same row.
+2. **Plain `Error`, not a typed 4xx.** The route's catch-all already returns 400 for
+   this specific throw, so the caller-visible refusal itself isn't broken today — but
+   nothing distinguishes it from any other exception through the same catch (the
+   partial-write risk above), and a status code alone can't tell a real-variance
+   refusal from a server fault. (Not registered as a defect this round, since the
+   CALLER of `completeReconciliation` — the route — is not in `affectedPaths` for
+   R-087; flagging for the lead to decide whether it's worth its own item.)
 
 ## Mutations run (each red before the fix, green after)
 
@@ -103,33 +122,58 @@ this item's scope, register decides the R-id):
    unconditional `UPDATE`) → `supplierStatementReconMarkReconciled.test.ts`'s five
    refusal tests fail (resolve instead of reject); the integration test's refusal case
    fails (200 instead of 4xx, row flips to `reconciled`). Restored.
-2. **Read the STORED `variance` column instead of recomputing** → the
-   "recomputes against the header row, not a caller-supplied variance" unit test and
-   the integration test's first case (stale-clean header, fresh 300 variance) both go
-   green incorrectly for the wrong reason once, then are caught by asserting
-   `getAPAgingDetail` was actually called with the statement date. Restored.
-3. **Drop the `FOR UPDATE`** → no test currently forces a concurrency failure (would
-   need a two-connection race harness); documented as residual risk below rather than
-   asserted mechanically, matching the same lock the pre-existing `rematchLines`
-   relies on.
+2. **Read the STORED `variance` column instead of recomputing** → measured RED: the
+   "recomputes against the header row, not a caller-supplied variance" unit test fails
+   because `getAPAgingDetail` is never called, and the integration test's stale-clean-
+   header case fails (200 instead of a 4xx, row flips to `reconciled` at the stale
+   variance). Restored.
+3. **Round 2 (M1): read the STORED `missing_in_isaflow_count` / `amount_diff_count`
+   instead of recomputing them via `buildFreshLineInserts`** → RED: the new
+   "gates on a fresh line match, not stale header counts" unit test and the new
+   integration case (Rematch to 0 counts, then cancel the two matched bills and
+   capture one replacement bill of the same total) both fail — the statement
+   reconciles at a stale-clean `missing_in_isaflow_count = 0` while a fresh match
+   would show 2 lines missing in IsaFlow. Restored.
+4. **Round 2 (L3): remove the already-reconciled status check** → RED: the new
+   "refuses to re-mark an already-reconciled statement" tests (unit + integration)
+   fail — a second `markReconciled` call resolves and rewrites `variance`,
+   `isaflow_balance` and `reconciled_by`. Restored.
+5. **Drop the `FOR UPDATE`** → RED (round 2, L2): a new two-session test in the same
+   integration file (`r087-supplier-statement-mark-reconciled-gate.int.test.ts`,
+   `als.run` pattern matching `tests/integration/api/creditNoteLock.test.ts`) has
+   session A hold the row with a raw `FOR UPDATE` and then change
+   `supplier_balance` while still holding it; `markReconciled` on session B must
+   block and then see A's write. With the lock removed, `settled` flips `true`
+   within the 700ms window instead of staying `false` — B read the header before
+   A's change landed. Restored.
 
-Actual break-and-restore verified by `git stash` of the two touched source files
-(service + route) and re-running the integration test — see Reproduction above; both
-files restored byte-identical (`git stash apply` + `git stash drop`, diff confirmed
-clean before recommitting).
+Break-and-restore for rounds 1 and 2 was verified against a WIP commit of the pre-fix
+files checked out into a disposable scratch tree, never `git stash` — a round-1 finding
+(L5) was that the original version of this document described using `git stash`, which
+this repo's CLAUDE.md forbids (`refs/stash` is shared across every worktree and
+session). Corrected.
 
 ## Gate lines
 
 Unit (`env -u DATABASE_URL bunx vitest run tests/unit/services/capture/supplierStatementReconMarkReconciled.test.ts tests/unit/services/capture/supplierStatementReconGate.test.ts tests/unit/services/capture/supplierStatementReconOrchestration.test.ts tests/unit/services/capture/supplierStatementReconService.test.ts`):
 ```
 Test Files  4 passed (4)
-     Tests  42 passed (42)
+     Tests  45 passed (45)
 ```
+(Round 1 was 42; round 2 added 3 tests to `supplierStatementReconMarkReconciled.test.ts` for M1 and L3.)
 
-Integration (`source <scratchpad>/fixture.env && bunx vitest run --config vitest.integration.config.ts --no-file-parallelism tests/integration/r087-supplier-statement-mark-reconciled-gate.int.test.ts tests/integration/r059-supplier-statement-detail-population.int.test.ts tests/integration/r059-supplier-statement-balances-population.int.test.ts`):
+Integration, round 2 final (`source <scratchpad>/fixture.env && bunx vitest run --config vitest.integration.config.ts --no-file-parallelism` against the R-087 file plus every supplier-statement-recon integration file, so the `buildFreshLineInserts` refactor's effect on Rematch itself is proven, not just asserted):
 ```
-Test Files  3 passed (3)
-     Tests  9 passed (9)
+tests/integration/r087-supplier-statement-mark-reconciled-gate.int.test.ts   (5 tests — was 2 before round 2: +M1, +L3, +L2)
+tests/integration/r059-supplier-statement-detail-population.int.test.ts
+tests/integration/r059-supplier-statement-balances-population.int.test.ts
+tests/integration/r059-statement-recon-rematch.int.test.ts
+tests/integration/r059-statement-recon-match-candidates.int.test.ts
+tests/integration/r059-statement-recon-as-at-statement-date.int.test.ts
+tests/integration/k053-statement-recon-variance.int.test.ts
+
+Test Files  7 passed (7)
+     Tests  24 passed (24)
 ```
 
 Full CI gate (`env -u DATABASE_URL bun run ci`, via the shared load limiter):
@@ -160,6 +204,31 @@ symlink mid-run; unrelated to this diff, and re-run clean once the worktree had 
 declared under `src/` must be in `REFUSAL_CODES` or `NOT_A_REFUSAL_CODES`) initially
 failed against `RECONCILIATION_VARIANCE`; added to `REFUSAL_CODES` in
 `src/lib/mcp/tools/toolHelpers.ts`, alongside its sibling `RECONCILIATION_CLOSED`.
+
+## Browser check (review round 1, L4)
+
+`pages/accounting/ap/supplier-statements/[id].tsx`'s `handleMarkReconciled` now reads
+`json.error?.message` from the route's real error envelope (`{ error: { code, message } }`
+— it previously read the non-existent top-level `json.error` and showed a hardcoded
+"Failed to mark reconciled") and calls `void load()` on refusal, not just on success.
+
+Verified in a real browser against a dev server on this worktree (`bunx next dev -p
+3287`, `isaflow_dev`, own PID killed after):
+
+1. Seeded a company/supplier/statement in `isaflow_dev` whose STORED header ties
+   (`supplier_balance = isaflow_balance = variance = 0.00`) but carries one open,
+   unclaimed bill of 300 — the page loads showing `Variance R 0,00` and an enabled
+   "Mark reconciled" button, exactly the stale-display shape L4 is about.
+2. Clicked "Mark reconciled". Network: `POST .../mark-reconciled` → **400**, followed
+   by a `GET .../supplier-statements/:id` reload (the fix's `void load()`).
+3. Screenshot: a red toast reading **"This statement cannot be marked reconciled: the
+   variance, recomputed now, is -300.00 (or a mismatched line remains). Rematch it
+   first."** — the server's real message, not the old generic string.
+
+Session minted via GoTrue `generate_link` + `/verify` (memory: "mint dev session
+without password") through a temporary, `NODE_ENV !== 'production'`-gated route
+(`pages/api/_dev-mint-session-r087.ts`) — deleted before this round's gates ran, never
+committed. Every seeded row was deleted from `isaflow_dev` afterward.
 
 ## Production impact SQL (for Hein — not run)
 

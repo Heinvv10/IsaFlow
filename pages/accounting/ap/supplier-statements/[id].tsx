@@ -128,7 +128,16 @@ export default function SupplierStatementDetailPage() {
     setMarking(true);
     try {
       const res = await apiFetch(`/api/accounting/supplier-statements/${reconId}/mark-reconciled`, { method: 'POST' });
-      if (!res.ok) { showToast('Failed to mark reconciled', 'err'); return; }
+      const json = await res.json() as { error?: { message?: string } };
+      if (!res.ok) {
+        // R-087 review round 1, L4: show the server's own refusal (the
+        // recomputed variance, or "already reconciled") and reload — the
+        // recompute can refuse a statement the stored variance still shows
+        // as 0.00, and without a reload the button stays enabled on stale data.
+        showToast(json.error?.message ?? 'Failed to mark reconciled', 'err');
+        void load();
+        return;
+      }
       showToast('Marked as reconciled', 'ok');
       void load();
     } catch { showToast('Network error', 'err'); }
