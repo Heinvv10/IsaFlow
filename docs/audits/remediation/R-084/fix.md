@@ -166,9 +166,32 @@ sampled company is unchanged. Timing under load 50–67, interleaved runs: AR 26
 master against 315–327ms on the branch, AP 106–119 against 105–131. Not distinguishable from
 noise at that load.
 
-## Gates
+## Gates (on `c0e42156a`, the fix commit)
 
-Pasted in the report (`agents/fix-r084a/report.md`).
+`env -u DATABASE_URL bun run ci` through `ci-slot.sh`, worktree on its own hardlinked
+node_modules, slot acquired 09:21:31:
+
+```
+ Test Files  969 passed (969)
+      Tests  13340 passed | 5 skipped (13345)
+[ci] unit-tests PASS
+ Test Files  91 passed (91)
+      Tests  564 passed (564)
+[ci] component-tests PASS
+[ci] migration-naming PASS
+[ci] build PASS
+[ci] all checks passed
+[ci-slot] exit 0
+CI_EXIT=0
+```
+
+Fixture integration, `--no-file-parallelism`, every `r084-*` (2), `r059-*`, `k053-*`, `r079-*`:
+**38 files / 244 tests passed, 0 failed** (JSON reporter; r084 journal-types 7, genuine-differences 9).
+
+`tests/unit/mcp/w2/{reconcileSubledger,settlementFlags,subledgerTiesToAging}.integration.test.ts`
+on the fixture: 4 pass, 5 fail, and the same 5 fail identically with master's service code
+(the K053ID −1150, settlementFlags +5000, "no company with >20 live customer invoices" ×3).
+Not counted as passes.
 
 ## Production impact: SQL for Hein (NOT run)
 
