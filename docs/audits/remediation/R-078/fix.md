@@ -185,16 +185,43 @@ The refusal only leaves the user a way out if cancel works for every status that
 | C10 | lock back to the old predicate | practice release |
 | C11 | legacy route read back to the old predicate | legacy release |
 
-## Gates
+## Gates — on the final tip `8b2fa87a7` (origin/master `7d708aac1` fetched 2026-09-14, already contained)
 
-(Pasted in the report; see the lead's report for final lines and exit codes.)
+Full gate, `bash ci-slot.sh env -u DATABASE_URL bun run ci` (slot 1, 09:33:15), worktree with its own node_modules:
 
-Integration, `--no-file-parallelism`:
-- `r073-practice-parent-fence` — 21/21
-- `r078-wip-until-issued` — 10/10
-- `r078-wip-release-on-cancel` — 5/5
-- `r078-draft-throwaway-e2e` — 1/1
-- `r059-wip-aging-as-of`, `k-040-wip-billed-count-rollback`, `k-040-wip-overlapping-runs-double-bill`, `k107-wip-invoice-double-bill`, `k107-time-entries-invoice-route` — 27/27
+```
+[ci] type-check PASS
+[ci] lint PASS
+[ci] agent-docs PASS
+[ci] security-guards PASS
+[ci] user-id-casts PASS
+[ci] is-active-filters PASS
+[ci] raw-transactions PASS
+[ci] vat-guard-coverage PASS
+[ci] self-defining-universe PASS
+[ci] findings-numbering PASS
+[ci] migration-rls PASS
+ Test Files  969 passed (969)
+      Tests  13341 passed | 5 skipped (13346)
+[ci] unit-tests PASS
+ Test Files  91 passed (91)
+      Tests  564 passed (564)
+[ci] component-tests PASS
+[ci] migration-naming PASS
+[ci] build PASS
+[ci] all checks passed
+[ci-slot] exit 0
+```
+
+Integration, fixture, `--no-file-parallelism`, on `8b2fa87a7`: `r073-practice-parent-fence` (21), `r078-wip-until-issued` (10), `r078-wip-release-on-cancel` (5), `r078-draft-throwaway-e2e` (1), `r059-wip-aging-as-of`, `k-040-wip-billed-count-rollback`, `k-040-wip-overlapping-runs-double-bill`, `k107-wip-invoice-double-bill`, `k107-time-entries-invoice-route` (27 together):
+
+```
+ Test Files  9 passed (9)
+      Tests  64 passed (64)
+EXIT=0
+```
+
+`customer-ownership-fence*.int.test.ts` were not run: `assertNotProductionDb` refuses any database but `isaflow_dev`/`isaflow_test`, and neither touches a practice service.
 
 ## Production impact SQL — for Hein, NOT run
 
@@ -237,11 +264,29 @@ WHERE ci.deleted_at IS NOT NULL AND ci.status <> 'cancelled' AND te.status IN ('
 GROUP BY 1, 2, 3, 4, 5;
 ```
 
-## Residual risk / registered-worthy (outside scope)
+## Out-of-scope findings, for the lead to register
 
-1. **`getClientProfitability` revenue** counts `status = 'billed'` by entry date. That includes time on a draft, pending or cancelled invoice (now WIP) and excludes legacy `'invoiced'` time. "Revenue" and WIP can now claim the same hours. Changing it moves a reported revenue figure, so it needs a decision.
-2. **`markAsInvoiced`** (`time-entries-action.ts`) takes `invoiceId` from the body with no company fence, and it claims any `approved` billable entry without checking `invoiced`/`billed_at`. The id doesn't resolve for this company, so `billingExitedAsOf` counts the entry as always exited: WIP is understated, never inflated. The fence gap itself is an R-067-class item.
-3. **User-id columns** on practice rows (partner/manager/preparer/assigned_to) are written unchecked (R-073 census, note).
-4. `practiceReportsService.ts` was already 351 lines on master and is ~359 now (the pipeline window). It needs a split in its own change.
-5. A legacy `'invoiced'` entry re-billed through the practice path keeps `invoiced = true`, and a practice entry re-billed through the legacy route keeps its old `billed_at`. Neither flag is read once the entry is on a live invoice (`wipClaimReleased` and `billingExitedAsOf` key on `invoice_id`), but the columns are then stale history.
-6. The WIP board change (held entries shown with an invoice number and no checkbox) was verified through the service and the integration tests only. See the report for browser status.
+**F1 — Client profitability counts unissued billing as revenue.** `practiceReportsService.getClientProfitability` computes revenue as `SUM(CASE WHEN te.status = 'billed' THEN line_total END)` over entries whose `entry_date` falls in the period. It therefore counts:
+- time billed to a draft, pending-approval, soft-deleted or cancelled invoice (all WIP since R-078), so revenue and WIP now claim the same hours;
+- nothing billed through the legacy route (`status = 'invoiced'`), so that revenue is understated.
+
+The fix would route the revenue leg through `wipAsOf.billingExitedAsOf` at the period end and include `'invoiced'`. That changes a reported revenue figure, so it needs a decision.
+
+**F2 — `markAsInvoiced` writes an unfenced invoice id and skips the billed check.** `reports/timeTrackingReportService.markAsInvoiced`, reached from `pages/api/accounting/time-entries-action.ts` (the `markInvoiced` action), writes `invoice_id = <body invoiceId>` with no check that the invoice belongs to the company. That is the R-067 class, with the parent being `customer_invoices`. Its WHERE is `status = 'approved' AND billable`, with no `invoiced = false` and no `billed_at IS NULL`. It can therefore re-point an entry already billed on the practice path onto a second invoice. A foreign or non-existent id does not resolve for the company, so `billingExitedAsOf` treats the entry as always exited: WIP is understated, never inflated.
+
+**F3 — Practice user-id columns are written unchecked.** These all take a user id from the request body with no check that the user belongs to the company:
+- `practice_clients.assigned_partner_id` / `assigned_manager_id` (`create/updatePracticeClient`);
+- `practice_jobs.partner_id` / `preparer_id` (`createJob`, `updateJob`);
+- `practice_tasks.assigned_to` (`createTask`, `updateTask`).
+
+It is the same shape as R-073, with the parent being users / `company_users` rather than a practice table.
+
+**F4 — `practiceReportsService.ts` is over the 300-line limit.** It was already 351 lines on master and is about 359 after R-078's pipeline window. It needs its own split, for example the utilisation/profitability and the WIP/pipeline functions into separate files. That is a pure move, deliberately not mixed into this change.
+
+**F5 — Invoices soft-deleted before R-078 hold billed time that cannot be released.** A live (non-cancelled) customer invoice soft-deleted before this change, with time entries billed to it, keeps its time in the WIP figure, consistently with the ageing. A soft-delete never releases, so that time is not re-billable, and `cancelCustomerInvoice` refuses a soft-deleted invoice. Each one needs a human decision: undo the delete, then cancel it. The third query in the impact SQL above lists them.
+
+## Residual notes
+
+1. A legacy `'invoiced'` entry re-billed through the practice path keeps `invoiced = true`, and a practice entry re-billed through the legacy route keeps its old `billed_at`. Neither flag is read once the entry is on a live invoice (`wipClaimReleased` and `billingExitedAsOf` key on `invoice_id`), but the columns are then stale history.
+2. The WIP board page change (a held entry shows its invoice number instead of a checkbox) was verified through the service and the integration tests, and it passes type-check, lint and build. It was **not** loaded in a browser.
+3. The shared node_modules was emptied twice (08:47–08:58) during this work, invalidating two gate runs. Both final gates above ran on this worktree's own node_modules.
