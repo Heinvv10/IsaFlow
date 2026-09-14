@@ -108,7 +108,17 @@ capture routes return it in `provisionalAttach`).
 
 ## Gates
 
-GATES_PLACEHOLDER
+- `env -u DATABASE_URL bun run ci` on `a4cd36e88` (the fix commit; this doc-only follow-up changes no code):
+  every step PASS — unit `Test Files 970 passed (970)`, `Tests 13366 passed | 5 skipped (13371)`; components
+  `91 passed`, `564 passed`; build PASS; `[ci] all checks passed`, **EXIT=0**.
+- Integration (fixture, `--no-file-parallelism`), 12 files — `r092-capture-extraction-reconcile` (10),
+  `r090-evidence-vat` (4), and every capture/VAT-evidence file: `k072-meals-held`, `k072-journal-vat-evidence`,
+  `k072-capture-fourth-route`, `k072-capture-posting-fence`, `k072-receipt-vat-unread`, `k072-vat-declaration`,
+  `r058-capture-post-double-post`, `k072-draft-claim-release`, `k072-capture-vat-unread`, `k072-capture-double-post`:
+  `Test Files 12 passed (12)`, `Tests 150 passed (150)`, **EXIT=0**.
+- `origin/master` is still `7d708aac1` (fetched 2026-09-14 08:50); no merge needed.
+- The r092 integration file uses its own client address and deletes its rate-limit rows: the pipeline's AI limit is
+  20 per IP per 15 minutes in the shared fixture DB, and the shared helper's `127.0.0.79` exhausts it across runs.
 
 ## Production impact (for Hein — NOT run)
 
