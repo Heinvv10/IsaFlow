@@ -290,6 +290,55 @@ adds the `gl_journal_entry_id` its TEMP `credit_notes` now needs) and `api/credi
 (the fixture lacks company `…0001`). `creditNotePartialApply` passes against `isaflow_dev` (1/1),
 and `aging-point-in-time` passes against `isaflow_dev` (22/22).
 
+## Round 2 gate (on `716ecc826`, via `ci-slot.sh`, foreground, at load 22)
+
+`env -u DATABASE_URL bun run ci`: type-check, lint, agent-docs, all guards, component-tests
+(91 files / 564), migration-naming and build all **PASS**. unit-tests **FAIL**: `Test Files 4 failed
+| 965 passed (969)`, `Tests 10 failed | 13330 passed | 5 skipped (13345)`. The ONLY failures are
+these 10 tests, and the only distinct errors in the log are `column cn.cancelled_applied_amount
+does not exist` (7) and `current transaction is aborted` (3, the 25P02 that follows the first
+error inside the same transaction):
+
+```
+FAIL tests/unit/services/integrityChecks.db.test.ts > … finds exactly one violation of each of the thirteen checks
+FAIL tests/unit/services/integrityChecks.db.test.ts > … does not flag the rows that are correct
+FAIL tests/unit/services/integrityChecks.db.test.ts > … honours as_at — a violation dated after it is out of scope
+FAIL tests/unit/mcp/w2/reconcileSubledger.integration.test.ts > … closes its own arithmetic on real AR and AP books
+FAIL tests/unit/mcp/w2/reconcileSubledger.integration.test.ts > … closes its arithmetic at a HISTORICAL date, with no document named twice
+FAIL tests/unit/mcp/w2/settlementFlags.integration.test.ts > … names the flagged bill, with its id and the date it was flagged
+FAIL tests/unit/mcp/w2/settlementFlags.integration.test.ts > … does NOT change the difference or the residual
+FAIL tests/unit/mcp/w2/subledgerTiesToAging.integration.test.ts > … reports the aging report's OWN total as agedTotal, at every date
+FAIL tests/unit/mcp/w2/subledgerTiesToAging.integration.test.ts > … moves subledgerTotal when the reporting date moves
+FAIL tests/unit/mcp/w2/subledgerTiesToAging.integration.test.ts > … closes the aged-to-subledger bridge with named items, not a shrug
+```
+
+Why: `vitest.config.ts` loads `.env.local` through `loadEnv`, so these four DB-backed "unit" files
+run against **isaflow_dev**, and isaflow_dev does not have migration 717. Hein declined applying
+it before the merge. All four passed in the round-1 gate, which predates 717.
+
+**They could NOT be shown green on the fixture, and the fixture is not a valid target for them.**
+Run against `isaflow_schema_fixture` (the fixture has 717):
+- `integrityChecks.db.test.ts` is refused by the **`assertNotProductionDb` guard**
+  (`tests/helpers/assertNotProductionDb.ts`: "not one of isaflow_dev / isaflow_test"). Not
+  bypassed.
+- The three `mcp/w2` files are unguarded, but they are written for isaflow_dev's real books.
+  `subledgerTiesToAging` throws "no company with >20 live customer invoices";
+  `reconcileSubledger` gets −1150 against 0; `settlementFlags` gets 0 against 5000.
+- **A clean `git archive 7d708aac1` fails exactly the same way on the fixture:** the same 15
+  failures, the same 10 guard refusals, the same three assertion messages. So none of this is
+  caused by this branch; those files simply need dev data.
+
+The only environment that proves these four files green with this branch is isaflow_dev with 717
+applied. That has to happen at merge time.
+
+## PRE-MERGE (for the lead and for Hein)
+
+**Migration 717 must be applied to isaflow_dev before this PR's Golden Paths run and before the
+deploy gate.** That needs Hein's go at that point. Until then the CI unit step fails on exactly the
+10 tests above. After applying it, re-run `bun run ci` and expect them green. 717 is additive
+(`ADD COLUMN IF NOT EXISTS … NOT NULL DEFAULT 0`), and no other branch reads the column. Every
+ageing query on this branch reads it, so the branch must not deploy without it.
+
 ## Production impact: NOT measured (no agent queries production). SQL for Hein
 
 ```sql
