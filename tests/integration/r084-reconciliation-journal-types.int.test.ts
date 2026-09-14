@@ -29,12 +29,13 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { reconcileSubledger } from '@/modules/accounting/services/reconciliation/subledgerReconciliationService';
 import { assertDisposable } from './mfa-impersonation-postgres.helpers';
 import {
-  GROSS, PAST, MID, TODAY, newBooks, seedCompany, cleanup, inTx, arDoc, apDoc, receipt, payment, creditNote,
+  GROSS, PAST, MID, TODAY, newBooks, type R084Books, seedCompany, cleanup, inTx, arDoc, apDoc, receipt, payment, creditNote,
   cancelNote, voidDoc, cancelReceipt, voidPayment, cancelInvoice, cancelBill, bankReceipt, batch,
 } from './helpers/r084Fixture';
 
 const describeIfDb = process.env.DATABASE_URL ? describe : describe.skip;
 const b = newBooks();
+const nb = newBooks();
 const ids: Record<string, string> = {};
 
 describeIfDb('R-084 reconcile_subledger on every settling and reversing journal type', () => {
@@ -127,6 +128,57 @@ describeIfDb('R-084 reconcile_subledger on every settling and reversing journal 
           documentIds: [c.role === 'ar' ? ids.arCnu : ids.apCnu],
         }],
       });
+    });
+  }
+});
+
+/**
+ * A NULL-status payment is IN FORCE — the convention documentPopulation uses
+ * for invoices and R-083 adopts for payments (settlementPopulation). Master's
+ * unapplied cash read `status <> 'cancelled'`, which drops NULL, while its
+ * orphan scan still counted the payment as claiming its journal: the cash fell
+ * into the residual. Both payments here are confirmed/processed through the
+ * real services and then have their status overwritten with NULL; so is one
+ * payment of a processed batch, which the batch's own posting must still count.
+ *
+ * At a date BEFORE the payment only the residual is asserted: master's
+ * settlement rewind drops a NULL-status payment (R-083's open item), so the
+ * subledger and the control account genuinely disagree there until R-083
+ * lands, and the reconciliation must still close its arithmetic.
+ */
+describeIfDb('R-084 a NULL-status payment is in force', () => {
+  beforeAll(async () => {
+    const { sql } = await import('@/lib/neon');
+    await seedCompany(nb);
+    const rc = await receipt(nb, '-CP-N', 400, [[await arDoc(nb, '-AR-N'), 400]]);
+    const sp = await payment(nb, '-SP-N', 400, [[await apDoc(nb, '-AP-N'), 400]]);
+    await sql`UPDATE customer_payments SET status = NULL WHERE id = ${rc}::UUID AND company_id = ${nb.company}::UUID`;
+    await sql`UPDATE supplier_payments SET status = NULL WHERE id = ${sp}::UUID AND company_id = ${nb.company}::UUID`;
+    await batch(nb, [[[await apDoc(nb, '-AP-NB'), 400]]]);
+    await sql`UPDATE supplier_payments SET status = NULL WHERE batch_id IS NOT NULL AND company_id = ${nb.company}::UUID`;
+  }, 120000);
+
+  afterAll(async () => { await cleanup(nb); }, 120000);
+
+  const reconcile = (books: R084Books, role: 'ar' | 'ap', asAt: string) =>
+    inTx(books, () => reconcileSubledger(books.company, role, asAt));
+
+  for (const role of ['ar', 'ap'] as const) {
+    for (const asAt of [MID, TODAY]) {
+      it(`${role.toUpperCase()} at ${asAt === TODAY ? 'today' : 'a date after the payment'}: applied, and nothing is named`, async () => {
+        const r = await reconcile(nb, role, asAt);
+        // AR: one invoice; AP: the direct bill and the batch bill, 400 paid on each.
+        const open = (role === 'ar' ? 1 : 2) * (GROSS - 400);
+        expect({
+          subledger: r.subledgerTotal, control: r.controlAccountBalance,
+          difference: r.difference, unexplained: r.unexplainedDifference, items: r.reconcilingItems,
+        }).toEqual({ subledger: open, control: open, difference: 0, unexplained: 0, items: [] });
+      });
+    }
+    it(`${role.toUpperCase()} before the payment: whatever the rewind says, the residual is 0`, async () => {
+      const r = await reconcile(nb, role, PAST);
+      expect(r.controlAccountBalance).toBe((role === 'ar' ? 1 : 2) * GROSS);
+      expect(r.unexplainedDifference).toBe(0);
     });
   }
 });

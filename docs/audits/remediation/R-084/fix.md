@@ -119,7 +119,15 @@ both sides), write-off (R-059 r6's test), soft-delete / undo (k053 files, still 
 
 ## Tests
 
-- `r084-reconciliation-journal-types.int.test.ts` (7): the premise (3 cancelled receipts,
+- `r084-reconciliation-journal-types.int.test.ts` (13). Round 2 added 6 NULL-status tests:
+  a confirmed receipt, a processed supplier payment, and one payment of a processed batch,
+  each confirmed or processed through the real service and then set to `status = NULL`.
+  NULL counts as IN FORCE, the convention `documentPopulation` uses for invoices and R-083
+  (`settlementPopulation`, branch `fix/audit-r074-r083-aging-status-null`) adopts for
+  payments. After the payment and at today, AR and AP each show subledger = control =
+  open, with no items at all. Before the payment only the residual is asserted (0):
+  master's settlement rewind drops a NULL-status payment (R-083), so there the two sides
+  genuinely disagree until R-083 lands. The original 7 are the premise (3 cancelled receipts,
   2 cancelled supplier payments, 4 cancelled notes, all keeping their journal links, and 3
   batch payments with no journal of their own). Then AR and AP each at a date before the
   settlements, after them, and today: subledger = control = expected, difference 0,
@@ -154,6 +162,8 @@ both sides), write-off (R-059 r6's test), soft-delete / undo (k053 files, still 
 | F4-AR / F4-AP | a cancelled payment's allocations still count | 1 each (CK-AR / CK-AP) |
 | F6 | a voided batch payment's allocations still share the posting | 1 (BV) |
 | F5 | AP subledger drops the credit-note leg | 3 (HR-SCN, AP ×2) |
+| L1 (round 2) | all five `IS DISTINCT FROM 'cancelled'` in `journalOwnership.ts` → `<> 'cancelled'` (master's spelling) | 4 (NULL AR ×2, NULL AP ×2). Round 1's tests were all green under it: the review's LOW-1 |
+| L1a–e (round 2) | each of the five sites alone (lines 107, 120, 141, 163, 169) | 2 each. 107 and 163 turn NULL AR red; 120, 141 (the batch arm) and 169 turn NULL AP red |
 
 ## Real books (isaflow_dev, read-only, inside a rolled-back transaction)
 
@@ -162,9 +172,19 @@ are behind). Both were created inside the transaction and rolled back, and after
 `pg_indexes` shows no trace. ISAFlow Demo AR, master → branch:
 `posting_with_no_document` 1825 → 100 and `document_not_on_control_account` −1380 → 345.
 That is a false 1725 pair on real data, gone. The residual is 0 in both, and every other
-sampled company is unchanged. Timing under load 50–67, interleaved runs: AR 262–504ms on
-master against 315–327ms on the branch, AP 106–119 against 105–131. Not distinguishable from
-noise at that load.
+sampled company is unchanged.
+
+**Timing: the branch is slower.** My own interleaved runs on isaflow_dev at load 50–67 put
+AR at 262–504ms on master against 315–327ms on the branch, and AP at 106–119 against
+105–131. Round 1 said that was "not distinguishable from noise". That was too generous. The
+round-1 blind reviewer measured a book built to exercise these paths (300 iterations of the
+settling shapes), with interleaved runs at load 64–76:
+- branch AR 238–367ms and AP 235–311ms;
+- master AR 190–341ms and AP 145–180ms.
+
+That is about 1.5× slower on that shape, AP especially. I have not profiled where the
+extra time goes on that book. On that same book master's answer was wrong
+(unexplained +13800 AR, −150000 AP) and the branch's was 0 / 0.
 
 ## Gates (on `c0e42156a`, the fix commit)
 
@@ -248,9 +268,10 @@ SELECT 'supplier_payment', p.company_id, COUNT(*) FROM supplier_payments p
    `status = 'approved'`. A note cancelled after the as-at is out of the subledger at that
    date while its journal is still in control until the reversal date. Same as before on AR.
    It now applies to AP too.
-4. **NULL-status payments** now count as live everywhere in this module (unapplied cash
-   used to drop them). The settlement rewind still treats them per R-083. That is the open
-   decision there, not changed here.
+4. **NULL-status payments** now count as in force everywhere in this module (unapplied
+   cash used to drop them), and round 2 pins it. The settlement rewind on master still drops
+   them. R-083 fixes that, and until it merges a past date before a NULL-status payment shows
+   a genuine difference (named, residual 0).
 5. The fixture's leftover `K053ID` companies still leave −1150 in
    `reconcileSubledger.integration.test.ts`. That is identical on master and is the fixture
    artefact R-059 round 8 documented.
