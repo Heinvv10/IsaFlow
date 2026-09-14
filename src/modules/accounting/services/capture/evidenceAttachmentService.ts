@@ -9,12 +9,16 @@
 import { sql } from '@/lib/neon';
 import type { DbRow } from '@/lib/neon';
 import { log } from '@/lib/logger';
+import { provisionalEvidenceRefusal } from './capturedVatEvidence';
 
 type Row = DbRow;
 
 export interface AttachResult {
   attachedJeId: string | null;
   bankTxId: string | null;
+  /** False when the document was attached without marking the journal evidenced (R-090); `reason` says why. */
+  evidenced: boolean;
+  reason: string | null;
 }
 
 /**
@@ -31,7 +35,7 @@ export async function attachEvidenceToProvisional(
   totalAmount: number,
   documentDate: string,
 ): Promise<AttachResult> {
-  const nothing: AttachResult = { attachedJeId: null, bankTxId: null };
+  const nothing: AttachResult = { attachedJeId: null, bankTxId: null, evidenced: false, reason: null };
 
   try {
     // Fetch raw_bytes_sha256 + confidence from the captured_documents row.
@@ -97,6 +101,22 @@ export async function attachEvidenceToProvisional(
     const jeId = String(matchRows[0]!.je_id);
     const btId = String(matchRows[0]!.bt_id);
 
+    // R-090: a document whose READ VAT is not the journal's VAT is attached,
+    // but evidences nothing — the journal stays provisional and on the
+    // outstanding list, and its bank line stays unmatched, for a person.
+    const refusal = await provisionalEvidenceRefusal(companyId, jeId, capturedDocumentId);
+    if (refusal) {
+      await sql`
+        UPDATE gl_journal_entries
+        SET source_document_id = ${capturedDocumentId}::UUID, source_document_hash = ${docHash}
+        WHERE id = ${jeId}::UUID AND company_id = ${companyId}::UUID
+      `;
+      log.info('Document attached to provisional JE without evidencing it', {
+        companyId, capturedDocumentId, jeId, bankTxId: btId, reason: refusal,
+      }, 'evidence-attachment');
+      return { attachedJeId: jeId, bankTxId: btId, evidenced: false, reason: refusal };
+    }
+
     // (1) THE BANK LINE FIRST, then (4) the journal — the canonical order in
     // `bank/.claude.md`, and the twin of the same reorder in
     // `pages/api/accounting/provisional/[jeId]/attach.ts`. Reversed, these two
@@ -130,7 +150,7 @@ export async function attachEvidenceToProvisional(
       totalAmount,
     }, 'evidence-attachment');
 
-    return { attachedJeId: jeId, bankTxId: btId };
+    return { attachedJeId: jeId, bankTxId: btId, evidenced: true, reason: null };
   } catch (err) {
     log.warn('attachEvidenceToProvisional failed — continuing', {
       companyId,

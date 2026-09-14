@@ -30,6 +30,7 @@ import type { DbRow } from '@/lib/neon';
 import type { ExtractedDocument } from '@/modules/accounting/types/documentCapture.types';
 import { mealsVatNeedsAPerson } from '@/modules/accounting/services/bank/receiptToJournalService';
 import { printedFigures } from '@/modules/accounting/services/core/ocrPrintedFigures';
+import { unreconciledExtraction } from '@/modules/accounting/services/core/aiInvoicePipelineService';
 
 const VAT = String.raw`(?:V\.?\s?A\.?\s?T\.?|B\.?\s?T\.?\s?W\.?)`;
 /** The supplier's own registration status, as a whole line: a statement about an item or a customer is not one. */
@@ -128,7 +129,7 @@ function printsAVatFigure(text: string, total: number | null | undefined, net: n
   return printedFigures(text).some((f) => f.value > 0 && vatShapes.some((v) => Math.abs(cents(f.value) - v) <= 1));
 }
 
-type Extracted = Partial<Pick<ExtractedDocument, 'vatAmount' | 'rawText' | 'totalAmount' | 'subtotal'>> | null;
+type Extracted = Partial<Pick<ExtractedDocument, 'vatAmount' | 'rawText' | 'totalAmount' | 'subtotal' | 'lineItems'>> | null;
 
 /** The VAT the captured document evidences, or null when it evidences none (no VAT read, and the supplier does not declare itself unregistered on an otherwise tax-free page). */
 export function evidencedVat(extracted: Extracted): number | null {
@@ -150,11 +151,14 @@ export const CAPTURED_VAT_UNEVIDENCED_REASON = 'its VAT is not the VAT read off 
 export const MEALS_VAT_HELD_REASON = 'it claims a meals merchant\'s input VAT on an account that does not deny it '
   + '(s17(2)(a) denies entertainment input tax unless the business trades in it), so it is held for a person';
 
+export const CAPTURED_FIGURES_UNRECONCILED_REASON = 'the figures read off the captured document it was raised from do not reconcile';
+
 /**
  * Why may an agent not approve each of these supplier invoices? Its tax is not
  * the VAT its captured document evidences, or it claims a meals merchant's VAT
- * (`mealsVatNeedsAPerson`, by the captured vendor or the supplier). Absent =
- * no refusal. Only invoices raised from a captured document are judged.
+ * (`mealsVatNeedsAPerson`, by the captured vendor or the supplier), or the
+ * document's own figures do not reconcile (R-092, `unreconciledExtraction`).
+ * Absent = no refusal. Only invoices raised from a captured document are judged.
  */
 export async function invoiceVatRefusals(companyId: string, invoiceIds: readonly string[]): Promise<Map<string, string>> {
   if (invoiceIds.length === 0) return new Map();
@@ -174,6 +178,9 @@ export async function invoiceVatRefusals(companyId: string, invoiceIds: readonly
     else if (mealsVatNeedsAPerson({ confirmed: row.vendor_name as string | null, extracted: extracted?.vendorName }, tax)
       || mealsVatNeedsAPerson({ confirmed: row.supplier_name as string | null }, tax)) {
       refusals.set(String(row.id), MEALS_VAT_HELD_REASON);
+    } else {
+      const unsettled = unreconciledExtraction(extracted);
+      if (unsettled) refusals.set(String(row.id), `${CAPTURED_FIGURES_UNRECONCILED_REASON} (${unsettled}), so a person must approve it`);
     }
   }
   return refusals;
@@ -198,20 +205,7 @@ export const JOURNAL_VAT_UNEVIDENCED_REASON = 'its VAT is not the VAT read off t
  * `Mr Doors` (round 34).
  */
 export async function journalVatRefusal(companyId: string, journalId: string): Promise<string | null> {
-  const rows = (await sql`
-    SELECT cd.extracted_data, cd.vendor_name,
-      COALESCE(SUM(jl.debit - jl.credit) FILTER (WHERE tax.is_tax), 0) AS vat,
-      COALESCE(BOOL_AND(ga.vat_input_denied) FILTER (WHERE NOT tax.is_tax AND jl.debit > 0), false) AS denied
-    FROM gl_journal_entries je
-    JOIN captured_documents cd ON cd.id = je.source_document_id AND cd.company_id = je.company_id
-    LEFT JOIN gl_journal_lines jl ON jl.journal_entry_id = je.id AND jl.company_id = je.company_id
-    LEFT JOIN gl_accounts ga ON ga.id = jl.gl_account_id AND ga.company_id = je.company_id
-    CROSS JOIN LATERAL (SELECT (COALESCE(ga.account_subtype, '') ~* '(vat|tax)'
-      OR COALESCE(ga.account_name, '') ~* '(^|[^a-z])(vat|btw|value[ -]added)([^a-z]|$)') AS is_tax) tax
-    WHERE je.company_id = ${companyId}::UUID AND je.id = ${journalId}::UUID
-    GROUP BY cd.id
-  `) as DbRow[];
-  const row = rows[0];
+  const row = await journalVatAgainst(companyId, journalId, null);
   if (!row) return null;
   const extracted = row.extracted_data as Extracted & { vendorName?: string | null };
   const claimed = Number(row.vat);
@@ -220,4 +214,42 @@ export async function journalVatRefusal(companyId: string, journalId: string): P
   if (unevidenced(claimed, evidenced) && !deniedFold) return JOURNAL_VAT_UNEVIDENCED_REASON;
   return mealsVatNeedsAPerson({ confirmed: row.vendor_name as string | null, extracted: extracted?.vendorName }, claimed)
     ? MEALS_VAT_HELD_REASON : null;
+}
+
+/** The journal's VAT (every tax account, as above) beside a captured document: the given one, else the journal's own source. */
+async function journalVatAgainst(companyId: string, journalId: string, documentId: string | null): Promise<DbRow | undefined> {
+  const rows = (await sql`
+    SELECT cd.extracted_data, cd.vendor_name,
+      COALESCE(SUM(jl.debit - jl.credit) FILTER (WHERE tax.is_tax), 0) AS vat,
+      COALESCE(BOOL_AND(ga.vat_input_denied) FILTER (WHERE NOT tax.is_tax AND jl.debit > 0), false) AS denied
+    FROM gl_journal_entries je
+    JOIN captured_documents cd ON cd.id = COALESCE(${documentId}::UUID, je.source_document_id) AND cd.company_id = je.company_id
+    LEFT JOIN gl_journal_lines jl ON jl.journal_entry_id = je.id AND jl.company_id = je.company_id
+    LEFT JOIN gl_accounts ga ON ga.id = jl.gl_account_id AND ga.company_id = je.company_id
+    CROSS JOIN LATERAL (SELECT (COALESCE(ga.account_subtype, '') ~* '(vat|tax)'
+      OR COALESCE(ga.account_name, '') ~* '(^|[^a-z])(vat|btw|value[ -]added)([^a-z]|$)') AS is_tax) tax
+    WHERE je.company_id = ${companyId}::UUID AND je.id = ${journalId}::UUID
+    GROUP BY cd.id
+  `) as DbRow[];
+  return rows[0];
+}
+
+export const PROVISIONAL_VAT_UNEVIDENCED_REASON = 'its VAT is not the VAT read off the attached document, so the document '
+  + 'is attached but does not evidence the journal — a person must confirm it';
+
+/**
+ * May attaching this captured document mark this provisional journal evidenced
+ * (R-090)? The bank-first poster DERIVES its VAT (15/115 of the bank amount);
+ * marking it evidenced by a slip whose VAT was never read, or reads another
+ * figure, makes an input-VAT claim look supported by a document that does not
+ * show it. So the marker needs the document's READ VAT to equal the journal's
+ * VAT (to the cent); a journal claiming no VAT has no VAT line to support.
+ * Null = may mark evidenced. A document that is not the company's refuses.
+ */
+export async function provisionalEvidenceRefusal(companyId: string, journalId: string, documentId: string): Promise<string | null> {
+  const row = await journalVatAgainst(companyId, journalId, documentId);
+  if (!row) return PROVISIONAL_VAT_UNEVIDENCED_REASON;
+  const claimed = Number(row.vat);
+  if (cents(claimed) === 0) return null;
+  return unevidenced(claimed, evidencedVat(row.extracted_data as Extracted)) ? PROVISIONAL_VAT_UNEVIDENCED_REASON : null;
 }

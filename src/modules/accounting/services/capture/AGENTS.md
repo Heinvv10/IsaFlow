@@ -72,6 +72,17 @@ Invoked by `withAuth`-wrapped API routes in `pages/api/accounting/capture/**` (a
 - `docs/prd/PRD-05-autonomous-capture-evidence-ledger.md` — spec.
 
 ## Recent changes
+- 2026-09-14 (R-092): a captured supplier invoice whose figures do not reconcile
+  (`aiInvoicePipelineService.unreconciledExtraction`: subtotal + VAT ≠ total, lines that add up to
+  neither the net nor the total, or a page printing the total read plus its VAT) is never approved
+  unattended by either capture route, drafts ONE line at its net with the reason in `notes`, and
+  `invoiceVatRefusals` refuses it to both MCP approve tools. Column layouts (`Item Qty Excl VAT
+  Incl`) had been approved carrying 487 500 of lines on a 2 875 bill.
+- 2026-09-14 (R-090): `attachEvidenceToProvisional` marks a provisional journal evidenced only when
+  the document's READ VAT equals the journal's VAT (`provisionalEvidenceRefusal`); otherwise the
+  document is attached, the journal stays `needs_evidence` and its bank line `provisional`, and the
+  result carries `evidenced: false` + `reason`. The manual `provisional/[jeId]/attach` route (a
+  person confirming) is unchanged.
 - 2026-09-09: the EMPLOYEE branch of `capture/[id]/post-expense` obeys s17(2)(a) too. It put the
   machine-derived VAT on the claim line and `expenseClaimService.postClaim` debits VAT Input with
   the sum of those, so an entertainment receipt posted with an `employeeId` produced the identical

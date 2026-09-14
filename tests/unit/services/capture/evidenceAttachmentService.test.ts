@@ -25,14 +25,16 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 
 // ── Hoisted mocks ─────────────────────────────────────────────────────────────
 
-const { sqlMock } = vi.hoisted(() => {
+const { sqlMock, refusalMock } = vi.hoisted(() => {
   const sqlMock = Object.assign(vi.fn(), {
     unsafe: vi.fn().mockReturnValue(''),
   });
-  return { sqlMock };
+  return { sqlMock, refusalMock: vi.fn(async (): Promise<string | null> => null) };
 });
 
 vi.mock('@/lib/neon', () => ({ sql: sqlMock, fmtDate: (x: unknown) => String(x) }));
+// R-090's VAT comparison is its own query, proved against the DB in r090-evidence-vat.int.test.ts.
+vi.mock('@/modules/accounting/services/capture/capturedVatEvidence', () => ({ provisionalEvidenceRefusal: refusalMock }));
 vi.mock('@/lib/logger', () => ({
   log: { info: vi.fn(), warn: vi.fn(), error: vi.fn() },
 }));
@@ -224,7 +226,7 @@ describe('attachEvidenceToProvisional', () => {
 
     await expect(
       attachEvidenceToProvisional(COMPANY_ID, DOC_ID, SUPPLIER_ID, MATCHING_AMOUNT, DOCUMENT_DATE),
-    ).resolves.toEqual({ attachedJeId: null, bankTxId: null });
+    ).resolves.toEqual({ attachedJeId: null, bankTxId: null, evidenced: false, reason: null });
   });
 
   it('returns nulls gracefully when an unexpected DB error is thrown', async () => {
@@ -238,5 +240,21 @@ describe('attachEvidenceToProvisional', () => {
     // The service catches errors and returns nulls
     expect(result.attachedJeId).toBeNull();
     expect(result.bankTxId).toBeNull();
+  });
+
+  it('R-090: a document whose read VAT is not the journal\'s is attached but not evidenced — no bank flip, no marker', async () => {
+    refusalMock.mockResolvedValueOnce('its VAT is not the VAT read');
+    vi.mocked(sqlMock).mockResolvedValueOnce([makeDocRow()] as never);
+    vi.mocked(sqlMock).mockResolvedValueOnce([makeMatchRow()] as never);
+    vi.mocked(sqlMock).mockResolvedValueOnce([] as never);
+
+    const result = await attachEvidenceToProvisional(COMPANY_ID, DOC_ID, SUPPLIER_ID, MATCHING_AMOUNT, DOCUMENT_DATE);
+
+    expect(result).toEqual({ attachedJeId: JE_ID, bankTxId: BANK_TX_ID, evidenced: false, reason: 'its VAT is not the VAT read' });
+    expect(refusalMock).toHaveBeenCalledWith(COMPANY_ID, JE_ID, DOC_ID);
+    expect(vi.mocked(sqlMock)).toHaveBeenCalledTimes(3);
+    const update = (vi.mocked(sqlMock).mock.calls[2]![0] as unknown as string[]).join(' ');
+    expect(update).toMatch(/UPDATE\s+gl_journal_entries/);
+    expect(update).not.toMatch(/needs_evidence|evidenced_at|posting_agent/);
   });
 });

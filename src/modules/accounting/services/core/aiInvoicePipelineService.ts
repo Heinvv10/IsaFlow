@@ -4,7 +4,8 @@
  * Pure business logic — no database dependencies.
  */
 
-import type { ExtractedDocument } from '@/modules/accounting/types/documentCapture.types';
+import type { ExtractedDocument, ExtractedLineItem } from '@/modules/accounting/types/documentCapture.types';
+import { printedFigures } from './ocrPrintedFigures';
 
 // ---------------------------------------------------------------------------
 // Types
@@ -36,7 +37,13 @@ export interface PipelineInvoiceInput {
   items: Array<{ description: string; quantity: number; unitPrice: number; taxRate: number }>;
   /** Set when the extraction read no VAT: the draft says so to the person approving it. */
   notes?: string;
+  /** Set when the extraction's figures do not reconcile (R-092): the draft goes to a person, never approved unattended. */
+  reviewReason?: string;
 }
+
+/** What a draft carries when its extraction's figures do not reconcile (R-092); the reason follows it. */
+export const UNRECONCILED_NOTE = 'The figures read from the captured document do not reconcile, so this draft needs a person '
+  + 'and carries one line at its net instead of the lines read: ';
 
 /**
  * What a draft carries when the extraction read NO VAT (K-072 r30). The builder
@@ -137,6 +144,65 @@ export function matchSupplierFromExtraction(
   return best;
 }
 
+/** A line as a draft carries it: no quantity read is one, no unit price read is the line's total. */
+function draftedLine(li: Pick<ExtractedLineItem, 'quantity' | 'unitPrice' | 'total'>): { quantity: number; unitPrice: number } {
+  return { quantity: li.quantity ?? 1, unitPrice: li.unitPrice ?? li.total ?? 0 };
+}
+
+/** The lines `ai-invoice-pipeline` inserts; it skips any other. */
+export function isDraftableLine(item: { quantity: number; unitPrice: number }): boolean {
+  return item.quantity > 0 && item.unitPrice >= 0;
+}
+
+const cents = (n: number) => Math.round(n * 100);
+const money = (n: number) => n.toFixed(2);
+
+type Reconcilable = Partial<Pick<ExtractedDocument, 'totalAmount' | 'vatAmount' | 'subtotal' | 'lineItems' | 'rawText'>>;
+
+/**
+ * Why the figures read off a captured supplier invoice do not settle into one
+ * bill (R-092), or null. The receipt rule of K-072 applied to supplier
+ * invoices: a figure the extraction's own arithmetic contradicts is not one to
+ * approve with nobody looking. Measured: a column layout (`Item Qty Excl VAT
+ * Incl`) read `Cement 50kg 10 1000.00 150.00 1150.00` as qty 1000 x 150, and
+ * the pipeline APPROVED a 2 875 bill carrying 487 500 of lines, which then
+ * threw on posting; a page read at its subtotal (2 226.14 of 2 487.00) was
+ * approved short by the VAT. Refuses when
+ *   - the subtotal read and the VAT read do not add up to the total read;
+ *   - the lines as drafted add up to neither the net nor (VAT-inclusive lines)
+ *     the total, beyond a unit price's half-cent rounding per unit;
+ *   - the page prints the total read plus its VAT: the total read is pre-tax.
+ * A consistent misread with no text to re-read (a photo) is not visible here.
+ */
+export function unreconciledExtraction(extracted: Reconcilable | null | undefined): string | null {
+  const total = extracted?.totalAmount ?? 0;
+  const vatRead = typeof extracted?.vatAmount === 'number';
+  const tax = vatRead ? extracted!.vatAmount! : 0;
+  const net = total - tax;
+  const subtotal = extracted?.subtotal;
+  if (typeof subtotal === 'number' && Math.abs(cents(subtotal) - cents(net)) > 1) {
+    return vatRead
+      ? `the subtotal read (${money(subtotal)}) plus the VAT read (${money(tax)}) is not the total read (${money(total)})`
+      : `the subtotal read (${money(subtotal)}) is not the total read (${money(total)}), and no VAT was read to explain it`;
+  }
+  const lines = (extracted?.lineItems ?? []).map(draftedLine).filter(isDraftableLine);
+  if ((extracted?.lineItems ?? []).length > 0) {
+    const sum = lines.reduce((s, l) => s + cents(l.quantity * l.unitPrice), 0);
+    const slack = 1 + Math.ceil(lines.reduce((s, l) => s + l.quantity * 0.5, 0));
+    const reconciles = Math.abs(sum - cents(net)) <= slack || (tax > 0 && Math.abs(sum - cents(total)) <= slack);
+    if (!reconciles) {
+      return `the line items read add up to ${money(sum / 100)}, which is neither the net (${money(net)}) nor the total (${money(total)})`;
+    }
+  }
+  if (tax > 0 && typeof extracted?.rawText === 'string') {
+    const withVat = cents(total) + cents(tax);
+    if (printedFigures(extracted.rawText).some((f) => Math.abs(cents(f.value) - withVat) <= 1)) {
+      return `the document prints ${money(withVat / 100)}, the total read plus its VAT, so the total read excludes the VAT`;
+    }
+  }
+  return null;
+}
+
 export function buildInvoiceFromExtraction(
   extracted: ExtractedDocument,
   supplierId: string,
@@ -145,6 +211,13 @@ export function buildInvoiceFromExtraction(
   // is no VAT on the draft, at a 0% rate, flagged for the person approving it.
   const vatRead = extracted.vatAmount !== null && extracted.vatAmount !== undefined;
   const taxRate = vatRead ? (extracted.vatRate ?? 15) : 0;
+  // Figures that do not reconcile draft one line at the net, never lines that contradict the bill (R-092).
+  const reviewReason = unreconciledExtraction(extracted) ?? undefined;
+  const net = (extracted.totalAmount ?? 0) - (vatRead ? extracted.vatAmount! : 0);
+  const notes = [vatRead ? null : VAT_UNREAD_NOTE, reviewReason ? `${UNRECONCILED_NOTE}${reviewReason}.` : null]
+    .filter((n): n is string => n !== null).join(' ') || undefined;
+  const readLines = reviewReason ? [] : extracted.lineItems;
+  const fallbackPrice = reviewReason ? Math.round(net * 100) / 100 : (vatRead ? extracted.subtotal : null) ?? extracted.totalAmount ?? 0;
 
   return {
     supplierId,
@@ -156,15 +229,11 @@ export function buildInvoiceFromExtraction(
     totalAmount: extracted.totalAmount ?? 0,
     taxAmount: vatRead ? extracted.vatAmount! : 0,
     taxRate,
-    notes: vatRead ? undefined : VAT_UNREAD_NOTE,
-    items: extracted.lineItems.length > 0
-      ? extracted.lineItems.map(li => ({
-          description: li.description,
-          quantity: li.quantity ?? 1,
-          unitPrice: li.unitPrice ?? li.total ?? 0,
-          taxRate,
-        }))
-      : [{ description: 'As per invoice', quantity: 1, unitPrice: (vatRead ? extracted.subtotal : null) ?? extracted.totalAmount ?? 0, taxRate }],
+    notes,
+    reviewReason,
+    items: readLines.length > 0
+      ? readLines.map(li => ({ description: li.description, ...draftedLine(li), taxRate }))
+      : [{ description: 'As per invoice', quantity: 1, unitPrice: fallbackPrice, taxRate }],
   };
 }
 

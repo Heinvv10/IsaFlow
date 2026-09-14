@@ -18,6 +18,7 @@ import {
   buildInvoiceFromExtraction,
   determineApprovalRoute,
   computePipelineConfidence,
+  isDraftableLine,
   type PipelineThresholds,
 } from '@/modules/accounting/services/core/aiInvoicePipelineService';
 import type { ExtractedDocument } from '@/modules/accounting/types/documentCapture.types';
@@ -124,8 +125,8 @@ async function handler(req: CompanyAuthedRequest, res: NextApiResponse) {
   // the k076 corpus, three mixed-basket slips were auto-approved here at
   // R230.00 against a payable of R253.00 — a WORSE figure than the reader this
   // branch replaced produced. Neither may be approved with nobody looking, and
-  // nor may figures the regex/OCR fallback recovered (K-072 round 14 policy).
-  const approvalRoute = refusesUnattendedApproval(extracted)
+  // nor may fallback figures (K-072 r14) or figures that do not reconcile (R-092).
+  const approvalRoute = refusesUnattendedApproval(extracted) || invoiceInput.reviewReason
     ? 'manual_review'
     : determineApprovalRoute(pipelineConfidence, invoiceInput.totalAmount, DEFAULT_THRESHOLDS);
 
@@ -206,7 +207,7 @@ async function handler(req: CompanyAuthedRequest, res: NextApiResponse) {
   // vatAmount = subtotal * taxRate/100 per vlmInvoiceService validateAmounts).
   const round2 = (n: number) => Math.round(n * 100) / 100;
   for (const item of invoiceInput.items) {
-    if (item.quantity <= 0 || item.unitPrice < 0) {
+    if (!isDraftableLine(item)) {
       log.warn('AI Invoice Pipeline: skipping invalid line item', { item, invoiceId: invoice.id }, 'ai-pipeline');
       continue;
     }
@@ -296,6 +297,7 @@ async function handler(req: CompanyAuthedRequest, res: NextApiResponse) {
     supplierMatch: { name: supplierMatch.supplierName, confidence: supplierMatch.confidence },
     pipelineConfidence,
     approvalRoute,
+    reviewReason: invoiceInput.reviewReason ?? null,
     warnings: validation.warnings,
     threeWayMatch,
     provisionalAttach,

@@ -178,8 +178,9 @@ async function handler(req: CompanyAuthedRequest, res: NextApiResponse) {
   // reader this branch replaced produced. Neither may go through unattended,
   // nor may figures the regex/OCR fallback recovered (K-072 round 14 policy),
   // and all three override `auto_publish`, whose rules judge the supplier and
-  // the duplicate history rather than whether the amount is legible.
-  const unattendedRefused = refusesUnattendedApproval(extracted);
+  // the duplicate history rather than whether the amount is legible. Nor may
+  // figures that do not reconcile to the bill (R-092, `reviewReason`).
+  const unattendedRefused = refusesUnattendedApproval(extracted) || invoiceInput.reviewReason !== undefined;
   const approvalRoute = unattendedRefused
     ? 'manual_review'
     : determineApprovalRoute(pipelineConfidence, invoiceInput.totalAmount, DEFAULT_THRESHOLDS);
@@ -261,6 +262,7 @@ async function handler(req: CompanyAuthedRequest, res: NextApiResponse) {
       supplierMatch: { name: supplierMatch.supplierName, confidence: supplierMatch.confidence },
       pipelineConfidence,
       approvalRoute,
+      reviewReason: invoiceInput.reviewReason ?? null,
       warnings: validation.warnings,
       reason: 'routed for review',
       reasons: publishedDecision.reasons,
@@ -274,6 +276,7 @@ async function handler(req: CompanyAuthedRequest, res: NextApiResponse) {
     supplierMatch: { name: supplierMatch.supplierName, confidence: supplierMatch.confidence },
     pipelineConfidence,
     approvalRoute,
+    reviewReason: invoiceInput.reviewReason ?? null,
     warnings: validation.warnings,
     gateOutcome: publishedDecision.outcome,
     gateReason: publishedDecision.reason,

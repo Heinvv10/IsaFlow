@@ -186,6 +186,9 @@ describe('Pipeline Confidence Computation', () => {
 // ── buildInvoiceFromExtraction — line item coverage (PRD-05 Phase 2) ─────────
 
 describe('Invoice Building — line items (PRD-05 Phase 2)', () => {
+  // A header these lines add up to: lines that do not reconcile are not drafted (R-092).
+  const header = (net: number) => ({ subtotal: net, vatAmount: Math.round(net * 15) / 100, totalAmount: Math.round(net * 115) / 100 });
+
   it('items.length equals extracted.lineItems.length when lineItems non-empty', () => {
     const extracted = makeExtracted({
       lineItems: [
@@ -193,6 +196,7 @@ describe('Invoice Building — line items (PRD-05 Phase 2)', () => {
         { description: 'Widget B', quantity: 2, unitPrice: 250, total: 500, vatAmount: null, vatClassification: null, glAccountSuggestion: null },
         { description: 'Delivery fee', quantity: 1, unitPrice: 50, total: 50, vatAmount: null, vatClassification: null, glAccountSuggestion: null },
       ],
+      ...header(1050),
     });
 
     const inv = buildInvoiceFromExtraction(extracted, 'sup-001');
@@ -206,6 +210,7 @@ describe('Invoice Building — line items (PRD-05 Phase 2)', () => {
       lineItems: [
         { description: 'Laptop stand', quantity: 3, unitPrice: 499.99, total: 1499.97, vatAmount: null, vatClassification: null, glAccountSuggestion: null },
       ],
+      ...header(1499.97),
     });
 
     const inv = buildInvoiceFromExtraction(extracted, 'sup-001');
@@ -248,6 +253,7 @@ describe('Invoice Building — line items (PRD-05 Phase 2)', () => {
         { description: 'Item', quantity: 1, unitPrice: 100, total: 100, vatAmount: null, vatClassification: null, glAccountSuggestion: null },
         { description: 'Item 2', quantity: 2, unitPrice: 50, total: 100, vatAmount: null, vatClassification: null, glAccountSuggestion: null },
       ],
+      ...header(200),
     });
 
     const inv = buildInvoiceFromExtraction(extracted, 'sup-001');
@@ -262,6 +268,7 @@ describe('Invoice Building — line items (PRD-05 Phase 2)', () => {
       lineItems: [
         { description: 'Bulk item', quantity: null as unknown as number, unitPrice: 200, total: 200, vatAmount: null, vatClassification: null, glAccountSuggestion: null },
       ],
+      ...header(200),
     });
 
     const inv = buildInvoiceFromExtraction(extracted, 'sup-001');
@@ -274,6 +281,7 @@ describe('Invoice Building — line items (PRD-05 Phase 2)', () => {
       lineItems: [
         { description: 'Lump sum', quantity: 1, unitPrice: null as unknown as number, total: 750, vatAmount: null, vatClassification: null, glAccountSuggestion: null },
       ],
+      ...header(750),
     });
 
     const inv = buildInvoiceFromExtraction(extracted, 'sup-001');
