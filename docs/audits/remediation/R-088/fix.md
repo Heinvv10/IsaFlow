@@ -248,7 +248,68 @@ Also from the review, recorded and not changed: `captureContentCopy`'s comment s
 provisional bank journal (`provisional/[jeId]/attach.ts`) is left unclaimed by K-072, so a copy of
 it is not refused. The comment now says so; the gap is in "Outside scope" below.
 
-ROUND2_GATES_PLACEHOLDER
+### Round 2 gates (on `753b86366`)
+
+Full gate, `bash <scratchpad>/ci-slot.sh env -u DATABASE_URL bun run ci`, worktree's own `node_modules`. **Exit 0.**
+
+```
+[ci-slot] got slot 2 at 10:37:59
+[ci] type-check PASS
+[ci] lint PASS
+[ci] agent-docs PASS
+[ci] security-guards PASS
+[ci] user-id-casts PASS
+[ci] is-active-filters PASS
+[ci] raw-transactions PASS
+[ci] vat-guard-coverage PASS
+[ci] self-defining-universe PASS
+[ci] findings-numbering PASS
+[ci] migration-rls PASS
+ Test Files  971 passed (971)
+      Tests  13361 passed | 5 skipped (13366)
+[ci] unit-tests PASS
+ Test Files  91 passed (91)
+      Tests  564 passed (564)
+[ci] component-tests PASS
+[ci] migration-naming PASS
+[ci] build PASS
+[ci] all checks passed
+[ci-slot] exit 0
+```
+
+The run before it (10:30:52, load 91) failed ONE component test that this branch does not touch
+(`tests/unit/components/charts/PresentSlideLoading.test.tsx` › "shows the income slide as loading": the
+loading text was not found in time). There is no diff under `tests/unit/components`, `src/components` or
+`pages/accounting` against `7d708aac1`. The same file then passed on its own twice (11/11 each, load 22), and
+the full re-run above passed 91/91.
+
+Capture integration files on the fixture DB, run **one file per process, one after another**
+(`--no-file-parallelism`). **21 files, 200 passed, 0 failed, no 429s:**
+
+```
+capture-inbox-routing.int.test.ts: Tests 6 passed (6)
+k072-capture-double-post.int.test.ts: Tests 7 passed (7)
+k072-capture-fourth-route.int.test.ts: Tests 10 passed (10)
+k072-capture-posting-fence.int.test.ts: Tests 15 passed (15)
+k072-capture-vat-unread.int.test.ts: Tests 10 passed (10)
+k072-claim-vat-classification.int.test.ts: Tests 4 passed (4)
+k072-draft-claim-release.int.test.ts: Tests 12 passed (12)
+k072-journal-vat-evidence.int.test.ts: Tests 4 passed (4)
+k072-meals-held.int.test.ts: Tests 12 passed (12)
+k072-post-expense-claim-vat.int.test.ts: Tests 4 passed (4)
+k072-receipt-entertainment-vat.int.test.ts: Tests 9 passed (9)
+k072-receipt-vat-unread.int.test.ts: Tests 8 passed (8)
+k072-vat-declaration.int.test.ts: Tests 39 passed (39)
+r058-capture-post-double-post.int.test.ts: Tests 19 passed (19)
+r058-capture-router-post-race.int.test.ts: Tests 8 passed (8)
+r075-callback-tenant-scope.int.test.ts: Tests 6 passed (6)
+r075-llm-residual-after-commit.int.test.ts: Tests 1 passed (1)
+r075-route-event-after-commit.int.test.ts: Tests 4 passed (4)
+r077-capture-unextracted-post.int.test.ts: Tests 5 passed (5)
+r088-capture-content-duplicate.int.test.ts: Tests 10 passed (10)
+r088-content-lock-and-remedy.int.test.ts: Tests 7 passed (7)
+```
+
 
 ## Production impact SQL — for Hein, NOT run (never connected to `isaflow`)
 
