@@ -37,6 +37,7 @@ import { documentInLedgerAsAtFragment } from '../shared/softDeleteLedgerPresence
 import { getOpenDisputeTotals } from './disputeService';
 import type { SubledgerDocument, SubledgerSnapshot } from './subledgerTypes';
 import { buildSnapshot, toDocument } from './subledgerShared';
+import { getUnallocatedCreditNotes } from './subledgerCreditNotes';
 import { documentInPopulationExpr } from '@/modules/accounting/services/shared/documentPopulation';
 
 export interface ARSubledgerSnapshot extends SubledgerSnapshot {
@@ -95,35 +96,8 @@ export async function getARSubledger(
       ORDER BY ci.due_date NULLS LAST, ci.id
     `) as DbRow[];
 
-    const creditRows = (await sql`
-      SELECT cn.id,
-             cn.credit_note_number AS document_number,
-             cn.client_id AS entity_id,
-             c.name AS entity_name,
-             cn.credit_date AS document_date,
-             cn.credit_date AS due_date,
-             cn.total_amount,
-             0 AS amount_paid,
-             cn.total_amount AS balance,
-             cn.created_at
-      FROM credit_notes cn
-      LEFT JOIN customers c ON c.id = cn.client_id AND c.company_id = ${companyId}::UUID
-      WHERE cn.company_id = ${companyId}::UUID
-        AND cn.type = 'customer'
-        AND cn.status = 'approved'
-        AND cn.customer_invoice_id IS NULL
-        -- A credit note granted after the reporting date had not reduced what
-        -- the customer owed on that date.
-        AND cn.credit_date <= ${asAtDate}::DATE
-      ORDER BY cn.credit_date, cn.id
-    `) as DbRow[];
-
     const documents = invoiceRows.map(toDocument);
-    // A credit note reduces what is owed, so it enters the subledger negative.
-    const creditNotes: SubledgerDocument[] = creditRows.map((r) => {
-      const doc = toDocument(r);
-      return { ...doc, balance: -doc.balance };
-    });
+    const { creditNotes, rows: creditRows } = await getUnallocatedCreditNotes(companyId, 'ar', asAtDate);
 
     // As at the reporting date, like every balance above it (R-059): a
     // dispute raised after asAtDate was not in force on it.

@@ -15,7 +15,28 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 
 const sqlFn = vi.fn();
-vi.mock('@/lib/neon', () => ({ sql: (...a: unknown[]) => sqlFn(...a), withTransaction: vi.fn() }));
+/**
+ * What a payment posting owns and which journals are claimed are spliced in as
+ * NESTED `sql` fragments (reconciliation/journalOwnership), so `sql` is called
+ * several times per statement. Only a STATEMENT reaches `sqlFn` — it is the
+ * call that orders its rows — so the queued results below go to the two
+ * statements and never to a fragment. A fragment keeps its values, so the
+ * scoping test can still see every parameter the statement will carry.
+ */
+interface Fragment { fragment: string; values: unknown[] }
+vi.mock('@/lib/neon', () => ({
+  sql: Object.assign((...a: unknown[]) => {
+    const text = Array.isArray(a[0]) ? (a[0] as string[]).join('?') : '';
+    return text.includes('ORDER BY') ? sqlFn(...a) : ({ fragment: text, values: a.slice(1) } as Fragment);
+  }, { unsafe: (t: string) => t }),
+  withTransaction: vi.fn(),
+}));
+
+/** A statement's values with every nested fragment's values spliced in. */
+function flatValues(values: readonly unknown[]): unknown[] {
+  return values.flatMap((v) =>
+    v !== null && typeof v === 'object' && 'fragment' in v ? flatValues((v as Fragment).values) : [v]);
+}
 vi.mock('@/lib/logger', () => ({ log: { info: vi.fn(), error: vi.fn(), warn: vi.fn(), debug: vi.fn() } }));
 
 import { getUnappliedControlCash } from '@/modules/accounting/services/reconciliation/unappliedCashService';
@@ -118,8 +139,9 @@ describe('getUnappliedControlCash — AR', () => {
   it('scopes every query by company and passes the date as a string', async () => {
     sqlFn.mockResolvedValueOnce([]).mockResolvedValueOnce([]);
     await getUnappliedControlCash(COMPANY, 'ar', '2026-09-03', CTRL);
+    expect(sqlFn).toHaveBeenCalledTimes(2);
     for (const call of sqlFn.mock.calls) {
-      const values = call.slice(1);
+      const values = flatValues(call.slice(1));
       expect(values).toContain(COMPANY);
       expect(values).toContain('2026-09-03');
       expect(values.every((v: unknown) => !(v instanceof Date))).toBe(true);

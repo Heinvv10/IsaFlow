@@ -42,6 +42,7 @@ import { effectivePaidExpr, rewindAmount } from '../shared/agingRewind';
 import { documentInPopulationExpr } from '../shared/documentPopulation';
 import type { SubledgerRole } from '../gl/controlAccountService';
 import { round2 } from './reconciliationMath';
+import { appliedPaymentShares, ownedControlMovement } from './journalOwnership';
 
 export interface UnpostedDocument {
   id: string;
@@ -95,6 +96,14 @@ export async function getUnpostedSubledgerDocuments(
       ? `${documentInPopulationExpr('ci')} AND COALESCE(ci.invoice_date, ci.created_at::date) <= `
       : `${documentInPopulationExpr('si')} AND COALESCE(si.invoice_date, si.created_at::date) <= `;
 
+    // What each document is credited with on the control account — its own
+    // journal, its credit notes' and write-offs', each with the reversal a
+    // cancellation posts, and its SHARE of every payment posting applied to
+    // it — is decided in journalOwnership, the same place unappliedCashService
+    // reads what is left of each posting and which journals are orphans.
+    const scope = { companyId, asAtDate, controlAccountIds: ids };
+    const own = (doc: string) => ownedControlMovement(scope, doc, isAr ? 'debit' : 'credit');
+
     // AR and AP are SEPARATE queries, not one query branching on a boolean
     // parameter: that form type-checked, ran without error and returned nothing
     // on data where a manual join found the rows.
@@ -106,66 +115,20 @@ export async function getUnpostedSubledgerDocuments(
                           AND (ci.total_amount - ${sql.unsafe(paid)}) > 0
                     THEN (ci.total_amount - ${sql.unsafe(paid)}) ELSE 0 END AS balance,
                (ci.gl_journal_entry_id IS NOT NULL) AS has_journal,
-               COALESCE((
-                 SELECT SUM(jl.debit - jl.credit)
-                 FROM gl_journal_lines jl
-                 JOIN gl_journal_entries je ON je.id = jl.journal_entry_id
-                                           AND je.company_id = ${companyId}::UUID
-                                           AND je.status = 'posted'
-                                           AND je.entry_date <= ${asAtDate}::DATE
-                 WHERE jl.journal_entry_id = ci.gl_journal_entry_id
-                   AND jl.company_id = ${companyId}::UUID
-                   AND jl.gl_account_id = ANY(${ids}::uuid[])
-               ), 0)
-               + COALESCE((
-                 SELECT SUM(jl.debit - jl.credit)
-                 FROM customer_payment_allocations a
-                 JOIN customer_payments p ON p.id = a.payment_id
-                                         AND p.company_id = ${companyId}::UUID
-                 JOIN gl_journal_entries je ON je.id = p.gl_journal_entry_id
-                                           AND je.company_id = ${companyId}::UUID
-                                           AND je.status = 'posted'
-                                           AND je.entry_date <= ${asAtDate}::DATE
-                 JOIN gl_journal_lines jl ON jl.journal_entry_id = je.id
-                                         AND jl.company_id = ${companyId}::UUID
-                                         AND jl.gl_account_id = ANY(${ids}::uuid[])
-                 WHERE a.invoice_id = ci.id
-               ), 0)
-               + COALESCE((
-                 SELECT SUM(jl.debit - jl.credit)
-                 FROM credit_notes cn
-                 JOIN gl_journal_entries je ON je.id = cn.gl_journal_entry_id
-                                           AND je.company_id = ${companyId}::UUID
-                                           AND je.status = 'posted'
-                                           AND je.entry_date <= ${asAtDate}::DATE
-                 JOIN gl_journal_lines jl ON jl.journal_entry_id = je.id
-                                         AND jl.company_id = ${companyId}::UUID
-                                         AND jl.gl_account_id = ANY(${ids}::uuid[])
-                 WHERE cn.company_id = ${companyId}::UUID
-                   AND cn.customer_invoice_id = ci.id
-               ), 0)
+               ${own('ci')}
+               - COALESCE(sh.applied, 0)
+               + COALESCE((SELECT SUM(${own('cn')}) FROM credit_notes cn
+                           WHERE cn.company_id = ${companyId}::UUID
+                             AND cn.customer_invoice_id = ci.id), 0)
                -- The write-off leg. approveWriteOff raises amount_paid AND
-               -- credits the control account, so without its journal here a
-               -- written-off invoice read as "not on the control account" by
-               -- the write-off, and unappliedCashService read the same journal
-               -- as a posting with no document: two false items netting to
-               -- nothing. Pre-existing on master; measured in R-059 round 6.
-               + COALESCE((
-                 SELECT SUM(jl.debit - jl.credit)
-                 FROM customer_write_offs wo
-                 JOIN gl_journal_entries je ON je.id = wo.gl_journal_entry_id
-                                           AND je.company_id = ${companyId}::UUID
-                                           AND je.status = 'posted'
-                                           AND je.entry_date <= ${asAtDate}::DATE
-                 JOIN gl_journal_lines jl ON jl.journal_entry_id = je.id
-                                         AND jl.company_id = ${companyId}::UUID
-                                         AND jl.gl_account_id = ANY(${ids}::uuid[])
-                 WHERE wo.company_id = ${companyId}::UUID
-                   AND wo.invoice_id = ci.id
-               ), 0) AS control_amount
+               -- credits the control account; R-059 round 6.
+               + COALESCE((SELECT SUM(${own('wo')}) FROM customer_write_offs wo
+                           WHERE wo.company_id = ${companyId}::UUID
+                             AND wo.invoice_id = ci.id), 0) AS control_amount
         FROM customer_invoices ci
         LEFT JOIN customers c ON c.id = COALESCE(ci.client_id, ci.customer_id)
                              AND c.company_id = ${companyId}::UUID
+        LEFT JOIN (${appliedPaymentShares(scope, 'ar')}) sh ON sh.invoice_id = ci.id
         LEFT JOIN LATERAL (
           ${rewindAmount({ companyId, asAtStr: asAtDate, todayStr, side: 'ar' })}
         ) unpaid ON TRUE
@@ -179,52 +142,15 @@ export async function getUnpostedSubledgerDocuments(
                           AND (si.total_amount - ${sql.unsafe(paid)}) > 0
                     THEN (si.total_amount - ${sql.unsafe(paid)}) ELSE 0 END AS balance,
                (si.gl_journal_entry_id IS NOT NULL) AS has_journal,
-               COALESCE((
-                 SELECT SUM(jl.credit - jl.debit)
-                 FROM gl_journal_lines jl
-                 JOIN gl_journal_entries je ON je.id = jl.journal_entry_id
-                                           AND je.company_id = ${companyId}::UUID
-                                           AND je.status = 'posted'
-                                           AND je.entry_date <= ${asAtDate}::DATE
-                 WHERE jl.journal_entry_id = si.gl_journal_entry_id
-                   AND jl.company_id = ${companyId}::UUID
-                   AND jl.gl_account_id = ANY(${ids}::uuid[])
-               ), 0)
-               + COALESCE((
-                 SELECT SUM(jl.credit - jl.debit)
-                 FROM payment_allocations a
-                 JOIN supplier_payments p ON p.id = a.payment_id
-                                         AND p.company_id = ${companyId}::UUID
-                 JOIN gl_journal_entries je ON je.id = p.gl_journal_entry_id
-                                           AND je.company_id = ${companyId}::UUID
-                                           AND je.status = 'posted'
-                                           AND je.entry_date <= ${asAtDate}::DATE
-                 JOIN gl_journal_lines jl ON jl.journal_entry_id = je.id
-                                         AND jl.company_id = ${companyId}::UUID
-                                         AND jl.gl_account_id = ANY(${ids}::uuid[])
-                 WHERE a.invoice_id = si.id
-               ), 0)
-               -- The credit-note leg, the mirror of the AR one above. A linked
-               -- supplier credit note raises the bill's amount_paid AND debits
-               -- the control account; the AR side counted it and this side did
-               -- not, so every credit-noted bill read as "not on the control
-               -- account" by the note and the same amount fell into
-               -- unexplained_difference. Pre-existing on master; R-059 round 6.
-               + COALESCE((
-                 SELECT SUM(jl.credit - jl.debit)
-                 FROM credit_notes cn
-                 JOIN gl_journal_entries je ON je.id = cn.gl_journal_entry_id
-                                           AND je.company_id = ${companyId}::UUID
-                                           AND je.status = 'posted'
-                                           AND je.entry_date <= ${asAtDate}::DATE
-                 JOIN gl_journal_lines jl ON jl.journal_entry_id = je.id
-                                         AND jl.company_id = ${companyId}::UUID
-                                         AND jl.gl_account_id = ANY(${ids}::uuid[])
-                 WHERE cn.company_id = ${companyId}::UUID
-                   AND cn.supplier_invoice_id = si.id
-               ), 0) AS control_amount
+               ${own('si')}
+               - COALESCE(sh.applied, 0)
+               -- The credit-note leg, the mirror of the AR one; R-059 round 6.
+               + COALESCE((SELECT SUM(${own('cn')}) FROM credit_notes cn
+                           WHERE cn.company_id = ${companyId}::UUID
+                             AND cn.supplier_invoice_id = si.id), 0) AS control_amount
         FROM supplier_invoices si
         LEFT JOIN suppliers s ON s.id = si.supplier_id AND s.company_id = ${companyId}::UUID
+        LEFT JOIN (${appliedPaymentShares(scope, 'ap')}) sh ON sh.invoice_id = si.id
         LEFT JOIN LATERAL (
           ${rewindAmount({ companyId, asAtStr: asAtDate, todayStr, side: 'ap' })}
         ) unpaid ON TRUE

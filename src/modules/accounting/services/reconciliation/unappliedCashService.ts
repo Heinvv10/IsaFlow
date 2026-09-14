@@ -33,6 +33,7 @@ import { log } from '@/lib/logger';
 import { fmtDate } from '@/lib/fmtDate';
 import type { SubledgerRole } from '../gl/controlAccountService';
 import { dropCancelledReversalPairs } from './orphanReversalPairs';
+import { paymentPostings, unclaimedJournalFilter } from './journalOwnership';
 
 export interface UnappliedCashItem {
   /** Payment id (mechanism 1) or journal-entry id (mechanism 2). */
@@ -133,56 +134,23 @@ export async function getUnappliedControlCash(
     const ids = [...controlAccountIds];
     const isAr = role === 'ar';
 
-    // ── Mechanism 1: a payment document with unallocated cash on control ────
+    const scope = { companyId, asAtDate, controlAccountIds: ids };
+
+    // ── Mechanism 1: a payment posting with unallocated cash on control ─────
     //
-    // AR and AP run as SEPARATE queries rather than one query branching on a
-    // boolean parameter. The parameterised version type-checked, ran without
-    // error, and returned NOTHING on data where a manual join found the row —
-    // a query that is wrong and silent is the worst outcome available on an
-    // assurance endpoint, and no test that mocks `sql` can see it.
-    const payRows = (await (isAr
-      ? sql`
-        SELECT p.id, p.payment_number AS document_number, c.name AS entity_name,
-               p.payment_date AS document_date, p.created_at,
-               COALESCE(SUM(jl.credit), 0) AS control_credit,
-               COALESCE((SELECT SUM(a.amount_allocated)
-                         FROM customer_payment_allocations a
-                         WHERE a.payment_id = p.id), 0) AS allocated
-        FROM customer_payments p
-        JOIN customers c ON c.id = p.client_id AND c.company_id = ${companyId}::UUID
-        JOIN gl_journal_entries je ON je.id = p.gl_journal_entry_id
-                                  AND je.company_id = ${companyId}::UUID
-                                  AND je.status = 'posted'
-                                  AND je.entry_date <= ${asAtDate}::DATE
-        JOIN gl_journal_lines jl ON jl.journal_entry_id = je.id
-                                AND jl.company_id = ${companyId}::UUID
-                                AND jl.gl_account_id = ANY(${ids}::uuid[])
-        WHERE p.company_id = ${companyId}::UUID
-          AND p.status <> 'cancelled'
-        GROUP BY p.id, p.payment_number, c.name, p.payment_date, p.created_at
-        ORDER BY p.payment_date, p.id
-      `
-      : sql`
-        SELECT p.id, p.payment_number AS document_number, s.name AS entity_name,
-               p.payment_date AS document_date, p.created_at,
-               COALESCE(SUM(jl.debit), 0) AS control_credit,
-               COALESCE((SELECT SUM(a.amount_allocated)
-                         FROM payment_allocations a
-                         WHERE a.payment_id = p.id), 0) AS allocated
-        FROM supplier_payments p
-        JOIN suppliers s ON s.id = p.supplier_id AND s.company_id = ${companyId}::UUID
-        JOIN gl_journal_entries je ON je.id = p.gl_journal_entry_id
-                                  AND je.company_id = ${companyId}::UUID
-                                  AND je.status = 'posted'
-                                  AND je.entry_date <= ${asAtDate}::DATE
-        JOIN gl_journal_lines jl ON jl.journal_entry_id = je.id
-                                AND jl.company_id = ${companyId}::UUID
-                                AND jl.gl_account_id = ANY(${ids}::uuid[])
-        WHERE p.company_id = ${companyId}::UUID
-          AND p.status <> 'cancelled'
-        GROUP BY p.id, p.payment_number, s.name, p.payment_date, p.created_at
-        ORDER BY p.payment_date, p.id
-      `)) as DbRow[];
+    // One row per payment POSTING — the payment, or on AP the batch that owns
+    // a journal its payments share — from journalOwnership, which is also
+    // where unpostedDocumentService reads each document's share of the same
+    // posting. `control_credit` is the posting's net cash on control as at the
+    // date, a voided payment's reversal included; `allocated` is what LIVE
+    // payments applied from it.
+    const payRows = (await sql`
+      SELECT po.id, po.document_number, po.entity_name, po.document_date, po.created_at,
+             po.posted AS control_credit, po.allocated
+      FROM (${paymentPostings(scope, isAr ? 'ar' : 'ap')}) po
+      WHERE po.posted <> 0
+      ORDER BY po.document_date, po.id
+    `) as DbRow[];
 
     // ── Mechanism 2: control movement no subledger document references ──────
     //
@@ -191,77 +159,35 @@ export async function getUnappliedControlCash(
     // subledger". The two partitions — documents that claim a journal, journals
     // no document claims — must cover the control account exactly once each, or
     // the decomposition double-counts and the residual never reaches zero.
+    // What a document claims is decided ONCE, in journalOwnership.
     //
     // The reversal a SOFT-DELETE posts is the one control movement no document
     // will ever claim and that is not a reconciling item. The invoice keeps
     // pointing at the ORIGINAL entry so the undo can find it, so the reversal
-    // passes every `NOT EXISTS` below and would land here as an orphan for the
-    // full gross value of the document — on the AR reconciler and the AP
-    // reconciler, permanently, for every deleted invoice. The pair already
-    // contributes zero to the decomposition: `unpostedDocumentService` still
-    // counts the deleted document AND its original journal (its GL half reads
-    // only `jl.journal_entry_id = ci.gl_journal_entry_id`, never the reversal),
-    // so it nets to nothing, and the control balance has moved by exactly the
-    // same amount the sub-ledger dropped. Counting the reversal here re-opens
-    // a gap both sides had closed. `soft_delete_journal_reversals` (migration
-    // 653) records exactly which entries those are, and `idx_sdjr_reversal_entry`
-    // indexes this direction.
-    const orphanRows = (await (isAr
-      ? sql`
-        SELECT je.id, je.reversal_of_id, je.entry_number AS document_number,
-               NULL::text AS entity_name,
-               je.entry_date AS document_date, je.created_at,
-               COALESCE(SUM(jl.credit - jl.debit), 0) AS control_credit
-        FROM gl_journal_entries je
-        JOIN gl_journal_lines jl ON jl.journal_entry_id = je.id
-                                AND jl.company_id = ${companyId}::UUID
-                                AND jl.gl_account_id = ANY(${ids}::uuid[])
-        WHERE je.company_id = ${companyId}::UUID
-          AND je.status = 'posted'
-          AND je.entry_date <= ${asAtDate}::DATE
-          AND NOT EXISTS (SELECT 1 FROM customer_invoices d
-                          WHERE d.company_id = ${companyId}::UUID AND d.gl_journal_entry_id = je.id)
-          AND NOT EXISTS (SELECT 1 FROM customer_payments d
-                          WHERE d.company_id = ${companyId}::UUID AND d.gl_journal_entry_id = je.id)
-          AND NOT EXISTS (SELECT 1 FROM credit_notes d
-                          WHERE d.company_id = ${companyId}::UUID AND d.gl_journal_entry_id = je.id)
-          -- A write-off's journal IS claimed — by the write-off, and through it
-          -- by the invoice (unpostedDocumentService counts it there). Leaving it
-          -- out of this list reported it as a posting with no document.
-          AND NOT EXISTS (SELECT 1 FROM customer_write_offs d
-                          WHERE d.company_id = ${companyId}::UUID AND d.gl_journal_entry_id = je.id)
-          AND NOT EXISTS (SELECT 1 FROM soft_delete_journal_reversals r
-                          WHERE r.company_id = ${companyId}::UUID
-                            AND r.reversal_journal_entry_id = je.id)
-        GROUP BY je.id, je.reversal_of_id, je.entry_number, je.entry_date, je.created_at
-        HAVING COALESCE(SUM(jl.credit - jl.debit), 0) <> 0
-        ORDER BY je.entry_date, je.id
-      `
-      : sql`
-        SELECT je.id, je.reversal_of_id, je.entry_number AS document_number,
-               NULL::text AS entity_name,
-               je.entry_date AS document_date, je.created_at,
-               COALESCE(SUM(jl.debit - jl.credit), 0) AS control_credit
-        FROM gl_journal_entries je
-        JOIN gl_journal_lines jl ON jl.journal_entry_id = je.id
-                                AND jl.company_id = ${companyId}::UUID
-                                AND jl.gl_account_id = ANY(${ids}::uuid[])
-        WHERE je.company_id = ${companyId}::UUID
-          AND je.status = 'posted'
-          AND je.entry_date <= ${asAtDate}::DATE
-          AND NOT EXISTS (SELECT 1 FROM supplier_invoices d
-                          WHERE d.company_id = ${companyId}::UUID AND d.gl_journal_entry_id = je.id)
-          AND NOT EXISTS (SELECT 1 FROM supplier_payments d
-                          WHERE d.company_id = ${companyId}::UUID AND d.gl_journal_entry_id = je.id)
-          AND NOT EXISTS (SELECT 1 FROM credit_notes d
-                          WHERE d.company_id = ${companyId}::UUID AND d.gl_journal_entry_id = je.id)
-          AND NOT EXISTS (SELECT 1 FROM soft_delete_journal_reversals r
-                          WHERE r.company_id = ${companyId}::UUID
-                            AND r.reversal_journal_entry_id = je.id)
-        GROUP BY je.id, je.reversal_of_id, je.entry_number, je.entry_date, je.created_at
-        HAVING COALESCE(SUM(jl.debit - jl.credit), 0) <> 0
-        ORDER BY je.entry_date, je.id
-      `)) as DbRow[];
+    // would land here as an orphan for the full gross value of the document.
+    // The pair already contributes zero to the decomposition:
+    // `unpostedDocumentService` still counts the deleted document AND its
+    // original journal, so it nets to nothing. `soft_delete_journal_reversals`
+    // (migration 653) records exactly which entries those are, and
+    // `idx_sdjr_reversal_entry` indexes this direction.
+    const direction = isAr ? 'jl.credit - jl.debit' : 'jl.debit - jl.credit';
+    const orphanRows = (await sql`
+      SELECT je.id, je.reversal_of_id, je.entry_number AS document_number,
+             NULL::text AS entity_name,
+             je.entry_date AS document_date, je.created_at,
+             COALESCE(SUM(${sql.unsafe(direction)}), 0) AS control_credit
+      FROM gl_journal_entries je
+      JOIN gl_journal_lines jl ON jl.journal_entry_id = je.id
+                              AND jl.company_id = ${companyId}::UUID
+                              AND jl.gl_account_id = ANY(${ids}::uuid[])
+      WHERE je.company_id = ${companyId}::UUID
+        AND je.status = 'posted'
+        AND je.entry_date <= ${asAtDate}::DATE
+        ${unclaimedJournalFilter(scope, role)}
+      GROUP BY je.id, je.reversal_of_id, je.entry_number, je.entry_date, je.created_at
+      HAVING COALESCE(SUM(${sql.unsafe(direction)}), 0) <> 0
+      ORDER BY je.entry_date, je.id
+    `) as DbRow[];
 
     const withPaymentRecord: UnappliedCashItem[] = [];
     const appliedRecords: UnappliedCashItem[] = [];

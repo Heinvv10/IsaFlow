@@ -8,9 +8,9 @@
  * on the reporting date rather than what is owed now. Read `subledgerTypes.ts`
  * and that file before changing anything about `asAtDate` here.
  *
- * AP has no unallocated-credit-note leg in this schema, so `creditNotes` is
- * always empty here. The field exists so both subledgers answer with the same
- * shape and a caller need not branch.
+ * Unallocated supplier credit notes enter negative, from the same reader the AR
+ * side uses (`subledgerCreditNotes`). This header used to say AP had no such
+ * leg; it does, and leaving it out was R-084's unexplained 230.
  */
 
 import { sql } from '@/lib/neon';
@@ -21,6 +21,7 @@ import { effectivePaidExpr, rewindAmount } from '../shared/agingRewind';
 import { documentInLedgerAsAtFragment } from '../shared/softDeleteLedgerPresence';
 import type { SubledgerSnapshot } from '../ar/subledgerTypes';
 import { buildSnapshot, toDocument } from '../ar/subledgerShared';
+import { getUnallocatedCreditNotes } from '../ar/subledgerCreditNotes';
 import { documentInPopulationExpr } from '@/modules/accounting/services/shared/documentPopulation';
 
 export async function getAPSubledger(
@@ -60,7 +61,8 @@ export async function getAPSubledger(
       ORDER BY si.due_date NULLS LAST, si.id
     `) as DbRow[];
 
-    return buildSnapshot(rows.map(toDocument), [], rows);
+    const { creditNotes, rows: creditRows } = await getUnallocatedCreditNotes(companyId, 'ap', asAtDate);
+    return buildSnapshot(rows.map(toDocument), creditNotes, [...rows, ...creditRows]);
   } catch (err) {
     log.error('Failed to read the AP subledger', { error: err }, 'accounting');
     throw err;
