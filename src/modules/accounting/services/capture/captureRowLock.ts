@@ -59,6 +59,7 @@
 import { als, assertTxUsable } from '@/lib/als';
 import { sql } from '@/lib/neon';
 import type { DbRow } from '@/lib/neon';
+import { lockCapturedContent } from './captureContentCopy';
 
 /** `lock_not_available` (the 5s `lock_timeout` elapsed) and `deadlock_detected`. */
 const RETRYABLE_LOCK_ERRORS = new Set(['55P03', '40P01']);
@@ -109,7 +110,12 @@ async function lockWithTimeout(rowId: string, read: () => Promise<DbRow[]>): Pro
 }
 
 /**
- * Hold the captured document for the rest of the request.
+ * Hold the captured document — and its CONTENT — for the rest of the request.
+ *
+ * The content lock (R-088, `captureContentCopy.lockCapturedContent`) is taken
+ * in the same bounded window, right after the row: two uploads of one slip are
+ * two rows, so the row lock alone lets both be posted at once. Its wait is
+ * answered like the row's, as a retryable `CaptureRowLockTimeoutError`.
  *
  * Returns null when the row does not exist or belongs to another tenant, so
  * callers keep their own NOT_FOUND wording.
@@ -118,10 +124,14 @@ export async function lockCapturedDocumentForUpdate(
   companyId: string,
   documentId: string,
 ): Promise<DbRow | null> {
-  return lockWithTimeout(documentId, async () => (await sql`
-    SELECT extracted_data, vendor_name, status, posted_at FROM captured_documents
-    WHERE id = ${documentId}::uuid AND company_id = ${companyId}
-    FOR UPDATE`) as DbRow[]);
+  return lockWithTimeout(documentId, async () => {
+    const rows = (await sql`
+      SELECT extracted_data, vendor_name, status, posted_at, raw_bytes_sha256 FROM captured_documents
+      WHERE id = ${documentId}::uuid AND company_id = ${companyId}
+      FOR UPDATE`) as DbRow[];
+    if (rows[0]) await lockCapturedContent(companyId, rows[0].raw_bytes_sha256);
+    return rows;
+  });
 }
 
 /**
@@ -148,7 +158,9 @@ export {
   CAPTURED_DOCUMENT_REFUSAL_MESSAGE,
   CapturedDocumentAlreadyPostedError,
   claimCapturedDocumentForPosting,
+  hasExtractedTotal,
   refusalForPosting,
+  type CapturedDocumentClaimRefusal,
   type CapturedDocumentRefusal,
 } from './capturePostingClaim';
 

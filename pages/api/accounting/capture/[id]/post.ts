@@ -92,16 +92,15 @@ async function handler(req: CompanyAuthedRequest, res: NextApiResponse) {
     );
   }
 
+  // Also refuses a document nobody has read yet (R-077): `extracted_data`
+  // defaults to a truthy '{}', so an event still 'received' carries nothing.
   const readRefusal = refusalForPosting({
     status: event.documentStatus,
     posted_at: event.documentPostedAt,
+    extracted_data: event.extractedData,
   });
   if (readRefusal) {
     return apiResponse.badRequest(res, CAPTURED_DOCUMENT_REFUSAL_MESSAGE[readRefusal]);
-  }
-
-  if (!event.extractedData) {
-    return apiResponse.badRequest(res, 'Document has no extracted data — extraction may still be in progress');
   }
 
   const documentId = event.documentId;
@@ -197,7 +196,7 @@ async function handler(req: CompanyAuthedRequest, res: NextApiResponse) {
   // SELECT or a pure function, and a refusal matched no row.
   const claimRefusal = await claimCapturedDocumentForPosting(companyId, documentId);
   if (claimRefusal) {
-    return apiResponse.badRequest(res, CAPTURED_DOCUMENT_REFUSAL_MESSAGE[claimRefusal]);
+    return apiResponse.badRequest(res, claimRefusal.message);
   }
 
   // ONE producer of duplicate_fingerprint, never an inline expression. This

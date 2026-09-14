@@ -74,13 +74,13 @@ async function handler(req: CompanyAuthedRequest, res: NextApiResponse) {
   // source_document_id, doubling the expense and the bank credit. The refusal
   // reads `posted_at`, not `status`: a document that is merely 'matched'
   // because its slip was attached to a bank transaction has no journal and is
-  // still postable. The check is a read, before any write, so the 4xx commits
-  // nothing.
+  // still postable. It also refuses a document nobody has read yet (R-077):
+  // `extracted_data` defaults to a truthy '{}'. The check is a read, before any
+  // write, so the 4xx commits nothing.
   const readRefusal = refusalForPosting(doc);
   if (readRefusal) {
     return apiResponse.badRequest(res, CAPTURED_DOCUMENT_REFUSAL_MESSAGE[readRefusal]);
   }
-  if (!doc.extracted_data) return apiResponse.badRequest(res, 'Document has no extracted data');
 
   const extracted = doc.extracted_data as ExtractedDocument;
 
@@ -217,7 +217,7 @@ async function handler(req: CompanyAuthedRequest, res: NextApiResponse) {
   // and a refusal here has written nothing because the UPDATE matched no row.
   const refusal = await claimCapturedDocumentForPosting(companyId, documentId);
   if (refusal) {
-    return apiResponse.badRequest(res, CAPTURED_DOCUMENT_REFUSAL_MESSAGE[refusal]);
+    return apiResponse.badRequest(res, refusal.message);
   }
 
   const entry = await createJournalEntry(companyId, {

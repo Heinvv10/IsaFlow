@@ -151,9 +151,10 @@ const REFUSAL_CODES: ReadonlySet<string> = new Set([
   'BANK_TX_LOCK_TIMEOUT',
   'BANK_TX_NOT_POSTED',
   'BATCH_NOT_PROCESSABLE',
-  // A captured document already claimed for posting, or rejected (K-072). Two
-  // fixed messages naming no id, amount or table, raised only after the
-  // service read the document by company_id — the caller's own document.
+  // A captured document already claimed for posting, rejected, not extracted
+  // (K-072, R-077), or a copy of a posted document (R-088). Fixed messages
+  // naming no amount or table; the copy refusal names the ORIGINAL's id and
+  // file name, found by company_id — the caller's own company's document.
   'CAPTURED_DOCUMENT_ALREADY_POSTED',
   'CAPTURE_EVENT_LOCKED',
   // Another request holds the capture row (K-072): says "retry", names only the

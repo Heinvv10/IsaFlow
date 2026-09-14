@@ -310,7 +310,8 @@ describe('K-072 the claim statement is a fence on its own', () => {
     // doing anything. Called directly, twice, it is the only thing between the
     // two callers — deleting that predicate makes the second call succeed.
     expect(await claimCapturedDocumentForPosting(company, twiceClaimedDoc)).toBeNull();
-    expect(await claimCapturedDocumentForPosting(company, twiceClaimedDoc)).toBe('already_posted');
+    expect(await claimCapturedDocumentForPosting(company, twiceClaimedDoc))
+      .toMatchObject({ reason: 'already_posted' });
   });
 });
 

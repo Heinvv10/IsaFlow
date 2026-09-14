@@ -180,6 +180,28 @@ async function errorOf(eventId: string): Promise<string | null> {
   return (rows[0].error as string | null);
 }
 
+/**
+ * A reading already on the document while its event is still 'received' /
+ * 'extracting'. Since R-077 a post of a document nobody has read is refused
+ * outright (`refusalForPosting`'s 'not_extracted'), so the window below can only
+ * be entered by a document that already carries a reading — which is the case
+ * these tests need to keep `routeEvent`'s predicated writes pinned. Its vendor
+ * differs from `EXTRACTED`'s so a stale rewrite by `routeEvent` is visible.
+ */
+const PRIOR_READING = { ...EXTRACTED, vendorName: 'R058d Prior Reading' };
+
+async function seedReadDocument(documentId: string, fileName: string): Promise<void> {
+  await pool.query(`INSERT INTO captured_documents(id,company_id,file_name,file_type,status,extracted_data)
+     VALUES($1,$2,$3,'pdf','pending',$4::jsonb)`,
+  [documentId, company, fileName, JSON.stringify(PRIOR_READING)]);
+}
+
+async function vendorRead(documentId: string): Promise<string | null> {
+  const { rows } = await pool.query(
+    "SELECT extracted_data->>'vendorName' AS v FROM captured_documents WHERE id=$1", [documentId]);
+  return (rows[0].v as string | null);
+}
+
 async function documentInfo(documentId: string): Promise<{ status: string; hasData: boolean }> {
   const { rows } = await pool.query(
     "SELECT status, (extracted_data IS NOT NULL AND extracted_data <> '{}'::jsonb) AS has_data "
@@ -268,8 +290,7 @@ it(
   async () => {
     const documentId = crypto.randomUUID();
     const eventId = crypto.randomUUID();
-    await pool.query(`INSERT INTO captured_documents(id,company_id,file_name,file_type,status)
-       VALUES($1,$2,$3,'pdf','pending')`, [documentId, company, 'r058d-race.pdf']);
+    await seedReadDocument(documentId, 'r058d-race.pdf');
     await pool.query(`INSERT INTO capture_events(id,company_id,channel,status,captured_document_id)
        VALUES($1,$2,'api','received',$3)`, [eventId, company, documentId]);
 
@@ -289,10 +310,10 @@ it(
     // window the postable allow-list treats as open. The intercept holds
     // routeEvent's EVENT write, which (since the LOW-2 reorder) now runs
     // BEFORE the captured_documents write, so the document is still at its
-    // untouched 'pending' state with no extracted_data here.
+    // untouched 'pending' state carrying only the prior reading.
     const beforeDoc = await documentInfo(documentId);
     expect(beforeDoc.status).toBe('pending');
-    expect(beforeDoc.hasData).toBe(false);
+    expect(await vendorRead(documentId)).toBe(PRIOR_READING.vendorName);
 
     const mid = await call(eventId, { employeeId: employee });
     expect(mid.state.statusCode).toBe(200);
@@ -312,7 +333,7 @@ it(
     // reverted to 'pending' with routeEvent's stale extracted_data.
     const afterDoc = await documentInfo(documentId);
     expect(afterDoc.status).toBe('matched');
-    expect(afterDoc.hasData).toBe(false);
+    expect(await vendorRead(documentId)).toBe(PRIOR_READING.vendorName);
 
     const second = await call(eventId, { employeeId: employee });
     expect(second.state.statusCode).toBe(400);
@@ -324,21 +345,17 @@ it(
 // ── MEDIUM: the FIRST write ('received' → 'extracting') was unpredicated ───
 
 it(
-  "a post at 'received' (from the truthy '{}' extracted_data default) is not undone "
-  + 'by a subsequent routeEvent',
+  "a post at 'received' is not undone by a subsequent routeEvent",
   async () => {
     const documentId = crypto.randomUUID();
     const eventId = crypto.randomUUID();
-    await pool.query(`INSERT INTO captured_documents(id,company_id,file_name,file_type,status)
-       VALUES($1,$2,$3,'pdf','pending')`, [documentId, company, 'r058e-received.pdf']);
+    // Round 5 reached 'received' from the truthy '{}' extracted_data default;
+    // R-077 refuses that post now (r077-capture-unextracted-post.int.test.ts),
+    // so the event is posted here from a document that already carries a
+    // reading, and the predicate on routeEvent's FIRST write is still pinned.
+    await seedReadDocument(documentId, 'r058e-received.pdf');
     await pool.query(`INSERT INTO capture_events(id,company_id,channel,status,captured_document_id)
        VALUES($1,$2,'api','received',$3)`, [eventId, company, documentId]);
-
-    // `captured_documents.extracted_data` defaults to '{}' (migration 233) —
-    // truthy in JS — so post-expense's `!extracted_data` refusal never fires
-    // on a fresh, un-extracted event.
-    const before = await documentInfo(documentId);
-    expect(before.hasData).toBe(false);
 
     const first = await call(eventId, { employeeId: employee });
     expect(first.state.statusCode).toBe(200);

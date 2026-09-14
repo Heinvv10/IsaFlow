@@ -118,6 +118,9 @@ const req = (): any => ({
   query: { id: EVENT_ID }, body: {},
 });
 
+/** The document's reading — it carries a total, or every posting route refuses it as unread (R-077). */
+const READING = { vendorName: 'ACME', vendorVatNumber: DOCUMENT_VAT, totalAmount: INVOICE_INPUT.totalAmount };
+
 function stubDb(supplierVat: string | null = SUPPLIER_VAT) {
   sqlMock.mockImplementation(((strings: TemplateStringsArray) => {
     const text = Array.isArray(strings) ? strings.join('') : String(strings);
@@ -126,8 +129,13 @@ function stubDb(supplierVat: string | null = SUPPLIER_VAT) {
         // 'pending' is not in the capture_events CHECK vocabulary — see
         // captureEventLock.CAPTURE_EVENT_STATUSES.
         event_id: EVENT_ID, event_status: 'extracted', captured_document_id: DOC_ID,
-        extracted_data: { vendorName: 'ACME', vendorVatNumber: DOCUMENT_VAT },
+        extracted_data: READING,
       }]);
+    }
+    // The claim re-reads the document before it stamps it (R-077 / R-088):
+    // postable, read, and with no content hash to look a copy up by.
+    if (text.includes('FROM captured_documents') && text.trimStart().startsWith('SELECT')) {
+      return Promise.resolve([{ status: 'pending', posted_at: null, extracted_data: READING, raw_bytes_sha256: null }]);
     }
     // K-072: the route CLAIMS the document (`UPDATE ... WHERE posted_at IS
     // NULL RETURNING id`) before the INSERT, and refuses when it matches no row.

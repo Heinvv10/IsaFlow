@@ -48,6 +48,7 @@ Four ingestion channels: PWA upload, Postmark inbound email, Twilio WhatsApp WAB
 - `pages/accounting/capture/{inbox,settings,index}.tsx`
 
 ## Recent changes
+- 2026-09-14: R-077/R-088 — `[id]/post` and `[id]/post-expense` refuse a document with no extracted total (`refusalForPosting` 'not_extracted'; the `'{}'` default is truthy) and a byte-identical copy of a posted document (claim 'duplicate_content', message names the original). Rules live in `services/capture/capturePostingClaim.ts` + `captureContentCopy.ts`.
 - 2026-04-24: second pentest batch — M1, M6, M14/M15, M20, M21, L4 + codemod
 - 2026-04-24: remediate pentest findings — 2 Critical + 11 High
 - 2026-04-22: Phase 9 — mirror inbox (IMAP) with Gmail/M365 stubs

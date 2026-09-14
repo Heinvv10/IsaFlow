@@ -123,6 +123,11 @@ function stubDb(extracted: Record<string, unknown>) {
     // statement matches no row. A stub that answered [] to everything therefore
     // made every test here refuse instead of post.
     if (text.includes('UPDATE captured_documents')) return Promise.resolve([{ id: DOC_ID }]);
+    // The claim re-reads the document before it stamps it (R-077 / R-088):
+    // postable, read, and with no content hash to look a copy up by.
+    if (text.includes('FROM captured_documents') && text.trimStart().startsWith('SELECT')) {
+      return Promise.resolve([{ status: 'pending', posted_at: null, extracted_data: extracted, raw_bytes_sha256: null }]);
+    }
     if (text.includes('FROM gl_accounts')) return Promise.resolve([]);
     return Promise.resolve([]);
   }) as never);

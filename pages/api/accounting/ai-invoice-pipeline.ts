@@ -85,12 +85,12 @@ async function handler(req: CompanyAuthedRequest, res: NextApiResponse) {
 
   if (!doc) return apiResponse.notFound(res, 'Captured document', documentId);
 
+  // Also refuses a document nobody has read yet (R-077): `extracted_data`
+  // defaults to a truthy '{}'.
   const readRefusal = refusalForPosting(doc);
   if (readRefusal) {
     return apiResponse.badRequest(res, CAPTURED_DOCUMENT_REFUSAL_MESSAGE[readRefusal]);
   }
-
-  if (!doc.extracted_data) return apiResponse.badRequest(res, 'Document has no extracted data');
 
   const extracted = doc.extracted_data as ExtractedDocument;
 
@@ -176,7 +176,7 @@ async function handler(req: CompanyAuthedRequest, res: NextApiResponse) {
   // matched no row.
   const claimRefusal = await claimCapturedDocumentForPosting(companyId, documentId);
   if (claimRefusal) {
-    return apiResponse.badRequest(res, CAPTURED_DOCUMENT_REFUSAL_MESSAGE[claimRefusal]);
+    return apiResponse.badRequest(res, claimRefusal.message);
   }
 
   // Create supplier invoice (evidence columns stamped; hash backfilled by worker)

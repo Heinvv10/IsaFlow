@@ -98,16 +98,18 @@ async function handler(req: CompanyAuthedRequest, res: NextApiResponse) {
   // opening the same document in the capture inbox wrote a SECOND VAT-bearing
   // journal against one receipt: an ordinary two-step operator workflow, no
   // concurrency in it anywhere.
+  //
+  // It is also the not-yet-read refusal (R-077). `extracted_data` defaults to
+  // '{}', which is truthy, so the `!extractedData` check this replaced never
+  // fired: a 'received' event booked an expense claim for R0.00 with no
+  // reading behind it.
   const readRefusal = refusalForPosting({
     status: event.documentStatus,
     posted_at: event.documentPostedAt,
+    extracted_data: event.extractedData,
   });
   if (readRefusal) {
     return apiResponse.badRequest(res, CAPTURED_DOCUMENT_REFUSAL_MESSAGE[readRefusal]);
-  }
-
-  if (!event.extractedData) {
-    return apiResponse.badRequest(res, 'Document has no extracted data — extraction may still be in progress');
   }
 
   const documentId = event.documentId;
@@ -191,7 +193,7 @@ async function handler(req: CompanyAuthedRequest, res: NextApiResponse) {
     // `withAuth`'s commit-on-4xx commits nothing.
     const claimRefusal = await claimCapturedDocumentForPosting(companyId, documentId, 'expense');
     if (claimRefusal) {
-      return apiResponse.badRequest(res, CAPTURED_DOCUMENT_REFUSAL_MESSAGE[claimRefusal]);
+      return apiResponse.badRequest(res, claimRefusal.message);
     }
 
     const claim = await createClaim({

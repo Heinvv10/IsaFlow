@@ -16,6 +16,7 @@ import { sql } from '@/lib/neon';
 import { fmtDate } from '@/lib/fmtDate';
 import { extractFromPdf, extractFromImage } from '@/modules/accounting/services/core/ocrService';
 import { magicBytesMatchMime } from '@/lib/fileMagic';
+import { sha256 } from '@/lib/documentStorage';
 import type { CapturedDocument } from '@/modules/accounting/types/documentCapture.types';
 
 export const config = {
@@ -195,11 +196,18 @@ async function handlePost(req: NextApiRequest, res: NextApiResponse) {
     // Save to database
     const fileName = file.originalFilename || `capture_${Date.now()}.${fileTypeKey}`;
 
+    // The content hash is the document's identity across uploads (R-088): this
+    // is the upload that feeds `receipt-to-journal` and `ai-invoice-pipeline`,
+    // and it was the one ingest path that recorded none, so a slip uploaded
+    // twice here was two unrelated documents and posted twice. The bytes are
+    // not kept on this path, so a row written before this line has no hash and
+    // never can have one.
     const [row] = await sql`
       INSERT INTO captured_documents (
         company_id, file_name, file_type, file_size, document_type,
         extracted_data, vendor_name, document_date, reference_number,
-        total_amount, vat_amount, status, uploaded_by
+        total_amount, vat_amount, status, uploaded_by,
+        raw_bytes_sha256, raw_bytes_size
       ) VALUES (
         ${companyId},
         ${fileName},
@@ -213,7 +221,9 @@ async function handlePost(req: NextApiRequest, res: NextApiResponse) {
         ${extracted.totalAmount},
         ${extracted.vatAmount},
         'pending',
-        ${user?.id || null}
+        ${user?.id || null},
+        ${sha256(buffer)},
+        ${buffer.length}
       )
       RETURNING *
     ` as Record<string, unknown>[];

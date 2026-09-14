@@ -22,6 +22,9 @@ import {
 } from '@/modules/accounting/services/capture/captureRowLock';
 
 const CLAIMED = new Date('2026-09-10T08:00:00Z');
+// A document that has been read. Since R-077 an unread one is refused too, so
+// the lifecycle table below carries a reading to isolate the posting claim.
+const READ = { totalAmount: 1150 };
 
 describe('K-072 refusalForPosting', () => {
   it.each([
@@ -38,7 +41,7 @@ describe('K-072 refusalForPosting', () => {
     // ledger row exists, and that is the fact the operator has to be told.
     ['rejected', CLAIMED, 'already_posted'],
   ] as const)('status %s, posted_at %s → %s', (status, posted_at, expected) => {
-    expect(refusalForPosting({ status, posted_at })).toBe(expected);
+    expect(refusalForPosting({ status, posted_at, extracted_data: READ })).toBe(expected);
   });
 
   it('reads a posted_at that pg handed back as a string', () => {
@@ -46,7 +49,7 @@ describe('K-072 refusalForPosting', () => {
     // travels as an ISO string through `lockCaptureEventForPosting`'s interface
     // and through JSON. A truthiness test on the wrong shape is how a fence
     // silently opens.
-    expect(refusalForPosting({ status: 'pending', posted_at: '2026-09-10T08:00:00Z' }))
+    expect(refusalForPosting({ status: 'pending', posted_at: '2026-09-10T08:00:00Z', extracted_data: READ }))
       .toBe('already_posted');
   });
 
