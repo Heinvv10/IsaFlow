@@ -145,6 +145,16 @@ At APP, APP+30, IVD, IVD+15, REV, REV+10 and TODAY, every shape's WIP + AR equal
 
 ---
 
+### Cancel is available wherever billed time can sit (lead's condition, 2026-09-14)
+
+The refusal only leaves the user a way out if cancel works for every status that can carry billed time, drafts above all. Checked, and no change needed:
+
+- **API.** `customer-invoices-detail.ts` POST `{ action: 'cancel' }` → `cancelCustomerInvoice`. That refuses only a soft-deleted invoice, one with payments or live allocations, or a closed period for its reversal. It has no status gate: draft and pending-approval (no journal, reversal skipped) cancel exactly like approved.
+- **UI.** `useCustomerInvoiceActions.canCancel = !['paid', 'partially_paid', 'cancelled'].includes(status)`, so "Cancel Invoice" is offered on draft, pending_approval, approved, sent and overdue.
+- The refusal message says "cancel it instead, which returns the time to WIP". The customer invoice UI has no delete button for an invoice; soft-delete is API-only.
+
+`tests/integration/r078-draft-throwaway-e2e.int.test.ts` drives the whole path through the routes: WIP invoice → soft-delete (400, names cancel, `deleted_at` stays null) → cancel via `customer-invoices-detail` (200) → re-bill (201) → re-bill again (400; entry still on the second invoice) → second invoice issued. At every step it checks the WIP ageing, revenue pipeline, WIP board and job-cost unbilled figure. All four say R500 (in WIP) through steps 1–5 and 0 after the issue. The board's `held` goes false → true → true → false → true → true. Mutations E1 (soft-delete guard off), E2 (release keyed on 'void'), E3 (status leg dropped) each turn it red.
+
 ## Mutations (each applied to the file, test run, file restored byte-identical, `cmp` true)
 
 | # | Mutation | Red |
@@ -183,6 +193,7 @@ Integration, `--no-file-parallelism`:
 - `r073-practice-parent-fence` — 21/21
 - `r078-wip-until-issued` — 10/10
 - `r078-wip-release-on-cancel` — 5/5
+- `r078-draft-throwaway-e2e` — 1/1
 - `r059-wip-aging-as-of`, `k-040-wip-billed-count-rollback`, `k-040-wip-overlapping-runs-double-bill`, `k107-wip-invoice-double-bill`, `k107-time-entries-invoice-route` — 27/27
 
 ## Production impact SQL — for Hein, NOT run
