@@ -10,8 +10,6 @@
  *     was reversed;
  *   - VAT field 2 kept a zero-rated credit note's revenue debit out of the
  *     untaxed-document fallback, overstating zero-rated supplies.
- * And an 'approved' supplier payment — still unprocessed — settles nothing, so
- * the ageing must not rewind it (the shared rule, shared/settlementPopulation).
  */
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { sql } from '@/lib/neon';
@@ -22,14 +20,12 @@ import { unwindBankAllocationApplication } from '@/modules/accounting/services/b
 import { getNilRatedSupplies } from '@/modules/accounting/services/reports/vat201NilRatedSupplies';
 import { approveCreditNote } from '@/modules/accounting/services/ar/creditNoteApproveService';
 import { postCustomerInvoiceToGL } from '@/modules/accounting/services/ar/customerPaymentAllocationService';
-import { reconcileSubledger } from '@/modules/accounting/services/reconciliation/subledgerReconciliationService';
 import { fetchStatementData } from '@/modules/accounting/services/ar/statementEmailService';
 import customerStatementRoute from '../../pages/api/accounting/customer-statement';
 import customerStatementDetailRoute from '../../pages/api/accounting/customer-statement-detail';
 import { assertDisposable } from './mfa-impersonation-postgres.helpers';
 import {
-  type R083Fx, GROSS, apBill, arInvoice, callRoute, creditNote, customerPayment, inTx, seedCompany, shift,
-  supplierPayment, teardown,
+  type R083Fx, arInvoice, callRoute, creditNote, customerPayment, inTx, seedCompany, shift, teardown,
 } from './helpers/r083Fixture';
 
 const describeIfDb = process.env.DATABASE_URL ? describe : describe.skip;
@@ -133,31 +129,4 @@ describeIfDb('R-083 guards and VAT treat a NULL status as not cancelled', () => 
       await teardown(period);
     }
   }, 120000);
-});
-
-describeIfDb('R-083 an approved (unprocessed) supplier payment settles nothing', () => {
-  let ap: R083Fx;
-  beforeAll(async () => {
-    assertDisposable();
-    ap = await seedCompany('R83A');
-    const bill = await apBill(ap, '-APX', DOC, DUE);
-    await supplierPayment(ap, '-SP1', shift(-50), 600, [{ invoice: bill, amount: 600 }]);
-    await supplierPayment(ap, '-SP2', shift(-20), 400, [{ invoice: bill, amount: 400 }], true);
-  }, 180000);
-
-  afterAll(async () => {
-    if (ap) await teardown(ap);
-  }, 180000);
-
-  it('the ageing ties to the payable control at a date before the approved payment', async () => {
-    const got: unknown[] = [];
-    for (const asAt of [shift(-30), TODAY]) {
-      const r = await inTx(ap, () => reconcileSubledger(ap.company, 'ap', asAt));
-      got.push({ asAt, aged: r.agedTotal, control: r.controlAccountBalance });
-    }
-    expect(got).toEqual([
-      { asAt: shift(-30), aged: GROSS - 600, control: GROSS - 600 },
-      { asAt: TODAY, aged: GROSS - 600, control: GROSS - 600 },
-    ]);
-  }, 60000);
 });

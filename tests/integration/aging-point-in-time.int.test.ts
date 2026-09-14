@@ -361,14 +361,16 @@ describeIfDb('aging as at a past date reflects that date, not today', () => {
     // cancelled in August is NOT in amount_paid today, but it was in effect on
     // 31 March — so the invoice was less outstanding then, and the figure has
     // to be put back. Unlike a cancelled payment this IS datable, because
-    // credit_notes.cancelled_at exists (migration 528).
+    // credit_notes.cancelled_at exists (migration 528). Seeded in the shape
+    // cancelCreditNote writes: applied_amount 0, the applied figure in
+    // cancelled_applied_amount (migration 717).
     const invoiceId = await insertCustomerInvoice(
       admin, 'PIT-AR-13', '2026-01-08', '2026-02-08', 1000, 0, 'approved');
     await admin.query(
       `INSERT INTO credit_notes
          (company_id, client_id, customer_invoice_id, credit_note_number, credit_date,
-          type, status, total_amount, applied_amount, cancelled_at, created_by)
-       VALUES ($1,$2,$3,'PIT-CN3','2026-02-01','customer','cancelled',400,400,'2026-08-01',$4)`,
+          type, status, total_amount, applied_amount, cancelled_applied_amount, cancelled_at, created_by)
+       VALUES ($1,$2,$3,'PIT-CN3','2026-02-01','customer','cancelled',400,0,400,'2026-08-01',$4)`,
       [COMPANY, CUSTOMER, invoiceId, COMPANY]);
 
     try {
@@ -394,8 +396,8 @@ describeIfDb('aging as at a past date reflects that date, not today', () => {
     await admin.query(
       `INSERT INTO credit_notes
          (company_id, client_id, customer_invoice_id, credit_note_number, credit_date,
-          type, status, total_amount, applied_amount, cancelled_at, created_by)
-       VALUES ($1,$2,$3,'PIT-CN4','2026-02-01','customer','cancelled',900,900,'2026-08-01',$4)`,
+          type, status, total_amount, applied_amount, cancelled_applied_amount, cancelled_at, created_by)
+       VALUES ($1,$2,$3,'PIT-CN4','2026-02-01','customer','cancelled',900,0,900,'2026-08-01',$4)`,
       [COMPANY, CUSTOMER, invoiceId, COMPANY]);
 
     try {

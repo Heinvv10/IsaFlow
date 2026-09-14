@@ -171,8 +171,10 @@ export function rewindAmount({ companyId, asAtStr, todayStr, side }: RewindInput
   // midnight UTC and kept a note cancelled at noon ON the as-at day in force.
   // A cancellation dated ON the as-at date has happened by the end of it — the
   // same end-of-day rule payment_date follows above.
+  // The amount is cancelled_applied_amount (migration 717): cancel zeroes
+  // applied_amount, and copies what it had applied here for this leg alone.
   const creditsCancelled = sql`
-        SELECT -cn.applied_amount
+        SELECT -cn.cancelled_applied_amount
         FROM credit_notes cn
         WHERE cn.${sql.unsafe(creditLink)} = ${sql.unsafe(`${invoice}.id`)}
           AND cn.company_id = ${companyId}

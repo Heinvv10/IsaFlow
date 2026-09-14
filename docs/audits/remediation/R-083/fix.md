@@ -46,12 +46,40 @@ that is the literal R-074: a note cancelled at 12:00 SAST on the as-at day staye
 now pinned by adding the −10 truth to `r059-aging-route-equals-service-every-day` (1650 on both
 sides; it read 1450 before).
 
-**What changed.**
-- `creditNoteCancelService`: `applied_amount` is KEPT on cancel. It is the only record of what the
-  note took off the invoice. No reader treats a cancelled note's `applied_amount` as live credit:
-  `creditNoteAppliedAmount` gates on `'applied'`, and every other reader filters on status first
-  (grep of `applied_amount` in `src/` and `pages/`).
-- `agingRewind.creditsCancelled`: dated as above.
+**What changed (round 2, after the lead's census requirement).**
+- `creditNoteCancelService` still zeroes `applied_amount`, and now also copies the pre-cancel
+  figure to **`cancelled_applied_amount`**. That column comes from migration
+  `717_credit_note_cancelled_applied_amount.sql` (prefix reserved by `reserve-prefix.sh`;
+  `ADD COLUMN IF NOT EXISTS … NOT NULL DEFAULT 0`), and only the rewind reads it.
+- `agingRewind.creditsCancelled` reads `-cn.cancelled_applied_amount`, dated as above.
+- Round 1 simply stopped zeroing `applied_amount`. The census below rules that out, so round 2
+  replaced it.
+
+**Why #298 zeroed it.** Neither the commit message nor the PR body gives a reason; the #298 PR
+text and `claude-recall` were both searched. The zeroing reads as "a cancelled note has applied
+nothing now", which is the meaning the MCP tool's comment gives the column ("what was actually
+credited to the linked invoice").
+
+**Census of every reader of `credit_notes.applied_amount`** (grep of `src/`, `pages/`, `scripts/`,
+the migrations and the UI `.tsx`):
+
+| reader | how it uses the column | cancelled notes kept out? |
+|---|---|---|
+| `shared/agingRewind` creditsApplied | sums per invoice | yes: `creditNoteInForceExpr` |
+| `ar/creditNoteCancelService` | reads the note being cancelled | yes: refuses unless approved or applied |
+| `ar/creditNoteApproveService`, `applyCreditNoteToInvoice` | writers | n/a |
+| `shared/creditNoteAppliedAmount` (JS) and `creditNoteAppliedAmountExpr` (SQL) | the credit a live note gives | yes: gated on `'applied'`; every caller filters in-force first |
+| `ar/statementEmailService`, `ap/supplierStatementService` | per-note credit | yes: `creditNoteInForce` |
+| `ap/supplierStatementBalancesService` | on-account = total − applied | yes: `creditNoteInForceExpr` |
+| `customer-statement.ts`, `customer-statement-detail.ts` | per-note credit and totals | yes: `creditNoteInForceExpr` |
+| **`ar/creditNoteMapper` → REST credit-note routes, MCP `list_credit_notes` / `get_credit_note`** | returned as `applied_amount`, described as "what was actually credited to the linked invoice" | **NO**: shown next to the status but not filtered by it; an agent or client can sum it |
+| **natural-language query** (`core/nlQueryFkPairs` includes `credit_notes`) | arbitrary user- or agent-written SQL | **NO**: nothing forces a status filter |
+| invoice outstanding / amount_due, allocations, VAT, GL reconciliation, UI pages | do not read the column (outstanding is `total_amount - amount_paid` on the invoice) | n/a |
+| migrations 529 (index `WHERE applied_amount > 0`) and 535 (comment) | none | n/a |
+
+Two readers are not bound to a status filter. Un-zeroing would make each of them count a
+cancelled note as credit it still gives, which is the mirror-image bug. So the zeroing stays, and
+the figure moves to a column only the rewind reads.
 
 ## R-083: reproduced. A NULL status silently dropped payments and credit notes
 
@@ -129,13 +157,32 @@ now lives in ONE module, `shared/settlementPopulation`, and asks **two questions
 | user filters `status = ${filters.status}` | filter | parameter | exempt |
 | `portalService` `status = 'posted'` | — | invalid status | exempt: registered as R-095 |
 
-**The decision taken without an answer (sent to the lead twice): `approved` supplier payments are
-NOT in force.** `amount_paid` moves only in `processSupplierPayment` and the batch process step.
+**`approved` supplier payments are NOT in force: the lead's decision, on the condition that the
+AP/bank journal posts at PROCESS. Verified.** Every writer of `supplier_payments` was enumerated
+(`git grep "UPDATE supplier_payments|INSERT INTO supplier_payments"`):
+- `approveSupplierPayment` (`supplierPaymentWorkflowService:41`) and `approveBatch`
+  (`batchPaymentService:117`) only write the status and approver. No journal, and no `amount_paid`.
+- `processSupplierPayment` claims `approved→processed`, then `createJournalEntry` +
+  `postJournalEntry`, then `amount_paid`, then links `gl_journal_entry_id` (`:125`, `:188`).
+  `processBatch` does the same (`batchPaymentService:151`, `:181`, `:210`).
+- `supplierBankPaymentService` and `supplierAutoAllocate` INSERT at `'processed'` together with
+  their journal. `import-sage-britech` INSERTs at `'processed'`. `supplierPaymentApplicationService`
+  only moves `processed→reconciled`. `voidSupplierPayment` accepts only `processed`.
+- `bankAllocationUnwind`, `supplier-merge` and `duplicateMergeService` write cancel or
+  `supplier_id` only.
+
+No path posts a journal at approve, so treating `approved` as not settled lines the subledger up
+with the GL. `amount_paid` moves only in `processSupplierPayment` and the batch process step.
 `masterDeleteGuards` already calls `approved` "unprocessed". The emailed supplier statement and
 `unappliedPaymentService` already excluded it. agingRewind, `supplier-statement-detail` and
-`supplierStatementBalancesService` counted it. Measured (`r083-null-status-guards-and-vat`, the
-last describe): a bill of 1150 with 600 processed on −50 and 400 approved on −20 aged at
-**950** at −30 against a control of **550**. It now ages at 550. **Behaviour change at today**: the
+`supplierStatementBalancesService` counted it. Measured: a bill of 1150 with 600 processed on
+−50 and 400 approved on −20 aged at **950** at −30 against a control of **550**. It now ages at
+550. The reconcile-by-outcome test `r083-approved-supplier-payment-reconciles` adds a further 100
+approved and unallocated. At −30 and at today it asserts that the ageing, the AP subledger, the
+payable control, supplier-statement-detail (paid and balance), the statement balances (total, on
+account, net) and the emailed supplier statement ALL read 550 owed and 600 paid. It also checks
+that neither approved payment carries a journal, and that the emailed statement names both as
+`payment_not_processed`. **Behaviour change at today**: the
 supplier-statement-detail and statement-balances screens stop showing an approved-but-unprocessed
 payment as paid. That is correct, since no money has left the bank. The SQL below sizes it.
 
@@ -147,6 +194,26 @@ a defect ("hid every applied note and overstated the balance"). Routing these th
 rule brings applied notes in, at `creditNoteAppliedAmountExpr` (the SQL twin of
 `creditNoteAppliedAmount`). **Behaviour change at today** for every customer with an applied note.
 Pinned by a partial application (a note of 230 applying 150): all three statements now read 150.
+The reconcile-by-outcome test `r083-statement-credit-notes-reconcile` covers an approved
+(unlinked) note, a fully applied one, a partially applied one and one cancelled through the real
+`cancelCreditNote`. The screen, detail and emailed statements agree on the summary (credits 610)
+and on the per-note credit lines [150, 230, 230]. The cancelled note is on none of them and is
+named in the emailed statement's `excluded`.
+
+**For fix-r095a (the portal reuses the in-app statement service), and for whichever branch merges
+second:** this branch changed these statement functions and SQL, and nothing else in the
+statement path:
+- `ar/statementEmailService.fetchStatementData`: the payment and credit-note classification now
+  calls `paymentInForce(status, 'ar')` and `creditNoteInForce(status)`. The local
+  `SETTLING_PAYMENT_STATUSES` and `LIVE_CREDIT_NOTE_STATUSES` Sets were removed.
+- `ap/supplierStatementService.fetchSupplierStatementData`: the same, with the `'ap'` twin. The
+  module-level Sets were removed.
+- `pages/api/accounting/customer-statement.ts` and `customer-statement-detail.ts`: the payment
+  predicate is `paymentInForceExpr('cp','ar')`; the credit-note list and totals use
+  `creditNoteInForceExpr('cn')` and `creditNoteAppliedAmountExpr('cn')`.
+- `customer-statements.ts` and `supplier-statement-detail.ts`: the payment and note predicates.
+- New: `shared/settlementPopulation.ts`, and `creditNoteAppliedAmountExpr` in
+  `shared/creditNoteAppliedAmount.ts`.
 
 `isaflow_dev` measured: 0 NULL payments, 0 NULL notes, 0 approved supplier payments, 0 cancelled
 notes, 672 applied customer notes (all linked), and 37 applied supplier notes with no invoice link
@@ -168,7 +235,8 @@ value: `COALESCE(<alias>.status, '') NOT IN (...)`.
 | M1 | cancelled leg back to `cancelled_at > as-at` | 4 red (r074 AR+AP, every-day AR+AP) |
 | M2 | `> as-at` → `>= as-at` | 4 red |
 | M3 | fallback compares raw `cancelled_at` | 2 red (every-day −10) |
-| M4 | cancel zeroes `applied_amount` again | 3 red |
+| M4 | (round 1) cancel zeroes `applied_amount` again | 3 red. Superseded by M4b |
+| M4b | (round 2) cancel stops writing `cancelled_applied_amount` | see the round-2 table |
 | M5 | shared rule without COALESCE | 17 red across the 3 files; JS twins covered by M18/M19 |
 | M6 | AP rule treats `approved` as settled | 1 red |
 | M7–M9 | rewind cp / sp / credits-applied line pre-fix | 1 / 1 / 2 red |
@@ -191,6 +259,20 @@ value: `COALESCE(<alias>.status, '') NOT IN (...)`.
 | M36 | vat201NilRatedSupplies | 1 red (field 2: 1000 instead of 800) |
 | M37 | applied-amount SQL twin credits face value | 1 red |
 | M38 | unallocated rule admits `applied` | 1 red |
+
+### Round 2 mutations (re-run in full after the column change; "pre-fix" = the file at `7d708aac1`)
+
+All 39 were re-run. Each gave the same red set as round 1, except where round 2 added targets:
+M6 gives 2 red (the approved-payment reconcile file); M8, M15 and M16 give 2 (they add the
+approved reconcile); M12, M13 and M37 give 3, 3 and 2 (they add the credit-note reconcile). M11
+(inert) and M31 (dead table) are still green, as expected. New in round 2:
+
+| # | mutation | result |
+|---|---|---|
+| M4b | cancel stops copying the applied figure into `cancelled_applied_amount` | 3 red (r074 premise, AR, AP) |
+| M4c | rewind reads the zeroed `applied_amount` again | 4 red (r074 AR+AP, every-day AR+AP) |
+| M38 | the unallocated rule admits `applied` | 1 red |
+| M39 | screen statement credit-note list back to `status = 'approved'` | 1 red (the credit-note reconcile) |
 
 ## Gates (on `237a76fbb`)
 
@@ -227,19 +309,27 @@ FROM credit_notes WHERE status IS NULL GROUP BY company_id;
 
 -- 2. Approved (unprocessed) supplier payments: they leave supplier-statement-detail
 --    and statement-balances totals today, and stop being rewound in past AP ageing.
-SELECT company_id, COUNT(*) AS approved_payments, SUM(total_amount) AS value,
-       MIN(payment_date) AS oldest
-FROM supplier_payments WHERE status = 'approved' GROUP BY company_id;
+--    with_journal MUST be 0 (no path posts at approve); a non-zero figure means a
+--    journal exists for a payment the subledger now treats as unsettled.
+SELECT sp.company_id, COUNT(*) AS approved_payments, SUM(sp.total_amount) AS value,
+       MIN(sp.payment_date) AS oldest,
+       COUNT(*) FILTER (WHERE sp.gl_journal_entry_id IS NOT NULL) AS with_journal,
+       COALESCE(SUM(pa.allocated), 0) AS allocated_to_bills
+FROM supplier_payments sp
+LEFT JOIN (SELECT payment_id, SUM(amount_allocated) AS allocated FROM payment_allocations
+           GROUP BY payment_id) pa ON pa.payment_id = sp.id
+WHERE sp.status = 'approved' GROUP BY sp.company_id;
 
--- 3. Cancelled credit notes whose applied_amount was already zeroed (#298 onwards).
+-- 3. Cancelled credit notes cancelled BEFORE migration 717: applied_amount zeroed and
+--    cancelled_applied_amount still 0, so the figure is gone and no backfill exists.
 --    reversed_after_issue > 0 = past ageing between credit_date and the reversal
---    is overstated and CANNOT be restored (the applied figure is gone).
+--    stays overstated for those rows.
 SELECT cn.company_id, cn.type, COUNT(*) AS cancelled_linked_zeroed,
        COUNT(*) FILTER (WHERE rev.entry_date > cn.credit_date) AS reversed_after_issue
 FROM credit_notes cn
 LEFT JOIN gl_journal_entries rev
   ON rev.reversal_of_id = cn.gl_journal_entry_id AND rev.company_id = cn.company_id
-WHERE cn.status = 'cancelled' AND cn.applied_amount = 0
+WHERE cn.status = 'cancelled' AND cn.applied_amount = 0 AND cn.cancelled_applied_amount = 0
   AND COALESCE(cn.customer_invoice_id, cn.supplier_invoice_id) IS NOT NULL
 GROUP BY cn.company_id, cn.type;
 
@@ -255,9 +345,12 @@ GROUP BY company_id;
 
 ## Residual risk, and what is outside scope (for the lead to register)
 
-1. **Rows already cancelled on production have `applied_amount = 0`.** For a cancellation in a
-   closed period, past ageing stays overstated between issue and cancellation. Query 3 counts
-   them. Nothing records the applied figure.
+1. **Rows cancelled before migration 717 have `applied_amount = 0` and
+   `cancelled_applied_amount = 0`.** For a cancellation in a closed period, past ageing stays
+   overstated between issue and cancellation. Query 3 counts them. Nothing records the applied
+   figure, so no backfill is possible.
+   **Migration 717 must be applied with this branch** (fixture: applied by psql; isaflow_dev:
+   NOT applied by me). The rewind reads the column, so every ageing query errors without it.
 2. **`softDeleteInvoiceGuards` (AP half) reads `supplier_payment_allocations`**, the dead table
    (0 rows in dev and prod; `ap/.claude.md`). The AP delete guard never sees an allocation, so it
    fails open. `supplierStatementService` also joins it for the payment amount and always falls

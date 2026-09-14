@@ -5,9 +5,11 @@
  *
  * Driven through the real approve and cancel services, which is what R-074's
  * own measurement did not do: it seeded a cancelled note that still carried its
- * applied_amount, but cancelCreditNote zeroed that column, so the cancelled leg
+ * applied_amount, but cancelCreditNote zeroes that column, so the cancelled leg
  * of the shared rewind (-cn.applied_amount) was always 0 for a real
- * cancellation. And the cancellation's ledger date is not cancelled_at:
+ * cancellation. Cancel now copies the figure to cancelled_applied_amount
+ * (migration 717), which only the rewind reads. And the cancellation's ledger
+ * date is not cancelled_at:
  * reverseJournalEntry dates the reversal to the ORIGINAL entry while that
  * period is open (the note never happened), and to the cancel day once it is
  * closed. Each side carries:
@@ -83,16 +85,17 @@ describeIfDb('R-074 a cancelled credit note is in force exactly while the GL car
   it('the premise: real cancellations, one reversal today and one on the original date', async () => {
     const rows = (await sql`
       SELECT cn.credit_note_number AS n, cn.status, cn.applied_amount::float AS applied,
+             cn.cancelled_applied_amount::float AS was_applied,
              rev.entry_date AS reversed_on
       FROM credit_notes cn
       JOIN gl_journal_entries rev ON rev.reversal_of_id = cn.gl_journal_entry_id AND rev.company_id = cn.company_id
       WHERE cn.company_id = ${fx.company}::UUID ORDER BY cn.credit_note_number
-    `) as { n: string; status: string; applied: number; reversed_on: Date | string }[];
-    expect(rows.map((r) => [r.n.slice(-4), r.status, r.applied, fmtDate(new Date(r.reversed_on))])).toEqual([
-      ['-CAK', 'cancelled', 230, TODAY],
-      ['-CAO', 'cancelled', 230, shift(-20)],
-      ['-CPK', 'cancelled', 230, TODAY],
-      ['-CPO', 'cancelled', 230, shift(-20)],
+    `) as { n: string; status: string; applied: number; was_applied: number; reversed_on: Date | string }[];
+    expect(rows.map((r) => [r.n.slice(-4), r.status, r.applied, r.was_applied, fmtDate(new Date(r.reversed_on))])).toEqual([
+      ['-CAK', 'cancelled', 0, 230, TODAY],
+      ['-CAO', 'cancelled', 0, 230, shift(-20)],
+      ['-CPK', 'cancelled', 0, 230, TODAY],
+      ['-CPO', 'cancelled', 0, 230, shift(-20)],
     ]);
   });
 

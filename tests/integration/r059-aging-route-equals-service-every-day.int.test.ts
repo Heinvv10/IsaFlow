@@ -90,12 +90,16 @@ async function apPay(n: string, inv: string, amt: number, date: string, status =
   await sql`INSERT INTO payment_allocations (payment_id, invoice_id, amount_allocated) VALUES (${id}::UUID, ${inv}::UUID, ${amt})`;
 }
 async function cn(side: 'ar' | 'ap', inv: string, amt: number, date: string, status: string, cancelledAt: string | null) {
+  // The shape cancelCreditNote writes: a cancelled note carries applied_amount
+  // 0 and what it had applied in cancelled_applied_amount (migration 717).
+  const applied = status === 'cancelled' ? 0 : amt;
+  const wasApplied = status === 'cancelled' ? amt : 0;
   if (side === 'ar') {
-    await sql`INSERT INTO credit_notes (company_id, type, client_id, customer_invoice_id, credit_date, subtotal, total_amount, applied_amount, status, cancelled_at, created_by)
-      VALUES (${COMPANY}::UUID, 'customer', ${customer}::UUID, ${inv}::UUID, ${date}::date, ${amt}, ${amt}, ${amt}, ${status}, ${cancelledAt}::timestamptz, ${USER}::UUID)`;
+    await sql`INSERT INTO credit_notes (company_id, type, client_id, customer_invoice_id, credit_date, subtotal, total_amount, applied_amount, cancelled_applied_amount, status, cancelled_at, created_by)
+      VALUES (${COMPANY}::UUID, 'customer', ${customer}::UUID, ${inv}::UUID, ${date}::date, ${amt}, ${amt}, ${applied}, ${wasApplied}, ${status}, ${cancelledAt}::timestamptz, ${USER}::UUID)`;
   } else {
-    await sql`INSERT INTO credit_notes (company_id, type, supplier_id, supplier_invoice_id, credit_date, subtotal, total_amount, applied_amount, status, cancelled_at, created_by)
-      VALUES (${COMPANY}::UUID, 'supplier', ${supplier}::UUID, ${inv}::UUID, ${date}::date, ${amt}, ${amt}, ${amt}, ${status}, ${cancelledAt}::timestamptz, ${USER}::UUID)`;
+    await sql`INSERT INTO credit_notes (company_id, type, supplier_id, supplier_invoice_id, credit_date, subtotal, total_amount, applied_amount, cancelled_applied_amount, status, cancelled_at, created_by)
+      VALUES (${COMPANY}::UUID, 'supplier', ${supplier}::UUID, ${inv}::UUID, ${date}::date, ${amt}, ${amt}, ${applied}, ${wasApplied}, ${status}, ${cancelledAt}::timestamptz, ${USER}::UUID)`;
   }
 }
 
