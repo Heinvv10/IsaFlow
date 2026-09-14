@@ -207,9 +207,10 @@ refused to an agent (a person approves it).
 - A model that reads a CONSISTENT pre-tax total (subtotal + VAT = the total read, lines summing to it as if VAT-inclusive)
   from a photo with no text cannot be told from an honest VAT-inclusive bill (probe `v03`, the 1 WRONG left).
 - Drafts `capture/[id]/post` made BEFORE this branch still have no lines (count above); a person must re-enter them.
-- A draft refused for a wrong-looking TOTAL (subtotal + VAT ≠ total, or the page prints total + VAT) carries the total
-  read. An agent cannot approve it; a person still can, as it stands — the note names the discrepancy, but the approve
-  path does not block it. Blocking a person would be a change to `approveSupplierInvoice` (AP), not made here.
+- **Deliberate (lead decision, 2026-09-14):** a draft refused for a wrong-looking TOTAL (subtotal + VAT ≠ total, or the
+  page prints total + VAT) carries the total read. An agent cannot approve it; a PERSON can, as it stands, with the
+  discrepancy named in its notes. That is the intended human-review path, so `approveSupplierInvoice` does not block
+  people — do not "fix" this by gating the attended approve.
 - A person approving a LEGACY bad-lines draft in the UI still gets the cryptic 400 from `createJournalEntry`
   (`supplierInvoiceWorkflowService` is 527 lines; not touched).
 - The manual `provisional/[jeId]/attach` route still marks evidenced whatever the document's VAT (a person's choice).
