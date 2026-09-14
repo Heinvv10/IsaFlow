@@ -192,9 +192,21 @@ value: `COALESCE(<alias>.status, '') NOT IN (...)`.
 | M37 | applied-amount SQL twin credits face value | 1 red |
 | M38 | unallocated rule admits `applied` | 1 red |
 
-## Gates
+## Gates (on `237a76fbb`)
 
-See the report for the pasted lines of `env -u DATABASE_URL bun run ci` and the integration run.
+`env -u DATABASE_URL bun run ci`: every step PASS, `[ci] all checks passed`, exit 0. Unit:
+969 files, 13340 passed and 5 skipped. Components: 91 files, 564 passed. The build passed. The
+first run failed on `ReportPageDrillDimensions.test.tsx` at load 58. That file passed on its own,
+and the full component suite and the full CI both passed on re-run at load 32.
+
+Integration on the fixture, `--no-file-parallelism`, run over all `r059-*`, `k053-*`, `r082-*`,
+`r074-*`, `r083-*` and `k011-*` files plus `statement-grid-foots`, `supplierStatementBalances` and
+`api/creditNote*` (47 files): 45 passed, 247 tests passed and 7 skipped. The 2 failures fail
+IDENTICALLY on a clean `git archive 7d708aac1`:
+`supplierStatementBalances.int` (its TEMP `supplier_invoices` has no `deleted_at`; this branch
+adds the `gl_journal_entry_id` its TEMP `credit_notes` now needs) and `api/creditNotePartialApply`
+(the fixture lacks company `…0001`). `creditNotePartialApply` passes against `isaflow_dev` (1/1),
+and `aging-point-in-time` passes against `isaflow_dev` (22/22).
 
 ## Production impact: NOT measured (no agent queries production). SQL for Hein
 
