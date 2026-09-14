@@ -11,6 +11,7 @@ import { withCsrf } from '@/lib/auth/withCsrf';
 import { withWriteAccess } from '@/lib/auth';
 import { withErrorHandler } from '@/lib/api-error-handler';
 import { apiResponse } from '@/lib/apiResponse';
+import { PracticeParentNotInCompanyError } from '@/modules/accounting/services/practice/practiceParentFence';
 import {
   getEntryTemplate,
   updateEntryTemplate,
@@ -28,8 +29,13 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
   }
 
   if (req.method === 'PUT') {
-    const template = await updateEntryTemplate(companyId, id, req.body as Record<string, unknown>);
-    return apiResponse.success(res, template);
+    try {
+      const template = await updateEntryTemplate(companyId, id, req.body as Record<string, unknown>);
+      return apiResponse.success(res, template);
+    } catch (err) {
+      if (err instanceof PracticeParentNotInCompanyError) return apiResponse.badRequest(res, err.message);
+      throw err;
+    }
   }
 
   if (req.method === 'DELETE') {

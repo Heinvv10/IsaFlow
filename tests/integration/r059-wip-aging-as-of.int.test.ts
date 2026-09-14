@@ -18,15 +18,16 @@
  *   W8  NO approved_at, status 'invoiced' (IVD)            60  — no evidence it
  *       was ever WIP: out at every date
  *   W9  approved INV, invoiced by an invoice dated in the
- *       FUTURE                                             40  — in at every past
- *       date from INV, out today
+ *       FUTURE                                             40  — in at every date
+ *       from INV, today included: the ageing does not admit an
+ *       invoice before its date (R-078)
  *   W10 NO approved_at, work dated in the FUTURE           15  — in today (as it
  *       always was), at no past date
  *
  *   BEFORE 0 · INV (the approval day) 1940 · BETWEEN 1940 · BILL (the billing
  *   day) 1690 · IVD (the invoice day) 1490 · WO (the write-off day) 1190 ·
- *   AFTER 1190 · TODAY 1415 — today is what the pre-branch query returned
- *   (W1 + W3 + W7 + W10); round 1 of this fix dropped W7 and W10 there.
+ *   AFTER 1190 · TODAY 1455 — W1 + W3 + W7 + W10, plus W9 since R-078 (the
+ *   pre-R-078 figure was 1415); round 1 of R-059 dropped W7 and W10 there.
  */
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { randomUUID } from 'crypto';
@@ -124,7 +125,7 @@ describeIfDb('R-059 WIP ageing and the revenue pipeline are as-of figures', () =
     { label: 'on the invoice day', asOf: () => IVD, total: 1490 },
     { label: 'on the write-off day', asOf: () => WO, total: 1190 },
     { label: 'after every past exit, before the late approval', asOf: () => shift(-30), total: 1190 },
-    { label: 'today (the pre-branch figure)', asOf: () => TODAY, total: 1415 },
+    { label: 'today (W9 is WIP until its invoice date, R-078)', asOf: () => TODAY, total: 1455 },
   ];
 
   for (const c of CASES) {
@@ -154,7 +155,7 @@ describeIfDb('R-059 WIP ageing and the revenue pipeline are as-of figures', () =
       const [te] = (await sql`SELECT approved_at FROM time_entries
                               WHERE id = ${row!.id}::UUID AND company_id = ${COMPANY}::UUID`) as { approved_at: unknown }[];
       expect(te!.approved_at).not.toBeNull();
-      expect((await getRevenuePipeline(COMPANY, { asOfDate: TODAY })).totalApproved).toBeCloseTo(1440, 2);
+      expect((await getRevenuePipeline(COMPANY, { asOfDate: TODAY })).totalApproved).toBeCloseTo(1480, 2);
       expect((await getRevenuePipeline(COMPANY, { asOfDate: shift(-30) })).totalApproved).toBeCloseTo(1190, 2);
     } finally {
       await sql`DELETE FROM time_entries WHERE id = ${row!.id}::UUID AND company_id = ${COMPANY}::UUID`;

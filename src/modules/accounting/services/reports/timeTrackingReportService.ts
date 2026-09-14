@@ -8,6 +8,7 @@ import { sql } from '@/lib/neon';
 import { log } from '@/lib/logger';
 import type { TimeEntry, TimeSummary } from '../core/timeTrackingService';
 import type { DbRow } from '@/types/db';
+import { wipClaimReleased } from '../practice/wipAsOf';
 
 
 function mapEntry(r: DbRow): TimeEntry {
@@ -96,6 +97,7 @@ export async function getTimeSummary(
   }
 }
 
+/** Uninvoiced includes time released by a cancelled invoice (R-078, wipAsOf.wipClaimReleased). */
 export async function getUninvoicedEntries(
   companyId: string,
   customerId?: string,
@@ -107,9 +109,8 @@ export async function getUninvoicedEntries(
       FROM time_entries te
       LEFT JOIN customers c ON c.id = te.customer_id
       WHERE te.company_id = ${companyId}::UUID
-        AND te.status = 'approved'
+        AND ((te.status = 'approved' AND te.invoiced = false) OR ${wipClaimReleased(companyId)})
         AND te.billable = true
-        AND te.invoiced = false
         AND te.customer_id = ${customerId}::UUID
       ORDER BY te.entry_date ASC
     `) as DbRow[];
@@ -119,9 +120,8 @@ export async function getUninvoicedEntries(
       FROM time_entries te
       LEFT JOIN customers c ON c.id = te.customer_id
       WHERE te.company_id = ${companyId}::UUID
-        AND te.status = 'approved'
+        AND ((te.status = 'approved' AND te.invoiced = false) OR ${wipClaimReleased(companyId)})
         AND te.billable = true
-        AND te.invoiced = false
       ORDER BY te.entry_date ASC
     `) as DbRow[];
   }

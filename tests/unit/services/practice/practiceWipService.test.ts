@@ -12,6 +12,14 @@ vi.mock('@/lib/neon', () => ({
   // Postgres in tests/integration/k-040-wip-overlapping-runs-double-bill.int.test.ts.
   withSavepoint: <T>(_name: string, fn: () => Promise<T>) => fn(),
 }));
+// The WIP/billing predicates are nested sql fragments; built by the mocked
+// `sql` they would consume a queued result. Their behaviour is pinned against a
+// database in tests/integration/r078-wip-until-issued.int.test.ts.
+vi.mock('@/modules/accounting/services/practice/wipAsOf', () => ({
+  wipInForceAsOf: vi.fn(() => 'TRUE'),
+  wipClaimReleased: vi.fn(() => 'FALSE'),
+  practiceBillable: vi.fn(() => 'TRUE'),
+}));
 vi.mock('@/lib/logger', () => ({
   log: { info: vi.fn(), error: vi.fn(), warn: vi.fn() },
 }));

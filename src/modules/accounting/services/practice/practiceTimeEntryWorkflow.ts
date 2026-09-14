@@ -10,6 +10,7 @@ import {
 import type { PracticeTimeEntry } from './practiceTimeEntryTypes';
 import { roundHours, lineTotalFor } from './practiceTimeEntryTypes';
 import { getEntryTemplate } from './practiceEntryTemplateService';
+import { practiceBillable } from './wipAsOf';
 
 export interface BulkFromTemplateInput {
   templateId: string;
@@ -207,17 +208,17 @@ export async function markEntriesBilled(
   invoiceId: string,
 ): Promise<number> {
   if (!ids.length) return 0;
+  // R-078: an entry released by a cancelled invoice is billable again.
   const rows = (await sql`
-    UPDATE time_entries
+    UPDATE time_entries te
     SET status = 'billed',
         invoice_id = ${invoiceId}::UUID,
         billed_at = NOW(),
         updated_at = NOW()
-    WHERE company_id = ${companyId}::UUID
-      AND id = ANY(${ids}::UUID[])
-      AND status = 'approved'
-      AND billed_at IS NULL
-    RETURNING id
+    WHERE te.company_id = ${companyId}::UUID
+      AND te.id = ANY(${ids}::UUID[])
+      AND ${practiceBillable(companyId)}
+    RETURNING te.id
   `) as DbRow[];
   log.info('Marked time entries billed', { count: rows.length, invoiceId }, 'practice');
   return rows.length;

@@ -176,7 +176,7 @@ export const wipReportTool: McpTool = {
   name: 'wip_report',
   description:
     'Unbilled work in progress for an accounting practice, one row per practice client: total hours, total value at the rate that was applied when the time was logged, and the date of the OLDEST piece of unbilled work — which is the number that tells you where the practice is losing money. ' +
-    'It counts APPROVED, billable time that has not yet been billed. It does NOT count time still in draft or submitted, non-billable time, leave, or time already written off or invoiced — so it understates total unbilled effort, and a client with hours sitting in draft shows as having no WIP at all. Use list_time_entries with a status filter to see those. ' +
+    'It counts APPROVED, billable time that is not yet on an ISSUED invoice: time billed to a draft or pending-approval invoice is still WIP (held: true, with that invoice\'s number) until the invoice is approved, and time on a cancelled invoice is WIP again. It does NOT count time still in draft or submitted, non-billable time, leave, time written off, or time on an issued invoice — so it understates total unbilled effort, and a client with hours sitting in draft shows as having no WIP at all. Use list_time_entries with a status filter to see those. ' +
     'This is practice time, not project costing: it reads the practice time-entry ledger and has nothing to do with journal entries, so nothing here has reached the general ledger. Value is hours times the applied rate and carries no VAT. ' +
     'detail: "full" returns the individual time entries behind each client total, so you can see what the work was. Filter by practice_client_id, partner, or entry-date range.',
   scope: 'read:practice',

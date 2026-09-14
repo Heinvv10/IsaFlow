@@ -2,6 +2,12 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 
 const { sqlMock } = vi.hoisted(() => ({ sqlMock: vi.fn() }));
 vi.mock('@/lib/neon', () => ({ sql: sqlMock }));
+// The R-073 tenant fence takes a savepoint; it is proven against a database in
+// tests/integration/r073-practice-parent-fence.int.test.ts.
+vi.mock('@/modules/accounting/services/practice/practiceParentFence', () => ({
+  assertPracticeParentInCompany: vi.fn(() => Promise.resolve()),
+  PracticeParentNotInCompanyError: class extends Error {},
+}));
 vi.mock('@/lib/logger', () => ({ log: { info: vi.fn(), error: vi.fn(), warn: vi.fn() } }));
 
 import {

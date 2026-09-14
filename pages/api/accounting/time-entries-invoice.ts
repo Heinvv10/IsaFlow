@@ -16,6 +16,7 @@ import { sql } from '@/lib/neon';
 import { respondIfLockTimeout } from '@/lib/apiDocumentLock';
 import { insertWithReservedNumber } from '@/modules/accounting/services/core/documentNumberRetry';
 import { lockTimeEntries, TimeEntriesNotClaimedError } from '@/modules/accounting/services/practice/timeEntryLock';
+import { legacyBillable } from '@/modules/accounting/services/practice/wipAsOf';
 
 type Row = Record<string, unknown>;
 
@@ -57,14 +58,14 @@ async function handler(req: AuthenticatedNextApiRequest, res: NextApiResponse) {
     // check-then-act and two concurrent POSTs over the same ids both minted a
     // full invoice, billing the client twice (see timeEntryLock).
     await lockTimeEntries(companyId, timeEntryIds.map(String));
+    // R-078: an entry released by a cancelled invoice is billable again.
     const entries = (await sql`
-      SELECT id, task_description, hours, rate, entry_date, project_name
-      FROM time_entries
-      WHERE id = ANY(${timeEntryIds}::UUID[])
-        AND company_id = ${companyId}::UUID
-        AND invoiced = false
-        AND billed_at IS NULL
-        AND billable = true
+      SELECT te.id, te.task_description, te.hours, te.rate, te.entry_date, te.project_name
+      FROM time_entries te
+      WHERE te.id = ANY(${timeEntryIds}::UUID[])
+        AND te.company_id = ${companyId}::UUID
+        AND ${legacyBillable(companyId)}
+        AND te.billable = true
     `) as Row[];
 
     if (entries.length === 0) {
@@ -139,13 +140,12 @@ async function handler(req: AuthenticatedNextApiRequest, res: NextApiResponse) {
     // no concurrency required. The reverse hole does not exist: this route sets
     // status='invoiced', which the WIP path's status='approved' already excludes.
     const claimed = (await sql`
-      UPDATE time_entries
+      UPDATE time_entries te
       SET invoiced = true, invoice_id = ${invoiceId}::UUID, status = 'invoiced', updated_at = NOW()
-      WHERE id = ANY(${entries.map(e => String(e.id))}::UUID[])
-        AND company_id = ${companyId}::UUID
-        AND invoiced = false
-        AND billed_at IS NULL
-      RETURNING id
+      WHERE te.id = ANY(${entries.map(e => String(e.id))}::UUID[])
+        AND te.company_id = ${companyId}::UUID
+        AND ${legacyBillable(companyId)}
+      RETURNING te.id
     `) as Row[];
     if (claimed.length !== entries.length) {
       throw new TimeEntriesNotClaimedError(entries.length, claimed.length);

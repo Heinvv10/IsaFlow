@@ -6,6 +6,7 @@
 import { sql } from '@/lib/neon';
 import { fmtDate } from '@/lib/fmtDate';
 import { log } from '@/lib/logger';
+import { assertPracticeParentInCompany } from './practiceParentFence';
 
 export interface ClientRateOverride {
   id: string;
@@ -95,6 +96,8 @@ export async function createClientRateOverride(
   input: CreateRateOverrideInput
 ): Promise<ClientRateOverride> {
   log.info('Creating client rate override', { companyId, clientId, staffUserId: input.staffUserId }, 'Practice');
+  // R-073: the route checks too; the fence lives here so every caller has it.
+  await assertPracticeParentInCompany(companyId, 'practice_clients', clientId);
 
   const rows = await sql`
     INSERT INTO practice_client_rate_overrides

@@ -10,6 +10,7 @@ import { withCsrf } from '@/lib/auth/withCsrf';
 import { withWriteAccess } from '@/lib/auth';
 import { withErrorHandler } from '@/lib/api-error-handler';
 import { apiResponse } from '@/lib/apiResponse';
+import { PracticeParentNotInCompanyError } from '@/modules/accounting/services/practice/practiceParentFence';
 import {
   listEntryTemplates,
   createEntryTemplate,
@@ -50,7 +51,11 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
       taskDescription: typeof taskDescription === 'string' ? taskDescription : null,
       notes: typeof notes === 'string' ? notes : null,
       billable: typeof billable === 'boolean' ? billable : true,
+    }).catch((err: unknown) => {
+      if (err instanceof PracticeParentNotInCompanyError) return err;
+      throw err;
     });
+    if (template instanceof PracticeParentNotInCompanyError) return apiResponse.badRequest(res, template.message);
     return apiResponse.created(res, template);
   }
 

@@ -21,6 +21,8 @@
 
 import { sql } from '@/lib/neon';
 import type { DbRow } from '@/lib/neon';
+import { fmtDate } from '@/lib/fmtDate';
+import { billingExitedAsOf } from './wipAsOf';
 
 type Row = DbRow;
 
@@ -43,7 +45,7 @@ export interface JobCostRow {
   byStatus: Record<string, JobCostStatusBucket>;
   totalHours: number;
   totalValue: number;
-  /** Logged, billable, and not yet billed or invoiced — at ANY approval status. */
+  /** Logged, billable, and not on an issued invoice — at ANY approval status. */
   unbilledValue: number;
   unbilledHours: number;
 }
@@ -77,7 +79,10 @@ export interface JobCostFilters {
 
 const round2 = (n: number): number => Math.round(n * 100) / 100;
 
-/** Statuses whose work has already been turned into an invoice. */
+/**
+ * Statuses whose work has been put on an invoice. It is unbilled until that
+ * invoice is issued (R-078, wipAsOf.billingExitedAsOf) — `unissued` below.
+ */
 const BILLED_STATUSES = new Set(['billed', 'invoiced']);
 /** Statuses that are not chargeable work at all. */
 const NON_CHARGEABLE_STATUSES = new Set(['not_billable', 'leave']);
@@ -91,6 +96,7 @@ export async function getJobCostReport(
   const pc = filters.practiceClientId ?? null;
   const byClient = filters.groupBy === 'client';
   const byCategory = filters.groupBy === 'category';
+  const today = fmtDate(new Date());
 
   // One aggregate over the whole population. Grouping is chosen in SQL rather
   // than by three near-identical queries, and the LEFT JOINs are for LABELS
@@ -109,7 +115,8 @@ export async function getJobCostReport(
       SUM(te.hours)::NUMERIC AS hours,
       COALESCE(SUM(te.line_total), 0)::NUMERIC AS value,
       COUNT(*)::INT AS entries,
-      MAX(te.created_at) AS posted_through
+      MAX(te.created_at) AS posted_through,
+      (te.status IN ('billed', 'invoiced') AND NOT ${billingExitedAsOf(companyId, today)}) AS unissued
     FROM time_entries te
     LEFT JOIN practice_clients pc ON pc.id = te.practice_client_id
     LEFT JOIN practice_job_categories pjc ON pjc.id = te.job_category_id
@@ -118,7 +125,7 @@ export async function getJobCostReport(
       AND (${df}::DATE IS NULL OR te.entry_date >= ${df}::DATE)
       AND (${dt}::DATE IS NULL OR te.entry_date <= ${dt}::DATE)
       AND (${pc}::UUID IS NULL OR te.practice_client_id = ${pc}::UUID)
-    GROUP BY 1, 2, te.status, te.billable
+    GROUP BY 1, 2, te.status, te.billable, unissued
   `) as Row[];
 
   const grouped = new Map<string, JobCostRow>();
@@ -165,7 +172,8 @@ export async function getJobCostReport(
 
     row.totalHours += hours;
     row.totalValue += value;
-    if (billable && !BILLED_STATUSES.has(status) && !NON_CHARGEABLE_STATUSES.has(status)) {
+    const invoiced = BILLED_STATUSES.has(status) && r.unissued !== true;
+    if (billable && !invoiced && !NON_CHARGEABLE_STATUSES.has(status)) {
       row.unbilledValue += value;
       row.unbilledHours += hours;
     }

@@ -10,6 +10,7 @@ import { withCsrf } from '@/lib/auth/withCsrf';
 import { withWriteAccess } from '@/lib/auth';
 import { withErrorHandler } from '@/lib/api-error-handler';
 import { apiResponse } from '@/lib/apiResponse';
+import { PracticeParentNotInCompanyError } from '@/modules/accounting/services/practice/practiceParentFence';
 import {
   listClientContacts,
   createClientContact,
@@ -28,10 +29,15 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
     const { clientId, name, email, phone, role, isPrimary } = req.body;
     if (!clientId) return apiResponse.badRequest(res, 'clientId is required');
     if (!name) return apiResponse.badRequest(res, 'name is required');
-    return apiResponse.created(
-      res,
-      await createClientContact(companyId, clientId, { name, email, phone, role, isPrimary }),
-    );
+    try {
+      return apiResponse.created(
+        res,
+        await createClientContact(companyId, clientId, { name, email, phone, role, isPrimary }),
+      );
+    } catch (err) {
+      if (err instanceof PracticeParentNotInCompanyError) return apiResponse.badRequest(res, err.message);
+      throw err;
+    }
   }
 
   return apiResponse.methodNotAllowed(res, req.method ?? 'UNKNOWN', ['GET', 'POST']);

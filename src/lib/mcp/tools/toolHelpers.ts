@@ -175,6 +175,10 @@ const REFUSAL_CODES: ReadonlySet<string> = new Set([
   'PAYMENT_POSTED_DURING_VOID',
   'PAYROLL_LOAN_LOCK_TIMEOUT',
   'PAYROLL_RUN_JOURNAL_POSTED',
+  // A practice parent id (client, group, category, work item) that is not
+  // this company's (R-073). Names only the id the caller passed; raised
+  // before any write. No MCP tool reaches it today.
+  'PRACTICE_PARENT_NOT_FOUND',
   'RECEIPT_REFUSED',
   'RECLASS_LINE_LOCK_TIMEOUT',
   // Rematch of a statement already marked reconciled (R-059 r11). The message

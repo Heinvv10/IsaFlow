@@ -1,60 +1,71 @@
 /**
- * Which time entries were unbilled WIP on a date — the one population
- * `getWipAging` and `getRevenuePipeline.totalApproved` both report (R-059).
+ * Which time entries were unbilled WIP on a date, and when an entry's billing
+ * counts as done: one definition for every WIP consumer — `getWipAging`,
+ * `getRevenuePipeline`, the WIP board (`getWipByClient`, and through it the MCP
+ * `wip_report`) and `getJobCostReport` (R-059, R-078).
  *
  * WIP is an approved, billable entry that has not left. It enters on approval
- * and leaves by one of three exits, each dated where the schema allows:
+ * and leaves by one of two exits:
  *
- *   billed        markEntriesBilled            -> billed_at
- *   invoiced      time-entries-invoice.ts,     -> the linked invoice's own date,
- *                 markAsInvoiced                  COALESCE(invoice_date,
- *                                                 created_at::date) — the date
- *                                                 the AR ageing would admit it
- *                                                 from, so the entry is never
- *                                                 counted in both on one day
+ *   billed / invoiced   when the invoice it is billed to is ISSUED: in the AR
+ *                       ageing's population on that date (R-078)
+ *   written off         written_off_at
  *
- * IT CAN BE IN NEITHER, and on the main path it always is for a while.
- * `time-entries-invoice.ts` creates the invoice as 'draft', and the ageing
- * excludes drafts, so from the invoice date until someone approves it the work
- * has left WIP and has not entered AR: it is in no report of what the practice
- * is owed. That gap exists at TODAY exactly as it does at a past date — it is
- * the pre-existing behaviour of the invoicing path, not something the rewind
- * introduced — and closing it means dating the WIP exit by the invoice leaving
- * draft rather than by its invoice_date, which changes today's WIP figure. Out
- * of scope for R-059; see the fix.md for this item.
- *   written off   writeOffEntries              -> written_off_at
+ * ISSUED IS THE AGEING'S OWN TEST, ALL THREE LEGS OF IT — the status rule
+ * (shared/documentPopulation: not draft, pending approval or cancelled), the
+ * dated soft-delete leg (shared/softDeleteLedgerPresence) and
+ * `COALESCE(invoice_date, created_at::date) <= D`. So an entry is in WIP at D
+ * exactly when its invoice is not in the ageing at D: never in both, never in
+ * neither. Before R-078 the exit was the invoice's date whatever its status,
+ * and both invoicing paths create the invoice as a DRAFT — the work left WIP
+ * the moment it was billed and entered AR only when someone approved the
+ * invoice, so for as long as it stayed draft it was in no report of what the
+ * practice is owed. Consequences, each the ageing's own:
  *
- * Rewinding an exit puts the entry back for dates before it. An exit that
- * cannot be dated — `invoiced` whose invoice_id does not resolve to an invoice
- * of this company (markAsInvoiced takes the id from the request body and the
- * column has no FK) — is treated as having always happened, as agingRewind
- * treats undated settlement: past WIP may be understated, never inflated by
- * work that has since left.
+ *   - a draft or pending-approval invoice holds its entries in WIP;
+ *   - a CANCELLED invoice is out of the ageing at every date, so its entries
+ *     are WIP at every date — and billable again (`wipClaimReleased`);
+ *   - a soft-deleted invoice leaves WIP's complement on the day its reversal
+ *     reaches the ledger, so its entries return to WIP from that day;
+ *   - an invoice dated in the future is not in today's ageing, so its entries
+ *     are in today's WIP.
+ *
+ * AN EXIT THAT CANNOT BE DATED. `invoice_id` has no FK and `markAsInvoiced`
+ * takes it from the request body, so it may not resolve to an invoice of this
+ * company. Then a `billed` entry falls back to `billed_at`, and anything else
+ * counts as having always left — as agingRewind treats undated settlement: past
+ * WIP may be understated, never inflated by work that has since left.
  *
  * UNDATED APPROVAL. `timeTrackingService.approveEntries` did not set
- * approved_at before this change, and its rows are still in the table, so the
- * entry date cannot come from approved_at alone. An entry that is `approved`
- * now with no approved_at is in force from its work date — it cannot have been
- * approved before the work — capped at today, so TODAY's figure keeps every
- * such row exactly as it did (an entry_date in the future would otherwise drop
- * out). An entry that has since LEFT with no approved_at is not counted at any
- * past date: time-entries-invoice.ts invoices drafts and submitted entries
- * too, so without an approval date there is no evidence it was ever WIP.
- *
- * TODAY IS UNCHANGED BY CONSTRUCTION. An undated approval counts from no
- * later than today, and an entry that has left counts only at a date strictly
- * before today, so at `asOfDate = today` the population is the old
- * `status = 'approved' AND billed_at IS NULL` exactly. Without the second
- * bound an invoice dated in the FUTURE would pull its entries back into
- * today's WIP. It is written as its own conjunct rather than as
- * LEAST(exit, today) because LEAST ignores NULL: an undated exit would become
- * "today" and count at every past date, the opposite of the rule above.
+ * approved_at before R-059. An entry that is `approved` now with no
+ * approved_at is in force from its work date, capped at today. An entry that
+ * has since left with no approved_at is not counted at any date:
+ * time-entries-invoice.ts invoices drafts and submitted entries too, so there
+ * is no evidence it was ever WIP.
  *
  * Dates are `::DATE` in the UTC session, as the bucket arithmetic in
- * getWipAging has always been.
+ * getWipAging has always been. Fragments are over `time_entries te`.
  */
 
 import { sql } from '@/lib/neon';
+import { documentInPopulationExpr } from '../shared/documentPopulation';
+import { documentInLedgerAsAtFragment } from '../shared/softDeleteLedgerPresence';
+
+/** TRUE when the entry's billing exit has happened by the end of `asOfDate`. */
+export function billingExitedAsOf(companyId: string, asOfDate: string) {
+  return sql`(CASE
+    WHEN EXISTS (SELECT 1 FROM customer_invoices ci
+                 WHERE ci.id = te.invoice_id AND ci.company_id = ${companyId}::UUID)
+      THEN EXISTS (
+        SELECT 1 FROM customer_invoices ci
+        WHERE ci.id = te.invoice_id AND ci.company_id = ${companyId}::UUID
+          AND ${sql.unsafe(documentInPopulationExpr('ci'))}
+          AND ${documentInLedgerAsAtFragment('ci', asOfDate, companyId)}
+          AND COALESCE(ci.invoice_date, ci.created_at::DATE) <= ${asOfDate}::DATE)
+    WHEN te.status = 'billed' THEN COALESCE(te.billed_at::DATE <= ${asOfDate}::DATE, TRUE)
+    ELSE TRUE
+  END)`;
+}
 
 /** A predicate over `time_entries te`: in WIP at the end of `asOfDate`. */
 export function wipInForceAsOf(companyId: string, asOfDate: string, todayStr: string) {
@@ -62,16 +73,37 @@ export function wipInForceAsOf(companyId: string, asOfDate: string, todayStr: st
     (te.status = 'approved'
       AND COALESCE(te.approved_at::DATE, LEAST(te.entry_date, ${todayStr}::DATE)) <= ${asOfDate}::DATE
       AND (te.billed_at IS NULL OR te.billed_at::DATE > ${asOfDate}::DATE))
-    OR (te.status IN ('billed', 'invoiced', 'not_billable')
+    OR (te.status IN ('billed', 'invoiced')
       AND te.approved_at::DATE <= ${asOfDate}::DATE
-      AND ${todayStr}::DATE > ${asOfDate}::DATE
-      AND CASE te.status
-            WHEN 'billed' THEN te.billed_at::DATE
-            WHEN 'invoiced' THEN (
-              SELECT COALESCE(ci.invoice_date, ci.created_at::DATE)
-              FROM customer_invoices ci
-              WHERE ci.id = te.invoice_id AND ci.company_id = ${companyId}::UUID)
-            WHEN 'not_billable' THEN te.written_off_at::DATE
-          END > ${asOfDate}::DATE)
+      AND NOT ${billingExitedAsOf(companyId, asOfDate)})
+    OR (te.status = 'not_billable'
+      AND te.approved_at::DATE <= ${asOfDate}::DATE
+      AND te.written_off_at::DATE > ${asOfDate}::DATE)
   )`;
+}
+
+/**
+ * TRUE when the entry is billed to an invoice that has been CANCELLED, which
+ * releases it to be billed again. Cancel is terminal and irreversible, so a
+ * second claim cannot collide with the first coming back. A soft-deleted
+ * invoice does NOT release its entries: the delete can be undone at any time
+ * (soft-delete.ts), and an undo after a re-bill would bill the work twice —
+ * which is why softDelete refuses an invoice that carries billed time.
+ */
+export function wipClaimReleased(companyId: string) {
+  return sql`(te.status IN ('billed', 'invoiced')
+    AND EXISTS (SELECT 1 FROM customer_invoices ci
+                WHERE ci.id = te.invoice_id AND ci.company_id = ${companyId}::UUID
+                  AND ci.status = 'cancelled'))`;
+}
+
+/** Billable on the practice WIP → invoice path: approved and unbilled, or released by a cancel. */
+export function practiceBillable(companyId: string) {
+  return sql`((te.status = 'approved' AND te.billed_at IS NULL)
+    OR (te.approved_at IS NOT NULL AND ${wipClaimReleased(companyId)}))`;
+}
+
+/** Billable on the legacy time-entries-invoice path: never invoiced, or released by a cancel. */
+export function legacyBillable(companyId: string) {
+  return sql`((te.invoiced = false AND te.billed_at IS NULL) OR ${wipClaimReleased(companyId)})`;
 }

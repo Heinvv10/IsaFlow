@@ -1,6 +1,7 @@
 import { sql } from '@/lib/neon';
 import { log } from '@/lib/logger';
 import type { DbRow } from '@/types/db';
+import { assertPracticeParentInCompany } from './practiceParentFence';
 
 export interface EntryTemplate {
   id: string;
@@ -59,6 +60,17 @@ export async function listEntryTemplates(
   return rows.map(mapTemplate);
 }
 
+/**
+ * R-073: all three ids come from the request body, and bulkCreateFromTemplate
+ * later hands them to createPracticeEntry. That re-validates them, but the
+ * template row itself would still point at another company's client.
+ */
+async function assertTemplateRefsInCompany(companyId: string, input: Partial<EntryTemplateInput>): Promise<void> {
+  await assertPracticeParentInCompany(companyId, 'practice_clients', input.practiceClientId);
+  await assertPracticeParentInCompany(companyId, 'practice_job_categories', input.jobCategoryId);
+  await assertPracticeParentInCompany(companyId, 'practice_work_items', input.workItemId);
+}
+
 export async function getEntryTemplate(
   companyId: string,
   id: string,
@@ -77,6 +89,7 @@ export async function createEntryTemplate(
 ): Promise<EntryTemplate> {
   const trimmedName = input.name.trim();
   if (!trimmedName) throw new Error('template name is required');
+  await assertTemplateRefsInCompany(companyId, input);
 
   const rows = (await sql`
     INSERT INTO practice_entry_templates (
@@ -113,6 +126,7 @@ export async function updateEntryTemplate(
 
   const trimmedName = input.name !== undefined ? input.name.trim() : undefined;
   if (trimmedName !== undefined && !trimmedName) throw new Error('template name is required');
+  await assertTemplateRefsInCompany(companyId, input);
 
   const rows = (await sql`
     UPDATE practice_entry_templates SET

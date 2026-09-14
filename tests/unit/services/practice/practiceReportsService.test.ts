@@ -14,6 +14,7 @@ vi.mock('@/lib/logger', () => ({
 // against a database in tests/integration/r059-wip-aging-as-of.int.test.ts.
 vi.mock('@/modules/accounting/services/practice/wipAsOf', () => ({
   wipInForceAsOf: vi.fn(() => 'TRUE'),
+  billingExitedAsOf: vi.fn(() => 'TRUE'),
 }));
 
 import {

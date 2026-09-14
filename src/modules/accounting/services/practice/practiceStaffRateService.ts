@@ -1,6 +1,7 @@
 import { sql } from '@/lib/neon';
 import { log } from '@/lib/logger';
 import type { DbRow } from '@/types/db';
+import { assertPracticeParentInCompany } from './practiceParentFence';
 
 export interface StaffRate {
   id: string;
@@ -150,6 +151,7 @@ export async function createClientRateOverride(
   companyId: string,
   input: { clientId: string; userId: string; rate: number; effectiveFrom: string; effectiveTo?: string },
 ): Promise<ClientRateOverride> {
+  await assertPracticeParentInCompany(companyId, 'practice_clients', input.clientId);
   const rows = (await sql`
     INSERT INTO practice_client_rate_overrides (company_id, client_id, user_id, rate, effective_from, effective_to)
     VALUES (

@@ -39,7 +39,8 @@ interface GroupProps {
 
 function WipClientGroup({ group, selectedIds, expanded, onToggleExpand, onToggleAll, onToggleEntry, onGenerate }: GroupProps) {
   const selCount = selectedIds.size;
-  const checkState: 'none' | 'some' | 'all' = selCount === 0 ? 'none' : selCount === group.entries.length ? 'all' : 'some';
+  const billableCount = group.entries.filter((e) => !e.held).length;
+  const checkState: 'none' | 'some' | 'all' = selCount === 0 ? 'none' : selCount === billableCount ? 'all' : 'some';
   return (
     <div className="rounded-lg border border-[var(--ff-border-primary)] bg-[var(--ff-bg-secondary)] overflow-hidden">
       <div className="flex items-center gap-3 px-4 py-3 cursor-pointer hover:bg-[var(--ff-bg-tertiary)] transition-colors" onClick={onToggleExpand}>
@@ -67,8 +68,10 @@ function WipClientGroup({ group, selectedIds, expanded, onToggleExpand, onToggle
             </thead>
             <tbody>
               {group.entries.map((e) => (
-                <tr key={e.id} onClick={() => onToggleEntry(e.id)} className="border-t border-[var(--ff-border-primary)] hover:bg-[var(--ff-bg-tertiary)]/50 cursor-pointer transition-colors">
-                  <td className="py-2 px-3"><input type="checkbox" readOnly checked={selectedIds.has(e.id)} className="h-4 w-4 rounded accent-teal-500 cursor-pointer" /></td>
+                <tr key={e.id} onClick={() => { if (!e.held) onToggleEntry(e.id); }} className={`border-t border-[var(--ff-border-primary)] transition-colors ${e.held ? 'opacity-60' : 'hover:bg-[var(--ff-bg-tertiary)]/50 cursor-pointer'}`}>
+                  <td className="py-2 px-3">{e.held
+                    ? <span title={`On unissued invoice ${e.heldByInvoiceNumber ?? ''}`} className="text-[10px] font-medium text-amber-400 whitespace-nowrap">{e.heldByInvoiceNumber ?? 'Invoiced'}</span>
+                    : <input type="checkbox" readOnly checked={selectedIds.has(e.id)} className="h-4 w-4 rounded accent-teal-500 cursor-pointer" />}</td>
                   <td className={TD}>{fmtDate(e.entryDate)}</td>
                   <td className={TD}>{e.jobCategoryName ?? '—'}{e.workItemName && <span className="text-[var(--ff-text-tertiary)]"> / {e.workItemName}</span>}</td>
                   <td className={`${TD} max-w-xs truncate`}>{e.taskDescription}</td>
@@ -174,7 +177,9 @@ export default function WipBoardPage() {
   function toggleAll(group: WipClientRow) {
     setSelected((p) => {
       const cur = p[group.practiceClientId] ?? new Set<string>();
-      const next = cur.size < group.entries.length ? new Set(group.entries.map((e) => e.id)) : new Set<string>();
+      // Held entries are on an invoice that has not been issued yet: WIP, but not billable again.
+      const billable = group.entries.filter((e) => !e.held);
+      const next = cur.size < billable.length ? new Set(billable.map((e) => e.id)) : new Set<string>();
       return { ...p, [group.practiceClientId]: next };
     });
   }

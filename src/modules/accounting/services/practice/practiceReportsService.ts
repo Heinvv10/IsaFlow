@@ -1,7 +1,7 @@
 import { sql } from '@/lib/neon';
 import { log } from '@/lib/logger';
 import type { DbRow } from '@/types/db';
-import { wipInForceAsOf } from './wipAsOf';
+import { wipInForceAsOf, billingExitedAsOf } from './wipAsOf';
 
 // ─── Interfaces ───────────────────────────────────────────────────────────────
 
@@ -243,6 +243,9 @@ export async function getRevenuePipeline(
   input: { asOfDate?: string },
 ): Promise<PipelineSummary> {
   const asOfDate = input.asOfDate ?? todayString();
+  const windowStart = new Date(`${asOfDate}T00:00:00Z`);
+  windowStart.setUTCDate(windowStart.getUTCDate() - 31);
+  const dayBeforeWindow = windowStart.toISOString().slice(0, 10);
 
   const [approvedRows, invoicedRows] = await Promise.all([
     sql`
@@ -255,12 +258,16 @@ export async function getRevenuePipeline(
         AND ${wipInForceAsOf(companyId, asOfDate, todayString())}
         AND te.billable = true
     ` as Promise<DbRow[]>,
+    // Issued in the window [asOf - 30, asOf]: billed by asOf and not by the day
+    // before the window. billed_at dated a DRAFT invoice's work as invoiced, so
+    // it was counted here and — since R-078 — in WIP as well.
     sql`
-      SELECT COALESCE(SUM(line_total), 0) AS v
-      FROM time_entries
-      WHERE company_id = ${companyId}::UUID
-        AND billed_at IS NOT NULL
-        AND billed_at >= ${asOfDate}::DATE - INTERVAL '30 days'
+      SELECT COALESCE(SUM(te.line_total), 0) AS v
+      FROM time_entries te
+      WHERE te.company_id = ${companyId}::UUID
+        AND te.status IN ('billed', 'invoiced')
+        AND ${billingExitedAsOf(companyId, asOfDate)}
+        AND NOT ${billingExitedAsOf(companyId, dayBeforeWindow)}
     ` as Promise<DbRow[]>,
   ]);
 

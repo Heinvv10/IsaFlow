@@ -18,6 +18,12 @@ vi.mock('@/lib/neon', () => ({
     return Promise.resolve(rows);
   },
 }));
+// The WIP/billing predicates are nested sql fragments; built by the mocked
+// `sql` they would consume a queued result. Their behaviour is pinned against a
+// database in tests/integration/r078-wip-until-issued.int.test.ts.
+vi.mock('@/modules/accounting/services/practice/wipAsOf', () => ({
+  billingExitedAsOf: vi.fn(() => 'FALSE'),
+}));
 
 import { getJobCostReport } from '@/modules/accounting/services/practice/jobCostService';
 
@@ -77,6 +83,17 @@ describe('getJobCostReport — every status side by side', () => {
     expect(rep.rows[0]!.unbilledValue).toBe(8500);
     // But the total still accounts for all of it.
     expect(rep.rows[0]!.totalValue).toBe(18700);
+  });
+
+  it('counts time on an invoice that has not been issued as unbilled (R-078)', async () => {
+    rows = [
+      bucket({ status: 'billed', hours: 4, value: 3400, unissued: true }),
+      bucket({ status: 'invoiced', hours: 2, value: 1700, unissued: true }),
+      bucket({ status: 'billed', hours: 1, value: 850, unissued: false }),
+    ];
+    const rep = await getJobCostReport(COMPANY, { groupBy: 'client' });
+    expect(rep.rows[0]!.unbilledValue).toBe(5100);
+    expect(rep.rows[0]!.totalValue).toBe(5950);
   });
 
   it('never counts non-billable time as unbilled even at an unbilled status', async () => {

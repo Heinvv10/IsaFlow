@@ -93,5 +93,25 @@ export async function assertInvoiceDeletable(
   if ((await allocatedByLivePayments(entityType, entityId, companyId)) > ZERO_TOLERANCE) {
     throw new SoftDeleteRefusalError(`Cannot delete a ${entityType} with payments`);
   }
+  // R-078: billed time returns to WIP, and becomes billable again, only when
+  // its invoice is CANCELLED. A delete can be undone at any time, so a delete
+  // that released the time would let an undo put the same hours on two live
+  // invoices. A cancelled invoice has already released its time.
+  if (entityType === 'customer_invoice' && String(row.status) !== 'cancelled'
+    && (await carriesBilledTime(entityId, companyId))) {
+    throw new SoftDeleteRefusalError(
+      'Cannot delete a customer invoice that carries billed time entries — cancel it instead, which returns the time to WIP',
+    );
+  }
   return row;
+}
+
+async function carriesBilledTime(invoiceId: string, companyId: string): Promise<boolean> {
+  const rows = (await sql`
+    SELECT 1 FROM time_entries
+    WHERE company_id = ${companyId}::UUID AND invoice_id = ${invoiceId}::UUID
+      AND status IN ('billed', 'invoiced')
+    LIMIT 1
+  `) as DbRow[];
+  return rows.length > 0;
 }

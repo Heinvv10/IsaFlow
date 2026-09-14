@@ -2,6 +2,7 @@ import { sql } from '@/lib/neon';
 import { fmtDate } from '@/lib/fmtDate';
 import { log } from '@/lib/logger';
 import type { DbRow } from '@/types/db';
+import { assertPracticeParentInCompany } from './practiceParentFence';
 
 export interface PracticeJob {
   id: string;
@@ -205,6 +206,8 @@ export async function updateJob(
   if (!existing.length) throw new Error('not found');
 
   if (input.title !== undefined && !input.title.trim()) throw new Error('job title is required');
+  // R-073: createJob reads the client company-scoped; the update did not.
+  await assertPracticeParentInCompany(companyId, 'practice_clients', input.practiceClientId);
 
   if (input.jobCategoryId) {
     const cat = (await sql`

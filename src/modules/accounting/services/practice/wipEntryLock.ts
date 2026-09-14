@@ -19,6 +19,7 @@
 import { sql } from '@/lib/neon';
 import type { DbRow } from '@/types/db';
 import { als, assertTxUsable } from '@/lib/als';
+import { practiceBillable } from './wipAsOf';
 
 /**
  * Postgres `lock_not_available` (the 5s `lock_timeout` elapsed) and
@@ -50,7 +51,9 @@ function isRetryableLockError(err: unknown): boolean {
 }
 
 /**
- * Read the billable, approved, unbilled entries of a selection and hold a row
+ * Read the billable, approved, unbilled entries of a selection — unbilled
+ * including an entry released by a cancelled invoice (wipAsOf.practiceBillable,
+ * R-078) — and hold a row
  * lock on each until the end of the surrounding transaction.
  *
  * Throws if no request transaction is in flight: outside one every statement is
@@ -97,8 +100,7 @@ export async function lockEligibleWipEntries(
       WHERE te.id = ANY(${timeEntryIds}::UUID[])
         AND te.company_id = ${companyId}::UUID
         AND te.practice_client_id = ${practiceClientId}::UUID
-        AND te.status = 'approved'
-        AND te.billed_at IS NULL
+        AND ${practiceBillable(companyId)}
         AND te.billable = true
         AND te.line_total IS NOT NULL
       FOR UPDATE OF te

@@ -7,6 +7,7 @@ import { insertWithReservedNumber } from '../core/documentNumberRetry';
 import { mapEntry } from './practiceTimeEntryService';
 import { lockEligibleWipEntries } from './wipEntryLock';
 import type { PracticeTimeEntry } from './practiceTimeEntryTypes';
+import { wipInForceAsOf, wipClaimReleased } from './wipAsOf';
 
 export interface WipClientRow {
   practiceClientId: string;
@@ -15,8 +16,16 @@ export interface WipClientRow {
   totalHours: number;
   totalValue: number;
   oldestApprovedDate: string;
-  entries: PracticeTimeEntry[];
+  entries: WipEntry[];
 }
+
+/**
+ * An entry on the board. `held` is work billed to an invoice that has not been
+ * issued (draft, pending approval, soft-deleted, or dated in the future): it is
+ * WIP (R-078) but not billable again — issuing or cancelling that invoice is
+ * what moves it.
+ */
+export type WipEntry = PracticeTimeEntry & { held: boolean; heldByInvoiceNumber: string | null };
 
 export interface GenerateWipInvoiceInput {
   practiceClientId: string;
@@ -67,6 +76,8 @@ export async function getWipByClient(
   const partner = filters?.partnerId ?? null;
   const df = filters?.dateFrom ?? null;
   const dt = filters?.dateTo ?? null;
+  // The same population as getWipAging at today (R-078), not a second spelling of it.
+  const today = fmtDate(new Date());
 
   const summary = (await sql`
     SELECT
@@ -79,8 +90,7 @@ export async function getWipByClient(
     FROM time_entries te
     JOIN practice_clients pc ON pc.id = te.practice_client_id
     WHERE te.company_id = ${companyId}::UUID
-      AND te.status = 'approved'
-      AND te.billed_at IS NULL
+      AND ${wipInForceAsOf(companyId, today, today)}
       AND te.billable = true
       AND te.practice_client_id IS NOT NULL
       AND (${pc}::UUID IS NULL OR te.practice_client_id = ${pc}::UUID)
@@ -99,14 +109,16 @@ export async function getWipByClient(
     SELECT te.*,
       pc.legal_name AS practice_client_name,
       pjc.name AS job_category_name,
-      pwi.name AS work_item_name
+      pwi.name AS work_item_name,
+      (te.status <> 'approved' AND NOT ${wipClaimReleased(companyId)}) AS held,
+      (SELECT ci.invoice_number FROM customer_invoices ci
+       WHERE ci.id = te.invoice_id AND ci.company_id = ${companyId}::UUID) AS held_invoice_number
     FROM time_entries te
     JOIN practice_clients pc ON pc.id = te.practice_client_id
     LEFT JOIN practice_job_categories pjc ON pjc.id = te.job_category_id
     LEFT JOIN practice_work_items pwi ON pwi.id = te.work_item_id
     WHERE te.company_id = ${companyId}::UUID
-      AND te.status = 'approved'
-      AND te.billed_at IS NULL
+      AND ${wipInForceAsOf(companyId, today, today)}
       AND te.billable = true
       AND te.practice_client_id = ANY(${clientIds}::UUID[])
       AND (${df}::DATE IS NULL OR te.entry_date >= ${df}::DATE)
@@ -114,11 +126,16 @@ export async function getWipByClient(
     ORDER BY te.entry_date DESC, te.created_at DESC
   `) as DbRow[];
 
-  const entriesByClient = new Map<string, PracticeTimeEntry[]>();
+  const entriesByClient = new Map<string, WipEntry[]>();
   for (const r of entryRows) {
     const cid = String(r.practice_client_id);
     const list = entriesByClient.get(cid) ?? [];
-    list.push(mapEntry(r));
+    const held = r.held === true;
+    list.push({
+      ...mapEntry(r),
+      held,
+      heldByInvoiceNumber: held && r.held_invoice_number ? String(r.held_invoice_number) : null,
+    });
     entriesByClient.set(cid, list);
   }
 

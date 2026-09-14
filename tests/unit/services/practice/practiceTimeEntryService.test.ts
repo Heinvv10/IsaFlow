@@ -8,6 +8,12 @@ const { sqlMock, resolveRateMock, getEntryTemplateMock } = vi.hoisted(() => {
 });
 
 vi.mock('@/lib/neon', () => ({ sql: sqlMock }));
+// The WIP/billing predicates are nested sql fragments; built by the mocked
+// `sql` they would consume a queued result. Their behaviour is pinned against a
+// database in tests/integration/r078-wip-until-issued.int.test.ts.
+vi.mock('@/modules/accounting/services/practice/wipAsOf', () => ({
+  practiceBillable: vi.fn(() => 'TRUE'),
+}));
 vi.mock('@/lib/logger', () => ({
   log: { info: vi.fn(), error: vi.fn(), warn: vi.fn() },
 }));
