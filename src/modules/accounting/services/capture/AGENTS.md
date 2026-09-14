@@ -23,6 +23,7 @@ PRD-05 autonomous capture + evidence-first ledger. Pure business logic — HTTP 
   route maps to a 400 — the same answer `receipt-to-journal.ts` gives, so a mis-extracted
   receipt is not reported as an internal error on either path.
 - **Audit**: `auditTrailExportService.ts`.
+- **Capture drafts**: `captureDraftItems.ts` — `insertDraftedItems(invoiceId, items)`, the ONE writer of a capture-raised supplier invoice's lines, used by both capture routes (`ai-invoice-pipeline`, `capture/[id]/post`).
 - **Bank-Tx Attach (Workstream G)**: `captureBankTxAttachService.ts` — tenant-preflighted link of captured doc → bank tx + ≤2MB data-URL mirror into bank_transaction_attachments, dedupe key `${documentId}_${fileName}`, mirror fail-soft link-only.
 
 ## Caller contract
@@ -78,6 +79,8 @@ Invoked by `withAuth`-wrapped API routes in `pages/api/accounting/capture/**` (a
   unattended by either capture route, drafts ONE line at its net with the reason in `notes`, and
   `invoiceVatRefusals` refuses it to both MCP approve tools. Column layouts (`Item Qty Excl VAT
   Incl`) had been approved carrying 487 500 of lines on a 2 875 bill.
+  `capture/[id]/post` now writes its drafts' lines (`insertDraftedItems`); it wrote none, so a
+  person could never approve one of its drafts (400 "at least 2 lines … not balanced").
 - 2026-09-14 (R-090): `attachEvidenceToProvisional` marks a provisional journal evidenced only when
   the document's READ VAT equals the journal's VAT (`provisionalEvidenceRefusal`); otherwise the
   document is attached, the journal stays `needs_evidence` and its bank line `provisional`, and the

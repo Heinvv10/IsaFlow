@@ -18,7 +18,6 @@ import {
   buildInvoiceFromExtraction,
   determineApprovalRoute,
   computePipelineConfidence,
-  isDraftableLine,
   type PipelineThresholds,
 } from '@/modules/accounting/services/core/aiInvoicePipelineService';
 import type { ExtractedDocument } from '@/modules/accounting/types/documentCapture.types';
@@ -37,6 +36,7 @@ import {
 } from '@/modules/accounting/services/capture/captureRowLock';
 import { performThreeWayMatch } from '@/modules/accounting/services/ap/supplierInvoiceWorkflowService';
 import { attachEvidenceToProvisional } from '@/modules/accounting/services/capture/evidenceAttachmentService';
+import { insertDraftedItems } from '@/modules/accounting/services/capture/captureDraftItems';
 import { resolvePendingAlertForInvoice } from '@/modules/accounting/services/capture/alertResolutionService';
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -203,36 +203,15 @@ async function handler(req: CompanyAuthedRequest, res: NextApiResponse) {
 
   if (!invoice) return apiResponse.internalError(res, null, 'Failed to create invoice');
 
-  // Insert line items — unitPrice is VAT-exclusive (subtotal = sum of line totals;
-  // vatAmount = subtotal * taxRate/100 per vlmInvoiceService validateAmounts).
-  const round2 = (n: number) => Math.round(n * 100) / 100;
-  for (const item of invoiceInput.items) {
-    if (!isDraftableLine(item)) {
-      log.warn('AI Invoice Pipeline: skipping invalid line item', { item, invoiceId: invoice.id }, 'ai-pipeline');
-      continue;
-    }
-    const lineTotal = round2(item.quantity * item.unitPrice);
-    const taxAmount = round2(lineTotal * item.taxRate / 100);
-    // No `company_id`: the column has never existed on this table. Tenancy
-    // rides on `supplier_invoice_id`, whose invoice is company-scoped — exactly
-    // the column list `supplierInvoiceService` writes.
-    //
-    // While it was in the list every call to this route raised 42703 on the
-    // FIRST line item, and `buildInvoiceFromExtraction` synthesises an "As per
-    // invoice" line when the document has none, so there was always one: the
-    // route 500'd, `withAuth` rolled the request back and no invoice was ever
-    // created. That is why the double-claim this branch fences was latent rather
-    // than live — one repaired line away from posting, which is what it is now.
-    await sql`
-      INSERT INTO supplier_invoice_items (
-        supplier_invoice_id, description, quantity, unit_price,
-        tax_rate, tax_amount, line_total
-      ) VALUES (
-        ${invoice.id}::uuid, ${item.description}, ${item.quantity},
-        ${item.unitPrice}, ${item.taxRate}, ${taxAmount}, ${lineTotal}
-      )
-    `;
-  }
+  // The drafted lines: reconciled to the bill, or one line at its net (R-092).
+  //
+  // While `company_id` was in their column list every call to this route
+  // raised 42703 on the FIRST line item, and `buildInvoiceFromExtraction`
+  // synthesises an "As per invoice" line when the document has none, so there
+  // was always one: the route 500'd, `withAuth` rolled the request back and no
+  // invoice was ever created. That is why the double-claim this branch fences
+  // was latent rather than live — one repaired line away from posting.
+  await insertDraftedItems(invoice.id as string, invoiceInput.items);
 
   // Link document to invoice
   await sql`

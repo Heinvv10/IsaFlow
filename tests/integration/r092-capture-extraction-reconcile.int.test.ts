@@ -10,7 +10,9 @@
  *     amounts, and which the MCP approve tools refuse;
  *   - a model that read the subtotal as the total (2 226.14 of 2 487.00) and a
  *     model that read the line columns shifted: drafts, refused to an agent;
- *   - `capture/[id]/post`: the same column page is a draft, not approved;
+ *   - `capture/[id]/post`: the same column page is a draft, not approved, and
+ *     its drafts now carry their lines, so a person can approve one and the
+ *     journal balances to the document total (it wrote no lines at all);
  *   - the other direction: honest column pages (a code column, net lines, gross
  *     lines) are still approved, with their lines as read.
  */
@@ -190,17 +192,48 @@ it('a LEGACY draft the old pipeline left with 487 500 of lines is refused to an 
   await expectAgentRefused(rows[0].id as string);
 });
 
-it('capture/[id]/post: the r34 column page is a draft with the reason, not approved', async () => {
-  // Its own date: the gate's fuzzy duplicate check (same supplier and amount, ±2 days) answers 409 otherwise.
-  const doc = await seed(await fromText(COLUMN_PAGE.replace('2026-05-02', '2026-05-09'), 'Hardware Depot'));
+/** A capture event for the document, posted through `capture/[id]/post` (the inbox's posting button). */
+async function viaPost(documentId: string) {
   const eventId = crypto.randomUUID();
   await pool.query(`INSERT INTO capture_events(id,company_id,channel,status,captured_document_id) VALUES($1,$2,'api','extracted',$3)`,
-    [eventId, company, doc]);
+    [eventId, company, documentId]);
   const routed = await call(post, { id: eventId }, {});
   expect(routed.statusCode, JSON.stringify(routed.body)).toBe(200);
-  const draft = await bill(doc);
-  expect(draft.status).toBe('draft');
+  return bill(documentId);
+}
+
+it('capture/[id]/post: the r34 column page is a draft at the net with the reason, refused to an agent, and a person posts the document\'s amounts', async () => {
+  // Its own date: the gate's fuzzy duplicate check (same supplier and amount, ±2 days) answers 409 otherwise.
+  const draft = await viaPost(await seed(await fromText(COLUMN_PAGE.replace('2026-05-02', '2026-05-09'), 'Hardware Depot')));
+  expect(draft).toMatchObject({ status: 'draft', total: 2875, tax: 375, lines: [2500] });
   expect(draft.notes).toContain(UNRECONCILED_NOTE);
+  await expectAgentRefused(draft.id);
+  expect((await call(action, {}, { action: 'approve', invoiceId: draft.id })).statusCode).toBe(200);
+  expect(await journal(draft.id)).toEqual([{ subtype: 'default_expense', dr: 2500, cr: 0 },
+    { subtype: 'payable', dr: 0, cr: 2875 }, { subtype: 'vat_input', dr: 375, cr: 0 }]);
+});
+
+it('capture/[id]/post: a model that read the subtotal as the total is a draft with the reason, refused to an agent', async () => {
+  const draft = await viaPost(await seed({ vendorName: 'Bosman Foods', date: '2026-06-25', subtotal: 2226.14, vatAmount: 260.86,
+    totalAmount: 2226.14, rawText: '', lineItems: [li('Cooldrinks', 1, 1806.14, 1806.14), li('Brown bread', 1, 420, 420)] }));
+  expect(draft).toMatchObject({ status: 'draft', lines: [1965.28] });
+  expect(draft.notes).toContain('the subtotal read (2226.14) plus the VAT read (260.86) is not the total read (2226.14)');
+  await expectAgentRefused(draft.id);
+});
+
+// It used to write NO lines, so a person approving any of its drafts got a 400 ("at least 2 lines … not balanced").
+it.each([
+  ['VAT read', { subtotal: 1250, vatAmount: 187.5, totalAmount: 1437.5, lineItems: [li('Cement 50kg', 10, 95, 950), li('River sand', 1, 300, 300)] },
+    '2026-07-15', [300, 950], [{ subtype: 'default_expense', dr: 1250, cr: 0 }, { subtype: 'payable', dr: 0, cr: 1437.5 }, { subtype: 'vat_input', dr: 187.5, cr: 0 }]],
+  ['no VAT read', { subtotal: null, vatAmount: null, totalAmount: 1000, lineItems: [li('Consulting', 1, 1000, 1000)] },
+    '2026-07-25', [1000], [{ subtype: 'default_expense', dr: 1000, cr: 0 }, { subtype: 'payable', dr: 0, cr: 1000 }]],
+])('capture/[id]/post (%s): its draft carries its lines and a person approves it, the journal balancing to the document total', async (_tag, figures, date, lines, posted) => {
+  // A low-confidence read, so the route drafts it for a person rather than approving it.
+  const draft = await viaPost(await seed({ ...figures, vendorName: 'Build It Rosslyn', date, rawText: '', confidence: 0.5 }));
+  expect(draft).toMatchObject({ status: 'draft', lines });
+  const approved = await call(action, {}, { action: 'approve', invoiceId: draft.id });
+  expect(approved.statusCode, JSON.stringify(approved.body)).toBe(200);
+  expect(await journal(draft.id)).toEqual(posted);
 });
 
 it.each([
@@ -216,7 +249,10 @@ it.each([
 it.each([
   ['net lines', { subtotal: 2500, vatAmount: 375, totalAmount: 2875, lineItems: [li('Widget A', 10, 100, 1000), li('Widget B', 1, 1500, 1500)] }, [1000, 1500]],
   ['gross lines', { subtotal: 2500, vatAmount: 375, totalAmount: 2875, lineItems: [li('Widget C', 10, 115, 1150), li('Widget D', 1, 1725, 1725)] }, [1150, 1725]],
+  // A zero-quantity back-order line adds nothing; it is not drafted.
+  ['service line beside a back-order line', { subtotal: 1000, vatAmount: 150, totalAmount: 1150, lineItems: [li('Service', 1, 1000, 1000), li('Back order', 0, 50, 0)] }, [1000]],
 ])('the other direction: a model\'s %s are still approved as read', async (tag, extracted, lines) => {
-  const approved = await viaPipeline(await seed({ ...extracted, vendorName: 'Widget World', rawText: '', date: tag === 'net lines' ? '2026-08-01' : '2026-08-20' }));
+  const date = { 'net lines': '2026-08-01', 'gross lines': '2026-08-20' }[tag] ?? '2026-09-01';
+  const approved = await viaPipeline(await seed({ ...extracted, vendorName: 'Widget World', rawText: '', date }));
   expect(approved).toMatchObject({ status: 'approved', lines, notes: null });
 });

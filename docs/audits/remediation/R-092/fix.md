@@ -61,6 +61,36 @@ refusing both is correct. **Cost (honest, newly refused): 1** — `v08`, a model
 the draft cannot carry (the route skips negative prices, so the drafted lines would exceed the net). The other honest
 refusal (`p04`, inclusive recap) is K-072's, unchanged. The one WRONG left is the residual below.
 
+## `capture/[id]/post` wrote no lines (same class; the lead brought it into R-092)
+
+Measured on the fixture at `7d708aac1`: `capture/[id]/post` inserts a `supplier_invoices` header and NO
+`supplier_invoice_items`, so a person approving any of its drafts got a 400 — `approveSupplierInvoice` built VAT + AP
+only ("Journal entry must have at least 2 lines for double-entry; Entry is not balanced: total debit R0.00 != total
+credit R1000.00"). The product's only posting button made drafts nobody could approve.
+
+Fix: `capture/captureDraftItems.insertDraftedItems(invoiceId, items)` is now the ONE writer of a capture draft's lines;
+both routes call it with `buildInvoiceFromExtraction`'s lines, which reconcile to the bill or are one line at its net —
+never the raw lines read. Proved (`r092-capture-extraction-reconcile.int.test.ts`):
+- a reconciling draft, VAT read (950 + 300, VAT 187.50) and no VAT read (1 000): a person approves it through
+  `supplier-invoices-action`, and the journal is DR expense = net, DR VAT = VAT, CR AP = the document total;
+- the r34 column page: draft, one line 2 500, the reason, refused to an agent; a person's approval posts the document's
+  2 500 / 375 / 2 875;
+- a subtotal-read-as-total: draft, one line 1 965.28, the reason naming the discrepancy, refused to an agent.
+
+**Touched functions, for the second merger (fix-r088a adds guards at the top of the same routes):**
+- `pages/api/accounting/capture/[id]/post.ts` `handler`: one import (`insertDraftedItems`); the `unattendedRefused`
+  line (`|| invoiceInput.reviewReason !== undefined`) and its comment, just above `invoiceStatus`; one call
+  `insertDraftedItems(invoice.id, invoiceInput.items)` right after `if (!invoice) return … 'Failed to create invoice'`;
+  `reviewReason` added to both success payloads. The guard preamble (lock, status, refusal, validation) is untouched.
+- `pages/api/accounting/ai-invoice-pipeline.ts` `handler`: one import; the `approvalRoute` line and its comment; the
+  item-insert loop replaced by the `insertDraftedItems` call (its 42703 history comment kept); `reviewReason` in the
+  success payload. The preamble is untouched.
+- New `src/modules/accounting/services/capture/captureDraftItems.ts` (`insertDraftedItems`).
+- `aiInvoicePipelineService.ts`: `buildInvoiceFromExtraction`, new `unreconciledExtraction`, `isDraftableLine`,
+  `UNRECONCILED_NOTE`, `PipelineInvoiceInput.reviewReason`.
+- `capturedVatEvidence.ts`: `invoiceVatRefusals` (new last branch), `journalVatRefusal` (query moved into
+  `journalVatAgainst`), new `provisionalEvidenceRefusal`. `evidenceAttachmentService.ts`: `attachEvidenceToProvisional`.
+
 ## R-090 — reproduction and fix
 
 `attachEvidenceToProvisional` flipped a provisional journal to evidenced (`needs_evidence = false`,
@@ -98,9 +128,11 @@ capture routes return it in `provisionalAttach`).
 | M4 pre-tax tripwire off | 2 red | r092: 1 red |
 | M5 no unit-price rounding slack (other direction) | 1 red | — |
 | M6 builder keeps the lines read | 4 red | r092: 4 red |
-| M7 `ai-invoice-pipeline` ignores `reviewReason` | — | r092: 3 red |
-| M8 `capture/[id]/post` ignores `reviewReason` | — | r092: 1 red |
-| M9 MCP read ignores the unreconciled refusal | — | r092: 5 red |
+| M7 `ai-invoice-pipeline` ignores `reviewReason` | — | r092: 3 red (of 13) |
+| M8 `capture/[id]/post` ignores `reviewReason` | — | r092: 2 red (of 13) |
+| M9 MCP read ignores the unreconciled refusal | — | r092: 7 red (of 13) |
+| M10 `capture/[id]/post` writes no lines (= master) | — | r092: 4 red (of 14) |
+| M11 `insertDraftedItems` drops the draftable-line filter | — | r092: 1 red (of 14) |
 | N1 evidence ignores the VAT refusal (= master) | — | r090: 2 red |
 | N2 zero-VAT journal not exempt (other direction) | — | r090: 1 red |
 | N3 read VAT never compared | — | r090: 2 red |
@@ -140,6 +172,17 @@ WHERE jsonb_typeof(cd.extracted_data->'subtotal') = 'number' AND jsonb_typeof(cd
   AND ABS((cd.extracted_data->>'subtotal')::numeric + (cd.extracted_data->>'vatAmount')::numeric
           - (cd.extracted_data->>'totalAmount')::numeric) > 0.01;
 
+-- capture/[id]/post drafts with NO lines: each fails a person's approve until it is re-entered
+-- (the route stamps no posting_agent; its bills are the capture-origin ones not from ai-invoice-pipeline)
+SELECT si.company_id, si.status, COUNT(*) AS bills, SUM(si.total_amount) AS total
+FROM supplier_invoices si
+WHERE si.source_document_id IS NOT NULL
+  AND si.posting_agent IS DISTINCT FROM 'ai:ai-invoice-pipeline:v1'
+  AND NOT EXISTS (SELECT 1 FROM supplier_invoice_items sii WHERE sii.supplier_invoice_id = si.id)
+GROUP BY si.company_id, si.status ORDER BY si.company_id, si.status;
+-- ('approved' rows there were auto-published with no lines AND no journal — see vatExceptionsService's
+--  "approved without a GL journal" exception; not changed by this branch)
+
 -- R-090 provisional journals marked evidenced whose document's read VAT is not their VAT Input
 -- (posting_agent 'ai-evidenced:v1' is also written by the manual attach route; evidenced_at dates them)
 SELECT je.company_id, je.id, je.evidenced_at, v.claimed, cd.extracted_data->>'vatAmount' AS read_vat
@@ -161,8 +204,10 @@ refused to an agent (a person approves it).
 
 - A model that reads a CONSISTENT pre-tax total (subtotal + VAT = the total read, lines summing to it as if VAT-inclusive)
   from a photo with no text cannot be told from an honest VAT-inclusive bill (probe `v03`, the 1 WRONG left).
-- `capture/[id]/post` inserts NO line items, so every draft it makes fails a person's approve (measured: 400 "Journal
-  entry must have at least 2 lines … not balanced"). Pre-existing, outside this item; reported to the lead.
+- Drafts `capture/[id]/post` made BEFORE this branch still have no lines (count above); a person must re-enter them.
+- A draft refused for a wrong-looking TOTAL (subtotal + VAT ≠ total, or the page prints total + VAT) carries the total
+  read. An agent cannot approve it; a person still can, as it stands — the note names the discrepancy, but the approve
+  path does not block it. Blocking a person would be a change to `approveSupplierInvoice` (AP), not made here.
 - A person approving a LEGACY bad-lines draft in the UI still gets the cryptic 400 from `createJournalEntry`
   (`supplierInvoiceWorkflowService` is 527 lines; not touched).
 - The manual `provisional/[jeId]/attach` route still marks evidenced whatever the document's VAT (a person's choice).

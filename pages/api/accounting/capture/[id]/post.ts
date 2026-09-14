@@ -24,6 +24,7 @@ import { refusesUnattendedApproval } from '@/modules/accounting/services/core/un
 import { decide } from '@/modules/accounting/services/capture/autoPublishGateService';
 import { isCaptureEventPostable } from '@/modules/accounting/services/capture/captureEventLock';
 import { computeFingerprint } from '@/modules/accounting/services/capture/captureDeduplicationService';
+import { insertDraftedItems } from '@/modules/accounting/services/capture/captureDraftItems';
 import {
   runCapturePostFollowUps,
   type PublishedDecision,
@@ -237,6 +238,10 @@ async function handler(req: CompanyAuthedRequest, res: NextApiResponse) {
   ` as Row[];
 
   if (!invoice) return apiResponse.internalError(res, null, 'Failed to create invoice');
+
+  // Its lines — reconciled to the bill, or one line at its net (R-092). This
+  // route wrote none, so a person could never approve one of its drafts.
+  await insertDraftedItems(invoice.id as string, invoiceInput.items);
 
   // Record coding for the learning loop (both auto_publish and route_review paths).
   // At this point gateDecision is guaranteed to be auto_publish | route_review

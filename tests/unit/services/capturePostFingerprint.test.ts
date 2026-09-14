@@ -68,6 +68,7 @@ const INVOICE_INPUT = {
   taxRate: 15,
   paymentTerms: 'net30',
   reference: null,
+  items: [{ description: 'As per invoice', quantity: 1, unitPrice: 100, taxRate: 15 }],
 };
 
 vi.mock('@/modules/accounting/services/core/aiInvoicePipelineService', () => ({
