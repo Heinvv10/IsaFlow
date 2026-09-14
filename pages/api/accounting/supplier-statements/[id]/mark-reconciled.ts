@@ -11,7 +11,10 @@ import { withCsrf } from '@/lib/auth/withCsrf';
 import { withWriteAccess } from '@/lib/auth/withWriteAccess';
 import { apiResponse } from '@/lib/apiResponse';
 import { log } from '@/lib/logger';
-import { markReconciled } from '@/modules/accounting/services/capture/supplierStatementReconService';
+import {
+  markReconciled,
+  ReconciliationVarianceError,
+} from '@/modules/accounting/services/capture/supplierStatementReconService';
 
 async function handler(req: NextApiRequest, res: NextApiResponse) {
   if (req.method !== 'POST') {
@@ -25,7 +28,15 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
 
   if (!id) return apiResponse.badRequest(res, 'Missing id');
 
-  await markReconciled(companyId, id, userId);
+  try {
+    await markReconciled(companyId, id, userId);
+  } catch (err) {
+    // R-087: the variance is recomputed and checked before any write, so
+    // refusing here left nothing to roll back — 4xx is safe even though
+    // withAuth commits it.
+    if (err instanceof ReconciliationVarianceError) return apiResponse.badRequest(res, err.message);
+    throw err;
+  }
 
   log.info('Reconciliation marked as reconciled', { reconciliationId: id }, 'supplier-stmt-api');
 

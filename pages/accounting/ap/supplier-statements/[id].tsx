@@ -7,6 +7,7 @@ import { useState, useEffect, useCallback } from 'react';
 import { useRouter } from 'next/router';
 import { AppLayout } from '@/components/layout/AppLayout';
 import { apiFetch } from '@/lib/apiFetch';
+import { canMarkReconciled } from '@/modules/accounting/services/capture/supplierStatementReconGate';
 import { Loader2, AlertCircle, RefreshCw, CheckCircle2, X, ChevronDown, ChevronUp, ArrowLeft, ExternalLink } from 'lucide-react';
 
 type ReconStatus = 'unreconciled' | 'reconciled' | 'disputed' | 'archived';
@@ -134,9 +135,7 @@ export default function SupplierStatementDetailPage() {
     finally { setMarking(false); }
   }, [reconId, load, showToast]);
 
-  const canReconcile = recon
-    ? Math.abs(recon.variance) <= 0.01 && recon.missingInIsaflowCount === 0 && recon.amountDiffCount === 0
-    : false;
+  const canReconcile = recon ? canMarkReconciled(recon) : false;
 
   return (
     <AppLayout>

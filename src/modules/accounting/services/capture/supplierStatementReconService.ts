@@ -25,6 +25,7 @@ import {
   loadSupplierInvoices,
   persistLinesAndUpdateCounts,
 } from './supplierStatementReconDb';
+import { canMarkReconciled } from './supplierStatementReconGate';
 
 // ---------------------------------------------------------------------------
 // Public types (re-imported by supplierStatementReconDb.ts to avoid circular)
@@ -283,15 +284,63 @@ export async function rematchLines(
   return result;
 }
 
+/**
+ * Refused before any write (R-087): the only thing that stopped a
+ * reconciliation with an unexplained difference from being marked reconciled
+ * used to be the UI's `canReconcile` flag — an API caller (or a future MCP
+ * tool) could mark it regardless, and the stored `variance` column can go
+ * stale between a Rematch and this call if a bill for the supplier changes
+ * in between. `RECONCILIATION_VARIANCE` is a typed 4xx (withAuth commits
+ * any 4xx, so this must throw before the UPDATE runs, like
+ * ReconciliationClosedError above).
+ */
+export class ReconciliationVarianceError extends Error {
+  readonly code = 'RECONCILIATION_VARIANCE';
+  constructor(readonly reconciliationId: string, readonly variance: number) {
+    super(
+      `This statement cannot be marked reconciled: the variance, recomputed now, is ` +
+      `${variance.toFixed(2)} (or a mismatched line remains). Rematch it first.`,
+    );
+    this.name = 'ReconciliationVarianceError';
+  }
+}
+
 export async function markReconciled(
   companyId: string,
   reconciliationId: string,
   userId: string,
 ): Promise<void> {
+  // FOR UPDATE: the recompute below and the write must not straddle a
+  // concurrent Rematch — same lock discipline as rematchLines above.
+  const [header] = (await sql`
+    SELECT * FROM supplier_statement_reconciliations
+    WHERE id = ${reconciliationId}::uuid AND company_id = ${companyId}
+    FOR UPDATE
+  `) as DbRow[];
+  if (!header) throw new Error(`Reconciliation ${reconciliationId} not found`);
+
+  const statementDate = toDateStr(header.statement_date);
+  if (!statementDate) throw new Error(`Reconciliation ${reconciliationId} has no statement date`);
+
+  // Recomputed now, under the lock — never the stored column, which is only
+  // as fresh as the last Rematch (or the original creation).
+  const { isaflowBalance, variance } = await measureOurSide(
+    companyId, header.supplier_id as string, statementDate, toNum(header.supplier_balance),
+  );
+
+  if (!canMarkReconciled({
+    variance,
+    missingInIsaflowCount: toNum(header.missing_in_isaflow_count),
+    amountDiffCount: toNum(header.amount_diff_count),
+  })) {
+    throw new ReconciliationVarianceError(reconciliationId, variance);
+  }
+
   const [row] = (await sql`
     UPDATE supplier_statement_reconciliations
     SET status = 'reconciled', reconciled_at = NOW(),
-        reconciled_by = ${userId}::uuid, updated_at = NOW()
+        reconciled_by = ${userId}::uuid, updated_at = NOW(),
+        isaflow_balance = ${isaflowBalance}, variance = ${variance}
     WHERE id = ${reconciliationId}::uuid AND company_id = ${companyId}
     RETURNING id
   `) as DbRow[];

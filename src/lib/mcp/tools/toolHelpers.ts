@@ -181,6 +181,10 @@ const REFUSAL_CODES: ReadonlySet<string> = new Set([
   // names no id, amount or table, and the service reads the statement by
   // company_id, so it can only ever describe the caller's own statement.
   'RECONCILIATION_CLOSED',
+  // Marking a supplier statement reconciled while the recomputed variance is
+  // non-zero, or a mismatched line remains (R-087). No id, amount, or table
+  // beyond the caller's own statement's variance figure.
+  'RECONCILIATION_VARIANCE',
   'RECURRING_INVOICE_LOCK_TIMEOUT',
   'RECURRING_INVOICE_NOT_DUE',
   'RECURRING_INVOICE_TEMPLATE_INVALID',
