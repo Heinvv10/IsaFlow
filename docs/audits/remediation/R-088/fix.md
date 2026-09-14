@@ -229,6 +229,27 @@ r077-capture-unextracted-post.int.test.ts  Test Files 1 passed (1)  Tests  5 pas
 (If a reset is ever needed: `DELETE FROM rate_limit_counters WHERE key = 'ai:ai-invoice-pipeline:ip:127.0.0.79'`
 on `isaflow_schema_fixture` only.)
 
+## Round 2 — blind review of `4b31a3136` (0 HIGH / 0 MEDIUM / 3 LOW), all fixed
+
+| Finding | Fix | Pin (mutation → red) |
+|---|---|---|
+| LOW-1 nothing pinned the 5s bound on the content-lock wait (`captureRowLock.ts:132`); the reviewer's M10 (content lock taken AFTER `lockWithTimeout` returns, so unbounded) survived the suite | No code change — the bound was right, only unpinned | `r088-content-lock-and-remedy` holds `captured_content:<company>:<hash>` from an independent session for 8s: `receipt-to-journal` answers 400 "…retry…" at ≥4.5s and <7s, no journal, `posted_at` NULL. **M10 → red** (the request waited out the holder, 8263 ms, and posted) |
+| LOW-2 the claim's own `not_extracted` fence (`capturePostingClaim.ts:161`) was untested; fix.md's "a route that forgot the read guard would still be refused" was an unproven claim | Test added, claim kept: `claimCapturedDocumentForPosting` called directly (as a route without the read guard would) on a `'{}'` row → `{ reason: 'not_extracted' }`, `posted_at` NULL; and a read row is still claimed | **M9 (delete `if (own) return claimRefusal(own)`) → red** |
+| LOW-3 the copy refusal said "Reverse or cancel" when the original's journal was a DRAFT, which cannot be reversed | `captureContentCopy.copyRemedy` reads the original's live outputs (same three liveness predicates as the release) and names an undo that exists: draft journal → confirm or reject the original (discards the draft, releases the claim); posted journal → reverse; invoice → cancel (paid → credit); submitted/draft claim → reject or cancel; approved/posted claim → no undo exists, discard the copy. Every message leads with "Discard this copy" — the usual right answer for a true copy | Integration: draft → "confirm or reject", and that undo then lets the copy post (200); posted → "reverse"; invoice → "cancel"; claim → "reject or cancel". Unit table `r088-copy-remedy` (8). **M11 (old fixed sentence) → 4 red; M12 (draft treated as reversible) → red** |
+
+All four mutations restored byte-identical (sha256 compared).
+
+The sentence in "What changed" that the claim re-running `refusalForPosting` protects a route that
+forgot the read guard is now pinned by the LOW-2 test — for `not_extracted` that re-run is the only
+fence behind the read guard (for `already_posted` / `rejected` the UPDATE's own predicates are).
+
+Also from the review, recorded and not changed: `captureContentCopy`'s comment said `posted_at` is
+"exactly 'this content is in the ledger'". It is not: a document attached as evidence to a
+provisional bank journal (`provisional/[jeId]/attach.ts`) is left unclaimed by K-072, so a copy of
+it is not refused. The comment now says so; the gap is in "Outside scope" below.
+
+ROUND2_GATES_PLACEHOLDER
+
 ## Production impact SQL — for Hein, NOT run (never connected to `isaflow`)
 
 ```sql
@@ -299,6 +320,12 @@ the surplus claim. This branch refuses NEW copies; it does not touch existing on
   document) is not built: the claim fence covers the only automated claim writer. See below.
 
 ## Outside scope — registrable (described; the lead allocates ids)
+
+- **`provisional/[jeId]/attach.ts` links a captured document as evidence to a bank-first provisional
+  journal without stamping `posted_at`** (found by the round-1 blind reviewer; not measured). That
+  document, and any byte-identical copy of it, stays postable through all four routes — a second
+  expense against a bank line the provisional journal already booked. Pre-existing; K-072 put the
+  evidence-attach paths outside the fence.
 
 - **`POST /api/accounting/expense-claims` takes `lines[].sourceDocumentId` from the body with no
   ownership check and no posting claim** (`expenseClaimService.insertLine`, read not measured). A

@@ -26,10 +26,48 @@
 import { sql } from '@/lib/neon';
 import type { DbRow } from '@/lib/neon';
 
-/** The posted document a candidate is a copy of. */
+/** The posted document a candidate is a copy of, and how an operator can undo what it produced. */
 export interface PostedContentCopy {
   id: string;
   fileName: string;
+  /** The sentence telling the operator what to do — named for the state the original's output is in. */
+  remedy: string;
+}
+
+/** The statuses of the live ledger rows the original produced (K-072's three liveness predicates). */
+export interface CopyOutputs {
+  journals: string[];
+  invoices: string[];
+  claims: string[];
+}
+
+/**
+ * The undo that exists for each state the original's output can be in.
+ *
+ * "Reverse or cancel" is not one: a DRAFT journal cannot be reversed
+ * (`reverseJournalEntry`: "Can only reverse posted entries") — confirming or
+ * rejecting the original discards the draft and releases the claim
+ * (`releaseUnpostedCaptureClaim`). A paid invoice cannot be cancelled, and an
+ * approved or posted expense claim has no path that hands its document back.
+ * Every sentence below names an action the product actually has.
+ */
+export function copyRemedy(out: CopyOutputs): string {
+  if (out.claims.some((s) => s === 'approved' || s === 'posted')) {
+    return "Discard this copy: the original's expense claim is already approved, and nothing hands its document back.";
+  }
+  const steps: string[] = [];
+  if (out.journals.some((s) => s !== 'draft')) steps.push("reverse the original's journal");
+  else if (out.journals.length > 0) {
+    steps.push('confirm or reject the original in document capture, which discards its draft journal');
+  }
+  if (out.invoices.some((s) => s === 'paid' || s === 'partially_paid')) {
+    steps.push("credit the original's supplier invoice (it has payments, so it cannot be cancelled)");
+  } else if (out.invoices.length > 0) steps.push("cancel the original's supplier invoice");
+  if (out.claims.length > 0) steps.push("reject or cancel the original's expense claim");
+  if (steps.length === 0) {
+    steps.push('confirm or reject the original in document capture to release it (nothing live stands behind its claim)');
+  }
+  return `Discard this copy — or, to post it instead, first ${steps.join('; ')}.`;
 }
 
 function contentHash(hash: unknown): string | null {
@@ -61,7 +99,13 @@ export async function lockCapturedContent(companyId: string, hash: unknown): Pro
  * "Standing" is `posted_at IS NOT NULL` — the K-072 fence, not a second
  * definition of liveness. `posted_at` is written only by a posting route and
  * cleared only by the release paths once nothing the document produced is
- * still live, so it is exactly "this content is in the ledger".
+ * still live, so it means "a posting route put this content in the ledger".
+ * It does NOT cover a document merely attached as evidence to a provisional
+ * bank journal (`provisional/[jeId]/attach`), which K-072 left unclaimed — so
+ * a copy of such a document is not refused here.
+ *
+ * The original's live outputs are read too, so the refusal can name an undo
+ * that exists for the state they are in (`copyRemedy`).
  */
 export async function findPostedContentCopy(
   companyId: string,
@@ -78,5 +122,24 @@ export async function findPostedContentCopy(
        AND posted_at IS NOT NULL
      ORDER BY posted_at, id
      LIMIT 1`) as DbRow[];
-  return row ? { id: String(row.id), fileName: String(row.file_name) } : null;
+  if (!row) return null;
+  const original = String(row.id);
+  const [out] = (await sql`
+    SELECT
+      ARRAY(SELECT je.status::TEXT FROM gl_journal_entries je
+             WHERE je.company_id = ${companyId} AND je.source_document_id = ${original}::uuid
+               AND je.source = 'auto_expense_receipt' AND je.reversed_at IS NULL) AS journals,
+      ARRAY(SELECT si.status::TEXT FROM supplier_invoices si
+             WHERE si.company_id = ${companyId} AND si.source_document_id = ${original}::uuid
+               AND si.status <> 'cancelled') AS invoices,
+      ARRAY(SELECT ec.status::TEXT FROM expense_claim_lines ecl
+              JOIN expense_claims ec ON ec.id = ecl.claim_id AND ec.company_id = ecl.company_id
+             WHERE ecl.company_id = ${companyId} AND ecl.source_document_id = ${original}::uuid
+               AND ec.status NOT IN ('rejected', 'cancelled')) AS claims`) as DbRow[];
+  const list = (v: unknown): string[] => (Array.isArray(v) ? v.map(String) : []);
+  return {
+    id: original,
+    fileName: String(row.file_name),
+    remedy: copyRemedy({ journals: list(out?.journals), invoices: list(out?.invoices), claims: list(out?.claims) }),
+  };
 }

@@ -11,6 +11,7 @@ import postRoute from '../../../pages/api/accounting/capture/[id]/post';
 import receiptRoute from '../../../pages/api/accounting/receipt-to-journal';
 import pipelineRoute from '../../../pages/api/accounting/ai-invoice-pipeline';
 import jeActionRoute from '../../../pages/api/accounting/journal-entries-action';
+import documentActionRoute from '../../../pages/api/accounting/document-capture-action';
 import { request, response } from '../mfa-impersonation-postgres.helpers';
 import { clearSystemAccountCache } from '@/modules/accounting/services/gl/systemAccountResolver';
 
@@ -153,6 +154,8 @@ export const capturePost = (fx: R088Fixture, eventId: string) =>
   call(fx, postRoute as Route, '/api/accounting/capture/x/post', {}, eventId);
 export const postExpense = (fx: R088Fixture, eventId: string, body: Record<string, unknown> = {}) =>
   call(fx, postExpenseRoute as Route, '/api/accounting/capture/x/post-expense', body, eventId);
+export const documentAction = (fx: R088Fixture, id: string, action: 'confirm' | 'reject') =>
+  call(fx, documentActionRoute as Route, '/api/accounting/document-capture-action', { id, action });
 export const journalAction = (fx: R088Fixture, id: string, action: 'post' | 'reverse') =>
   call(fx, jeActionRoute as Route, '/api/accounting/journal-entries-action', { id, action });
 

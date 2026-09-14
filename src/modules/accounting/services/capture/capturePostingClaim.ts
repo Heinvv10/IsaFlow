@@ -84,12 +84,15 @@ function claimRefusal(reason: CapturedDocumentRefusal): CapturedDocumentClaimRef
   return { reason, message: CAPTURED_DOCUMENT_REFUSAL_MESSAGE[reason], originalDocumentId: null };
 }
 
-/** The sentence names the original, because the remedy is on THAT document, not this one. */
+/**
+ * The sentence names the original, because the remedy is on THAT document, not
+ * this one — and names the undo that exists for the state its output is in.
+ */
 function copyRefusal(copy: PostedContentCopy): CapturedDocumentClaimRefusal {
   return {
     reason: 'duplicate_content',
     message: `${CAPTURED_DOCUMENT_REFUSAL_MESSAGE.duplicate_content}: captured document ${copy.id}`
-      + ` (${copy.fileName}). Reverse or cancel what that document produced before posting this copy.`,
+      + ` (${copy.fileName}). ${copy.remedy}`,
     originalDocumentId: copy.id,
   };
 }
