@@ -32,6 +32,7 @@ import { sql, withSavepoint } from '@/lib/neon';
 import type { DbRow } from '@/lib/neon';
 import { log } from '@/lib/logger';
 import { reverseJournalEntry } from '../gl/journalEntryService';
+import { notVoidedExpr } from '../shared/settlementPopulation';
 
 type Row = DbRow;
 
@@ -122,7 +123,7 @@ async function cancelCustomerInvoiceInner(
       JOIN customer_payments cp ON cp.id = cpa.payment_id
       WHERE cpa.invoice_id = ${invoiceId}::UUID
         AND cp.company_id = ${companyId}::UUID
-        AND cp.status <> 'cancelled'
+        AND ${sql.unsafe(notVoidedExpr('cp'))}
     `) as Row[];
     if (Number(allocRows[0]!.allocated ?? 0) > ZERO_TOLERANCE) {
       throw new InvoiceHasPaymentsError();

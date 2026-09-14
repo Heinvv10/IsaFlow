@@ -1,0 +1,270 @@
+# R-083 (and R-074): payment and credit-note status predicates, and the cancelled-credit rewind
+
+Branch `fix/audit-r074-r083-aging-status-null`, cut from origin/master `7d708aac1`. One fix.md
+for both items, as briefed.
+
+## R-074: the registered claim does not reproduce through the real services. The defect behind it is larger.
+
+**The claim.** agingRewind treats a credit note cancelled ON the as-at day as still in force.
+The R-059 reviewer measured 2450 against 2650.
+
+**What that measurement did.** It seeded a `cancelled` note that still carried
+`applied_amount`. `cancelCreditNote` never produces that shape. Since #298 it has written
+`applied_amount = 0` on cancel. The rewind's cancelled leg is `SELECT -cn.applied_amount`, so for
+every real cancellation that leg was **0**, on every date. The brief's rule applies here: the
+fixture was friendlier than production, and it hid the real behaviour.
+
+**What the ledger actually does.** `cancelCreditNote` reverses the approval journal through
+`reverseJournalEntry`, and `resolveReversalDate` dates the reversal:
+- **to the original entry date while that period is open.** The ledger then says the note never
+  happened, at any date. The inert leg agreed with this, by accident.
+- **to the cancel day once the period is closed.** The ledger carries the credit from
+  `credit_date` until the cancel day. The inert leg did not, so on every date in that window the
+  ageing overstated the balance by the applied amount. A settled invoice read as outstanding,
+  which is the one thing agingRewind promises never to do.
+
+**Reproduced first** (`r074-cancelled-credit-note-dated-by-reversal`, real approve and cancel,
+failing before the fix). Each side has K, with a note on −50 in a period closed before the
+cancellation, and O, with a note on −20 in an open period. Both are cancelled today:
+
+| as-at | truth = control | ageing / route / subledger before | after |
+|---|---|---|---|
+| −55 | 2300 | 2300 | 2300 |
+| −45, −20, −1 | **2070** | **2300** (R230 overstated) | 2070 |
+| today (K's cancel day) | 2300 | 2300 | 2300 |
+
+AR and AP were measured identically.
+
+**The boundary, decided from the rest of agingRewind.** A payment dated ON the as-at date is not
+rewound (`payment_date > as-at`): the as-at date is inclusive, and whatever is dated on it has
+happened by the end of it. A cancellation is treated the same way. It is dated by its **reversal
+journal's `entry_date`**, because that is the date the control account it reconciles to moves, and
+it is in force on the as-at date only when that date is later than the as-at. Where there is no
+reversal (a note that was never posted, or imported), it falls back to `cancelled_at` taken as a
+**SAST calendar date**. The old bare `cancelled_at > as-at::date` compared with midnight UTC, and
+that is the literal R-074: a note cancelled at 12:00 SAST on the as-at day stayed in force. It is
+now pinned by adding the −10 truth to `r059-aging-route-equals-service-every-day` (1650 on both
+sides; it read 1450 before).
+
+**What changed.**
+- `creditNoteCancelService`: `applied_amount` is KEPT on cancel. It is the only record of what the
+  note took off the invoice. No reader treats a cancelled note's `applied_amount` as live credit:
+  `creditNoteAppliedAmount` gates on `'applied'`, and every other reader filters on status first
+  (grep of `applied_amount` in `src/` and `pages/`).
+- `agingRewind.creditsCancelled`: dated as above.
+
+## R-083: reproduced. A NULL status silently dropped payments and credit notes
+
+`status` is nullable on `customer_payments`, `supplier_payments` and `credit_notes`. All three
+have `DEFAULT 'draft'`, and their CHECK constraints admit NULL. No application writer writes NULL:
+every INSERT in `src/`, `pages/` and `scripts/` either names a status or takes the default, and
+every UPDATE writes a literal or a computed non-null value. So a NULL is a value someone wrote over
+the default.
+
+**NULL's meaning, decided per table, and the same everywhere: IN FORCE** (not a draft, not
+cancelled). This is the convention `documentPopulation` applies to a NULL invoice, which Hein
+confirmed for R-059, and R-059's reasoning carries over unchanged: the default is `'draft'`, so a
+NULL is an overwrite and not an omission. One convention now covers documents, payments and credit
+notes. The alternative, `COALESCE(status, 'draft')`, is still open to Hein, and switching is a
+one-line change in each of the two shared modules. `posted_to_gl` in the SQL below is the column
+that settles it for a given row.
+
+**Reproduced first.** `r083-null-status-funds-population`: A open; PN with a payment of 400 on
+−20; CN with a linked note of 230 on −20; U with an unallocated payment of 100. Each is driven
+through the real services on both sides and then set to NULL. Before the fix, 8 of 9 tests were red:
+
+| surface | before | after (= truth) |
+|---|---|---|
+| ageing + subledger at −45 (control 3450) | 2820 (the rewind dropped PN and CN) | 3450 |
+| reconcile at today, unexplained | 100 (unapplied cash dropped U) | 0 |
+| emailed / supplier statement | paid 0, credits 0, three rows "excluded" | paid 500, credits 230 |
+| screen statements (3 routes) | paid 0, credits 0 | paid 500, credits 230 |
+| supplier statement balances, on account | 0 | 100 |
+| customer ledger | no receipts, no note | 400, 100, 230 |
+| unapplied receipts / payments / origins | 0 | 100 each |
+
+### The class census, by table and by consumer
+
+Built from every file in `src/` and `pages/` that names one of the three tables. Every status
+comparison on an alias of those tables was enumerated in every spelling (`NOT IN`, `IN`, `<>`,
+`!=`, `= ANY`, `<> ALL`, `IS DISTINCT FROM`, and the JS `Set.has` allowlists). The census scripts
+are in the fixer's scratch folder. A first pass that chunked template literals missed agingRewind
+itself, because a nested backtick broke the chunking. The second pass aliases file-wide. The rule
+now lives in ONE module, `shared/settlementPopulation`, and asks **two questions**:
+
+- **in force**: has it moved the balance? `paymentInForceExpr(alias, side)`: AR excludes
+  draft/cancelled; AP excludes draft, **approved** and cancelled (see the decision below).
+  `creditNoteInForceExpr`: excludes draft/cancelled. `creditNoteUnallocatedExpr`: in force and
+  `applied_amount = 0`. Each has a JS twin that reads the same list.
+- **not voided**: does it still exist? `notVoidedExpr`: excludes only cancelled. Guards and the
+  cash reports ask this, and drafts count.
+
+| site | question | before | now |
+|---|---|---|---|
+| `shared/agingRewind` payments ×2, credits applied | in force | `NOT IN` / `IN` | routed |
+| `shared/agingRewind` cancelled leg | (R-074) | `= 'cancelled'` | unchanged; NULL is correctly not cancelled |
+| `ar/arSubledgerService` unallocated notes | unallocated | `= 'approved'` | routed |
+| `ar/arAgingService` unallocated notes | unallocated | `= 'approved'` | routed; **inert**: calculateAgingBuckets drops balance ≤ 0 (its own comment), so M11 stays green |
+| `customer-statement.ts` payments ×2, notes ×2 | in force | `IN (confirmed, reconciled)`, `= 'approved'` | routed, notes at the applied amount |
+| `customer-statement-detail.ts` payments ×2, notes ×2 | in force | same | routed |
+| `customer-statements.ts` payments | in force | `IN` | routed |
+| `supplier-statement-detail.ts` payments ×2, notes ×2 | in force | `NOT IN (cancelled, draft)` | routed |
+| `ap/supplierStatementBalancesService` payments, notes | in force | `NOT IN` | routed |
+| `ar/statementEmailService` (JS) | in force | `Set.has` allowlists | twins |
+| `ap/supplierStatementService` (JS) | in force | `Set.has` allowlists | twins |
+| `ar/customerLedgerService` receipts ×2, notes ×2 | not voided / in force | `!=`, `= ANY` | routed |
+| `ar/unappliedReceiptService` ×3 | not voided | `<>` | routed |
+| `ar/unappliedReceiptOrigin` | not voided | `<>` | routed |
+| `ap/unappliedPaymentService` ×3 | in force | `IN (processed, reconciled)` | routed (exactly equal plus NULL) |
+| `reconciliation/unappliedCashService` ×2 | not voided | `<>` | routed |
+| `core/softDeleteInvoiceGuards` ×2 | not voided | `<>` | routed (AP half reads a dead table, see below) |
+| `ar/customerInvoiceCancelService` | not voided | `<>` | routed |
+| `bank/bankAllocationUnwind` ×2 | not voided | `<>` | routed |
+| `reports-supplier-ledger.ts` | not voided | `!=` | routed |
+| `reports/vat201NilRatedSupplies` notes | not voided | `<> ALL` | routed |
+| `vat201NilRatedSupplies`/`vatBoxBasisQuery` `= ANY(CANCELLED)` | voided | positive | exempt: a NULL is correctly not cancelled |
+| `ar/gatewayInvoiceReceiptService` | not voided | `IS DISTINCT FROM` | exempt: already NULL-safe and consistent |
+| pending sums `= 'draft'` (`customerPaymentService`, gateway), `IN ('draft','approved')` (`supplierPaymentService`, `masterDeleteGuards`), dunning `cn.status = 'draft'` | pending | positive | exempt: a NULL is correctly not pending |
+| workflow transitions (`= 'draft'`, `= 'approved'`, `= 'processed'` in approve/confirm/process/cancel/batch/link) | state machine | positive | exempt: a NULL row has no transition, so it fails closed |
+| user filters `status = ${filters.status}` | filter | parameter | exempt |
+| `portalService` `status = 'posted'` | — | invalid status | exempt: registered as R-095 |
+
+**The decision taken without an answer (sent to the lead twice): `approved` supplier payments are
+NOT in force.** `amount_paid` moves only in `processSupplierPayment` and the batch process step.
+`masterDeleteGuards` already calls `approved` "unprocessed". The emailed supplier statement and
+`unappliedPaymentService` already excluded it. agingRewind, `supplier-statement-detail` and
+`supplierStatementBalancesService` counted it. Measured (`r083-null-status-guards-and-vat`, the
+last describe): a bill of 1150 with 600 processed on −50 and 400 approved on −20 aged at
+**950** at −30 against a control of **550**. It now ages at 550. **Behaviour change at today**: the
+supplier-statement-detail and statement-balances screens stop showing an approved-but-unprocessed
+payment as paid. That is correct, since no money has left the bank. The SQL below sizes it.
+
+**The second decision taken the same way: the screen customer statements now count `applied`
+notes.** `customer-statement.ts` and `customer-statement-detail.ts` counted only
+`status = 'approved'`, at face value. Every applied (linked) note was therefore missing from the
+screen, while the emailed statement counted it, which the emailed statement's own comment calls
+a defect ("hid every applied note and overstated the balance"). Routing these through the shared
+rule brings applied notes in, at `creditNoteAppliedAmountExpr` (the SQL twin of
+`creditNoteAppliedAmount`). **Behaviour change at today** for every customer with an applied note.
+Pinned by a partial application (a note of 230 applying 150): all three statements now read 150.
+
+`isaflow_dev` measured: 0 NULL payments, 0 NULL notes, 0 approved supplier payments, 0 cancelled
+notes, 672 applied customer notes (all linked), and 37 applied supplier notes with no invoice link
+(seed rows). `creditNoteUnallocatedExpr` keeps those 37 out, exactly as `= 'approved'` did, and
+the per-site test pins that direction with the same shape on the customer side.
+
+## Unit tests adjusted (mock churn, stated)
+
+Six unit files mock `sql` without `.unsafe`: `unappliedCash`, `unappliedPaymentService`,
+`customerInvoiceCancelService`, `unappliedReceiptOrigin`, `bankAllocationUnwind` and
+`reverseReconciledAttribution`. Each mock gains `unsafe: (s) => s`. Three assertions read the bare
+predicate from the template text. They now assert that the shared fragment is passed, as a
+value: `COALESCE(<alias>.status, '') NOT IN (...)`.
+
+## Mutations (each run on the fixture, restored byte-identically, 40 in total)
+
+| # | mutation | result |
+|---|---|---|
+| M1 | cancelled leg back to `cancelled_at > as-at` | 4 red (r074 AR+AP, every-day AR+AP) |
+| M2 | `> as-at` → `>= as-at` | 4 red |
+| M3 | fallback compares raw `cancelled_at` | 2 red (every-day −10) |
+| M4 | cancel zeroes `applied_amount` again | 3 red |
+| M5 | shared rule without COALESCE | 17 red across the 3 files; JS twins covered by M18/M19 |
+| M6 | AP rule treats `approved` as settled | 1 red |
+| M7–M9 | rewind cp / sp / credits-applied line pre-fix | 1 / 1 / 2 red |
+| M10, M10b | arSubledgerService pre-fix | 1 red |
+| M11 | arAgingService pre-fix | **green, expected**: that read is inert (noted in its own comment) |
+| M12, M13 | customer-statement / -detail pre-fix | 2 red each |
+| M14, M15 | customer-statements / supplier-statement-detail pre-fix | 1 red each |
+| M16, M17, M17b | statement-balances payment / note line | 1 red each |
+| M18, M19 | emailed / supplier statement pre-fix | 1 red each |
+| M20 | customerLedgerService pre-fix | 2 red (body and opening balance) |
+| M21–M23 | unapplied receipts: page / orphan / totals | 1 / 1 / 2 red |
+| M24 | unappliedReceiptOrigin | 1 red |
+| M25–M27 | unapplied payments: page / orphan / totals | 1 / 1 / 2 red |
+| M28, M29 | unappliedCash AR / AP | 1 red each |
+| M30 | soft-delete guard AR | 1 red |
+| M31 | soft-delete guard AP | **green, expected**: it joins the dead table (below) |
+| M32 | customerInvoiceCancelService | 1 red |
+| M33, M34 | bank unwind AR / AP | 1 red each |
+| M35 | reports-supplier-ledger | 1 red |
+| M36 | vat201NilRatedSupplies | 1 red (field 2: 1000 instead of 800) |
+| M37 | applied-amount SQL twin credits face value | 1 red |
+| M38 | unallocated rule admits `applied` | 1 red |
+
+## Gates
+
+See the report for the pasted lines of `env -u DATABASE_URL bun run ci` and the integration run.
+
+## Production impact: NOT measured (no agent queries production). SQL for Hein
+
+```sql
+-- 1. NULL statuses: what R-083 now counts as in force. posted_to_gl is the
+--    column that decides the convention: a NULL row with a journal is real.
+SELECT 'customer_payments' AS t, company_id, COUNT(*) AS n, SUM(total_amount) AS value,
+       COUNT(*) FILTER (WHERE gl_journal_entry_id IS NOT NULL) AS posted_to_gl
+FROM customer_payments WHERE status IS NULL GROUP BY company_id
+UNION ALL
+SELECT 'supplier_payments', company_id, COUNT(*), SUM(total_amount),
+       COUNT(*) FILTER (WHERE gl_journal_entry_id IS NOT NULL)
+FROM supplier_payments WHERE status IS NULL GROUP BY company_id
+UNION ALL
+SELECT 'credit_notes', company_id, COUNT(*), SUM(total_amount),
+       COUNT(*) FILTER (WHERE gl_journal_entry_id IS NOT NULL)
+FROM credit_notes WHERE status IS NULL GROUP BY company_id;
+
+-- 2. Approved (unprocessed) supplier payments: they leave supplier-statement-detail
+--    and statement-balances totals today, and stop being rewound in past AP ageing.
+SELECT company_id, COUNT(*) AS approved_payments, SUM(total_amount) AS value,
+       MIN(payment_date) AS oldest
+FROM supplier_payments WHERE status = 'approved' GROUP BY company_id;
+
+-- 3. Cancelled credit notes whose applied_amount was already zeroed (#298 onwards).
+--    reversed_after_issue > 0 = past ageing between credit_date and the reversal
+--    is overstated and CANNOT be restored (the applied figure is gone).
+SELECT cn.company_id, cn.type, COUNT(*) AS cancelled_linked_zeroed,
+       COUNT(*) FILTER (WHERE rev.entry_date > cn.credit_date) AS reversed_after_issue
+FROM credit_notes cn
+LEFT JOIN gl_journal_entries rev
+  ON rev.reversal_of_id = cn.gl_journal_entry_id AND rev.company_id = cn.company_id
+WHERE cn.status = 'cancelled' AND cn.applied_amount = 0
+  AND COALESCE(cn.customer_invoice_id, cn.supplier_invoice_id) IS NOT NULL
+GROUP BY cn.company_id, cn.type;
+
+-- 4. Applied customer notes the screen statements now credit (previously omitted).
+SELECT company_id, COUNT(*) AS applied_notes, SUM(applied_amount) AS now_credited
+FROM credit_notes WHERE type = 'customer' AND status = 'applied' GROUP BY company_id;
+
+-- 5. Applied customer notes with no invoice link (stay OUT of the unallocated list).
+SELECT company_id, COUNT(*), SUM(applied_amount)
+FROM credit_notes WHERE type = 'customer' AND status = 'applied' AND customer_invoice_id IS NULL
+GROUP BY company_id;
+```
+
+## Residual risk, and what is outside scope (for the lead to register)
+
+1. **Rows already cancelled on production have `applied_amount = 0`.** For a cancellation in a
+   closed period, past ageing stays overstated between issue and cancellation. Query 3 counts
+   them. Nothing records the applied figure.
+2. **`softDeleteInvoiceGuards` (AP half) reads `supplier_payment_allocations`**, the dead table
+   (0 rows in dev and prod; `ap/.claude.md`). The AP delete guard never sees an allocation, so it
+   fails open. `supplierStatementService` also joins it for the payment amount and always falls
+   back to `total_amount`. Routed NULL-safe here but not fixed: that is a separate defect.
+3. **`vat201NilRatedSupplies` invoice line** `ci.status <> ALL(CANCELLED)` is the invoice-table
+   twin of the NULL trap (R-059's census missed it). It is not this table, so it is left.
+4. **Cancelled notes on statements and on the unallocated-credit list are dropped at EVERY as-at
+   date**, including dates before the cancellation when the ledger still carried them. The ageing
+   rewinds them (this fix); the statements and `arSubledgerService`'s unallocated read do not.
+   This is related to R-084.
+5. **`customerLedgerService`** credits notes at `total_amount`, not the applied amount, and keeps
+   an invoice allowlist that excludes NULL invoices (R-082 tabled its parity). Draft receipts
+   still appear on it, and on `reports-supplier-ledger`, where draft and approved payments show as
+   "paid". AR unapplied receipts include drafts while AP unapplied payments do not. All of these
+   are preserved by `notVoidedExpr`, and none is decided here.
+6. `creditNoteAppliedAmount` (JS and SQL) credits a NULL-status note at face value, because the
+   status is not 'applied'. That is exact unless a NULL note was partially applied.
+7. `tests/integration/aging-point-in-time.int.test.ts` refuses any database other than
+   `isaflow_dev`/`isaflow_test`, so it was run against `isaflow_dev` (it seeds and removes its own
+   rows): 22/22 passed. Its seeded cancelled notes have no journal, so they take the
+   `cancelled_at` fallback.
+8. `unappliedPaymentService.ts` was 315 lines before this change and is 316 now (one import).

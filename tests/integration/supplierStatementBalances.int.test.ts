@@ -18,7 +18,7 @@ it('retains funds applied to future invoices as on-account credit until the invo
    await sql`CREATE TEMP TABLE IF NOT EXISTS supplier_invoices (id UUID, company_id UUID, supplier_id UUID, invoice_date DATE, due_date DATE, total_amount NUMERIC, amount_paid NUMERIC, status TEXT) ON COMMIT DROP`;
    await sql`CREATE TEMP TABLE IF NOT EXISTS supplier_payments (id UUID, company_id UUID, supplier_id UUID, payment_date DATE, total_amount NUMERIC, status TEXT) ON COMMIT DROP`;
    await sql`CREATE TEMP TABLE IF NOT EXISTS payment_allocations (payment_id UUID, invoice_id UUID, amount_allocated NUMERIC) ON COMMIT DROP`;
-   await sql`CREATE TEMP TABLE IF NOT EXISTS credit_notes (company_id UUID, supplier_id UUID, supplier_invoice_id UUID, credit_date DATE, cancelled_at TIMESTAMPTZ, total_amount NUMERIC, applied_amount NUMERIC, status TEXT, type TEXT) ON COMMIT DROP`;
+   await sql`CREATE TEMP TABLE IF NOT EXISTS credit_notes (company_id UUID, supplier_id UUID, supplier_invoice_id UUID, credit_date DATE, cancelled_at TIMESTAMPTZ, total_amount NUMERIC, applied_amount NUMERIC, status TEXT, type TEXT, gl_journal_entry_id UUID) ON COMMIT DROP`;
    await sql`INSERT INTO suppliers VALUES (${supplierId},${companyId},'Future invoice supplier')`;
    await sql`INSERT INTO supplier_invoices VALUES (${invoiceId},${companyId},${supplierId},'2026-09-01','2026-09-30',200,115,'partially_paid')`;
    await sql`INSERT INTO supplier_payments VALUES (${paymentId},${companyId},${supplierId},'2026-08-15',100,'reconciled')`;

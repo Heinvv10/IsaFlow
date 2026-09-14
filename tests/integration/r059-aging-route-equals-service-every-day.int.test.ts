@@ -15,13 +15,14 @@
  *   AP  X, W, V the same; there is no supplier write-off
  *
  *   AR truth: −101 0 · −100 2300 · −60 2000 · −50 1800 · −35 2050 · −25 1550
- *             · −20 1450 · −11 1450 · −9 1650 · today 1650
+ *             · −20 1450 · −11 1450 · −10 1650 · −9 1650 · today 1650
  *   AP truth: −101 0 · −100 1800 · −60 1500 · −50 1300 · −35 1550 · −20 1450
- *             · −11 1450 · −9 1650 · today 1650
+ *             · −11 1450 · −10 1650 · −9 1650 · today 1650
  *
- * NOT asserted: the truth ON −10, the cancellation day. agingRewind compares
- * cancelled_at with midnight UTC there, which is registered as R-074; the
- * route == service sweep still covers that day, since both share the helper.
+ * ON −10, the cancellation day, the note is no longer in force: a cancellation
+ * dated on the as-at date has happened by the end of it (R-074). W's note has
+ * no journal, so it is dated by cancelled_at as a SAST calendar date — the
+ * bare comparison with midnight UTC kept it in force all day.
  * Nor is a payment later cancelled seeded: that is agingRewind's documented
  * limitation 1, and a truth assertion over it would pin a known wrong figure.
  */
@@ -148,9 +149,9 @@ describeIfDb('R-059 ageing route == service on every day, and true at each chang
 
   const SIDES = [
     { name: 'AR', route: arAgingRoute, service: getARAging,
-      truth: { [-101]: 0, [-100]: 2300, [-60]: 2000, [-50]: 1800, [-35]: 2050, [-25]: 1550, [-20]: 1450, [-11]: 1450, [-9]: 1650, 0: 1650 } as Record<number, number> },
+      truth: { [-101]: 0, [-100]: 2300, [-60]: 2000, [-50]: 1800, [-35]: 2050, [-25]: 1550, [-20]: 1450, [-11]: 1450, [-10]: 1650, [-9]: 1650, 0: 1650 } as Record<number, number> },
     { name: 'AP', route: apAgingRoute, service: getAPAging,
-      truth: { [-101]: 0, [-100]: 1800, [-60]: 1500, [-50]: 1300, [-35]: 1550, [-20]: 1450, [-11]: 1450, [-9]: 1650, 0: 1650 } as Record<number, number> },
+      truth: { [-101]: 0, [-100]: 1800, [-60]: 1500, [-50]: 1300, [-35]: 1550, [-20]: 1450, [-11]: 1450, [-10]: 1650, [-9]: 1650, 0: 1650 } as Record<number, number> },
   ] as const;
 
   for (const side of SIDES) {

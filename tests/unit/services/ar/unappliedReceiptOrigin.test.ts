@@ -35,7 +35,8 @@ import { describe, it, expect, vi, beforeEach, type MockedFunction } from 'vites
 
 vi.mock('@/lib/neon', async () => {
   const actual = await vi.importActual<typeof import('@/lib/neon')>('@/lib/neon');
-  const sqlMock = Object.assign(vi.fn(), { transaction: vi.fn() });
+  // `unsafe` passes the shared status fragment (settlementPopulation) through as a value.
+  const sqlMock = Object.assign(vi.fn(), { transaction: vi.fn(), unsafe: (s: string) => s });
   return { ...actual, sql: sqlMock };
 });
 vi.mock('@/lib/logger', () => ({
@@ -135,7 +136,7 @@ describe('getUnappliedReceiptOrigins', () => {
   it('excludes cancelled receipts, matching the listing it accompanies', async () => {
     sqlMock.mockResolvedValueOnce([]);
     await getUnappliedReceiptOrigins(COMPANY, '2026-09-03');
-    const text = (sqlMock.mock.calls[0]![0] as string[]).join('?');
-    expect(text).toMatch(/cp\.status <> 'cancelled'/);
+    // The shared rule (R-083), NULL-safe: the bare <> dropped a NULL status.
+    expect(sqlMock.mock.calls[0]!.slice(1)).toContain("COALESCE(cp.status, '') NOT IN ('cancelled')");
   });
 });

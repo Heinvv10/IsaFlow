@@ -14,7 +14,8 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 
 vi.mock('@/lib/neon', () => {
-  const sqlFn = Object.assign(vi.fn().mockResolvedValue([]), { transaction: vi.fn() });
+  // `unsafe` passes the shared status fragment (settlementPopulation) through as a value.
+  const sqlFn = Object.assign(vi.fn().mockResolvedValue([]), { transaction: vi.fn(), unsafe: (s: string) => s });
   return {
     sql: sqlFn,
     withTransaction: vi.fn((cb: (tx: typeof sqlFn) => unknown) => cb(sqlFn)),

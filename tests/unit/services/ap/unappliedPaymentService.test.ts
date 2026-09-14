@@ -17,7 +17,11 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 
 const sqlFn = vi.fn();
-vi.mock('@/lib/neon', () => ({ sql: (...a: unknown[]) => sqlFn(...a), withTransaction: vi.fn() }));
+// `unsafe` passes the shared status fragment (settlementPopulation) through as a value.
+vi.mock('@/lib/neon', () => ({
+  sql: Object.assign((...a: unknown[]) => sqlFn(...a), { unsafe: (s: string) => s }),
+  withTransaction: vi.fn(),
+}));
 vi.mock('@/lib/logger', () => ({ log: { info: vi.fn(), error: vi.fn(), warn: vi.fn(), debug: vi.fn() } }));
 
 import { getUnappliedPayments } from '@/modules/accounting/services/ap/unappliedPaymentService';
@@ -156,10 +160,13 @@ describe('getUnappliedPayments', () => {
 
     // The page, the orphan stream and the totals. All three define the same
     // population, so all three must carry the same predicate.
-    const population = sqlFn.mock.calls.slice(0, 3).map(queryText);
+    const population = sqlFn.mock.calls.slice(0, 3);
     expect(population).toHaveLength(3);
-    for (const q of population) {
-      expect(q).toContain("sp.status IN ('processed', 'reconciled')");
+    for (const call of population) {
+      const q = queryText(call);
+      // The shared rule (R-083): processed or reconciled — or NULL, which the
+      // bare IN dropped.
+      expect(call.slice(1)).toContain("COALESCE(sp.status, '') NOT IN ('draft', 'approved', 'cancelled')");
       // AR's predicate. A supplier payment at `draft` or `approved` passes it
       // and has no journal behind it — cash claimed on a control account it
       // never reached.

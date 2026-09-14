@@ -38,6 +38,7 @@ import { getOpenDisputeTotals } from './disputeService';
 import type { SubledgerDocument, SubledgerSnapshot } from './subledgerTypes';
 import { buildSnapshot, toDocument } from './subledgerShared';
 import { documentInPopulationExpr } from '@/modules/accounting/services/shared/documentPopulation';
+import { creditNoteUnallocatedExpr } from '@/modules/accounting/services/shared/settlementPopulation';
 
 export interface ARSubledgerSnapshot extends SubledgerSnapshot {
   /** Open-dispute amount per document id. AR only. */
@@ -110,7 +111,7 @@ export async function getARSubledger(
       LEFT JOIN customers c ON c.id = cn.client_id AND c.company_id = ${companyId}::UUID
       WHERE cn.company_id = ${companyId}::UUID
         AND cn.type = 'customer'
-        AND cn.status = 'approved'
+        AND ${sql.unsafe(creditNoteUnallocatedExpr('cn'))}
         AND cn.customer_invoice_id IS NULL
         -- A credit note granted after the reporting date had not reduced what
         -- the customer owed on that date.

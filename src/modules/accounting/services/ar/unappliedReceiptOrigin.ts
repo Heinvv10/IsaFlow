@@ -21,6 +21,7 @@
 
 import { sql } from '@/lib/neon';
 import type { DbRow } from '@/lib/neon';
+import { notVoidedExpr } from '../shared/settlementPopulation';
 
 /** A cent. Matches the listing this accompanies. */
 const EPS = 0.01;
@@ -97,7 +98,7 @@ export async function getUnappliedReceiptOrigins(
       WHERE cpa.payment_id = cp.id
     ) alloc ON TRUE
     WHERE cp.company_id = ${companyId}::UUID
-      AND cp.status <> 'cancelled'
+      AND ${sql.unsafe(notVoidedExpr('cp'))}
       AND cp.payment_date <= ${asAt}::DATE
       AND (cp.total_amount - COALESCE(alloc.allocated, 0)) > ${EPS}
     GROUP BY je.posting_agent

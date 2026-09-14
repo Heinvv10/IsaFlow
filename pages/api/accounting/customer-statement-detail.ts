@@ -13,6 +13,8 @@ import { withAuth, type CompanyAuthedRequest, withWriteAccess} from '@/lib/auth'
 import { log } from '@/lib/logger';
 import { asAtTodayStr, documentInLedgerAsAtFragment } from '@/modules/accounting/services/shared/softDeleteLedgerPresence';
 import { documentInPopulationExpr } from '@/modules/accounting/services/shared/documentPopulation';
+import { creditNoteInForceExpr, paymentInForceExpr } from '@/modules/accounting/services/shared/settlementPopulation';
+import { creditNoteAppliedAmountExpr } from '@/modules/accounting/services/shared/creditNoteAppliedAmount';
 type Row = Record<string, unknown>;
 
 // P3.4: this endpoint has no offset-pagination UI (single full-history view
@@ -72,18 +74,21 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
         COALESCE(SUM(cpa.amount_allocated), cp.total_amount) AS amount_allocated
       FROM customer_payments cp
       LEFT JOIN customer_payment_allocations cpa ON cpa.payment_id = cp.id
-      WHERE cp.client_id = ${clientId}::UUID AND cp.company_id = ${companyId} AND cp.status IN ('confirmed', 'reconciled')
+      WHERE cp.client_id = ${clientId}::UUID AND cp.company_id = ${companyId} AND ${sql.unsafe(paymentInForceExpr('cp', 'ar'))}
       GROUP BY cp.id, cp.payment_number, cp.payment_date, cp.bank_reference, cp.total_amount
       ORDER BY cp.payment_date, cp.id
       LIMIT ${STATEMENT_ROW_CEILING + 1}
     `) as Row[];
 
-    // Get approved customer credit notes
+    // Live customer credit notes — approved or applied, at what they applied;
+    // the shared rules (R-083). 'approved' alone hid every applied note.
     const creditNotesRaw = (await sql`
-      SELECT id, credit_note_number, credit_date, reason, total_amount
-      FROM credit_notes
-      WHERE client_id = ${clientId}::UUID AND company_id = ${companyId} AND type = 'customer' AND status = 'approved'
-      ORDER BY credit_date, id
+      SELECT cn.id, cn.credit_note_number, cn.credit_date, cn.reason,
+        ${sql.unsafe(creditNoteAppliedAmountExpr('cn'))} AS total_amount
+      FROM credit_notes cn
+      WHERE cn.client_id = ${clientId}::UUID AND cn.company_id = ${companyId} AND cn.type = 'customer'
+        AND ${sql.unsafe(creditNoteInForceExpr('cn'))}
+      ORDER BY cn.credit_date, cn.id
       LIMIT ${STATEMENT_ROW_CEILING + 1}
     `) as Row[];
 
@@ -115,13 +120,14 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
             SELECT COALESCE(SUM(cpa.amount_allocated), cp.total_amount) AS pmt_total
             FROM customer_payments cp
             LEFT JOIN customer_payment_allocations cpa ON cpa.payment_id = cp.id
-            WHERE cp.client_id = ${clientId}::UUID AND cp.company_id = ${companyId} AND cp.status IN ('confirmed', 'reconciled')
+            WHERE cp.client_id = ${clientId}::UUID AND cp.company_id = ${companyId} AND ${sql.unsafe(paymentInForceExpr('cp', 'ar'))}
             GROUP BY cp.id, cp.total_amount
           ) pmt
         ), 0) AS total_paid,
         COALESCE((
-          SELECT SUM(total_amount::numeric) FROM credit_notes
-          WHERE client_id = ${clientId}::UUID AND company_id = ${companyId} AND type = 'customer' AND status = 'approved'
+          SELECT SUM((${sql.unsafe(creditNoteAppliedAmountExpr('cn'))})::numeric) FROM credit_notes cn
+          WHERE cn.client_id = ${clientId}::UUID AND cn.company_id = ${companyId} AND cn.type = 'customer'
+            AND ${sql.unsafe(creditNoteInForceExpr('cn'))}
         ), 0) AS total_credits
     `) as Row[];
 

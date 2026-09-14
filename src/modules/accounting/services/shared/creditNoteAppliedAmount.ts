@@ -26,3 +26,11 @@ export function creditNoteAppliedAmount(cn: {
     ? Number(cn.applied_amount ?? 0)
     : Number(cn.total_amount ?? 0);
 }
+
+/**
+ * The SQL twin of {@link creditNoteAppliedAmount}, for the screen statements
+ * that total credit notes in SQL (R-083). The alias is a literal, never input.
+ */
+export function creditNoteAppliedAmountExpr(alias: 'cn'): string {
+  return `CASE WHEN ${alias}.status = 'applied' THEN ${alias}.applied_amount ELSE ${alias}.total_amount END`;
+}

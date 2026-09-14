@@ -11,6 +11,7 @@ import { log } from '@/lib/logger';
 import { documentInLedgerAsAtFragment } from '../shared/softDeleteLedgerPresence';
 import { classifyStatementInvoice } from '../shared/statementInvoiceExclusion';
 import { creditNoteAppliedAmount } from '../shared/creditNoteAppliedAmount';
+import { creditNoteInForce, paymentInForce } from '../shared/settlementPopulation';
 import { sendEmail } from '../core/emailService';
 import type { EmailResult } from '../core/emailService';
 import { buildStatementEmailHtml } from './statementEmailTemplate';
@@ -141,16 +142,16 @@ export async function fetchStatementData(
   // draft or cancelled one must not reduce the balance. Dropping it SILENTLY
   // is the defect: it is named instead, with its amount, so a reader can see
   // that the customer has paid money nobody has confirmed.
-  const SETTLING_PAYMENT_STATUSES = new Set(['confirmed', 'reconciled']);
   // A credit note is 'approved' while it stands alone and 'applied' once it has
   // been set against an invoice. Both are live credits the customer holds;
   // filtering to 'approved' alone hid every applied note and overstated the
-  // balance by their full value.
-  const LIVE_CREDIT_NOTE_STATUSES = new Set(['approved', 'applied']);
+  // balance by their full value. Both rules are the shared ones
+  // (shared/settlementPopulation), so a NULL status counts here exactly as it
+  // does in the ageing — an allowlist here excluded it (R-083).
 
   for (const pmt of payments) {
     const status = String(pmt.status ?? '');
-    if (!SETTLING_PAYMENT_STATUSES.has(status)) {
+    if (!paymentInForce(status, 'ar')) {
       excluded.push({
         id: String(pmt.id),
         reason: 'payment_not_confirmed',
@@ -171,7 +172,7 @@ export async function fetchStatementData(
   }
   for (const cn of creditNotes) {
     const status = String(cn.status ?? '');
-    if (!LIVE_CREDIT_NOTE_STATUSES.has(status)) {
+    if (!creditNoteInForce(status)) {
       excluded.push({
         id: String(cn.id),
         reason: 'credit_note_not_live',

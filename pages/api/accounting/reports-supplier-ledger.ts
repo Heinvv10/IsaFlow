@@ -13,6 +13,7 @@ import { withAuth, type CompanyAuthedRequest } from '@/lib/auth';
 import { log } from '@/lib/logger';
 import { fmtDate } from '@/lib/fmtDate';
 import { documentInLedgerAsAtFragment } from '@/modules/accounting/services/shared/softDeleteLedgerPresence';
+import { notVoidedExpr } from '@/modules/accounting/services/shared/settlementPopulation';
 
 interface LedgerRow {
   type: string;
@@ -131,7 +132,7 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
       FROM supplier_payments sp
       WHERE sp.company_id = ${companyId}
         AND sp.supplier_id = ${supplierId}
-        AND sp.status != 'cancelled'
+        AND ${sql.unsafe(notVoidedExpr('sp'))}
         AND (${dateFromVal}::date IS NULL OR sp.payment_date >= ${dateFromVal}::date)
         AND (${dateToVal}::date IS NULL OR sp.payment_date <= ${dateToVal}::date)
 

@@ -13,6 +13,7 @@ import { log } from '@/lib/logger';
 import { parsePagination } from '@/lib/pagination';
 import { asAtTodayStr, documentInLedgerAsAtFragment } from '@/modules/accounting/services/shared/softDeleteLedgerPresence';
 import { documentInPopulationExpr } from '@/modules/accounting/services/shared/documentPopulation';
+import { paymentInForceExpr } from '@/modules/accounting/services/shared/settlementPopulation';
 
 
 async function handler(req: NextApiRequest, res: NextApiResponse) {
@@ -47,8 +48,8 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
         SELECT client_id,
           SUM(total_amount::numeric) as total_paid,
           MAX(payment_date) as last_payment_date
-        FROM customer_payments
-        WHERE company_id = ${companyId} AND status IN ('confirmed', 'reconciled')
+        FROM customer_payments cp
+        WHERE cp.company_id = ${companyId} AND ${sql.unsafe(paymentInForceExpr('cp', 'ar'))}
         GROUP BY client_id
       ) paid ON paid.client_id = COALESCE(ci.client_id, ci.customer_id)
       WHERE ci.company_id = ${companyId}

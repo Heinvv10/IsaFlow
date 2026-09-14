@@ -2,6 +2,7 @@ import { sql } from '@/lib/neon';
 import { getAPAging } from './apAgingService';
 import { documentInLedgerAsAtFragment } from '../shared/softDeleteLedgerPresence';
 import { documentInPopulationExpr } from '../shared/documentPopulation';
+import { creditNoteInForceExpr, paymentInForceExpr } from '../shared/settlementPopulation';
 import type { AgingBucket } from '../../types/ap.types';
 
 export interface SupplierStatementBalance extends AgingBucket {
@@ -36,7 +37,7 @@ export async function getSupplierStatementBalances(companyId: string, asAtDate: 
       ), 0), 0) AS amount
       FROM supplier_payments sp
       WHERE sp.company_id = ${companyId}::UUID
-        AND sp.status NOT IN ('draft', 'cancelled')
+        AND ${sql.unsafe(paymentInForceExpr('sp', 'ap'))}
         AND sp.payment_date <= ${asAtDate}::DATE
       UNION ALL
       SELECT cn.supplier_id, GREATEST(cn.total_amount - CASE WHEN EXISTS (
@@ -57,7 +58,7 @@ export async function getSupplierStatementBalances(companyId: string, asAtDate: 
       ) THEN cn.applied_amount ELSE 0 END, 0) AS amount
       FROM credit_notes cn
       WHERE cn.company_id = ${companyId}::UUID AND cn.type = 'supplier'
-        AND cn.status NOT IN ('draft', 'cancelled')
+        AND ${sql.unsafe(creditNoteInForceExpr('cn'))}
         AND cn.credit_date <= ${asAtDate}::DATE
     ) funds
     JOIN suppliers s ON s.id = funds.supplier_id AND s.company_id = ${companyId}::UUID

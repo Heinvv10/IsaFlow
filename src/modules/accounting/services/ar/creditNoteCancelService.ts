@@ -114,11 +114,17 @@ export async function cancelCreditNote(companyId: string,
       }
     }
 
+    // applied_amount is KEPT: it is what the note took off the invoice while it
+    // was live, and the only record of it. The ageing's rewind puts exactly that
+    // back for every as-at date the note was in force (shared/agingRewind); a
+    // zeroed column made that leg 0 for every real cancellation, so a past
+    // ageing read the note as never having existed while the GL still carried
+    // it (R-074). Nothing reads applied_amount on a cancelled note as live
+    // credit: every live-credit reader filters on status first.
     const cancelledRows = (await sql`
       UPDATE credit_notes
       SET status = 'cancelled', cancelled_by = ${userId}::UUID,
-          cancelled_at = NOW(), cancel_reason = ${reason || null},
-          applied_amount = 0
+          cancelled_at = NOW(), cancel_reason = ${reason || null}
       WHERE id = ${id} AND company_id = ${companyId}::UUID RETURNING *
     `) as Record<string, unknown>[];
     const updated = cancelledRows[0];

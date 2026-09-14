@@ -32,6 +32,7 @@
 import { sql } from '@/lib/neon';
 import type { DbRow } from '@/lib/neon';
 import { fmtDate } from '@/lib/fmtDate';
+import { notVoidedExpr } from '../shared/settlementPopulation';
 
 /** A cent. Anything smaller is rounding, not an unapplied receipt. */
 const EPS = 0.01;
@@ -157,7 +158,7 @@ export async function getUnappliedReceipts(
       WHERE cpa.payment_id = cp.id
     ) alloc ON TRUE
     WHERE cp.company_id = ${companyId}::UUID
-      AND cp.status <> 'cancelled'
+      AND ${sql.unsafe(notVoidedExpr('cp'))}
       AND cp.payment_date <= ${opts.asAt}::DATE
       AND (cp.total_amount - COALESCE(alloc.allocated, 0)) > ${EPS}
       AND c.id IS NOT NULL
@@ -193,7 +194,7 @@ export async function getUnappliedReceipts(
       WHERE cpa.payment_id = cp.id
     ) alloc ON TRUE
     WHERE cp.company_id = ${companyId}::UUID
-      AND cp.status <> 'cancelled'
+      AND ${sql.unsafe(notVoidedExpr('cp'))}
       AND cp.payment_date <= ${opts.asAt}::DATE
       AND (cp.total_amount - COALESCE(alloc.allocated, 0)) > ${EPS}
       AND c.id IS NULL
@@ -224,7 +225,7 @@ export async function getUnappliedReceipts(
       WHERE cpa.payment_id = cp.id
     ) alloc ON TRUE
     WHERE cp.company_id = ${companyId}::UUID
-      AND cp.status <> 'cancelled'
+      AND ${sql.unsafe(notVoidedExpr('cp'))}
       AND cp.payment_date <= ${opts.asAt}::DATE
       AND (cp.total_amount - COALESCE(alloc.allocated, 0)) > ${EPS}
   `) as DbRow[];

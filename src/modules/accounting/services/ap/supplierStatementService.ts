@@ -28,6 +28,7 @@ import { fmtDate } from '@/lib/fmtDate';
 import { documentInLedgerAsAtFragment } from '../shared/softDeleteLedgerPresence';
 import { classifyStatementInvoice } from '../shared/statementInvoiceExclusion';
 import { creditNoteAppliedAmount } from '../shared/creditNoteAppliedAmount';
+import { creditNoteInForce, paymentInForce } from '../shared/settlementPopulation';
 
 type Row = DbRow;
 
@@ -70,10 +71,11 @@ export interface SupplierStatementPayload {
   postedThrough: string | null;
 }
 
-/** A supplier payment settles nothing until it has been processed. */
-const SETTLING_PAYMENT_STATUSES = new Set(['processed', 'reconciled', 'paid']);
-/** A credit note is 'approved' standing alone and 'applied' once set against a bill. */
-const LIVE_CREDIT_NOTE_STATUSES = new Set(['approved', 'applied']);
+// A supplier payment settles nothing until it has been processed; a credit
+// note is live once 'approved' (standing alone) or 'applied' (set against a
+// bill). Both are the shared rules (shared/settlementPopulation), so a NULL
+// status counts here as it does in the ageing — the allowlists that stood
+// here excluded it (R-083).
 
 function maxIso(values: Array<unknown>): string | null {
   const iso = values
@@ -163,7 +165,7 @@ export async function fetchSupplierStatementData(
   }
   for (const pmt of payments) {
     const status = String(pmt.status ?? '');
-    if (!SETTLING_PAYMENT_STATUSES.has(status)) {
+    if (!paymentInForce(status, 'ap')) {
       excluded.push({
         id: String(pmt.id),
         reason: 'payment_not_processed',
@@ -184,7 +186,7 @@ export async function fetchSupplierStatementData(
   }
   for (const cn of creditNotes) {
     const status = String(cn.status ?? '');
-    if (!LIVE_CREDIT_NOTE_STATUSES.has(status)) {
+    if (!creditNoteInForce(status)) {
       excluded.push({
         id: String(cn.id),
         reason: 'credit_note_not_live',

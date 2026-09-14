@@ -13,6 +13,7 @@ import { getOpenDisputeTotals } from './disputeService';
 import { rewindAmount, effectivePaidExpr } from '@/modules/accounting/services/shared/agingRewind';
 import { documentInLedgerAsAtFragment } from '@/modules/accounting/services/shared/softDeleteLedgerPresence';
 import { documentInPopulationExpr } from '@/modules/accounting/services/shared/documentPopulation';
+import { creditNoteUnallocatedExpr } from '@/modules/accounting/services/shared/settlementPopulation';
 type Row = DbRow;
 
 
@@ -110,7 +111,7 @@ export async function getARAging(companyId: string, asAtDate?: string): Promise<
       FROM credit_notes cn
       JOIN customers c ON c.id = cn.client_id
       WHERE cn.company_id = ${companyId}
-        AND cn.type = 'customer' AND cn.status = 'approved'
+        AND cn.type = 'customer' AND ${sql.unsafe(creditNoteUnallocatedExpr('cn'))}
         AND cn.customer_invoice_id IS NULL
         -- A credit note granted after the as-at date had not reduced the
         -- customer's balance on that date.

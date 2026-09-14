@@ -23,6 +23,7 @@
 import { sql } from '@/lib/neon';
 import { fmtDate } from '@/lib/fmtDate';
 import { documentInLedgerAsAtFragment } from '@/modules/accounting/services/shared/softDeleteLedgerPresence';
+import { creditNoteInForceExpr, notVoidedExpr } from '@/modules/accounting/services/shared/settlementPopulation';
 
 /**
  * Invoice statuses that represent a real claim on the customer.
@@ -39,8 +40,9 @@ const BILLABLE_INVOICE_STATUSES = [
   'paid',
 ] as const;
 
-/** Credit note statuses that reduce what the customer owes. */
-const EFFECTIVE_CREDIT_NOTE_STATUSES = ['approved', 'applied'] as const;
+// Which receipts and credit notes count is the shared rule
+// (shared/settlementPopulation): a receipt counts unless cancelled, a credit
+// note once approved or applied, and a NULL status counts in both (R-083).
 
 export type LedgerEntryType = 'invoice' | 'receipt' | 'credit_note';
 
@@ -122,7 +124,7 @@ async function fetchOpeningBalance(
       FROM customer_payments cp
       WHERE cp.company_id = ${companyId}
         AND cp.client_id = ${customerId}
-        AND cp.status != 'cancelled'
+        AND ${sql.unsafe(notVoidedExpr('cp'))}
         AND cp.payment_date < ${beforeDate}::date
 
       UNION ALL
@@ -132,7 +134,7 @@ async function fetchOpeningBalance(
       WHERE cn.company_id = ${companyId}
         AND cn.client_id  = ${customerId}
         AND cn.type       = 'customer'
-        AND cn.status = ANY(${Array.from(EFFECTIVE_CREDIT_NOTE_STATUSES)}::text[])
+        AND ${sql.unsafe(creditNoteInForceExpr('cn'))}
         AND cn.credit_date < ${beforeDate}::date
     ) prior
   `) as Array<{ balance: string | number }>;
@@ -225,7 +227,7 @@ export async function getCustomerLedger(
     FROM customer_payments cp
     WHERE cp.company_id = ${companyId}
       AND cp.client_id = ${customerId}
-      AND cp.status != 'cancelled'
+      AND ${sql.unsafe(notVoidedExpr('cp'))}
       AND (${dateFrom}::date IS NULL OR cp.payment_date >= ${dateFrom}::date)
       AND (${dateTo}::date IS NULL OR cp.payment_date <= ${dateTo}::date)
 
@@ -243,7 +245,7 @@ export async function getCustomerLedger(
     WHERE cn.company_id = ${companyId}
       AND cn.client_id  = ${customerId}
       AND cn.type       = 'customer'
-      AND cn.status = ANY(${Array.from(EFFECTIVE_CREDIT_NOTE_STATUSES)}::text[])
+      AND ${sql.unsafe(creditNoteInForceExpr('cn'))}
       AND (${dateFrom}::date IS NULL OR cn.credit_date >= ${dateFrom}::date)
       AND (${dateTo}::date IS NULL OR cn.credit_date <= ${dateTo}::date)
 

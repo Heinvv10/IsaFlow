@@ -27,6 +27,7 @@
  */
 import { sql } from '@/lib/neon';
 import type { DbRow } from '@/lib/neon';
+import { notVoidedExpr } from '../shared/settlementPopulation';
 
 /** Both spellings of a killed document are in use across AR and the credit notes. */
 const CANCELLED_STATUSES: readonly string[] = ['cancelled', 'void', 'voided'];
@@ -111,7 +112,9 @@ export async function getNilRatedSupplies(
         WHERE cn.company_id = ${companyId}::UUID
           AND cn.type = 'customer'
           AND COALESCE(cn.tax_amount, 0) = 0
-          AND cn.status <> ALL(${CANCELLED_STATUSES as string[]}::TEXT[])
+          -- NULL-safe via the shared rule (R-083): a bare <> ALL dropped a
+          -- NULL-status note, so its revenue debit never netted field 2.
+          AND ${sql.unsafe(notVoidedExpr('cn'))}
           AND cn.gl_journal_entry_id IS NOT NULL
     )
     SELECT

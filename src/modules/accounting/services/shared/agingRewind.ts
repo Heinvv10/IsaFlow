@@ -40,7 +40,8 @@
  *     supplierAllocationLines, supplierPaymentWorkflowService,
  *     batchPaymentService            -> allocation row + payment_date
  *     creditNoteApproveService       -> credit_notes.credit_date
- *     creditNoteCancelService        -> credit_notes.cancelled_at (mig 528)
+ *     creditNoteCancelService        -> the reversal journal's entry_date
+ *                                       (cancelled_at when there is none)
  *     writeOffService                -> customer_write_offs.write_off_date
  *
  *   NOT DATABLE, deliberately left in the baseline:
@@ -86,6 +87,7 @@
  */
 
 import { sql } from '@/lib/neon';
+import { creditNoteInForceExpr, paymentInForceExpr } from './settlementPopulation';
 
 export type AgingSide = 'ar' | 'ap';
 
@@ -126,7 +128,7 @@ export function rewindAmount({ companyId, asAtStr, todayStr, side }: RewindInput
         JOIN customer_payments cp ON cp.id = cpa.payment_id
         WHERE cpa.invoice_id = ${sql.unsafe(`${invoice}.id`)}
           AND cp.company_id = ${companyId}
-          AND cp.status NOT IN ('draft', 'cancelled')
+          AND ${sql.unsafe(paymentInForceExpr('cp', 'ar'))}
           AND cp.payment_date >  ${asAtStr}::date
           AND cp.payment_date <= ${todayStr}::date`
     : sql`
@@ -135,7 +137,7 @@ export function rewindAmount({ companyId, asAtStr, todayStr, side }: RewindInput
         JOIN supplier_payments sp ON sp.id = pa.payment_id
         WHERE pa.invoice_id = ${sql.unsafe(`${invoice}.id`)}
           AND sp.company_id = ${companyId}
-          AND sp.status NOT IN ('draft', 'cancelled')
+          AND ${sql.unsafe(paymentInForceExpr('sp', 'ap'))}
           AND sp.payment_date >  ${asAtStr}::date
           AND sp.payment_date <= ${todayStr}::date`;
 
@@ -151,12 +153,24 @@ export function rewindAmount({ companyId, asAtStr, todayStr, side }: RewindInput
         WHERE cn.${sql.unsafe(creditLink)} = ${sql.unsafe(`${invoice}.id`)}
           AND cn.company_id = ${companyId}
           AND cn.type   = ${creditType}
-          AND cn.status IN ('approved', 'applied')
+          AND ${sql.unsafe(creditNoteInForceExpr('cn'))}
           AND cn.credit_date >  ${asAtStr}::date
           AND cn.credit_date <= ${todayStr}::date`;
 
   // NEGATIVE: in force on the as-at date, cancelled since. amount_paid no
   // longer reflects it but it did then, so it goes back on.
+  //
+  // "Cancelled since" is dated by the cancellation's REVERSAL JOURNAL, not by
+  // cancelled_at (R-074). reverseJournalEntry dates it to the original entry
+  // while that period is open — the ledger then says the note never happened,
+  // and the window below is empty — and to the cancel day once the period is
+  // closed. Dating it any other way makes the ageing disagree with the control
+  // account it reconciles to. A note with no reversal (never posted, or
+  // imported) falls back to cancelled_at, taken as a SAST calendar date: the
+  // session clock is UTC, so a bare `cancelled_at > as-at` compares with
+  // midnight UTC and kept a note cancelled at noon ON the as-at day in force.
+  // A cancellation dated ON the as-at date has happened by the end of it — the
+  // same end-of-day rule payment_date follows above.
   const creditsCancelled = sql`
         SELECT -cn.applied_amount
         FROM credit_notes cn
@@ -165,7 +179,13 @@ export function rewindAmount({ companyId, asAtStr, todayStr, side }: RewindInput
           AND cn.type   = ${creditType}
           AND cn.status = 'cancelled'
           AND cn.credit_date  <= ${asAtStr}::date
-          AND cn.cancelled_at >  ${asAtStr}::date`;
+          AND COALESCE(
+                (SELECT MIN(rev.entry_date) FROM gl_journal_entries rev
+                  WHERE rev.reversal_of_id = cn.gl_journal_entry_id
+                    AND rev.company_id = ${companyId}
+                    AND rev.status = 'posted'),
+                (cn.cancelled_at AT TIME ZONE 'Africa/Johannesburg')::date
+              ) > ${asAtStr}::date`;
 
   // A bad-debt write-off raises amount_paid with no allocation row and no
   // credit note. Only on approval — a draft has settled nothing. There is no

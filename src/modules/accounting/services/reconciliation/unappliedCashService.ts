@@ -33,6 +33,7 @@ import { log } from '@/lib/logger';
 import { fmtDate } from '@/lib/fmtDate';
 import type { SubledgerRole } from '../gl/controlAccountService';
 import { dropCancelledReversalPairs } from './orphanReversalPairs';
+import { notVoidedExpr } from '../shared/settlementPopulation';
 
 export interface UnappliedCashItem {
   /** Payment id (mechanism 1) or journal-entry id (mechanism 2). */
@@ -158,7 +159,7 @@ export async function getUnappliedControlCash(
                                 AND jl.company_id = ${companyId}::UUID
                                 AND jl.gl_account_id = ANY(${ids}::uuid[])
         WHERE p.company_id = ${companyId}::UUID
-          AND p.status <> 'cancelled'
+          AND ${sql.unsafe(notVoidedExpr('p'))}
         GROUP BY p.id, p.payment_number, c.name, p.payment_date, p.created_at
         ORDER BY p.payment_date, p.id
       `
@@ -179,7 +180,7 @@ export async function getUnappliedControlCash(
                                 AND jl.company_id = ${companyId}::UUID
                                 AND jl.gl_account_id = ANY(${ids}::uuid[])
         WHERE p.company_id = ${companyId}::UUID
-          AND p.status <> 'cancelled'
+          AND ${sql.unsafe(notVoidedExpr('p'))}
         GROUP BY p.id, p.payment_number, s.name, p.payment_date, p.created_at
         ORDER BY p.payment_date, p.id
       `)) as DbRow[];

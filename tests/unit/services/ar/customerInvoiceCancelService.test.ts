@@ -19,7 +19,8 @@
 import { describe, it, expect, vi, beforeEach, type MockedFunction } from 'vitest';
 
 vi.mock('@/lib/neon', () => {
-  const sqlMock = Object.assign(vi.fn(), { transaction: vi.fn() });
+  // `unsafe` passes the shared status fragment (settlementPopulation) through as a value.
+  const sqlMock = Object.assign(vi.fn(), { transaction: vi.fn(), unsafe: (s: string) => s });
   return {
     sql: sqlMock,
     // Pass-through savepoint: the service wraps its body in withSavepoint so a

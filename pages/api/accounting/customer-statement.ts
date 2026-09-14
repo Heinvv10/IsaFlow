@@ -23,6 +23,8 @@ import { log } from '@/lib/logger';
 import { buildStatementHtml } from '@/modules/accounting/utils/customerStatementHtml';
 import { documentInLedgerAsAtFragment } from '@/modules/accounting/services/shared/softDeleteLedgerPresence';
 import { documentInPopulationExpr } from '@/modules/accounting/services/shared/documentPopulation';
+import { creditNoteInForceExpr, paymentInForceExpr } from '@/modules/accounting/services/shared/settlementPopulation';
+import { creditNoteAppliedAmountExpr } from '@/modules/accounting/services/shared/creditNoteAppliedAmount';
 
 type Row = Record<string, unknown>;
 
@@ -119,22 +121,28 @@ async function handler(req: AuthenticatedNextApiRequest, res: NextApiResponse) {
       LEFT JOIN customer_payment_allocations cpa ON cpa.payment_id = cp.id
       WHERE cp.client_id   = ${customerId}::UUID
         AND cp.company_id  = ${companyId}::UUID
-        AND cp.status IN ('confirmed', 'reconciled')
+        AND ${sql.unsafe(paymentInForceExpr('cp', 'ar'))}
         AND cp.payment_date BETWEEN ${from}::DATE AND ${to}::DATE
       GROUP BY cp.id, cp.payment_number, cp.payment_date, cp.bank_reference, cp.total_amount
       ORDER BY cp.payment_date, cp.id
       LIMIT ${STATEMENT_ROW_CEILING + 1}
     ` as Row[];
 
+    // A credit note is live once approved (standing alone) or applied (set
+    // against an invoice), and credits what it actually applied — the shared
+    // rules the emailed statement already used. 'approved' alone hid every
+    // applied note and overstated the balance by it, and dropped a NULL status
+    // (R-083).
     const creditNotesRaw = await sql`
-      SELECT id, credit_note_number, credit_date, reason, total_amount
-      FROM credit_notes
-      WHERE client_id  = ${customerId}::UUID
-        AND company_id = ${companyId}::UUID
-        AND type       = 'customer'
-        AND status     = 'approved'
-        AND credit_date BETWEEN ${from}::DATE AND ${to}::DATE
-      ORDER BY credit_date, id
+      SELECT cn.id, cn.credit_note_number, cn.credit_date, cn.reason,
+        ${sql.unsafe(creditNoteAppliedAmountExpr('cn'))} AS total_amount
+      FROM credit_notes cn
+      WHERE cn.client_id  = ${customerId}::UUID
+        AND cn.company_id = ${companyId}::UUID
+        AND cn.type       = 'customer'
+        AND ${sql.unsafe(creditNoteInForceExpr('cn'))}
+        AND cn.credit_date BETWEEN ${from}::DATE AND ${to}::DATE
+      ORDER BY cn.credit_date, cn.id
       LIMIT ${STATEMENT_ROW_CEILING + 1}
     ` as Row[];
 
@@ -170,16 +178,16 @@ async function handler(req: AuthenticatedNextApiRequest, res: NextApiResponse) {
             FROM customer_payments cp
             LEFT JOIN customer_payment_allocations cpa ON cpa.payment_id = cp.id
             WHERE cp.client_id = ${customerId}::UUID AND cp.company_id = ${companyId}::UUID
-              AND cp.status IN ('confirmed', 'reconciled')
+              AND ${sql.unsafe(paymentInForceExpr('cp', 'ar'))}
               AND cp.payment_date BETWEEN ${from}::DATE AND ${to}::DATE
             GROUP BY cp.id, cp.total_amount
           ) pmt
         ), 0) AS total_paid,
         COALESCE((
-          SELECT SUM(total_amount::numeric) FROM credit_notes
-          WHERE client_id = ${customerId}::UUID AND company_id = ${companyId}::UUID
-            AND type = 'customer' AND status = 'approved'
-            AND credit_date BETWEEN ${from}::DATE AND ${to}::DATE
+          SELECT SUM((${sql.unsafe(creditNoteAppliedAmountExpr('cn'))})::numeric) FROM credit_notes cn
+          WHERE cn.client_id = ${customerId}::UUID AND cn.company_id = ${companyId}::UUID
+            AND cn.type = 'customer' AND ${sql.unsafe(creditNoteInForceExpr('cn'))}
+            AND cn.credit_date BETWEEN ${from}::DATE AND ${to}::DATE
         ), 0) AS total_credits
     ` as Row[];
 

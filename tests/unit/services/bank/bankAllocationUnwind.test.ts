@@ -18,7 +18,8 @@ const { sqlMock, recomputeInvoiceStatus } = vi.hoisted(() => ({
   recomputeInvoiceStatus: vi.fn(),
 }));
 
-vi.mock('@/lib/neon', () => ({ sql: sqlMock }));
+// `unsafe` passes the shared status fragment (settlementPopulation) through as a value.
+vi.mock('@/lib/neon', () => ({ sql: Object.assign(sqlMock, { unsafe: (s: string) => s }) }));
 vi.mock('@/lib/logger', () => ({ log: { info: vi.fn(), warn: vi.fn(), error: vi.fn() } }));
 vi.mock('@/modules/accounting/services/ar/invoiceStatusRecompute', () => ({ recomputeInvoiceStatus }));
 
@@ -115,7 +116,8 @@ describe('unwindBankAllocationApplication', () => {
     expect(textOf(0)).toContain('gl_journal_entry_id');
     expect(textOf(0)).toContain('company_id');
     // Re-reversing must not unwind a second time.
-    expect(textOf(0)).toMatch(/status\s*<>\s*'cancelled'/);
+    // The shared rule (R-083), NULL-safe: the bare <> dropped a NULL status.
+    expect(sqlMock.mock.calls[0]!.slice(1)).toContain("COALESCE(cp.status, '') NOT IN ('cancelled')");
   });
 
   it('reads allocations through the payment, which has no company_id of its own', async () => {

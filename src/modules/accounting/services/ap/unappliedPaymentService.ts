@@ -45,6 +45,7 @@
 import { sql } from '@/lib/neon';
 import type { DbRow } from '@/lib/neon';
 import { fmtDate } from '@/lib/fmtDate';
+import { paymentInForceExpr } from '../shared/settlementPopulation';
 
 /** A cent. Anything smaller is rounding, not an unapplied payment. */
 const EPS = 0.01;
@@ -176,7 +177,7 @@ export async function getUnappliedPayments(
       WHERE pa.payment_id = sp.id
     ) alloc ON TRUE
     WHERE sp.company_id = ${companyId}::UUID
-      AND sp.status IN ('processed', 'reconciled')
+      AND ${sql.unsafe(paymentInForceExpr('sp', 'ap'))}
       AND sp.payment_date <= ${opts.asAt}::DATE
       AND (sp.total_amount - COALESCE(alloc.allocated, 0)) > ${EPS}
       AND s.id IS NOT NULL
@@ -213,7 +214,7 @@ export async function getUnappliedPayments(
       WHERE pa.payment_id = sp.id
     ) alloc ON TRUE
     WHERE sp.company_id = ${companyId}::UUID
-      AND sp.status IN ('processed', 'reconciled')
+      AND ${sql.unsafe(paymentInForceExpr('sp', 'ap'))}
       AND sp.payment_date <= ${opts.asAt}::DATE
       AND (sp.total_amount - COALESCE(alloc.allocated, 0)) > ${EPS}
       AND s.id IS NULL
@@ -244,7 +245,7 @@ export async function getUnappliedPayments(
       WHERE pa.payment_id = sp.id
     ) alloc ON TRUE
     WHERE sp.company_id = ${companyId}::UUID
-      AND sp.status IN ('processed', 'reconciled')
+      AND ${sql.unsafe(paymentInForceExpr('sp', 'ap'))}
       AND sp.payment_date <= ${opts.asAt}::DATE
       AND (sp.total_amount - COALESCE(alloc.allocated, 0)) > ${EPS}
   `) as DbRow[];

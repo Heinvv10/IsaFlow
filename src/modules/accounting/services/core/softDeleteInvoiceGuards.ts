@@ -8,6 +8,7 @@
 import { sql } from '@/lib/neon';
 import type { DbRow } from '@/lib/neon';
 import { SoftDeleteRefusalError } from './softDeleteErrors';
+import { notVoidedExpr } from '../shared/settlementPopulation';
 
 /** Amounts below this (in currency units) are treated as zero, as in cancel. */
 export const ZERO_TOLERANCE = 0.005;
@@ -58,7 +59,7 @@ export async function allocatedByLivePayments(
         JOIN customer_payments cp ON cp.id = cpa.payment_id
         WHERE cpa.invoice_id = ${entityId}::UUID
           AND cp.company_id = ${companyId}::UUID
-          AND cp.status <> 'cancelled'
+          AND ${sql.unsafe(notVoidedExpr('cp'))}
       `
     : await sql`
         SELECT COALESCE(SUM(spa.amount_allocated), 0) AS allocated
@@ -66,7 +67,7 @@ export async function allocatedByLivePayments(
         JOIN supplier_payments sp ON sp.id = spa.payment_id
         WHERE spa.invoice_id = ${entityId}::UUID
           AND sp.company_id = ${companyId}::UUID
-          AND sp.status <> 'cancelled'
+          AND ${sql.unsafe(notVoidedExpr('sp'))}
       `) as DbRow[];
   return Number(rows[0]?.allocated ?? 0);
 }

@@ -15,7 +15,11 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 
 const sqlFn = vi.fn();
-vi.mock('@/lib/neon', () => ({ sql: (...a: unknown[]) => sqlFn(...a), withTransaction: vi.fn() }));
+// `unsafe` passes the shared status fragment (settlementPopulation) through as a value.
+vi.mock('@/lib/neon', () => ({
+  sql: Object.assign((...a: unknown[]) => sqlFn(...a), { unsafe: (s: string) => s }),
+  withTransaction: vi.fn(),
+}));
 vi.mock('@/lib/logger', () => ({ log: { info: vi.fn(), error: vi.fn(), warn: vi.fn(), debug: vi.fn() } }));
 
 import { getUnappliedControlCash } from '@/modules/accounting/services/reconciliation/unappliedCashService';

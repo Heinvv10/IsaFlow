@@ -58,6 +58,7 @@ import { sql } from '@/lib/neon';
 import type { DbRow } from '@/lib/neon';
 import { log } from '@/lib/logger';
 import { recomputeInvoiceStatus } from '../ar/invoiceStatusRecompute';
+import { notVoidedExpr } from '../shared/settlementPopulation';
 
 export interface BankAllocationUnwindResult {
   /** Invoices whose `amount_paid` was reduced. */
@@ -202,15 +203,15 @@ export async function unwindBankAllocationApplication(
   for (const kind of ['customer', 'supplier'] as const) {
     const payments = (kind === 'customer'
       ? await sql`
-          SELECT id FROM customer_payments
-          WHERE company_id = ${companyId}::UUID
-            AND gl_journal_entry_id = ${journalEntryId}::UUID
-            AND status <> 'cancelled'`
+          SELECT cp.id FROM customer_payments cp
+          WHERE cp.company_id = ${companyId}::UUID
+            AND cp.gl_journal_entry_id = ${journalEntryId}::UUID
+            AND ${sql.unsafe(notVoidedExpr('cp'))}`
       : await sql`
-          SELECT id FROM supplier_payments
-          WHERE company_id = ${companyId}::UUID
-            AND gl_journal_entry_id = ${journalEntryId}::UUID
-            AND status <> 'cancelled'`) as DbRow[];
+          SELECT sp.id FROM supplier_payments sp
+          WHERE sp.company_id = ${companyId}::UUID
+            AND sp.gl_journal_entry_id = ${journalEntryId}::UUID
+            AND ${sql.unsafe(notVoidedExpr('sp'))}`) as DbRow[];
 
     for (const p of payments) {
       const one = await unwindOnePayment(companyId, kind, String(p.id));
