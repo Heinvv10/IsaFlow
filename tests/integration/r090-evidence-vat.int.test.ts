@@ -5,9 +5,10 @@
  * slip whose VAT was never read, or reads another figure, then appeared to
  * support the input-VAT claim. Proved against the DB, by outcome:
  *
- *   - the read VAT is absent, or differs: the document is ATTACHED, but the
- *     journal stays provisional (needs_evidence, its poster, no evidenced_at)
- *     and its bank line stays provisional; the result says why;
+ *   - the read VAT is absent, or differs by more than a cent: the document is
+ *     NOT linked (r2: `source_document_id` is the evidence pointer the VAT201
+ *     drill-down reads), the journal stays provisional (needs_evidence, its
+ *     poster, no evidenced_at) and its bank line provisional; the result says why;
  *   - the other direction: a slip whose read VAT equals the journal's is
  *     evidenced, and a journal claiming no VAT is evidenced by a slip with none read.
  */
@@ -96,22 +97,29 @@ afterAll(async () => {
   } finally { await pool.end(); }
 });
 
+// r2 MEDIUM-2: a refused match is not LINKED either — `source_document_id` is the journal's evidence pointer, and the
+// VAT201 box-15 drill-down shows it as the source of the claim. The reviewer's probe shapes, each its own amount.
 it.each([
-  ['a slip whose VAT was never read', { totalAmount: 1150, vatAmount: null }, 1150, '2026-03-02'],
-  ['a slip whose read VAT is another figure', { totalAmount: 1265, vatAmount: 130 }, 1265, '2026-03-09'],
-])('%s is attached to the derived-VAT journal, but evidences nothing', async (_tag, extracted, total, date) => {
-  const { je, bt } = await provisional(total, Math.round(total * 15 / 115 * 100) / 100, date);
-  const doc = await slip(extracted);
+  ['a slip whose VAT was never read', { vatAmount: null }, 1150, 150, '2026-03-02'],
+  ['a slip whose read VAT is another figure', { vatAmount: 130 }, 1265, 165, '2026-03-04'],
+  ['a slip reading two cents off', { vatAmount: 172.52 }, 1322.5, 172.5, '2026-03-06'],
+  ['a slip with no vatAmount key', {}, 1380, 180, '2026-03-08'],
+  ['a slip whose VAT is a string', { vatAmount: '187.50' }, 1437.5, 187.5, '2026-03-10'],
+  ['a slip reading 0.00', { vatAmount: 0 }, 1495, 195, '2026-03-12'],
+])('%s is neither evidence nor linked to the derived-VAT journal', async (_tag, extracted, total, vat, date) => {
+  const { je, bt } = await provisional(total, vat, date);
+  const doc = await slip({ totalAmount: total, ...extracted });
   const result = await attach(doc, total, date);
-  expect(result).toMatchObject({ attachedJeId: je, bankTxId: bt, evidenced: false });
-  expect(result.reason).toMatch(/not the VAT read off the attached document/);
+  expect(result).toMatchObject({ attachedJeId: null, bankTxId: null, evidenced: false });
+  expect(result.reason).toMatch(/not the VAT read off the captured document/);
   expect(await state(je, bt)).toEqual({ needs_evidence: true, posting_agent: 'ai-provisional:v1', evidenced: false,
-    source_document_id: doc, bank: 'provisional' });
+    source_document_id: null, bank: 'provisional' });
 });
 
 it.each([
   ['a slip whose read VAT is the journal\'s', { totalAmount: 1380, vatAmount: 180 }, 1380, 180, '2026-04-02'],
   ['a slip with no VAT read, on a journal claiming none', { totalAmount: 1495, vatAmount: null }, 1495, 0, '2026-04-09'],
+  ['a slip reading a cent off the journal\'s VAT (K-072\'s shared tolerance)', { totalAmount: 1552.5, vatAmount: 202.51 }, 1552.5, 202.5, '2026-04-16'],
 ])('the other direction: %s marks the journal evidenced', async (_tag, extracted, total, vat, date) => {
   const { je, bt } = await provisional(total, vat, date);
   const doc = await slip(extracted);

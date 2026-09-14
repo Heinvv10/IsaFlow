@@ -8,6 +8,7 @@ import { describe, expect, it } from 'vitest';
 import { extractFromText } from '@/modules/accounting/services/core/ocrService';
 import {
   buildInvoiceFromExtraction,
+  captureApprovalRefusal,
   unreconciledExtraction,
   UNRECONCILED_NOTE,
   VAT_UNREAD_NOTE,
@@ -56,7 +57,6 @@ describe('R-092 — the column pages and misreads refuse, with one line at the n
   it.each([
     ['shifted columns (qty 1000 x 150)', { subtotal: 2500, vatAmount: 375, totalAmount: 2875, lineItems: [li('Cement', 1000, 150, 1150)] }],
     ['a line short of the net (one dropped)', { subtotal: 2500, vatAmount: 375, totalAmount: 2875, lineItems: [li('Cement', 10, 100, 1000)] }],
-    ['a discount line the draft cannot carry', { subtotal: 900, vatAmount: 135, totalAmount: 1035, lineItems: [li('Cement', 10, 100, 1000), li('Discount', 1, -100, -100)] }],
     ['a subtotal that is the total, VAT beside it', { subtotal: 2875, vatAmount: 375, totalAmount: 2875 }],
     ['no VAT read and a subtotal under the total', { subtotal: 1000, vatAmount: null, totalAmount: 1150 }],
   ])('%s', (_tag, doc) => {
@@ -97,23 +97,88 @@ describe('R-092 — the other direction: honest shapes draft their lines as read
   });
 });
 
-describe('R-092 — the tolerances', () => {
-  it('a unit price printed to the cent: half a cent per unit passes, beyond it refuses', () => {
-    const doc = (unitPrice: number, quantity: number) => ({ subtotal: 100, vatAmount: 15, totalAmount: 115, lineItems: [li('Nails', quantity, unitPrice, 100)] });
-    expect(unreconciledExtraction(doc(14.29, 7))).toBeNull(); // 100.03: 3 cents, slack 1 + 4
-    expect(unreconciledExtraction(doc(100.02, 1))).toBeNull(); // 2 cents, slack 1 + 1
-    expect(unreconciledExtraction(doc(100.03, 1))).not.toBeNull(); // 3 cents, slack 2
+describe('R-092 — the tolerances (r2: lines never exceed the net approval allocates)', () => {
+  const nails = (unitPrice: number, quantity: number, total: number | null) =>
+    ({ subtotal: 100, vatAmount: 15, totalAmount: 115, lineItems: [li('Nails', quantity, unitPrice, total)] });
+
+  it('a unit price printed to the cent: the line carries its PRINTED total where qty x price is within the rounding', () => {
+    expect(unreconciledExtraction(nails(14.29, 7, 100))).toBeNull(); // 100.03 printed as 100.00
+    const inv = buildInvoiceFromExtraction(model({ ...nails(14.29, 7, 100) }), 'sup');
+    expect(inv.items).toEqual([{ description: 'Nails', quantity: 7, unitPrice: 14.29, lineTotal: 100, taxRate: 15 }]);
   });
 
-  it('subtotal + VAT = total to the cent', () => {
+  it('the reviewer\'s p6a (M8 Bolts 1000 0.36 355.00): drafted at the printed totals, which add up to the net', () => {
+    const doc = model({ subtotal: 399.5, vatAmount: 59.93, totalAmount: 459.43,
+      lineItems: [li('M8 Bolts', 1000, 0.36, 355), li('Washers', 500, 0.09, 42.5), li('Delivery', 1, 2, 2)] });
+    expect(unreconciledExtraction(doc)).toBeNull();
+    expect(buildInvoiceFromExtraction(doc, 'sup').items.map((i) => i.lineTotal)).toEqual([355, 42.5, 2]);
+  });
+
+  it('with no total printed: short of the net by the rounding passes; ABOVE the net refuses', () => {
+    expect(unreconciledExtraction(nails(14.28, 7, null))).toBeNull(); // 99.96: 4 cents short, slack 1 + 4
+    expect(unreconciledExtraction(nails(14.29, 7, null))).not.toBeNull(); // 100.03: 3 cents over the net
+    expect(unreconciledExtraction(nails(100.01, 1, null))).toBeNull(); // a cent over, within the last line
+    expect(unreconciledExtraction(nails(100.02, 1, null))).not.toBeNull(); // two cents over
+  });
+
+  it('a cent over the net never exceeds the last line: a zero last line admits no excess', () => {
+    const doc = (first: number) => ({ subtotal: 100, vatAmount: 15, totalAmount: 115,
+      lineItems: [li('Nails', 1, first, null), li('Free delivery', 1, 0, 0)] });
+    expect(unreconciledExtraction(doc(100))).toBeNull();
+    expect(unreconciledExtraction(doc(100.01))).not.toBeNull();
+  });
+
+  it('subtotal + VAT = total within a cent', () => {
     expect(unreconciledExtraction({ subtotal: 1000.01, vatAmount: 150, totalAmount: 1150 })).toBeNull();
     expect(unreconciledExtraction({ subtotal: 1000.02, vatAmount: 150, totalAmount: 1150 })).not.toBeNull();
   });
 
-  it('the pre-tax tripwire matches the total plus VAT to the cent, and only with a VAT read', () => {
+  it('the pre-tax tripwire matches the total plus VAT within a cent, and only with a VAT read', () => {
     const doc = (rawText: string, vatAmount: number | null) => ({ subtotal: null, vatAmount, totalAmount: 1000, rawText });
-    expect(unreconciledExtraction(doc('Service 1000.00\nTotal 1000.00\nPay 1150.01', 150))).not.toBeNull();
-    expect(unreconciledExtraction(doc('Service 1000.00\nTotal 1000.00\nPay 1150.02', 150))).toBeNull();
+    expect(unreconciledExtraction(doc('Service 1000.00\nTotal 1000.00\nPay 1130.01', 130))).not.toBeNull();
+    expect(unreconciledExtraction(doc('Service 1000.00\nTotal 1000.00\nPay 1130.02', 130))).toBeNull();
     expect(unreconciledExtraction(doc('Service 1000.00\nTotal 1000.00\nPay 1150.00', null))).toBeNull();
+  });
+});
+
+describe('R-092 r2 HIGH-2 — a subtotal read as the total with no subtotal read', () => {
+  it('the reviewer\'s p1f: VAT 187.50 cannot sit inside an inclusive 1 250, so the total read is pre-tax', () => {
+    expect(unreconciledExtraction({ subtotal: null, vatAmount: 187.5, totalAmount: 1250,
+      lineItems: [li('Cement 50kg', 10, 95, 950), li('River Sand', 2, 150, 300)] }))
+      .toBe('the VAT read (187.50) is more than a VAT-inclusive total of 1250.00 can carry, so the total read is pre-tax');
+  });
+  it('the other direction: an inclusive total carrying its 15% passes (1 437.50 / 187.50, no subtotal)', () => {
+    expect(unreconciledExtraction({ subtotal: null, vatAmount: 187.5, totalAmount: 1437.5,
+      lineItems: [li('Cement 50kg', 10, 95, 950), li('River Sand', 2, 150, 300)] })).toBeNull();
+  });
+});
+
+describe('R-092 r2 LOW-1 — a discount read as a negative line', () => {
+  const discounted = model({ subtotal: 3780, vatAmount: 567, totalAmount: 4347,
+    lineItems: [li('Office Chair', 2, 1200, 2400), li('Desk', 1, 1800, 1800), li('Less: Trade Discount 10%', 1, -420, -420)] });
+  it('reconciles signed, and drafts one line at the net (a draft cannot carry a negative line)', () => {
+    const inv = buildInvoiceFromExtraction(discounted, 'sup');
+    expect(inv.reviewReason).toBeUndefined();
+    expect(inv.items).toEqual([{ description: 'As per invoice', quantity: 1, unitPrice: 3780, taxRate: 15 }]);
+  });
+  it('a discount that does not reconcile still refuses', () => {
+    expect(unreconciledExtraction({ ...discounted, lineItems: [...discounted.lineItems, li('Freight', 1, 50, 50)] })).not.toBeNull();
+  });
+});
+
+describe('R-092 r2 HIGH-1 — captureApprovalRefusal: the one unattended rule, both directions', () => {
+  const honest = model({ documentType: 'invoice', subtotal: 1000, vatAmount: 150, totalAmount: 1150, lineItems: [li('Service', 1, 1000, 1000)] });
+  it.each([
+    ['a credit note', { documentType: 'credit_note' as const }, /credit note/],
+    ['a fallback read', { extractionMethod: 'regex' as const }, /text fallback/],
+    ['a stored extraction with no method', { extractionMethod: undefined }, /text fallback/],
+    ['no VAT read', { vatAmount: null, subtotal: null }, /no VAT was read/],
+    ['figures that do not reconcile', { subtotal: 1150 }, /do not reconcile/],
+    ['a page printing two totals', { rawText: 'ACME\nTAX INVOICE\nService 1000.00\nTotal 1150.00\nTotal Due 1265.00' }, /not one the document states/],
+  ])('%s refuses', (_tag, change, reason) => {
+    expect(captureApprovalRefusal({ ...honest, ...change })).toMatch(reason);
+  });
+  it('an honest reconciling model read with no text is approvable', () => {
+    expect(captureApprovalRefusal(honest)).toBeNull();
   });
 });

@@ -242,19 +242,16 @@ describe('attachEvidenceToProvisional', () => {
     expect(result.bankTxId).toBeNull();
   });
 
-  it('R-090: a document whose read VAT is not the journal\'s is attached but not evidenced — no bank flip, no marker', async () => {
+  it('R-090: a document whose read VAT is not the journal\'s evidences nothing and is NOT linked — no UPDATE at all', async () => {
     refusalMock.mockResolvedValueOnce('its VAT is not the VAT read');
     vi.mocked(sqlMock).mockResolvedValueOnce([makeDocRow()] as never);
     vi.mocked(sqlMock).mockResolvedValueOnce([makeMatchRow()] as never);
-    vi.mocked(sqlMock).mockResolvedValueOnce([] as never);
 
     const result = await attachEvidenceToProvisional(COMPANY_ID, DOC_ID, SUPPLIER_ID, MATCHING_AMOUNT, DOCUMENT_DATE);
 
-    expect(result).toEqual({ attachedJeId: JE_ID, bankTxId: BANK_TX_ID, evidenced: false, reason: 'its VAT is not the VAT read' });
+    expect(result).toEqual({ attachedJeId: null, bankTxId: null, evidenced: false, reason: 'its VAT is not the VAT read' });
     expect(refusalMock).toHaveBeenCalledWith(COMPANY_ID, JE_ID, DOC_ID);
-    expect(vi.mocked(sqlMock)).toHaveBeenCalledTimes(3);
-    const update = (vi.mocked(sqlMock).mock.calls[2]![0] as unknown as string[]).join(' ');
-    expect(update).toMatch(/UPDATE\s+gl_journal_entries/);
-    expect(update).not.toMatch(/needs_evidence|evidenced_at|posting_agent/);
+    // doc SELECT + match SELECT only: neither the bank line nor the journal's source_document_id is written.
+    expect(vi.mocked(sqlMock)).toHaveBeenCalledTimes(2);
   });
 });

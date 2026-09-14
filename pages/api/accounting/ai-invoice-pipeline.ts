@@ -18,10 +18,10 @@ import {
   buildInvoiceFromExtraction,
   determineApprovalRoute,
   computePipelineConfidence,
+  captureApprovalRefusal,
   type PipelineThresholds,
 } from '@/modules/accounting/services/core/aiInvoicePipelineService';
 import type { ExtractedDocument } from '@/modules/accounting/types/documentCapture.types';
-import { refusesUnattendedApproval } from '@/modules/accounting/services/core/unattendedPostingGate';
 import {
   computeFingerprint,
   findDuplicate,
@@ -126,7 +126,7 @@ async function handler(req: CompanyAuthedRequest, res: NextApiResponse) {
   // R230.00 against a payable of R253.00 — a WORSE figure than the reader this
   // branch replaced produced. Neither may be approved with nobody looking, and
   // nor may fallback figures (K-072 r14) or figures that do not reconcile (R-092).
-  const approvalRoute = refusesUnattendedApproval(extracted) || invoiceInput.reviewReason
+  const approvalRoute = captureApprovalRefusal(extracted) !== null
     ? 'manual_review'
     : determineApprovalRoute(pipelineConfidence, invoiceInput.totalAmount, DEFAULT_THRESHOLDS);
 

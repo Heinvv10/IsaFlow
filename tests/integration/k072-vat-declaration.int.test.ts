@@ -250,7 +250,9 @@ it.each([['lbl-leader', 'Cooldrinks 1739.14\nBrown bread 420.00\nWat ........ 26
 });
 
 it('r39 the other direction: a declared page whose Afrikaans prose says `wat` is approved and posted claiming none', async () => {
-  const text = 'Joe se Tuindienste\nNie BTW-geregistreer nie\nWerk wat gedoen is 1000.00\nBedrag Verskuldig 1000.00\n';
+  // R-092 r2: an agent may approve only a page that names itself a purchase and whose payable the reader can read
+  // (`captureApprovalRefusal`) — titled, and `Totaal`: `Bedrag Verskuldig` is no total label, so that page is refused.
+  const text = 'Joe se Tuindienste\nFAKTUUR\nNie BTW-geregistreer nie\nWerk wat gedoen is 1000.00\nTotaal 1000.00\n';
   const bill = await draftBill(await seed(text, 'Joe Garden Services', 'invoice'), 1000);
   const approved = await approve(bill);
   expect(approved.isError ?? false, approved.content[0]!.text).toBe(false);

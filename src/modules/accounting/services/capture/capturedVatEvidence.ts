@@ -30,7 +30,7 @@ import type { DbRow } from '@/lib/neon';
 import type { ExtractedDocument } from '@/modules/accounting/types/documentCapture.types';
 import { mealsVatNeedsAPerson } from '@/modules/accounting/services/bank/receiptToJournalService';
 import { printedFigures } from '@/modules/accounting/services/core/ocrPrintedFigures';
-import { unreconciledExtraction } from '@/modules/accounting/services/core/aiInvoicePipelineService';
+import { captureApprovalRefusal } from '@/modules/accounting/services/core/captureReconciliation';
 
 const VAT = String.raw`(?:V\.?\s?A\.?\s?T\.?|B\.?\s?T\.?\s?W\.?)`;
 /** The supplier's own registration status, as a whole line: a statement about an item or a customer is not one. */
@@ -129,7 +129,8 @@ function printsAVatFigure(text: string, total: number | null | undefined, net: n
   return printedFigures(text).some((f) => f.value > 0 && vatShapes.some((v) => Math.abs(cents(f.value) - v) <= 1));
 }
 
-type Extracted = Partial<Pick<ExtractedDocument, 'vatAmount' | 'rawText' | 'totalAmount' | 'subtotal' | 'lineItems'>> | null;
+type Extracted = Partial<Pick<ExtractedDocument, 'vatAmount' | 'rawText' | 'totalAmount' | 'subtotal' | 'lineItems'
+  | 'documentType' | 'warnings' | 'extractionMethod' | 'vendorName' | 'vendorAddress'>> | null;
 
 /** The VAT the captured document evidences, or null when it evidences none (no VAT read, and the supplier does not declare itself unregistered on an otherwise tax-free page). */
 export function evidencedVat(extracted: Extracted): number | null {
@@ -151,13 +152,14 @@ export const CAPTURED_VAT_UNEVIDENCED_REASON = 'its VAT is not the VAT read off 
 export const MEALS_VAT_HELD_REASON = 'it claims a meals merchant\'s input VAT on an account that does not deny it '
   + '(s17(2)(a) denies entertainment input tax unless the business trades in it), so it is held for a person';
 
-export const CAPTURED_FIGURES_UNRECONCILED_REASON = 'the figures read off the captured document it was raised from do not reconcile';
+export const CAPTURED_NOT_UNATTENDED_REASON = 'the captured document it was raised from may not be approved with nobody looking';
 
 /**
  * Why may an agent not approve each of these supplier invoices? Its tax is not
  * the VAT its captured document evidences, or it claims a meals merchant's VAT
  * (`mealsVatNeedsAPerson`, by the captured vendor or the supplier), or the
- * document's own figures do not reconcile (R-092, `unreconciledExtraction`).
+ * document may not be approved unattended at all (R-092, `captureApprovalRefusal`:
+ * a credit note, a fallback read, an ambiguous total, figures that do not reconcile).
  * Absent = no refusal. Only invoices raised from a captured document are judged.
  */
 export async function invoiceVatRefusals(companyId: string, invoiceIds: readonly string[]): Promise<Map<string, string>> {
@@ -179,8 +181,10 @@ export async function invoiceVatRefusals(companyId: string, invoiceIds: readonly
       || mealsVatNeedsAPerson({ confirmed: row.supplier_name as string | null }, tax)) {
       refusals.set(String(row.id), MEALS_VAT_HELD_REASON);
     } else {
-      const unsettled = unreconciledExtraction(extracted);
-      if (unsettled) refusals.set(String(row.id), `${CAPTURED_FIGURES_UNRECONCILED_REASON} (${unsettled}), so a person must approve it`);
+      // R-092: the unattended rule the capture routes drafted it by, recomputed from the STORED extraction, with the
+      // VAT the document evidences (a declared non-VAT page evidences 0 — K-072's one agent-approvable unread VAT).
+      const refusal = captureApprovalRefusal({ ...extracted, vatAmount: evidencedVat(extracted) });
+      if (refusal) refusals.set(String(row.id), `${CAPTURED_NOT_UNATTENDED_REASON} (${refusal}), so a person must approve it`);
     }
   }
   return refusals;
@@ -234,8 +238,8 @@ async function journalVatAgainst(companyId: string, journalId: string, documentI
   return rows[0];
 }
 
-export const PROVISIONAL_VAT_UNEVIDENCED_REASON = 'its VAT is not the VAT read off the attached document, so the document '
-  + 'is attached but does not evidence the journal — a person must confirm it';
+export const PROVISIONAL_VAT_UNEVIDENCED_REASON = 'its VAT is not the VAT read off the captured document, so the document '
+  + 'does not evidence the journal and is not linked to it — a person must attach the document that does';
 
 /**
  * May attaching this captured document mark this provisional journal evidenced
@@ -243,7 +247,8 @@ export const PROVISIONAL_VAT_UNEVIDENCED_REASON = 'its VAT is not the VAT read o
  * marking it evidenced by a slip whose VAT was never read, or reads another
  * figure, makes an input-VAT claim look supported by a document that does not
  * show it. So the marker needs the document's READ VAT to equal the journal's
- * VAT (to the cent); a journal claiming no VAT has no VAT line to support.
+ * VAT within a cent (`unevidenced`, K-072's shared tolerance); a journal
+ * claiming no VAT has no VAT line to support.
  * Null = may mark evidenced. A document that is not the company's refuses.
  */
 export async function provisionalEvidenceRefusal(companyId: string, journalId: string, documentId: string): Promise<string | null> {

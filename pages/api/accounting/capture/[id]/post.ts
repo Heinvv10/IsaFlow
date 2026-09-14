@@ -17,10 +17,10 @@ import {
   buildInvoiceFromExtraction,
   determineApprovalRoute,
   computePipelineConfidence,
+  captureApprovalRefusal,
   type PipelineThresholds,
 } from '@/modules/accounting/services/core/aiInvoicePipelineService';
 import type { ExtractedDocument } from '@/modules/accounting/types/documentCapture.types';
-import { refusesUnattendedApproval } from '@/modules/accounting/services/core/unattendedPostingGate';
 import { decide } from '@/modules/accounting/services/capture/autoPublishGateService';
 import { isCaptureEventPostable } from '@/modules/accounting/services/capture/captureEventLock';
 import { computeFingerprint } from '@/modules/accounting/services/capture/captureDeduplicationService';
@@ -180,8 +180,8 @@ async function handler(req: CompanyAuthedRequest, res: NextApiResponse) {
   // nor may figures the regex/OCR fallback recovered (K-072 round 14 policy),
   // and all three override `auto_publish`, whose rules judge the supplier and
   // the duplicate history rather than whether the amount is legible. Nor may
-  // figures that do not reconcile to the bill (R-092, `reviewReason`).
-  const unattendedRefused = refusesUnattendedApproval(extracted) || invoiceInput.reviewReason !== undefined;
+  // figures that do not reconcile (R-092) — `captureApprovalRefusal`, the rule the MCP approve tools apply too.
+  const unattendedRefused = captureApprovalRefusal(extracted) !== null;
   const approvalRoute = unattendedRefused
     ? 'manual_review'
     : determineApprovalRoute(pipelineConfidence, invoiceInput.totalAmount, DEFAULT_THRESHOLDS);

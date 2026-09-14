@@ -24,7 +24,7 @@ export async function insertDraftedItems(invoiceId: string, items: PipelineInvoi
       log.warn('Capture draft: skipping invalid line item', { item, invoiceId }, 'capture-draft-items');
       continue;
     }
-    const lineTotal = round2(item.quantity * item.unitPrice);
+    const lineTotal = round2(item.lineTotal ?? item.quantity * item.unitPrice);
     const taxAmount = round2(lineTotal * item.taxRate / 100);
     // No `company_id`: the column has never existed on this table. Tenancy
     // rides on `supplier_invoice_id`, whose invoice is company-scoped — exactly

@@ -43,6 +43,8 @@ const ctx = { userId: admin, companyId: company, scopes: ['write:invoices', 'wri
 const NO_VAT = {
   documentType: 'invoice', vendorName: 'K072 Garden Services', date: '2026-04-10', totalAmount: 1000,
   subtotal: null, vatAmount: null, confidence: 0.99, lineItems: [], warnings: [],
+  // The model's read (R-092 r2): a stored extraction with no method is a fallback read, which no agent may approve.
+  extractionMethod: 'vlm',
   rawText: 'K072 Garden Services\nNot VAT registered\nINVOICE\nGarden service September 1 1000.00 1000.00\nAmount Due 1000.00',
 };
 
@@ -197,8 +199,10 @@ it('a captured document with no vatAmount KEY at all counts as not read (JSON.st
   expect(single.content[0]!.text).toMatch(UNEVIDENCED);
 });
 
+// R-092 r2: these bills' figures are a photo's (no text) — NO_VAT's page prints 1000.00 and no VAT, which an agent may
+// not approve at 1150 / 150 (`captureApprovalRefusal`: the VAT is not printed).
 it('the other direction: a captured bill whose VAT WAS read is approved, and posts that VAT', async () => {
-  const documentId = await seedDocument({ ...NO_VAT, totalAmount: 1150, subtotal: 1000, vatAmount: 150 }, 'read');
+  const documentId = await seedDocument({ ...NO_VAT, totalAmount: 1150, subtotal: 1000, vatAmount: 150, rawText: '' }, 'read');
   const invoiceId = await draftFor(documentId, 150, 1150, 'read');
   const res = await tool(() => approveSupplierInvoiceTool.handler({ invoice_id: invoiceId, idempotency_key: 'k3' }, ctx));
   expect(res.isError, res.content[0]!.text).toBeFalsy();
@@ -281,7 +285,7 @@ it('r33: a document with no text proves no absence of VAT; the tolerance is one 
   expect((await tool(() => approveSupplierInvoiceTool.handler({ invoice_id: blank, idempotency_key: 'b1' }, ctx))).content[0]!.text)
     .toMatch(UNEVIDENCED);
   for (const [tax, ok, tag] of [[150.01, true, 't1'], [149.99, true, 't2'], [150.02, false, 't3'], [149.98, false, 't4']] as const) {
-    const id = await draftFor(await seedDocument({ ...NO_VAT, totalAmount: 1150, subtotal: 1000, vatAmount: 150 }, tag), tax, 1150, tag);
+    const id = await draftFor(await seedDocument({ ...NO_VAT, totalAmount: 1150, subtotal: 1000, vatAmount: 150, rawText: '' }, tag), tax, 1150, tag);
     const res = await tool(() => approveSupplierInvoiceTool.handler({ invoice_id: id, idempotency_key: tag }, ctx));
     expect(res.isError ?? false, `${tax}: ${res.content[0]!.text}`).toBe(!ok);
   }

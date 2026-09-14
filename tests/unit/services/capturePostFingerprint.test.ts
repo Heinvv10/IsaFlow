@@ -80,6 +80,7 @@ vi.mock('@/modules/accounting/services/core/aiInvoicePipelineService', () => ({
   determineApprovalRoute: vi.fn(() => 'auto_approve'),
   computePipelineConfidence: vi.fn(() => 0.97),
   isDraftableLine: vi.fn(() => true),
+  captureApprovalRefusal: vi.fn(() => null),
 }));
 vi.mock('@/modules/accounting/services/capture/autoPublishGateService', () => ({
   decide: vi.fn(async () => ({ outcome: 'auto_publish', reason: 'rule', rule: null })),

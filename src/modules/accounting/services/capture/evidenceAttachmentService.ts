@@ -16,7 +16,7 @@ type Row = DbRow;
 export interface AttachResult {
   attachedJeId: string | null;
   bankTxId: string | null;
-  /** False when the document was attached without marking the journal evidenced (R-090); `reason` says why. */
+  /** False when nothing was attached; `reason` says why a matching journal was not evidenced (R-090). */
   evidenced: boolean;
   reason: string | null;
 }
@@ -101,20 +101,17 @@ export async function attachEvidenceToProvisional(
     const jeId = String(matchRows[0]!.je_id);
     const btId = String(matchRows[0]!.bt_id);
 
-    // R-090: a document whose READ VAT is not the journal's VAT is attached,
-    // but evidences nothing — the journal stays provisional and on the
-    // outstanding list, and its bank line stays unmatched, for a person.
+    // R-090: a document whose READ VAT is not the journal's VAT evidences
+    // nothing, and is not linked either: `source_document_id` IS the journal's
+    // evidence pointer — the VAT201 box-15 drill-down, the evidence graph and
+    // the audit export all show it as the source of the claim. The journal stays
+    // provisional and on the outstanding list, its bank line unmatched.
     const refusal = await provisionalEvidenceRefusal(companyId, jeId, capturedDocumentId);
     if (refusal) {
-      await sql`
-        UPDATE gl_journal_entries
-        SET source_document_id = ${capturedDocumentId}::UUID, source_document_hash = ${docHash}
-        WHERE id = ${jeId}::UUID AND company_id = ${companyId}::UUID
-      `;
-      log.info('Document attached to provisional JE without evidencing it', {
+      log.info('Captured document does not evidence the provisional JE — not attached', {
         companyId, capturedDocumentId, jeId, bankTxId: btId, reason: refusal,
       }, 'evidence-attachment');
-      return { attachedJeId: jeId, bankTxId: btId, evidenced: false, reason: refusal };
+      return { ...nothing, reason: refusal };
     }
 
     // (1) THE BANK LINE FIRST, then (4) the journal — the canonical order in
