@@ -179,7 +179,24 @@ of intent.
 
 ## Gates
 
-GATE_LINES_PLACEHOLDER
+**Full `env -u DATABASE_URL bun run ci`: NOT YET RUN to completion.** The first attempt was stopped
+by me at load 73 (other fixers' CI runs), and at 08:47 SAST the shared `node_modules` every worktree
+links to was emptied by something outside this branch, so no gate can run until it is restored.
+What did run, on this tree, before that:
+
+- `bun run type-check` → `$ tsc --noEmit`, no errors (exit 0).
+- `bunx eslint --report-unused-disable-directives` on the nine changed source files → exit 0.
+- Unit: `r077-extraction-refusal`, `k072-posting-fence-refusal` → 24 passed; `capturePostFingerprint`
+  → 5 passed; `postExpenseZeroVatLine` → 11 passed; `receiptZeroVatLine` → 8 passed.
+- Integration (`--no-file-parallelism`, fixture DB), 20 files — every `k072-*`, `r058-*`, `r075*`,
+  `capture-inbox-routing`, and the two new files: **Tests 184 passed, 9 failed (193)**. All 9 are in
+  `k072-capture-vat-unread` and `k072-vat-declaration` and are `429 RATE_LIMIT` ("AI request limit
+  reached") from `ai-invoice-pipeline`'s per-IP limiter (20 per 15 min) on the helper's shared
+  `127.0.0.79`, exhausted by this and parallel runs. Both files passed in full on the same code in the
+  preceding run (18 files, the only failures then were the three test-contract updates listed above,
+  since fixed). Attribution on a clean master archive was attempted and blocked by the empty
+  `node_modules`; re-run due once it is restored.
+- New files alone: `r088-capture-content-duplicate` 10 passed, `r077-capture-unextracted-post` 5 passed.
 
 ## Production impact SQL — for Hein, NOT run (never connected to `isaflow`)
 
