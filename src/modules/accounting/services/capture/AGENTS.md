@@ -73,6 +73,13 @@ Invoked by `withAuth`-wrapped API routes in `pages/api/accounting/capture/**` (a
 - `docs/prd/PRD-05-autonomous-capture-evidence-ledger.md` — spec.
 
 ## Recent changes
+- 2026-09-15 (R-092 r2): ONE unattended rule, `core/captureReconciliation.captureApprovalRefusal` — a credit note, a
+  fallback read, no VAT read, a VAT the page does not print or an inclusive total cannot carry, an ambiguous total, or
+  figures that do not reconcile. Both capture routes and `invoiceVatRefusals` (both MCP approve tools) ask it, the tools
+  RECOMPUTING it from the stored extraction with the VAT the document evidences. A line carries the PRINTED line total
+  where qty x price is within the unit price's rounding, and lines never exceed the net (approval's last line absorbs the
+  difference). A discount read negative reconciles signed and drafts one line at the net. `attachEvidenceToProvisional`
+  no longer links a document it refused to evidence — `source_document_id` is what the VAT201 drill-down reads.
 - 2026-09-14 (R-092): a captured supplier invoice whose figures do not reconcile
   (`aiInvoicePipelineService.unreconciledExtraction`: subtotal + VAT ≠ total, lines that add up to
   neither the net nor the total, or a page printing the total read plus its VAT) is never approved
