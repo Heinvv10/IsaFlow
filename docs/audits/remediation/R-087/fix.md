@@ -162,9 +162,10 @@ Test Files  4 passed (4)
 ```
 (Round 1 was 42; round 2 added 3 tests to `supplierStatementReconMarkReconciled.test.ts` for M1 and L3.)
 
-Integration, round 2 final (`source <scratchpad>/fixture.env && bunx vitest run --config vitest.integration.config.ts --no-file-parallelism` against the R-087 file plus every supplier-statement-recon integration file, so the `buildFreshLineInserts` refactor's effect on Rematch itself is proven, not just asserted):
+Integration, round 3 final (`source <scratchpad>/fixture.env && bunx vitest run --config vitest.integration.config.ts --no-file-parallelism` against both R-087 files plus every supplier-statement-recon integration file, so the `buildFreshLineInserts`/`persistLinesAndUpdateCounts` changes' effect on Rematch itself is proven, not just asserted):
 ```
-tests/integration/r087-supplier-statement-mark-reconciled-gate.int.test.ts   (5 tests — was 2 before round 2: +M1, +L3, +L2)
+tests/integration/r087-supplier-statement-mark-reconciled-gate.int.test.ts   (4 tests: base ×2, M1 round1, L3)
+tests/integration/r087-mark-reconciled-round2.int.test.ts                   (3 tests: M1 SPLIT, L2 lock, L2 concurrent)
 tests/integration/r059-supplier-statement-detail-population.int.test.ts
 tests/integration/r059-supplier-statement-balances-population.int.test.ts
 tests/integration/r059-statement-recon-rematch.int.test.ts
@@ -172,8 +173,8 @@ tests/integration/r059-statement-recon-match-candidates.int.test.ts
 tests/integration/r059-statement-recon-as-at-statement-date.int.test.ts
 tests/integration/k053-statement-recon-variance.int.test.ts
 
-Test Files  7 passed (7)
-     Tests  24 passed (24)
+Test Files  8 passed (8)
+     Tests  26 passed (26)
 ```
 
 Full CI gate (`env -u DATABASE_URL bun run ci`, via the shared load limiter):
@@ -229,6 +230,68 @@ Session minted via GoTrue `generate_link` + `/verify` (memory: "mint dev session
 without password") through a temporary, `NODE_ENV !== 'production'`-gated route
 (`pages/api/_dev-mint-session-r087.ts`) — deleted before this round's gates ran, never
 committed. Every seeded row was deleted from `isaflow_dev` afterward.
+
+## Review round 2 (rev-r087b): 1 MEDIUM, 3 LOW
+
+Scored `e80f69e70`. M1 (round 1), L3 and L4 held; the browser check passed. Four new
+findings, all fixed here.
+
+**MEDIUM (M1, part 2): an admit wrote only the header's fresh variance/counts and left
+`supplier_statement_lines` (and `missing_in_statement_count`) at whatever the last
+Rematch produced.** Reviewer's SPLIT probe: one matched line (X), one synthetic
+`missing_in_statement` line for bill Y; Y is cancelled; POST mark-reconciled returns
+200 with `missing_in_isaflow_count: 0` in the header while the LINE table still lists
+X as `missing_in_isaflow` and names Y (now cancelled) as missing. Fixed:
+`markReconciled` now calls `persistLinesAndUpdateCounts(reconciliationId, freshInserts)`
+— the exact writer Rematch uses — before the header UPDATE, so the reconciled record's
+lines and all three counts describe the SAME fresh match the gate just judged. The
+header UPDATE no longer sets `missing_in_isaflow_count`/`amount_diff_count` directly;
+`persistLinesAndUpdateCounts` owns all three counts now. **This also corrects fix.md's
+own claim (previously at what is now line ~59): "the row reflects what it was actually
+judged against" was false before this round — it now holds.** Test:
+`tests/integration/r087-mark-reconciled-round2.int.test.ts` → "M1 — an admit persists
+the fresh lines, not just the fresh counts".
+
+**LOW (L2, corrected): the "ties at creation" fixture didn't tie.** The original L2
+test used the shared `SUPPLIER`, which carries the top-level `beforeAll`'s 300
+`R087-BILL` — a statement made with it at `(0, 0, 0)` is refused on ANY read, stale or
+fresh, so the test proved nothing about the lock specifically. Fixed by giving that
+test its own `supplierL2` with no bills. **Also added the concurrent double-mark test
+finding 2 asked for**, in the new `r087-mark-reconciled-round2.int.test.ts`: two real
+`markReconciled` calls, each wrapped in its OWN explicit transaction (the shape
+`withAuth` gives a real request — a bare, un-transacted client lets its `FOR UPDATE`
+auto-commit and release after the first SELECT, which is exactly mutation MB2's gap).
+Verified red under MB2 (plain SELECT, then a late useless `FOR UPDATE`, keeping the
+stale header): B resolved instead of being rejected. Green with the real fix: B blocks
+until A commits, then is rejected as `ReconciliationAlreadyReconciledError`, and
+`reconciled_by` stays A's.
+
+**LOW (L3, doc): `pages/api/accounting/supplier-statements/.claude.md` still said "No
+server-side gate".** Neither it nor its generated `AGENTS.md` mirror was in the R-087
+diff, so a future agent reading it would be told something the commit made false.
+Rewrote both `mark-reconciled` entries and added a Recent changes line; regenerated
+the mirror with `bun run agent-docs:generate` (75 mirrors regenerated, only this one
+changed — confirmed via `git status`).
+
+**LOW (L4, size): the service file (398 lines) and the round-1 integration test file
+(459 lines after round 1's additions) both broke the 300-line limit.** Split along a
+real seam, no behaviour change:
+- `supplierStatementReconService.ts` (now 226 lines) keeps `createReconciliation`,
+  `getReconciliation`, `listReconciliations`, the shared types, and `measureOurSide`
+  (exported — `createReconciliation` still needs it).
+- New `supplierStatementReconLifecycle.ts` (226 lines) holds `rematchLines`,
+  `markReconciled`, `buildFreshLineInserts`, and the three typed error classes;
+  imports `measureOurSide` and the `SupplierStatementReconciliation` type back from
+  the service module (the same circular-import shape `supplierStatementReconDb.ts`
+  already had with the service module, for the same reason).
+  `supplierStatementReconService.ts` re-exports the moved symbols, so every existing
+  caller (both API routes, every test) keeps importing from the same path — the split
+  is internal, not a public API change.
+- The round-1 integration file (now 263 lines) keeps the two base route tests plus
+  round 1's M1 and L3 describes. New `r087-mark-reconciled-round2.int.test.ts` (260
+  lines) holds the SPLIT test and both L2 describes (raw-lock + concurrent
+  double-mark) — none of those call the HTTP route, so the split file needs none of
+  the withAuth/withCsrf/withWriteAccess mocks or req()/res() helpers.
 
 ## Production impact SQL (for Hein — not run)
 

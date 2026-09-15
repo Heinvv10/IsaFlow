@@ -22,6 +22,12 @@
  *   [2] the UPDATE that marks reconciled (only reached when admitted)
  * An already-reconciled header short-circuits after [0] — no line read, no
  * ageing call, no write.
+ *
+ * `persistLinesAndUpdateCounts` is a SEPARATE mock (from the reconDb module,
+ * not sqlMock) — R-087 review round 2, M1: on admit, markReconciled persists
+ * the fresh line match through it (the same writer Rematch uses) before the
+ * UPDATE, so `supplier_statement_lines` and ALL THREE counts describe the
+ * moment the variance was judged, not whatever the last Rematch left behind.
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 
@@ -39,7 +45,10 @@ vi.mock('@/modules/accounting/services/capture/supplierStatementReconDb', () => 
 }));
 
 import { getAPAgingDetail } from '@/modules/accounting/services/ap/apAgingService';
-import { loadSupplierInvoices } from '@/modules/accounting/services/capture/supplierStatementReconDb';
+import {
+  loadSupplierInvoices,
+  persistLinesAndUpdateCounts,
+} from '@/modules/accounting/services/capture/supplierStatementReconDb';
 import {
   markReconciled,
   ReconciliationVarianceError,
@@ -136,6 +145,12 @@ describe('markReconciled — R-087 variance gate', () => {
     await expect(markReconciled(COMPANY_ID, RECON_ID, USER_ID)).resolves.toBeUndefined();
 
     expect(sqlMock).toHaveBeenCalledTimes(3);
+    // The fresh match is persisted (lines + all 3 counts) BEFORE the header
+    // is closed — the writer Rematch itself uses, called with the fresh
+    // inserts the gate just checked (R-087 review round 2, M1).
+    expect(persistLinesAndUpdateCounts).toHaveBeenCalledWith(RECON_ID, []);
+    expect(vi.mocked(persistLinesAndUpdateCounts).mock.invocationCallOrder[0]!)
+      .toBeLessThan(sqlMock.mock.invocationCallOrder[2]!); // before the UPDATE
   });
 
   it('admits within the R0.01 rounding tolerance', async () => {
@@ -193,7 +208,7 @@ describe('markReconciled — R-087 review round 1, M1: fresh mismatch counts, no
     expect(sqlMock).toHaveBeenCalledTimes(2);
   });
 
-  it('admits when the fresh match also ties, and persists the fresh (zero) counts', async () => {
+  it('admits when the fresh match also ties, and persists the fresh (matched) line', async () => {
     mockHeaderAndLines(headerRow({ variance: 0 }), [lineRow({ reference: 'INV-001', debit: 100 })]);
     vi.mocked(getAPAgingDetail).mockResolvedValueOnce(agedAt(1000));
     vi.mocked(loadSupplierInvoices).mockResolvedValueOnce([
@@ -203,14 +218,18 @@ describe('markReconciled — R-087 review round 1, M1: fresh mismatch counts, no
 
     await expect(markReconciled(COMPANY_ID, RECON_ID, USER_ID)).resolves.toBeUndefined();
 
+    // The line matches exactly (confidence 1.0, no mismatch) — persisted as
+    // the fresh record, not the counts alone (R-087 review round 2, M1).
+    const [, persistedInserts] = vi.mocked(persistLinesAndUpdateCounts).mock.calls[0]!;
+    expect(persistedInserts).toHaveLength(1);
+    expect(persistedInserts[0]).toMatchObject({ matchedInvoiceId: 'inv-a', mismatchReason: null });
+
     // sql`...${userId}::uuid, updated_at = NOW(), isaflow_balance = ${isaflowBalance},
-    // variance = ${variance}, missing_in_isaflow_count = ${missingInIsaflowCount},
-    // amount_diff_count = ${amountDiffCount}...` — tagged-template values land
-    // after the strings array, in source order: [strings, userId, isaflowBalance,
-    // variance, missingInIsaflowCount, amountDiffCount, reconciliationId, companyId].
+    // variance = ${variance} WHERE id = ${reconciliationId}::uuid AND company_id =
+    // ${companyId}` — the UPDATE no longer sets the counts directly; those are
+    // now owned entirely by persistLinesAndUpdateCounts above.
     const updateArgs = sqlMock.mock.calls[2]!;
-    expect(updateArgs[4]).toBe(0); // missingInIsaflowCount
-    expect(updateArgs[5]).toBe(0); // amountDiffCount
+    expect(updateArgs).toEqual(expect.arrayContaining([USER_ID, 1000, 0, RECON_ID, COMPANY_ID]));
   });
 });
 

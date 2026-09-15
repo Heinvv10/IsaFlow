@@ -9,17 +9,17 @@
  * disposable fixture, so this exercises the actual status code the route
  * returns and confirms the row is untouched on refusal.
  *
- * Review round 1 (rev-r087a) added three more properties, each its own
- * `describe` below: M1 (fresh mismatch counts, not the stored header ones),
- * L3 (an already-reconciled statement refuses a second mark), and L2 (the
- * `FOR UPDATE` lock is load-bearing, proven with two real connections).
+ * Review round 1 (rev-r087a) added two more properties, each its own
+ * `describe` below: M1 (fresh mismatch counts, not the stored header ones)
+ * and L3 (an already-reconciled statement refuses a second mark). L2 (the
+ * `FOR UPDATE` lock) and round 2's properties live in
+ * r087-mark-reconciled-round2.int.test.ts — split out to stay under the
+ * 300-line limit (review round 2, L4).
  */
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { randomUUID } from 'crypto';
-import { Pool, type PoolClient } from 'pg';
 import type { NextApiRequest, NextApiResponse } from 'next';
 import { assertDisposable } from './mfa-impersonation-postgres.helpers';
-import { als } from '@/lib/als';
 import { sql } from '@/lib/neon';
 import {
   markReconciled,
@@ -256,59 +256,8 @@ describeIfDb('R-087 mark-reconciled variance gate — real route', () => {
       await sql`DELETE FROM supplier_invoices WHERE invoice_number = ${'R087-L3-BACKDATED'} AND company_id = ${COMPANY}::UUID`;
     });
   });
-
-  /**
-   * Review round 1, L2: no author test caught the `FOR UPDATE` being
-   * removed. Two real connections: session A holds the row via a raw
-   * `FOR UPDATE`, then changes the statement's own `supplier_balance` while
-   * still holding it. `markReconciled` on session B must BLOCK rather than
-   * read the pre-change header — proven by (1) it does not settle while A
-   * holds the row, and (2) once A commits, B's outcome reflects A's write,
-   * not the value read before A started.
-   */
-  describe('review round 1, L2 — the FOR UPDATE lock is load-bearing', () => {
-    let pool: Pool;
-
-    beforeAll(() => { pool = new Pool({ connectionString: process.env.DATABASE_URL, max: 4 }); });
-    afterAll(async () => { await pool.end(); });
-
-    async function begin(): Promise<PoolClient> {
-      const c = await pool.connect();
-      await c.query('BEGIN');
-      return c;
-    }
-
-    it('blocks markReconciled while another session holds the row, and sees that session\'s change once it commits', async () => {
-      // Ties at creation — would ADMIT on a stale read.
-      const id = await makeReconciliation(0, 0, 0);
-
-      const a = await begin();
-      const b = await pool.connect();
-      try {
-        await a.query('SELECT id FROM supplier_statement_reconciliations WHERE id = $1 FOR UPDATE', [id]);
-
-        let settled = false;
-        const bDone = als.run(
-          { client: b, userId: USER, companyId: COMPANY, claims: {} } as never,
-          () => markReconciled(COMPANY, id, USER),
-        ).then((r) => r).catch((e: unknown) => e).finally(() => { settled = true; });
-
-        await new Promise((r) => setTimeout(r, 700));
-        expect(settled, 'markReconciled proceeded while another session held the row').toBe(false);
-
-        // While A still holds the lock: move supplier_balance so it no longer
-        // ties against the AP ledger (still 0). If B read the header BEFORE
-        // this write (lock removed), it would incorrectly admit at 0/0.
-        await a.query('UPDATE supplier_statement_reconciliations SET supplier_balance = $2 WHERE id = $1', [id, 999]);
-        await a.query('COMMIT');
-
-        const result = await bDone;
-        expect(result).toBeInstanceOf(ReconciliationVarianceError);
-      } finally {
-        await b.query('COMMIT').catch(() => {});
-        b.release();
-        a.release();
-      }
-    }, 20000);
-  });
 });
+
+// Review round 2 properties (M1 "SPLIT", and L2 corrected + a genuine
+// concurrent double-mark test) live in r087-mark-reconciled-round2.int.test.ts
+// — split out to stay under the 300-line limit (L4).

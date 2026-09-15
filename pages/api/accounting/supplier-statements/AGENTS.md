@@ -10,7 +10,7 @@ Upload supplier's monthly statement PDF → VLM extracts lines → per-line matc
 - `POST /api/accounting/supplier-statements` — multipart with `supplierId`; stores PDF, runs `vlmSupplierStatementService`, persists reconciliation + lines
 - `GET /api/accounting/supplier-statements/[id]` — full reconciliation with matched lines + missingInvoices
 - `POST /api/accounting/supplier-statements/[id]/rematch` — without re-calling the VLM, re-matches the lines against the current bills AND re-measures `isaflow_balance`/`variance` from the AP ageing at the statement date (the same `measureOurSide` creation uses). Refused with **409** (`ReconciliationClosedError`) once the statement is `reconciled`: re-measuring would overwrite the variance it was reconciled at, which is stored nowhere else. The page disables the button for a reconciled statement
-- `POST /api/accounting/supplier-statements/[id]/mark-reconciled` — stamps status + timestamp with current user. **No server-side gate** (R-087): the only check is the page's `canReconcile`
+- `POST /api/accounting/supplier-statements/[id]/mark-reconciled` — recomputes the variance AND the mismatch counts fresh (never the stored header), under `FOR UPDATE`, and only then stamps status + timestamp with the current user (R-087). Refused, before any write: **400** (`ReconciliationVarianceError`) when the fresh variance is non-zero or a mismatch remains; **409** (`ReconciliationAlreadyReconciledError`) if already `reconciled` — its message does not send the caller to Rematch, which itself refuses a reconciled statement. On admit, it persists the fresh line match through the same writer Rematch uses, so `lines`/`missingInvoices`/the three counts all describe the same moment as the variance, not whatever the last Rematch left behind (review round 2)
 
 ## Auth
 `withAuth(withErrorHandler(withCsrf(withWriteAccess(...))))` on mutating POST routes (all import `withCsrf`). `withAuth(withErrorHandler(...))` + `withCsrf` on GET detail. Listing uses `withAuth(withErrorHandler(handler))`.
@@ -24,19 +24,22 @@ Line: `{matchedSupplierInvoiceId, matchedInvoiceNumber, matchConfidence, mismatc
 - **Match ladder**: exact reference → confidence 1.0, null reason (unless amount > R0.01 diff → `amount_diff`, or date > 7d off → `date_diff`). Else fuzzy amount ±0.5% + date ±3d → 0.85. Else `missing_in_isaflow`
 - **Missing-in-statement pass**: after line matching, every `supplier_invoices` in period without matched line becomes `missing_in_statement` synthetic line
 - **Variance** = `supplier_balance − isaflow_balance`, where `isaflow_balance` is the AP ageing for the supplier **as at the statement date** (`measureOurSide`). Computed at creation and again on every Rematch, so the variance and the line counts always describe the same bills
-- `mark-reconciled` does **not** gate on anything server-side (R-087, pre-existing). The page's `canReconcile` requires `|variance| ≤ R0.01`, `missingInIsaflowCount = 0` and `amountDiffCount = 0` — it does not consider `missingInStatementCount`
+- **`mark-reconciled` gate** (R-087): `canMarkReconciled` (`supplierStatementReconGate.ts`, zero-import) requires `|variance| ≤ R0.01`, `missingInIsaflowCount = 0` and `amountDiffCount = 0` — it does not consider `missingInStatementCount`. Both the page's `canReconcile` (fed the stored figures, for the button) and the server (fed a fresh recompute under `FOR UPDATE`, for the actual write) call this ONE function, so the two rules cannot diverge
 - **Match candidates** are the ageing's population (`shared/documentPopulation`): drafts and cancelled bills never match a line, NULL-status bills do (R-059 rounds 8-10)
 - List view returns empty `lines` (performance — d471d8c). Callers needing line data fetch `GET /[id]`
 
 ## Related files
 - `src/modules/accounting/services/bank/vlmSupplierStatementService.ts` — VLM prompt
-- `src/modules/accounting/services/capture/supplierStatementReconService.ts` — orchestrator
+- `src/modules/accounting/services/capture/supplierStatementReconService.ts` — orchestrator: create/get/list, `measureOurSide`
+- `src/modules/accounting/services/capture/supplierStatementReconLifecycle.ts` — status transitions: Rematch, Mark Reconciled, their typed errors (separate to stay ≤300 lines, R-087 review round 2)
+- `src/modules/accounting/services/capture/supplierStatementReconGate.ts` — `canMarkReconciled`, the one function the page and the server both call
 - `src/modules/accounting/services/capture/supplierStatementMatchHelper.ts` — pure `matchLine` + `buildMissingInvoices`
 - `src/modules/accounting/services/capture/supplierStatementReconDb.ts` — DB layer (separate to stay ≤300 lines)
 - `pages/accounting/ap/supplier-statements/{index,[id]}.tsx`
 - `scripts/migrations/sql/417_statement_reconciliation.sql`
 
 ## Recent changes
+- 2026-09-14/15: R-087 — `mark-reconciled` now recomputes the variance and mismatch counts fresh under `FOR UPDATE` and refuses (400/409) before any write, instead of trusting the stored header or the page's `canReconcile` alone; an admit persists the fresh line match so the reconciled record can't disagree with itself. `canMarkReconciled` is the one function both the page and the server call
 - 2026-09-10: R-059 — the variance is measured from the AP ageing at the statement date, on creation and on Rematch; match candidates are the ageing's population; Rematch is refused (409) on a reconciled statement
 - 2026-04-24: remediate pentest findings — 2 Critical + 11 High
 - 2026-04-22: PRD-05 Phase 7 — bank + supplier statement PDF reconciliation
