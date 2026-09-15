@@ -194,7 +194,7 @@ now a person's. That is HIGH-1's rule — an agent may not post what the route r
 
 ## Gates
 
-All on `2ROUND2SHA` (code final; the doc commit changes no code). `origin/master` is still `7d708aac1`.
+All on `c85447643` (code final; the doc commit changes no code). `origin/master` is still `7d708aac1`.
 
 - `ci-slot.sh env -u DATABASE_URL bun run ci`: type-check, lint, agent-docs, security-guards, user-id-casts,
   is-active-filters, raw-transactions, vat-guard-coverage, self-defining-universe, findings-numbering, migration-rls
