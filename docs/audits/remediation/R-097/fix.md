@@ -1,5 +1,34 @@
 # R-080 / R-097 — policy/helper parity + auto-post run id CHECK gap
 
+## Round 2 (blind review of 5c040eda4)
+
+Review found 1 MEDIUM / 3 LOW, all in the R-097/R-080 test reach and the migration
+prefix — the underlying fixes were verified correct (injection-safe, company-scoped,
+675 untouched, probe-then-RAISE works, idempotent). Addressed below, inline in the
+relevant sections:
+
+- **M1 (migration prefix collision)**: 693 collided with a same-numbered file on
+  `chore/master-reconciliation-20260914` at review time. That branch has since
+  renumbered its own migrations again, off 693 and up to 800-840 — by the time this
+  was resolved, 693 was used only by this branch across every ref and worktree. Lead
+  decision: **keep 693** (avoids re-applying under a new name on the fixture; a
+  reservation for 694 was released). This prefix was contested and then vacated by
+  that branch's renumber — **whoever merges this must re-check uniqueness against
+  master and every open branch at merge time**, not just trust this file's own
+  history.
+- **L2 (CHECK still missing sibling columns)**: `allocation_batch_id` and
+  `allocation_rule_id` are two more columns the 675 trigger guards on UPDATE that
+  the 693 CHECK left open to the same INSERT gap as `auto_post_run_id`. Folded into
+  the same migration — see the updated R-097 sections below.
+- **L3 (parity test reach)**: the R-080 parity test now checks both `qual` (USING)
+  and `with_check` (WITH CHECK — the expression that fences the upload INSERT), and
+  FAILS instead of silently under-matching when a policy branch is shaped
+  differently than the regex expects. See the updated R-080 Test section.
+- **L4 (stale guard rationale)**: `tests/unit/guards/bankFeedStateReaderCensus.test.ts`
+  exempted `autoPostHandCorrection.ts` partly because "the 675 CHECK ... omits that
+  column — registered"; after the fix that's no longer true. Updated the sentence to
+  cite the new migration.
+
 ## R-080 — verifyEntityOwnership vs procurement_documents' RLS policy
 
 ### Reproduction
@@ -48,10 +77,17 @@ input — same pattern already used elsewhere in the codebase, e.g.
 - `tests/unit/services/documentStorageService.test.ts` — asserts the constant's
   table list and that `verifyEntityOwnership`'s query references every one of them.
 - `tests/integration/r080-ownership-policy-parity.int.test.ts` — reads
-  `pg_policies.qual` for `procurement_documents.tenant_isolation_via_parent` on the
-  fixture DB, extracts each `(entity_type, table)` pair with a regex, and asserts the
-  set equals `OWNERSHIP_PARENT_TABLES`. This is the test that goes red the next time
-  either side drifts, regardless of which side changes.
+  `pg_policies.qual` AND `pg_policies.with_check` for
+  `procurement_documents.tenant_isolation_via_parent` on the fixture DB, extracts
+  each `(entity_type, table)` pair from both expressions with a regex, and asserts
+  each set equals `OWNERSHIP_PARENT_TABLES`. Also counts every
+  `(entity_type)::text` reference in the expression and throws if that count
+  doesn't match the number of pairs extracted — round 2 review showed a branch
+  shaped differently from the rest (e.g. `(entity_type)::text IN (...)`) silently
+  fails the pair regex and would otherwise pass a check whose "positive" count came
+  from fewer branches than the policy actually has. This is the test that goes red
+  the next time either side drifts, regardless of which side changes, and regardless
+  of whether the drift lands in USING or WITH CHECK.
 - Updated `tests/unit/services/bl84-86-group-idor.test.ts` (BL-85 block): it mocked
   the tagged-template `sql()` call directly; `verifyEntityOwnership` now calls
   `sql.unsafe(text, values)` instead, so the mock and assertions were moved onto
@@ -64,83 +100,134 @@ input — same pattern already used elsewhere in the codebase, e.g.
    (`toContain('FROM purchase_orders ')`) and the integration parity test went red
    (parity test printed the exact drifted key: `+ "purchase_order": "purchase_orders"`
    missing from the received side).
-2. Reverted migration 693's CHECK to the pre-fix (675) definition on the fixture DB →
+2. Reverted the migration's CHECK to the pre-fix (675) definition on the fixture DB →
    `r097-bank-tx-nonposted-run-id.int.test.ts`'s first case (pending INSERT + run id)
-   went red; re-applied 693 and it went green again.
+   went red; re-applied the fix and it went green again.
+3. (Round 2) `ALTER POLICY ... USING (...)` adding a `(entity_type)::text IN
+   ('goods_receipt_note') AND entity_id IN (...)` branch alongside the existing six —
+   the shape the round-1 reviewer used to show the old test's blind spot. The updated
+   parity test throws (`found 7 (entity_type)::text reference(s) but only parsed 6
+   pair(s)`) instead of passing. Restored via re-running migration 497.
+4. (Round 2) `ALTER POLICY ... WITH CHECK (...)` dropping the `purchase_order`
+   branch from WITH CHECK only (leaving USING untouched) — the round-1 reviewer's
+   case that the old test never looked at WITH CHECK. The updated test now fails on
+   the WITH CHECK assertion specifically (`- "purchase_order": "purchase_orders"`
+   missing). Restored via re-running migration 497.
 
-## R-097 — bank_tx_nonposted_unlinked omits auto_post_run_id
+## R-097 — bank_tx_nonposted_unlinked omits three of the eight columns trigger 675 guards
 
 ### Reproduction
 Migration 675's CHECK `bank_tx_nonposted_unlinked` requires `status`,
 `matched_journal_line_id`, `reconciliation_id`, `provisional_je_id` and
-`allocation_type` to be NULL/'imported' outside `feed_state = 'posted'`, but not
-`auto_post_run_id`. Confirmed on the fixture DB (before the fix): an `INSERT` of a
-`feed_state = 'pending'` row carrying a real `auto_post_run_id` succeeds. The
-`bank_tx_feed_state_guard` trigger (675) already refuses the matching `UPDATE`
-(comparing the whole tuple including `auto_post_run_id` when `OLD.feed_state <>
-'posted'`), because a trigger only fires on `UPDATE` — this is the `INSERT` gap the
-trigger never sees, exactly as the register's `processNotes` describes.
+`allocation_type` to be NULL/'imported' outside `feed_state = 'posted'`. Trigger
+`bank_tx_feed_state_guard` (675) compares 8 columns on a non-posted row's UPDATE —
+the same 5, plus `auto_post_run_id`, `allocation_batch_id` and `allocation_rule_id`.
+The CHECK covers only 5 of those 8, so an `INSERT` can carry any of the three
+missing columns on a `'pending'` row (a trigger only fires on `UPDATE` — this is the
+`INSERT` gap the trigger never sees). Confirmed on the fixture DB (before the fix)
+for all three:
+- `feed_state='pending', auto_post_run_id=<uuid>` — INSERT succeeded.
+- `feed_state='pending', allocation_batch_id=<uuid>` — INSERT succeeded (round 2
+  review measurement).
+- `feed_state='pending', allocation_rule_id=<uuid>` — INSERT succeeded (same class,
+  verified in round 2's fix).
 
-### Class census — every writer of `bank_transactions.auto_post_run_id`
-Grepped `src/` and `pages/` (excluding tests) for `auto_post_run_id`:
-- `autoPostGateService.ts:260` — `UPDATE ... SET auto_post_run_id = $id WHERE id = $row.id`.
-  This UPDATE runs unconditionally on the row the gate just allocated; the existing
-  675 trigger already blocks it on a non-posted row (tuple comparison), so this
-  writer only ever succeeds on an already-'posted' row. Unaffected by the new CHECK.
-- `autoPostHandCorrection.ts:130` and `autoPostUndoService.ts:164` — both `UPDATE
-  ... SET auto_post_run_id = NULL`, clearing the column. Always admissible (NULL
-  satisfies the new CHECK's `auto_post_run_id IS NULL` arm trivially).
+Round 1 only fixed `auto_post_run_id`; round 2 review found the same gap on the
+other two trigger-guarded columns and both are fixed in the same migration here,
+rather than opening a second migration for what is the same defect against the
+same trigger.
+
+### Class census — every writer of the three columns
+Grepped `src/` and `pages/` (excluding tests):
+- `autoPostGateService.ts:260` — `UPDATE ... SET auto_post_run_id = $id`. Runs
+  unconditionally on the row the gate just allocated; trigger 675 already blocks it
+  on a non-posted row (tuple comparison), so this writer only ever succeeds on an
+  already-'posted' row. Unaffected by the new CHECK.
+- `autoPostHandCorrection.ts:130`, `autoPostUndoService.ts:148,164` — `UPDATE ...
+  SET auto_post_run_id = NULL, allocation_rule_id = NULL, allocation_rule_name =
+  NULL, allocation_batch_id = NULL` (clearing, not setting). Always admissible —
+  NULL trivially satisfies the CHECK's `IS NULL` arms.
+- `bankAllocationBatchService.ts:89` — `UPDATE bank_transactions SET
+  allocation_batch_id = $batchId`. Same class as the gate: an UPDATE on rows the
+  caller already allocated, guarded by trigger 675 on a non-posted row.
+- `bankRuleAutoPostLine.ts:212` — `UPDATE bank_transactions SET ...,
+  allocation_rule_id = $ruleId, ...`. Same: UPDATE, trigger-guarded.
+- `bankTxStatusMutations.ts:234`, `bankTransferAutoLink.ts:95-97`,
+  `bankAllocationService.ts` (3 sites), `bankTransferLinkService.ts` (2 sites) — all
+  `UPDATE ... SET allocation_rule_id = NULL, allocation_batch_id = NULL` (unwind
+  paths). Clearing, always admissible.
 - `bankIngestionPersistence.ts`'s `insertFeedRow` — the only `INSERT` that sets
-  `feed_state` (to `'pending'` or `'posted'` per the normalized transaction) — never
-  sets `auto_post_run_id` at all (omitted from the column list, defaults to NULL).
-  This is the shape the new CHECK must keep admitting; proven directly in the test.
+  `feed_state` — sets neither `auto_post_run_id`, `allocation_batch_id` nor
+  `allocation_rule_id` (omitted from the column list, default NULL). This is the
+  shape the CHECK must keep admitting; proven directly in the test.
 
-No writer inserts a non-NULL `auto_post_run_id` on a non-posted row — the register's
-`severityRationale` ("latent... no writer inserts pending rows with a run id") holds.
+No writer INSERTs a non-NULL value into any of the three columns on a non-posted
+row — every write to them is an UPDATE, and every non-posted UPDATE is already
+blocked by trigger 675. The register's "latent" characterisation holds for all
+three, not just `auto_post_run_id`.
 
 ### Fix
-New migration `693_bank_tx_nonposted_unlinked_run_id.sql` (675 is deployed; not
-edited). It:
+New migration (675 is deployed; not edited — see prefix note below). It:
 1. Probes `bank_transactions` for existing violating rows (`feed_state <> 'posted'
-   AND auto_post_run_id IS NOT NULL`) and `RAISE EXCEPTION` naming the count and up
+   AND (auto_post_run_id IS NOT NULL OR allocation_batch_id IS NOT NULL OR
+   allocation_rule_id IS NOT NULL)`) and `RAISE EXCEPTION` naming the count and up
    to 20 ids if any exist, before touching the constraint.
-2. Drops and re-adds `bank_tx_nonposted_unlinked` under the same name, with
-   `AND auto_post_run_id IS NULL` added to the non-posted arm, `NOT VALID` then
-   `VALIDATE` (matching 675's own pattern for a constraint added after the table
-   already has rows).
+2. Drops and re-adds `bank_tx_nonposted_unlinked` under the same name, adding `AND
+   auto_post_run_id IS NULL AND allocation_batch_id IS NULL AND allocation_rule_id
+   IS NULL` to the non-posted arm, `NOT VALID` then `VALIDATE` (matching 675's own
+   pattern for a constraint added after the table already has rows).
 
 Applied to the fixture DB (`isaflow_schema_fixture`); no violating rows found.
 
+**Migration prefix (round 2 M1)**: `693_bank_tx_nonposted_unlinked_run_id.sql`
+collided with `693_control_exception_workflow.sql` on
+`chore/master-reconciliation-20260914` at review time (that branch was mid-renumber
+when this prefix was first reserved, so the reservation and the renumber never saw
+each other). By the time this was investigated, that branch had renumbered again,
+off 693 and up to 800-840 — 693 is used only by this branch across every ref and
+worktree. Lead decision: **kept 693** rather than rename (avoids re-applying under
+a new name on the fixture). Because this prefix was contested and only vacated by
+someone else's renumber, **whoever merges this branch must re-check prefix
+uniqueness against master and every open branch at merge time** — its history
+alone doesn't prove it's still free then.
+
 ### Test
-`tests/integration/r097-bank-tx-nonposted-run-id.int.test.ts` — four cases, real
+`tests/integration/r097-bank-tx-nonposted-run-id.int.test.ts` — six cases, real
 Postgres:
 1. A pending INSERT carrying a run id is refused (`bank_tx_nonposted_unlinked`).
-2. A pending INSERT with no run id — `insertFeedRow`'s actual shape — is admitted.
-3. A posted INSERT carrying a run id is admitted (the posted arm of the CHECK
+2. A pending INSERT carrying an `allocation_batch_id` is refused (round 2).
+3. A pending INSERT carrying an `allocation_rule_id` is refused (round 2).
+4. A pending INSERT carrying none of the three — `insertFeedRow`'s actual shape —
+   is admitted.
+5. A posted INSERT carrying all three is admitted (the posted arm of the CHECK
    bypasses the whole non-posted clause).
-4. A pending INSERT carrying a pre-existing linked column (`allocation_type`) is
+6. A pending INSERT carrying a pre-existing linked column (`allocation_type`) is
    still refused — no regression on 675's original arms.
 
 Also ran the full R-079 integration suite (7 files, 59 tests) plus
 `bank-feed-statement-dedup.int.test.ts` and `rls-policy-coverage.test.ts` against the
-new constraint: all green, confirming the auto-post gate/undo/hand-correction paths
-are unaffected.
+new constraint: all green, confirming the auto-post gate/undo/hand-correction/
+allocation-batch/rule-auto-post paths are unaffected.
 
 ### Mutation
-Reverted the constraint to the pre-693 (675) definition directly on the fixture DB;
-case 1 of the new test went red (`3 passed | 1 failed`); re-ran 693 and it went green.
+Reverted the constraint to the pre-fix (675) definition directly on the fixture DB;
+case 1 of the test went red; re-applied the fix and it went green again (round 1).
+Round 2: ran the fixed test suite against the widened CHECK (all 3 columns) and
+confirmed the two new refusal cases pass against the live constraint.
 
 ## Production impact SQL (read-only, for Hein — NOT run against production)
 
-Register's own probe, to confirm the fix is a no-op on live data before deploying
-693 to production:
+Probe to confirm the fix is a no-op on live data before deploying the migration to
+production (covers all three columns after round 2):
 
 ```sql
--- Should return 0 rows. If it returns any, 693's DO block will refuse to apply
--- and name them — this is the same probe run manually first, for visibility.
-SELECT id, company_id, feed_state, auto_post_run_id
+-- Should return 0 rows. If it returns any, the migration's DO block will refuse
+-- to apply and name them — this is the same probe run manually first, for
+-- visibility.
+SELECT id, company_id, feed_state, auto_post_run_id, allocation_batch_id, allocation_rule_id
 FROM bank_transactions
-WHERE feed_state <> 'posted' AND auto_post_run_id IS NOT NULL;
+WHERE feed_state <> 'posted'
+  AND (auto_post_run_id IS NOT NULL OR allocation_batch_id IS NOT NULL OR allocation_rule_id IS NOT NULL);
 ```
 
 ## Residual risk
