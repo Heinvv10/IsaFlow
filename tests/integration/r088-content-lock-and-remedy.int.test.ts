@@ -16,8 +16,9 @@ import { Pool } from 'pg';
 import { assertDisposable } from './mfa-impersonation-postgres.helpers';
 import { claimCapturedDocumentForPosting } from '@/modules/accounting/services/capture/captureRowLock';
 import {
-  documentAction, freshHash, journalAction, journalIdOf, message, outputsOf, pipeline, postExpense,
-  purgeR088, receiptToJournal, seedDoc, seedEvent, seedR088, slip, type R088Fixture,
+  createPayment, documentAction, freshHash, invoiceAction, invoiceOf, journalAction, journalIdOf,
+  message, outputsOf, paymentAction, pipeline, postExpense, purgeR088, receiptToJournal, seedDoc,
+  seedEvent, seedR088, slip, type R088Fixture,
 } from './helpers/r088Fixture';
 
 assertDisposable();
@@ -118,6 +119,40 @@ describe('R-088 the copy refusal names an undo that exists', () => {
     expect((await pipeline(fx, original)).state.statusCode).toBe(200);
     expect(message(await receiptToJournal(fx, copy))).toMatch(/cancel the original's supplier invoice/);
   });
+
+  it('a PAID invoice original: says void the payment then cancel, and that undo lets the copy post', async () => {
+    // The state R-088 exists for — the duplicate arrives after the first bill
+    // was paid — and the one the refusal used to answer with "credit the
+    // invoice": a credit note writes no `supplier_invoices.status`, so nothing
+    // released the document and the copy stayed refused for good (round-2
+    // MEDIUM-1). Driven through the real payment routes, not a hand UPDATE.
+    const hash = freshHash();
+    const original = await seedDoc(fx, hash, slip(2870, 'R088-PAID'));
+    const copy = await seedDoc(fx, hash, slip(2870, 'R088-PAID'));
+    expect((await pipeline(fx, original)).state.statusCode).toBe(200);
+    const invoice = await invoiceOf(fx, original);
+
+    const created = await createPayment(fx, {
+      supplierId: fx.supplier, paymentDate: '2026-04-11', totalAmount: 2870,
+      paymentMethod: 'eft', allocations: [{ invoiceId: invoice.id, amount: 2870 }],
+    });
+    expect(created.state.statusCode).toBe(201);
+    const paymentId = String((created.state.body as { data: { id: string } }).data.id);
+    expect((await paymentAction(fx, paymentId, 'approve')).state.statusCode).toBe(200);
+    expect((await paymentAction(fx, paymentId, 'process')).state.statusCode).toBe(200);
+    expect((await invoiceOf(fx, original)).status).toBe('paid');
+
+    const refused = await receiptToJournal(fx, copy);
+    expect(refused.state.statusCode).toBe(400);
+    expect(message(refused)).toMatch(/void the payment on the original's supplier invoice, then cancel/);
+    expect(message(refused)).not.toMatch(/credit/);
+
+    // The remedy, followed exactly: the cancel alone is refused while the
+    // payment stands, and the pair releases the document.
+    expect((await paymentAction(fx, paymentId, 'void')).state.statusCode).toBe(200);
+    expect((await invoiceAction(fx, invoice.id, 'cancel')).state.statusCode).toBe(200);
+    expect((await receiptToJournal(fx, copy)).state.statusCode).toBe(200);
+  }, 30_000);
 
   it('an expense-claim original: says reject or cancel the claim', async () => {
     const hash = freshHash();

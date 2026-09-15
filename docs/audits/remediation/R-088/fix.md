@@ -311,6 +311,44 @@ r088-content-lock-and-remedy.int.test.ts: Tests 7 passed (7)
 ```
 
 
+## Round 3 — blind review of `d96c1f533` (1 MEDIUM), fixed
+
+**MEDIUM-1: for a PAID supplier invoice the refusal named "credit the invoice", which can never
+release the document.** Measured by the reviewer on the fixture: `creditNoteService` writes no
+`supplier_invoices.status` (it only reads the table), and the only AP caller of
+`releaseCapturedDocumentPostingClaim` is `cancelSupplierInvoice`, which throws "Cannot cancel invoice
+with payments" on exactly this status. So the operator was sent to raise a real credit note — reducing
+AP and reversing input VAT — and the copy stayed refused afterwards. This is the state R-088 exists
+for: the duplicate that arrives after the first bill was paid.
+
+**Choice: name the undo that exists, rather than build a new one.** There IS a path, and it is two
+steps: `voidSupplierPayment` rolls `amount_paid` back and returns the invoice to
+`approved` / `partially_paid`, after which `cancelSupplierInvoice` goes through and releases the
+document. The message now says "void the payment on the original's supplier invoice, then cancel the
+invoice", and never says "credit". Wiring a credit note to release the claim was the alternative and
+was NOT taken: a credit note is a ledger correction of its own, it can be partial, and making it
+release a posting claim would need its own liveness rule in
+`releaseCapturedDocumentPostingClaim` — a change to the K-072 fence, on a branch whose job is the
+content guard.
+
+Proved end to end, through the real routes, in
+`tests/integration/r088-content-lock-and-remedy.int.test.ts`: `ai-invoice-pipeline` posts the
+original, a supplier payment is created / approved / processed until the invoice reads `paid`, the
+copy is refused with the new sentence (and not "credit"), then void + cancel, and the copy posts 200.
+The unit table's paid row (`tests/unit/services/r088-copy-remedy.test.ts`), which pinned the wrong
+sentence, now pins this one, plus a `partially_paid` row.
+
+Mutations (each red, restored byte-identical): **M13** (the old "credit the invoice" sentence) and
+**M14** (paid treated like an unpaid invoice, so the message says cancel alone) both fail the
+end-to-end test.
+
+One fixture correction came with it: the fixture's payables account carried
+`account_subtype = 'accounts_payable'`, which `getSystemAccount('payable')` does not resolve, so the
+AP payment path 500'd. The real seeded chart uses `payable` (`scripts/qa-seed/coa.ts:11`) and the
+fixture now matches it — the seeded shape, not a friendlier one.
+
+ROUND3_GATES_PLACEHOLDER
+
 ## Production impact SQL — for Hein, NOT run (never connected to `isaflow`)
 
 ```sql

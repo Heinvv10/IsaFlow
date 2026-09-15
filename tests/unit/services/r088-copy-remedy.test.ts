@@ -14,7 +14,10 @@ describe('R-088 copyRemedy', () => {
     ['a draft journal', { ...none, journals: ['draft'] }, /confirm or reject the original/, /reverse/i],
     ['a posted journal', { ...none, journals: ['posted'] }, /reverse the original's journal/, /confirm or reject/],
     ['an approved invoice', { ...none, invoices: ['approved'] }, /cancel the original's supplier invoice/, /credit/],
-    ['a paid invoice', { ...none, invoices: ['paid'] }, /credit the original's supplier invoice/, /first cancel/],
+    // A credit note releases nothing, and cancel refuses a paid invoice: the
+    // payment has to be voided first (round-2 MEDIUM-1).
+    ['a paid invoice', { ...none, invoices: ['paid'] }, /void the payment on the original's supplier invoice, then cancel/, /credit/],
+    ['a partially paid invoice', { ...none, invoices: ['partially_paid'] }, /void the payment/, /credit/],
     ['a submitted claim', { ...none, claims: ['submitted'] }, /reject or cancel the original's expense claim/, /nothing hands/],
     ['an approved claim', { ...none, claims: ['approved'] }, /nothing hands its document back/, /to post it instead/],
     ['a claim with no live output', none, /release it/, /reverse/i],

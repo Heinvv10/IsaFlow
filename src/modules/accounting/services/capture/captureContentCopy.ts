@@ -61,7 +61,16 @@ export function copyRemedy(out: CopyOutputs): string {
     steps.push('confirm or reject the original in document capture, which discards its draft journal');
   }
   if (out.invoices.some((s) => s === 'paid' || s === 'partially_paid')) {
-    steps.push("credit the original's supplier invoice (it has payments, so it cannot be cancelled)");
+    // NOT "credit it". A credit note writes no `supplier_invoices.status`
+    // (`creditNoteService` only reads the table), so nothing releases the
+    // document — and `cancelSupplierInvoice`, the only AP caller of the
+    // release, throws "Cannot cancel invoice with payments" on exactly this
+    // status. Voiding the payment is what exists: it rolls `amount_paid` back
+    // and returns the invoice to 'approved' / 'partially_paid'
+    // (`voidSupplierPayment`), after which the cancel goes through and
+    // releases. Both steps, in this order, or the operator follows a remedy
+    // that cannot work (round-2 MEDIUM-1).
+    steps.push("void the payment on the original's supplier invoice, then cancel the invoice");
   } else if (out.invoices.length > 0) steps.push("cancel the original's supplier invoice");
   if (out.claims.length > 0) steps.push("reject or cancel the original's expense claim");
   if (steps.length === 0) {
