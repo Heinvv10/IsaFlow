@@ -20,9 +20,12 @@ import { cancelCreditNote } from '@/modules/accounting/services/ar/creditNoteCan
 import { fetchStatementData } from '@/modules/accounting/services/ar/statementEmailService';
 import customerStatementRoute from '../../pages/api/accounting/customer-statement';
 import customerStatementDetailRoute from '../../pages/api/accounting/customer-statement-detail';
+import { fetchSupplierStatementData } from '@/modules/accounting/services/ap/supplierStatementService';
+import supplierStatementDetailRoute from '../../pages/api/accounting/supplier-statement-detail';
 import { assertDisposable } from './mfa-impersonation-postgres.helpers';
 import {
-  type R083Fx, GROSS, arInvoice, callRoute, creditNote, customerPayment, inTx, seedCompany, shift, teardown,
+  type R083Fx, GROSS, apBill, arInvoice, callRoute, creditNote, customerPayment, inTx, seedCompany, shift,
+  supplierPayment, teardown,
 } from './helpers/r083Fixture';
 
 const describeIfDb = process.env.DATABASE_URL ? describe : describe.skip;
@@ -74,4 +77,40 @@ describeIfDb('R-083 screen, detail and emailed statements credit the same notes'
     const email = await fetchStatementData(fx.company, fx.customer, TODAY);
     expect(email!.excluded.map((e) => [e.reason, e.amount])).toEqual([['credit_note_not_live', 230]]);
   });
+});
+
+describeIfDb('R-083 the supplier statement screen and email credit the same notes', () => {
+  // The AP twin, found by the round-1 blind review: the screen credited a
+  // supplier note at its FACE value while the emailed statement credited what
+  // it applied, so a bill of 1150 with 1000 paid and a 230 note that could only
+  // absorb 150 showed a NEGATIVE payable of −80 for a supplier who is square.
+  let ap: R083Fx;
+  beforeAll(async () => {
+    assertDisposable();
+    ap = await seedCompany('R83S2');
+    const bill = await apBill(ap, '-B1', shift(-60), shift(-30));
+    await supplierPayment(ap, '-SP1', shift(-28), 1000, [{ invoice: bill, amount: 1000 }]);
+    await creditNote(ap, '-SN1', 'supplier', bill, shift(-24));
+  }, 180000);
+
+  afterAll(async () => {
+    if (ap) await teardown(ap);
+  }, 180000);
+
+  it('both credit the 150 the note applied, and the payable is 0, not −80', async () => {
+    // The screen credits a debit note (it reduces what we owe); the emailed
+    // statement debits it. Both are the same figure, read from its own side.
+    type Detail = { transactions: { type: string; credit: number }[]; summary: { totalReturns: number; balance: number } };
+    const screen = await callRoute<Detail>(ap, supplierStatementDetailRoute, { supplier_id: ap.supplier, as_at_date: TODAY });
+    const email = await fetchSupplierStatementData(ap.company, ap.supplier, TODAY);
+    expect({
+      screenNotes: screen.transactions.filter((t) => t.type === 'debit_note').map((t) => Number(t.credit)),
+      screenSummary: [screen.summary.totalReturns, screen.summary.balance],
+      emailNotes: email!.transactions.filter((t) => t.type === 'credit_note').map((t) => Number(t.debit)),
+      emailSummary: [email!.summary.totalCredits, email!.summary.balance],
+    }).toEqual({
+      screenNotes: [150], screenSummary: [150, GROSS - 1000 - 150],
+      emailNotes: [150], emailSummary: [150, GROSS - 1000 - 150],
+    });
+  }, 60000);
 });

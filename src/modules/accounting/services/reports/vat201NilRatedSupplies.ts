@@ -114,6 +114,12 @@ export async function getNilRatedSupplies(
           AND COALESCE(cn.tax_amount, 0) = 0
           -- NULL-safe via the shared rule (R-083): a bare <> ALL dropped a
           -- NULL-status note, so its revenue debit never netted field 2.
+          -- DELIBERATELY narrower than CANCELLED_STATUSES above, which also
+          -- lists 'void' and 'voided': credit_notes_status_check admits only
+          -- draft / approved / applied / cancelled, so those two spellings
+          -- cannot occur on THIS table, and the shared rule is what every other
+          -- credit-note reader uses. The invoice tables keep the wider list,
+          -- where the spellings are reachable.
           AND ${sql.unsafe(notVoidedExpr('cn'))}
           AND cn.gl_journal_entry_id IS NOT NULL
     )

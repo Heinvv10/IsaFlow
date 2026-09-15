@@ -15,6 +15,7 @@ import { isUuidParam, isRealCalendarDate } from '@/lib/validation';
 import { documentInLedgerAsAtFragment } from '@/modules/accounting/services/shared/softDeleteLedgerPresence';
 import { documentInPopulationExpr } from '@/modules/accounting/services/shared/documentPopulation';
 import { creditNoteInForceExpr, paymentInForceExpr } from '@/modules/accounting/services/shared/settlementPopulation';
+import { creditNoteAppliedAmountExpr } from '@/modules/accounting/services/shared/creditNoteAppliedAmount';
 
 interface Transaction {
   id: string;
@@ -91,10 +92,14 @@ export default withAuth(withErrorHandler(async (req: NextApiRequest, res: NextAp
       LIMIT ${STATEMENT_ROW_CEILING + 1}
     `;
 
-    // Get debit notes (supplier returns)
+    // Get debit notes (supplier returns), at what each note actually applied —
+    // the same rule the emailed supplier statement uses (creditNoteAppliedAmount).
+    // The face value overstated the credit on a note the bill could only partly
+    // absorb, and drove the statement's payable NEGATIVE for a supplier who is
+    // square (R-083 round 3; the AR twin was fixed in round 1).
     const returnsRaw = await sql`
       SELECT cn.id, cn.credit_note_number as reference, cn.credit_date as date,
-        cn.total_amount as amount, cn.reason as description
+        ${sql.unsafe(creditNoteAppliedAmountExpr('cn'))} as amount, cn.reason as description
       FROM credit_notes cn
       WHERE cn.supplier_id = ${supplier_id} AND cn.company_id = ${companyId}
         AND cn.type = 'supplier'
@@ -134,7 +139,7 @@ export default withAuth(withErrorHandler(async (req: NextApiRequest, res: NextAp
             AND sp.payment_date <= ${asAtDate}::DATE
         ), 0) AS total_paid,
         COALESCE((
-          SELECT SUM(cn.total_amount::numeric) FROM credit_notes cn
+          SELECT SUM((${sql.unsafe(creditNoteAppliedAmountExpr('cn'))})::numeric) FROM credit_notes cn
           WHERE cn.supplier_id = ${supplier_id} AND cn.company_id = ${companyId} AND cn.type = 'supplier' AND ${sql.unsafe(creditNoteInForceExpr('cn'))}
             AND cn.credit_date <= ${asAtDate}::DATE
         ), 0) AS total_returns

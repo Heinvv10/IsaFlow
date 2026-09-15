@@ -290,6 +290,45 @@ adds the `gl_journal_entry_id` its TEMP `credit_notes` now needs) and `api/credi
 (the fixture lacks company `…0001`). `creditNotePartialApply` passes against `isaflow_dev` (1/1),
 and `aging-point-in-time` passes against `isaflow_dev` (22/22).
 
+## Round 3 — the blind review's two findings (`review-r083-r1.md`, 0H / 2M / 1L)
+
+**M1 (the gate is red) is answered by the PRE-MERGE section below**: the failure is migration 717
+not being on isaflow_dev, which Hein declined before the merge. Nothing else fails.
+
+**M2 — the AP twin of the credit-note amount rule. FIXED here.**
+`supplier-statement-detail.ts` credited a supplier note at `cn.total_amount` in both the row list
+and `total_returns`, while `ap/supplierStatementService` credits `creditNoteAppliedAmount(cn)` —
+exactly the divergence round 1 closed on the AR side and did not mirror. Both now use
+`creditNoteAppliedAmountExpr('cn')`. Measured on the fixture through the real services (bill 1150,
+1000 processed, then a 230 note that can only absorb the 150 still owed):
+
+| | note credited | total_returns | balance |
+|---|---|---|---|
+| screen, before | 230 | 230 | **−80** (a negative payable for a supplier who is square) |
+| screen, after | 150 | 150 | 0 |
+| emailed statement (unchanged) | 150 | 150 | 0 |
+
+Pinned by the AP half of `r083-statement-credit-notes-reconcile`, and mutation-proofed twice:
+M40 (the row amount back to face value) and M41 (the aggregate back to face value) each turn it red.
+
+**L1 — `vat201NilRatedSupplies` narrowing `CANCELLED_STATUSES`. Deliberate, and now stated in the
+code.** `CANCELLED_STATUSES` is `['cancelled','void','voided']`; `notVoidedExpr` excludes only
+`'cancelled'`. `credit_notes_status_check` admits draft / approved / applied / cancelled, so the
+other two spellings cannot occur on THAT table, while the invoice tables keep the wider list where
+they are reachable. The comment at the site says so, so the divergence reads as a choice. (Writing that comment with backticks INSIDE the sql template broke the file — the R-059 hazard; type-check caught it.)
+
+## Round 3 gate (on the round-3 tip, via `ci-slot.sh`, foreground, at load 14)
+
+Identical to round 2: every step PASS except unit-tests, which fails the SAME 10 tests, with the
+same two distinct errors (`column cn.cancelled_applied_amount does not exist` ×7 and the 25P02 that
+follows ×3). `Test Files 4 failed | 965 passed (969)`, `Tests 10 failed | 13330 passed | 5 skipped`.
+Components 91 files / 564 passed; build PASS. See the PRE-MERGE section.
+
+Integration on the fixture, 49 files: 47 passed, `Tests 252 passed | 1 failed | 7 skipped (260)`.
+The two failing files are the same pre-existing pair, failing identically on a clean archive of
+`7d708aac1` (`si.deleted_at does not exist` in a TEMP shadow table, and a fixture with no company
+…0001).
+
 ## Round 2 gate (on `716ecc826`, via `ci-slot.sh`, foreground, at load 22)
 
 `env -u DATABASE_URL bun run ci`: type-check, lint, agent-docs, all guards, component-tests
