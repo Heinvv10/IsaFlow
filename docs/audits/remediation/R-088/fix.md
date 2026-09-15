@@ -347,7 +347,61 @@ One fixture correction came with it: the fixture's payables account carried
 AP payment path 500'd. The real seeded chart uses `payable` (`scripts/qa-seed/coa.ts:11`) and the
 fixture now matches it — the seeded shape, not a friendlier one.
 
-ROUND3_GATES_PLACEHOLDER
+### Round 3 gates (on `51494ce92`)
+
+Full gate, `bash <scratchpad>/ci-slot.sh env -u DATABASE_URL bun run ci`. **Exit 0.**
+
+```
+[ci-slot] got slot 3 at 17:12:08
+[ci] type-check PASS
+[ci] lint PASS
+[ci] agent-docs PASS
+[ci] security-guards PASS
+[ci] user-id-casts PASS
+[ci] is-active-filters PASS
+[ci] raw-transactions PASS
+[ci] vat-guard-coverage PASS
+[ci] self-defining-universe PASS
+[ci] findings-numbering PASS
+[ci] migration-rls PASS
+ Test Files  971 passed (971)
+      Tests  13362 passed | 5 skipped (13367)
+[ci] unit-tests PASS
+ Test Files  91 passed (91)
+      Tests  564 passed (564)
+[ci] component-tests PASS
+[ci] migration-naming PASS
+[ci] build PASS
+[ci] all checks passed
+[ci-slot] exit 0
+```
+
+Capture integration, one file per process, one after another. **21 files, 201 passed, 0 failed:**
+
+```
+capture-inbox-routing.int.test.ts: Tests 6 passed (6)
+k072-capture-double-post.int.test.ts: Tests 7 passed (7)
+k072-capture-fourth-route.int.test.ts: Tests 10 passed (10)
+k072-capture-posting-fence.int.test.ts: Tests 15 passed (15)
+k072-capture-vat-unread.int.test.ts: Tests 10 passed (10)
+k072-claim-vat-classification.int.test.ts: Tests 4 passed (4)
+k072-draft-claim-release.int.test.ts: Tests 12 passed (12)
+k072-journal-vat-evidence.int.test.ts: Tests 4 passed (4)
+k072-meals-held.int.test.ts: Tests 12 passed (12)
+k072-post-expense-claim-vat.int.test.ts: Tests 4 passed (4)
+k072-receipt-entertainment-vat.int.test.ts: Tests 9 passed (9)
+k072-receipt-vat-unread.int.test.ts: Tests 8 passed (8)
+k072-vat-declaration.int.test.ts: Tests 39 passed (39)
+r058-capture-post-double-post.int.test.ts: Tests 19 passed (19)
+r058-capture-router-post-race.int.test.ts: Tests 8 passed (8)
+r075-callback-tenant-scope.int.test.ts: Tests 6 passed (6)
+r075-llm-residual-after-commit.int.test.ts: Tests 1 passed (1)
+r075-route-event-after-commit.int.test.ts: Tests 4 passed (4)
+r077-capture-unextracted-post.int.test.ts: Tests 5 passed (5)
+r088-capture-content-duplicate.int.test.ts: Tests 10 passed (10)
+r088-content-lock-and-remedy.int.test.ts: Tests 8 passed (8)
+```
+
 
 ## Production impact SQL — for Hein, NOT run (never connected to `isaflow`)
 
