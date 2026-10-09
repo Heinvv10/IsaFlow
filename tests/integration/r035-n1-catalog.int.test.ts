@@ -137,11 +137,15 @@ const NOT_APPLIED = 'migration 872 is not applied to this database — apply it 
  * or one of its members; and PUBLIC. "By membership" is what makes this hold
  * on prod's layout (2026-10-09): the table owner there is migration_admin and
  * postgres — the definers' owner, not a superuser — writes as its member.
+ * The request-reachable roles are NEVER exempted by membership (migration 872
+ * refuses to apply when one is a member of the owner): they stay in the set
+ * whatever they are members of.
  */
+const REQUEST_ROLES = "'app_user','platform_admin','anon','authenticated','service_role'";
 const OTHERS = `
   SELECT r.rolname AS who FROM pg_roles r
   WHERE NOT r.rolsuper AND r.rolname !~ '^pg_' AND r.oid <> $1::oid
-    AND NOT pg_has_role(r.oid, $1::oid, 'USAGE')
+    AND (r.rolname IN (${REQUEST_ROLES}) OR NOT pg_has_role(r.oid, $1::oid, 'USAGE'))
     AND NOT ($2::bool AND pg_has_role(r.oid, 'app_user', 'MEMBER'))
   UNION ALL SELECT 'public'`;
 
@@ -256,8 +260,12 @@ describeIfDb('approval_requests catalogue (R-035 N1)', () => {
       SELECT x.who, 'column ' || priv FROM (${OTHERS}) x, unnest(ARRAY['INSERT','UPDATE']) priv
       WHERE has_any_column_privilege(x.who, 'public.approval_requests', priv)
       UNION ALL
-      SELECT 'app_user', priv FROM unnest(ARRAY['INSERT','UPDATE','DELETE','TRUNCATE','TRIGGER']) priv
-      WHERE has_table_privilege('app_user', 'public.approval_requests', priv)`, [t.relowner, false]);
+      SELECT r.rolname, priv FROM pg_roles r, unnest(ARRAY['INSERT','UPDATE','DELETE','TRUNCATE','TRIGGER']) priv
+      WHERE r.rolname IN (${REQUEST_ROLES}) AND has_table_privilege(r.rolname, 'public.approval_requests', priv)
+      UNION ALL
+      -- MEMBER, not USAGE: a NOINHERIT member can SET ROLE to the owner.
+      SELECT r.rolname, 'MEMBER of the owner' FROM pg_roles r
+      WHERE r.rolname IN (${REQUEST_ROLES}) AND pg_has_role(r.oid, $1::oid, 'MEMBER')`, [t.relowner, false]);
     expect(rows).toEqual([]);
   });
 
