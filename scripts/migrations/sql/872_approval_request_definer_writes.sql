@@ -616,23 +616,72 @@ $$;
 -- app_user). On the fixtures postgres is the superuser owner. So "a role that
 -- may keep write" is, on both layouts: a superuser, the object's owner, a role
 -- that has the owner's privileges by membership (pg_has_role … 'USAGE'), or
--- the role running this migration (current_user), which owns the definers
--- and must keep writing the table through them (asserted below by outcome).
+-- the owner of the four writer functions (the definers' owner), which must
+-- keep writing the table through them (asserted below by outcome).
 -- Every other role — app_user, platform_admin, PUBLIC, anything else — ends
 -- with no INSERT/UPDATE/DELETE/TRUNCATE/TRIGGER, by table or by column.
+--
+-- NEVER EXEMPT: the roles a request can run as — app_user, platform_admin,
+-- anon, authenticated, service_role — and PUBLIC are never exempt, whatever
+-- they are members of. If one is a MEMBER (not merely USAGE: NOINHERIT is
+-- covered) of the table owner, of the definers' owner or of the role running
+-- this migration, it can SET ROLE to a writer, so the migration RAISES rather
+-- than exempting it. A role that does not exist on a database is skipped.
+--
+-- KNOWN LIMITS (catalog assertions cannot see them): (a) a NOINHERIT member of
+-- a role OUTSIDE that list who can SET ROLE to the owner or the runner holds
+-- the owner's rights without has_table_privilege showing it; (b) a view over
+-- approval_requests owned by a role that keeps write, with grants to app_user,
+-- is writable by app_user (needs DDL by that owner; none exists, and the
+-- catalogue test pins the closed set of triggers/rules, not views).
+CREATE OR REPLACE FUNCTION pg_temp.n1_never_exempt(p_role pg_catalog.oid)
+RETURNS pg_catalog.bool
+LANGUAGE sql STABLE
+AS $$
+  SELECT p_role = 0 OR EXISTS (
+    SELECT 1 FROM pg_catalog.pg_roles r WHERE r.oid = p_role
+      AND r.rolname IN ('app_user', 'platform_admin', 'anon', 'authenticated', 'service_role'))
+$$;
 CREATE OR REPLACE FUNCTION pg_temp.n1_may_keep_write(p_role pg_catalog.oid, p_owner pg_catalog.oid)
 RETURNS pg_catalog.bool
 LANGUAGE sql STABLE
 AS $$
   -- 0 is PUBLIC: never an owner, and pg_has_role has no role 0 (CASE keeps
   -- it from being asked).
-  SELECT CASE WHEN p_role = 0 THEN false ELSE
+  SELECT CASE WHEN pg_temp.n1_never_exempt(p_role) THEN false ELSE
            p_role = p_owner
            OR EXISTS (SELECT 1 FROM pg_catalog.pg_roles r WHERE r.oid = p_role AND r.rolsuper)
            OR pg_catalog.pg_has_role(p_role, p_owner, 'USAGE')
-           OR p_role = (SELECT r.oid FROM pg_catalog.pg_roles r WHERE r.rolname = current_user)
+           OR p_role IN (SELECT p.proowner FROM pg_catalog.pg_proc p
+                         WHERE p.pronamespace = 'public'::pg_catalog.regnamespace
+                           AND p.proname IN ('approval_request_raise', 'approval_request_rebind',
+                                             'approval_request_lock', 'approval_request_decide'))
          END
 $$;
+-- Fail closed: a request-reachable role that can become the owner, the
+-- definers' owner or the runner is not something to exempt or to revoke around.
+DO $$
+DECLARE
+  v_role pg_catalog.text;
+  v_powerful pg_catalog.text;
+BEGIN
+  FOR v_role, v_powerful IN
+    SELECT r.rolname, pg_catalog.pg_get_userbyid(o.oid)
+    FROM pg_catalog.pg_roles r
+    CROSS JOIN (SELECT relowner AS oid FROM pg_catalog.pg_class
+                WHERE oid = 'public.approval_requests'::pg_catalog.regclass
+                UNION SELECT p.proowner FROM pg_catalog.pg_proc p
+                WHERE p.pronamespace = 'public'::pg_catalog.regnamespace
+                  AND p.proname IN ('approval_request_raise', 'approval_request_rebind',
+                                    'approval_request_lock', 'approval_request_decide')
+                UNION SELECT r2.oid FROM pg_catalog.pg_roles r2 WHERE r2.rolname = current_user) o
+    WHERE pg_temp.n1_never_exempt(r.oid) AND r.oid <> 0
+      AND (r.rolsuper OR pg_catalog.pg_has_role(r.oid, o.oid, 'MEMBER'))
+  LOOP
+    RAISE EXCEPTION 'migration 872: % (a role requests run as) is, or is a member of, % (owner/definers'' owner/runner) and could write approval_requests',
+      v_role, v_powerful;
+  END LOOP;
+END $$;
 -- Helpers: nobody but the owner (the definers call them as owner).
 REVOKE ALL ON FUNCTION public.approval_actor_rank(pg_catalog.text) FROM PUBLIC;
 REVOKE ALL ON FUNCTION public.approval_request_caller_bypasses() FROM PUBLIC;
@@ -736,16 +785,24 @@ DECLARE
   v_priv pg_catalog.text;
   v_fn pg_catalog.text;
 BEGIN
-  -- First, the other direction: the definers' owner (this migration's current_user)
+  -- First, the other direction: the definers' owner (pg_proc.proowner of the
+  -- four writers, which CREATE OR REPLACE keeps — not necessarily the runner)
   -- must still be able to do what they do, or every raise and decide fails.
-  FOREACH v_priv IN ARRAY ARRAY['SELECT', 'INSERT', 'UPDATE'] LOOP
-    IF NOT pg_catalog.has_table_privilege(current_user, 'public.approval_requests', v_priv) THEN
-      RAISE EXCEPTION 'migration 872: % (the definers'' owner) cannot % approval_requests', current_user, v_priv;
+  FOR v_role IN
+    SELECT DISTINCT pg_catalog.pg_get_userbyid(p.proowner) FROM pg_catalog.pg_proc p
+    WHERE p.pronamespace = 'public'::pg_catalog.regnamespace
+      AND p.proname IN ('approval_request_raise', 'approval_request_rebind',
+                        'approval_request_lock', 'approval_request_decide')
+  LOOP
+    FOREACH v_priv IN ARRAY ARRAY['SELECT', 'INSERT', 'UPDATE'] LOOP
+      IF NOT pg_catalog.has_table_privilege(v_role, 'public.approval_requests', v_priv) THEN
+        RAISE EXCEPTION 'migration 872: % (the definers'' owner) cannot % approval_requests', v_role, v_priv;
+      END IF;
+    END LOOP;
+    IF NOT pg_catalog.has_table_privilege(v_role, 'public.audit_log', 'INSERT') THEN
+      RAISE EXCEPTION 'migration 872: % (the definers'' owner) cannot INSERT audit_log (the Q2 row)', v_role;
     END IF;
   END LOOP;
-  IF NOT pg_catalog.has_table_privilege(current_user, 'public.audit_log', 'INSERT') THEN
-    RAISE EXCEPTION 'migration 872: % (the definers'' owner) cannot INSERT audit_log (the Q2 row)', current_user;
-  END IF;
   -- No role that may not keep write (see WHO IS "THE OWNER") may write, by
   -- grant, by column, via PUBLIC or via membership. A role that inherits
   -- pg_write_all_data's or another writer's rights is not a grant this
@@ -818,28 +875,42 @@ BEGIN
   END LOOP;
 END $$;
 
--- The same, AS app_user, by outcome: every write is refused before any row
--- is read (plpgsql, one savepoint per probe — a caught 42501 still aborts).
-SET LOCAL ROLE app_user;
+-- The same, AS each request-reachable role, by outcome: every write is
+-- refused before any row is read (plpgsql, one savepoint per probe — a caught
+-- 42501 still aborts). app_user always (the runner is a member everywhere);
+-- the others when they exist and the runner may SET ROLE to them — where it
+-- cannot (prod: postgres is not a member of platform_admin), the
+-- has_table_privilege assertions above are the check.
 DO $$
 DECLARE
+  v_probe pg_catalog.text;
   v_sql pg_catalog.text;
 BEGIN
-  FOREACH v_sql IN ARRAY ARRAY[
-      'INSERT INTO public.approval_requests (document_type, document_id, requested_by) SELECT ''x'', gen_random_uuid(), gen_random_uuid() WHERE false',
-      'UPDATE public.approval_requests SET status = ''approved'' WHERE false',
-      'DELETE FROM public.approval_requests WHERE false',
-      'SELECT 1 FROM public.approval_requests WHERE false FOR UPDATE'] LOOP
-    BEGIN
-      EXECUTE v_sql;
-      RAISE EXCEPTION 'migration 872: app_user may still run: %', v_sql USING ERRCODE = 'RA999';
-    EXCEPTION WHEN insufficient_privilege THEN
-      NULL; -- refused, as intended
-    END;
+  FOR v_probe IN
+    SELECT r.rolname FROM pg_catalog.pg_roles r
+    WHERE r.rolname IN ('app_user', 'platform_admin', 'anon', 'authenticated', 'service_role')
+      AND (r.rolname = 'app_user' OR pg_catalog.pg_has_role(current_user, r.oid, 'MEMBER')
+           OR (SELECT s.rolsuper FROM pg_catalog.pg_roles s WHERE s.rolname = current_user))
+    ORDER BY r.rolname
+  LOOP
+    EXECUTE pg_catalog.format('SET LOCAL ROLE %I', v_probe);
+    FOREACH v_sql IN ARRAY ARRAY[
+        'INSERT INTO public.approval_requests (document_type, document_id, requested_by) SELECT ''x'', gen_random_uuid(), gen_random_uuid() WHERE false',
+        'UPDATE public.approval_requests SET status = ''approved'' WHERE false',
+        'DELETE FROM public.approval_requests WHERE false',
+        'SELECT 1 FROM public.approval_requests WHERE false FOR UPDATE'] LOOP
+      BEGIN
+        EXECUTE v_sql;
+        RAISE EXCEPTION 'migration 872: % may still run: %', v_probe, v_sql USING ERRCODE = 'RA999';
+      EXCEPTION WHEN insufficient_privilege THEN
+        NULL; -- refused, as intended
+      END;
+    END LOOP;
+    IF v_probe = 'app_user' AND NOT pg_catalog.has_table_privilege('public.approval_requests', 'SELECT') THEN
+      RAISE EXCEPTION 'migration 872: app_user cannot read approval_requests';
+    END IF;
+    RESET ROLE;
   END LOOP;
-  IF NOT pg_catalog.has_table_privilege('public.approval_requests', 'SELECT') THEN
-    RAISE EXCEPTION 'migration 872: app_user cannot read approval_requests';
-  END IF;
 END $$;
-RESET ROLE;
 DROP FUNCTION pg_temp.n1_may_keep_write(pg_catalog.oid, pg_catalog.oid);
+DROP FUNCTION pg_temp.n1_never_exempt(pg_catalog.oid);
