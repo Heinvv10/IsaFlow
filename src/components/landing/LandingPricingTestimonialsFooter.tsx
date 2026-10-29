@@ -1,5 +1,5 @@
 import { Check, Star, ChevronDown, ArrowRight } from 'lucide-react';
-import { APP_URL, PRICING_TIERS, FAQ_ITEMS } from './landingData';
+import { APP_URL, PRICING_TIERS, FAQ_ITEMS, LINKEDIN_URL, X_URL } from './landingData';
 
 interface FAQProps {
   openFaq: number | null;
@@ -154,6 +154,8 @@ export function LandingFooter() {
             <a href="/privacy" className="hover:text-white transition-colors">Privacy</a>
             <a href="/terms" className="hover:text-white transition-colors">Terms</a>
             <a href="/security" className="hover:text-white transition-colors">Security</a>
+            <a href={LINKEDIN_URL} target="_blank" rel="noopener noreferrer" aria-label="ISAFlow on LinkedIn (opens in a new tab)" className="hover:text-white transition-colors">LinkedIn</a>
+            <a href={X_URL} target="_blank" rel="noopener noreferrer" aria-label="ISAFlow on X (opens in a new tab)" className="hover:text-white transition-colors">X</a>
             <a href={`${APP_URL}/login`} className="hover:text-white transition-colors">Sign In</a>
           </div>
         </div>

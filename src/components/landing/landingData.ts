@@ -55,15 +55,18 @@ export const BRAND = {
   freeTrialDays: 30,
 } as const;
 
+export const LINKEDIN_URL = 'https://www.linkedin.com/company/isaflow';
+export const X_URL = 'https://x.com/ISAFlowZA';
+
 // External profiles linked from Organization.sameAs to help AI engines and
 // search bots triangulate on the correct entity. Populate as each profile
 // goes live — leaving stale/fake URLs here makes disambiguation worse.
 export const BRAND_SAME_AS: string[] = [
-  // 'https://www.linkedin.com/company/isaflow/',
+  LINKEDIN_URL,
+  X_URL,
   // 'https://www.wikidata.org/wiki/Q...',
   // 'https://www.capterra.co.za/software/.../isaflow',
   // 'https://www.g2.com/products/isaflow',
-  // 'https://x.com/isaflow',
 ];
 
 export const FEATURE_PILLARS: FeaturePillar[] = [

@@ -4,7 +4,7 @@ import { BRAND, BRAND_SAME_AS, FAQ_ITEMS } from '@/components/landing/landingDat
 const ORG_ID = `${BRAND.url}#organization`;
 const APP_ID = `${BRAND.url}#software`;
 
-function buildGraph() {
+export function buildGraph() {
   const nodes: Record<string, unknown>[] = [
     {
       '@type': 'Organization',
