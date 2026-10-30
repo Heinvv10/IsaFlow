@@ -45,4 +45,11 @@ describe('trackedVariance keeps the engine-retained lines', () => {
     expect(out.unbudgeted).toHaveLength(0);
     expect(out.universeTotal).toBe(1);
   });
+
+  it('a line the engine keeps only for its projection (no window figure) is not a comparator line', () => {
+    const projOnly = { ...line('5500', 'unbudgeted', null, 0), projected: 120, fyBudget: 300 };
+    const out = trackedVariance(range([projOnly, line('5200', 'budgeted', 100, 80)]));
+    expect(out.lines.map((l) => l.account_code)).toEqual(['5200']);
+    expect(out.universeTotal).toBe(1);
+  });
 });

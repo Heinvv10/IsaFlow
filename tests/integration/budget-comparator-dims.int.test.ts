@@ -57,8 +57,11 @@ describe('the comparator filter = the engine', () => {
       expect([line.account_code, line.actual_amount, line.budgeted, line.budgeted ? line.budget_amount : null])
         .toEqual([e.accountCode, e.actual, e.budget !== null, e.budget]);
     }
-    // Every engine line with a figure is in the facade's lines.
-    const printed = want.lines.filter((l) => l.budget !== null || l.actual !== 0).map((l) => l.accountId).sort();
+    // Every engine line that speaks for the window is in the facade's lines: a figure, a partial
+    // budget, or a budget above the filter (its "—" has a reason; trackingBands `speaks`).
+    const printed = want.lines
+      .filter((l) => l.budget !== null || l.actual !== 0 || l.partialBudget || l.budgetVerdict === 'above-filter')
+      .map((l) => l.accountId).sort();
     expect(got.lines.map((l) => l.account_id).sort()).toEqual(printed);
     expect(got.unallocatedBudget).toEqual(want.notices.unallocatedBudget);
     expect(got.version).toEqual(want.version);

@@ -53,7 +53,7 @@ const minus = (x: number | null, y: number | null): number | null => (x === null
  * two pages (the report keeps them, the range does not) would disagree. The FY budget is judged over every
  * line the report keeps (R11): there the projection IS the question.
  */
-const speaks = (l: TrackingLine): boolean => l.actual !== 0 || l.budget !== null || l.partialBudget || l.budgetVerdict === 'above-filter';
+export const speaks = (l: TrackingLine): boolean => l.actual !== 0 || l.budget !== null || l.partialBudget || l.budgetVerdict === 'above-filter';
 
 function sumLines(lines: readonly TrackingLine[], unallocatedAbsent: boolean): Sums {
   const cents = (v: number | null) => (v === null ? 0 : toCents(v));
