@@ -80,7 +80,8 @@
  *
  * Retirement fund contributions (PAYE 4c, retirementFund.ts): the deduction
  * comes off the annual equivalent before the tables, rebates and credits. C =
- * contributions to date (deductions coded 4001/4003/4006, ytd included),
+ * contributions to date (deductions coded 4001/4003/4006, ytd included, a
+ * reversal netted before C is floored at nil),
  * annualised over the same n as the pay (C × 12 ÷ n; with n = 0, as they
  * stand); remuneration = AE + all annual payments to date, both BEFORE the
  * deduction (the s11F base); D = allowedRetirementDeduction(C × 12 ÷ n,
@@ -165,7 +166,9 @@ export function calculateCumulativePaye(input: CumulativePayeInput): CumulativeP
   const annualNow = Math.max(0, input.annualPayments);
 
   // The retirement fund deduction, on annual figures before it (see the header).
-  const contributions = Math.max(0, ytd.retirementContributions ?? 0) + Math.max(0, input.retirementContributions ?? 0);
+  // Netted before the floor (review #891 round 4): a negative contribution reverses an earlier one, as the
+  // certificate's 4001/4003/4006 totals net them; flooring each period on its own kept the reversed deduction.
+  const contributions = Math.max(0, (ytd.retirementContributions ?? 0) + (input.retirementContributions ?? 0));
   const annualise = (toDate: number) => (periods > 0 ? (toDate * PERIODS_IN_YEAR) / periods : toDate);
   // The 27.5% base is taxable income "before allowing any deduction under ss11F, 6quat(1C) and 18A" (G21 (2027)
   // p. 10): donations (4030), deducted from regularTaxable, are added back to it.
