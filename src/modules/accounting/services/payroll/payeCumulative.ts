@@ -91,7 +91,8 @@
  * the year's liability is tax(remuneration − D), the s11F year. Should D
  * exceed AE (an annual payment over 2.6 × the annual pay), the excess comes off
  * the annual payments in full, never below nil and never past the contributions
- * to date or the cap × n ÷ 12 (each less the AE part × n ÷ 12). Donations (4030, s18A) are added back to the
+ * to date or the cap × the periods paid ÷ 12 (each less the AE part × n ÷ 12;
+ * the periods paid are those with periodic pay or an annual payment). Donations (4030, s18A) are added back to the
  * base (G21 2027 p. 10). The line records the deduction inside
  * the liability to date ((D − excess) × n ÷ 12 + excess) less what the earlier
  * lines recorded (ytd.retirementDeduction), as the credits are recorded.
@@ -177,11 +178,13 @@ export function calculateCumulativePaye(input: CumulativePayeInput): CumulativeP
     annualise(contributions), annualEquivalent + annualise(donations) + annualBefore + annualNow, input.taxYear);
   // The part off the annual equivalent is weighted n ÷ 12; the rest comes off the annual payments in full, but
   // never past what was contributed to date (review #891: an unlimited excess deducted more than was paid), nor
-  // past the cap × n ÷ 12, "at any time during the year" (G21 (2027) p. 10; review #891 round 2). A period paid
-  // only an annual payment counts as one.
+  // past the cap × the periods paid ÷ 12, "at any time during the year" (G21 (2027) p. 10; review #891 round 2).
+  // The periods paid count every period with taxable remuneration, periodic or annual (review #891 round 5: four
+  // annual-only months advance the cap four months, not one); n, the annualisation denominator, stays periodic.
   const offPeriodic = Math.min(deduction, annualEquivalent);
   const periodicToDate = (offPeriodic * periods) / PERIODS_IN_YEAR;
-  const capToDate = (getTaxYearConfig(input.taxYear).retirementDeductionCap * Math.max(periods, 1)) / PERIODS_IN_YEAR;
+  const paidPeriods = (ytd.paidPeriods ?? ytd.periods) + (hasPeriodic || annualNow > 0 ? 1 : 0);
+  const capToDate = (getTaxYearConfig(input.taxYear).retirementDeductionCap * paidPeriods) / PERIODS_IN_YEAR;
   const offAnnual = Math.max(0, Math.min(deduction - offPeriodic, annualBefore + annualNow,
     contributions - periodicToDate, capToDate - periodicToDate));
   const taxedAE = annualEquivalent - offPeriodic;

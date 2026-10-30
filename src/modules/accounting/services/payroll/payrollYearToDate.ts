@@ -10,6 +10,9 @@
  * deduction trues up to exactly those.
  *
  * - periods: lines with periodic pay (a severance-only line has none);
+ * - paidPeriods: lines with periodic pay or an annual payment, the periods
+ *   paid that limit the retirement fund cap to date (payeCumulative; review
+ *   #891 round 5), counted by the same rule for pre-948 lines;
  * - periodicTaxable / annualPayments: the line's periodic_taxable /
  *   annual_taxable (migration 913). A line written before 913 has NULLs, and
  *   its split is derived from the stored breakdown: annual payments = its
@@ -80,6 +83,7 @@ export async function loadPayeYearToDate(
     )
     SELECT employee_id,
            COUNT(*) FILTER (WHERE periodic > 0)::int AS periods,
+           COUNT(*) FILTER (WHERE periodic > 0 OR annual > 0)::int AS paid_periods,
            -- Pre-948 lines' stored split: their taxable retirement deduction is added back to it.
            jsonb_object_agg(line_id::text, jsonb_build_array(periodic, annual)) FILTER (WHERE pre_948) AS legacy_lines,
            SUM(periodic)::numeric AS periodic,
@@ -105,6 +109,7 @@ export async function loadPayeYearToDate(
     const addedPeriodic: Record<string, number> = {};
     let addPeriodic = 0;
     let addAnnual = 0;
+    let paidRestored = 0;
     for (const [id, split] of Object.entries((r.legacy_lines ?? {}) as Record<string, unknown[]>)) {
       const stored = { periodic: Number(split[0]), annual: Number(split[1]) };
       if (stored.periodic <= 0) unpaid[id] = stored.periodic;
@@ -114,9 +119,13 @@ export async function loadPayeYearToDate(
       addedPeriodic[id] = add.periodic;
       addPeriodic += add.periodic;
       addAnnual += add.annual;
+      // A line the old deduction took to nil on both sides is a period paid again if the add-back restores either.
+      if (stored.periodic <= 0 && stored.annual <= 0
+        && (stored.periodic + add.periodic > 0 || stored.annual + add.annual > 0)) paidRestored += 1;
     }
     return [String(r.employee_id), {
       periods: yearToDatePeriods(Number(r.periods), unpaid, addedPeriodic),
+      paidPeriods: Number(r.paid_periods) + paidRestored,
       periodicTaxable: round2(Number(r.periodic) + addPeriodic),
       annualPayments: round2(Number(r.annual) + addAnnual),
       tablePaye: round2(Number(r.table_paye)),

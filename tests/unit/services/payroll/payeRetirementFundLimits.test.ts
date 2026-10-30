@@ -4,7 +4,8 @@
  * - The cap switches with the tax year: R350 000 for 2026 (SARS PAYE-GEN-01-G20 (2026) p. 5), R430 000 for
  *   2027 (PAYE-GEN-01-G21 (2027) p. 5, p. 10).
  * - A leaver: the cap "at any time during the year" is limited to the period paid (G21 (2027) p. 10), so six
- *   months take at most half the year's cap.
+ *   months take at most half the year's cap. A period paid only an annual payment is a period paid too (round 5),
+ *   while the annual equivalent stays annualised over the periods with periodic pay.
  * - The 27.5% base is "taxable income before allowing any deduction under ss11F, 6quat(1C) and 18A" (G21 (2027)
  *   p. 10): a donation (4030, s18A) does not shrink it.
  * Hand figures: 2026 table = 2025's (taxTables.ts): 1 817 001+ at 644 489 + 45%, rebate 17 235; 2027: 1 878 601+
@@ -29,7 +30,8 @@ function year(months: Month[], taxYear = 2027) {
     const total = r2(r.regular.monthlyPaye + r.annualPaymentPaye);
     ytd = {
       ...ytd,
-      periods: ytd.periods + (m.salary > 0 ? 1 : 0), periodicTaxable: ytd.periodicTaxable + m.salary - (m.donation ?? 0),
+      periods: ytd.periods + (m.salary > 0 ? 1 : 0),
+      paidPeriods: (ytd.paidPeriods ?? 0) + (m.salary > 0 || (m.bonus ?? 0) > 0 ? 1 : 0), periodicTaxable: ytd.periodicTaxable + m.salary - (m.donation ?? 0),
       annualPayments: ytd.annualPayments + (m.bonus ?? 0), tablePaye: r2(ytd.tablePaye + total),
       retirementContributions: r2((ytd.retirementContributions ?? 0) + m.contribution),
       retirementDeduction: r2((ytd.retirementDeduction ?? 0) + r.retirementDeduction),
@@ -58,7 +60,7 @@ describe('s11F limits in the cumulative PAYE', () => {
       }));
       let paid = 0;
       for (const [i, m] of year(months).entries()) {
-        if (months[i]!.salary > 0) paid += 1;
+        if (months[i]!.salary > 0 || (months[i]!.bonus ?? 0) > 0) paid += 1;
         const at = `seed ${seed} month ${i + 1}`;
         expect(m.deductedToDate, at).toBeLessThanOrEqual(m.contributedToDate + 0.01);
         // "At any time during the year" at most the cap × the periods paid ÷ 12 (G21 (2027) p. 10).
@@ -87,6 +89,32 @@ describe('s11F limits in the cumulative PAYE', () => {
     // = 666 339 + 45% × 95 566.67 = 709 344.00 − 17 820 = 691 524.00, all of it the bonus's.
     const m = year([{ salary: 10_000, contribution: 500_000, bonus: 2_000_000 }])[0]!;
     expect([m.deductedToDate, m.regular.monthlyPaye, m.annualPaymentPaye]).toEqual([35_833.33, 0, 691_524]);
+  });
+
+  it('annual-only months advance the cap: four of R300 000 with R60 000 RA deduct 143 333.33, not 35 833.33 (review #891 round 5)', () => {
+    // No periodic pay, so contributions and base are taken as they stand: month 4, C 240 000, base 27.5% × 1 200 000
+    // = 330 000, D 240 000, all off the annual payments, limited to 430 000 × 4 ÷ 12 = 143 333.33 (each month
+    // records 35 833.33). tax(1 200 000 − 143 333.33 = 1 056 666.67) = 259 783 + 41% × 169 666.67 = 329 346.33
+    // − 17 820 = 311 526.33 to date. Held at one month's cap it was tax(1 164 166.67) = 355 601.33: 44 075 more.
+    const months = year(Array(4).fill({ salary: 0, contribution: 60_000, bonus: 300_000 }));
+    expect(months.map(m => m.retirementDeduction)).toEqual([35_833.33, 35_833.34, 35_833.33, 35_833.33]);
+    expect(months[3]!.deductedToDate).toBe(143_333.33);
+    expect(months.map(m => m.periods)).toEqual([0, 0, 0, 0]);
+    expect(r2(months.reduce((t, m) => t + m.total, 0))).toBe(311_526.33);
+  });
+
+  it('a mixed year: an annual-only month between salary months is a period paid, not a period of pay (review #891 round 5)', () => {
+    // March R10 000, no RA. April R2 000 000 bonus only, R500 000 RA: n 1, AE 120 000; D 430 000 (27.5% × 2 120 000
+    // = 583 000, capped); 120 000 off AE (10 000 to date), the rest off the bonus to 430 000 × 2 ÷ 12 = 71 666.67.
+    // May R10 000: n 2, AE still 120 000 (not ÷ 3); to date 120 000 × 2 ÷ 12 = 20 000 + 87 500 = 107 500.
+    const months = year([
+      { salary: 10_000, contribution: 0 },
+      { salary: 0, contribution: 500_000, bonus: 2_000_000 },
+      { salary: 10_000, contribution: 0 },
+    ]);
+    expect(months.map(m => m.periods)).toEqual([1, 1, 2]);
+    expect(months.map(m => m.annualEquivalent)).toEqual([120_000, 120_000, 120_000]);
+    expect(months.map(m => m.deductedToDate)).toEqual([0, 71_666.67, 107_500]);
   });
 
   it('a donation (4030, s18A) does not shrink the 27.5% base: R20 000, R1 000 donated, R8 000 RA deducts 5 500', () => {

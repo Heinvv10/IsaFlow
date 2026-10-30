@@ -88,7 +88,7 @@ describe('loadPayeYearToDate with a pre-948 line reduced to nil', () => {
     // 1: the year-to-date lines (March nil after a R20 000 taxable RA, April R20 000); 2: the retirement record.
     sqlMock
       .mockResolvedValueOnce([{
-        employee_id: EMP, periods: 1, legacy_lines: { 'line-march': ['0.00', '0.00'] },
+        employee_id: EMP, periods: 1, paid_periods: 1, legacy_lines: { 'line-march': ['0.00', '0.00'] },
         periodic: '20000', annual: '0', table_paye: '2000', medical_credit: '0', additional_medical_credit: '0',
       }])
       .mockResolvedValueOnce([{
@@ -97,6 +97,7 @@ describe('loadPayeYearToDate with a pre-948 line reduced to nil', () => {
       }]);
     const ytd = (await loadPayeYearToDate(COMPANY, RUN, { year: 2026, month: 5 }, [EMP])).get(EMP)!;
     expect(ytd.periods).toBe(2);
+    expect(ytd.paidPeriods).toBe(2);
     expect(ytd.periodicTaxable).toBe(40_000);
     expect(ytd.annualPayments).toBe(0);
   });
@@ -104,7 +105,7 @@ describe('loadPayeYearToDate with a pre-948 line reduced to nil', () => {
   it('puts the Codex example back as 20 000 periodic / 100 000 annual, still a period', async () => {
     sqlMock
       .mockResolvedValueOnce([{
-        employee_id: EMP, periods: 0, legacy_lines: { 'line-march': ['0.00', '90000.00'] },
+        employee_id: EMP, periods: 0, paid_periods: 1, legacy_lines: { 'line-march': ['0.00', '90000.00'] },
         periodic: '0', annual: '90000', table_paye: '20000', medical_credit: '0', additional_medical_credit: '0',
       }])
       .mockResolvedValueOnce([{
@@ -112,18 +113,48 @@ describe('loadPayeYearToDate with a pre-948 line reduced to nil', () => {
         legacy_by_line: { 'line-march': { taxable: '30000', annual: '100000', excess: '10000' } }, donations: '0',
       }]);
     const ytd = (await loadPayeYearToDate(COMPANY, RUN, { year: 2026, month: 4 }, [EMP])).get(EMP)!;
-    expect(ytd).toMatchObject({ periods: 1, periodicTaxable: 20_000, annualPayments: 100_000 });
+    expect(ytd).toMatchObject({ periods: 1, paidPeriods: 1, periodicTaxable: 20_000, annualPayments: 100_000 });
   });
 
   it('still counts no period for a nil line the record has nothing for', async () => {
     sqlMock
       .mockResolvedValueOnce([{
-        employee_id: EMP, periods: 1, legacy_lines: { 'line-severance': [0, 0] },
+        employee_id: EMP, periods: 1, paid_periods: 1, legacy_lines: { 'line-severance': [0, 0] },
         periodic: '20000', annual: '0', table_paye: '2000', medical_credit: '0', additional_medical_credit: '0',
       }])
       .mockResolvedValueOnce([]);
     const ytd = (await loadPayeYearToDate(COMPANY, RUN, { year: 2026, month: 5 }, [EMP])).get(EMP)!;
     expect(ytd.periods).toBe(1);
+    expect(ytd.paidPeriods).toBe(1);
     expect(ytd.periodicTaxable).toBe(20_000);
+  });
+
+  it('counts an annual-only line a period paid but not a period of pay (review #891 round 5)', async () => {
+    // March: bonus only (annual 300 000), stored by 948; April: salary R20 000.
+    sqlMock
+      .mockResolvedValueOnce([{
+        employee_id: EMP, periods: 1, paid_periods: 2, legacy_lines: null,
+        periodic: '20000', annual: '300000', table_paye: '90000', medical_credit: '0', additional_medical_credit: '0',
+      }])
+      .mockResolvedValueOnce([]);
+    const ytd = (await loadPayeYearToDate(COMPANY, RUN, { year: 2026, month: 5 }, [EMP])).get(EMP)!;
+    expect(ytd).toMatchObject({ periods: 1, paidPeriods: 2 });
+    const query = (sqlMock.mock.calls[0]![0] as TemplateStringsArray).join('?');
+    expect(query).toMatch(/COUNT\(\*\) FILTER \(WHERE periodic > 0 OR annual > 0\)::int AS paid_periods/);
+  });
+
+  it('restores a pre-948 bonus-only line its legacy deduction took to nil as a period paid, not a period of pay', async () => {
+    // March: R100 000 bonus only, a R100 000 taxable RA took it to nil (stored 0 / 0); the add-back restores the bonus.
+    sqlMock
+      .mockResolvedValueOnce([{
+        employee_id: EMP, periods: 1, paid_periods: 1, legacy_lines: { 'line-march': ['0.00', '0.00'] },
+        periodic: '20000', annual: '0', table_paye: '2000', medical_credit: '0', additional_medical_credit: '0',
+      }])
+      .mockResolvedValueOnce([{
+        employee_id: EMP, pension: '0', provident: '0', annuity: '100000', contributions: '100000', deduction: '0',
+        legacy_by_line: { 'line-march': { taxable: '100000', annual: '100000', excess: '100000' } }, donations: '0',
+      }]);
+    const ytd = (await loadPayeYearToDate(COMPANY, RUN, { year: 2026, month: 5 }, [EMP])).get(EMP)!;
+    expect(ytd).toMatchObject({ periods: 1, paidPeriods: 2, periodicTaxable: 20_000, annualPayments: 100_000 });
   });
 });

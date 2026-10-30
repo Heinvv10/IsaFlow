@@ -87,7 +87,7 @@ describe('pre-948 lines in the year to date', () => {
     const ytd = async (f: SeveranceFixture) => (await loadPayeYearToDate(f.company, crypto.randomUUID(), { year: 2026, month: 5 }, [f.employee])).get(f.employee)!;
     const a = await ytd(recorded.f);
     const b = await ytd(legacy.f);
-    expect(a).toMatchObject({ periodicTaxable: 60_000, retirementContributions: 8_000, retirementDeduction: 8_000 });
+    expect(a).toMatchObject({ periods: 2, paidPeriods: 2, periodicTaxable: 60_000, retirementContributions: 8_000, retirementDeduction: 8_000 });
     // The legacy lines recorded only the RA the old calculator deducted (2 × 1 000): the record differs, the tax does not.
     expect({ ...b, retirementDeduction: 0 }).toEqual({ ...a, retirementDeduction: 0 });
     expect(b.retirementDeduction).toBe(2_000);
