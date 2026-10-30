@@ -31,6 +31,7 @@ import { UsageError, formatField } from './easyFileFields';
 import type { EmployeeInput } from './easyFileExportService';
 import { birthFromIdNumber, localCCYYMMDD } from './easyFileEmployeeFacts';
 import { getAge } from './payeEngine';
+import { formatMoney } from '@/lib/money/formatMoney';
 
 export interface MedicalCertificateInput {
   /** Medical scheme fees paid through payroll in the year (4005). */
@@ -100,8 +101,8 @@ export function nilTaxReason(emp: EmployeeInput): '02' | '04' | '08' {
     ? 'and the tax threshold is not known (it needs the employee\'s age, from the date of birth or ID number, and the tax tables of that year), '
     : `which is above the tax threshold of R${emp.taxThreshold.toFixed(2)}, `;
   const pay = retirement > 0
-    ? `R${income.toFixed(2)} (R${balance.toFixed(2)} after the retirement fund deduction of R${retirement.toFixed(2)}) `
-    : `R${income.toFixed(2)} `;
+    ? `${formatMoney(income)} (${formatMoney(balance)} after the retirement fund deduction of ${formatMoney(retirement)}) `
+    : `${formatMoney(income)} `;
   throw new UsageError(`${who}: no PAYE was deducted on ${pay}${why}`
     + (lumpSums.length > 0 ? 'beside a nil-tax directive, ' : '')
     + 'so no reason for non-deduction (4150) can be stated: 02 and 04 are only for pay under the threshold, and 08 (medical credits) '

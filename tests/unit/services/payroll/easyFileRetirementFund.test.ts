@@ -101,7 +101,7 @@ describe('PR #891 round 6: 4150 counts the s11F deduction', () => {
       ...nil,
       grossSalary3601: 150_000,
       retirementFund: { pension4001: 60_000, provident4003: 0, annuity4006: 0, allowedDeduction: 41_250 },
-    })).toThrow(/R150000\.00 \(R108750\.00 after the retirement fund deduction of R41250\.00\) which is above the tax threshold/);
+    })).toThrow(/R 150 000\.00 \(R 108 750\.00 after the retirement fund deduction of R 41 250\.00\) which is above the tax threshold/);
   });
 
   it('a deduction that does not bring the pay under the threshold still needs 08 (a medical credit above nil)', () => {
@@ -110,7 +110,7 @@ describe('PR #891 round 6: 4150 counts the s11F deduction', () => {
       grossSalary3601: 144_000,
       retirementFund: { pension4001: 12_000, provident4003: 0, annuity4006: 0, allowedDeduction: 12_000 },
     };
-    expect(() => buildEmployeeRecord(above)).toThrow(/R132000\.00 after the retirement fund deduction/);
+    expect(() => buildEmployeeRecord(above)).toThrow(/R 132 000\.00 after the retirement fund deduction/);
     const lines = buildEmployeeRecord({
       ...above,
       medical: { fees: 24_000, credit: 8_016, additionalCredit: 0, age65OrOlder: false, recorded: true },

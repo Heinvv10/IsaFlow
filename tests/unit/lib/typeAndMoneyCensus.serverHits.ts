@@ -64,7 +64,7 @@ export const SERVER_HITS: Record<string, number> = {
   "src/modules/accounting/services/gl/yearEndJournalPoster.ts": 1,
   "src/modules/accounting/services/packs/figures/packWaterfallIntegrity.ts": 1,
   "src/modules/accounting/services/packs/pages/packPeriodLabel.ts": 2,
-  "src/modules/accounting/services/payroll/easyFileMedicalFields.ts": 3,
+  "src/modules/accounting/services/payroll/easyFileMedicalFields.ts": 2,
   "src/modules/accounting/services/payroll/etiEngine.ts": 1,
   "src/modules/accounting/services/payroll/payrollCalculator.ts": 2,
   "src/modules/accounting/services/payroll/payrollJournalBuilder.ts": 2,
