@@ -16,9 +16,10 @@
  *   limit: a component deleted since counts nothing, one retyped counts by its
  *   new type. Such a line was taxed by the calculator before 4c: an item
  *   flagged taxable was deducted uncapped (already inside its
- *   periodic_taxable), one flagged non-taxable not at all. `legacyTaxable`
- *   says how much to add back to its periodic pay, and counts as the
- *   deduction it recorded.
+ *   periodic_taxable, any excess off its annual payments), one flagged
+ *   non-taxable not at all. `legacyLines` gives, by line, what the year to
+ *   date needs to undo that (legacyRetirementAddBack), and the taxable-flagged
+ *   ones count as the deduction it recorded.
  * Donations: items coded 4030 flagged taxable on a deduction (s18A), for the
  * s11F base, which is taken before them (G21 (2027) p. 10).
  *
@@ -36,12 +37,20 @@ export interface RetirementRecord extends RetirementContributions {
   contributions: number;
   /** The deduction the lines recorded (retirement_deduction, else a pre-948 line's taxable-flagged contributions). */
   deduction: number;
-  /** Pre-948 lines' taxable-flagged contributions: already deducted from their periodic_taxable, to add back. */
-  legacyTaxable: number;
-  /** The same, by line id (only lines with some), so the year to date can tell which lines had periodic pay before it. */
-  legacyTaxableByLine: Record<string, number>;
+  /** Pre-948 lines with taxable-flagged contributions (already deducted by the old calculator), by line id. */
+  legacyLines: Record<string, LegacyRetirementLine>;
   /** Donations (4030) deducted as taxable deductions. */
   donations: number;
+}
+
+/** A pre-948 line, from its breakdown, as the calculator before 4c split it. */
+export interface LegacyRetirementLine {
+  /** Its taxable-flagged contributions: what the old calculator deducted, to add back. */
+  taxable: number;
+  /** Its taxable annual payments (3605 earnings, netted, floored at nil as the old calculator did). */
+  annual: number;
+  /** All its taxable deductions less its taxable periodic pay (net of a negative annual payment). */
+  excess: number;
 }
 
 const round2 = (n: number): number => Math.round(n * 100) / 100;
@@ -65,12 +74,17 @@ export async function loadRetirementRecord(
                COALESCE(SUM(i.amount) FILTER (WHERE i.counted AND i.code = '4006'), 0) AS annuity,
                COALESCE(SUM(i.amount) FILTER (WHERE i.counted AND i.code = ANY(${codes}::text[])), 0) AS breakdown_all,
                COALESCE(SUM(i.amount) FILTER (WHERE i.counted AND i.code = ANY(${codes}::text[]) AND i.taxable), 0) AS breakdown_taxable,
-               COALESCE(SUM(i.amount) FILTER (WHERE i.code = '4030' AND i.taxable AND i.deduction IS NOT FALSE), 0) AS donations
+               COALESCE(SUM(i.amount) FILTER (WHERE i.code = '4030' AND i.taxable AND i.deduction IS NOT FALSE), 0) AS donations,
+               -- The old calculator's inputs (payrollCalculator before 4c), for a pre-948 line's add-back.
+               COALESCE(SUM(i.amount) FILTER (WHERE i.deduction AND i.taxable), 0) AS taxable_deductions,
+               COALESCE(SUM(i.amount) FILTER (WHERE i.earning AND i.taxable AND COALESCE(i.code, '') <> '3605' AND COALESCE(i.code, '') !~ '^39[0-9]{2}$'), 0) AS periodic_earnings,
+               COALESCE(SUM(i.amount) FILTER (WHERE i.earning AND i.taxable AND i.code = '3605'), 0) AS annual_earnings
         FROM (
           SELECT regexp_replace(item->>'sarsSourceCode', '^[ \t\r\n]+|[ \t\r\n]+$', '', 'g') AS code,
                  (item->>'amount')::numeric AS amount,
                  COALESCE((item->>'isTaxable')::boolean, false) AS taxable,
                  pc.component_type = 'deduction' AS deduction,
+                 pc.component_type = 'earning' AS earning,
                  CASE WHEN l.retirement_contributions IS NOT NULL THEN COALESCE((item->>'retirementContribution')::boolean, false)
                       ELSE COALESCE(pc.component_type = 'deduction', false) END AS counted
           FROM jsonb_array_elements(CASE WHEN jsonb_typeof(l.component_breakdown) = 'array' THEN l.component_breakdown ELSE '[]'::jsonb END) AS item
@@ -86,8 +100,11 @@ export async function loadRetirementRecord(
            SUM(pension)::numeric AS pension, SUM(provident)::numeric AS provident, SUM(annuity)::numeric AS annuity,
            SUM(COALESCE(retirement_contributions, breakdown_all))::numeric AS contributions,
            SUM(COALESCE(retirement_deduction, breakdown_taxable))::numeric AS deduction,
-           COALESCE(SUM(breakdown_taxable) FILTER (WHERE retirement_contributions IS NULL), 0)::numeric AS legacy_taxable,
-           jsonb_object_agg(line_id::text, breakdown_taxable) FILTER (WHERE retirement_contributions IS NULL AND breakdown_taxable > 0) AS legacy_by_line,
+           jsonb_object_agg(line_id::text, jsonb_build_object(
+             'taxable', breakdown_taxable,
+             'annual', GREATEST(annual_earnings, 0),
+             'excess', taxable_deductions - (periodic_earnings + LEAST(annual_earnings, 0))
+           )) FILTER (WHERE retirement_contributions IS NULL AND breakdown_taxable > 0) AS legacy_by_line,
            SUM(donations)::numeric AS donations
     FROM line
     GROUP BY employee_id
@@ -98,8 +115,8 @@ export async function loadRetirementRecord(
     annuity4006: round2(Number(r.annuity)),
     contributions: round2(Number(r.contributions)),
     deduction: round2(Number(r.deduction)),
-    legacyTaxable: round2(Number(r.legacy_taxable)),
-    legacyTaxableByLine: Object.fromEntries(Object.entries((r.legacy_by_line ?? {}) as Record<string, unknown>).map(([id, v]) => [id, Number(v)])),
+    legacyLines: Object.fromEntries(Object.entries((r.legacy_by_line ?? {}) as Record<string, Record<string, unknown>>)
+      .map(([id, v]) => [id, { taxable: Number(v.taxable), annual: Number(v.annual), excess: Number(v.excess) }])),
     donations: round2(Number(r.donations)),
   }]));
 }

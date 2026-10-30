@@ -26,10 +26,12 @@
  * - retirementContributions / retirementDeduction / donations: by the one
  *   rule for them (payrollRetirementRecord, migration 948, PAYE 4c): a line
  *   before 948 from its breakdown, and its taxable-flagged contributions,
- *   which the old calculator took off its periodic_taxable, are added back to
- *   periodicTaxable, and such a line whose deduction took all its stored
- *   periodic pay counts as a period again (yearToDatePeriods). Production had no such line in
- *   tax year 2027 (read-only census 2026-10-26: 0 of 167 lines).
+ *   which the old calculator took off its periodic_taxable (any excess off
+ *   its annual payments), are added back where they came from
+ *   (legacyRetirementAddBack), and such a line whose deduction took all its
+ *   stored periodic pay counts as a period again (yearToDatePeriods).
+ *   Production had no such line in tax year 2027 (read-only census
+ *   2026-10-26: 0 of 167 lines).
  *
  * Every query is scoped by company_id.
  */
@@ -41,7 +43,7 @@ import { PAYE_TAX_YEAR_START_MONTH } from '@/modules/accounting/utils/payeTaxYea
 import { getTaxYear } from './taxTables';
 import type { PayeYearToDate, PayrollPeriod, ValidationResult } from './payrollTypes';
 import { loadMedicalRecord } from './payrollMedicalRecord';
-import { loadRetirementRecord } from './payrollRetirementRecord';
+import { loadRetirementRecord, type LegacyRetirementLine } from './payrollRetirementRecord';
 
 const round2 = (n: number): number => Math.round(n * 100) / 100;
 
@@ -57,7 +59,7 @@ export async function loadPayeYearToDate(
   const declarable: string[] = [...EMP201_DECLARABLE_STATUSES];
   const rows = (await sql`
     WITH split AS (
-      SELECT l.id AS line_id, l.employee_id, l.paye, b.directive_paye, l.medical_credit, l.additional_medical_credit,
+      SELECT l.id AS line_id, l.employee_id, l.paye, l.retirement_contributions IS NULL AS pre_948, b.directive_paye, l.medical_credit, l.additional_medical_credit,
              COALESCE(l.annual_taxable, LEAST(b.annual_3605, l.taxable_income)) AS annual,
              COALESCE(l.periodic_taxable, l.taxable_income - LEAST(b.annual_3605, l.taxable_income)) AS periodic
       FROM payroll_run_lines l
@@ -78,8 +80,8 @@ export async function loadPayeYearToDate(
     )
     SELECT employee_id,
            COUNT(*) FILTER (WHERE periodic > 0)::int AS periods,
-           -- Lines with no stored periodic pay: a pre-948 one may have had it before its taxable retirement deduction.
-           jsonb_object_agg(line_id::text, periodic) FILTER (WHERE periodic <= 0) AS unpaid_lines,
+           -- Pre-948 lines' stored split: their taxable retirement deduction is added back to it.
+           jsonb_object_agg(line_id::text, jsonb_build_array(periodic, annual)) FILTER (WHERE pre_948) AS legacy_lines,
            SUM(periodic)::numeric AS periodic,
            SUM(annual)::numeric AS annual,
            SUM(paye - directive_paye)::numeric AS table_paye,
@@ -99,10 +101,24 @@ export async function loadPayeYearToDate(
   const retirement = await loadRetirementRecord(companyId, before, employeeIds);
   return new Map(rows.map(r => {
     const fund = retirement.get(String(r.employee_id));
+    const unpaid: Record<string, number> = {};
+    const addedPeriodic: Record<string, number> = {};
+    let addPeriodic = 0;
+    let addAnnual = 0;
+    for (const [id, split] of Object.entries((r.legacy_lines ?? {}) as Record<string, unknown[]>)) {
+      const stored = { periodic: Number(split[0]), annual: Number(split[1]) };
+      if (stored.periodic <= 0) unpaid[id] = stored.periodic;
+      const legacy = fund?.legacyLines[id];
+      if (!legacy) continue;
+      const add = legacyRetirementAddBack(stored, legacy);
+      addedPeriodic[id] = add.periodic;
+      addPeriodic += add.periodic;
+      addAnnual += add.annual;
+    }
     return [String(r.employee_id), {
-      periods: yearToDatePeriods(Number(r.periods), (r.unpaid_lines ?? {}) as Record<string, unknown>, fund?.legacyTaxableByLine ?? {}),
-      periodicTaxable: round2(Number(r.periodic) + (fund?.legacyTaxable ?? 0)),
-      annualPayments: round2(Number(r.annual)),
+      periods: yearToDatePeriods(Number(r.periods), unpaid, addedPeriodic),
+      periodicTaxable: round2(Number(r.periodic) + addPeriodic),
+      annualPayments: round2(Number(r.annual) + addAnnual),
       tablePaye: round2(Number(r.table_paye)),
       medicalCredit: round2(Number(r.medical_credit)),
       additionalMedicalCredit: round2(Number(r.additional_medical_credit)),
@@ -115,17 +131,47 @@ export async function loadPayeYearToDate(
 }
 
 /**
+ * What a pre-948 line's taxable-flagged retirement contributions took off its
+ * stored split, to add back. The calculator before 4c (payrollCalculator
+ * before #891) took all taxable deductions D off periodic pay P, floored it
+ * at nil and took the excess off the annual payments A:
+ *   periodic = max(0, P - D), annual = max(0, A - max(0, D - P)).
+ * Undoing only the contributions R is that split with D - R. It needs the
+ * excess D - P, read from the stored split where it fixes it (periodic pay
+ * left: P - D = periodic; none, annual left: A - annual) and from the
+ * breakdown otherwise (at least A, as the annual was taken to nil). The add
+ * back is never more than R, so a contribution larger than all the pay
+ * restores only that pay.
+ */
+export function legacyRetirementAddBack(
+  stored: { periodic: number; annual: number },
+  legacy: LegacyRetirementLine,
+): { periodic: number; annual: number } {
+  const { taxable: r, annual: a } = legacy;
+  const excess = stored.periodic > 0 ? -stored.periodic
+    : stored.annual > 0 ? a - stored.annual
+      : Math.max(a, legacy.excess);
+  const periodic = (x: number) => Math.max(0, -x);
+  const annual = (x: number) => Math.max(0, a - Math.max(0, x));
+  return {
+    periodic: round2(periodic(excess - r) - periodic(excess)),
+    annual: round2(annual(excess - r) - annual(excess)),
+  };
+}
+
+/**
  * The periods to date: the lines with stored periodic pay, plus those without
  * whose pre-948 taxable retirement contributions, added back, restore some
- * (the old calculator took them off periodic_taxable, so a contribution as
- * large as the pay left it nil). A severance-only line stays no period.
+ * (legacyRetirementAddBack: the old calculator took them off periodic_taxable,
+ * so a contribution as large as the pay left it nil). A severance-only line
+ * stays no period.
  */
 export function yearToDatePeriods(
   withPeriodicPay: number,
   unpaidLines: Record<string, unknown>,
-  legacyTaxableByLine: Record<string, number>,
+  addedPeriodicByLine: Record<string, number>,
 ): number {
-  const restored = Object.entries(unpaidLines).filter(([id, periodic]) => Number(periodic) + (legacyTaxableByLine[id] ?? 0) > 0);
+  const restored = Object.entries(unpaidLines).filter(([id, periodic]) => Number(periodic) + (addedPeriodicByLine[id] ?? 0) > 0);
   return withPeriodicPay + restored.length;
 }
 
