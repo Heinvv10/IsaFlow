@@ -65,3 +65,57 @@ describe('PAYE 4c: 4001 / 4003 / 4006 on the certificate', () => {
     expect(buildEmployeeRecord(base).some(l => /^400[1-7],/.test(l))).toBe(false);
   });
 });
+
+/**
+ * PR #891 round 6: the nil-tax reason (4150) tests the balance of remuneration,
+ * 3601 + 3605 less the retirement fund deduction PAYE allowed, against the
+ * threshold. SARS G21 (2027) p. 10 "DEDUCTION TO DETERMINE THE BALANCE OF
+ * REMUNERATION" (s11F); p. 28 "earns remuneration which does not exceed the
+ * annual tax threshold (R99 000 if less than 65 years old ...)": "No
+ * employees' tax to be deducted". BRS V25.3.0 p. 109 has no s11F reason: 02
+ * "Earn less than the tax threshold" (UNVERIFIED that SARS accepts it here).
+ */
+describe('PR #891 round 6: 4150 counts the s11F deduction', () => {
+  const nil = { ...base, paye4102: 0, sdl4142: 0 };
+
+  it('R10 000 a month with R2 500 to an RA, no medical aid, under 65: an IT3(a) with 4150 = 02 [G21 (2027) p. 10, 28]', () => {
+    // R120 000 less the R30 000 deduction (under 27.5% of R120 000 = R33 000) = R90 000, under R99 000.
+    const lines = buildEmployeeRecord({
+      ...nil,
+      grossSalary3601: 120_000,
+      retirementFund: { pension4001: 0, provident4003: 0, annuity4006: 30_000, allowedDeduction: 30_000 },
+    });
+    expect(lines).toContain('3015,"IT3(a)"');
+    expect(lines).toContain('4150,02');
+    expect(lines).toContain('4006,30000');
+    expect(at(lines, '4102')).toBe(-1);
+    expect(validateCertificateTaxFields(lines)).toEqual([]);
+  });
+
+  it('the same pay with no deduction recorded is still refused: gross R120 000 is above R99 000', () => {
+    expect(() => buildEmployeeRecord({ ...nil, grossSalary3601: 120_000 })).toThrow(/above the tax threshold of R99000\.00/);
+  });
+
+  it('the allowed deduction counts, not the raw contributions: R60 000 paid but R41 250 allowed leaves R108 750, refused', () => {
+    expect(() => buildEmployeeRecord({
+      ...nil,
+      grossSalary3601: 150_000,
+      retirementFund: { pension4001: 60_000, provident4003: 0, annuity4006: 0, allowedDeduction: 41_250 },
+    })).toThrow(/R150000\.00 \(R108750\.00 after the retirement fund deduction of R41250\.00\) which is above the tax threshold/);
+  });
+
+  it('a deduction that does not bring the pay under the threshold still needs 08 (a medical credit above nil)', () => {
+    const above = {
+      ...nil,
+      grossSalary3601: 144_000,
+      retirementFund: { pension4001: 12_000, provident4003: 0, annuity4006: 0, allowedDeduction: 12_000 },
+    };
+    expect(() => buildEmployeeRecord(above)).toThrow(/R132000\.00 after the retirement fund deduction/);
+    const lines = buildEmployeeRecord({
+      ...above,
+      medical: { fees: 24_000, credit: 8_016, additionalCredit: 0, age65OrOlder: false, recorded: true },
+    });
+    expect(lines).toContain('4150,08');
+    expect(validateCertificateTaxFields(lines)).toEqual([]);
+  });
+});

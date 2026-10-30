@@ -66,21 +66,43 @@ export function medicalFieldLines(emp: EmployeeInput): { fees: (string | null)[]
 }
 
 /**
- * The 4150 reason of a certificate with no tax: 02 / 04 only for pay at or
- * under the tax threshold, 08 above it when a medical credit took the tax off
- * and is on the certificate; anything else has no reason this file can state.
+ * The 4150 reason of a certificate with no tax: 02 / 04 only for a balance of
+ * remuneration at or under the tax threshold, 08 above it when a medical
+ * credit took the tax off and is on the certificate; anything else has no
+ * reason this file can state.
+ *
+ * The balance of remuneration is 3601 + 3605 less the year's retirement fund
+ * deduction the PAYE allowed (retirementFund.allowedDeduction, the same figure
+ * payeCumulative used), not the raw contributions. SARS G21 (2027) p. 10,
+ * "DEDUCTION TO DETERMINE THE BALANCE OF REMUNERATION": the retirement fund
+ * contributions (Fourth Schedule para 2(4)(a), (b), (bA); s11F); p. 28: an
+ * employee who "earns remuneration which does not exceed the annual tax
+ * threshold (R99 000 if less than 65 years old / R153 250 if 65 years or
+ * older / R171 300 if 75 years or older)": "No employees' tax to be deducted".
+ * BRS V25.3.0 p. 109 (4150) has no reason for nil tax due to an s11F
+ * deduction; 02 is "Earn less than the tax threshold". 04 "is only valid from
+ * transaction year >= 2024 if directive information has been completed or
+ * ..." and 08 "is only valid ... if codes 4116 and/ or 4120 has been
+ * completed" (p. 61-62), so neither fits; 02 has no extra validation rule.
+ * UNVERIFIED (Isa, PR #891 round 6): that SARS accepts 02 for pay brought
+ * under the threshold by the s11F deduction; no SARS text says so outright.
  */
 export function nilTaxReason(emp: EmployeeInput): '02' | '04' | '08' {
   const income = Math.max(0, emp.grossSalary3601) + Math.max(0, emp.annualPayments3605 ?? 0);
+  const retirement = Math.min(income, Math.max(0, emp.retirementFund?.allowedDeduction ?? 0));
+  const balance = income - retirement;
   const lumpSums = emp.lumpSums ?? [];
-  if (emp.taxThreshold != null && income <= emp.taxThreshold) return lumpSums.length > 0 ? '04' : '02';
+  if (emp.taxThreshold != null && balance <= emp.taxThreshold) return lumpSums.length > 0 ? '04' : '02';
   const m = emp.medical;
   if (reportable(m) && (cents(m.credit) > 0 || (m.age65OrOlder && cents(m.additionalCredit) > 0))) return '08';
   const who = `${emp.surname} (certificate ${emp.certificateNumber})`;
   const why = emp.taxThreshold == null
     ? 'and the tax threshold is not known (it needs the employee\'s age, from the date of birth or ID number, and the tax tables of that year), '
     : `which is above the tax threshold of R${emp.taxThreshold.toFixed(2)}, `;
-  throw new UsageError(`${who}: no PAYE was deducted on R${income.toFixed(2)} ${why}`
+  const pay = retirement > 0
+    ? `R${income.toFixed(2)} (R${balance.toFixed(2)} after the retirement fund deduction of R${retirement.toFixed(2)}) `
+    : `R${income.toFixed(2)} `;
+  throw new UsageError(`${who}: no PAYE was deducted on ${pay}${why}`
     + (lumpSums.length > 0 ? 'beside a nil-tax directive, ' : '')
     + 'so no reason for non-deduction (4150) can be stated: 02 and 04 are only for pay under the threshold, and 08 (medical credits) '
     + `needs the medical scheme fees tax credit (4116) beside the medical aid contributions (4005). ${medicalGap(m)}`

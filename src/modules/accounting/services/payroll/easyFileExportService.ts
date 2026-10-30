@@ -94,8 +94,8 @@ export interface EmployeeInput {
   lumpSums?: LumpSumInput[];
   /**
    * The employee's tax threshold for the year (by age). An IT3(a) with reason 02
-   * ("earn less than the tax threshold") is written only when 3601 + 3605 is at
-   * or under it; without it, or above it, a certificate with no tax is refused.
+   * ("earn less than the tax threshold") only when 3601 + 3605 less the retirement deduction PAYE
+   * allowed is at or under it; else refused unless a medical credit gives 08 (nilTaxReason).
    */
   taxThreshold?: number;
   /** Medical scheme fees and credits (4005, 4116, 4120); absent = none reported. */

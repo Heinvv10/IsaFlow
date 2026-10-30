@@ -17,6 +17,12 @@ export interface RetirementContributions {
   pension4001: number;
   provident4003: number;
   annuity4006: number;
+  /**
+   * The year's retirement fund deduction the PAYE allowed (payrollRetirementRecord's `deduction`: the lines'
+   * retirement_deduction, else a pre-948 line's taxable-flagged contributions). Not a certificate field: only the
+   * balance of remuneration nilTaxReason tests against the threshold. Absent = none.
+   */
+  allowedDeduction?: number;
 }
 
 const field = (code: number, amount: number): string | null => (Math.floor(amount) > 0 ? formatField(code, amount, 'N') : null);

@@ -121,12 +121,14 @@ export async function loadRetirementRecord(
   }]));
 }
 
-/** The certificate's 4001 / 4003 / 4006 by employee (see loadRetirementRecord). */
+/** The certificate's 4001 / 4003 / 4006, and the deduction PAYE allowed (nilTaxReason), by employee (see loadRetirementRecord). */
 export async function loadRetirementContributions(
   companyId: string,
   bounds: { start: string; end: string },
   employeeIds: string[] | null = null,
 ): Promise<Map<string, RetirementContributions>> {
   const record = await loadRetirementRecord(companyId, bounds, employeeIds);
-  return new Map([...record].map(([id, r]) => [id, { pension4001: r.pension4001, provident4003: r.provident4003, annuity4006: r.annuity4006 }]));
+  return new Map([...record].map(([id, r]) => [id, {
+    pension4001: r.pension4001, provident4003: r.provident4003, annuity4006: r.annuity4006, allowedDeduction: r.deduction,
+  }]));
 }
