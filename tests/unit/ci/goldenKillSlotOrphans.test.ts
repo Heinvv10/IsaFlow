@@ -89,8 +89,14 @@ describe('stopOrphan re-checks the pid before each signal', () => {
   });
 
   it('escalates to SIGKILL for a process of the workspace that ignores SIGTERM', async () => {
-    const { ops, sent } = fakeOps([WS, WS], [true]);
+    const { ops, sent } = fakeOps([WS, WS], [...Array<boolean>(26).fill(true), false]);
     await expect(stopOrphan(4242, WS, ops)).resolves.toBe('stopped');
+    expect(sent).toEqual(['SIGTERM', 'SIGKILL']);
+  });
+
+  it('fails when SIGKILL does not stop the process', async () => {
+    const { ops, sent } = fakeOps([WS, WS], [true]);
+    await expect(stopOrphan(4242, WS, ops)).rejects.toThrow(/still alive after SIGKILL/);
     expect(sent).toEqual(['SIGTERM', 'SIGKILL']);
   });
 
@@ -198,20 +204,20 @@ describe('the script, against real listeners', () => {
     expect(outsider.exitCode === null && outsider.signalCode === null).toBe(true);
   }, 90_000);
 
-  it('does nothing, and exits 0, with GITHUB_WORKSPACE="/" (every cwd would match)', async () => {
+  it('fails closed without touching listeners with GITHUB_WORKSPACE="/" (every cwd would match)', async () => {
     const port = await freePort();
     const c = await listenerIn(scratch(), port);
     const res = run(port, port, '/');
-    expect(res.status).toBe(0);
-    expect(res.stdout).toContain('GITHUB_WORKSPACE "/"');
+    expect(res.status).not.toBe(0);
+    expect(res.stderr).toContain('GITHUB_WORKSPACE "/"');
     expect(c.exitCode === null && c.signalCode === null).toBe(true);
   }, 90_000);
 
-  it('does nothing, and exits 0, without GITHUB_WORKSPACE', async () => {
+  it('fails closed without touching listeners when GITHUB_WORKSPACE is absent', async () => {
     const port = await freePort();
     const c = await listenerIn(scratch(), port);
     const res = run(port, port, '');
-    expect(res.status).toBe(0);
+    expect(res.status).not.toBe(0);
     expect(c.exitCode === null && c.signalCode === null).toBe(true);
   }, 90_000);
 });

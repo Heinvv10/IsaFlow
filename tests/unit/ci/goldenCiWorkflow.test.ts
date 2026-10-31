@@ -25,6 +25,7 @@ describe('ci.yml dev-server port and process clean-up', () => {
     expect(step).toContain('slot_lo=$((3300 + (slot - 1) * 166))');
     expect(step).toContain('slot_hi=$((slot_lo + 165))');
     expect(at('killSlotOrphans.ts "$slot_lo" "$slot_hi"')).toBeGreaterThan(-1);
+    expect(step).not.toContain('killSlotOrphans.ts "$slot_lo" "$slot_hi" || true');
     expect(at('golden-free-port.ts "$slot_lo" "$slot_hi"')).toBeGreaterThan(at('killSlotOrphans.ts'));
     expect(at('golden-free-port.ts "$slot_lo" "$slot_hi"')).toBeLessThan(at('setsid bunx next dev'));
   });

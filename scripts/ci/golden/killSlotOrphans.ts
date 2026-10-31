@@ -96,6 +96,8 @@ export async function stopOrphan(pid: number, workspace: string, ops: ProcessOps
   if (ops.alive(pid)) {
     if (!stillOriginal()) return 'reused';
     ops.kill(pid, 'SIGKILL');
+    await ops.sleep(200);
+    if (ops.alive(pid)) throw new Error(`pid ${pid} is still alive after SIGKILL`);
   }
   return 'stopped';
 }
@@ -105,18 +107,18 @@ async function main(): Promise<void> {
   if (!Number.isInteger(first) || !Number.isInteger(last) || first! > last!) throw new Error('usage: killSlotOrphans.ts <firstPort> <lastPort>');
   const workspace = process.env.GITHUB_WORKSPACE ?? '';
   const problem = workspaceProblem(workspace);
-  if (problem) { say(`killSlotOrphans: ${problem}; nothing is safe to stop, skipping`); return; }
+  if (problem) throw new Error(`${problem}; nothing is safe to stop`);
   const protectedPids = selfAndAncestors();
   const listeners = parseListeners(execFileSync('ss', ['-ltnp'], { encoding: 'utf8' }));
   const victims = selectOrphans(listeners, first!, last!, workspace, procCwd, protectedPids);
   for (const pid of victims) {
     const port = listeners.find((l) => l.pid === pid)!.port;
     say(`killSlotOrphans: stopping pid ${pid} (listening on ${port}, cwd ${procCwd(pid)}), left behind by an earlier job of this runner`);
-    try { if (await stopOrphan(pid, workspace) === 'reused') say(`killSlotOrphans: pid ${pid} is no longer a process of this workspace, left alone`); } catch (err) { say(`killSlotOrphans: could not stop pid ${pid}: ${(err as Error).message}`); }
+    if (await stopOrphan(pid, workspace) === 'reused') say(`killSlotOrphans: pid ${pid} is no longer a process of this workspace, left alone`);
   }
   if (victims.length === 0) say(`killSlotOrphans: nothing of this workspace listens on ${first}-${last}`);
 }
 
 if (import.meta.main) {
-  main().then(() => process.exit(0), (err: unknown) => { process.stderr.write(`killSlotOrphans: ${(err as Error).message}\n`); process.exit(0); });
+  main().then(() => process.exit(0), (err: unknown) => { process.stderr.write(`killSlotOrphans: ${(err as Error).message}\n`); process.exit(1); });
 }

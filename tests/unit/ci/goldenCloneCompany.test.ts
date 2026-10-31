@@ -192,8 +192,9 @@ describe('planTableClone', () => {
 
 describe('cloneCompany', () => {
   /** A database that knows two tables' shape and which tables the target already holds rows in. */
-  function fakeDb(opts: { targetExists: boolean; heldTables: string[]; sourceExists?: boolean; childOf?: Record<string, string>; leaks?: string[] }) {
+  function fakeDb(opts: { targetExists: boolean; heldTables: string[]; sourceExists?: boolean; childOf?: Record<string, string>; leaks?: string[]; companyColumns?: string[] }) {
     const inserts: string[] = [];
+    const insertSql: string[] = [];
     const scans: string[] = [];
     const db = {
       query: async (text: string, params: unknown[] = []) => {
@@ -202,6 +203,9 @@ describe('cloneCompany', () => {
           return { rowCount: exists ? 1 : 0, rows: [] };
         }
         if (text.includes('FROM pg_attribute a WHERE a.attrelid')) {
+          if (params[0] === 'public.companies' && opts.companyColumns) {
+            return { rowCount: opts.companyColumns.length, rows: opts.companyColumns.map((name) => ({ name, type: name.endsWith('_enabled') ? 'boolean' : 'text', not_null: false, generated: false })) };
+          }
           return { rowCount: 2, rows: [{ name: 'id', type: 'uuid', not_null: true, generated: false }, { name: 'company_id', type: 'uuid', not_null: true, generated: false }] };
         }
         if (text.includes('i.indisprimary')) return { rowCount: 1, rows: [{ name: 'id' }] };
@@ -221,13 +225,13 @@ describe('cloneCompany', () => {
           scans.push(`${scan[1]}.${scan[2]}`);
           return { rowCount: 1, rows: [{ n: opts.leaks?.includes(`${scan[1]}.${scan[2]}`) ? 2 : 0 }] };
         }
-        if (text.startsWith('INSERT INTO companies')) { inserts.push('companies'); return { rowCount: 1, rows: [] }; }
+        if (text.startsWith('INSERT INTO companies')) { inserts.push('companies'); insertSql.push(text); return { rowCount: 1, rows: [] }; }
         const ins = /^INSERT INTO "(\w+)"/.exec(text);
         if (ins) { inserts.push(ins[1]!); return { rowCount: 3, rows: [] }; }
         throw new Error(`unexpected query: ${text}`);
       },
     };
-    return { db: db as unknown as ClientBase, inserts, scans };
+    return { db: db as unknown as ClientBase, inserts, insertSql, scans };
   }
   const opts = { sourceId: 'source', targetId: 'target', company: { name: 'Slot' } };
 
@@ -236,6 +240,13 @@ describe('cloneCompany', () => {
     const result = await cloneCompany(db, opts);
     expect(result.created).toBe(true);
     expect(inserts).toEqual(['companies', ...COPIED_TABLES]);
+  });
+
+  it('clears payment credentials, provider ids and outbound chase opt-ins even when an override asks to copy them', async () => {
+    const sensitive = ['netcash_service_key', 'netcash_payouts_key', 'netcash_enabled', 'stripe_customer_id', 'chase_auto_send_enabled', 'whatsapp_chase_enabled'];
+    const { db, insertSql } = fakeDb({ targetExists: false, heldTables: [], companyColumns: ['id', 'name', ...sensitive] });
+    await cloneCompany(db, { ...opts, company: { name: 'Slot', netcash_enabled: true, chase_auto_send_enabled: true } });
+    expect(insertSql[0]).toContain('SELECT $1::uuid, $3::text, NULL, NULL, FALSE, NULL, FALSE, FALSE FROM companies');
   });
 
   it('on a company that exists copies only the tables it holds nothing in (a top-up, never a second copy)', async () => {

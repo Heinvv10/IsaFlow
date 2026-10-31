@@ -262,7 +262,7 @@ jobs:
           # an actually bindable port there (also skipping Next.js bad ports).
           slot_lo=$((3300 + (slot - 1) * 166))
           slot_hi=$((slot_lo + 165))
-          bun scripts/ci/golden/killSlotOrphans.ts "$slot_lo" "$slot_hi" || true
+          bun scripts/ci/golden/killSlotOrphans.ts "$slot_lo" "$slot_hi"
           GOLDEN_PORT=$(bun scripts/ci/golden-free-port.ts "$slot_lo" "$slot_hi")
           [ -n "$GOLDEN_PORT" ] || { echo "::error::golden-free-port printed no port"; exit 1; }
           # setsid: its own process group, so the trap stops next's children

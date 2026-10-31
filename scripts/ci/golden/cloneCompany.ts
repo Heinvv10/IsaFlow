@@ -181,8 +181,17 @@ async function insertCompanyRow(db: ClientBase, opts: CloneOptions): Promise<voi
   const company = await readFacts(db, 'companies');
   const live = company.columns.filter((c) => !c.generated);
   const overrides = Object.entries(opts.company);
+  const reset = new Map<string, string>([
+    ['netcash_service_key', 'NULL'],
+    ['netcash_payouts_key', 'NULL'],
+    ['netcash_enabled', 'FALSE'],
+    ['stripe_customer_id', 'NULL'],
+    ['chase_auto_send_enabled', 'FALSE'],
+    ['whatsapp_chase_enabled', 'FALSE'],
+  ]);
   const exprs = live.map((c) => {
     if (c.name === 'id') return '$1::uuid';
+    if (reset.has(c.name)) return reset.get(c.name)!;
     const at = overrides.findIndex(([k]) => k === c.name);
     return at >= 0 ? `$${at + 3}::${c.type}` : q(c.name);
   });
