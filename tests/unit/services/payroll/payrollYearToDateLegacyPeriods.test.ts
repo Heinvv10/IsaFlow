@@ -31,6 +31,15 @@ describe('yearToDatePeriods', () => {
 });
 
 describe('loadPayeYearToDate with a pre-948 line reduced to nil', () => {
+  it('counts periods from remuneration before the full signed donation', async () => {
+    sqlMock.mockResolvedValueOnce([]).mockResolvedValueOnce([]);
+    await loadPayeYearToDate(COMPANY, RUN, { year: 2026, month: 4 }, [EMP]);
+    const query = (sqlMock.mock.calls[0]![0] as TemplateStringsArray).join('?');
+    expect(query).toContain('COUNT(*) FILTER (WHERE periodic + donations > 0)::int AS periods');
+    expect(query).toContain('COUNT(*) FILTER (WHERE periodic + donations > 0 OR annual > 0)::int AS retirement_cap_periods');
+    expect(query).toContain('FILTER (WHERE periodic + donations <= 0) AS unpaid_lines');
+  });
+
   it('restores excess legacy deductions to the annual payment they reduced', async () => {
     sqlMock
       .mockResolvedValueOnce([{

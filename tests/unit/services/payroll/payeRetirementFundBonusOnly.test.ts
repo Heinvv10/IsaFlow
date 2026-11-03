@@ -168,6 +168,27 @@ describe('PAYE 4c: salary, bonus-only periods and signed corrections', () => {
     expectLimits(months);
   });
 
+  it('counts a fully donated salary month when annualising later PAYE and s11F', () => {
+    // March remuneration is R100 000 before the R100 000 donation, so it is a paid period with nil taxable pay.
+    // April brings periodic taxable pay to R100 000 over two periods: AE = R600 000. Contributions annualise to
+    // R120 000 and the donation is added back to the s11F base, so D = R120 000. Tax on R480 000 for 2/12 is
+    // R15 369.50. Counting only April would annualise both pay and contributions over one period and charge R22 657.75.
+    const months = year([
+      { salary: 100_000, contribution: 0, donation: 100_000 },
+      { salary: 100_000, contribution: 20_000 },
+    ]);
+    expect([
+      months[0]!.periods,
+      months[0]!.annualEquivalent,
+      months[0]!.totalPaye,
+      months[1]!.periods,
+      months[1]!.annualEquivalent,
+      months[1]!.retirementDeduction,
+      months[1]!.totalPaye,
+    ]).toEqual([1, 0, 0, 2, 600_000, 20_000, 15_369.50]);
+    expectLimits(months);
+  });
+
   it('does not count a donation-only negative correction as a periodic-pay period', () => {
     // March: taxable after donation = 19 000; s11F deduction = 5 500; PAYE = 945.
     // April reverses only the donation, restoring R1 000 taxable income but no remuneration period.
