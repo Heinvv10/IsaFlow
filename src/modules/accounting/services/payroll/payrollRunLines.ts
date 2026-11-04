@@ -137,7 +137,7 @@ export async function findOverdrawnLines(companyId: string, runId: string): Prom
       employeeNumber: String(r.employee_number),
       shortfall: -rawNet,
       fromLoan,
-      loans: Array.isArray(r.loans) ? r.loans.map(String) : [],
+      loans: flagged?.loans ?? (Array.isArray(r.loans) ? r.loans.map(String) : []),
     }];
   });
 }

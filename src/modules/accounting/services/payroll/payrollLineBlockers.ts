@@ -2,13 +2,12 @@
  * The approval gate's refusals read off a run's stored lines (payrollApprovalGate step 3), in order:
  * a pre-code line that cannot be judged, a loan payment its payslip does not show as it must, a loan
  * withheld for want of a LOAN deduction, a fringe benefit no 3801 earning carries, a loan instalment
- * above pay, then any other shortfall. The last two loan cases block until the follow-up PR handles
- * them (Hein, 2026-11-02: a loan cap at final pay, and the benefit taxed as non-cash), since approving
- * either would post a GL or PAYE figure that is wrong.
+ * above pay, then any other shortfall. A current calculation withholds an above-pay instalment before
+ * writing it; the stored error blocks every issue, export and post path until review plus recalculation.
  */
 import { formatMoney } from '@/lib/money/formatMoney';
 import type { PayrollJournalNote } from './payrollJournalBuilder';
-import type { LoanPaymentOnPayslip, OverdrawnLine, WithheldLoanLine } from './payrollRunLines';
+import { findOverdrawnLines, type LoanPaymentOnPayslip, type OverdrawnLine, type WithheldLoanLine } from './payrollRunLines';
 
 export const overdrawnNames = (lines: OverdrawnLine[]) =>
   lines.map((l) => `${l.employeeNumber} (${l.loans?.length ? `loan ${l.loans.join(', ')}, ` : ''}${formatMoney(l.shortfall)} over)`).join(', ');
@@ -59,10 +58,9 @@ export function lineBlocker(
   const byLoan = overdrawn.filter((l) => l.fromLoan && !l.unreadable);
   if (byLoan.length > 0) {
     return {
-      code: 'loan_instalment_exceeds_pay',
-      detail: `The loan instalment exceeds pay for ${overdrawnNames(byLoan)}: net pay would be nil while the loan falls by the whole `
-        + 'instalment, so the deductions payable would be understated. Reduce or defer the instalment, close the loan, or pay the '
-        + "leaver's final pay first, then recalculate. A cap at final pay is coming.",
+      code: 'loan_instalment_needs_review',
+      detail: `The payslip is blocked for manual review for ${overdrawnNames(byLoan)}. No loan instalment was taken and the loan is unchanged. `
+        + 'Record a defer_instalment review resolution, then recalculate the run.',
     };
   }
   const blocked = overdrawn.filter((l) => !l.fromLoan);
@@ -72,4 +70,23 @@ export function lineBlocker(
     detail: `Deductions and tax exceed pay for ${overdrawnNames(blocked)}: net pay would be nil and the deductions payable understated. `
       + 'Reduce or end those deductions on the employee page, or add to the pay, then recalculate.',
   };
+}
+
+/** Shared issue, export and post check for a loan line still awaiting review and recalculation. */
+export async function loanInstalmentReviewBlocker(companyId: string, runId: string): Promise<PayrollJournalNote | null> {
+  const blocked = (await findOverdrawnLines(companyId, runId)).filter((line) => line.fromLoan);
+  return blocked.length === 0 ? null : lineBlocker(blocked, [], [], []);
+}
+
+export class PayrollLineBlockedError extends Error {
+  readonly code = 'LOAN_INSTALMENT_NEEDS_REVIEW';
+  constructor(detail: string) {
+    super(detail);
+    this.name = 'PayrollLineBlockedError';
+  }
+}
+
+export async function assertNoLoanInstalmentReviewBlock(companyId: string, runId: string): Promise<void> {
+  const blocker = await loanInstalmentReviewBlocker(companyId, runId);
+  if (blocker) throw new PayrollLineBlockedError(blocker.detail);
 }

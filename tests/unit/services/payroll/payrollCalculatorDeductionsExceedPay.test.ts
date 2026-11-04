@@ -34,10 +34,11 @@ const codes = (r: ReturnType<typeof run>) => r.validationResults.map((v) => v.co
 describe('LOAN_INSTALMENT_EXCEEDS_PAY', () => {
   const { netPay: net } = run([salary]);
 
-  it('a shortfall that would not exist without the instalment is a warning, with every figure as it was', () => {
+  it('a shortfall that would not exist without the instalment is blocked for manual review', () => {
     const plain = run([salary]);
     const over = run([salary, instalment(30000)]);
-    expect(over.validationResults).toMatchObject([{ code: 'LOAN_INSTALMENT_EXCEEDS_PAY', severity: 'warning', rawNet: -11916.12 }]);
+    expect(over.validationResults).toMatchObject([{ code: 'LOAN_INSTALMENT_EXCEEDS_PAY', severity: 'error', rawNet: -11916.12 }]);
+    expect(over.validationResults[0]!.message).toContain('blocked for manual review');
     expect(over.netPay).toBe(0);
     expect(over.paye).toEqual(plain.paye);
     expect(over.uif).toEqual(plain.uif);

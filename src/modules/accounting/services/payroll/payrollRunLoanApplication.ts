@@ -25,7 +25,6 @@ import { sql, withTransaction } from '@/lib/neon';
 import type { DbRow, TxSql } from '@/lib/neon';
 import { log } from '@/lib/logger';
 import {
-  applyLoanToRun,
   listActiveLoansForRun,
   listLoansWithInstalmentDue,
   type ApplyLoanResult,
@@ -36,7 +35,8 @@ import {
   type ReversibleLoanPayment,
 } from './payrollLoanReversal';
 import { listPayrollRunEmployees } from './payrollEmployeeService';
-import { withholdingFor, type LoanComponentsPresent, type WithheldLoan } from './payrollLoanWithholding';
+import type { LoanComponentsPresent, WithheldLoan } from './payrollLoanWithholding';
+import { applyPayableLoanCandidates } from './payrollRunLoanPayGate';
 
 /** Postgres `lock_not_available` — `lock_timeout` elapsed waiting for the row. */
 const LOCK_NOT_AVAILABLE = '55P03';
@@ -149,6 +149,12 @@ export interface RunLoanInput {
   components: LoanComponentsPresent;
   /** Told of each withheld loan, so the run can mark its line. */
   onWithheld?: (withheld: WithheldLoan) => void;
+  /** Employees whose reviewed resolution is to defer every due instalment on this run. */
+  deferredEmployeeIds?: ReadonlySet<string>;
+  /** Judge all due instalments for one employee before any of them is written. */
+  judgePay?: (employeeId: string, applications: ApplyLoanResult[]) => { allowed: boolean; rawNet: number };
+  /** Told when judgePay blocks the employee, for the stored line result. */
+  onPayBlocked?: (employeeId: string, applications: ApplyLoanResult[], rawNet: number) => void;
 }
 
 /**
@@ -229,26 +235,7 @@ export async function applyRunLoans(
 
     const active = await listActiveLoansForRun(input.companyId, input.periodYear, input.periodMonth, tx);
 
-    const byEmployee = new Map<string, ApplyLoanResult[]>();
-    const withheld = new Map<string, WithheldLoan>();
-    for (const row of active) {
-      if (!input.employeeIds.has(row.employeeId)) continue;
-      const loan = {
-        loanId: row.loanId, companyId: input.companyId, runId: input.runId,
-        periodYear: input.periodYear, periodMonth: input.periodMonth, officialRate: input.officialRate,
-      };
-      const held = await withholdingFor(loan, input.components, tx);
-      if (held) {
-        withheld.set(held.loanId, held);
-        input.onWithheld?.(held);
-        continue;
-      }
-      const applied = await applyLoanToRun(loan, tx);
-      if (!applied) continue;
-      const list = byEmployee.get(applied.employeeId) ?? [];
-      list.push(applied);
-      byEmployee.set(applied.employeeId, list);
-    }
+    const { byEmployee, candidates, withheld } = await applyPayableLoanCandidates(input, active, tx);
 
     // A loan closed between two calculations is reversed but not re-applied:
     // listActiveLoansForRun offers only `active` loans. The payslip then takes
@@ -275,7 +262,11 @@ export async function applyRunLoans(
     if (notReapplied.length > 0) {
       const why = (loanId: string) => {
         const held = withheld.get(loanId);
-        return held ? 'no LOAN deduction' : 'loan no longer active for this period';
+        if (held) return 'no LOAN deduction';
+        const employeeId = work.dueThisPeriod.find((d) => d.loanId === loanId)?.employeeId;
+        if (employeeId && input.deferredEmployeeIds?.has(employeeId)) return 'reviewed deferral';
+        if (employeeId && candidates.has(employeeId)) return 'blocked for manual review';
+        return 'loan no longer active for this period';
       };
       log.warn(
         'Loan payments reversed without re-application',

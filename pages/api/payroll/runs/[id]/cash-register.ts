@@ -14,6 +14,7 @@ import {
 import { withCsrf } from '@/lib/auth/withCsrf';
 import { cashPayRegisterForRun } from '@/modules/accounting/services/payroll/cashPayRegisterService';
 import { withPayrollDetailAccess } from '@/lib/auth/withPayrollDetailAccess';
+import { PayrollLineBlockedError } from '@/modules/accounting/services/payroll/payrollLineBlockers';
 
 async function handler(req: AuthenticatedNextApiRequest, res: NextApiResponse): Promise<void> {
   if (req.method !== 'GET') return apiResponse.methodNotAllowed(res, req.method ?? 'UNKNOWN', ['GET']);
@@ -24,6 +25,9 @@ async function handler(req: AuthenticatedNextApiRequest, res: NextApiResponse): 
     const reg = await cashPayRegisterForRun(companyId, id);
     return apiResponse.success(res, reg);
   } catch (err) {
+    if (err instanceof PayrollLineBlockedError) {
+      return apiResponse.badRequest(res, err.message, { code: err.code });
+    }
     if (err instanceof Error && /not found/i.test(err.message)) {
       return apiResponse.notFound(res, err.message);
     }

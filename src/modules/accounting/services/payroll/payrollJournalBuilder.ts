@@ -44,6 +44,7 @@ import {
 } from './payrollJournalParts';
 import { splitRunTotals } from './payrollRunTotalsSplit';
 import type { LabourSourceBucket } from './payrollLabourComparison';
+import { loanInstalmentReviewBlocker } from './payrollLineBlockers';
 
 type Row = DbRow;
 
@@ -150,6 +151,8 @@ export async function buildPayrollJournalPlan(
   const accounts = await resolveAccounts(companyId);
   const blockers: PayrollJournalNote[] = [];
   const advisories: PayrollJournalNote[] = [];
+  const loanReview = await loanInstalmentReviewBlocker(companyId, runId);
+  if (loanReview) blockers.push(loanReview);
 
   const missing = REQUIRED_PAYROLL_ACCOUNT_CODES.filter((c) => !accounts.has(c));
   if (missing.length > 0) {

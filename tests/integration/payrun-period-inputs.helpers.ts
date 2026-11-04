@@ -81,7 +81,7 @@ export function inputsFixture(pool: Pool) {
       state.employeeB = (await pool.query('SELECT id FROM payroll_employees WHERE company_id = $1', [coB])).rows[0]!.id;
       for (const [id, email, role] of [[admin, 'a', 'admin'], [viewer, 'v', 'viewer']] as const) {
         await pool.query('INSERT INTO users (id, email, role, is_active) VALUES ($1, $2, $3, true)', [id, `${email}-${id}@test.local`, role]);
-        tokens[id] = await new SignJWT({ sub: id, aal: 'aal2' }).setProtectedHeader({ alg: 'HS256' })
+        tokens[id] = await new SignJWT({ sub: id, aal: 'aal2', session_id: crypto.randomUUID() }).setProtectedHeader({ alg: 'HS256' })
           .setExpirationTime('1h').sign(new TextEncoder().encode(process.env.JWT_SECRET));
       }
       await pool.query(`INSERT INTO company_users (company_id, user_id, role, is_default) VALUES ($1, $2, 'admin', false)`, [coB, admin]);

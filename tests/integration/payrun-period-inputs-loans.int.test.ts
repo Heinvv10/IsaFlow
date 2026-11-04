@@ -8,12 +8,15 @@ import { Pool } from 'pg';
 import components from '../../pages/api/payroll/employees/[id]/components';
 import applyPackage from '../../pages/api/payroll/employees/[id]/apply-package';
 import postBatch from '../../pages/api/payroll/batches/[id]/post';
+import reviewLoan from '../../pages/api/payroll/runs/[id]/loan-review';
 import {
   addBatchLines, createBatch, validateBatch,
 } from '../../src/modules/accounting/services/payroll/payrollBatchService';
 import { assertDisposable } from './mfa-impersonation-postgres.helpers';
 import { inputsFixture } from './payrun-period-inputs.helpers';
 import type { Route } from './w3-01-payroll.helpers';
+import { cashPayRegisterForRun } from '../../src/modules/accounting/services/payroll/cashPayRegisterService';
+import { postPayrollRunJournal } from '../../src/modules/accounting/services/payroll/payrollJournalPostingService';
 
 assertDisposable();
 const pool = new Pool({ connectionString: process.env.DATABASE_URL, max: 4 });
@@ -45,19 +48,57 @@ describe('judged against a fresh calculation, not the stored line', () => {
 });
 
 describe('a loan instalment above pay', () => {
-  it('blocks approval (Hein, until the loan cap ships), naming the employee, the loan, the shortfall and the ways out', async () => {
-    await addLoan(30000);
+  it('blocks the line before taking the loan and names the employee', async () => {
+    const loan = await addLoan(30000);
     await recalculate(state.nov);
     const l = await line(state.nov);
-    expect(l.net).toBe(0);
+    expect(l.net).toBeGreaterThan(0);
     expect(codes(l)).toEqual(['LOAN_INSTALMENT_EXCEEDS_PAY']);
     const { blocker, plan, planHash } = (await preview(state.nov)).body.data!;
-    expect(blocker).toMatchObject({ code: 'loan_instalment_exceeds_pay' });
+    expect(blocker).toMatchObject({ code: 'loan_instalment_needs_review' });
     const detail = (blocker.detail as string).replace(/\s/g, ' ');
-    for (const part of ['W301-1', 'R-LOAN', 'R 11 916.12', 'defer', 'close the loan', 'final pay', 'cap']) expect(detail).toContain(part);
-    expect(plan.advisories.find((a: { code: string }) => a.code === 'loan_instalment_exceeds_pay')).toBeUndefined();
+    for (const part of ['W301-1', 'R-LOAN', 'blocked for manual review']) expect(detail).toContain(part);
+    expect(plan.advisories.find((a: { code: string }) => a.code === 'loan_instalment_needs_review')).toBeUndefined();
     expect((await doApprove(state.nov, planHash)).statusCode).toBe(400);
+    await expect(cashPayRegisterForRun(state.coA, state.nov)).rejects.toThrow(/blocked for manual review.*W301-1/i);
+    await expect(postPayrollRunJournal(state.coA, state.nov, fx.admin)).rejects.toThrow(/blocked for manual review.*W301-1/i);
     expect(await header(state.nov)).toMatchObject({ status: 'calculated', journal_entry_id: null });
+    expect((await pool.query('SELECT id FROM payroll_loan_payments WHERE loan_id = $1', [loan])).rows).toEqual([]);
+    expect((await pool.query('SELECT paid_flag FROM payroll_loan_schedule WHERE loan_id = $1', [loan])).rows).toEqual([{ paid_flag: false }]);
+    expect((await pool.query('SELECT outstanding_balance::float8 AS balance FROM payroll_loans WHERE id = $1', [loan])).rows).toEqual([{ balance: 30000 }]);
+  });
+
+  it('allows exact equality and takes the instalment once', async () => {
+    const available = (await line(state.nov)).net as number;
+    const loan = await addLoan(available);
+    await recalculate(state.nov);
+    expect(await line(state.nov)).toMatchObject({ net: 0, validation_results: [] });
+    expect((await pool.query('SELECT principal_paid::float8 AS paid FROM payroll_loan_payments WHERE loan_id = $1', [loan])).rows).toEqual([{ paid: available }]);
+  });
+
+  it('allows less than available pay', async () => {
+    const loan = await addLoan(1000);
+    await recalculate(state.nov);
+    expect(codes(await line(state.nov))).toEqual([]);
+    expect((await pool.query('SELECT principal_paid::float8 AS paid FROM payroll_loan_payments WHERE loan_id = $1', [loan])).rows).toEqual([{ paid: 1000 }]);
+  });
+
+  it('is allowed only after an audited defer review and recalculation', async () => {
+    await addLoan(30000);
+    await recalculate(state.nov);
+    const reviewed = await call(reviewLoan as Route, 'POST', `/api/payroll/runs/${state.nov}/loan-review`, state.nov,
+      { body: { employeeId: state.employee, resolution: 'defer_instalment', note: 'Defer to next period' } });
+    expect(reviewed.statusCode).toBe(200);
+    expect(codes(await line(state.nov))).toEqual(['LOAN_INSTALMENT_EXCEEDS_PAY']);
+    await recalculate(state.nov);
+    expect(codes(await line(state.nov))).toEqual([]);
+    const recalculated = (await preview(state.nov)).body.data!;
+    expect(recalculated.blocker?.code).not.toBe('loan_instalment_needs_review');
+    expect((await doApprove(state.nov, recalculated.planHash)).statusCode).toBe(200);
+    await expect(cashPayRegisterForRun(state.coA, state.nov)).resolves.toMatchObject({ runId: state.nov });
+    const audit = await pool.query(`SELECT user_id, changes->'metadata'->>'resolution' AS resolution FROM audit_log
+      WHERE company_id = $1 AND entity_type = 'payroll_loan_review' AND entity_id = $2`, [state.coA, state.nov]);
+    expect(audit.rows).toEqual([{ user_id: fx.admin, resolution: 'defer_instalment' }]);
   });
 
   it('the grid still refuses an edit that makes it worse', async () => {
