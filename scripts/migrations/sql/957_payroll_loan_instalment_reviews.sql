@@ -1,4 +1,4 @@
--- 956: Bind blocked-loan reviews to the exact calculation and carry-forward row.
+-- 957: Bind blocked-loan reviews to the exact calculation and carry-forward row.
 
 CREATE TABLE IF NOT EXISTS payroll_loan_instalment_reviews (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),

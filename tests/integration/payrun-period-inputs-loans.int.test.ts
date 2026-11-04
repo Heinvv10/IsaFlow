@@ -17,6 +17,7 @@ import { inputsFixture } from './payrun-period-inputs.helpers';
 import { calculatedRun, type Route } from './w3-01-payroll.helpers';
 import { cashPayRegisterForRun } from '../../src/modules/accounting/services/payroll/cashPayRegisterService';
 import { postPayrollRunJournal } from '../../src/modules/accounting/services/payroll/payrollJournalPostingService';
+import { closeLoan } from '../../src/modules/accounting/services/payroll/payrollLoanService';
 
 assertDisposable();
 const pool = new Pool({ connectionString: process.env.DATABASE_URL, max: 4 });
@@ -167,6 +168,23 @@ describe('a loan instalment above pay', () => {
     expect(codes(await line(state.nov))).toEqual(['LOAN_INSTALMENT_EXCEEDS_PAY']);
   });
 
+  it('does not resurrect or carry a reviewed loan closed before recalculation', async () => {
+    await fx.addComponent(state.coA, 'Loan fringe', '3801', 'earning', true);
+    const loan = await addLoan(30000, 'R-CLOSED', 0);
+    await recalculate(state.nov);
+    expect((await review()).statusCode).toBe(200);
+    await closeLoan(state.coA, loan, 'cancelled', fx.admin);
+    await recalculate(state.nov);
+    expect(codes(await line(state.nov))).toEqual([]);
+    expect((await pool.query(`SELECT due_period_month, paid_flag FROM payroll_loan_schedule WHERE loan_id = $1`, [loan])).rows)
+      .toEqual([{ due_period_month: 11, paid_flag: false }]);
+    expect((await pool.query(`SELECT carried_forward_at FROM payroll_loan_instalment_reviews WHERE loan_id = $1`, [loan])).rows)
+      .toEqual([{ carried_forward_at: null }]);
+    expect((await line(state.nov)).component_breakdown).not.toEqual(expect.arrayContaining([
+      expect.objectContaining({ sarsSourceCode: '3801' }),
+    ]));
+  });
+
   it('rejects viewers, agents and a cross-company review', async () => {
     await addLoan(30000);
     await recalculate(state.nov);
@@ -188,6 +206,24 @@ describe('a loan instalment above pay', () => {
       expect((await pool.query('SELECT id FROM payroll_loan_instalment_reviews WHERE run_id = $1', [state.nov])).rows).toEqual([]);
       await holder.query('COMMIT');
       expect((await pending).statusCode).toBe(200);
+    } finally {
+      await holder.query('ROLLBACK');
+      holder.release();
+    }
+  });
+
+  it('serialises closing a loan with review and recalculation on the company payroll lock', async () => {
+    const loan = await addLoan(30000);
+    const holder = await pool.connect();
+    try {
+      await holder.query('BEGIN');
+      await holder.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', [`payroll_approval:${state.coA}`]);
+      const pending = closeLoan(state.coA, loan, 'cancelled', fx.admin);
+      await vi.waitFor(async () => expect(await lockWaiters(`payroll_approval:${state.coA}`)).toBe(1), { timeout: 4000, interval: 25 });
+      expect((await pool.query('SELECT status FROM payroll_loans WHERE id = $1', [loan])).rows).toEqual([{ status: 'active' }]);
+      await holder.query('COMMIT');
+      await pending;
+      expect((await pool.query('SELECT status FROM payroll_loans WHERE id = $1', [loan])).rows).toEqual([{ status: 'cancelled' }]);
     } finally {
       await holder.query('ROLLBACK');
       holder.release();

@@ -19,6 +19,9 @@ import { log } from '@/lib/logger';
 import { getParallelRunReport } from '@/modules/accounting/services/payroll/payrollParallelRunReportService';
 import { buildParallelRunComparisonCsv } from '@/modules/accounting/services/payroll/payrollParallelRunCsv';
 import { withPayrollDetailAccess } from '@/lib/auth/withPayrollDetailAccess';
+import {
+  assertNoLoanInstalmentReviewBlock, PayrollLineBlockedError,
+} from '@/modules/accounting/services/payroll/payrollLineBlockers';
 
 async function handler(req: AuthenticatedNextApiRequest, res: NextApiResponse): Promise<void> {
   if (req.method !== 'GET') {
@@ -36,8 +39,17 @@ async function handler(req: AuthenticatedNextApiRequest, res: NextApiResponse): 
     return apiResponse.badRequestFromError(res, err, 'Comparison failed');
   }
   if (!report) return apiResponse.notFound(res, 'Import not found');
-  if (!report.comparison) {
+  if (!report.comparison || !report.run) {
     return apiResponse.conflict(res, 'No IsaFlow payroll run exists for this period yet');
+  }
+
+  try {
+    await assertNoLoanInstalmentReviewBlock(companyId, report.run.id);
+  } catch (err) {
+    if (err instanceof PayrollLineBlockedError) {
+      return apiResponse.badRequest(res, err.message, { code: err.code });
+    }
+    throw err;
   }
 
   const csv = buildParallelRunComparisonCsv(report.comparison);

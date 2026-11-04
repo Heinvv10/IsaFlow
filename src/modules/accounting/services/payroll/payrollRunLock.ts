@@ -39,7 +39,7 @@ import {
   PayrollLoanLockTimeoutError,
   isLockTimeout,
   setLocalLockTimeout,
-} from './payrollRunLoanApplication';
+} from './payrollLoanLock';
 import { lockJournalChain } from './payrollJournalChain';
 import { PAYROLL_CALCULATION_VERSION } from './payrollCalculationVersion';
 import { lineRemunerationBeforeDeductionsSql } from './payrollLineRemuneration';

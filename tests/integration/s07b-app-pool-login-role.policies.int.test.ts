@@ -51,6 +51,7 @@ const REVIEWED: Record<string, string> = {
   'payroll_bank_details.payroll_detail_read': 'the role test is the caller\'s company role, which forged claims of an owner satisfy; 915\'s list excludes the table, so app_service has no mirror to widen it',
   'payroll_bank_details.payroll_detail_insert': 'as payroll_detail_read, and the WITH CHECK\'s employee is in the row\'s own company, which forged claims of an owner satisfy',
   'payroll_bank_details.payroll_detail_update': 'as payroll_detail_read, for owner and admin; only is_active is updatable',
+  'payroll_loan_instalment_reviews.payroll_loan_reviews_tenant': 'the role test is the caller\'s company role, which forged claims of an owner satisfy; company_id remains the row tenant',
   'bureaus.bureaus_owner_member_read': 'SELECT only (932); membership is a bureau_users row with user_id = auth.uid(), which forged claims of a member satisfy; the service pool reads every bureau, as the bureau routes do',
 };
 

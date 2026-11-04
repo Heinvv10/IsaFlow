@@ -45,14 +45,8 @@ export async function applyPayableLoanCandidates(
   for (const review of input.deferredReviews ?? []) {
     reviewsByEmployee.set(review.employeeId, [...(reviewsByEmployee.get(review.employeeId) ?? []), review]);
   }
-  const employees = new Set([...candidates.keys(), ...reviewsByEmployee.keys()]);
-  for (const employeeId of employees) {
-    const current = candidates.get(employeeId);
+  for (const [employeeId, applications] of candidates) {
     const reviews = reviewsByEmployee.get(employeeId) ?? [];
-    const newestDigest = reviews[0]?.calculationDigest;
-    const applications: ApplyLoanResult[] = current ?? reviews
-      .filter((review) => review.calculationDigest === newestDigest)
-      .map((review) => review);
     const decision = input.judgePay?.(employeeId, applications)
       ?? { allowed: true, rawNet: 0, reviewDigest: '' };
     const matching = reviews.filter((review) => review.calculationDigest === decision.reviewDigest);

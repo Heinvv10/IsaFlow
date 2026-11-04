@@ -38,9 +38,11 @@ import { listPayrollRunEmployees } from './payrollEmployeeService';
 import type { LoanComponentsPresent, WithheldLoan } from './payrollLoanWithholding';
 import { applyPayableLoanCandidates } from './payrollRunLoanPayGate';
 import type { ReviewedLoanDeferral } from './payrollLoanReview';
+import {
+  isLockTimeout, PayrollLoanLockTimeoutError, setLocalLockTimeout,
+} from './payrollLoanLock';
 
-/** Postgres `lock_not_available` — `lock_timeout` elapsed waiting for the row. */
-const LOCK_NOT_AVAILABLE = '55P03';
+export { PayrollLoanLockTimeoutError } from './payrollLoanLock';
 
 export class PayrollRunJournalPostedError extends Error {
   readonly code = 'PAYROLL_RUN_JOURNAL_POSTED';
@@ -51,33 +53,6 @@ export class PayrollRunJournalPostedError extends Error {
     );
     this.name = 'PayrollRunJournalPostedError';
   }
-}
-
-export class PayrollLoanLockTimeoutError extends Error {
-  readonly code = 'PAYROLL_LOAN_LOCK_TIMEOUT';
-  /** `runId` null: the wait was on the company's payroll, not one run. */
-  constructor(runId: string | null) {
-    super(`${runId ? `Payroll run ${runId}` : 'This company\'s payroll'} is being calculated by another request — retry in a moment.`);
-    this.name = 'PayrollLoanLockTimeoutError';
-  }
-}
-
-export function isLockTimeout(err: unknown): boolean {
-  return typeof err === 'object' && err !== null
-    && (err as { code?: unknown }).code === LOCK_NOT_AVAILABLE;
-}
-
-/**
- * Transaction-local `lock_timeout`, via set_config rather than SET LOCAL:
- * `SET` takes no bind parameters, and set_config with is_local = true has the
- * same scope. Returns the value that was in force before the change.
- */
-export async function setLocalLockTimeout(tx: TxSql, value: string): Promise<string> {
-  const rows = (await tx`
-    SELECT current_setting('lock_timeout', true) AS previous,
-           set_config('lock_timeout', ${value}, true) AS applied
-  `) as DbRow[];
-  return String(rows[0]?.previous ?? '0');
 }
 
 export interface RunLoanWork {

@@ -27,8 +27,11 @@ vi.mock('@/lib/neon', () => {
     }
     return [];
   };
-  return { sql: sqlFn };
+  return { sql: sqlFn, withTransaction: async (fn: (tx: typeof sqlFn) => unknown) => fn(sqlFn) };
 });
+vi.mock('@/modules/accounting/services/payroll/payrollRunLock', () => ({
+  lockCompanyPayrollApprovals: vi.fn(),
+}));
 
 import {
   buildSchedule,
@@ -38,6 +41,7 @@ import {
   LoanNotFoundError,
   LoanClosedError,
 } from '@/modules/accounting/services/payroll/payrollLoanService';
+import { lockCompanyPayrollApprovals } from '@/modules/accounting/services/payroll/payrollRunLock';
 
 const COMPANY_ID = 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa';
 const EMPLOYEE_ID = 'e0000001-0000-0000-0000-000000000001';
@@ -373,6 +377,7 @@ describe('closeLoan', () => {
     };
 
     await closeLoan(COMPANY_ID, LOAN_ID, 'settled', USER_ID);
+    expect(lockCompanyPayrollApprovals).toHaveBeenCalledWith(null, COMPANY_ID);
     expect(sqlCalls.some(c => c.sql.includes('UPDATE payroll_loans') && c.values.includes('settled'))).toBe(true);
   });
 
