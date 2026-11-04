@@ -9,7 +9,7 @@ import { NOTIFICATIONS_CHANGED_EVENT } from '@/lib/notificationsSignal';
 
 const c = vi.hoisted(() => ({
   evaluateNow: vi.fn(),
-  fetchControls: vi.fn(async () => ({ ok: true, data: { settings: {}, overrides: [], options: {}, emailAllowedOnServer: false, lastEvaluated: { daily: null, manual: null } } })),
+  fetchControls: vi.fn(async () => ({ ok: true, data: { settings: {}, overrides: [], options: {}, lastEvaluated: { daily: null, manual: null } } })),
   fetchAlerts: vi.fn(async () => ({ ok: true, data: { open: [], resolved: [], lastEvaluated: { daily: null, manual: null } } })),
 }));
 vi.mock('@/components/accounting/budgets/controls/controlsClient', () => ({

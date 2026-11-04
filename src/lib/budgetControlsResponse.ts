@@ -1,7 +1,6 @@
 /**
  * The HTTP answer for a budget controls refusal (`BudgetControlsError`: 400 a bad account or slice,
- * 404 an override that is not this company's, 409 the email flag while sending is off on the
- * server) and for the alert evaluation's bounded lock wait (503 + Retry-After). Anything else is
+ * 404 an override that is not this company's) and for the alert evaluation's bounded lock wait (503 + Retry-After). Anything else is
  * not answered here: the route rethrows it and withErrorHandler answers 500.
  */
 import type { NextApiResponse } from 'next';

@@ -6,9 +6,8 @@
  *   "last evaluated" recorded per company;
  * - one company failing (its evaluation lock held past the wait) does not stop the next, and keeps
  *   its previous "last evaluated";
- * - the email digest is NOT sent by default (no settings row), nor with only the company flag, nor
- *   with only the server switch; with both it goes to each owner/admin, escaped. `sendEmail` is a
- *   mock: no SMTP is ever reached.
+ * - the run sends no email at all, even with a stored company flag and the old server switch set
+ *   (the digest was cut from P5-4). The SMTP transport is a mock: none is ever reached.
  * - which companies the run takes (active, with a primary version or an open alert).
  *
  * Fixture route: isaflow_schema_fixture (assertDisposable). Never skips.
@@ -96,20 +95,21 @@ describe('the daily run, as isaflow_service', () => {
     expect(r.rows[0].u).toBe('isaflow_service');
   });
 
-  it('run ×2: one alert and one notification per crossing per owner/admin; last evaluated recorded; no email by default', async () => {
+  it('run ×2: one alert and one notification per crossing per owner/admin; last evaluated recorded; no email ever', async () => {
     await spend(f.a, f.acc.opex, f.acc.bank, f.ownerA, '2026-04-10', 1050);
     await spend(f.b, f.acc.bOpex, f.acc.bBank, f.ownerB, '2026-04-10', 90);
-    // The server switch on: the company flag (no settings row = OFF) alone must keep the email off.
+    // The old switches (company flag stored ON, server env on) must not make the run send anything.
+    await committed((c) => c.query(`INSERT INTO budget_control_settings (company_id, alert_email_enabled, updated_by) VALUES ($1, true, $2)`, [f.a, f.ownerA]));
     process.env.BUDGET_ALERT_EMAIL_ENABLED = '1';
     const before = acquired;
     const first = await runBudgetAlertsFor([f.a, f.b], AS_OF);
     // Every company's transaction came from the cron pool (isaflow_service), none from the superuser's.
     expect(acquired - before).toBe(2);
-    expect(first.perCompany.map((r) => [r.companyId, r.ok, r.fired, r.digest?.skipped])).toEqual([
-      [f.a, true, 2, 'company_off'], [f.b, true, 1, 'company_off'],
-    ]);
+    expect(first.perCompany.map((r) => [r.companyId, r.ok, r.fired])).toEqual([[f.a, true, 2], [f.b, true, 1]]);
+    expect(Object.keys(first)).not.toContain('emailsSent');
+    expect(first.perCompany.every((r) => !('digest' in r))).toBe(true);
     const second = await runBudgetAlertsFor([f.a, f.b], AS_OF);
-    expect(second.perCompany.map((r) => [r.ok, r.fired, r.resolved, r.digest?.skipped])).toEqual([[true, 0, 0, 'nothing_fired'], [true, 0, 0, 'nothing_fired']]);
+    expect(second.perCompany.map((r) => [r.ok, r.fired, r.resolved])).toEqual([[true, 0, 0], [true, 0, 0]]);
     expect(sent()).toEqual([]);
     expect(await count('SELECT COUNT(*)::INT n FROM budget_alerts WHERE company_id = $1', [f.a])).toBe(2);
     // The daily run keeps its own record; Evaluate now's stays empty.
@@ -140,59 +140,6 @@ describe('the daily run, as isaflow_service', () => {
     expect((await lastEvaluated(f.b))!.at > beforeB!.at).toBe(true);
     expect(await count(`SELECT COUNT(*)::INT n FROM budget_alerts WHERE company_id = $1 AND threshold = 100`, [f.b])).toBe(1);
   }, 30_000);
-
-  it('the email digest needs BOTH the company flag and BUDGET_ALERT_EMAIL_ENABLED=1; with both, each owner/admin gets one, escaped', async () => {
-    await committed((c) => c.query(`INSERT INTO budget_control_settings (company_id, alert_email_enabled, updated_by) VALUES ($1, true, $2)`, [f.a, f.ownerA]));
-    // Flag on, server switch unset: nothing leaves.
-    await spend(f.a, f.acc.opex, f.acc.bank, f.ownerA, '2026-03-10', 850); // March 85%: crosses 80
-    const flagOnly = await runBudgetAlertsFor([f.a], AS_OF);
-    expect(flagOnly.perCompany[0]).toMatchObject({ ok: true, fired: 1, digest: { skipped: 'server_off', sent: 0 } });
-    expect(sent()).toEqual([]);
-
-    process.env.BUDGET_ALERT_EMAIL_ENABLED = '1';
-    await spend(f.a, f.acc.opex, f.acc.bank, f.ownerA, '2026-03-12', 200); // March 105%: crosses 100
-    const taken = acquired;
-    const both = await runBudgetAlertsFor([f.a], AS_OF);
-    // The evaluation's transaction, then one short company-context transaction per email_log row
-    // (2 recipients), all on the cron's role; the SMTP sends themselves hold no connection.
-    expect(acquired - taken).toBe(3);
-    expect(both.perCompany[0]).toMatchObject({ ok: true, fired: 1, digest: { skipped: null, sent: 2, failed: 0 } });
-    expect(sent()).toHaveLength(2);
-    const to = sent().map((o) => o.to).sort();
-    expect(to).toEqual([`${f.ownerA}@test.local`, `${f.adminA}@test.local`].sort());
-    // sendEmail's own email_log write, as the cron's role after the evaluation committed: one 'sent' row per recipient.
-    const logged = await pool.query(`SELECT recipient_email, status, email_type FROM email_log WHERE company_id = $1 ORDER BY recipient_email`, [f.a]);
-    expect(logged.rows).toEqual(to.map((t) => ({ recipient_email: t, status: 'sent', email_type: 'other' })));
-    const mail = sent()[0]!;
-    expect(mail.subject).toBe('Budget alerts — P5A <Alerts> & Co: 1 new overspend alert');
-    expect(mail.html).toContain('P5A &lt;Alerts&gt; &amp; Co');
-    expect(mail.html).not.toContain('<Alerts>');
-    expect(mail.html).toContain('P5A-6000 Office costs');
-    expect(mail.html).toContain('/accounting/reports/budget-vs-actual?period=month&amp;month=2026-03');
-  });
-
-  it('the digest sends outside any transaction; one failed send counts 1 failed, and each email has its own email_log row', async () => {
-    process.env.BUDGET_ALERT_EMAIL_ENABLED = '1';
-    const held: number[] = [];
-    let call = 0;
-    smtp.sendMail.mockImplementation(async () => {
-      held.push(cronPool.totalCount - cronPool.idleCount);
-      call += 1;
-      if (call === 1) throw new Error('550 mailbox unavailable');
-      return { messageId: 'stub' };
-    });
-    try {
-      await spend(f.a, f.acc.opex, f.acc.bank, f.ownerA, '2026-04-12', 200); // April opex 125%: crosses 120
-      const out = await runBudgetAlertsFor([f.a], AS_OF);
-      expect(out.perCompany[0]).toMatchObject({ ok: true, fired: 1, digest: { skipped: null, sent: 1, failed: 1 } });
-      expect(held).toEqual([0, 0]); // no pooled connection checked out while SMTP runs
-      const logged = await pool.query(`SELECT status, error_message FROM email_log WHERE company_id = $1 AND subject LIKE '%1 new overspend alert' ORDER BY sent_at DESC LIMIT 2`, [f.a]);
-      expect(logged.rows.map((r) => r.status).sort()).toEqual(['failed', 'sent']);
-      expect(logged.rows.find((r) => r.status === 'failed')!.error_message).toBe('550 mailbox unavailable');
-    } finally {
-      smtp.sendMail.mockImplementation(async () => ({ messageId: 'stub' }));
-    }
-  });
 
   it('a deactivated admin is not notified by the daily run', async () => {
     await pool.query('UPDATE users SET is_active = false WHERE id = $1', [f.adminA]);

@@ -25,8 +25,8 @@ vi.mock('@/components/accounting/budgets/controls/controlsClient', async (orig) 
 import { BudgetControlsPage } from '@/components/accounting/budgets/controls/BudgetControlsPage';
 
 const view = (policy: 'off' | 'warn' | 'block'): ControlsView => ({
-  settings: { checkPolicy: policy, alertEmailEnabled: false, defaultThresholds: [80, 100], updatedAt: '2026-11-03T08:00:00.000Z' },
-  overrides: [], options: { accounts: [], cc1: [], cc2: [], units: [] }, emailAllowedOnServer: false, lastEvaluated: { daily: null, manual: null },
+  settings: { checkPolicy: policy, defaultThresholds: [80, 100], updatedAt: '2026-11-03T08:00:00.000Z' },
+  overrides: [], options: { accounts: [], cc1: [], cc2: [], units: [] }, lastEvaluated: { daily: null, manual: null },
 });
 const alerts = (label: string) => ({ open: [], resolved: [], lastEvaluated: { daily: label, manual: null } });
 const ok = <T,>(data: T) => ({ ok: true as const, data });

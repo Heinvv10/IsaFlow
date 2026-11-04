@@ -22,7 +22,7 @@ export interface BudgetControlsState {
   /** The last write's outcome, for the page's status line. */
   notice: { tone: 'ok' | 'error'; text: string } | null;
   reload: () => void;
-  save: (patch: { checkPolicy?: CheckPolicy; defaultThresholds?: number[]; alertEmailEnabled?: boolean }) => Promise<boolean>;
+  save: (patch: { checkPolicy?: CheckPolicy; defaultThresholds?: number[] }) => Promise<boolean>;
   addOverride: (draft: OverrideDraft) => Promise<boolean>;
   removeOverride: (id: string) => Promise<void>;
   evaluate: () => Promise<void>;

@@ -11,7 +11,7 @@ import type { DbRow } from '@/lib/neon';
 import { todayInSast } from '@/lib/saDateParser';
 import { readLastEvaluated, recordEvaluated, type LastEvaluations } from './budgetAlertRuns';
 import {
-  alertEmailAllowedOnServer, listThresholdOverrides, readControlSettings, type ControlSettings, type OverrideRow,
+  listThresholdOverrides, readControlSettings, type ControlSettings, type OverrideRow,
 } from './budgetControlSettings';
 import { evaluateOverspend } from './overspendAlerts';
 
@@ -33,8 +33,6 @@ export interface ControlsView {
   settings: ControlSettings;
   overrides: OverrideRow[];
   options: OverrideOptions;
-  /** BUDGET_ALERT_EMAIL_ENABLED=1 on this server: without it no budget alert email is sent, whatever the company flag. */
-  emailAllowedOnServer: boolean;
   lastEvaluated: LastEvaluations;
 }
 
@@ -65,7 +63,6 @@ export async function readControlsView(companyId: string): Promise<ControlsView>
     settings: await readControlSettings(companyId),
     overrides: await listThresholdOverrides(companyId),
     options: await overrideOptions(companyId),
-    emailAllowedOnServer: alertEmailAllowedOnServer(),
     lastEvaluated: await readLastEvaluated(companyId),
   };
 }

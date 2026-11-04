@@ -123,16 +123,18 @@ describe('controls settings', () => {
     const r = await controls.call(manager, 'GET');
     expect(r.status).toBe(200);
     expect(d(r)).toMatchObject({
-      settings: { checkPolicy: 'warn', alertEmailEnabled: false, defaultThresholds: [80, 100, 120], updatedAt: null },
-      overrides: [], emailAllowedOnServer: false,
+      settings: { checkPolicy: 'warn', defaultThresholds: [80, 100, 120], updatedAt: null },
+      overrides: [],
     });
+    expect(d(r)).not.toHaveProperty('emailAllowedOnServer');
+    expect((d(r) as { settings: object }).settings).not.toHaveProperty('alertEmailEnabled');
   });
 
   it('PUT: a manager is refused; the admin saves (thresholds sorted, duplicates dropped) with one audit row; out-of-bounds bodies are 422 (zod)', async () => {
     expect((await controls.call(manager, 'PUT', { checkPolicy: 'block' })).status).toBe(403);
     const saved = await controls.call(admin, 'PUT', { checkPolicy: 'block', defaultThresholds: [120, 80, 100, 80] });
     expect(saved.status).toBe(200);
-    expect(d(saved)).toMatchObject({ settings: { checkPolicy: 'block', alertEmailEnabled: false, defaultThresholds: [80, 100, 120] } });
+    expect(d(saved)).toMatchObject({ settings: { checkPolicy: 'block', defaultThresholds: [80, 100, 120] } });
     const audit = await pool.query(`SELECT changes FROM audit_log WHERE company_id = $1 AND entity_type = 'budget' AND entity_ref = 'Budget controls'`, [o.u.homeCompanyId]);
     expect(audit.rows).toHaveLength(1);
     expect(audit.rows[0].changes.fields.map((x: { field: string }) => x.field)).toEqual(['checkPolicy']);
@@ -142,26 +144,13 @@ describe('controls settings', () => {
     }
   });
 
-  it('the email flag cannot be switched on while the server switch is off (409); off is always allowed', async () => {
-    const r = await controls.call(o.u, 'PUT', { alertEmailEnabled: true });
-    expect(r.status).toBe(409);
-    expect(r.body.error?.message).toMatch(/switched off on this server/);
-    expect((await controls.call(o.u, 'PUT', { alertEmailEnabled: false })).status).toBe(200);
-    const row = await pool.query('SELECT alert_email_enabled FROM budget_control_settings WHERE company_id = $1', [o.u.homeCompanyId]);
-    expect(row.rows[0].alert_email_enabled).toBe(false);
-  });
-
-  it('a flag stored ON while the server switch is off does not lock the form: an unchanged true saves, true→false saves, false→true is 409', async () => {
-    const co = o.u.homeCompanyId;
-    await pool.query('UPDATE budget_control_settings SET alert_email_enabled = true WHERE company_id = $1', [co]);
-    const keep = await controls.call(o.u, 'PUT', { checkPolicy: 'off', alertEmailEnabled: true });
-    expect(keep.status).toBe(200);
-    expect(d(keep)).toMatchObject({ settings: { checkPolicy: 'off', alertEmailEnabled: true } });
-    expect((await controls.call(o.u, 'PUT', { defaultThresholds: [90] })).status).toBe(200);
-    expect((await controls.call(admin, 'PUT', { alertEmailEnabled: false })).status).toBe(200);
-    expect((await controls.call(admin, 'PUT', { alertEmailEnabled: true })).status).toBe(409);
-    const row = await pool.query('SELECT alert_email_enabled, check_policy FROM budget_control_settings WHERE company_id = $1', [co]);
-    expect(row.rows[0]).toEqual({ alert_email_enabled: false, check_policy: 'off' });
+  it('the email digest switch is gone: alertEmailEnabled is refused (422) and nothing stored changes', async () => {
+    const read = () => pool.query('SELECT alert_email_enabled, check_policy FROM budget_control_settings WHERE company_id = $1', [o.u.homeCompanyId]);
+    const before = (await read()).rows;
+    for (const body of [{ alertEmailEnabled: true }, { alertEmailEnabled: false }, { checkPolicy: 'off', alertEmailEnabled: true }]) {
+      expect((await controls.call(o.u, 'PUT', body)).status, JSON.stringify(body)).toBe(422);
+    }
+    expect((await read()).rows).toEqual(before);
   });
 
   it('serialises partial saves so concurrent admins do not revert each other\'s fields', async () => {

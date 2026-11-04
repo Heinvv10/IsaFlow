@@ -1,11 +1,9 @@
 /**
  * Budget controls (budgets P5 spec §4, decisions 8/9).
- * GET → { settings: { checkPolicy, alertEmailEnabled, defaultThresholds, updatedAt }, overrides,
- *         emailAllowedOnServer, lastEvaluated }. Write roles (owner, admin, manager).
- * PUT { checkPolicy?: 'off'|'warn'|'block', defaultThresholds?: number[], alertEmailEnabled?: boolean }
+ * GET → { settings: { checkPolicy, defaultThresholds, updatedAt }, overrides, lastEvaluated }. Write roles (owner, admin, manager).
+ * PUT { checkPolicy?: 'off'|'warn'|'block', defaultThresholds?: number[] }
  *   → the same view as GET, after the save. Owner or admin, CSRF. Thresholds: 1-5 whole percentages 1-999 (stored
- *   sorted, without duplicates). The email flag cannot be switched on while the server's
- *   BUDGET_ALERT_EMAIL_ENABLED is not 1 (409). 60 writes a minute per user, shared with ./thresholds (429). Threshold overrides: ./thresholds.
+ *   sorted, without duplicates). 60 writes a minute per user, shared with ./thresholds (429). Threshold overrides: ./thresholds.
  */
 import { z } from 'zod';
 import type { NextApiRequest, NextApiResponse } from 'next';
@@ -22,7 +20,6 @@ import { ThresholdsSchema } from '@/modules/accounting/services/budgets/budgetCo
 const SettingsSchema = z.object({
   checkPolicy: z.enum(CHECK_POLICIES as [string, ...string[]]).optional(),
   defaultThresholds: ThresholdsSchema.optional(),
-  alertEmailEnabled: z.boolean().optional(),
 }).strict().refine((b) => Object.values(b).some((v) => v !== undefined), { message: 'Nothing to change' });
 
 async function handler(req: NextApiRequest, res: NextApiResponse) {
@@ -44,8 +41,8 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
   const parsed = SettingsSchema.safeParse(req.body);
   if (!parsed.success) return apiResponse.zodValidationError(res, parsed.error);
   try {
-    const { checkPolicy, defaultThresholds, alertEmailEnabled } = parsed.data;
-    await saveControlSettings(companyId, userId, { checkPolicy: checkPolicy as CheckPolicy | undefined, defaultThresholds, alertEmailEnabled });
+    const { checkPolicy, defaultThresholds } = parsed.data;
+    await saveControlSettings(companyId, userId, { checkPolicy: checkPolicy as CheckPolicy | undefined, defaultThresholds });
     return apiResponse.success(res, await readControlsView(companyId));
   } catch (err) {
     if (respondBudgetControlsError(res, err)) return;
