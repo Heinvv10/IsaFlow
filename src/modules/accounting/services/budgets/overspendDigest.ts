@@ -155,10 +155,11 @@ export async function sendOverspendDigest(
     }
     try {
       await inLogContext(async () => {
-        await logEmailAttempt({
+        const logged = await logEmailAttempt({
           companyId, recipientEmail: e.to, subject: e.subject, emailType: 'other',
           status: r.success ? 'sent' : 'failed', errorMessage: r.success ? undefined : r.error ?? 'unknown', sentBy: null,
         });
+        if (!logged) throw new Error('email_log write failed');
         if (r.success) await acknowledge(e.id);
       });
     } catch (err) {

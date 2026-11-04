@@ -9,7 +9,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const { sql, sendEmail, logEmailAttempt } = vi.hoisted(() => ({
-  logEmailAttempt: vi.fn(async () => undefined),
+  logEmailAttempt: vi.fn(async () => true),
   sql: vi.fn(() => { throw new Error('no database read expected'); }),
   sendEmail: vi.fn(async () => ({ success: true })),
 }));
@@ -112,5 +112,17 @@ describe('planOverspendDigest / sendOverspendDigest', () => {
     });
     expect(out).toEqual({ skipped: null, sent: 1, failed: 1 });
     expect(acknowledged).toEqual(['retry-1']);
+  });
+
+  it('keeps a delivered email retryable when its audit row was not written', async () => {
+    sendEmail.mockResolvedValueOnce({ success: true });
+    logEmailAttempt.mockResolvedValueOnce(false);
+    const acknowledged: string[] = [];
+    const emails = [{ id: 'retry-audit', to: 'sent@x', subject: 's', html: 'h' }];
+    const out = await sendOverspendDigest(CO, { skip: null, emails }, async (write) => write(), async (id) => {
+      acknowledged.push(id);
+    });
+    expect(out).toEqual({ skipped: null, sent: 1, failed: 1 });
+    expect(acknowledged).toEqual([]);
   });
 });
