@@ -2,14 +2,18 @@ import type { TxSql } from '@/lib/neon';
 import { applyLoanToRun, type ApplyLoanResult } from './payrollLoanService';
 import { previewLoanToRun } from './payrollLoanPreview';
 import { withholdingFor, type LoanComponentsPresent, type WithheldLoan } from './payrollLoanWithholding';
+import {
+  carryForwardReviewedInstalment, type ReviewedLoanDeferral,
+} from './payrollLoanReview';
+import { fringeOnlyLoanApplications } from './payrollRunLoanComponents';
 
 export interface RunLoanPayInput {
   companyId: string; runId: string; periodYear: number; periodMonth: number; officialRate: number;
   employeeIds: ReadonlySet<string>;
   components: LoanComponentsPresent;
-  deferredEmployeeIds?: ReadonlySet<string>;
+  deferredReviews?: readonly ReviewedLoanDeferral[];
   onWithheld?: (withheld: WithheldLoan) => void;
-  judgePay?: (employeeId: string, applications: ApplyLoanResult[]) => { allowed: boolean; rawNet: number };
+  judgePay?: (employeeId: string, applications: ApplyLoanResult[]) => { allowed: boolean; rawNet: number; reviewDigest: string };
   onPayBlocked?: (employeeId: string, applications: ApplyLoanResult[], rawNet: number) => void;
 }
 
@@ -37,11 +41,33 @@ export async function applyPayableLoanCandidates(
   }
 
   const byEmployee = new Map<string, ApplyLoanResult[]>();
-  for (const [employeeId, applications] of candidates) {
-    if (input.deferredEmployeeIds?.has(employeeId)) continue;
-    const decision = input.judgePay?.(employeeId, applications) ?? { allowed: true, rawNet: 0 };
+  const reviewsByEmployee = new Map<string, ReviewedLoanDeferral[]>();
+  for (const review of input.deferredReviews ?? []) {
+    reviewsByEmployee.set(review.employeeId, [...(reviewsByEmployee.get(review.employeeId) ?? []), review]);
+  }
+  const employees = new Set([...candidates.keys(), ...reviewsByEmployee.keys()]);
+  for (const employeeId of employees) {
+    const current = candidates.get(employeeId);
+    const reviews = reviewsByEmployee.get(employeeId) ?? [];
+    const newestDigest = reviews[0]?.calculationDigest;
+    const applications: ApplyLoanResult[] = current ?? reviews
+      .filter((review) => review.calculationDigest === newestDigest)
+      .map((review) => review);
+    const decision = input.judgePay?.(employeeId, applications)
+      ?? { allowed: true, rawNet: 0, reviewDigest: '' };
+    const matching = reviews.filter((review) => review.calculationDigest === decision.reviewDigest);
+    const reviewMatches = matching.length === applications.length && applications.every((app) => matching.some((review) => (
+      review.loanId === app.loanId && review.scheduleRowId === app.scheduleRowId
+      && review.installment === app.installment
+    )));
+    if (reviewMatches && !decision.allowed) {
+      for (const review of matching) await carryForwardReviewedInstalment(review, tx);
+      byEmployee.set(employeeId, fringeOnlyLoanApplications(applications));
+      continue;
+    }
     if (!decision.allowed) {
       input.onPayBlocked?.(employeeId, applications, decision.rawNet);
+      byEmployee.set(employeeId, fringeOnlyLoanApplications(applications));
       continue;
     }
     for (const candidate of applications) {

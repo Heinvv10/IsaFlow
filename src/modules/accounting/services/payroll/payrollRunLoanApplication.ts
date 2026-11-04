@@ -37,6 +37,7 @@ import {
 import { listPayrollRunEmployees } from './payrollEmployeeService';
 import type { LoanComponentsPresent, WithheldLoan } from './payrollLoanWithholding';
 import { applyPayableLoanCandidates } from './payrollRunLoanPayGate';
+import type { ReviewedLoanDeferral } from './payrollLoanReview';
 
 /** Postgres `lock_not_available` — `lock_timeout` elapsed waiting for the row. */
 const LOCK_NOT_AVAILABLE = '55P03';
@@ -149,10 +150,10 @@ export interface RunLoanInput {
   components: LoanComponentsPresent;
   /** Told of each withheld loan, so the run can mark its line. */
   onWithheld?: (withheld: WithheldLoan) => void;
-  /** Employees whose reviewed resolution is to defer every due instalment on this run. */
-  deferredEmployeeIds?: ReadonlySet<string>;
+  /** Exact reviewed instalments, bound to their calculation digest. */
+  deferredReviews?: readonly ReviewedLoanDeferral[];
   /** Judge all due instalments for one employee before any of them is written. */
-  judgePay?: (employeeId: string, applications: ApplyLoanResult[]) => { allowed: boolean; rawNet: number };
+  judgePay?: (employeeId: string, applications: ApplyLoanResult[]) => { allowed: boolean; rawNet: number; reviewDigest: string };
   /** Told when judgePay blocks the employee, for the stored line result. */
   onPayBlocked?: (employeeId: string, applications: ApplyLoanResult[], rawNet: number) => void;
 }
@@ -243,7 +244,7 @@ export async function applyRunLoans(
     // but nothing else records that the instalment was undone for good, so the
     // tombstone is marked and the caller's log says which loans.
     const reapplied = new Set(
-      Array.from(byEmployee.values()).flat().map(a => a.loanId),
+      Array.from(byEmployee.values()).flat().filter(a => a.installment > 0).map(a => a.loanId),
     );
     for (const payment of work.reversible) {
       if (!reapplied.has(payment.loanId)) continue;
@@ -264,7 +265,7 @@ export async function applyRunLoans(
         const held = withheld.get(loanId);
         if (held) return 'no LOAN deduction';
         const employeeId = work.dueThisPeriod.find((d) => d.loanId === loanId)?.employeeId;
-        if (employeeId && input.deferredEmployeeIds?.has(employeeId)) return 'reviewed deferral';
+        if (employeeId && input.deferredReviews?.some((review) => review.employeeId === employeeId)) return 'reviewed deferral';
         if (employeeId && candidates.has(employeeId)) return 'blocked for manual review';
         return 'loan no longer active for this period';
       };

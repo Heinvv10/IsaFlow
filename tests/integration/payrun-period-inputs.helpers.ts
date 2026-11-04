@@ -19,6 +19,7 @@ type StoredRow = { amount: number; is_recurring: boolean };
 
 export function inputsFixture(pool: Pool) {
   const [coB, admin, viewer] = [crypto.randomUUID(), crypto.randomUUID(), crypto.randomUUID()];
+  const agentKey = 'agent';
   const who = { user: admin, company: '' };
   const tokens: Record<string, string> = {};
   const call = routeCaller(tokens, who);
@@ -37,12 +38,13 @@ export function inputsFixture(pool: Pool) {
     put(run, { employeeId, componentId: component, amount, expectedAmount: expectedAmount ?? ((await rows(component, employeeId)) as StoredRow[]).find((r) => !r.is_recurring)?.amount ?? 0 });
 
   return {
-    state, coB, admin, viewer, who, call, put, set, rows, addComponent,
+    state, coB, admin, viewer, agentKey, who, call, put, set, rows, addComponent,
     get: (run: string) => call(inputs as Route, 'GET', url(run), run),
     recalculate: (run: string) => call(calculate as Route, 'POST', `/api/payroll/runs/${run}/calculate`, run),
     line: async (run: string, employeeId = state.employee) => (await pool.query(
       `SELECT gross_pay::float8 AS gross, taxable_income::float8 AS taxable, paye::float8 AS paye,
-              uif_employee::float8 AS uif, sdl::float8 AS sdl, net_pay::float8 AS net, validation_results
+              uif_employee::float8 AS uif, uif_employer::float8 AS "uifEmployer",
+              sdl::float8 AS sdl, net_pay::float8 AS net, component_breakdown, validation_results
          FROM payroll_run_lines WHERE run_id = $1 AND employee_id = $2`, [run, employeeId])).rows[0]!,
     header: async (run: string) => (await pool.query(
       `SELECT status, journal_entry_id, total_gross::float8 AS gross, total_net::float8 AS net FROM payroll_run_headers WHERE id = $1`, [run])).rows[0]!,
@@ -54,16 +56,16 @@ export function inputsFixture(pool: Pool) {
       `INSERT INTO payroll_employee_components (employee_id, component_id, amount, effective_from, effective_to, is_recurring)
        VALUES ($1, $2, $3, $4, $5, $6)`, [employeeId, component, amount, from, to, recurring]),
     /** A loan with one instalment due in November, as the loan service schedules it. */
-    addLoan: async (instalment: number, loanNumber = 'R-LOAN') => {
+    addLoan: async (instalment: number, loanNumber = 'R-LOAN', interestRate = 0.085, balance = instalment) => {
       const loan = crypto.randomUUID();
       await pool.query(
         `INSERT INTO payroll_loans (id, company_id, employee_id, loan_number, description, principal, annual_interest_rate, term_months,
            method, start_date, first_deduction_period_year, first_deduction_period_month, status, outstanding_balance)
-         VALUES ($1, $2, $3, $4, 'Staff loan', $5, 0.085, 1, 'straight_line', '2026-11-01', 2026, 11, 'active', $5)`,
-        [loan, state.coA, state.employee, loanNumber, instalment]);
+         VALUES ($1, $2, $3, $4, 'Staff loan', $5, $6, 1, 'straight_line', '2026-11-01', 2026, 11, 'active', $5)`,
+        [loan, state.coA, state.employee, loanNumber, balance, interestRate]);
       await pool.query(
         `INSERT INTO payroll_loan_schedule (loan_id, sequence, due_period_year, due_period_month, opening_balance, interest, principal, installment, closing_balance, paid_flag)
-         VALUES ($1, 1, 2026, 11, $2, 0, $2, $2, 0, false)`, [loan, instalment]);
+         VALUES ($1, 1, 2026, 11, $2, 0, $3, $3, $4, false)`, [loan, balance, instalment, balance - instalment]);
       return loan;
     },
     /** Waiting on this advisory lock itself: classid and objid are the key's high and low 32 bits. */
@@ -84,6 +86,8 @@ export function inputsFixture(pool: Pool) {
         tokens[id] = await new SignJWT({ sub: id, aal: 'aal2', session_id: crypto.randomUUID() }).setProtectedHeader({ alg: 'HS256' })
           .setExpirationTime('1h').sign(new TextEncoder().encode(process.env.JWT_SECRET));
       }
+      tokens[agentKey] = await new SignJWT({ sub: admin, aal: 'aal2' }).setProtectedHeader({ alg: 'HS256' })
+        .setExpirationTime('1h').sign(new TextEncoder().encode(process.env.JWT_SECRET));
       await pool.query(`INSERT INTO company_users (company_id, user_id, role, is_default) VALUES ($1, $2, 'admin', false)`, [coB, admin]);
       state.comp.foreign = await addComponent(coB, 'Overtime B', '3607', 'earning', true);
       who.company = coB;

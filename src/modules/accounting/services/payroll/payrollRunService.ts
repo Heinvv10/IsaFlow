@@ -191,13 +191,13 @@ export async function calculatePayrollRun(
   const withheld: WithheldLoan[] = [];
   const blockedLoans = new Map<string, { applications: ApplyLoanResult[]; rawNet: number }>();
   const preparedByEmployee = new Map(prepared.map((p) => [p.employee.id, p]));
-  const deferredEmployeeIds = await reviewedLoanDeferrals(companyId, runId);
+  const deferredReviews = await reviewedLoanDeferrals(companyId, runId);
   const loansByEmployee = await applyRunLoans({
     companyId, runId, periodYear: period.year, periodMonth: period.month, officialRate: runOfficialRate(),
     journalEntryId: await journalInForceOrNull(companyId, run.journal_entry_id),
     employeeIds: new Set(employees.map(e => e.id)),
     components: { deduction: loanComponents.deduction != null, fringe: loanComponents.fringe != null },
-    deferredEmployeeIds,
+    deferredReviews,
     onWithheld: (w) => withheld.push(w),
     judgePay: (employeeId, applications) => judgeLoanApplications({
       basis: preparedByEmployee.get(employeeId), applications, loanComponents, period, taxYear, ytd: ytdByEmployee.get(employeeId),

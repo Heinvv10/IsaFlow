@@ -14,7 +14,7 @@ import {
 } from '../../src/modules/accounting/services/payroll/payrollBatchService';
 import { assertDisposable } from './mfa-impersonation-postgres.helpers';
 import { inputsFixture } from './payrun-period-inputs.helpers';
-import type { Route } from './w3-01-payroll.helpers';
+import { calculatedRun, type Route } from './w3-01-payroll.helpers';
 import { cashPayRegisterForRun } from '../../src/modules/accounting/services/payroll/cashPayRegisterService';
 import { postPayrollRunJournal } from '../../src/modules/accounting/services/payroll/payrollJournalPostingService';
 
@@ -30,6 +30,10 @@ afterEach(fx.dropCompany);
 afterAll(fx.tearDown);
 
 const codes = (l: { validation_results: Array<{ code: string }> }) => l.validation_results.map((v) => v.code);
+const review = (opts: { company?: string; user?: string } = {}) => call(
+  reviewLoan as Route, 'POST', `/api/payroll/runs/${state.nov}/loan-review`, state.nov,
+  { ...opts, body: { employeeId: state.employee, resolution: 'defer_instalment', note: 'Defer to next period' } },
+);
 
 describe('judged against a fresh calculation, not the stored line', () => {
   it('a line gone stale below nil: an edit that narrows it is allowed', async () => {
@@ -68,6 +72,22 @@ describe('a loan instalment above pay', () => {
     expect((await pool.query('SELECT outstanding_balance::float8 AS balance FROM payroll_loans WHERE id = $1', [loan])).rows).toEqual([{ balance: 30000 }]);
   });
 
+  it('keeps PAYE, UIF and SDL identical when only the cash instalment becomes blocked', async () => {
+    await fx.addComponent(state.coA, 'Loan fringe', '3801', 'earning', true);
+    const loan = await addLoan(1000, 'R-TAX', 0, 30000);
+    await recalculate(state.nov);
+    const collected = await line(state.nov);
+    await pool.query(`UPDATE payroll_loan_schedule
+      SET principal = 30000, installment = 30000, closing_balance = 0 WHERE loan_id = $1`, [loan]);
+    await recalculate(state.nov);
+    const blocked = await line(state.nov);
+    expect(codes(blocked)).toEqual(['LOAN_INSTALMENT_EXCEEDS_PAY']);
+    expect({ paye: blocked.paye, uif: blocked.uif, uifEmployer: blocked.uifEmployer, sdl: blocked.sdl })
+      .toEqual({ paye: collected.paye, uif: collected.uif, uifEmployer: collected.uifEmployer, sdl: collected.sdl });
+    expect((blocked.component_breakdown as Array<{ sarsSourceCode: string; isNonCash?: boolean }>)
+      .some((item) => item.sarsSourceCode === '3801' && item.isNonCash === true)).toBe(true);
+  });
+
   it('allows exact equality and takes the instalment once', async () => {
     const available = (await line(state.nov)).net as number;
     const loan = await addLoan(available);
@@ -86,8 +106,7 @@ describe('a loan instalment above pay', () => {
   it('is allowed only after an audited defer review and recalculation', async () => {
     await addLoan(30000);
     await recalculate(state.nov);
-    const reviewed = await call(reviewLoan as Route, 'POST', `/api/payroll/runs/${state.nov}/loan-review`, state.nov,
-      { body: { employeeId: state.employee, resolution: 'defer_instalment', note: 'Defer to next period' } });
+    const reviewed = await review();
     expect(reviewed.statusCode).toBe(200);
     expect(codes(await line(state.nov))).toEqual(['LOAN_INSTALMENT_EXCEEDS_PAY']);
     await recalculate(state.nov);
@@ -99,6 +118,80 @@ describe('a loan instalment above pay', () => {
     const audit = await pool.query(`SELECT user_id, changes->'metadata'->>'resolution' AS resolution FROM audit_log
       WHERE company_id = $1 AND entity_type = 'payroll_loan_review' AND entity_id = $2`, [state.coA, state.nov]);
     expect(audit.rows).toEqual([{ user_id: fx.admin, resolution: 'defer_instalment' }]);
+  });
+
+  it('carries the reviewed instalment into the next period and records the schedule audit', async () => {
+    const loan = await addLoan(30000);
+    await recalculate(state.nov);
+    expect((await review()).statusCode).toBe(200);
+    await recalculate(state.nov);
+    expect((await pool.query(`SELECT due_period_year AS year, due_period_month AS month, paid_flag
+      FROM payroll_loan_schedule WHERE loan_id = $1`, [loan])).rows)
+      .toEqual([{ year: 2026, month: 12, paid_flag: false }]);
+    expect((await pool.query(`SELECT deferred_from_month, deferred_to_month, carried_forward_at IS NOT NULL AS carried
+      FROM payroll_loan_instalment_reviews WHERE company_id = $1 AND run_id = $2`, [state.coA, state.nov])).rows)
+      .toEqual([{ deferred_from_month: 11, deferred_to_month: 12, carried: true }]);
+    await addRow(comp.overtime!, 20000, '2026-12-01', '2026-12-31');
+    const dec = await calculatedRun(call, 12, { company: state.coA });
+    expect(codes(await line(dec))).toEqual([]);
+    expect((await pool.query(`SELECT period_month, principal_paid::float8 AS paid
+      FROM payroll_loan_payments WHERE loan_id = $1`, [loan])).rows).toEqual([{ period_month: 12, paid: 30000 }]);
+  });
+
+  it('invalidates a review when the schedule amount changes', async () => {
+    const loan = await addLoan(30000);
+    await recalculate(state.nov);
+    expect((await review()).statusCode).toBe(200);
+    await pool.query(`UPDATE payroll_loan_schedule SET principal = 29000, installment = 29000 WHERE loan_id = $1`, [loan]);
+    await recalculate(state.nov);
+    expect(codes(await line(state.nov))).toEqual(['LOAN_INSTALMENT_EXCEEDS_PAY']);
+    expect((await pool.query('SELECT due_period_month FROM payroll_loan_schedule WHERE loan_id = $1', [loan])).rows)
+      .toEqual([{ due_period_month: 11 }]);
+  });
+
+  it('invalidates a review when the due-loan set changes', async () => {
+    await addLoan(30000);
+    await recalculate(state.nov);
+    expect((await review()).statusCode).toBe(200);
+    await addLoan(30000, 'R-LOAN-2');
+    await recalculate(state.nov);
+    expect(codes(await line(state.nov))).toEqual(['LOAN_INSTALMENT_EXCEEDS_PAY']);
+  });
+
+  it('invalidates a review when the payroll calculation changes', async () => {
+    await addLoan(30000);
+    await recalculate(state.nov);
+    expect((await review()).statusCode).toBe(200);
+    await addRow(comp.overtime!, 100, '2026-11-01', '2026-11-30');
+    await recalculate(state.nov);
+    expect(codes(await line(state.nov))).toEqual(['LOAN_INSTALMENT_EXCEEDS_PAY']);
+  });
+
+  it('rejects viewers, agents and a cross-company review', async () => {
+    await addLoan(30000);
+    await recalculate(state.nov);
+    expect((await review({ user: fx.viewer })).statusCode).toBe(403);
+    expect((await review({ user: fx.agentKey })).statusCode).toBe(403);
+    expect((await review({ company: fx.coB })).statusCode).toBe(400);
+    expect((await pool.query('SELECT id FROM payroll_loan_instalment_reviews WHERE run_id = $1', [state.nov])).rows).toEqual([]);
+  });
+
+  it('serialises review and recalculation on the company payroll lock', async () => {
+    await addLoan(30000);
+    await recalculate(state.nov);
+    const holder = await pool.connect();
+    try {
+      await holder.query('BEGIN');
+      await holder.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', [`payroll_approval:${state.coA}`]);
+      const pending = review();
+      await vi.waitFor(async () => expect(await lockWaiters(`payroll_approval:${state.coA}`)).toBe(1), { timeout: 4000, interval: 25 });
+      expect((await pool.query('SELECT id FROM payroll_loan_instalment_reviews WHERE run_id = $1', [state.nov])).rows).toEqual([]);
+      await holder.query('COMMIT');
+      expect((await pending).statusCode).toBe(200);
+    } finally {
+      await holder.query('ROLLBACK');
+      holder.release();
+    }
   });
 
   it('the grid still refuses an edit that makes it worse', async () => {
