@@ -82,19 +82,23 @@ export class PayrollRunLockedError extends Error {
  * bound every later statement of the request.
  */
 export async function withBoundedLockWait<T>(runId: string | null, take: (tx: TxSql) => Promise<T>): Promise<T> {
-  return withTransaction(async (tx) => {
-    const previousLockTimeout = await setLocalLockTimeout(tx, '5s');
-    let taken: T;
-    try {
-      taken = await take(tx);
-    } catch (err) {
-      // No restore: the transaction is aborted and the savepoint rollback restores it.
-      if (isLockTimeout(err)) throw new PayrollLoanLockTimeoutError(runId);
-      throw err;
-    }
-    await setLocalLockTimeout(tx, previousLockTimeout);
-    return taken;
-  });
+  return withTransaction((tx) => boundedLockWaitOn(runId, tx, take));
+}
+
+async function boundedLockWaitOn<T>(
+  runId: string | null, tx: TxSql, take: (db: TxSql) => Promise<T>,
+): Promise<T> {
+  const previousLockTimeout = await setLocalLockTimeout(tx, '5s');
+  let taken: T;
+  try {
+    taken = await take(tx);
+  } catch (err) {
+    // No restore: the transaction is aborted and its rollback restores the previous value.
+    if (isLockTimeout(err)) throw new PayrollLoanLockTimeoutError(runId);
+    throw err;
+  }
+  await setLocalLockTimeout(tx, previousLockTimeout);
+  return taken;
 }
 
 /**
@@ -142,7 +146,15 @@ export const payrollApprovalLockScope = (companyId: string): string => `payroll_
  * caller with no outer transaction (a script) holds this lock, like the header
  * lock, only for withTransaction's own block, so it serialises nothing there.
  */
-export async function lockCompanyPayrollApprovals(runId: string | null, companyId: string): Promise<void> {
+export async function lockCompanyPayrollApprovals(
+  runId: string | null, companyId: string, db?: TxSql,
+): Promise<void> {
+  if (db) {
+    await boundedLockWaitOn(runId, db, (tx) => tx`
+      SELECT pg_advisory_xact_lock(hashtextextended(${payrollApprovalLockScope(companyId)}, 0))
+    `);
+    return;
+  }
   await withBoundedLockWait(runId, (tx) => tx`
     SELECT pg_advisory_xact_lock(hashtextextended(${payrollApprovalLockScope(companyId)}, 0))
   `);

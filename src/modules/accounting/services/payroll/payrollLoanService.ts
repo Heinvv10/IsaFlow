@@ -198,8 +198,8 @@ function mapLoan(r: Row): PayrollLoan {
   };
 }
 
-async function assertEmployeeInCompany(companyId: string, employeeId: string): Promise<void> {
-  const rows = (await sql`
+async function assertEmployeeInCompany(companyId: string, employeeId: string, db: TxSql): Promise<void> {
+  const rows = (await db`
     SELECT id FROM payroll_employees
      WHERE id = ${employeeId}::uuid AND company_id = ${companyId}::uuid
      LIMIT 1
@@ -226,7 +226,6 @@ export interface CreateLoanInput {
 }
 
 export async function createLoan(input: CreateLoanInput): Promise<PayrollLoan> {
-  await assertEmployeeInCompany(input.companyId, input.employeeId);
   if (input.principal <= 0) throw new Error('principal must be > 0');
   if (input.termMonths < 1) throw new Error('termMonths must be >= 1');
 
@@ -243,62 +242,46 @@ export async function createLoan(input: CreateLoanInput): Promise<PayrollLoan> {
     'payrollLoanService',
   );
 
-  const rows = (await sql`
-    INSERT INTO payroll_loans (
-      company_id, employee_id, loan_number, description, principal,
-      annual_interest_rate, term_months, method, start_date,
-      first_deduction_period_year, first_deduction_period_month,
-      outstanding_balance, notes, created_by
-    ) VALUES (
-      ${input.companyId}::uuid,
-      ${input.employeeId}::uuid,
-      ${input.loanNumber},
-      ${input.description},
-      ${input.principal},
-      ${input.annualInterestRate},
-      ${input.termMonths},
-      ${input.method},
-      ${input.startDate.toISOString().slice(0, 10)},
-      ${input.firstPeriodYear},
-      ${input.firstPeriodMonth},
-      ${input.principal},
-      ${input.notes ?? null},
-      ${input.userId}
-    )
-    RETURNING *
-  `) as Row[];
-  if (!rows[0]) throw new Error('Loan INSERT returned no row');
-  const loan = mapLoan(rows[0]);
-
-  const schedule = buildSchedule({
-    principal: input.principal,
-    annualInterestRate: input.annualInterestRate,
-    termMonths: input.termMonths,
-    method: input.method,
-    firstPeriodYear: input.firstPeriodYear,
-    firstPeriodMonth: input.firstPeriodMonth,
-  });
-
-  for (const row of schedule) {
-    await sql`
-      INSERT INTO payroll_loan_schedule (
-        loan_id, sequence, due_period_year, due_period_month,
-        opening_balance, interest, principal, installment, closing_balance
+  return withTransaction(async (tx) => {
+    await lockCompanyPayrollApprovals(null, input.companyId, tx);
+    await assertEmployeeInCompany(input.companyId, input.employeeId, tx);
+    const rows = (await tx`
+      INSERT INTO payroll_loans (
+        company_id, employee_id, loan_number, description, principal,
+        annual_interest_rate, term_months, method, start_date,
+        first_deduction_period_year, first_deduction_period_month,
+        outstanding_balance, notes, created_by
       ) VALUES (
-        ${loan.id}::uuid,
-        ${row.sequence},
-        ${row.duePeriodYear},
-        ${row.duePeriodMonth},
-        ${row.openingBalance},
-        ${row.interest},
-        ${row.principal},
-        ${row.installment},
-        ${row.closingBalance}
+        ${input.companyId}::uuid, ${input.employeeId}::uuid, ${input.loanNumber},
+        ${input.description}, ${input.principal}, ${input.annualInterestRate},
+        ${input.termMonths}, ${input.method}, ${input.startDate.toISOString().slice(0, 10)},
+        ${input.firstPeriodYear}, ${input.firstPeriodMonth}, ${input.principal},
+        ${input.notes ?? null}, ${input.userId}
       )
-    `;
-  }
+      RETURNING *
+    `) as Row[];
+    if (!rows[0]) throw new Error('Loan INSERT returned no row');
+    const loan = mapLoan(rows[0]);
+    const schedule = buildSchedule({
+      principal: input.principal, annualInterestRate: input.annualInterestRate,
+      termMonths: input.termMonths, method: input.method,
+      firstPeriodYear: input.firstPeriodYear, firstPeriodMonth: input.firstPeriodMonth,
+    });
 
-  return loan;
+    for (const row of schedule) {
+      await tx`
+        INSERT INTO payroll_loan_schedule (
+          loan_id, sequence, due_period_year, due_period_month,
+          opening_balance, interest, principal, installment, closing_balance
+        ) VALUES (
+          ${loan.id}::uuid, ${row.sequence}, ${row.duePeriodYear}, ${row.duePeriodMonth},
+          ${row.openingBalance}, ${row.interest}, ${row.principal}, ${row.installment},
+          ${row.closingBalance}
+        )
+      `;
+    }
+    return loan;
+  });
 }
 
 export async function listLoans(companyId: string, opts: { status?: LoanStatus; employeeId?: string } = {}): Promise<PayrollLoan[]> {

@@ -34,6 +34,9 @@ vi.mock('@/modules/accounting/services/payroll/payrollRunLock', () => ({
 vi.mock('@/modules/accounting/services/payroll/payrollRunLoanApplication', () => ({
   applyRunLoans: vi.fn(async () => new Map()),
 }));
+vi.mock('@/modules/accounting/services/payroll/payrollLoanReview', () => ({
+  reviewedLoanDeferrals: vi.fn(async () => []),
+}));
 vi.mock('@/modules/accounting/services/payroll/payrollJournalChain', () => ({
   journalInForceOrNull: vi.fn(async () => null),
 }));

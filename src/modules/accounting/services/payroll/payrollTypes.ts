@@ -137,6 +137,10 @@ export interface ValidationResult {
   loans?: string[];
   /** LOAN_DEDUCTION_MISSING only: the components missing, 'LOAN' and, when also missing, '3801'. */
   missing?: string[];
+  /** LOAN_INSTALMENT_EXCEEDS_PAY only: exact blocked calculation offered for review. */
+  loanReviewDigest?: string;
+  /** LOAN_INSTALMENT_EXCEEDS_PAY only: exact due rows included in that digest. */
+  loanCandidates?: Array<{ loanId: string; scheduleRowId: string }>;
 }
 
 export interface PayrollLineInput {

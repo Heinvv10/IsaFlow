@@ -17,7 +17,7 @@ import { inputsFixture } from './payrun-period-inputs.helpers';
 import { calculatedRun, type Route } from './w3-01-payroll.helpers';
 import { cashPayRegisterForRun } from '../../src/modules/accounting/services/payroll/cashPayRegisterService';
 import { postPayrollRunJournal } from '../../src/modules/accounting/services/payroll/payrollJournalPostingService';
-import { closeLoan } from '../../src/modules/accounting/services/payroll/payrollLoanService';
+import { closeLoan, createLoan } from '../../src/modules/accounting/services/payroll/payrollLoanService';
 
 assertDisposable();
 const pool = new Pool({ connectionString: process.env.DATABASE_URL, max: 4 });
@@ -104,6 +104,18 @@ describe('a loan instalment above pay', () => {
     expect((await pool.query('SELECT principal_paid::float8 AS paid FROM payroll_loan_payments WHERE loan_id = $1', [loan])).rows).toEqual([{ paid: 1000 }]);
   });
 
+  it('blocks the loan when other deductions already leave no available pay', async () => {
+    const loan = await addLoan(1000);
+    await addRow(comp.union!, 30000, '2026-01-01', null, true);
+    await recalculate(state.nov);
+    expect(codes(await line(state.nov))).toEqual(expect.arrayContaining([
+      'DEDUCTIONS_EXCEED_PAY', 'LOAN_INSTALMENT_EXCEEDS_PAY',
+    ]));
+    expect((await pool.query('SELECT id FROM payroll_loan_payments WHERE loan_id = $1', [loan])).rows).toEqual([]);
+    expect((await pool.query('SELECT outstanding_balance::float8 AS balance FROM payroll_loans WHERE id = $1', [loan])).rows)
+      .toEqual([{ balance: 1000 }]);
+  });
+
   it('is allowed only after an audited defer review and recalculation', async () => {
     await addLoan(30000);
     await recalculate(state.nov);
@@ -185,6 +197,16 @@ describe('a loan instalment above pay', () => {
     expect(codes(await line(state.nov))).toEqual(['LOAN_INSTALMENT_EXCEEDS_PAY']);
   });
 
+  it('refuses review when a due loan was added after the blocked calculation', async () => {
+    await addLoan(30000);
+    await recalculate(state.nov);
+    await addLoan(30000, 'R-LOAN-2');
+    const response = await review();
+    expect(response.statusCode).toBe(400);
+    expect(response.body.error?.message).toMatch(/loan schedule changed.*recalculate/i);
+    expect((await pool.query('SELECT id FROM payroll_loan_instalment_reviews WHERE run_id = $1', [state.nov])).rows).toEqual([]);
+  });
+
   it('invalidates a review when the payroll calculation changes', async () => {
     await addLoan(30000);
     await recalculate(state.nov);
@@ -250,6 +272,28 @@ describe('a loan instalment above pay', () => {
       await holder.query('COMMIT');
       await pending;
       expect((await pool.query('SELECT status FROM payroll_loans WHERE id = $1', [loan])).rows).toEqual([{ status: 'cancelled' }]);
+    } finally {
+      await holder.query('ROLLBACK');
+      holder.release();
+    }
+  });
+
+  it('serialises creating a loan with review and recalculation on the company payroll lock', async () => {
+    const holder = await pool.connect();
+    try {
+      await holder.query('BEGIN');
+      await holder.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', [`payroll_approval:${state.coA}`]);
+      const pending = createLoan({
+        companyId: state.coA, employeeId: state.employee, loanNumber: 'R-CREATE-LOCK',
+        description: 'Create lock', principal: 1000, annualInterestRate: 0, termMonths: 1,
+        method: 'interest_free', startDate: new Date('2026-11-01'), firstPeriodYear: 2026,
+        firstPeriodMonth: 11, userId: fx.admin,
+      });
+      await vi.waitFor(async () => expect(await lockWaiters(`payroll_approval:${state.coA}`)).toBe(1), { timeout: 4000, interval: 25 });
+      expect((await pool.query("SELECT id FROM payroll_loans WHERE company_id = $1 AND loan_number = 'R-CREATE-LOCK'", [state.coA])).rows)
+        .toEqual([]);
+      await holder.query('COMMIT');
+      await expect(pending).resolves.toMatchObject({ loanNumber: 'R-CREATE-LOCK' });
     } finally {
       await holder.query('ROLLBACK');
       holder.release();

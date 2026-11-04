@@ -14,7 +14,9 @@ export interface RunLoanPayInput {
   deferredReviews?: readonly ReviewedLoanDeferral[];
   onWithheld?: (withheld: WithheldLoan) => void;
   judgePay?: (employeeId: string, applications: ApplyLoanResult[]) => { allowed: boolean; rawNet: number; reviewDigest: string };
-  onPayBlocked?: (employeeId: string, applications: ApplyLoanResult[], rawNet: number) => void;
+  onPayBlocked?: (
+    employeeId: string, applications: ApplyLoanResult[], rawNet: number, reviewDigest: string,
+  ) => void;
 }
 
 export async function applyPayableLoanCandidates(
@@ -60,7 +62,7 @@ export async function applyPayableLoanCandidates(
       continue;
     }
     if (!decision.allowed) {
-      input.onPayBlocked?.(employeeId, applications, decision.rawNet);
+      input.onPayBlocked?.(employeeId, applications, decision.rawNet, decision.reviewDigest);
       byEmployee.set(employeeId, fringeOnlyLoanApplications(applications));
       continue;
     }

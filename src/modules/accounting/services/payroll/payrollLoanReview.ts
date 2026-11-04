@@ -27,6 +27,34 @@ export class PayrollLoanReviewRefusedError extends Error {
   }
 }
 
+interface StoredLoanBlock {
+  digest: string;
+  candidates: Array<{ loanId: string; scheduleRowId: string }>;
+}
+
+function storedLoanBlock(value: unknown): StoredLoanBlock | null {
+  if (!Array.isArray(value)) return null;
+  const block = value.find((item) => (
+    typeof item === 'object' && item !== null
+    && (item as { code?: unknown }).code === 'LOAN_INSTALMENT_EXCEEDS_PAY'
+  )) as { loanReviewDigest?: unknown; loanCandidates?: unknown } | undefined;
+  if (!block || typeof block.loanReviewDigest !== 'string'
+      || !/^[0-9a-f]{64}$/.test(block.loanReviewDigest)
+      || !Array.isArray(block.loanCandidates) || block.loanCandidates.length === 0) return null;
+  const candidates = block.loanCandidates.flatMap((candidate) => {
+    if (typeof candidate !== 'object' || candidate === null) return [];
+    const { loanId, scheduleRowId } = candidate as { loanId?: unknown; scheduleRowId?: unknown };
+    return typeof loanId === 'string' && typeof scheduleRowId === 'string'
+      ? [{ loanId, scheduleRowId }] : [];
+  });
+  if (candidates.length !== block.loanCandidates.length) return null;
+  return { digest: block.loanReviewDigest, candidates };
+}
+
+function candidateKeys(candidates: Array<{ loanId: string; scheduleRowId: string }>): string[] {
+  return candidates.map(({ loanId, scheduleRowId }) => `${loanId}:${scheduleRowId}`).sort();
+}
+
 const mapReview = (row: DbRow): ReviewedLoanDeferral => ({
   reviewId: String(row.id), companyId: String(row.company_id), loanId: String(row.loan_id),
   loanNumber: String(row.loan_number), employeeId: String(row.employee_id), scheduleRowId: String(row.schedule_row_id),
@@ -90,7 +118,7 @@ export async function reviewBlockedLoanInstalment(input: {
 
   const lines = (await sql`
     SELECT pe.employee_number, l.gross_pay, l.taxable_income, l.paye, l.uif_employee,
-           l.uif_employer, l.net_pay, l.component_breakdown
+           l.uif_employer, l.net_pay, l.component_breakdown, l.validation_results
       FROM payroll_run_lines l
       JOIN payroll_run_headers h ON h.id = l.run_id
       JOIN payroll_employees pe ON pe.id = l.employee_id AND pe.company_id = h.company_id
@@ -100,6 +128,10 @@ export async function reviewBlockedLoanInstalment(input: {
   `) as DbRow[];
   const line = lines[0];
   if (!line) throw new PayrollLoanReviewRefusedError('This employee has no loan instalment block to review on this run');
+  const stored = storedLoanBlock(line.validation_results);
+  if (!stored) {
+    throw new PayrollLoanReviewRefusedError('The blocked loan calculation is incomplete. Recalculate and review it again.');
+  }
 
   const candidates = (await sql`
     SELECT l.id, l.loan_number, l.employee_id, l.annual_interest_rate,
@@ -124,11 +156,19 @@ export async function reviewBlockedLoanInstalment(input: {
     closingBalance: Number(row.closing_balance),
     fringeBenefit: fringeBenefitOf(runOfficialRate(), Number(row.annual_interest_rate), Number(row.opening_balance)),
   }));
+  const currentKeys = candidateKeys(applications);
+  const storedKeys = candidateKeys(stored.candidates);
+  if (currentKeys.length !== storedKeys.length || currentKeys.some((key, index) => key !== storedKeys[index])) {
+    throw new PayrollLoanReviewRefusedError('The blocked loan schedule changed. Recalculate and review it again.');
+  }
   const digest = loanReviewCalculationDigest(input.employeeId, applications, {
     grossPay: Number(line.gross_pay), taxableIncome: Number(line.taxable_income), paye: Number(line.paye),
     uifEmployee: Number(line.uif_employee), uifEmployer: Number(line.uif_employer), netPay: Number(line.net_pay),
     componentBreakdown: line.component_breakdown,
   });
+  if (digest !== stored.digest) {
+    throw new PayrollLoanReviewRefusedError('The blocked loan schedule changed. Recalculate and review it again.');
+  }
   const to = nextPeriod(Number(run.period_year), Number(run.period_month));
   const inserted: string[] = [];
   for (const app of applications) {

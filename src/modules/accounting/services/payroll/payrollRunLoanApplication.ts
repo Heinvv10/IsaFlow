@@ -130,7 +130,9 @@ export interface RunLoanInput {
   /** Judge all due instalments for one employee before any of them is written. */
   judgePay?: (employeeId: string, applications: ApplyLoanResult[]) => { allowed: boolean; rawNet: number; reviewDigest: string };
   /** Told when judgePay blocks the employee, for the stored line result. */
-  onPayBlocked?: (employeeId: string, applications: ApplyLoanResult[], rawNet: number) => void;
+  onPayBlocked?: (
+    employeeId: string, applications: ApplyLoanResult[], rawNet: number, reviewDigest: string,
+  ) => void;
 }
 
 /**

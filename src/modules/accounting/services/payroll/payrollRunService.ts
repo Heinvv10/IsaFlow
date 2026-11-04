@@ -189,7 +189,9 @@ export async function calculatePayrollRun(
   // Preview all due loans before any write; a blocked employee takes none.
   const loanComponents = await loadLoanComponents(companyId);
   const withheld: WithheldLoan[] = [];
-  const blockedLoans = new Map<string, { applications: ApplyLoanResult[]; rawNet: number }>();
+  const blockedLoans = new Map<string, {
+    applications: ApplyLoanResult[]; rawNet: number; reviewDigest: string;
+  }>();
   const preparedByEmployee = new Map(prepared.map((p) => [p.employee.id, p]));
   const deferredReviews = await reviewedLoanDeferrals(companyId, runId);
   const loansByEmployee = await applyRunLoans({
@@ -202,7 +204,9 @@ export async function calculatePayrollRun(
     judgePay: (employeeId, applications) => judgeLoanApplications({
       basis: preparedByEmployee.get(employeeId), applications, loanComponents, period, taxYear, ytd: ytdByEmployee.get(employeeId),
     }),
-    onPayBlocked: (employeeId, applications, rawNet) => blockedLoans.set(employeeId, { applications, rawNet }),
+    onPayBlocked: (employeeId, applications, rawNet, reviewDigest) => blockedLoans.set(
+      employeeId, { applications, rawNet, reviewDigest },
+    ),
   });
   const withheldResults = withheldLineResults(withheld);
   const fringeWarnings = fringeNotRecordedResults(loansByEmployee, loanComponents);
@@ -254,6 +258,7 @@ export async function calculatePayrollRun(
         ...line.validationResults, ...terminationWarnings, ...(withheldResults.get(employee.id) ?? []), ...(fringeWarnings.has(employee.id) ? [fringeWarnings.get(employee.id)!] : []),
         ...(blockedLoans.has(employee.id) ? [blockedLoanValidation(
           blockedLoans.get(employee.id)!.applications, blockedLoans.get(employee.id)!.rawNet,
+          blockedLoans.get(employee.id)!.reviewDigest,
         )] : []),
         // Remuneration before taxable deductions feeds later months even when a deduction reduced this line to nil.
         ...((line.periodicRemuneration > 0 || line.annualPaymentRemuneration > 0) && laterApproved.has(employee.id)

@@ -23,12 +23,6 @@ export function judgeLoanApplications(input: {
   if (!input.basis) {
     return { allowed: false, rawNet: -input.applications.reduce((sum, app) => sum + app.installment, 0), reviewDigest: '' };
   }
-  const candidate = calculatePayrollLine({
-    employee: input.basis.employee,
-    components: appendLoanComponents(input.basis.components, input.applications, input.loanComponents),
-    period: input.period, taxYear: input.taxYear, annualPayrollEstimate: 'defer', ytd: input.ytd,
-  });
-  const blocker = candidate.validationResults.find((result) => result.code === 'LOAN_INSTALMENT_EXCEEDS_PAY');
   const benefitOnly = calculatePayrollLine({
     employee: input.basis.employee,
     components: appendLoanComponents(
@@ -36,9 +30,11 @@ export function judgeLoanApplications(input: {
     ),
     period: input.period, taxYear: input.taxYear, annualPayrollEstimate: 'defer', ytd: input.ytd,
   });
+  const availableCents = Math.round(Math.max(0, benefitOnly.netPay) * 100);
+  const instalmentCents = Math.round(input.applications.reduce((sum, app) => sum + app.installment, 0) * 100);
   return {
-    allowed: !blocker,
-    rawNet: blocker?.rawNet ?? candidate.netPay,
+    allowed: instalmentCents <= availableCents,
+    rawNet: (availableCents - instalmentCents) / 100,
     reviewDigest: loanReviewCalculationDigest(input.basis.employee.id, input.applications, {
       grossPay: benefitOnly.grossPay,
       taxableIncome: benefitOnly.taxableIncome,
@@ -51,11 +47,14 @@ export function judgeLoanApplications(input: {
   };
 }
 
-export function blockedLoanValidation(applications: ApplyLoanResult[], rawNet: number): ValidationResult {
+export function blockedLoanValidation(
+  applications: ApplyLoanResult[], rawNet: number, loanReviewDigest: string,
+): ValidationResult {
   const loans = applications.map((app) => app.loanNumber);
   const instalment = applications.reduce((sum, app) => sum + app.installment, 0);
   return {
-    code: 'LOAN_INSTALMENT_EXCEEDS_PAY', severity: 'error', rawNet, loans,
+    code: 'LOAN_INSTALMENT_EXCEEDS_PAY', severity: 'error', rawNet, loans, loanReviewDigest,
+    loanCandidates: applications.map(({ loanId, scheduleRowId }) => ({ loanId, scheduleRowId })),
     message: `${loans.length > 1 ? 'Loan instalments' : `Loan ${loans[0] ?? ''} instalment`} totalling ${formatMoney(instalment)} exceed available pay. `
       + 'This payslip is blocked for manual review. No loan payment was taken and the loan balance is unchanged.',
   };
