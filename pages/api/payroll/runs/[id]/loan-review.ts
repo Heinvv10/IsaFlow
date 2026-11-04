@@ -32,11 +32,14 @@ async function handler(req: AuthenticatedNextApiRequest, res: NextApiResponse): 
 
   try {
     await assertHumanSession('review a blocked loan instalment');
-    await reviewBlockedLoanInstalment({
+    const review = await reviewBlockedLoanInstalment({
       companyId, runId, employeeId: body.employeeId, resolution: body.resolution,
       note, userId: user.id, userEmail: user.email,
     });
-    return apiResponse.success(res, { reviewed: true, resolution: body.resolution, recalculationRequired: true });
+    return apiResponse.success(res, {
+      reviewed: true, alreadyReviewed: !review.created,
+      resolution: body.resolution, recalculationRequired: true,
+    });
   } catch (err) {
     if (respondIfBankControlRefused(res, err)) return;
     if (respondIfLockTimeout(res, err)) return;

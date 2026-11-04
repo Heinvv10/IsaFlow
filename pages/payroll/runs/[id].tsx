@@ -12,6 +12,7 @@ import { useCompany } from '@/contexts/CompanyContext';
 import { isLocked } from '@/components/payroll/PayrollRunStatusBadge';
 import { canWrite } from '@/lib/auth/writeRoles';
 import { PayrollRunWarnings } from '@/components/payroll/PayrollRunWarnings';
+import { PayrollLoanReviewActions } from '@/components/payroll/PayrollLoanReviewActions';
 import { PayrollRunLinesTable, PayrollRunTotals } from '@/components/payroll/PayrollRunLinesTable';
 import { PayRunReviewGrid } from '@/components/payroll/PayRunReviewGrid';
 import { RunHeaderActions } from '@/components/payroll/RunHeaderActions';
@@ -106,6 +107,14 @@ export default function PayrollRunDetailPage() {
           <PayrollRunTotals run={run} />
 
           <PayrollRunWarnings lines={run.lines} status={run.status} />
+
+          <PayrollLoanReviewActions
+            runId={runId}
+            lines={run.lines}
+            enabled={canWrite(companyRole) && run.status === 'calculated'}
+            beforeReview={grid.settled}
+            onRecalculated={async () => { await load(); }}
+          />
 
           <section className="rounded-lg border border-[var(--ff-border-primary)] bg-[var(--ff-surface-primary)] overflow-hidden">
             <div className="px-4 py-3 border-b border-[var(--ff-border-primary)] flex items-center justify-between">

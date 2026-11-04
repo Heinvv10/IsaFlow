@@ -82,7 +82,7 @@ function nextPeriod(year: number, month: number): { year: number; month: number 
 export async function reviewBlockedLoanInstalment(input: {
   companyId: string; runId: string; employeeId: string; resolution: LoanReviewResolution;
   note: string; userId: string; userEmail?: string;
-}): Promise<void> {
+}): Promise<{ created: boolean }> {
   await lockCompanyPayrollApprovals(input.runId, input.companyId);
   const run = await lockPayrollRunHeader(input.runId, input.companyId);
   if (!run) throw new PayrollLoanReviewRefusedError('Payroll run not found');
@@ -130,8 +130,9 @@ export async function reviewBlockedLoanInstalment(input: {
     componentBreakdown: line.component_breakdown,
   });
   const to = nextPeriod(Number(run.period_year), Number(run.period_month));
+  const inserted: string[] = [];
   for (const app of applications) {
-    await sql`
+    const rows = (await sql`
       INSERT INTO payroll_loan_instalment_reviews (
         company_id, run_id, employee_id, loan_id, schedule_row_id, loan_number,
         installment, interest, principal, fringe_benefit, opening_balance, closing_balance,
@@ -145,19 +146,24 @@ export async function reviewBlockedLoanInstalment(input: {
         ${Number(run.period_year)}, ${Number(run.period_month)}, ${to.year}, ${to.month}
       )
       ON CONFLICT (company_id, run_id, schedule_row_id, calculation_digest) DO NOTHING
-    `;
+      RETURNING schedule_row_id
+    `) as DbRow[];
+    if (rows[0]) inserted.push(String(rows[0].schedule_row_id));
   }
 
-  await logAuditOrThrow({
-    companyId: input.companyId, userId: input.userId, userEmail: input.userEmail,
-    action: 'update', entityType: LOAN_REVIEW_ENTITY, entityId: input.runId,
-    entityRef: String(line.employee_number), atClockTime: true,
-    changes: {
-      fields: [{ field: 'resolution', old: 'blocked', new: input.resolution, label: 'Loan instalment review' }],
-      metadata: {
-        employeeId: input.employeeId, resolution: input.resolution, note: input.note,
-        calculationDigest: digest, scheduleRows: applications.map((app) => app.scheduleRowId).join(','),
+  if (inserted.length > 0) {
+    await logAuditOrThrow({
+      companyId: input.companyId, userId: input.userId, userEmail: input.userEmail,
+      action: 'update', entityType: LOAN_REVIEW_ENTITY, entityId: input.runId,
+      entityRef: String(line.employee_number), atClockTime: true,
+      changes: {
+        fields: [{ field: 'resolution', old: 'blocked', new: input.resolution, label: 'Loan instalment review' }],
+        metadata: {
+          employeeId: input.employeeId, resolution: input.resolution, note: input.note,
+          calculationDigest: digest, scheduleRows: inserted.join(','),
+        },
       },
-    },
-  });
+    });
+  }
+  return { created: inserted.length > 0 };
 }

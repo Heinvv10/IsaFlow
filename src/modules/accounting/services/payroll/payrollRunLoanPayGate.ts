@@ -72,5 +72,14 @@ export async function applyPayableLoanCandidates(
       if (applied) byEmployee.set(employeeId, [...(byEmployee.get(employeeId) ?? []), applied]);
     }
   }
+  // Once the first reviewed recalculation carries the schedule row forward, it is no longer a
+  // current-period candidate. Keep its persisted non-cash benefit on every later recalculation so
+  // the reviewed run's PAYE/UIF/SDL figures cannot drift merely because it was recalculated twice.
+  for (const review of input.deferredReviews ?? []) {
+    if (!review.carriedForward || !input.employeeIds.has(review.employeeId)) continue;
+    const existing = byEmployee.get(review.employeeId) ?? [];
+    if (existing.some((application) => application.scheduleRowId === review.scheduleRowId)) continue;
+    byEmployee.set(review.employeeId, [...existing, ...fringeOnlyLoanApplications([review])]);
+  }
   return { byEmployee, candidates, withheld };
 }

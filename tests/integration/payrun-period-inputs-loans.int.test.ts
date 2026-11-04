@@ -121,6 +121,16 @@ describe('a loan instalment above pay', () => {
     expect(audit.rows).toEqual([{ user_id: fx.admin, resolution: 'defer_instalment' }]);
   });
 
+  it('retries the same review idempotently without a second audit event', async () => {
+    await addLoan(30000);
+    await recalculate(state.nov);
+    expect((await review()).body.data).toMatchObject({ reviewed: true, alreadyReviewed: false });
+    expect((await review()).body.data).toMatchObject({ reviewed: true, alreadyReviewed: true });
+    const audit = await pool.query(`SELECT id FROM audit_log
+      WHERE company_id = $1 AND entity_type = 'payroll_loan_review' AND entity_id = $2`, [state.coA, state.nov]);
+    expect(audit.rows).toHaveLength(1);
+  });
+
   it('carries the reviewed instalment into the next period and records the schedule audit', async () => {
     const loan = await addLoan(30000);
     await recalculate(state.nov);
@@ -137,6 +147,22 @@ describe('a loan instalment above pay', () => {
     expect(codes(await line(dec))).toEqual([]);
     expect((await pool.query(`SELECT period_month, principal_paid::float8 AS paid
       FROM payroll_loan_payments WHERE loan_id = $1`, [loan])).rows).toEqual([{ period_month: 12, paid: 30000 }]);
+  });
+
+  it('keeps the reviewed fringe benefit and statutory figures on every recalculation', async () => {
+    await fx.addComponent(state.coA, 'Loan fringe', '3801', 'earning', true);
+    await addLoan(30000, 'R-REPEAT', 0);
+    await recalculate(state.nov);
+    expect((await review()).statusCode).toBe(200);
+    await recalculate(state.nov);
+    const first = await line(state.nov);
+    await recalculate(state.nov);
+    const second = await line(state.nov);
+    expect(codes(second)).toEqual([]);
+    expect({ taxable: second.taxable, paye: second.paye, uif: second.uif, uifEmployer: second.uifEmployer, sdl: second.sdl })
+      .toEqual({ taxable: first.taxable, paye: first.paye, uif: first.uif, uifEmployer: first.uifEmployer, sdl: first.sdl });
+    expect((second.component_breakdown as Array<{ sarsSourceCode: string; isNonCash?: boolean }>)
+      .some((item) => item.sarsSourceCode === '3801' && item.isNonCash === true)).toBe(true);
   });
 
   it('invalidates a review when the schedule amount changes', async () => {
