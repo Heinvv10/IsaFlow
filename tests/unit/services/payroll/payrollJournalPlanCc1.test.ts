@@ -36,6 +36,7 @@ import { getMappingLookup } from '@/modules/accounting/services/payroll/costCent
 import { createJournalEntry } from '@/modules/accounting/services/gl/journalEntryCrudService';
 import { assertPayRunApproved } from '@/modules/accounting/services/payroll/payRunApprovalControl';
 import { hashOf } from '@/modules/accounting/services/payroll/payrollApprovalHash';
+import { lockPayrollRunHeader } from '@/modules/accounting/services/payroll/payrollRunLock';
 
 const COMPANY = 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa';
 const RUN = 'bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb';
@@ -133,6 +134,27 @@ describe('payroll journal plan — CC1 on the labour lines', () => {
     vi.mocked(getMappingLookup).mockResolvedValueOnce({ 'cc-a': 'acc-5210' });
     vi.mocked(assertPayRunApproved).mockResolvedValueOnce({ grandfathered: false, planHash: approvedHash });
     await postPayrollRunJournal(COMPANY, RUN, 'u1');
+    expect(vi.mocked(createJournalEntry).mock.calls[0]![1].lines.filter((l) => l.debit > 0).map((l) => l.glAccountId)).toEqual(['acc-5210']);
+  });
+
+  it('a SUPPLIED plan (post_payroll_journal\'s) is held to the approved hash too, under the approval locks', async () => {
+    const lines = [{ employee_id: 'e1', gross_pay: 40000, eti: 0, cost_centre_id: 'cc-a' }];
+    vi.mocked(getMappingLookup).mockResolvedValueOnce({ 'cc-a': 'acc-5210' });
+    route(lines);
+    const approved = await buildPayrollJournalPlan(COMPANY, RUN);
+    const approvedHash = hashOf({ ...approved!, status: 'calculated' }, null, null, 'rev-1');
+
+    // The mapping moved after approval; the caller built its plan from the new mapping and passes it in.
+    const moved = await buildPayrollJournalPlan(COMPANY, RUN);
+    expect(moved!.lines.filter((l) => l.debit > 0).map((l) => l.glAccountId)).toEqual(['acc-5200']);
+    vi.mocked(assertPayRunApproved).mockResolvedValueOnce({ grandfathered: false, planHash: approvedHash });
+    await expect(postPayrollRunJournal(COMPANY, RUN, 'u1', { plan: moved! })).rejects.toThrow('no longer matches the journal plan that was approved');
+    expect(createJournalEntry).not.toHaveBeenCalled();
+    expect(lockPayrollRunHeader).toHaveBeenCalledWith(RUN, COMPANY);
+
+    // The approved plan, supplied: posts.
+    vi.mocked(assertPayRunApproved).mockResolvedValueOnce({ grandfathered: false, planHash: approvedHash });
+    await postPayrollRunJournal(COMPANY, RUN, 'u1', { plan: approved! });
     expect(vi.mocked(createJournalEntry).mock.calls[0]![1].lines.filter((l) => l.debit > 0).map((l) => l.glAccountId)).toEqual(['acc-5210']);
   });
 });

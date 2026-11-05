@@ -11,8 +11,8 @@ const cents = (n: number): number => Math.round(n * 100);
 
 export function hashOf(
   plan: PayrollJournalPlan,
-  posted: PostedPayrollJournal | null,
-  replaces: PostedPayrollJournal | null,
+  posted: Pick<PostedPayrollJournal, 'journalEntryId'> | null,
+  replaces: Pick<PostedPayrollJournal, 'journalEntryId'> | null,
   revision: string | null,
 ): string {
   return createHash('sha256').update(JSON.stringify({
@@ -30,11 +30,17 @@ export function hashOf(
 }
 
 /**
- * Whether a FRESH journal plan rebuilt for an approved run is the plan its approval hashed. Approval hashed the run
- * before its own status write, so the stored hash carries the status the run was approved from (draft, calculated,
- * or a stranded 'approved'); a fresh post links no journal and replaces none. A run approved onto a journal it then
- * replaced (`replaces`) cannot be told this way and does not match: that approval posted in the same transaction.
+ * Whether a FRESH journal plan for an approved run is the plan its approval hashed. Approval hashed the run before its
+ * own status write, so the stored hash carries the status the run was approved from (draft, calculated, or a stranded
+ * 'approved'); a fresh post links no journal. It replaces none, unless the caller is the approval that unlinked one
+ * (`replacesJournalId`): only that id enters the hash, so naming it cannot make different lines match.
  */
-export function matchesApprovedPlanHash(plan: PayrollJournalPlan, revision: string | null, approvedHash: string): boolean {
-  return ['draft', 'calculated', 'approved'].some((status) => hashOf({ ...plan, status }, null, null, revision) === approvedHash);
+export function matchesApprovedPlanHash(
+  plan: PayrollJournalPlan,
+  revision: string | null,
+  approvedHash: string,
+  replacesJournalId: string | null = null,
+): boolean {
+  const replaces = replacesJournalId ? { journalEntryId: replacesJournalId } : null;
+  return ['draft', 'calculated', 'approved'].some((status) => hashOf({ ...plan, status }, null, replaces, revision) === approvedHash);
 }

@@ -162,7 +162,9 @@ export async function approvePayrollRun(
   // Omitting it leaves the journal on `defaultHumanMeta(userId)`, which labels
   // agent work as the token owner's own and hides it from list_agent_postings —
   // the same reason postPayrollRunJournal takes the stamp at all.
-  const journalEntryId = await postPayrollRunJournal(companyId, runId, userId, { postingAgent: opts?.postingAgent, plan });
+  const journalEntryId = await postPayrollRunJournal(companyId, runId, userId, {
+    postingAgent: opts?.postingAgent, plan, replacesJournalId: gate.replaces?.journalEntryId ?? null,
+  });
   await recordPayRunApprovalAudit({
     companyId, runId, actorId: userId, event: 'executed', planHash: gate.planHash,
     metadata: { executor: opts?.postingAgent ?? 'human', journalEntryId },
