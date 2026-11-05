@@ -61,9 +61,22 @@ export async function postPayrollRunJournal(
   userId: string,
   opts?: { postingAgent?: string; plan?: PayrollJournalPlan; replacesJournalId?: string | null },
 ): Promise<string> {
+  // The run's header, locked FOR UPDATE (5s wait, then a retryable PayrollLoanLockTimeoutError, nothing written)
+  // BEFORE the plan is read or the link judged: the idempotency lock of an MCP call covers one key only, so two
+  // posts under different keys, or a post beside an approval, each saw a run with no journal and each posted one.
+  // approvePayrollRun already holds these locks (same transaction, so this returns at once). Lock order: the
+  // company approval lock, then the header (level 2 of payrollRunLock's order); no cycle is added.
   // Shared by UI approval, MCP recovery posting and every future payroll finaliser.
-  const plan = await lockedApprovedPlan(companyId, runId, opts?.plan ?? null, opts?.replacesJournalId ?? null);
-  if (!plan) throw new Error(`Payroll run ${runId} not found`);
+  const approved = await lockedApprovedPlan(companyId, runId, opts?.plan ?? null, opts?.replacesJournalId ?? null);
+  if (!approved) throw new Error(`Payroll run ${runId} not found`);
+  const { plan, header: locked } = approved;
+
+  // Re-checked under the lock: a link the plan did not see (a plan built before the lock, or handed in by a caller
+  // that did not hold it) means a peer posted first. Refused before anything is written.
+  const linked = locked.journal_entry_id == null ? null : String(locked.journal_entry_id);
+  if (linked !== null && linked !== plan.alreadyPostedJournalId) {
+    throw new Error(`Payroll run ${runId} already carries journal ${linked} — it was posted by another request`);
+  }
 
   // Already posted is not an error — the approval path re-runs on retry and
   // relies on this being a no-op.
@@ -113,12 +126,20 @@ export async function postPayrollRunJournal(
     : await createJournalEntry(companyId, input, userId);
   await postJournalEntry(companyId, entry.id, userId);
 
-  await sql`
+  // Only onto a run with no journal. The lock above makes a miss impossible under a request transaction; for a
+  // caller with none (a script) the lock lapsed with its own statement, and this stops a second journal from
+  // overwriting the first's link. Thrown, so a request rolls the journal just posted back.
+  const stamped = (await sql`
     UPDATE payroll_run_headers
     SET journal_entry_id = ${entry.id}::uuid,
         updated_at       = NOW()
     WHERE id = ${runId}::uuid AND company_id = ${companyId}::uuid
-  `;
+      AND journal_entry_id IS NULL
+    RETURNING id
+  `) as Row[];
+  if (!stamped[0]) {
+    throw new Error(`Payroll run ${runId} already carries a journal — journal ${entry.id} was not linked to it`);
+  }
 
   log.info(
     'Payroll journal posted',
@@ -140,7 +161,7 @@ async function lockedApprovedPlan(
   runId: string,
   supplied: PayrollJournalPlan | null,
   replacesJournalId: string | null,
-): Promise<PayrollJournalPlan | null> {
+): Promise<{ plan: PayrollJournalPlan; header: Row } | null> {
   await lockCompanyPayrollApprovals(runId, companyId);
   const header = await lockPayrollRunHeader(runId, companyId);
   if (!header) return null;
@@ -149,14 +170,14 @@ async function lockedApprovedPlan(
   // A plan blocked for a reason of its own (a loan above pay, a run to
   // recalculate) is refused with that reason by the caller, before any write:
   // approval would not clear it, so "not approved" would send a person the wrong way.
-  if (!plan.alreadyPostedJournalId && plan.blockers.some((b) => b.code !== 'run_not_approved')) return plan;
+  if (!plan.alreadyPostedJournalId && plan.blockers.some((b) => b.code !== 'run_not_approved')) return { plan, header };
   const clearance = await assertPayRunApproved(companyId, runId);
-  if (clearance.grandfathered || plan.alreadyPostedJournalId) return plan;
+  if (clearance.grandfathered || plan.alreadyPostedJournalId) return { plan, header };
   const revision = header.approval_revision == null ? null : String(header.approval_revision);
   if (!clearance.planHash || !matchesApprovedPlanHash(plan, revision, clearance.planHash, replacesJournalId)) {
     throw new Error('This payroll run no longer matches the journal plan that was approved. Reopen and re-approve it before posting.');
   }
-  return plan;
+  return { plan, header };
 }
 
 // ── reversePayrollRunJournal ─────────────────────────────────────────────────

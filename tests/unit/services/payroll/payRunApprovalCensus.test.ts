@@ -13,9 +13,22 @@ describe('pay-run approval mutation census', () => {
 
   it('gates the recovery poster for MCP and every future caller', () => {
     const text = source('src/modules/accounting/services/payroll/payrollJournalPostingService.ts');
-    expect(text).toContain('await assertPayRunApproved(companyId, runId)');
-    expect(text.indexOf('await assertPayRunApproved(companyId, runId)'))
-      .toBeLessThan(text.indexOf('createJournalEntry(companyId'));
+    const helperAt = text.indexOf('async function lockedApprovedPlan(');
+    const posterAt = text.indexOf('export async function postPayrollRunJournal(');
+    expect(helperAt).toBeGreaterThan(posterAt);
+    const poster = text.slice(posterAt, helperAt);
+    const helper = text.slice(helperAt, text.indexOf('reversePayrollRunJournal'));
+
+    // The poster reaches the gate through lockedApprovedPlan, before its first journal creation.
+    expect(poster).toContain('await lockedApprovedPlan(');
+    expect(poster.indexOf('await lockedApprovedPlan(')).toBeLessThan(poster.indexOf('createJournalEntry(companyId'));
+    // One check only, no duplicate in the poster; the helper takes the locks, then clearance, then the plan hash.
+    expect(text.match(/assertPayRunApproved\(companyId, runId\)/g)).toHaveLength(1);
+    expect(poster).not.toContain('assertPayRunApproved(');
+    const order = ['lockCompanyPayrollApprovals(', 'lockPayrollRunHeader(', 'await assertPayRunApproved(companyId, runId)', 'matchesApprovedPlanHash('];
+    const at = order.map((s) => helper.indexOf(s));
+    expect(at.every((i) => i >= 0)).toBe(true);
+    expect([...at].sort((a, b) => a - b)).toEqual(at);
   });
 
   it('invalidates clearance on calculate and reopen', () => {
