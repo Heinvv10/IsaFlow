@@ -97,7 +97,7 @@ describe.skipIf(!process.env.DATABASE_URL || !process.env.JWT_SECRET)('asset dis
     expect(unposted).toEqual([]);
   }, 60000);
 
-  it.each([['abc'], [-5], [Number.NaN], ['Infinity'], [''], [[5]], ['0x10'], [1e20], [1e13], [1e-7], ['0.001'], [123456.789], [9999999999999.996], ['9999999999999.999']])('proceeds %j is a 400 and nothing is written', async (proceeds) => {
+  it.each([['abc'], [-5], [Number.NaN], ['Infinity'], [''], [[5]], ['0x10'], [1e20], [1e13], [1e-7], [0.1 + 0.2], ['0.001'], [123456.789], [9999999999999.996], ['9999999999999.999']])('proceeds %j is a 400 and nothing is written', async (proceeds) => {
     const a = await asset(c);
     const j = async () => Number(((await sql`SELECT COUNT(*) AS n FROM gl_journal_entries WHERE company_id = ${c.fx.companyId}::UUID`) as Row[])[0]!.n);
     const before = await j();
@@ -112,7 +112,7 @@ describe.skipIf(!process.env.DATABASE_URL || !process.env.JWT_SECRET)('asset dis
   // numeric(15,2) bounds the journal entry's TOTAL (balance trigger) and each account's running total
   // (gl_account_balances), so this runs in a company of its own whose accounts start at zero. The asset adds 100000
   // accumulated depreciation to the debits: the largest proceeds is 9,999,999,999,999.99 - 100,000.
-  it('proceeds at the journal-total ceiling are accepted; one cent more is a 400 with nothing written', async () => {
+  it('proceeds at the journal-total ceiling are accepted; exactly 0.01 more is a 400 with nothing written', async () => {
     ({ c: z, token: ztoken } = await setupWithUser('ADZ'));
     const zCost = await seedAccounts(z);
     const za = String(((await sql`
@@ -130,6 +130,13 @@ describe.skipIf(!process.env.DATABASE_URL || !process.env.JWT_SECRET)('asset dis
     expect(ok.status, ok.body).toBe(200);
     expect(await logRows(za)).toHaveLength(1);
   }, 120000);
+
+  it('a large whole-cent number is accepted (no float tolerance on n * 100)', async () => {
+    const a = await asset(c);
+    const out = await run(a, { proceeds: 1234567890123.45, disposalType: 'sale', disposalDate: '2026-05-15' });
+    expect(out.status, out.body).toBe(200);
+    expect(await logRows(a)).toMatchObject([{ proceeds: 1234567890123.45 }]);
+  }, 60000);
 
   it('an unknown method is a 400 and nothing is written', async () => {
     const a = await asset(c);

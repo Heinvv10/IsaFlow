@@ -42,12 +42,14 @@ async function handler(req: AuthenticatedNextApiRequest, res: NextApiResponse) {
   // "" as 0, and a sub-cent amount died in the journal. The ceiling (checked below once the
   // journal's totals are known) is numeric(15,2), the precision of every column proceeds or the gain flows into
   // (gl_journal_lines.debit/credit, assets.disposal_amount, asset_disposals.disposal_amount/.gain_loss): 9,999,999,999,999.99.
-  const cents = typeof proceeds === 'number' ? proceeds * 100
-    : typeof proceeds === 'string' && /^\d+(\.\d{1,2})?$/.test(proceeds.trim()) ? Number(proceeds.trim()) * 100 : NaN;
+  // One rule for both input types: the canonical text must be a plain decimal with at most 2 decimals (a number goes
+  // through String(), so 1e-7, 1e+21, 0.1+0.2 and NaN all fail), and the cents come from that text, not from n * 100
+  // (doubles near 1e13 are too coarse for a tolerance on the product).
+  const text = typeof proceeds === 'number' ? String(proceeds) : typeof proceeds === 'string' ? proceeds.trim() : '';
+  const m = /^(\d+)(?:\.(\d{1,2}))?$/.exec(text);
+  if (!m) return apiResponse.badRequest(res, 'proceeds must be an amount of 0 or more, in whole cents');
+  const cents = Number(m[1]) * 100 + Number((m[2] ?? '').padEnd(2, '0'));
   const proceedsNum = cents / 100;
-  if (!Number.isFinite(cents) || cents < 0 || Math.abs(Math.round(cents) - cents) > 1e-6) {
-    return apiResponse.badRequest(res, 'proceeds must be an amount of 0 or more, in whole cents');
-  }
   // Validated before any write (a 4xx commits). assets.disposal_method and asset_disposals.disposal_method are the
   // columns carrying the app's DisposalMethod values; assets.disposal_type has a different CHECK (mig 361) and is
   // not written here.
@@ -110,8 +112,8 @@ async function handler(req: AuthenticatedNextApiRequest, res: NextApiResponse) {
   // gain. Refused here, before the first write (a 4xx commits). The running per-account, per-period total in
   // gl_account_balances is also NUMERIC(15,2); that one cannot be checked statically and only matters at ~1e13 cumulative.
   const centsOf = (n: number) => Math.round(n * 100);
-  const debitCents = centsOf(proceedsNum) + centsOf(policyAccDep) + centsOf(Math.max(0, -calc.policyGainLoss));
-  const creditCents = centsOf(cost) + centsOf(Math.max(0, calc.policyGainLoss));
+  const debitCents = cents + centsOf(Math.max(0, policyAccDep)) + centsOf(Math.max(0, -calc.policyGainLoss));
+  const creditCents = centsOf(Math.max(0, cost)) + centsOf(Math.max(0, calc.policyGainLoss));
   if (Math.max(debitCents, creditCents) > 999999999999999) {
     return apiResponse.badRequest(res, 'proceeds are too large: the disposal journal total would exceed 9,999,999,999,999.99');
   }
