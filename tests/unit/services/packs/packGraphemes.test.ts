@@ -3,7 +3,7 @@
  * stretches where two neighbours always fall in two clusters and segments each; any cut Unicode's rules would join
  * across shows here as a cluster split in two. Seeded random texts over every code point of the Basic Multilingual
  * Plane and the joiners, marks, selectors, jamo, emoji, flags and line ends that the rules treat specially, at lengths
- * that cross many stretches. And the work is linear: four times the text, about four times the time.
+ * that cross many stretches. And the work is linear: one long text costs about what the same characters cost as 32 short ones.
  */
 import { describe, expect, it } from 'vitest';
 import { graphemes } from '@/modules/accounting/services/packs/pages/packGraphemes';
@@ -96,20 +96,34 @@ describe('packGraphemes', () => {
     }
   }, 60_000);
 
-  it('takes time linear in the text: 400,000 characters well under the 64 times 50,000 a quadratic walk would take', () => {
-    // Process CPU time, not wall time: vitest runs files in parallel forks, and wall time counts the waits for a core
-    // (best of 3 wall time on 25,000 reached 25.8, and best of 7 on 50,000 reached 34.6 in the full unit run, 12 Nov).
+  it('takes time linear in the text: 100,000 characters in one text cost about what they cost as 32 texts, where a quadratic walk costs 32 times more', () => {
+    // Equal work on both sides of the ratio: 32 texts of 3,125 characters, then one of 100,000. Linear work gives
+    // about 1 and quadratic about 32 on any machine, so the load on the runner cancels. Each round times the two back
+    // to back and the median of 5 rounds is judged (3 that agree end it early); up to 3 measurements, since a real
+    // quadratic reads 8 or more every time. Process CPU time, not wall time: vitest runs files in parallel forks and
+    // wall time counts the waits for a core. The bounds this replaces compared 400,000 to 50,000 plain letters, where
+    // the small side took about 1 ms and the honest ratio was already 14 to 16 against a limit of 24 (#1271, #1299).
+    // Measured 12 Nov at load 121: 64 runs, highest 1.48. Without the window: 20 on plain letters, 80 on marks.
+    const BIG = 100_000; const PARTS = 32; const ROUNDS = 5; const ATTEMPTS = 3; const LIMIT = 4;
     const cpuMs = (): number => { const u = process.cpuUsage(); return (u.user + u.system) / 1000; };
-    const ms = (n: number): number => {
-      const t = 'x'.repeat(n);
-      let best = Infinity;
-      for (let run = 0; run < 7; run += 1) { const start = cpuMs(); graphemes(t); best = Math.min(best, cpuMs() - start); }
-      return best;
+    const cost = (work: () => void): number => { const start = cpuMs(); work(); return Math.max(cpuMs() - start, 0.05); };
+    const medianRatio = (unit: string): number => {
+      const big = unit.repeat(BIG / unit.length); const small = unit.repeat(BIG / PARTS / unit.length);
+      graphemes(small);
+      const ratios: number[] = [];
+      const over = (): number => ratios.filter((x) => x >= LIMIT).length;
+      while (ratios.length < ROUNDS && over() <= ROUNDS / 2 && ratios.length - over() <= ROUNDS / 2) {
+        const split = cost(() => { for (let k = 0; k < PARTS; k += 1) graphemes(small); });
+        ratios.push(cost(() => { graphemes(big); }) / split);
+      }
+      return ratios.sort((a, b) => a - b)[Math.floor(ratios.length / 2)]!;
     };
-    ms(50_000);
-    // 8x the text: linear is about 8x the CPU time, quadratic 64x.
-    expect(ms(400_000) / Math.max(ms(50_000), 1)).toBeLessThan(24);
-  }, 120_000);
+    for (const [name, unit] of [['plain letters (not segmented)', 'x'], ['letters with marks (segmented by window)', 'a\u0301']] as const) {
+      let ratio = Infinity;
+      for (let attempt = 0; attempt < ATTEMPTS && ratio >= LIMIT; attempt += 1) ratio = medianRatio(unit);
+      expect(ratio, `${name}: one text of ${BIG} over ${PARTS} texts of ${BIG / PARTS}, median CPU-time ratio`).toBeLessThan(LIMIT);
+    }
+  }, 300_000);
 
   it('and below U+0300, where it does not segment: every pair of code units, and each beside a control, a soft hyphen, a copyright sign, a tab and a space', () => {
     const wrong: string[] = [];
