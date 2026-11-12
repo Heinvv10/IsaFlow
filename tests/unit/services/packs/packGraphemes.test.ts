@@ -96,15 +96,17 @@ describe('packGraphemes', () => {
     }
   }, 60_000);
 
-  it('takes time linear in the text: 100,000 characters in one text cost about what they cost as 32 texts, where a quadratic walk costs 32 times more', () => {
-    // Equal work on both sides of the ratio: 32 texts of 3,125 characters, then one of 100,000. Linear work gives
-    // about 1 and quadratic about 32 on any machine, so the load on the runner cancels. Each round times the two back
-    // to back and the median of 5 rounds is judged (3 that agree end it early); up to 3 measurements, since a real
-    // quadratic reads 8 or more every time. Process CPU time, not wall time: vitest runs files in parallel forks and
-    // wall time counts the waits for a core. The bounds this replaces compared 400,000 to 50,000 plain letters, where
-    // the small side took about 1 ms and the honest ratio was already 14 to 16 against a limit of 24 (#1271, #1299).
-    // Measured 12 Nov at load 121: 64 runs, highest 1.48. Without the window: 20 on plain letters, 80 on marks.
-    const BIG = 100_000; const PARTS = 32; const ROUNDS = 5; const ATTEMPTS = 3; const LIMIT = 4;
+  it('takes time linear in the text: 102,400 characters in one text cost about what they cost as 32 texts, where a quadratic walk costs 32 times more', () => {
+    // Equal work on both sides of the ratio: 32 texts of 3,200 characters, then one of 102,400 (divisible by 64, so a
+    // two-unit text splits exactly). Linear work gives about 1 and quadratic about 32 on any machine, so the load on
+    // the runner cancels. Each round times the two back to back and the median of 5 rounds is judged (3 that agree end
+    // it early); up to 3 measurements, since a real quadratic mutant read 8 or more (19 to 91 on the text that fails
+    // it). Process CPU time, not wall time: vitest runs files in parallel forks and wall time counts the waits for a
+    // core. The bounds this replaces compared 400,000 to 50,000 plain letters, where the small side took about 1 ms
+    // and the honest ratio was already 14 to 16 against a limit of 24 (#1271, #1299). Measured 12 Nov at load 121: 64
+    // runs, highest 1.48. Whole-text Intl.Segmenter: 20 on plain letters with the fast path also removed, 70 to 80 on
+    // marks.
+    const BIG = 102_400; const PARTS = 32; const ROUNDS = 5; const ATTEMPTS = 3; const LIMIT = 4;
     const cpuMs = (): number => { const u = process.cpuUsage(); return (u.user + u.system) / 1000; };
     const cost = (work: () => void): number => { const start = cpuMs(); work(); return Math.max(cpuMs() - start, 0.05); };
     const medianRatio = (unit: string): number => {
