@@ -47,23 +47,26 @@ async function sub(letter: Letter, planId: string, status: string, cycle: string
      VALUES ($1, $2, $3, $4, $5, $6)`, [ids[letter], planId, status, cycle, periodEnd, createdAt]);
 }
 
-/** The CSV the export route streams, as {company id: plan_name}. */
+/**
+ * The CSV the export route sends (one audited 200 body, adminCsvExport), as
+ * {company id: plan_name}, filtered to this suite's companies by `search`.
+ */
 async function exportedPlans(): Promise<Record<string, string>> {
   const jar = { 'sb-access-token': await signSession(admin, crypto.randomUUID(), 'aal2') };
   const req = request(jar, 'GET') as ReturnType<typeof request> & { query: Record<string, string> };
-  req.query = {};
+  req.query = { search: tag };
   const result = response();
-  const chunks: string[] = [];
-  Object.assign(result.state, { write(chunk: string) { chunks.push(chunk); return true; } });
   await (exportRoute as (q: never, s: never) => Promise<unknown>)(req as never, result.res as never);
   expect(result.state.statusCode).toBe(200);
-  const lines = chunks.join('').trim().split('\n');
-  expect(lines[0]).toBe('"id","name","status","plan_name","mrr_cents","created_at","trial_ends_at","user_count"');
+  expect(typeof result.state.body).toBe('string');
+  const lines = (result.state.body as string).trim().split('\n');
+  expect(lines[0]).toBe('"id","name","status","plan_name","mrr_cents","created_at","trial_ends_at","user_count","last_active"');
   const mine = new Set(Object.values(ids));
   const out: Record<string, string> = {};
   for (const line of lines.slice(1)) {
     const cells = line.split('","').map((c) => c.replace(/^"|"$/g, ''));
-    if (mine.has(cells[0]!)) out[cells[0]!] = cells[3]!;
+    expect(mine.has(cells[0]!)).toBe(true);
+    out[cells[0]!] = cells[3]!;
   }
   return out;
 }
