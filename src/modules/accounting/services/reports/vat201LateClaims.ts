@@ -14,6 +14,8 @@
  * carries the period and the two totals only.
  */
 import { sql } from '@/lib/neon';
+import { fmtDate } from '@/lib/fmtDate';
+import { formatMoney } from '@/lib/money/formatMoney';
 import type { DbRow } from '@/lib/neon';
 import { getVatPeriodLines } from './vatBoxBasisQuery';
 import { classifyVatJournalLine } from './vatBoxBasis';
@@ -58,18 +60,16 @@ export interface Vat201LateClaims {
 /** The message carries the period and the two totals only: no ids, no SQL. */
 export class Vat201LateClaimsMismatchError extends Error {
   constructor(periodStart: string, periodEnd: string, total: number, boxes: number) {
-    super(`VAT201 ${periodStart} to ${periodEnd}: the late claims listed total R${total.toFixed(2)}, `
-      + `but the input-tax boxes carry R${boxes.toFixed(2)} of late claims.`);
+    super(`VAT201 ${periodStart} to ${periodEnd}: the late claims listed total ${formatMoney(total)}, `
+      + `but the input-tax boxes carry ${formatMoney(boxes)} of late claims.`);
     this.name = 'Vat201LateClaimsMismatchError';
   }
 }
 
 const cents = (n: number): number => Math.round(n * 100);
 
-function dateOnly(v: unknown): string {
-  if (v instanceof Date) return v.toISOString().slice(0, 10);
-  return String(v ?? '').slice(0, 10);
-}
+/** A DB date (string or Date) as YYYY-MM-DD, by the shared rule (local calendar, never toISOString). */
+const dateOnly = (v: unknown): string => fmtDate(v);
 
 const str = (v: unknown): string | null => (v == null ? null : String(v));
 const filing = (start: unknown, end: unknown): LateClaimFiling | null =>

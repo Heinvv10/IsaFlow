@@ -72,3 +72,10 @@ it('a reversal names the claim it reverses, when it was claimed and the return i
   expect(within(notes[0]!).getByRole('link', { name: 'JE-19' }).getAttribute('href')).toBe('/accounting/journal-entries/c0');
   expect(notes[1]!.textContent).toMatch(/not yet filed$/);
 });
+
+it('a 200 without rows is shown as a load failure, never a crash of the page', async () => {
+  apiFetch.mockResolvedValue(env({ id: 's1' }));
+  render(<VAT201LateClaimsSection from="2026-11-01" to="2026-12-31" />);
+  expect((await screen.findByRole('alert')).textContent).toBe('The late claims could not be loaded.');
+  expect(screen.getByRole('button', { name: 'Retry' })).toBeTruthy();
+});

@@ -18,7 +18,10 @@ export async function fetchVat201LateClaims(from: string, to: string, signal?: A
   const qs = new URLSearchParams({ from: day(from), to: day(to) });
   const res = await apiFetch(`/api/accounting/sars/vat201-late-claims?${qs}`, { credentials: 'include', signal });
   await assertOk(res, 'The late claims could not be loaded.');
-  return (await res.json() as { data: Vat201LateClaims }).data;
+  const data = (await res.json() as { data?: Partial<Vat201LateClaims> }).data;
+  // A 200 without rows is not a section: refuse it here rather than let it take down the VAT201 page.
+  if (!data || !Array.isArray(data.rows) || typeof data.total !== 'number') throw new Error('The late claims could not be loaded.');
+  return data as Vat201LateClaims;
 }
 
 function Original({ r }: { r: Vat201LateClaimRow }) {
