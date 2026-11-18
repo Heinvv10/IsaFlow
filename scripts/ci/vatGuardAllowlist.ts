@@ -197,6 +197,14 @@ export const ALLOWED: Record<string, AllowedEntry> = {
     + '(0 for a company that is not VAT registered). A quote posts nothing and picks no account; it is output VAT '
     + 'on an offer, priced as the invoice it may become (audit 11 Nov 2026 item 5).',
   },
+  'src/modules/accounting/services/items/itemLineDefaults.ts': {
+    kinds: ['rate_constant'],
+    reason: 'No claim decided: an item\'s VAT type (standard / zero / exempt) only DEFAULTS the rate of a draft line the caller '
+    + 'sent none for (a purchase order, a supplier-bill draft, a quote), in place of the 15% the document would have '
+    + 'applied; an explicit rate always wins. It posts nothing and picks no account\'s VAT type: a bill draft posts '
+    + 'through the supplier-invoice approval path and a quote through its invoice, each with its own VAT handling, '
+    + 'and a draft is read by the person who approves it (migration 1005, items MCP Phase A).',
+  },
   'src/modules/accounting/services/ar/quoteConvertService.ts': {
     kinds: ['rate_constant'],
     reason: 'No claim decided: STANDARD_VAT_RATE is the DRAFT invoice header rate when a converted quote mixes rates '

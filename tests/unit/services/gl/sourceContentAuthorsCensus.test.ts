@@ -58,7 +58,15 @@ describe('writers of the content an invoice is converted from', () => {
       'src/modules/accounting/services/ar/quoteService.ts', // create (created_by); updateQuote inside withSourceEditorStamp; status (terminal once converted)
       'src/modules/accounting/services/ar/sourceContentEditor.ts', // the stamp
     ]);
-    expect(writers('customer_quote_lines')).toEqual(['src/modules/accounting/services/ar/quoteService.ts']);
+    expect(writers('customer_quote_lines')).toEqual([
+      // item_id only (mergeItems): the link is not in the billing fingerprint (description, quantity, unit_price, tax_rate,
+      // amount, gl_account_id; sourceContentEditor), so a repoint never changes what the invoice bills and has no author to stamp
+      'src/modules/accounting/services/core/duplicateMergeService.ts',
+      'src/modules/accounting/services/ar/quoteService.ts',
+    ].sort());
+    expect(text('src/modules/accounting/services/core/duplicateMergeService.ts'))
+      .toMatch(/UPDATE customer_quote_lines cql SET item_id = \$\{primaryId\}::UUID\s+FROM customer_quotes cq/);
+    expect(text('src/modules/accounting/services/core/duplicateMergeService.ts')).not.toMatch(/UPDATE customer_quote_lines[^`]*SET[^`]*(unit_price|quantity|description|gl_account_id|tax_rate|amount)/);
     expect(text('src/modules/accounting/services/ar/quoteService.ts'))
       .toMatch(/withSourceEditorStamp\(companyId, \{ kind: 'quote', id \}, editedBy/);
     expect(text('src/modules/accounting/services/ar/quoteService.ts')).toMatch(/status NOT IN \('converted', 'converted_to_order'\)/);
