@@ -2,8 +2,8 @@
  * Admin Change Company Role API
  * PATCH /api/admin/users/[id]/company-role — change a linked user's role in one company
  *
- * Body: { company_id, role }. The role must be one the portal may grant
- * (ALLOWED_COMPANY_ROLES; migration 883 refuses `owner` from the portal too).
+ * Body: { company_id, role }. The role must be one of the app's company roles
+ * (ALLOWED_COMPANY_ROLES = COMPANY_ROLES, #1656; the 1010 guard refuses any other).
  * 404 when the user is not linked to the company; 409 when the change would
  * demote the company's last owner. Audited as `user.change_company_role`;
  * any other error, a failed audit write included, propagates as a 500 and

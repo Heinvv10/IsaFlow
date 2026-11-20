@@ -49,6 +49,8 @@ import { assertNotImpersonating, ImpersonationForbiddenError } from '@/lib/auth/
 import { ApprovalRequiredError } from '@/modules/accounting/services/gl/approvalGate';
 import { openBudgetGate, recordBudgetRefusal } from '@/modules/accounting/services/budgets/budgetCheck';
 import { BUDGET_REASON_MAX, BudgetExceededError, type BudgetGate } from '@/modules/accounting/services/budgets/budgetCheckTypes';
+import { assertModulePermission } from '@/lib/auth/permissionService';
+import { respondIfModulePermissionDenied } from '@/lib/auth/modulePermissionResponse';
 
 const Schema = z.object({
   action: z.enum(['approve', 'cancel', 'post_gl']),
@@ -119,6 +121,16 @@ async function handler(req: AuthenticatedNextApiRequest, res: NextApiResponse) {
 
   const { action, invoiceIds, budgetReason } = parsed.data;
   const userId = req.user.id;
+  // #1656: an owner can take approve away from a manager (Settings → User Access → Suppliers). One check for the batch,
+  // before the gate and any write: the whole request is 403.
+  if (action === 'approve') {
+    try {
+      await assertModulePermission(companyId, userId, (req as CompanyAuthedRequest).companyRole, 'suppliers', 'approve');
+    } catch (err) {
+      if (respondIfModulePermissionDenied(res, err)) return;
+      throw err;
+    }
+  }
   const results: ItemResult[] = [];
   let held = 0;
 

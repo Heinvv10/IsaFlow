@@ -1,6 +1,11 @@
 /**
  * Permission Service — Granular module-level permissions (WS-4.1).
- * Role defaults: owner/admin → full, manager → read+write+export, viewer → read+export.
+ * Role defaults: owner/admin → full, manager → read+write+export+approve, viewer → read+export.
+ * A company_user_permissions row for a module replaces the role default for that module (owner/admin always full).
+ *
+ * Enforced on the server (#1656): `suppliers:approve` on every supplier-invoice approval a person makes
+ * (assertModulePermission). Manager's default includes approve because every manager could approve before that
+ * check existed: an owner who turns it off for a manager now gets what the grid said.
  */
 
 import { sql } from '@/lib/neon';
@@ -29,7 +34,7 @@ const FULL_ACCESS_ROLES = ['owner', 'admin'];
 
 function roleDefault(role: string, action: Action): boolean {
   if (FULL_ACCESS_ROLES.includes(role)) return true;
-  if (role === 'manager') return action === 'read' || action === 'write' || action === 'export';
+  if (role === 'manager') return action !== 'delete';
   if (role === 'viewer') return action === 'read' || action === 'export';
   return false;
 }
@@ -54,6 +59,23 @@ function rowToPerm(r: Row): ModulePermission {
     accountRangeTo: r.account_range_to as string | null,
     restrictions: (r.restrictions as Record<string, unknown>) ?? {},
   };
+}
+
+/** A person the module permissions refuse: answered 403 by the routes (respondIfModulePermissionDenied). */
+export class ModulePermissionDeniedError extends Error {
+  constructor(public readonly moduleKey: string, public readonly action: Action) {
+    super(`You do not have ${action} permission on ${moduleKey}. An owner or admin can grant it in Settings → User Access.`);
+    this.name = 'ModulePermissionDeniedError';
+  }
+}
+
+/** Throws ModulePermissionDeniedError unless `role` (with the user's per-module overrides) allows `moduleKey:action`. */
+export async function assertModulePermission(
+  companyId: string, userId: string, role: string | null | undefined, moduleKey: string, action: Action,
+): Promise<void> {
+  if (!(await checkPermission(companyId, userId, role ?? '', moduleKey, action))) {
+    throw new ModulePermissionDeniedError(moduleKey, action);
+  }
 }
 
 export async function getPermissionModules(): Promise<PermissionModule[]> {
@@ -81,6 +103,19 @@ export async function getUserPermissions(
   const map = new Map<string, ModulePermission>();
   for (const r of rows as Row[]) map.set(r.module_key as string, rowToPerm(r));
   return map;
+}
+
+/**
+ * What `userId` may do in every module, as checkPermission judges it: the override row where one exists, else the
+ * role default (owner/admin: everything). What the Settings → User Access and admin-portal grids show.
+ */
+export async function getEffectivePermissions(
+  companyId: string, userId: string, role: string,
+): Promise<ModulePermission[]> {
+  const [modules, custom] = await Promise.all([getPermissionModules(), getUserPermissions(companyId, userId)]);
+  return modules.map((mod) => (FULL_ACCESS_ROLES.includes(role)
+    ? defaultPerm(role, mod.moduleKey, mod.moduleName)
+    : custom.get(mod.moduleKey) ?? defaultPerm(role, mod.moduleKey, mod.moduleName)));
 }
 
 export async function setUserModulePermission(

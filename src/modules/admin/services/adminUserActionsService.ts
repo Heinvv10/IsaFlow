@@ -16,6 +16,7 @@ import { cancelPendingInvitations, deletedUserIdentity } from './deletedUserInvi
 import {
   assertPayRunApproverRetainedEverywhere, findStrandedPayRunRequests, type StrandedPayRunRequest,
 } from '@/modules/accounting/services/core/payRunApproverGuard';
+import { COMPANY_ROLES } from '@/lib/auth/companyRoles';
 
 // Admin password reset lives in its own module (this one passed 300 lines); re-exported so callers keep one import.
 export { resetPassword, resetPasswordRefusal, type ResetPasswordRefusal, type ResetPasswordTarget } from './adminPasswordResetService';
@@ -155,8 +156,11 @@ export async function forceLogout(userId: string): Promise<void> {
   log.info('forceLogout — GoTrue tokens revoked + app sessions cleared', { userId }, 'AdminUserActionsService');
 }
 
-/** The roles the admin portal may grant (never `owner`; migration 883 refuses it too). */
-export const ALLOWED_COMPANY_ROLES = ['admin', 'accountant', 'bookkeeper', 'viewer'];
+/**
+ * The roles the admin portal may grant: the app's company roles, owner included (#1656, Hein 2026-11-19: the app
+ * model wins). Migration 1010 rewrote the portal's database guard to the same list.
+ */
+export const ALLOWED_COMPANY_ROLES: readonly string[] = COMPANY_ROLES;
 
 /** The refusal for removing or demoting a company's last owner (the admin site shows it). */
 export const ONLY_OWNER_MESSAGE = "This user is the company's only owner. Make someone else owner first.";

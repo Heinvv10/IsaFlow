@@ -13,6 +13,10 @@ import { migrationAdminTx } from '@/lib/auth/migrationAdminPool';
 import {
   assertCanInvite, InvitationForbiddenError, markInvitationEmailFailed, markInvitationEmailSent,
 } from '@/modules/accounting/services/core/userInvitationService';
+import { COMPANY_ROLES } from '@/lib/auth/companyRoles';
+
+/** Every company role but owner: this route never sends an owner invitation (Settings → User Access does, owners only). */
+const INVITABLE_ROLES: readonly string[] = COMPANY_ROLES.filter((r) => r !== 'owner');
 
 const listInvitations: NextApiHandler = async (req, res) => {
   const { companyId } = req as CompanyAuthedRequest;
@@ -40,7 +44,7 @@ const createInvitation: NextApiHandler = async (req, res) => {
   }
 
   const { email, role } = req.body ?? {};
-  if (typeof email !== 'string' || typeof role !== 'string' || !['admin', 'manager', 'viewer', 'storeman', 'technician'].includes(role)) {
+  if (typeof email !== 'string' || typeof role !== 'string' || !INVITABLE_ROLES.includes(role)) {
     return res.status(400).json({ success: false, error: { code: 'BAD_REQUEST', message: 'email and role required' } });
   }
 

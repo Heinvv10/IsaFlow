@@ -26,6 +26,8 @@ import { respondIfBudgetRefused } from '@/lib/budgetCheckResponse';
 import { checkRateLimit } from '@/lib/rateLimit';
 import { BUDGET_REASON_MAX } from '@/modules/accounting/services/budgets/budgetCheckTypes';
 import { respondIfJournalHasLiveBankLine } from '@/lib/apiJournalLiveBankLine';
+import { assertModulePermission } from '@/lib/auth/permissionService';
+import { respondIfModulePermissionDenied } from '@/lib/auth/modulePermissionResponse';
 // TODO(PRD-05): When a human-driven CREATE path is added to this handler
 // (or to pages/api/accounting/supplier-invoices.ts), call:
 //   recordCoding({ companyId, supplierId, supplierInvoiceId, glAccountId, vatCode,
@@ -73,6 +75,8 @@ async function handler(req: AuthenticatedNextApiRequest, res: NextApiResponse) {
         // VAT late (s16(3)) where the law allows, and `lateClaim` says so.
         // Budget check (P5-2): channel ui, the company budget lock taken inside approve, first.
         const { budgetReason, budgetOverride } = parsed.data;
+        // #1656: an owner can take approve away from a manager (Settings → User Access → Suppliers); before any write.
+        await assertModulePermission(companyId, userId, (req as CompanyAuthedRequest).companyRole, 'suppliers', 'approve');
         const budget = {
           channel: 'ui' as const, lock: 'take' as const, reason: budgetReason ?? null, override: budgetOverride === true,
           actorRole: (req as CompanyAuthedRequest).companyRole,
@@ -95,6 +99,7 @@ async function handler(req: AuthenticatedNextApiRequest, res: NextApiResponse) {
         return apiResponse.badRequest(res, `Unknown action: ${action}`);
     }
   } catch (err) {
+    if (respondIfModulePermissionDenied(res, err)) return; // #1656: no suppliers:approve — 403, pre-write
     if (respondIfJournalHasLiveBankLine(res, err)) return; // a live bank line books the journal: 400, pre-write
     if (respondIfImpersonationForbidden(res, err)) return;
     // R-035: a 409 the client acts on (submit for approval), not the blanket 400.

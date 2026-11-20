@@ -7,11 +7,13 @@
 import crypto from 'crypto';
 import { sql } from '@/lib/neon';
 import type { DbRow } from '@/types/db';
+import { COMPANY_ROLES } from '@/lib/auth/companyRoles';
 
 export { OwnerProtectedError } from './ownerLock';
 
 
-export const VALID_ROLES = ['owner', 'admin', 'manager', 'viewer'] as const;
+/** The company roles (#1656: one list, shared with the admin portal). */
+export const VALID_ROLES = COMPANY_ROLES;
 
 // ── Types ─────────────────────────────────────────────────────────────────────
 
