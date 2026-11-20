@@ -60,6 +60,11 @@ export function RunUnitCell({ id, kind, label, quantity, amount, hourlyRate, mul
   const helper = amount != null && quantity != null ? `${formatCurrency(amount)} paid`
     : kind === 'overtime' ? (hourlyRate == null ? 'No hourly rate: set it on the employee page' : `${formatCurrency(hourlyRate)} an hour x ${multiplier}`)
       : 'Enter km and the rate a km';
+  // No hourly rate and nothing stored: one short line, not a disabled field and its helper, so the row keeps the grid's height
+  // (an input and a two-line helper made every such row taller; rev #1580 golden z6).
+  if (kind === 'overtime' && hourlyRate == null && quantity == null) {
+    return <p className="w-40 min-w-40 text-right text-xs text-[var(--ff-text-secondary)]" title="Set the hourly rate, or hours a week beside a Basic Salary, on the employee page">No hourly rate</p>;
+  }
   return (
     <div className="w-40 min-w-40 space-y-1 [&_label]:sr-only">
       <Input id={id} label={label} type="text" inputMode="decimal" autoComplete="off" spellCheck={false}
