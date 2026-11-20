@@ -79,7 +79,7 @@ export function useBankTxRefData(setters: Setters): void {
       apiFetch('/api/accounting/chart-of-accounts'),
       apiFetch('/api/accounting/customers'),
       apiFetch('/api/accounting/cost-centres?cc_type=cc1&active=true'),
-      apiFetch('/api/accounting/cost-centres?cc_type=cc2&active=true'),
+      apiFetch('/api/accounting/cost-centres?detail=dimensions&cc_type=cc2&active=true'),
       apiFetch('/api/accounting/cost-centres?active=true'),
     ]).then(async ([coaRes, clientRes, cc1Res, cc2Res, deptRes]) => {
       const [coaJson, clientJson, cc1Json, cc2Json, deptJson] = await Promise.all([
@@ -102,7 +102,7 @@ export function useBankTxRefData(setters: Setters): void {
       setCc1Options(cc1List.map((c: { id: string; code: string; name: string }) => ({ id: c.id, code: c.code, name: c.name })));
 
       const cc2List = Array.isArray(cc2Json?.data?.items) ? cc2Json.data.items : [];
-      setCc2Options(cc2List.map((c: { id: string; code: string; name: string }) => ({ id: c.id, code: c.code, name: c.name })));
+      setCc2Options(cc2List.map((c: { id: string; code: string; name: string; fnoId?: string | null }) => ({ id: c.id, code: c.code, name: c.name, fnoId: c.fnoId ?? null })));
 
       const deptRaw = deptJson?.data ?? deptJson;
       const deptList = Array.isArray(deptRaw) ? deptRaw : [];

@@ -95,6 +95,8 @@ export interface BankTx {
 
 export interface SelectOption {
   id: string;
+  /** A CC2: the CC1 (FNO) its parent chain reaches. */
+  fnoId?: string | null;
   code?: string;
   name: string;
   defaultVatCode?: string;

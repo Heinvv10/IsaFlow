@@ -12,6 +12,7 @@ import { Select, type SelectOption as KitOption } from '@/components/ui/Select';
 import { DimensionValue } from '../bank-transactions/BankTxDimensionValue';
 import { VAT_OPTIONS, type AllocType, type BankTx, type BankTxTableProps, type RowSelection, type SelectOption, type VatCode } from './bankTxTypes';
 import { getOptionsForType } from './bankTxOptions';
+import { cc1ForCc2Pick, cc2OptionsForCc1 } from './bankTxDimensionFilter';
 import { useBankTxSelectSize } from './useBankTxSelectSize';
 
 /** The "no dimension" row, stored as ''. */
@@ -60,7 +61,7 @@ export function BankTxDimensionCells({ tx, sel, rowType, isNew, label, table }: 
   const selectSize = useBankTxSelectSize();
   const { cc1Options, cc2Options, buOptions, showCC, showBU, onRowVatChange, onRowDimensionChange } = table;
   const cc1Kit = useMemo(() => dimensionOptions(cc1Options, true), [cc1Options]);
-  const cc2Kit = useMemo(() => dimensionOptions(cc2Options, true), [cc2Options]);
+  const cc2Kit = useMemo(() => dimensionOptions(cc2OptionsForCc1(cc2Options, sel?.cc1Id), true), [cc2Options, sel?.cc1Id]);
   const buKit = useMemo(() => dimensionOptions(buOptions, false), [buOptions]);
   // s17(2)(a) denies input tax on entertainment — but its proviso
   // lets a vendor who continuously supplies entertainment claim it,
@@ -138,7 +139,11 @@ export function BankTxDimensionCells({ tx, sel, rowType, isNew, label, table }: 
             label={`Cost centre 1, ${label}`} labelClassName="sr-only" size={selectSize} touchTarget searchable
             options={cc1Kit} value={toKit(sel?.cc1Id)}
             valueOption={storedOption(sel?.cc1Id, cc1Kit, 'Inactive cost centre', tx.cc1Id, tx.cc1Code, tx.cc1Name)}
-            onChange={v => onRowDimensionChange(tx.id, fromKit(v), sel?.cc2Id || '', sel?.buId || '')}
+            onChange={v => {
+              const cc1 = fromKit(v);
+              const keep = !cc1 || !sel?.cc2Id || cc2OptionsForCc1(cc2Options, cc1).some(o => o.id === sel.cc2Id);
+              onRowDimensionChange(tx.id, cc1, keep ? sel?.cc2Id || '' : '', sel?.buId || '');
+            }}
           />
         ) : (
           <DimensionValue code={tx.cc1Code} name={tx.cc1Name} source={tx.dimensionSource} />
@@ -153,7 +158,10 @@ export function BankTxDimensionCells({ tx, sel, rowType, isNew, label, table }: 
             label={`Cost centre 2, ${label}`} labelClassName="sr-only" size={selectSize} touchTarget searchable
             options={cc2Kit} value={toKit(sel?.cc2Id)}
             valueOption={storedOption(sel?.cc2Id, cc2Kit, 'Inactive cost centre', tx.cc2Id, tx.cc2Code, tx.cc2Name)}
-            onChange={v => onRowDimensionChange(tx.id, sel?.cc1Id || '', fromKit(v), sel?.buId || '')}
+            onChange={v => {
+              const cc2 = fromKit(v);
+              onRowDimensionChange(tx.id, cc1ForCc2Pick(cc2Options, cc2) || sel?.cc1Id || '', cc2, sel?.buId || '');
+            }}
           />
         ) : (
           <DimensionValue code={tx.cc2Code} name={tx.cc2Name} source={tx.dimensionSource} />

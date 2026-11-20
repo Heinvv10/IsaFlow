@@ -37,6 +37,8 @@ export interface DimensionCostCentre {
   parentCode: string | null;
   /** The FNO (CC1) code a CC2 rolls up to; the row's own code for a CC1. */
   fnoCode: string | null;
+  /** The id of that FNO (CC1); the row's own id for a CC1. */
+  fnoId: string | null;
   aliases: string[];
   description: string | null;
   department: string | null;
@@ -74,7 +76,7 @@ export async function listDimensionCostCentres(
       return {
         id: r.id, code: String(r.code), name: String(r.name), ccType: String(r.cc_type ?? 'cc1'),
         isActive: r.is_active === true, parentId: r.parent_id, parentCode: r.parent_code ?? null,
-        fnoCode: fnoId ? (nodes.get(fnoId)?.code ?? null) : null, aliases: r.aliases ?? [],
+        fnoCode: fnoId ? (nodes.get(fnoId)?.code ?? null) : null, fnoId: fnoId ?? null, aliases: r.aliases ?? [],
         description: r.description ?? null, department: r.department ?? null, notes: r.notes ?? null,
       };
     });
