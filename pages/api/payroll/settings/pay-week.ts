@@ -15,6 +15,7 @@ import { apiResponse } from '@/lib/apiResponse';
 import { withAuth, type CompanyAuthedRequest } from '@/lib/auth';
 import { withCsrf } from '@/lib/auth/withCsrf';
 import { withPayrollDetailAccess } from '@/lib/auth/withPayrollDetailAccess';
+import { withPayrollModule } from '@/lib/auth/withPayrollModule';
 import { payslipEmailActor } from '@/lib/payslipEmailApi';
 import { judgePayWeekSettings, RunPeriodRefused, type PayWeekSettings } from '@/modules/accounting/services/payroll/payrollPayWeek';
 import { PayWeekLockedError, readPayWeekState, setPayWeekSettings } from '@/modules/accounting/services/payroll/payrollPayWeekSettings';
@@ -50,4 +51,4 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
   }
 }
 
-export default withAuth(withErrorHandler(withCsrf(withPayrollDetailAccess(handler))));
+export default withAuth(withPayrollModule(withErrorHandler(withCsrf(withPayrollDetailAccess(handler)))));
