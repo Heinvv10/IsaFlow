@@ -1,13 +1,13 @@
 /**
- * #1656 (review of #1670): migration 1010's role mapping and 1010b's permission write guard, on the
- * fixture database (both are applied by the integration build; this re-runs 1010's file on seeded
+ * #1656 (review of #1670): migration 1023's role mapping and 1023b's permission write guard, on the
+ * fixture database (both are applied by the integration build; this re-runs 1023's file on seeded
  * legacy rows, as a re-run on production would see them).
  *
- * 1010: accountant / bookkeeper → manager WITHOUT approve (a row per module, can_approve false,
+ * 1023: accountant / bookkeeper → manager WITHOUT approve (a row per module, can_approve false,
  * recorded in role_values_1656_backup); storeman / technician / user → viewer; pending legacy
  * invitations → viewer; a manager's existing row with can_approve false gets approve once (M1,
  * the marker row), recorded; company_users.role defaults to viewer; a second run changes nothing.
- * 1010b: as app_user, only an owner or admin of the company writes company_user_permissions.
+ * 1023b: as app_user, only an owner or admin of the company writes company_user_permissions.
  *
  * Disposable schema fixture only (assertDisposable).
  */
@@ -18,7 +18,7 @@ import { assertDisposable } from './mfa-impersonation-postgres.helpers';
 
 assertDisposable();
 const pool = new Pool({ connectionString: process.env.DATABASE_URL, max: 4 });
-const MIGRATION = readFileSync('scripts/migrations/sql/1010_unify_company_roles.sql', 'utf8');
+const MIGRATION = readFileSync('scripts/migrations/sql/1023_unify_company_roles.sql', 'utf8');
 const company = crypto.randomUUID();
 const ids = { owner: crypto.randomUUID(), book: crypto.randomUUID(), store: crypto.randomUUID(), mgr: crypto.randomUUID(), acct: crypto.randomUUID() };
 const MODULES = [['suppliers', 'Suppliers & AP', 30], ['customers', 'Customers & AR', 20], ['payroll', 'Payroll', 130]] as const;
@@ -91,7 +91,7 @@ afterAll(async () => {
   }
 }, 60000);
 
-describe('migration 1010: the legacy mapping', () => {
+describe('migration 1023: the legacy mapping', () => {
   it('bookkeeper → manager with a row per module: manager defaults, never approve (its own row loses approve), nothing on Payroll', async () => {
     expect(await roleOf(ids.book)).toBe('manager');
     expect(await permsOf(ids.book)).toEqual([
@@ -122,7 +122,7 @@ describe('migration 1010: the legacy mapping', () => {
   it('records every change: the memberships, the legacy permission rows (old value or none), the invitation and the users row', async () => {
     const recorded = await backup();
     const legacy = recorded.filter((r) => r.source_table === 'company_user_permissions_legacy');
-    // The old row as JSON (restorable, the 1010 header's rollback), or 'no row' (the rollback deletes it).
+    // The old row as JSON (restorable, the 1023 header's rollback), or 'no row' (the rollback deletes it).
     expect(legacy.map((r) => r.old_role).sort()).toEqual([
       'no row', 'no row', '{"can_read" : true, "can_write" : false, "can_delete" : false, "can_export" : false, "can_approve" : true}']);
     expect(legacy.map((r) => r.new_role).sort()).toEqual(['can_approve=false', 'can_approve=false', 'no access']);
@@ -151,7 +151,7 @@ describe('migration 1010: the legacy mapping', () => {
   });
 });
 
-describe('migration 1010b: only an owner or admin writes module permissions (as app_user)', () => {
+describe('migration 1023b: only an owner or admin writes module permissions (as app_user)', () => {
   const tick = (c: PoolClient) => c.query(`UPDATE company_user_permissions SET can_approve = true
     WHERE company_id = $1 AND user_id = $2 AND module_key = 'suppliers'`, [company, ids.book]);
 

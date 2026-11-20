@@ -162,7 +162,7 @@ const KNOWN_MIGRATIONS: Record<string, string[]> = {
   // viewer, never owner, RC007 kept; invitations owner/admin/manager/viewer) and maps the legacy roles: accountant and
   // bookkeeper (the portal's working roles, 403 on every app write) to manager, storeman/technician/user to viewer. It
   // grants no owner.
-  '1010_unify_company_roles.sql': ['alters', 'writes'],
+  '1023_unify_company_roles.sql': ['alters', 'writes'],
 };
 
 const all = (() => { let cache: SourceFile[] | undefined; return () => (cache ??= sourceFiles()); })();

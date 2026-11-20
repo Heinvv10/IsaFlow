@@ -13,7 +13,7 @@
  * person, so there is no person's Approve to ask; their own gates (approval rules, unattended holds) still apply.
  * Known limit: the census is by file, not by call site — a gate on one action of a route covers the file. Each gate's
  * placement before the write is pinned by the per-path tests (approveGateEverything, breaker1670*, the integration
- * suite migration-1010-roles-and-permissions).
+ * suite migration-1023-roles-and-permissions).
  */
 import { describe, expect, it } from 'vitest';
 import { execFileSync } from 'child_process';

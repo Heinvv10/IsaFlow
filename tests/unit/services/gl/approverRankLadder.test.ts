@@ -81,7 +81,7 @@ describe('APPROVER_RANK vs ROLE_HIERARCHY', () => {
   });
 
   // Rows written before #1656 may still name a legacy role (an approval rule's approver_role, a
-  // row the 1010 migration has not reached): each keeps a rank, so none silently ranks as nothing.
+  // row the 1023 migration has not reached): each keeps a rank, so none silently ranks as nothing.
   it('still ranks every legacy role', () => {
     for (const role of Object.keys(LEGACY_ROLE_MAP)) expect(APPROVER_RANK).toHaveProperty(role);
   });

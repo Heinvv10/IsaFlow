@@ -5,7 +5,7 @@
  * it grants manager, refuses the retired bookkeeper, and a permission it sets is the one the
  * app enforces.
  *
- * Through the real routes (withAdmin / withPlatformAdmin on platform_admin, migrations 883/1010's
+ * Through the real routes (withAdmin / withPlatformAdmin on platform_admin, migrations 883/1023's
  * guard, the audit write) and withAuth's own membership read (getCompanyMembership).
  * Disposable schema fixture only (assertDisposable).
  */

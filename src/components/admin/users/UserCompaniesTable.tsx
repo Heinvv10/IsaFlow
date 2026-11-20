@@ -29,7 +29,7 @@ export interface CompanyOption {
   name: string;
 }
 
-/** The roles the portal may grant: the app's company roles but owner (#1656; migrations 883/1010 refuse `owner`). */
+/** The roles the portal may grant: the app's company roles but owner (#1656; migrations 883/1023 refuse `owner`). */
 const COMPANY_ROLES: readonly string[] = NON_OWNER_COMPANY_ROLES;
 
 interface Props {

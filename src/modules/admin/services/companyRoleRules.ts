@@ -4,7 +4,7 @@
  */
 import { NON_OWNER_COMPANY_ROLES } from '@/lib/auth/companyRoles';
 
-/** The roles the admin portal may grant: the app's company roles but `owner` (#1656; migrations 883/1010 refuse owner too). */
+/** The roles the admin portal may grant: the app's company roles but `owner` (#1656; migrations 883/1023 refuse owner too). */
 export const ALLOWED_COMPANY_ROLES: readonly string[] = NON_OWNER_COMPANY_ROLES;
 
 /** The refusal for removing or demoting a company's last owner (the admin site shows it). */

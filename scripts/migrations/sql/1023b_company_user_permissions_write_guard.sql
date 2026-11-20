@@ -1,4 +1,4 @@
--- Migration 1010b: only an owner or admin writes per-module permissions (#1656, review of #1670).
+-- Migration 1023b: only an owner or admin writes per-module permissions (#1656, review of #1670).
 --
 -- company_user_permissions is what supplier-invoice, credit-note, purchase-order,
 -- payment-batch and approval-request approval now enforce (checkPermission). Its

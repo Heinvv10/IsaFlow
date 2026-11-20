@@ -2,7 +2,7 @@
  * #1656: a user the admin portal linked as an accountant or bookkeeper (its working roles until
  * #1656) got a 403 on every write in the app, because withWriteAccess admits owner, admin and
  * manager only. Such a row now reads as manager (companyRoles.ts LEGACY_ROLE_MAP, applied by
- * withAuth through normalizeCompanyRole; migration 1010 rewrites the stored rows), so the user
+ * withAuth through normalizeCompanyRole; migration 1023 rewrites the stored rows), so the user
  * can write. storeman / technician / user were read-only and stay so (viewer).
  *
  * Through the real withAuth and withWriteAccess; only pg and the token are faked.

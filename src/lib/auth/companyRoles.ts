@@ -4,7 +4,7 @@
  * A company member (company_users.role, company_invitations.role) holds exactly one of
  * COMPANY_ROLES; what each role may do per module is roleDefaultPermission, overridden per
  * user by company_user_permissions (Settings -> User Access and the admin portal edit the
- * same rows). The admin portal grants the same roles except `owner` (migrations 883/1010
+ * same rows). The admin portal grants the same roles except `owner` (migrations 883/1023
  * refuse it from the platform_admin role; an owner grants owner in the app).
  *
  * No imports: pages, components and server code all read it.
@@ -48,7 +48,7 @@ export type BureauRole = (typeof BUREAU_ROLES)[number];
  * the app role that writes, but WITHOUT approve (Hein, 2026-11-19: no approval power they never
  * had; LEGACY_ROLES_WITHOUT_APPROVE). storeman / technician (the legacy invitation route) and
  * `user` (the old company_users.role column default) were read-only and map to viewer.
- * Migration 1010 rewrites stored rows (backup in role_values_1656_backup) and writes the
+ * Migration 1023 rewrites stored rows (backup in role_values_1656_backup) and writes the
  * can_approve=false rows; normalizeCompanyRole and roleDefaultPermission cover a row that
  * arrives after it.
  */

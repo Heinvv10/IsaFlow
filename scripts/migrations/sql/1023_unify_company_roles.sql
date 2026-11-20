@@ -1,4 +1,4 @@
--- Migration 1010: one role vocabulary for the admin portal and the app (#1656).
+-- Migration 1023: one role vocabulary for the admin portal and the app (#1656).
 --
 -- Hein, 2026-11-19: the app model wins. A company member holds owner, admin,
 -- manager or viewer (src/lib/auth/companyRoles.ts, COMPANY_ROLES), with
@@ -62,10 +62,10 @@
 --                 WHERE b.source_table = 'company_invitations' AND ci.id::text = b.row_id;
 --   users.role    UPDATE users u SET role = b.old_role FROM role_values_1656_backup b
 --                 WHERE b.source_table = 'users' AND u.id = b.row_id;
---   legacy rows   rows 1010 inserted (old_role 'no row'): DELETE FROM company_user_permissions p USING role_values_1656_backup b
+--   legacy rows   rows 1023 inserted (old_role 'no row'): DELETE FROM company_user_permissions p USING role_values_1656_backup b
 --                 WHERE b.source_table = 'company_user_permissions_legacy' AND b.old_role = 'no row'
 --                   AND p.company_id::text || ':' || p.user_id || ':' || p.module_key = b.row_id;
---                 rows 1010 changed (old_role is the old row as JSON): UPDATE company_user_permissions p SET
+--                 rows 1023 changed (old_role is the old row as JSON): UPDATE company_user_permissions p SET
 --                   can_read = (b.old_role::json->>'can_read')::boolean, can_write = (b.old_role::json->>'can_write')::boolean,
 --                   can_delete = (b.old_role::json->>'can_delete')::boolean, can_export = (b.old_role::json->>'can_export')::boolean,
 --                   can_approve = (b.old_role::json->>'can_approve')::boolean
@@ -75,14 +75,14 @@
 --                 FROM role_values_1656_backup b WHERE b.source_table = 'company_user_permissions' AND p.id::text = b.row_id;
 --   default       ALTER TABLE company_users ALTER COLUMN role SET DEFAULT 'user';
 --   guards        re-run the DO block below with each old/new pair swapped, or restore them from the pre-release dump;
---   1010b         the table owner switches the trigger company_user_permissions_write_guard off with ALTER TABLE
+--   1023b         the table owner switches the trigger company_user_permissions_write_guard off with ALTER TABLE
 --                 (its DISABLE form; not spelled out here, the entity-change census reads comments too).
 --   'budgets'     the permission_modules row may stay (old code never reads it).
 -- WARNING, old code on the new schema (rollback-deploy.sh alone, the usual case):
 --   the old admin link form defaults to 'bookkeeper', which the patched guard refuses (RC007): pick admin or
 --   viewer; the old legacy invite route still accepts storeman / technician (it writes as migration_admin, which
 --   the guards do not bind); old code enforces no permission row, so former accountants / bookkeepers write AND
---   approve as managers until new code is back; the 1010b trigger keeps refusing permission writes by anyone but
+--   approve as managers until new code is back; the 1023b trigger keeps refusing permission writes by anyone but
 --   an owner or admin (old code's route already required that).
 
 CREATE TABLE IF NOT EXISTS public.role_values_1656_backup (
@@ -210,7 +210,7 @@ BEGIN
     END IF;
     IF (pg_catalog.length(v_src) - pg_catalog.length(pg_catalog.replace(v_src, r.old_list, ''))) / pg_catalog.length(r.old_list) <> 1
        OR (pg_catalog.length(v_src) - pg_catalog.length(pg_catalog.replace(v_src, r.old_msg, ''))) / pg_catalog.length(r.old_msg) <> 1 THEN
-      RAISE EXCEPTION '1010: % does not hold its role list and message exactly once; merge #1656 by hand', r.fn;
+      RAISE EXCEPTION '1023: % does not hold its role list and message exactly once; merge #1656 by hand', r.fn;
     END IF;
     v_def := pg_catalog.replace(pg_catalog.replace(pg_catalog.pg_get_functiondef(r.fn), r.old_list, r.new_list), r.old_msg, r.new_msg);
     -- CREATE OR REPLACE keeps the owner, the grants and the triggers.
@@ -228,10 +228,10 @@ BEGIN
              WHERE p.oid IN ('public.company_users_role_guard()'::pg_catalog.regprocedure,
                              'public.company_invitations_role_guard()'::pg_catalog.regprocedure)
                AND p.prosrc ~ $re$'(accountant|bookkeeper|storeman|technician)'$re$) THEN
-    RAISE EXCEPTION '1010: a member guard still names a legacy role';
+    RAISE EXCEPTION '1023: a member guard still names a legacy role';
   END IF;
   IF EXISTS (SELECT 1 FROM public.company_users
              WHERE role IN ('accountant', 'bookkeeper', 'storeman', 'technician', 'user')) THEN
-    RAISE EXCEPTION '1010: company_users still holds a legacy role';
+    RAISE EXCEPTION '1023: company_users still holds a legacy role';
   END IF;
 END $$;
