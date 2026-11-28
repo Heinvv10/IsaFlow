@@ -146,7 +146,8 @@ hashArgs(args): string   // sha256 of key-sorted canonical JSON; bounded like ha
   new companies only, never overwriting, no backfill. Owners and admins switch it
   with `mcp_connector_self_serve_set` (`connectorSetting.ts`, route
   `pages/api/accounting/mcp-connector-setting.ts`): session company only, role
-  checked in the route and in SQL, audited. The POST names the company the page
+  checked in the route and in SQL, audited by the SQL function itself (one row per
+  change, so a direct call is audited too; the route writes none). The POST names the company the page
   loaded (`companyId`); a different one (active company switched in another tab)
   is 409 and writes nothing. Every writer of the row takes the advisory key on the
   canonical uuid text; the toggle still re-decides if an unkeyed (pre-1058) write

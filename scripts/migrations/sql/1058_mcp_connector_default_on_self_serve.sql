@@ -16,7 +16,8 @@
 --   create_company_with_owner(jsonb): the 513 body verbatim plus one PERFORM of the above. Re-registered (930).
 --   mcp_connector_self_serve_set(company, enabled), SECURITY DEFINER owned by migration_admin, EXECUTE app_user:
 --     the settings page toggle. Own session company only, signed-in owner or admin only (checked in SQL; the route
---     checks the role too), hard-coded to mcp_connector.
+--     checks the role too), hard-coded to mcp_connector. Every real change writes its one audit_log row inside the
+--     function, so a direct call cannot change the setting unaudited.
 --
 -- PRECEDENCE (also in src/lib/mcp/connectorSetting.ts)
 --   1. hasFeature is unchanged: override row, else is_global, else plan. mcp_connector stays non-global, in no plan.
@@ -253,6 +254,7 @@ BEGIN
       ('migration_admin', 'public.feature_flags', 'SELECT'),
       ('migration_admin', 'public.company_users', 'SELECT'),
       ('migration_admin', 'public.companies', 'SELECT'),
+      ('migration_admin', 'public.audit_log', 'INSERT'),
       ('platform_admin', 'public.company_feature_overrides', 'INSERT'),
       ('platform_admin', 'public.company_feature_overrides', 'SELECT'),
       ('platform_admin', 'public.company_feature_overrides', 'UPDATE'),
@@ -344,6 +346,23 @@ BEGIN
             v_uid::uuid, 'company_admin', pg_catalog.now())
     ON CONFLICT (company_id, feature_id) DO NOTHING;
     IF FOUND THEN
+      -- The change's one audit row, in this transaction: a direct call (app_user holds EXECUTE) cannot change the
+      -- setting without it, and the route writes none of its own. IP and user agent are the route's
+      -- (app.audit_ip / app.audit_user_agent, transaction-local); a caller that sets neither leaves them NULL.
+      INSERT INTO public.audit_log (company_id, user_id, user_email, action, entity_type, entity_id, entity_ref,
+                                    changes, ip_address, user_agent)
+      VALUES (p_company, v_uid, (SELECT CASE WHEN pg_catalog.jsonb_typeof(c -> 'email') = 'string' THEN c ->> 'email' END
+                 FROM (SELECT NULLIF(pg_catalog.current_setting('request.jwt.claims', true), '')::jsonb AS c) x),
+              'update', 'company_feature', p_company, 'mcp_connector',
+              pg_catalog.jsonb_build_object(
+                'fields', pg_catalog.jsonb_build_array(pg_catalog.jsonb_build_object(
+                  'field', 'enabled', 'old', CASE WHEN v_had THEN v_was::text END, 'new', p_enabled::text,
+                  'label', 'MCP connector')),
+                'metadata', pg_catalog.jsonb_build_object(
+                  'event', 'company_feature.override_set', 'set_via', 'company_admin',
+                  'previous_set_via', COALESCE(v_was_via, 'none'))),
+              pg_catalog.left(NULLIF(pg_catalog.current_setting('app.audit_ip', true), ''), 45),
+              NULLIF(pg_catalog.current_setting('app.audit_user_agent', true), ''));
       RETURN QUERY SELECT 'ok'::text, v_was, v_was_via; RETURN;
     END IF;
   END LOOP;
@@ -366,7 +385,7 @@ SELECT v.signature, v.writes, public.app_definer_hash(v.fn::regprocedure)
     ('create_company_with_owner(jsonb)', 'public.create_company_with_owner(jsonb)',
      'a NEW company, with its caller as owner (company_users); since 1058 also that new company''s mcp_connector override (enabled, default_new_company) through enable_mcp_connector_default; grants nothing over an existing one'),
     ('mcp_connector_self_serve_set(uuid,boolean)', 'public.mcp_connector_self_serve_set(uuid, boolean)',
-     'company_feature_overrides: the one row (session company, mcp_connector) for a signed-in owner or admin of the session company, by DELETE + INSERT stamped company_admin; cannot turn on a row a platform admin switched off; a read of company_users and feature_flags; one advisory key per company; mints no credential (tokens are written on migration_admin since 930); nothing for another company')
+     'company_feature_overrides: the one row (session company, mcp_connector) for a signed-in owner or admin of the session company, by DELETE + INSERT stamped company_admin, with one audit_log row per change; cannot turn on a row a platform admin switched off; a read of company_users and feature_flags; one advisory key per company; mints no credential (tokens are written on migration_admin since 930); nothing for another company')
   ) AS v(signature, fn, writes)
 ON CONFLICT (signature) DO UPDATE SET writes = EXCLUDED.writes, body_md5 = EXCLUDED.body_md5;
 

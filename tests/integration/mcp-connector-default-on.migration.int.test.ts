@@ -33,6 +33,10 @@ const override = (q: Q, company: string) => rows(q, `SELECT o.enabled, o.set_via
   FROM company_feature_overrides o JOIN feature_flags ff ON ff.id = o.feature_id
  WHERE o.company_id = '${company}' AND ff.code = 'mcp_connector'`);
 
+const audits = (q: Q) => rows(q, `SELECT user_id, user_email, action, entity_type, entity_id::text AS entity_id, entity_ref,
+       changes, ip_address, user_agent
+  FROM audit_log WHERE company_id = '${ids.company}' AND entity_type = 'company_feature' ORDER BY created_at, id`);
+
 describe('1058: the migration', () => {
   it('applies again as a NON-superuser postgres; no violation after', async () => {
     await rolledBack(async (q) => {
@@ -134,6 +138,52 @@ describe('1058: the owner/admin toggle', () => {
       expect((await override(q, ids.company))[0]).toMatchObject({ enabled: false, set_via: 'platform_admin' });
       await asAppUser(q, ids.owner, ids.company);
       expect((await toggle(q, ids.company, true))[0]).toMatchObject({ result: 'locked' });
+    });
+  });
+
+  it('a direct call (no route) writes exactly one audit row per change, in its transaction; unchanged/locked/forbidden write none', async () => {
+    await rolledBack(async (q) => {
+      await q(`SELECT set_config('request.jwt.claims', '${JSON.stringify({ sub: ids.owner, role: 'authenticated', email: 'owner@1058.test' })}', true)`);
+      await q(`SELECT set_config('app.current_company_id', '${ids.company}', true)`);
+      await q('SET LOCAL ROLE app_user');
+      expect((await toggle(q, ids.company, false))[0]).toMatchObject({ result: 'ok' });
+      expect((await toggle(q, ids.company, false))[0]).toMatchObject({ result: 'unchanged' });
+      await q('RESET ROLE');
+      const one = await audits(q);
+      expect(one).toEqual([{
+        user_id: ids.owner, user_email: 'owner@1058.test', action: 'update', entity_type: 'company_feature',
+        entity_id: ids.company, entity_ref: 'mcp_connector', ip_address: null, user_agent: null,
+        changes: {
+          fields: [{ field: 'enabled', old: 'true', new: 'false', label: 'MCP connector' }],
+          metadata: { event: 'company_feature.override_set', set_via: 'company_admin', previous_set_via: 'platform_admin' },
+        },
+      }]);
+      // A platform OFF lock: the owner's ON is refused and audited by nobody.
+      await q(`UPDATE company_feature_overrides SET enabled = false WHERE company_id = '${ids.company}'`);
+      await asAppUser(q, ids.owner, ids.company);
+      expect((await toggle(q, ids.company, true))[0]).toMatchObject({ result: 'locked' });
+      await q('RESET ROLE');
+      await asAppUser(q, ids.invitee, ids.company);
+      expect((await toggle(q, ids.company, false))[0]).toMatchObject({ result: 'forbidden' });
+      await q('RESET ROLE');
+      expect(await audits(q)).toHaveLength(1);
+    });
+  });
+
+  it('the route path: ip and user agent from the transaction-local settings, no row before, old null when there was none', async () => {
+    await rolledBack(async (q) => {
+      await q(`DELETE FROM company_feature_overrides WHERE company_id = '${ids.company}'`);
+      await asAppUser(q, ids.me, ids.company);
+      await q(`SELECT set_config('app.audit_ip', '10.9.8.7', true), set_config('app.audit_user_agent', 'UA/1058', true)`);
+      expect((await toggle(q, ids.company, true))[0]).toMatchObject({ result: 'ok', was_enabled: null, was_set_via: null });
+      await q('RESET ROLE');
+      expect(await audits(q)).toEqual([expect.objectContaining({
+        user_id: ids.me, user_email: null, ip_address: '10.9.8.7', user_agent: 'UA/1058',
+        changes: {
+          fields: [{ field: 'enabled', old: null, new: 'true', label: 'MCP connector' }],
+          metadata: { event: 'company_feature.override_set', set_via: 'company_admin', previous_set_via: 'none' },
+        },
+      })]);
     });
   });
 

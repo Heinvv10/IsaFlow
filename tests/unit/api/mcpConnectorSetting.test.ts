@@ -1,6 +1,8 @@
 /**
  * /api/accounting/mcp-connector-setting (migration 1058): the owner/admin self-serve MCP connector switch.
- * The real withWriteAccess and withCsrf run; the SQL function and the audit writer are mocked.
+ * The real withWriteAccess and withCsrf run; the SQL function is mocked. The SQL function writes the change's audit
+ * row (tests/integration/mcp-connector-default-on.migration.int.test.ts); the route must write none of its own, so
+ * the audit writer stays mocked only to prove it is never called.
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { NextApiRequest, NextApiResponse } from 'next';
@@ -27,7 +29,7 @@ const C = 'abcdef12-1111-4111-8111-111111111111'; // letters, so an uppercase sp
 async function call(method: string, role: string | undefined, body: unknown = undefined) {
   const req = {
     method, query: {}, body, companyId: C, companyRole: role,
-    user: { id: 'u-1', email: 'owner@example.co.za' }, headers: { 'user-agent': 'vitest' }, socket: {},
+    user: { id: 'u-1', email: 'owner@example.co.za' }, headers: { 'user-agent': 'vitest' }, socket: { remoteAddress: '10.1.2.3' },
   } as unknown as NextApiRequest;
   const res = {
     statusCode: 0, sent: undefined as unknown, setHeader() { return this; },
@@ -42,22 +44,15 @@ beforeEach(() => {
   csrfMock.mockReturnValue(true);
   getMock.mockResolvedValue({ enabled: true, lockedByPlatform: false });
   setMock.mockResolvedValue({ result: 'ok', wasEnabled: false, wasSetVia: 'company_admin' });
-  auditMock.mockResolvedValue(undefined);
 });
 
 describe('POST: who may switch it', () => {
-  it.each(['owner', 'admin'])('%s: 200, the service gets req.companyId, one audit row with old/new and the actor', async (role) => {
+  it.each(['owner', 'admin'])('%s: 200, the service gets req.companyId and the client ip/agent; the route writes no audit row', async (role) => {
     const res = await call('POST', role, { enabled: true, companyId: C });
     expect(res.statusCode).toBe(200);
-    expect(setMock).toHaveBeenCalledWith(C, true);
-    expect(auditMock).toHaveBeenCalledTimes(1);
-    const a = auditMock.mock.calls[0]![0];
-    expect(a).toMatchObject({
-      companyId: C, userId: 'u-1', userEmail: 'owner@example.co.za', action: 'update',
-      entityType: 'company_feature', entityId: C, entityRef: 'mcp_connector',
-    });
-    expect(a.changes.fields).toEqual([{ field: 'enabled', old: 'false', new: 'true', label: 'MCP connector' }]);
-    expect(a.changes.metadata).toEqual({ event: 'company_feature.override_set', set_via: 'company_admin', previous_set_via: 'company_admin' });
+    expect(setMock).toHaveBeenCalledTimes(1);
+    expect(setMock).toHaveBeenCalledWith(C, true, { ip: '10.1.2.3', userAgent: 'vitest' });
+    expect(auditMock).not.toHaveBeenCalled();
     expect(res.sent.data).toEqual({ companyId: C, enabled: true, lockedByPlatform: false, canToggle: true });
   });
 
@@ -94,7 +89,7 @@ describe('POST: the company is always the session company', () => {
   it('the same company in another spelling (uppercase) is the session company: 200, the service gets req.companyId', async () => {
     const res = await call('POST', 'owner', { enabled: true, companyId: C.toUpperCase() });
     expect(res.statusCode).toBe(200);
-    expect(setMock).toHaveBeenCalledWith(C, true);
+    expect(setMock).toHaveBeenCalledWith(C, true, expect.anything());
   });
 
   it.each([[{}], [{ enabled: 'true', companyId: C }], [{ enabled: true }], [{ enabled: true, companyId: 'nope' }],
@@ -128,19 +123,9 @@ describe('POST: what the SQL function answers', () => {
     expect(auditMock).not.toHaveBeenCalled();
   });
 
-  it('switching OFF a company with no row: old is null, previous_set_via none', async () => {
-    setMock.mockResolvedValue({ result: 'ok', wasEnabled: null, wasSetVia: null });
-    getMock.mockResolvedValue({ enabled: false, lockedByPlatform: false });
-    const res = await call('POST', 'owner', { enabled: false, companyId: C });
-    expect(res.statusCode).toBe(200);
-    const a = auditMock.mock.calls[0]![0];
-    expect(a.changes.fields[0]).toMatchObject({ old: null, new: 'false' });
-    expect(a.changes.metadata.previous_set_via).toBe('none');
-  });
-
-  it('an audit write that fails fails the request (the write rolls back with it)', async () => {
-    auditMock.mockRejectedValue(new Error('audit down'));
-    await expect(call('POST', 'owner', { enabled: true, companyId: C })).rejects.toThrow('audit down');
+  it('a failing SQL call fails the request (nothing commits)', async () => {
+    setMock.mockRejectedValue(new Error('toggle down'));
+    await expect(call('POST', 'owner', { enabled: true, companyId: C })).rejects.toThrow('toggle down');
   });
 });
 

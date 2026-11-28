@@ -41,16 +41,26 @@ describe('getConnectorSetting', () => {
 });
 
 describe('setConnectorSelfServe', () => {
-  it('calls mcp_connector_self_serve_set with the company and state bound', async () => {
-    sqlMock.mockResolvedValue([{ result: 'ok', was_enabled: true, was_set_via: 'default_new_company' }]);
-    await expect(setConnectorSelfServe('co-1', false)).resolves.toEqual({ result: 'ok', wasEnabled: true, wasSetVia: 'default_new_company' });
-    const [strings, ...values] = sqlMock.mock.calls[0]!;
+  it('sets the audit ip/agent transaction-locally, then calls mcp_connector_self_serve_set with the company and state bound', async () => {
+    sqlMock.mockResolvedValueOnce([{}]).mockResolvedValueOnce([{ result: 'ok', was_enabled: true, was_set_via: 'default_new_company' }]);
+    await expect(setConnectorSelfServe('co-1', false, { ip: '10.0.0.9', userAgent: 'UA' }))
+      .resolves.toEqual({ result: 'ok', wasEnabled: true, wasSetVia: 'default_new_company' });
+    const [gucStrings, ...gucValues] = sqlMock.mock.calls[0]!;
+    expect((gucStrings as string[]).join('?')).toMatch(/set_config\('app\.audit_ip', \?, true\).*set_config\('app\.audit_user_agent', \?, true\)/);
+    expect(gucValues).toEqual(['10.0.0.9', 'UA']);
+    const [strings, ...values] = sqlMock.mock.calls[1]!;
     expect((strings as string[]).join('?')).toContain('public.mcp_connector_self_serve_set(');
     expect(values).toEqual(['co-1', false]);
   });
 
+  it('no client details: both settings are cleared to empty (the function stores NULL)', async () => {
+    sqlMock.mockResolvedValueOnce([{}]).mockResolvedValueOnce([{ result: 'unchanged', was_enabled: false, was_set_via: null }]);
+    await setConnectorSelfServe('co-1', false);
+    expect(sqlMock.mock.calls[0]!.slice(1)).toEqual(['', '']);
+  });
+
   it.each([[[]], [[{ result: 'surprise', was_enabled: null, was_set_via: null }]]])('an unexpected answer (%j) is forbidden', async (rows) => {
-    sqlMock.mockResolvedValue(rows);
+    sqlMock.mockResolvedValueOnce([{}]).mockResolvedValueOnce(rows);
     await expect(setConnectorSelfServe('co-1', true)).resolves.toMatchObject({ result: 'forbidden' });
   });
 });

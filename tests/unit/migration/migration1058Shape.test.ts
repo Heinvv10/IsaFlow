@@ -95,6 +95,16 @@ describe('1058: mcp_connector_self_serve_set', () => {
       .toBeGreaterThan(MIGRATION.indexOf('OWNER TO migration_admin;\nREVOKE ALL ON FUNCTION public.mcp_connector_self_serve_set'));
   });
 
+  it('writes the change\'s one audit row itself, only on the ok path, and migration_admin\'s INSERT is checked', () => {
+    expect(b.match(/INSERT INTO public\.audit_log/g)).toHaveLength(1);
+    const audit = b.indexOf('INSERT INTO public.audit_log');
+    expect(audit).toBeGreaterThan(b.indexOf('ON CONFLICT (company_id, feature_id) DO NOTHING;\n    IF FOUND THEN'));
+    expect(audit).toBeLessThan(b.indexOf("RETURN QUERY SELECT 'ok'::text"));
+    expect(b).toContain("current_setting('app.audit_ip', true)");
+    expect(b).toContain("current_setting('app.audit_user_agent', true)");
+    expect(MIGRATION).toContain("('migration_admin', 'public.audit_log', 'INSERT'),");
+  });
+
   it('checks the session company and the owner/admin role in SQL', () => {
     expect(b).toContain('p_company IS DISTINCT FROM app.current_company_id()');
     expect(b).toContain("cu.role IN ('owner', 'admin')");

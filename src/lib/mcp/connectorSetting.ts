@@ -50,8 +50,16 @@ export async function getConnectorSetting(companyId: string): Promise<ConnectorS
 
 const RESULTS: readonly SelfServeResult[] = ['ok', 'unchanged', 'locked', 'forbidden'];
 
-/** The SQL function checks the session company and the owner/admin role again; anything unexpected is forbidden. */
-export async function setConnectorSelfServe(companyId: string, enabled: boolean): Promise<SelfServeOutcome> {
+/**
+ * The SQL function checks the session company and the owner/admin role again, and writes the change's one audit_log
+ * row itself (ip / userAgent reach it as transaction-local settings); anything unexpected is forbidden.
+ */
+export async function setConnectorSelfServe(
+  companyId: string, enabled: boolean, client: { ip?: string | null; userAgent?: string | null } = {},
+): Promise<SelfServeOutcome> {
+  await sql`
+    SELECT set_config('app.audit_ip', ${client.ip ?? ''}, true), set_config('app.audit_user_agent', ${client.userAgent ?? ''}, true)
+  `;
   const rows = await sql<{ result: string; was_enabled: boolean | null; was_set_via: string | null }>`
     SELECT result, was_enabled, was_set_via FROM public.mcp_connector_self_serve_set(${companyId}::uuid, ${enabled})
   `;
