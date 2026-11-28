@@ -16,8 +16,9 @@
  * Decided under the merge's locks, both merge paths (core/duplicateMergeService.mergeSuppliers, pages/api/accounting/supplier-merge):
  *   - `assertMayMergePostedSupplierDocuments`, after both supplier rows are held FOR UPDATE and the source's POs are locked (their
  *     statuses are as locked); it reads the bills, payments and notes as committed and refuses when any is posted;
- *   - `refuseIfMovedPosted` on each document UPDATE's RETURNING: a draft approved, processed or applied while the merge waited on its
- *     row is moved by that UPDATE after the approver committed, so the merge refuses it there and its savepoint takes everything back.
+ *   - `refuseIfMovedPosted` after each document UPDATE, a fresh SELECT on the moved ids under their row locks: a draft approved,
+ *     processed or applied (or given a sourced journal) while the merge waited on its row is moved by that UPDATE after the approver
+ *     committed, so the merge refuses it there and its savepoint takes everything back.
  * The census (approvePostEntryCensus) treats `movePurchaseOrders` as a Suppliers sink and this assert as its gate.
  */
 import { sql } from '@/lib/neon';
@@ -34,8 +35,8 @@ const inList = (xs: readonly string[]) => xs.map((x) => `'${x}'`).join(', ');
 const sourcedJournal = (table: string) =>
   `EXISTS (SELECT 1 FROM gl_journal_entries je WHERE je.company_id = ${table}.company_id AND je.source_record_id = ${table}.id)`;
 /**
- * "Posted" as a predicate on the row of each table, unaliased, so it serves both the pre-check (FROM <table>) and each move's
- * RETURNING (UPDATE <table> ... RETURNING <predicate> AS posted). Constants only: no caller value is spliced into the text.
+ * "Posted" as a predicate on the row of each table, unaliased, so it serves both the pre-check and the post-move recheck
+ * (FROM <table>). Constants only: no caller value is spliced into the text.
  */
 const POSTED_SQL = {
   bill: `(supplier_invoices.status IN (${inList(POSTED_BILL_STATUSES)}) OR supplier_invoices.gl_journal_entry_id IS NOT NULL
@@ -46,8 +47,7 @@ const POSTED_SQL = {
   credit_note: `(credit_notes.status IN (${inList(POSTED_CREDIT_NOTE_STATUSES)}) OR credit_notes.gl_journal_entry_id IS NOT NULL
           OR credit_notes.approved_at IS NOT NULL OR credit_notes.approved_by IS NOT NULL OR ${sourcedJournal('credit_notes')})`,
 } as const;
-/** The predicate for a move's RETURNING: `RETURNING ..., ${postedSql('bill')} AS posted`. */
-export const postedSql = (kind: 'bill' | 'payment' | 'credit_note') => sql.unsafe(POSTED_SQL[kind]);
+const postedSql = (kind: 'bill' | 'payment' | 'credit_note') => sql.unsafe(POSTED_SQL[kind]);
 
 export type PostedKind = 'bill' | 'payment' | 'credit_note' | 'purchase_order';
 const NOUN: Record<PostedKind, [string, string]> = {
@@ -70,7 +70,7 @@ export function mayMergePostedSupplierDocuments(companyId: string, userId: strin
 
 /**
  * The gate (a statement of its own, as the census reads an assert). Without Suppliers Approve (`mayMovePosted` false) it refuses when
- * the source has any posted document; the caller's RETURNING checks (`refuseIfMovedPosted`) then refuse one posted meanwhile. Call it
+ * the source has any posted document; the caller's post-move rechecks (`refuseIfMovedPosted`) then refuse one posted meanwhile. Call it
  * after the merge holds both supplier rows and the source's purchase orders (`pos`, as locked).
  */
 export async function assertMayMergePostedSupplierDocuments(
@@ -93,9 +93,23 @@ export async function assertMayMergePostedSupplierDocuments(
   if (Object.values(counts).some((n) => n > 0)) throw refusal(counts);
 }
 
-/** On a document UPDATE's RETURNING rows (each with `posted`: `postedSql(kind)`): refused when the person may not move a posted one. */
-export function refuseIfMovedPosted(moved: ReadonlyArray<Record<string, unknown>>, kind: PostedKind, mayMovePosted: boolean): void {
-  if (mayMovePosted) return;
-  const n = moved.filter((r) => r.posted === true).length;
+const TABLE = { bill: 'supplier_invoices', payment: 'supplier_payments', credit_note: 'credit_notes' } as const;
+
+/**
+ * After a document move (pass the UPDATE's RETURNING id rows): refused when the person may not move a posted one. A statement of its
+ * own, run while the UPDATE's row locks are held: at READ COMMITTED an UPDATE that waited on a row re-reads that row but its
+ * RETURNING subqueries keep the statement's first snapshot, so a journal the lock holder committed (the only posting mark) would be
+ * missed there. This SELECT takes a fresh snapshot and sees it.
+ */
+export async function refuseIfMovedPosted(
+  companyId: string, moved: ReadonlyArray<Record<string, unknown>>, kind: 'bill' | 'payment' | 'credit_note', mayMovePosted: boolean,
+): Promise<void> {
+  if (mayMovePosted || moved.length === 0) return;
+  const ids = moved.map((r) => String(r.id));
+  const [row] = (await sql`
+    SELECT count(*)::INT AS n FROM ${sql.unsafe(TABLE[kind])}
+    WHERE company_id = ${companyId}::UUID AND id = ANY(${ids}::UUID[]) AND ${postedSql(kind)}
+  `) as DbRow[];
+  const n = Number(row?.n ?? 0);
   if (n > 0) throw refusal({ [kind]: n });
 }

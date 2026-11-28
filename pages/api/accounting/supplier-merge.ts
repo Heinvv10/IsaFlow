@@ -20,7 +20,7 @@ import {
 } from '@/modules/accounting/services/core/duplicateMergeService';
 import { lockMovablePurchaseOrders, movePurchaseOrders } from '@/modules/accounting/services/core/supplierMergePurchaseOrders';
 import {
-  assertMayMergePostedSupplierDocuments, mayMergePostedSupplierDocuments, postedSql, refuseIfMovedPosted,
+  assertMayMergePostedSupplierDocuments, mayMergePostedSupplierDocuments, refuseIfMovedPosted,
 } from '@/modules/accounting/services/core/supplierMergePosted';
 import { respondIfApprovePermissionRefused } from '@/modules/accounting/services/core/approvePermissionResponse';
 import { moveExpectationsAndAlerts, moveIntercompanySide, sideRefusal } from '@/modules/accounting/services/core/supplierMergeOpenWork';
@@ -88,9 +88,9 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
             content_authors = approval_add_author(content_authors, ${user.id}::UUID), content_edited_at = NOW()
         WHERE supplier_id = ${source_id}
           AND company_id = ${companyId}
-        RETURNING ${postedSql('payment')} AS posted
+        RETURNING id
       `;
-      refuseIfMovedPosted(movedPayments as Array<Record<string, unknown>>, 'payment', mayMovePosted); // processed while the merge waited
+      await refuseIfMovedPosted(companyId, movedPayments as Array<Record<string, unknown>>, 'payment', mayMovePosted); // processed while the merge waited
       await stampBatchesOfMovedPayments(companyId, batchIds, user.id);
 
       // 3. Re-parent supplier_invoices — AFTER the payments, as every payment
@@ -104,12 +104,12 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
             content_authors = approval_add_author(content_authors, ${user.id}::UUID), content_edited_at = NOW()
         WHERE supplier_id = ${source_id}
           AND company_id = ${companyId}
-        RETURNING invoice_number, grn_id, deleted_at, status, ${postedSql('bill')} AS posted
+        RETURNING id, invoice_number, grn_id, deleted_at, status
       `;
       // A bill made live and noted while this ran, without the supplier lock, is moved here after it waited on the row (#1708):
       // refused, and this transaction's savepoint takes the whole merge back.
       refuseIfMovedNotedBills(movedBills as Array<Record<string, unknown>>);
-      refuseIfMovedPosted(movedBills as Array<Record<string, unknown>>, 'bill', mayMovePosted); // approved while the merge waited
+      await refuseIfMovedPosted(companyId, movedBills as Array<Record<string, unknown>>, 'bill', mayMovePosted); // approved while the merge waited
 
       // 4. supplier_purchase_orders is retired (migration 1022, PR #1703): its rows were copied into purchase_orders under the
       // same ids and the legacy table refuses UPDATE, so step 5's canonical move is the only PO move.
@@ -125,9 +125,9 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
             content_authors = approval_add_author(content_authors, ${user.id}::UUID), content_edited_at = NOW()
         WHERE supplier_id = ${source_id}
           AND company_id = ${companyId}
-        RETURNING ${postedSql('credit_note')} AS posted
+        RETURNING id
       `;
-      refuseIfMovedPosted(movedNotes as Array<Record<string, unknown>>, 'credit_note', mayMovePosted);
+      await refuseIfMovedPosted(companyId, movedNotes as Array<Record<string, unknown>>, 'credit_note', mayMovePosted);
       await moveExpectationsAndAlerts(companyId, source_id, target_id, { userId: user.id, via: 'supplier-merge' });
 
       // 6. Soft-delete the source supplier, recording its survivor (merged_into_id, migration 1020):

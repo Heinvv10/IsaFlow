@@ -3,7 +3,7 @@
  * processed / reconciled payments, approved or applied supplier credit notes, purchase orders past submitted) only for a person who
  * holds Suppliers Approve (User Access). Without it the merge is refused, 403, before anything moves; a merge of suppliers with only
  * draft documents still goes through. Decided under the merge's locks: the pre-check reads the source's documents after both
- * supplier rows are held, and each document UPDATE's RETURNING is checked again, so a bill approved while the merge waited on it
+ * supplier rows are held, and each document move is checked again by a fresh SELECT on the moved ids, so a bill approved while the merge waited on it
  * is refused too (the savepoint takes the whole merge back).
  * Every entry point: mergeEntities (POST /duplicates-merge) and POST /supplier-merge. Real PostgreSQL as app_user.
  * Fixture route: isaflow_schema_fixture (assertDisposable). Never skips.
@@ -61,7 +61,7 @@ describe('mergeEntities (the duplicates merge) and posted documents', () => {
       const pay = await payment(fx, 'processed');
       const { err } = await merge(fx, fx.manager, 'manager', target);
       expect(err).toBeInstanceOf(ApprovePermissionError);
-      // Both kinds named: the pre-check's census of the source, not a RETURNING check (which names the first moved kind only).
+      // Both kinds named: the pre-check's census of the source, not a post-move recheck (which names the first moved kind only).
       expect((err as Error).message).toContain(
         'approve a supplier merge that moves posted documents (1 approved, partly paid, paid or once-posted bill, 1 approved, batched, processed or reconciled payment)');
       expect([await on('supplier_invoices', bill), await on('supplier_payments', pay), await live(fx.supplier)]).toEqual([fx.supplier, fx.supplier, true]);
@@ -101,11 +101,12 @@ describe('mergeEntities (the duplicates merge) and posted documents', () => {
 });
 
 /**
- * Each document UPDATE's RETURNING is checked again under the merge's lock: a document approved / processed while the merge waited on
- * its row is refused there (the pre-check read it as a draft), and the whole merge rolls back. A second connection holds the flip
- * UNCOMMITTED (the test's own status change, triggers off, standing in for an approval); the merge starts, the probe waits until it
+ * Each document move is checked again by a fresh SELECT under the merge's row locks: a document approved / processed (or given a
+ * sourced journal) while the merge waited on its row is refused there (the pre-check read it as a draft), and the whole merge rolls
+ * back. A second connection holds the flip UNCOMMITTED (the test's own status change, triggers off, standing in for an approval; or
+ * the row locked and a journal sourced from it, which the UPDATE's own snapshot cannot see); the merge starts, the probe waits until it
  * is seen blocked on that row (sawWait, asserted: without it the pre-check could have refused and the test would pass without
- * reaching RETURNING), the flip commits. Both entry points, as app_user, through withAuth for the route.
+ * reaching the recheck), the flip commits. Both entry points, as app_user, through withAuth for the route.
  */
 interface RaceOutcome { refused: boolean; status?: number; message: string }
 const PATHS: Array<[string, (fx: BillFixture, target: string) => Promise<RaceOutcome>]> = [
@@ -118,24 +119,32 @@ const PATHS: Array<[string, (fx: BillFixture, target: string) => Promise<RaceOut
     return { refused: out.statusCode === 403, status: out.statusCode, message: JSON.stringify(out.body) };
   }],
 ];
-const RACES: Array<[string, string, string, string, string]> = [
-  // label, table the merge blocks on, held status flip, needle in the refusal, kind (a label and the fixture-tag suffix only)
-  ['a draft bill approved', 'supplier_invoices', 'approved', '1 approved, partly paid, paid or once-posted bill', 'bill'],
-  ['a draft payment approved', 'supplier_payments', 'approved', '1 approved, batched, processed or reconciled payment', 'payment'],
-  ['a draft payment processed', 'supplier_payments', 'processed', '1 approved, batched, processed or reconciled payment', 'payment'],
-  ['a draft credit note approved', 'credit_notes', 'approved', '1 approved, applied or once-posted credit note', 'credit_note'],
+type RaceTable = 'supplier_invoices' | 'supplier_payments' | 'credit_notes';
+const BILL = '1 approved, partly paid, paid or once-posted bill';
+const PAY = '1 approved, batched, processed or reconciled payment';
+const NOTE = '1 approved, applied or once-posted credit note';
+const RACES: Array<[string, RaceTable, string, string, string]> = [
+  // label, table the merge blocks on, held mark ('journal': the row locked and a journal sourced from it, its only posting mark,
+  // which the UPDATE's own snapshot cannot see), needle in the refusal, kind (a label and the fixture-tag suffix only)
+  ['a draft bill approved', 'supplier_invoices', 'approved', BILL, 'bill'],
+  ['a draft payment approved', 'supplier_payments', 'approved', PAY, 'payment'],
+  ['a draft payment processed', 'supplier_payments', 'processed', PAY, 'payment'],
+  ['a draft credit note approved', 'credit_notes', 'approved', NOTE, 'credit_note'],
+  ['a draft bill given a sourced journal (only)', 'supplier_invoices', 'journal', BILL, 'bill'],
+  ['a draft payment given a sourced journal (only)', 'supplier_payments', 'journal', PAY, 'payment'],
+  ['a draft credit note given a sourced journal (only)', 'credit_notes', 'journal', NOTE, 'credit_note'],
 ];
 
-describe.each(PATHS)('the RETURNING re-check under the merge\'s lock: %s', (_name, run) => {
-  it.each(RACES)('%s while the merge waited: refused (403-typed), the whole merge rolled back', async (_label, table, status, needle, kind) => {
-    await withFixture(`smpa-race-${kind}-${status}`, async (fx, target) => {
+describe.each(PATHS)('the post-move re-check under the merge\'s lock: %s', (_name, run) => {
+  it.each(RACES)('%s while the merge waited: refused (403-typed), the whole merge rolled back', async (_label, table, mark, needle, kind) => {
+    await withFixture(`smpa-race-${kind}-${mark}`, async (fx, target) => {
       await withholdApprove(fx);
       // One draft of each kind, so a refusal part-way through shows that what moved before it was taken back.
       const bill = await makeBill(pool, fx, [{ acct: fx.acc.opex, amount: 100 }]);
       const pay = await payment(fx, 'draft');
       const note = String((await pool.query(`INSERT INTO credit_notes (company_id, credit_note_number, type, supplier_id, credit_date, total_amount, status, created_by)
-        VALUES ($1, $2, 'supplier', $3, '2026-06-10', 10, 'draft', $4) RETURNING id`, [fx.co, `SMPA-R-${kind}-${status}`, fx.supplier, fx.owner])).rows[0].id);
-      const held = { supplier_invoices: bill, supplier_payments: pay, credit_notes: note }[table]!;
+        VALUES ($1, $2, 'supplier', $3, '2026-06-10', 10, 'draft', $4) RETURNING id`, [fx.co, `SMPA-R-${kind}-${mark}`, fx.supplier, fx.owner])).rows[0].id);
+      const held = { supplier_invoices: bill, supplier_payments: pay, credit_notes: note }[table];
       const hold: PoolClient = await pool.connect();
       const holdPid = Number((await hold.query('SELECT pg_backend_pid() AS pid')).rows[0].pid);
       let sawWait = false;
@@ -143,7 +152,11 @@ describe.each(PATHS)('the RETURNING re-check under the merge\'s lock: %s', (_nam
       try {
         await hold.query('BEGIN');
         await hold.query('SET LOCAL session_replication_role = replica');
-        await hold.query(`UPDATE ${table} SET status = $2 WHERE id = $1`, [held, status]);
+        if (mark === 'journal') {
+          await hold.query(`SELECT 1 FROM ${table} WHERE id = $1 FOR UPDATE`, [held]);
+          await hold.query(`INSERT INTO gl_journal_entries (company_id, entry_number, entry_date, description, status, source, source_record_id, created_by)
+            VALUES ($1, $2, '2026-06-15', 'race journal', 'posted', 'manual', $3, $4)`, [fx.co, `SMPA-RJ-${held.slice(0, 8)}`, held, fx.owner]);
+        } else await hold.query(`UPDATE ${table} SET status = $2 WHERE id = $1`, [held, mark]);
         merging = run(fx, target);
         for (let i = 0; i < 200 && !sawWait; i++) {
           sawWait = (await pool.query(
@@ -154,7 +167,7 @@ describe.each(PATHS)('the RETURNING re-check under the merge\'s lock: %s', (_nam
         }
         await hold.query('COMMIT');
         const out = await merging;
-        // Without an observed wait the merge never reached the RETURNING check, and this test would prove nothing.
+        // Without an observed wait the merge never reached the post-move recheck, and this test would prove nothing.
         expect(sawWait).toBe(true);
         expect(out.refused, out.message).toBe(true);
         expect(out.message).toContain(needle);
@@ -166,6 +179,7 @@ describe.each(PATHS)('the RETURNING re-check under the merge\'s lock: %s', (_nam
         hold.release();
         // Never leave the merge pending (a throw in the probe loop skips the COMMIT): the rollback frees its row, and it is settled here.
         await merging?.catch(() => undefined);
+        await pool.query('DELETE FROM gl_journal_entries WHERE company_id = $1 AND source_record_id = $2', [fx.co, held]);
       }
     });
   }, 40_000);
@@ -264,7 +278,7 @@ describe('the REST routes', () => {
       await payment(fx, 'reconciled');
       const out = await callRoute(supplierMergeRoute as never, fx, fx.manager, '/api/accounting/supplier-merge', { source_id: fx.supplier, target_id: target });
       expect(out.statusCode, JSON.stringify(out.body)).toBe(403);
-      // The pre-check's census (both kinds), not a RETURNING check.
+      // The pre-check's census (both kinds), not a post-move recheck.
       expect(JSON.stringify(out.body)).toContain('1 approved, partly paid, paid or once-posted bill, 1 approved, batched, processed or reconciled payment');
       expect(await on('supplier_invoices', bill)).toBe(fx.supplier);
     });
