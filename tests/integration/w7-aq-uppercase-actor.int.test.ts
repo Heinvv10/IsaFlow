@@ -153,24 +153,36 @@ describe('approval_request_raise (1050) reads the requester without case', () =>
   });
 });
 
-describe('a case-twin membership row never lends its role (breaker round 1)', () => {
-  it("decide: a manager beside an OWNER row under the upper-cased spelling of their id is refused on rank (RA002), as 872 refused", async () => {
+describe('a case-twin membership row never lends its role (breaker round 1, Codex review)', () => {
+  it("decide: a manager beside an OWNER row under the upper-cased spelling of their id is refused as ambiguous (RA009)", async () => {
     const f = await pendingBill(pool, tokens, u, companies, { creator: u.v });
     await plantTwin(f.c, u.m, 'owner');
     expect(await outcomeUnder872(f.c, f.requestId, u.m, 'approved')).toBe('RA002');
-    expect(await outcome(decide(f.c, f.requestId, u.m))).toBe('RA002');
-    expect(await outcome(decide(f.c, f.requestId, up(u.m)))).toBe('RA002');
+    expect(await outcome(decide(f.c, f.requestId, u.m))).toBe('RA009');
+    expect(await outcome(decide(f.c, f.requestId, up(u.m)))).toBe('RA009');
     expect((await requestRow(pool, f.requestId))?.status).toBe('pending');
   });
 
-  it("raise: the roster records the requester's own role, not an owner twin's", async () => {
+  it('decide: an upper-cased JWT subject holding a MANAGER row never approves with its lower-cased twin\'s owner role', async () => {
+    const f = await pendingBill(pool, tokens, u, companies, { creator: u.m });
+    await plantTwin(f.c, u.a, 'manager');
+    expect(await outcome(decide(f.c, f.requestId, up(u.a), 'approved', up(u.a)))).toBe('RA009');
+    expect(await outcome(decide(f.c, f.requestId, u.a, 'approved', up(u.a)))).toBe('RA009');
+    expect(await outcome(decide(f.c, f.requestId, up(u.a), 'rejected', up(u.a)))).toBe('RA009');
+    expect((await requestRow(pool, f.requestId))?.status).toBe('pending');
+  });
+
+  it('raise: a requester the company holds under two spellings is refused (RA009); nothing is raised', async () => {
     const f = await pendingBill(pool, tokens, u, companies, { creator: u.v, requester: u.m });
     await decide(f.c, f.requestId, u.m, 'rejected');
     await plantTwin(f.c, u.m, 'owner');
     const billId = (await pool.query('SELECT document_id FROM approval_requests WHERE id = $1', [f.requestId])).rows[0].document_id;
-    const [raised] = await asRole(pool, 'app_user', f.c, { sub: u.m },
-      async (cl) => (await raiseFn(cl, f.c, 'supplier_invoice', billId, f.ownerRule, up(u.m))).rows, true);
-    expect(raised).toMatchObject({ status: 'pending', requested_by: u.m });
-    expect(raised.approver_roster.requester_role).toBe('manager');
+    for (const [sub, by] of [[u.m, up(u.m)], [u.m, u.m], [up(u.m), up(u.m)]]) {
+      expect(await outcome(asRole(pool, 'app_user', f.c, { sub },
+        async (cl) => (await raiseFn(cl, f.c, 'supplier_invoice', billId, f.ownerRule, by)).rows, true))).toBe('RA009');
+    }
+    const { rows } = await pool.query(
+      "SELECT 1 FROM approval_requests WHERE document_id = $1 AND status = 'pending'", [billId]);
+    expect(rows).toEqual([]);
   });
 });

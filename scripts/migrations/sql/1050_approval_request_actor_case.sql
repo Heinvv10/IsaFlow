@@ -16,6 +16,10 @@
 -- Only the actor INPUT is lowered; every stored column is compared exactly. company_users.user_id is TEXT and its key
 -- is case-sensitive, so lower() on it would match a case-twin row (breaker round 1); requested_by, past_requesters and
 -- content_authors are uuids, whose text is canonical lower case, so the lowered input meets them as stored.
+-- CASE TWINS (Codex review): lowering the input makes an upper-cased spelling read the lower-cased row, and the
+-- subject check compares uuids, so a session whose sub is a twin's upper-cased id would take the lower-cased twin's
+-- role. Raise and decide therefore refuse (RA009) any actor the company holds under another spelling, before any role
+-- read; both spellings are refused, so neither twin acts until the duplicate membership is resolved.
 -- rebind and lock are not changed, on purpose: no case can be raised there that 1050 has to catch. Rebind's actor reaches
 -- assert_write_role exactly, so an upper-cased one is refused RA008 before any write (fails closed); rebind compares
 -- requested_by as a uuid; the app sends it lower-cased (approvalRequestWrites.ts). Lock takes no actor parameter.
@@ -60,6 +64,13 @@ BEGIN
       USING ERRCODE = 'RA003';
   END IF;
   PERFORM public.approval_request_assert_caller(p_company_id, v_requested_by, true);
+  -- 1050 (Codex review): an id the company holds under two spellings is ambiguous: the subject check compares uuids,
+  -- so an upper-cased twin's session would otherwise act with the lower-cased row's role. Refused before any role read.
+  IF EXISTS (SELECT 1 FROM public.company_users cu
+              WHERE cu.company_id = p_company_id AND pg_catalog.lower(cu.user_id) = v_requested_by AND cu.user_id <> v_requested_by) THEN
+    RAISE EXCEPTION 'R035_APPROVAL_REQUEST_FORGED: this user id is held by more than one membership of this company, differing only in case'
+      USING ERRCODE = 'RA009';
+  END IF;
   SELECT f.* INTO v_doc FROM public.approval_request_document_facts(p_company_id, p_document_type, p_document_id) f
   WHERE public.approval_request_caller_sees(p_company_id);
   IF NOT FOUND THEN
@@ -117,6 +128,13 @@ BEGIN
     RAISE EXCEPTION 'R035_APPROVAL_REQUEST_FORGED: a decision is approved or rejected' USING ERRCODE = 'RA009';
   END IF;
   PERFORM public.approval_request_assert_caller(p_company_id, v_decided_by, false);
+  -- 1050 (Codex review): an id the company holds under two spellings is ambiguous: the subject check compares uuids,
+  -- so an upper-cased twin's session would otherwise act with the lower-cased row's role. Refused before any role read.
+  IF EXISTS (SELECT 1 FROM public.company_users cu
+              WHERE cu.company_id = p_company_id AND pg_catalog.lower(cu.user_id) = v_decided_by AND cu.user_id <> v_decided_by) THEN
+    RAISE EXCEPTION 'R035_APPROVAL_REQUEST_FORGED: this user id is held by more than one membership of this company, differing only in case'
+      USING ERRCODE = 'RA009';
+  END IF;
   IF NOT public.approval_request_caller_sees(p_company_id) THEN
     RETURN;
   END IF;
