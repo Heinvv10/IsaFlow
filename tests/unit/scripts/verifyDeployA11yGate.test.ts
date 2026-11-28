@@ -68,6 +68,8 @@ const DEV_ONLY_SPECS = [
   'z32-bank-tx-layout',
   'z33-off-cycle-run',
   'z34-settings-dirty-state',
+  'z35-mark-paid',
+  'z36-cancel-regular-run',
   'z38-portal-payslip-periods',
   'z39-garnishee-creditor-bank',
   'z4-employee-pay-on-create',
