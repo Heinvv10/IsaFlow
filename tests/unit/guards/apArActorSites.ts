@@ -88,9 +88,10 @@ export const AP_AR_SITES: Readonly<Record<string, Readonly<Record<number, string
     21: "gl_journal_entry_id, created_by, confirmed_by, confirmed_at",
   },
   "src/modules/accounting/services/ar/customerInvoiceUpstreamAuthors.ts": {
-    39: "unnest(ri.content_authors || ARRAY[ri.created_by]) a",
-    46: "unnest(t.content_authors || ARRAY[CASE WHEN t.created_by",
-    47: "~* '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' THEN t.created_by::UUID END]) a",
+    40: "unnest(ri.content_authors || ARRAY[CASE WHEN ri.created_by::TEXT",
+    41: "~* '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' THEN ri.created_by::TEXT::UUID END]) a",
+    48: "unnest(t.content_authors || ARRAY[CASE WHEN t.created_by",
+    49: "~* '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' THEN t.created_by::UUID END]) a",
   },
   "src/modules/accounting/services/ar/customerPaymentAllocationService.ts": {
     152: "SET status = 'confirmed', confirmed_by = ${userId}, confirmed_at = NOW(),",
@@ -156,9 +157,10 @@ export const AP_AR_SITES: Readonly<Record<string, Readonly<Record<number, string
     198: "created_by = EXCLUDED.created_by,",
   },
   "src/modules/accounting/services/gl/manualJournalAuthors.ts": {
-    42: "unnest(rj.content_authors || ARRAY[rj.created_by]) a",
-    49: "unnest(t.content_authors || ARRAY[CASE WHEN t.created_by",
-    50: "~* '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' THEN t.created_by::UUID END]) a",
+    43: "unnest(rj.content_authors || ARRAY[CASE WHEN rj.created_by::TEXT",
+    44: "~* '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' THEN rj.created_by::TEXT::UUID END]) a",
+    51: "unnest(t.content_authors || ARRAY[CASE WHEN t.created_by",
+    52: "~* '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' THEN t.created_by::UUID END]) a",
   },
   "src/modules/accounting/services/gl/recurringJournalService.ts": {
     89: "end_date, lines, total_amount, created_by, auto_post",
@@ -190,14 +192,16 @@ export const AP_AR_SITES: Readonly<Record<string, Readonly<Record<number, string
 
 export const AP_AR_UUID_AUTHOR_EXEMPT: Readonly<Record<string, Readonly<Record<number, string>>>> = {
 "src/modules/accounting/services/ar/customerInvoiceUpstreamAuthors.ts": {
-    47: "~* '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' THEN t.created_by::UUID END]) a",
-    62: "SELECT DISTINCT a FROM unnest(${authors}::UUID[]) a WHERE a <> ALL(content_authors) ORDER BY a)",
+    41: "~* '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' THEN ri.created_by::TEXT::UUID END]) a",
+    49: "~* '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' THEN t.created_by::UUID END]) a",
+    64: "SELECT DISTINCT a FROM unnest(${authors}::UUID[]) a WHERE a <> ALL(content_authors) ORDER BY a)",
   },
   "src/modules/accounting/services/ar/recurringInvoiceService.ts": {
     109: "ARRAY[${userId}::UUID]",
   },
   "src/modules/accounting/services/gl/manualJournalAuthors.ts": {
-    50: "~* '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' THEN t.created_by::UUID END]) a",
-    70: "SET content_authors = approval_add_author(je.content_authors, ${editedBy}::UUID)",
+    44: "~* '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' THEN rj.created_by::TEXT::UUID END]) a",
+    52: "~* '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' THEN t.created_by::UUID END]) a",
+    72: "SET content_authors = approval_add_author(je.content_authors, ${editedBy}::UUID)",
   },
 };

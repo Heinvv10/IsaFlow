@@ -82,7 +82,7 @@ export const AP_AR_VALUE_BINDS: Readonly<Record<string, Readonly<Record<number, 
     195: "${reversalJournalEntryId}::UUID, ${userId})",
   },
   "src/modules/accounting/services/gl/manualJournalAuthors.ts": {
-    70: "SET content_authors = approval_add_author(je.content_authors, ${editedBy}::UUID)",
+    72: "SET content_authors = approval_add_author(je.content_authors, ${editedBy}::UUID)",
   },
   "src/modules/accounting/services/gl/recurringJournalService.ts": {
     93: "${JSON.stringify(input.lines)}::JSONB, ${totalDebit}, ${userId}, ${recurringJournalAutoPosts(input.autoPost)}",
