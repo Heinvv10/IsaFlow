@@ -64,6 +64,26 @@ describe('the profile address card', () => {
     });
   });
 
+  it('a save for employee A that lands after employee B loaded leaves B\'s card shown, not stuck loading', async () => {
+    const EMP_B = '22222222-2222-4222-8222-222222222222';
+    let releasePut: (r: Response) => void = () => {};
+    fetchMock.mockImplementation(async (url: string, init?: RequestInit) => {
+      if (init?.method === 'PUT') return new Promise<Response>((resolve) => { releasePut = resolve; });
+      return ok(String(url).includes(EMP_B) ? null : ADDRESS);
+    });
+    const view = render(<EmployeeAddressCard employeeId={EMP} />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Change address' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Save address' }));
+    await waitFor(() => expect(puts()).toHaveLength(1));
+    view.rerender(<EmployeeAddressCard employeeId={EMP_B} />);
+    expect(await screen.findByText(/No address yet/)).toBeTruthy();
+    releasePut(ok(ADDRESS));
+    await new Promise((r) => setTimeout(r, 20));
+    expect(screen.queryByLabelText('Loading')).toBeNull();
+    expect(screen.getByText(/No address yet/)).toBeTruthy();
+    expect(fetchMock.mock.calls.filter(([u, i]) => String(u).includes(EMP) && !(i as RequestInit | undefined)?.method)).toHaveLength(1);
+  });
+
   it('shows the server refusal as sent', async () => {
     serve(ADDRESS, new Response(JSON.stringify({ success: false, error: { code: 'FORBIDDEN', message: 'You cannot read or change an employee\'s address while impersonating another user.' } }), { status: 403 }));
     render(<EmployeeAddressCard employeeId={EMP} />);

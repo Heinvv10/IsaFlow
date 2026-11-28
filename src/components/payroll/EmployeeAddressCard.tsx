@@ -64,6 +64,8 @@ export function EmployeeAddressCard({ employeeId }: { employeeId: string }) {
 
   const saved = () => {
     const savedFor = employeeId;
+    // A save for an employee the card has since moved off must not touch the card now showing someone else.
+    if (current.current !== savedFor) return;
     setEditing(false); setLoading(true);
     void load(() => current.current !== savedFor);
   };
