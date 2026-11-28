@@ -17,6 +17,14 @@
  */
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { Pool, type PoolClient } from 'pg';
+import { isDisposableDb } from '../helpers/assertDisposableDb';
+
+// Before any connection: these suites commit fixture rows and run the Demo wipe SQL, so they refuse any database but a
+// disposable one on this machine (an unset DATABASE_URL included: pg would fall back to the PG* environment).
+if (!isDisposableDb()) {
+  throw new Error('Refusing to run: DATABASE_URL must name a disposable database on this machine '
+    + '(isaflow_schema_fixture / isaflow_test on localhost); this suite writes payroll rows and companies.');
+}
 
 const su = new Pool({ connectionString: process.env.DATABASE_URL, max: 2 });
 const [A, UA, EA] = [crypto.randomUUID(), crypto.randomUUID(), crypto.randomUUID()];
@@ -143,6 +151,28 @@ describe('B4: clearing reopened_at does not free a once-approved run', () => {
         [REOPENED])).rows[0].approval_evidence_at).not.toBeNull();
       await expect(c.query('DELETE FROM payroll_run_headers WHERE id = $1', [REOPENED])).rejects.toThrow(EVIDENCE_REFUSED);
     });
+  });
+  it('a trusted restore of a legacy reopened header (no evidence, empty history) keeps its protection', async () => {
+    const c = await su.connect();
+    try {
+      await c.query('BEGIN');
+      await c.query('SET LOCAL ROLE migration_admin'); // a trusted identity (payroll_run_trusted_restore)
+      const id = (await c.query(`INSERT INTO payroll_run_headers (company_id, period_month, period_year, status, run_date,
+          total_gross, total_paye, total_net, employee_count, reopened_at, approval_history, approval_evidence_at)
+        VALUES ($1, 3, $2, 'calculated', make_date($2, 3, 28), 10000, 2000, 8000, 1, now() - interval '1 day',
+          '{}'::tstzmultirange, NULL) RETURNING id, approval_evidence_at`, [A, YEAR])).rows[0];
+      expect(id.approval_evidence_at).not.toBeNull();
+      await c.query('RESET ROLE');
+      await c.query('SET LOCAL ROLE app_user');
+      await c.query("SELECT set_config('request.jwt.claims', $1, true)", [JSON.stringify({ sub: UA, role: 'authenticated' })]);
+      await c.query("SELECT set_config('app.current_company_id', $1, true)", [A]);
+      expect((await c.query('UPDATE payroll_run_headers SET reopened_at = NULL WHERE id = $1 RETURNING approval_evidence_at',
+        [id.id])).rows[0].approval_evidence_at).not.toBeNull();
+      await expect(c.query('DELETE FROM payroll_run_headers WHERE id = $1', [id.id])).rejects.toThrow(EVIDENCE_REFUSED);
+    } finally {
+      await c.query('ROLLBACK');
+      c.release();
+    }
   });
 });
 

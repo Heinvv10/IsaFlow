@@ -14,6 +14,14 @@
  */
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { Pool, type PoolClient } from 'pg';
+import { isDisposableDb } from '../helpers/assertDisposableDb';
+
+// Before any connection: these suites commit fixture rows and run the Demo wipe SQL, so they refuse any database but a
+// disposable one on this machine (an unset DATABASE_URL included: pg would fall back to the PG* environment).
+if (!isDisposableDb()) {
+  throw new Error('Refusing to run: DATABASE_URL must name a disposable database on this machine '
+    + '(isaflow_schema_fixture / isaflow_test on localhost); this suite writes payroll rows and companies.');
+}
 
 const su = new Pool({ connectionString: process.env.DATABASE_URL, max: 2 });
 const DEMO = '00000000-0000-0000-0000-000000000001';

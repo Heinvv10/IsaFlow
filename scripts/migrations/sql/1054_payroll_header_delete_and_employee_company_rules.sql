@@ -238,6 +238,20 @@ BEGIN
   IF TG_OP = 'INSERT' THEN
     IF NOT trusted THEN
       NEW.approval_evidence_at := NULL;
+    ELSIF NEW.approval_evidence_at IS NULL
+          AND (NEW.status IN ('approved', 'paid', 'cancelled')
+               OR NEW.approved_at IS NOT NULL OR NEW.approval_grandfathered_at IS NOT NULL OR NEW.approved_by IS NOT NULL
+               OR NEW.lines_confirmed_at IS NOT NULL OR NEW.reopened_at IS NOT NULL OR NEW.off_cycle_payday_at IS NOT NULL
+               OR NEW.journal_entry_id IS NOT NULL OR NEW.posted_journal_entry_id IS NOT NULL
+               OR NEW.approved_plan_hash IS NOT NULL OR NEW.approved_taxed_employees IS NOT NULL
+               OR NEW.approval_revision IS NOT NULL
+               OR (pg_catalog.to_jsonb(NEW) ->> 'paid_at') IS NOT NULL
+               OR (NEW.approval_history IS NOT NULL AND NOT pg_catalog.isempty(NEW.approval_history))) THEN
+      -- A trusted restore of a row that left final before this file (or was dumped without the column): the in-row
+      -- criteria of the backfill above, so a restored reopened header keeps its deletion protection after a later
+      -- UPDATE clears reopened_at (Codex review of c98c74f54).
+      NEW.approval_evidence_at := COALESCE(NEW.approved_at, NEW.approval_grandfathered_at, NEW.reopened_at,
+                                           NEW.lines_confirmed_at, NEW.cancelled_at, pg_catalog.clock_timestamp());
     END IF;
     RETURN NEW;
   END IF;
