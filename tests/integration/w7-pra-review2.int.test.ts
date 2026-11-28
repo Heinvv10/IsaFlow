@@ -19,7 +19,7 @@ import { assertDisposable } from './mfa-impersonation-postgres.helpers';
 import { cleanPayrollCompanies, seedPayrollCompany } from './w3-01-payroll.helpers';
 import { calculatePayrollRun } from '@/modules/accounting/services/payroll/payrollRunService';
 import { judgePayrollApproval } from '@/modules/accounting/services/payroll/payrollApprovalGate';
-import { acknowledgeRecurringShare } from '@/modules/accounting/services/payroll/payrollRecurringShareAck';
+import { acknowledgeRecurringShare, listRunSharePairs } from '@/modules/accounting/services/payroll/payrollRecurringShareAck';
 import { changeAssignmentDates } from '@/modules/accounting/services/payroll/payrollComponentDateEdit';
 import { EmployeeComponentRefused } from '@/modules/accounting/services/payroll/payrollEmployeeComponentRefused';
 import { readAmounts } from '@/modules/accounting/services/payroll/payrollRunPeriodInputsRead';
@@ -118,7 +118,8 @@ describe('REPRO 5: a share beside a hand once-off of another component', () => {
   it('is refused, an acknowledgement clears it, and a changed amount after recalculation refuses again', async () => {
     expect(codes(await lineOf(jul, 'ACK'))).toContain('RECURRING_SHARE_BESIDE_ONCE_OFF');
     expect((await blocker())?.detail).toContain('ACK');
-    for (const n of ['ACK', 'PKG']) await acknowledgeRecurringShare(co, jul, ids[n]!, actor());
+    const shown = await listRunSharePairs(co, jul);
+    for (const n of ['ACK', 'PKG']) await acknowledgeRecurringShare(co, jul, ids[n]!, shown.find((x) => x.employeeId === ids[n])!.pairKey, actor());
     expect((await blocker())?.code ?? null).not.toBe('recurring_share_beside_once_off');
     await pool.query('UPDATE payroll_employee_components SET amount = 900 WHERE id = $1', [rows['ACK#2']]);
     await calculatePayrollRun(jul, co);

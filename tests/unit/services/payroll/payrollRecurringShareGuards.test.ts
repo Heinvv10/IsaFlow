@@ -81,6 +81,18 @@ describe('paidPeriodChanged judges the change in what the paid run paid (R2-H1)'
     const lw = (to: string | null) => ({ from: '2020-01-01', to, recurring: true, employeeEnd: '2026-07-15' });
     expect(paidPeriodChanged(july(21), lw('2026-07-25'), lw('2026-07-28'))).toBeNull();
   });
+  // Review #1901 R4: a monthly leaver leaving Sunday 12 July 2026. 6-10 July pays 5 of 8 working days; extended to the
+  // 12th it keeps 5 of 8 but ends on the last day before the 27th, so no monthly reader pays it (option B).
+  it('R4: extending a paid row to a monthly leaver\'s last day before the 27th is refused (the run would stop paying it)', () => {
+    const lw = (to: string) => ({ from: '2026-07-06', to, recurring: true, employeeEnd: '2026-07-12', employeeStart: '2020-01-01' });
+    expect(paidPeriodChanged(july(21), lw('2026-07-10'), lw('2026-07-12'))).not.toBeNull();
+    expect(paidPeriodChanged(july(21), lw('2026-07-12'), lw('2026-07-10'))).not.toBeNull();
+    expect(paidPeriodChanged(july(21), lw('2026-07-09'), lw('2026-07-10'))).not.toBeNull();
+  });
+  it('R4: in the band (a last day from the 27th) the leaver\'s own row is read, so moving its start keeps judging the share', () => {
+    const lb = (from: string) => ({ from, to: '2026-07-28', recurring: true, employeeEnd: '2026-07-28', employeeStart: '2020-01-01' });
+    expect(paidPeriodChanged(july(21), lb('2026-07-01'), lb('2026-07-01'))).toBeNull();
+  });
   it('R2-L2: a weekly run crossing a month end (27 Jul - 2 Aug, EMP201 August) is judged on its own dates', () => {
     const week = [{ year: 2026, month: 8, calculatedAt: 1, version: 21, runStart: '2026-07-27', runEnd: '2026-08-02', frequency: 'weekly' }];
     expect(paidPeriodChanged(week, w('2020-01-01', '2026-07-29'), w('2020-01-01', '2026-07-31'))).not.toBeNull();

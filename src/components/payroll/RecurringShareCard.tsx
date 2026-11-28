@@ -9,7 +9,7 @@ import { Button } from '@/components/ui/Button';
 import { apiErrorMessage, apiFetch, apiJson, assertOk } from '@/lib/apiFetch';
 
 /** What the card reads of each pair; `message` is the server's sentence (payrollRecurringShare.shareBesideOnceOffResults). */
-interface SharePair { employeeId: string; employeeName: string; employeeNumber: string; acknowledged: boolean; message: string }
+interface SharePair { employeeId: string; employeeName: string; employeeNumber: string; acknowledged: boolean; message: string; pairKey: string }
 
 /**
  * What the card must re-read on (review #1901 R2-L5): each line's pair key. A recalculation that changes a pair writes a new
@@ -34,11 +34,12 @@ export function RecurringShareCard({ runId, canAcknowledge, refreshKey = '' }: {
   }, [runId]);
   useEffect(() => { void load(); }, [load, refreshKey]);
 
-  const acknowledge = async (employeeId: string) => {
+  // The displayed pair's key goes with it (review #1901 R4): the server refuses it if a recalculation changed the pair.
+  const acknowledge = async (employeeId: string, pairKey: string) => {
     setBusy(employeeId);
     setError('');
     try {
-      await assertOk(await apiFetch(`/api/payroll/runs/${runId}/recurring-share`, { method: 'POST', body: JSON.stringify({ employeeId }) }),
+      await assertOk(await apiFetch(`/api/payroll/runs/${runId}/recurring-share`, { method: 'POST', body: JSON.stringify({ employeeId, pairKey }) }),
         'Could not acknowledge - try again');
       await load();
     } catch (err) {
@@ -65,7 +66,7 @@ export function RecurringShareCard({ runId, canAcknowledge, refreshKey = '' }: {
               ? <span className="text-sm text-emerald-700 dark:text-emerald-400">Acknowledged</span>
               : canAcknowledge && (
                 <Button variant="secondary" size="sm" loading={busy === p.employeeId} aria-label={`Acknowledge for ${p.employeeName}`}
-                  onClick={() => void acknowledge(p.employeeId)}>Acknowledge</Button>
+                  onClick={() => void acknowledge(p.employeeId, p.pairKey)}>Acknowledge</Button>
               )}
           </li>
         ))}

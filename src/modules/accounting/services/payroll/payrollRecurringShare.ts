@@ -174,14 +174,15 @@ export const SHARE_BESIDE_ONCE_OFF = 'RECURRING_SHARE_BESIDE_ONCE_OFF';
  * Before W29 the pro-rata guard told employers to end a part-month row and pay its days as a once-off; such a row is now
  * paid its share, so a once-off EARNING in the same period may pay those days twice (review #1901 M2). The run cannot tell
  * a hand pro-rata from a genuine extra payment (a bonus in a raise month), so the line records the pair and approval is
- * refused until an owner or admin acknowledges it for this run (payrollRecurringShareAck). `pairKey` names the exact rows
- * and amounts: a change to either side needs a new acknowledgement. Any component, not only the same one.
+ * refused until an owner or admin acknowledges it for this run (payrollRecurringShareAck). `pairKey` names the exact rows,
+ * amounts and dates: a change to either side needs a new acknowledgement. Any component, not only the same one.
  */
 export function shareBesideOnceOffResults(components: readonly EmployeeComponent[]): ValidationResult[] {
   const shared = components.filter((c) => c.share);
   const onceOff = components.filter((c) => c.isRecurring === false && c.component.componentType === 'earning');
   if (shared.length === 0 || onceOff.length === 0) return [];
-  const key = (c: EmployeeComponent) => `${c.assignmentId ?? c.component.id}:${c.amount.toFixed(2)}`;
+  // Review #1901 R4: the dates too, so moving a row to other days (same id, same amount) needs a new acknowledgement.
+  const key = (c: EmployeeComponent) => `${c.assignmentId ?? c.component.id}:${c.amount.toFixed(2)}:${c.effectiveFrom ?? ''}..${c.effectiveTo ?? ''}`;
   const pairKey = `share[${shared.map(key).sort().join(',')}]once[${onceOff.map(key).sort().join(',')}]`;
   const shares = shared.map((c) => `${c.component.name} (${describeShare(c.share!)})`).join(', ');
   const extras = onceOff.map((c) => `${c.component.name} ${c.amount.toFixed(2)}`).join(', ');
