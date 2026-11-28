@@ -82,3 +82,30 @@ it('a manager may make the first entry on an order no approved run has deducted'
   render(<GarnisheeCreditorBank url={URL_} orderId="o1" bank={null} adminOnly={false} onSaved={onSaved} />);
   expect(screen.getByRole('button', { name: 'Enter bank details' })).toBeTruthy();
 });
+
+const change = () => {
+  fireEvent.click(screen.getByRole('button', { name: 'Change bank details' }));
+  fireEvent.change(field('Branch code'), { target: { value: '051001' } });
+  fireEvent.change(field('Account number'), { target: { value: '10098763939' } });
+};
+
+it('#1895 round 3: a change with the holder left blank sends nothing; the stored holder is never erased by omission', async () => {
+  render(<GarnisheeCreditorBank url={URL_} orderId="o1" bank={BANK} adminOnly onSaved={onSaved} />);
+  change();
+  fireEvent.click(screen.getByRole('button', { name: 'Save bank details' }));
+  expect((await screen.findByRole('alert')).textContent).toMatch(/Type the account holder again/);
+  expect(puts).toEqual([]);
+  fireEvent.change(field('Account holder'), { target: { value: 'Acme Credit Ltd' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Save bank details' }));
+  await waitFor(() => expect(onSaved).toHaveBeenCalledTimes(1));
+  expect(puts[0]!.body.accountHolder).toBe('Acme Credit Ltd');
+});
+
+it('#1895 round 3: the holder is removed only when Remove account holder is ticked', async () => {
+  render(<GarnisheeCreditorBank url={URL_} orderId="o1" bank={BANK} adminOnly onSaved={onSaved} />);
+  change();
+  fireEvent.click(screen.getByLabelText('Remove account holder'));
+  fireEvent.click(screen.getByRole('button', { name: 'Save bank details' }));
+  await waitFor(() => expect(onSaved).toHaveBeenCalledTimes(1));
+  expect(puts[0]!.body.accountHolder).toBeNull();
+});

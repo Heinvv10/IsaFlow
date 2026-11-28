@@ -105,7 +105,9 @@ describe('setCreditorBank', () => {
   it('S2: a table CHECK refusal is rethrown without the driver\'s DETAIL (which would carry the number)', async () => {
     const check = Object.assign(new Error('new row violates check constraint'), { code: '23514', detail: 'Failing row contains (… 10098765432 …)' });
     vi.mocked(sql).mockResolvedValueOnce([{ ...EMPTY, status: 'active', creditor_entry_admin_only: false }] as never).mockRejectedValueOnce(check as never);
-    const err = await setCreditorBank('c1', 'e1', 'o1', INPUT, 'owner', ACTOR).catch((e: unknown) => e as Error & { detail?: string });
+    const caught: unknown = await setCreditorBank('c1', 'e1', 'o1', INPUT, 'owner', ACTOR).then(() => undefined, (e: unknown) => e);
+    if (!(caught instanceof Error)) throw new Error('setCreditorBank should have rejected with an Error');
+    const err = caught;
     expect(err.message).toBe('The creditor bank details were refused by the table check.');
     expect(JSON.stringify({ ...err, message: err.message })).not.toContain('10098765432');
     expect(logAuditOrThrow).not.toHaveBeenCalled();
