@@ -251,7 +251,8 @@ describe('payroll_employees.tax_directive_number is dead (HYa marked it deprecat
   it('nothing outside the migrations, the change-log masking list (and its test) and this file names it', () => {
     const named = execFileSync('git', ['ls-files', '--', 'src', 'pages', 'scripts', 'tests'], { cwd: ROOT, encoding: 'utf8' })
       .split('\n').filter((f) => /\.(tsx?|mjs|js|sql)$/.test(f) && !f.startsWith('scripts/migrations/')
-        && f !== 'tests/unit/guards/actorIdTextCensus.test.ts' && f !== 'tests/integration/w7-mh-employee-column-drop.int.test.ts')
+        && f !== 'tests/unit/guards/actorIdTextCensus.test.ts' && f !== 'tests/integration/w7-mh-employee-column-drop.int.test.ts'
+        && f !== 'tests/integration/w7-mh-1055-drop-guards.int.test.ts')
       .flatMap((f) => lines(f).flatMap((l, i) => (/\btax_directive_number\b/.test(l) ? [`${f}:${i + 1}`] : [])));
     expect(named).toEqual([
       `${S}core/entityChanges/entityChangeMasking.ts:18`,
