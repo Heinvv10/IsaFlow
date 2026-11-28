@@ -19,7 +19,7 @@ import { InvoiceSettingsRow } from '@/components/accounting/customer-invoices/In
 import { InvoiceTotals } from '@/components/accounting/customer-invoices/InvoiceTotals';
 import { InvoiceLineVatSelect } from '@/components/accounting/customer-invoices/InvoiceLineVatSelect';
 import { normaliseVatType, type TaxMode } from '@/components/accounting/customer-invoices/taxMode';
-import { quoteBody, type QuoteFormHeader, type QuoteFormLine } from './quoteFormVat';
+import { exemptOrderNotice, quoteBody, type QuoteFormHeader, type QuoteFormLine } from './quoteFormVat';
 
 /** A row of the customers list (contactDirectoryService.listCustomers): `default_vat_type` is its lines' VAT default. */
 export interface CustomerOption { id: string; name: string; default_vat_type?: string | null }
@@ -52,6 +52,7 @@ export function CreateQuoteModal({ customers, onClose, onCreated }: Props) {
   const mode = modeSwitch.vatMode; // 'none' for a company not registered for VAT
   const { subtotal, tax, total } = formTotals(lines, types, mode, form.quoteDate);
   const built = quoteBody(form, lines, mode, types);
+  const exemptNotice = exemptOrderNotice(lines, mode, types);
   const update = (key: string, patch: Partial<QuoteFormLine>) => setLines((ls) => ls.map((l) => (l.key === key ? { ...l, ...patch } : l)));
   const busy = saving || dates.blocked;
 
@@ -103,6 +104,7 @@ export function CreateQuoteModal({ customers, onClose, onCreated }: Props) {
           {showVat && (
             <div role="status" className="px-3 empty:hidden">
               {mode === 'inclusive' && <p className="pt-2 text-xs text-amber-700 dark:text-amber-300">{INCLUSIVE_NOTICE}</p>}
+              {exemptNotice && <p className="pt-2 text-xs text-amber-700 dark:text-amber-300">{exemptNotice}</p>}
               {lineVatWarning(customerVat, types) && <p className="pt-2 text-xs text-amber-700 dark:text-amber-300">{lineVatWarning(customerVat, types)}</p>}
             </div>
           )}

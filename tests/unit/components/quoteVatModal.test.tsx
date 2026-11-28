@@ -134,6 +134,25 @@ it('Including VAT warns BEFORE Create that the quote converts to an invoice, not
   expect(within(dialog()).queryByText(notice)).toBeNull();
 });
 
+it('Excluding VAT with an exempt customer: warns BEFORE Create that the exempt line converts to an invoice, not a sales order', async () => {
+  renderPage('bi-monthly');
+  await openAndFill('100', 'c2'); // the customer's default makes line 1 exempt; the mode stays Excluding VAT
+  const notice = /Line 1 is exempt from VAT, so this quote converts to an invoice, not a sales order/;
+  const shown = within(dialog()).getByText(notice);
+  expect(shown.closest('[role="status"]')).toBeTruthy();
+  expect(posts()).toHaveLength(0);
+  await pickType(1, /^Standard/); // its own type now: no exempt line is sent, so no warning
+  expect(within(dialog()).queryByText(notice)).toBeNull();
+  addLine('Rent', '50', 2); // a new line follows the exempt default again
+  expect(within(dialog()).getByText(/Line 2 is exempt from VAT/)).toBeTruthy();
+});
+
+it('a standard customer in Excluding VAT: no sales-order warning at all', async () => {
+  renderPage('bi-monthly');
+  await openAndFill('100');
+  expect(within(dialog()).queryByText(/not a sales order/)).toBeNull();
+});
+
 it('a company not registered for VAT: no VAT column or "Amounts are", untyped lines, exclusive', async () => {
   renderPage('none');
   await openAndFill('100');

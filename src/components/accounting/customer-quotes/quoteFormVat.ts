@@ -43,6 +43,19 @@ export type QuoteBody = QuoteFormHeader & { amountsAre: AmountsAre; lines: Quote
 /** A line with a description (spaces alone are none): only such a line is sent, and every hold reads it the same way. */
 const described = (l: QuoteFormLine): boolean => l.description.trim() !== '';
 
+/**
+ * Said before Create when a line that would be sent (described) is exempt, its own type or the customer's default:
+ * the server refuses such a quote's sales order (assertOrderableVat: an order line has a rate only, so the line would
+ * be invoiced zero-rated). Line numbers are the modal's rows. Only a VAT mode types lines, so 'none' never warns.
+ */
+export function exemptOrderNotice(lines: readonly QuoteFormLine[], mode: TaxMode, types: readonly LineVatTypeOrNone[]): string | undefined {
+  if (mode === 'none') return undefined;
+  const rows = lines.flatMap((l, i) => (described(l) && types[i] === 'exempt' ? [i + 1] : []));
+  if (rows.length === 0) return undefined;
+  const which = rows.length === 1 ? `Line ${rows[0]} is` : `Lines ${rows.join(', ')} are`;
+  return `${which} exempt from VAT, so this quote converts to an invoice, not a sales order: a sales order cannot carry an exempt line yet.`;
+}
+
 /** The body Create sends, or the sentence saying why there is none yet (the modal shows it; nothing is sent). */
 export function quoteBody(form: QuoteFormHeader, lines: readonly QuoteFormLine[], mode: TaxMode, types: readonly LineVatTypeOrNone[]):
   { body: QuoteBody } | { problem: string } {
