@@ -156,6 +156,12 @@ export const AP_AR_SITES: Readonly<Record<string, Readonly<Record<number, string
     193: "(company_id, entity_type, entity_id, reversal_journal_entry_id, created_by)",
     198: "created_by = EXCLUDED.created_by,",
   },
+  // #1900: the merge's posted predicate reads approved_by as a posting mark (IS NOT NULL); it binds no actor.
+  "src/modules/accounting/services/core/supplierMergePosted.ts": {
+    43: "OR supplier_invoices.approved_at IS NOT NULL OR supplier_invoices.approved_by IS NOT NULL OR ${sourcedJournal('supplier_invoices')})`,",
+    45: "OR supplier_payments.gl_journal_entry_id IS NOT NULL OR supplier_payments.approved_at IS NOT NULL OR supplier_payments.approved_by IS NOT NULL",
+    48: "OR credit_notes.approved_at IS NOT NULL OR credit_notes.approved_by IS NOT NULL OR ${sourcedJournal('credit_notes')})`,",
+  },
   "src/modules/accounting/services/gl/manualJournalAuthors.ts": {
     43: "unnest(rj.content_authors || ARRAY[CASE WHEN rj.created_by::TEXT",
     44: "~* '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' THEN rj.created_by::TEXT::UUID END]) a",
