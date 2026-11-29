@@ -15,6 +15,10 @@ import { describe, expect, it } from 'vitest';
 import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
+import {
+  AP_AR_CAST_CLEAN, AP_AR_CAST_SPELLINGS, AP_AR_COLUMN, AP_AR_SITES, AP_AR_TABLE, AP_AR_UUID_AUTHOR_EXEMPT, AP_AR_VALUE_BINDS, apArCastHits, apArCasts, isValuesBindLine,
+} from './apArCensusData';
+type Rec = Record<string, Record<number, string>>;
 
 const ROOT = resolve(__dirname, '../../..');
 const S = 'src/modules/accounting/services/';
@@ -82,7 +86,7 @@ const SITES: Readonly<Record<string, Readonly<Record<number, string>>>> = {
   [`${S}payroll/payrollApprovalService.ts`]: { 162: 'approved_by = ${approvedBy},' },
   [`${S}payroll/payrollExternalImportService.ts`]: { 59: 'payslip_count, components_present, created_by)' },
   // Wave 6 GA: payroll_garnishee_orders.created_by is TEXT, restamped by its trigger from the session user (999z).
-  [`${S}payroll/payrollGarnisheeOrders.ts`]: { 137: 'payable_account_id, created_by' },
+  [`${S}payroll/payrollGarnisheeOrders.ts`]: { 141: 'payable_account_id, created_by' },
   [`${S}payroll/payrollLeaveService.ts`]: { 268: 'approved_by = ${update.approvedBy ?? null},' },
   [`${S}payroll/payrollRunDirectiveClaim.ts`]: { 177: 'company_id, tax_directive_id, payment_date, gross_amount, paye_amount, net_amount, payroll_run_id, created_by' },
   [`${S}payroll/payrollRunCreatePeriod.ts`]: { 83: 'company_id, period_month, period_year, created_by, pay_frequency, run_kind, period_start, period_end, run_date' },
@@ -100,7 +104,7 @@ const SITES: Readonly<Record<string, Readonly<Record<number, string>>>> = {
     209: 'INSERT INTO payroll_off_cycle_employees (company_id, run_id, employee_id, component_id, amount, created_by)',
   },
   [`${S}payroll/payrollRunLock.ts`]: { 239: 'prepared_by     = ${preparedBy},' },
-  [`${S}payroll/payrollRunReopen.ts`]: { 93: 'approved_by = NULL,          -- no longer approved; lines_confirmed_at stays (migration 718)' },
+  [`${S}payroll/payrollRunReopen.ts`]: { 99: 'approved_by = NULL,          -- no longer approved; lines_confirmed_at stays (migration 718)' },
   // Wave 6 BF: payroll_bank_files.created_by is TEXT, restamped by its trigger from the session user (999h).
   [`${S}payroll/payrollBankFileService.ts`]: {
     122: 'INSERT INTO payroll_bank_files (company_id, run_id, format, layout, sha256, line_count, total_cents, action_date, run_approved_at, created_by)',
@@ -165,7 +169,7 @@ const VALUE_BINDS: Readonly<Record<string, Readonly<Record<number, string>>>> = 
     200: "${companyId}::uuid, ${period.month}, ${period.year}, ${createdBy}, 'monthly', 'off_cycle', ${reason},",
     210: 'VALUES (${companyId}::uuid, ${String(run.id)}::uuid, ${e.employeeId}::uuid, ${e.componentId ?? null}::uuid, ${e.amount == null ? null : Math.round(e.amount * 100) / 100}, ${createdBy})',
   },
-  [`${S}payroll/payrollGarnisheeOrders.ts`]: { 140: '${f.totalDebt}, ${f.startDate}::date, ${f.endDate}::date, ${f.priority}, ${payable.id}::uuid, ${actor.userId}' },
+  [`${S}payroll/payrollGarnisheeOrders.ts`]: { 144: '${f.totalDebt}, ${f.startDate}::date, ${f.endDate}::date, ${f.priority}, ${payable.id}::uuid, ${actor.userId}' },
   [`${S}payroll/payrollRunDirectiveClaim.ts`]: { 181: '${l.gross}, ${l.paye}, ${Math.round((l.gross - l.paye) * 100) / 100}, h.id, ${userId}' },
   [`${S}payroll/payrollRunHeaders.ts`]: { 141: "${companyId}::uuid, ${period.month}, ${period.year}, ${createdBy ?? null}, 'monthly', 'regular'," },
   [`${S}payroll/taxDirectivePaymentService.ts`]: { 214: '${bankAccountId}, ${userId}' },
@@ -257,5 +261,39 @@ describe('payroll_employees.tax_directive_number is dead (HYa marked it deprecat
       `${S}core/entityChanges/entityChangeMasking.ts:18`,
       'tests/unit/services/core/entityChangeTypes.test.ts:117',
     ]);
+  });
+});
+
+/** Wave 7 AAa (W20 part 1): the ten AP/AR tables' actor columns are uuid until AAb; the code binds the actor untyped, so AAb needs no code change. */
+describe('actor ids on the AP/AR tables are bound as text (AAa census)', () => {
+  const found: Rec = {}, casts: Rec = {}, values: Rec = {};
+  for (const f of trackedFiles()) {
+    const stripped = code(readFileSync(resolve(ROOT, f), 'utf8'));
+    if (!AP_AR_TABLE.test(stripped) || !AP_AR_COLUMN.test(stripped)) continue; // files that write an actor column
+    for (const at of apArCastHits(stripped, f)) { const n = stripped.slice(0, at).split('\n').length; (casts[f] ??= {})[n] = stripped.split('\n')[n - 1]!.trim(); }
+    stripped.split('\n').forEach((l, i) => {
+      if (AP_AR_COLUMN.test(l)) (found[f] ??= {})[i + 1] = l.trim();
+      if (isValuesBindLine(l)) (values[f] ??= {})[i + 1] = l.trim();
+    });
+  }
+
+  it('every actor-column line in those files is pinned, with its exact text', () => {
+    expect(found).toEqual(AP_AR_SITES);
+  });
+
+  it('every VALUES line that binds an actor on a line not naming the column is pinned', () => {
+    expect(values).toEqual(AP_AR_VALUE_BINDS);
+  });
+
+  it('every uuid cast in those files is a listed non-actor id or a pinned author array', () => {
+    expect(casts).toEqual(AP_AR_UUID_AUTHOR_EXEMPT);
+  });
+
+  it.each(AP_AR_CAST_SPELLINGS)('the cast patterns see %s', (line) => {
+    expect(apArCasts(line).length).toBeGreaterThan(0);
+  });
+
+  it.each(AP_AR_CAST_CLEAN)('the cast patterns pass %s', (line) => {
+    expect(apArCasts(line)).toEqual([]);
   });
 });
