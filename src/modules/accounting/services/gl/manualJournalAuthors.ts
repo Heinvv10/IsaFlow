@@ -30,8 +30,9 @@ type Row = Record<string, unknown>;
 
 /**
  * The template's authors, company-scoped and de-duplicated: its creator and
- * its stamped editors. recurring_transaction_templates.created_by is VARCHAR,
- * cast only when it is a canonical uuid.
+ * its stamped editors. Each created_by is cast to uuid only when it is a
+ * canonical uuid (compared as text, so the same SQL runs whether the column is
+ * uuid, VARCHAR or, after AAb, TEXT): a non-uuid creator adds nobody.
  */
 export async function templateAuthors(companyId: string, template: JournalTemplate): Promise<string[]> {
   let rows: Row[];
@@ -39,7 +40,8 @@ export async function templateAuthors(companyId: string, template: JournalTempla
     case 'recurring_journal':
       rows = (await sql`
         SELECT a::TEXT AS author FROM recurring_journals rj,
-          unnest(rj.content_authors || ARRAY[rj.created_by]) a
+          unnest(rj.content_authors || ARRAY[CASE WHEN rj.created_by::TEXT
+            ~* '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' THEN rj.created_by::TEXT::UUID END]) a
         WHERE rj.id = ${template.id}::UUID AND rj.company_id = ${companyId}::UUID
       `) as Row[];
       break;

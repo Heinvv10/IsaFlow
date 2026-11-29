@@ -18,8 +18,9 @@
 --   INSERT: an order is entered without creditor details, stamps or the flag; anything prefilled is refused, whoever
 --     writes it (review B2: the column grant binds app_user only).
 --   UPDATE that names a creditor column, a stamp or the flag: the flag is never cleared; the same details again keep the
---     stamps they had (a stamp is never written alone); otherwise a session user is required, details are replaced,
---     never removed, a change to details already entered is owner / admin only (the actor's role in the company, as
+--     stamps they had (a stamp is never written alone); otherwise a session user is required whose role in the company
+--     is a payroll-detail role (owner, admin, manager: the route's withPayrollDetailAccess; the table's update policy is
+--     tenant scope only, so a viewer's direct write is refused here), details are replaced, never removed, a change to details already entered is owner / admin only (the actor's role in the company, as
 --     952's update policy), and the first entry is any payroll-detail role (the route's withPayrollDetailAccess) EXCEPT
 --     on an order that is ended or carries the flag: there it is owner / admin only too, as an employee's first bank
 --     details after an approved run (952, Hein's ruling on D1), because money already owed would follow that account.
@@ -91,6 +92,7 @@ CREATE OR REPLACE FUNCTION public.payroll_garnishee_creditor_bank_guard() RETURN
 LANGUAGE plpgsql SECURITY INVOKER SET search_path = pg_catalog, public, pg_temp AS $$
 DECLARE
   uid text;
+  actor_role text;
 BEGIN
   IF TG_OP = 'INSERT' THEN
     IF pg_catalog.num_nonnulls(NEW.creditor_account_holder, NEW.creditor_bank_name, NEW.creditor_branch_code, NEW.creditor_account_number,
@@ -117,7 +119,11 @@ BEGIN
   IF OLD.creditor_account_number IS NOT NULL AND NEW.creditor_account_number IS NULL THEN
     RAISE EXCEPTION 'payroll_garnishee_orders: creditor bank details are replaced, never removed' USING ERRCODE = 'check_violation';
   END IF;
-  IF NOT COALESCE(public.company_member_actor_role(NEW.company_id) IN ('owner', 'admin'), false) THEN
+  actor_role := public.company_member_actor_role(NEW.company_id);
+  IF actor_role IS NULL OR actor_role NOT IN ('owner', 'admin', 'manager') THEN
+    RAISE EXCEPTION 'payroll_garnishee_orders: only an owner, admin or manager enters creditor bank details' USING ERRCODE = '42501';
+  END IF;
+  IF actor_role NOT IN ('owner', 'admin') THEN
     IF OLD.creditor_account_number IS NOT NULL THEN
       RAISE EXCEPTION 'payroll_garnishee_orders: only an owner or admin changes creditor bank details' USING ERRCODE = '42501';
     END IF;

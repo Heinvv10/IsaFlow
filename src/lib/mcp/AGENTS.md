@@ -7,7 +7,7 @@
 
 Tenant-scoped MCP (Model Context Protocol) server internals: tool registry,
 audit/idempotency, types. Exposed to clients via `pages/api/mcp/index.ts`
-(Bearer-only JSON-RPC transport, dark behind the `mcp_connector` flag).
+(Bearer-only JSON-RPC transport, behind the per-company `mcp_connector` flag).
 
 ## Caller contract
 
@@ -138,7 +138,25 @@ hashArgs(args): string   // sha256 of key-sorted canonical JSON; bounded like ha
   metered tool). The insufficient-Flows refusal is a plain statement
   (`flowRefusal.ts`), never "top up"/"upgrade"; the same goes for
   `connectorNotEnabled` (`mcp_connector` stays per-company; the message says
-  to contact ISAFlow support).
+  a company owner or admin can switch it on under Settings > Developer > MCP
+  Connector (AI agents)).
+- **`mcp_connector` default-on and self-serve (migration 1058).** Every company
+  create path writes the default-on row through `enable_mcp_connector_default`
+  (`connectorDefault.ts`; inside `create_company_with_owner` for onboarding),
+  new companies only, never overwriting, no backfill. Owners and admins switch it
+  with `mcp_connector_self_serve_set` (`connectorSetting.ts`, route
+  `pages/api/accounting/mcp-connector-setting.ts`): session company only, role
+  checked in the route and in SQL, audited by the SQL function itself (one row per
+  change, so a direct call is audited too; the route writes none). The POST names the company the page
+  loaded (`companyId`); a different one (active company switched in another tab)
+  is 409 and writes nothing. Every writer of the row takes the advisory key on the
+  canonical uuid text; the toggle still re-decides if an unkeyed (pre-1058) write
+  changes the row under it. A platform admin's OFF
+  (`set_via` NULL or `platform_admin`) is a lock owners cannot lift; owners can
+  always switch it off. Switching off revokes no token: the transport checks
+  `hasFeature` on every call, so tokens stop at once and work again if it is
+  switched back on. `hasFeature` precedence is unchanged; the flag stays
+  non-global and in no plan.
 - Tests live in `tests/unit/mcp/` (vitest includes only `tests/unit/**`).
 
 - **Bulk write tools are ALL-OR-NOTHING and must RETHROW mid-write.**
@@ -210,7 +228,7 @@ hashArgs(args): string   // sha256 of key-sorted canonical JSON; bounded like ha
   tool's savepoint.
 
 
-- **Payment terms on the contact tools (migration 960).** `create_supplier` / `update_supplier` / `create_customer` / `update_customer` take `payment_terms` (N) with `payment_terms_type` (`invoice_days` | `statement_days` | `statement_months`); `payment_terms` alone keeps the contact's stored type (a create reads it as invoice days), so existing callers keep working. `payment_terms_type: "not_set"` (no N) clears the terms on an update (the one field these tools can clear): the contact then uses the company's default terms (30 days from invoice unless changed in Company settings). Omitted on create stores not set. `list_suppliers` / `list_customers` return both columns. `create_supplier_invoice` (single and bulk) derives a missing `due_date` from the bill's own `payment_terms` (`netNN` / `immediate`) when given, else the supplier's terms, else the company default; `create_invoice` from the customer's terms, else the company default.
+- **Payment terms on the contact tools (migration 960).** `create_supplier` / `update_supplier` / `create_customer` / `update_customer` take `payment_terms` (N) with `payment_terms_type` (`invoice_days` | `statement_days` | `statement_months`); `payment_terms` alone keeps the contact's stored type (a create reads it as invoice days), so existing callers keep working. `payment_terms_type: "not_set"` (no N) clears the terms on an update (the one field these tools can clear): the contact then uses the company's default terms (30 days from invoice unless changed in Company settings). Omitted on create stores not set. `list_suppliers` / `list_customers` return both columns. `list_customers` also returns `default_vat_type` (the VAT type a new invoice or quote line of the customer takes when it names none). `create_supplier_invoice` (single and bulk) derives a missing `due_date` from the bill's own `payment_terms` (`netNN` / `immediate`) when given, else the supplier's terms, else the company default; `create_invoice` from the customer's terms, else the company default.
 - **`cancel_credit_note` takes drafts and has `dry_run` (2026-11-15).** A draft is cancelled WITHOUT a journal (`ar/creditNoteDraftCancelService.cancelDraftCreditNote`, which refuses a note that is not a draft under the row lock; never the generic `cancelCreditNote`): status `cancelled`, `cancelled_by`, an `audit_log` row naming the posting agent and token jti, number kept. The tool reads the status, routes a draft to the draft service, and turns only the typed `CreditNoteDeleteRefusal` (all raised before the one write) into a `toolError`; everything else rethrows. `dry_run` runs the same call in `inRolledBackSavepoint` and sets `wroteNothing`, for a draft and, around the unchanged posted cancel, for an approved note; its log lines say dry run. The tool still needs `write:post` for a draft (the registry fences per tool, not per argument) and a manager may call it. `delete_draft_credit_note`'s `OWN_SEQUENCE` refusal now points here.
 - **`list_bank_transactions` allocation is the line bucket (WP1 PR-B, 2026-11-15).** Compact `allocation` is `lineBucketOf` (`bank/bankLineBucket`), `group_by=allocation` groups by `LINE_BUCKET_SQL`, and `allocation_filter` selects one bucket — the bank card's definition: `allocated | suggested | unallocated | excluded | pending`. An excluded line that kept its journal match is `excluded` (it was `allocated`), provisional and Sage-reconciled lines are `allocated` (they were `unallocated`/`suggested`), and a line pending at the bank is `pending` and in no allocation filter.
 - **A list read's default AND maximum page must fit a client's result limit (2026-11-15, 7h follow-up).** `MAX_READ_RESULT_BYTES` (90,000, `resultSize.ts`) is the line the registry refuses a read at, so every list tool sizes `limit` (default and max, exported next to the tool) so the worst realistic page, every optional field filled and long names, stays under it; `tests/unit/mcp/readLimitsSize.test.ts` builds that page for `list_customers` (100/150), `list_gl_accounts` (200/250), `list_credit_notes` (50/75), `list_supplier_payments` (50/100), `list_documents` (50/75: the entity store answers up to twice the limit, direct plus linked paged side by side), `list_bank_rules` (75/75) and `list_work_items` (200/300), and fails if a max is raised past what fits or the clamp goes. A free-text column in the row (a reason, a template) is why the margin is wide. Every page answers `next_offset` (null on the last page; `list_gl_accounts` keeps `next_cursor`) and a count over the WHOLE filtered set (`total`; `list_bank_rules` `auto_posting_rules` too, never the page). In-memory pages (`list_bank_rules`, `list_work_items`) sit on a total order (the service's `ORDER BY` ends on `id`). `list_credit_notes` (status | type | party | month), `list_supplier_payments` (supplier | status | month) and `list_documents` (bank store only: store | month; one entity's documents are listed, a summary of them is refused) take `detail: "summary"` / `group_by` through `parseSummaryRequest` / `runGroupedSummary`, from the same `FROM`/`WHERE` fragment the page splices (`creditNoteListWhere`, `supplierPaymentFrom`/`supplierPaymentWhere`, `bankAttachmentUnion`). `getCreditNotes` now applies `status` (it was accepted and ignored, for the REST routes and `list_credit_notes` alike). Tests: `readLimitsSize`, `readLimitsDispatch` (unit), `mcp-read-limits.int` (totals = the paged rows, groups = rows grouped, company B never counted).

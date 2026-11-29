@@ -30,15 +30,23 @@ export function GarnisheeCreditorBank({ url, orderId, bank, adminOnly, onSaved }
   const [draft, setDraft] = useState<Draft | null>(null);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
+  const [clearHolder, setClearHolder] = useState(false);
+  // The stored holder is shown masked, so it cannot be prefilled: on a change it is typed again or removed on purpose,
+  // never erased by a blank field (the PUT replaces all five).
+  const holderRequired = Boolean(bank?.accountHolder);
 
   async function save(): Promise<void> {
     if (!draft) return;
+    if (holderRequired && !clearHolder && !draft.accountHolder.trim()) {
+      setError('Type the account holder again, or tick Remove account holder');
+      return;
+    }
     setSaving(true);
     setError('');
     try {
       const res = await apiFetch(`${url}/${orderId}`, {
         method: 'PUT', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ ...draft, accountHolder: draft.accountHolder.trim() || null }),
+        body: JSON.stringify({ ...draft, accountHolder: clearHolder ? null : draft.accountHolder.trim() || null }),
       });
       await assertOk(res, FAILED);
       setDraft(null);
@@ -61,7 +69,7 @@ export function GarnisheeCreditorBank({ url, orderId, bank, adminOnly, onSaved }
           <span data-testid={`creditor-bank-${orderId}`}>{summary}</span>
           {!mayEdit && <span>(an owner or admin {bank ? 'changes them' : 'enters them on this order'})</span>}
           {mayEdit && <button type="button" className="text-[var(--ff-brand-eyebrow)] underline"
-            onClick={() => { setError(''); setDraft({ bankName: bank?.bankName ?? '', branchCode: '', accountNumber: '', accountType: bank?.accountType ?? 'cheque', accountHolder: '' }); }}>
+            onClick={() => { setError(''); setClearHolder(false); setDraft({ bankName: bank?.bankName ?? '', branchCode: '', accountNumber: '', accountType: bank?.accountType ?? 'cheque', accountHolder: '' }); }}>
             {bank ? 'Change bank details' : 'Enter bank details'}
           </button>}
         </span>
@@ -74,7 +82,15 @@ export function GarnisheeCreditorBank({ url, orderId, bank, adminOnly, onSaved }
             onChange={(e) => setDraft({ ...draft, accountNumber: e.target.value })} />
           <Select id={`creditor-type-${orderId}`} label="Account type" value={draft.accountType}
             onChange={(v) => setDraft({ ...draft, accountType: v || 'cheque' })} options={TYPES} />
-          <Input label="Account holder (optional)" value={draft.accountHolder} onChange={(e) => setDraft({ ...draft, accountHolder: e.target.value })} />
+          <Input label={holderRequired ? 'Account holder' : 'Account holder (optional)'} value={draft.accountHolder} disabled={clearHolder}
+            onChange={(e) => setDraft({ ...draft, accountHolder: e.target.value })} />
+          {holderRequired && (
+            <label className="flex items-center gap-2 text-sm text-[var(--ff-text-primary)]">
+              <input type="checkbox" checked={clearHolder}
+                onChange={(e) => { setClearHolder(e.target.checked); if (e.target.checked) setDraft({ ...draft, accountHolder: '' }); }} />
+              Remove account holder
+            </label>
+          )}
           <span className="flex items-end gap-2">
             <button type="button" onClick={() => void save()} className={BTN}>{saving ? 'Saving…' : 'Save bank details'}</button>
             <button type="button" onClick={() => { setDraft(null); setError(''); }} className="text-sm underline">Cancel</button>
