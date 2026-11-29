@@ -84,7 +84,7 @@ export async function downloadEmp501File(
   const pinned = file.filed && f.bankOverlay === 1 ? await filedBankPin(companyId, { id: versionId }) : undefined;
   if (pinned === 'tampered') {
     // markReturnFiled writes exactly one pin for a version with the marker: more than one (or an unreadable one) is tampering.
-    log.error('EMP501 filed version has more than one bank pin; not served', { companyId, versionId }, 'emp501-returns');
+    log.error('EMP501 filed version has more than one bank pin, or an unreadable one; not served', { companyId, versionId }, 'emp501-returns');
     throw new ReturnRefusal(409, 'This filed return\'s record of the bank details it carried is missing or ambiguous, so its '
       + 'filing file cannot be re-served. Contact support.', FILED_BANK_PIN_INVALID);
   }

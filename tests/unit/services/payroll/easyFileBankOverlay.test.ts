@@ -7,7 +7,7 @@
 import { describe, expect, it } from 'vitest';
 import { buildIrp5File, type EmployeeInput, type EmployerInput } from '@/modules/accounting/services/payroll/easyFileExportService';
 import { bankAccountForCertificate, NOT_ELECTRONIC, type CertificateBankAccount } from '@/modules/accounting/services/payroll/easyFileContactFields';
-import { overlayBankAccounts } from '@/modules/accounting/services/payroll/easyFileBankOverlay';
+import { overlayBankAccounts, withLiveBankAccounts } from '@/modules/accounting/services/payroll/easyFileBankOverlay';
 import type { EmployeeAddress } from '@/modules/accounting/services/payroll/payrollEmployeeAddressInput';
 
 const employer: EmployerInput = {
@@ -59,5 +59,16 @@ describe('overlayBankAccounts', () => {
   it('a certificate already carrying 3240 gets no second set', () => {
     const map = new Map(employees.map((e, i) => [e.certificateNumber, accounts[i]!]));
     expect(overlayBankAccounts(file(true), map)).toBe(file(true));
+  });
+});
+
+describe('withLiveBankAccounts', () => {
+  // A PSP-only or nil return: no natural-person certificate. An empty pin (never none), so filing can pin it: a null
+  // here left emp501FilingPin with no pin on any download, refusing 409 BANK_DETAILS_CHANGED on every attempt.
+  it.each([[[]], [undefined]])('no certificate employee (%j): the body as it is and an empty pin, nothing read', async (none) => {
+    const body = file(false);
+    const out = await withLiveBankAccounts('00000000-0000-0000-0000-000000000000', body, none, new Map(), undefined);
+    expect(out.body).toBe(body);
+    expect(out.rowIds).toEqual(new Map());
   });
 });

@@ -27,6 +27,8 @@ import filingFile from '../../pages/api/payroll/emp501/returns/filing-file';
 import returnsRoute from '../../pages/api/payroll/emp501/returns/index';
 import { UNWRITTEN_FIELDS_WARNING_NO_CONTACTS } from '@/modules/accounting/services/payroll/easyFileCertificateCodes';
 import { rig } from './brkr.helpers';
+import { emp501FilingPin } from '@/modules/accounting/services/returns/emp501BankPin';
+import { getVersionForUpdate } from '@/modules/accounting/services/returns/returnVersionWrites';
 
 let a: R;
 let b: R;
@@ -210,6 +212,16 @@ describe('e@syFile addresses and bank accounts (wave 7 EA2)', () => {
     const { bankOverlay, ...pre } = await buildEmp501Figures(a.company, p, false);
     expect(bankOverlay).toBe(1);
     expect(await emp501Drift(a.company, p, JSON.parse(JSON.stringify(pre)) as Record<string, unknown>)).toMatchObject({ drifted: false, changed: [] });
+  });
+
+  it('a version finalised before EA2 (no address key) drifts once an address is captured: its file would now carry it', async () => {
+    // Intended: the drift check compares the certificates the file is built from, and the rebuilt file gains 3211-3294.
+    const p = emp501Period(2026, 'annual');
+    const { bankOverlay: _marker, ...now } = await buildEmp501Figures(a.company, p, false);
+    const pre = { ...now, employees: now.employees.map(({ address: _address, ...e }) => e) };
+    expect(now.employees.some((e) => e.address)).toBe(true); // premise: an address is captured
+    expect(await emp501Drift(a.company, p, JSON.parse(JSON.stringify(pre)) as Record<string, unknown>))
+      .toMatchObject({ drifted: true, changed: ['certificates'] });
   });
 
   it('pre-validation names a\'s employee with no account and the one with no address, never b\'s', async () => {
@@ -436,6 +448,45 @@ describe('e@syFile addresses and bank accounts (wave 7 EA2)', () => {
       expect([out.statusCode, (out.body as { error?: { details?: { code?: string } } }).error?.details?.code]).toEqual([409, 'FILED_BANK_PIN_INVALID']);
       expect(JSON.stringify(out.body)).not.toMatch(/3241|62123456789|70000000007|80000000008/);
       expect((await a.pool.query(`SELECT count(*)::int AS n FROM audit_log WHERE company_id = $1 AND action = 'export'`, [a.company])).rows[0]!.n).toBe(before);
+    });
+
+    it('a marked version with no certificate employee (PSP-only or nil) records an empty pin, so it can be filed and re-served', async () => {
+      const sha = (t: string) => createHash('sha256').update(t, 'utf8').digest('hex');
+      const figures = (await a.pool.query('SELECT figures FROM tax_return_versions WHERE id = $1', [versionId])).rows[0]!.figures;
+      const nil = { ...figures, certificateEmployees: [] };
+      const insert = async (start: string, end: string, status: string) => String((await a.pool.query(
+        `INSERT INTO tax_return_versions (company_id, form_type, period_start, period_end, version_no, figures, posted_through,
+           finalised_by, status, filed_at, filed_by)
+         VALUES ($1, 'EMP501', $3, $4, 1, $2, now(), 'fixture', $5, CASE WHEN $5 = 'filed' THEN clock_timestamp() END,
+           CASE WHEN $5 = 'filed' THEN 'fixture' END) RETURNING id`,
+        [a.company, JSON.stringify(nil), start, end, status])).rows[0]!.id);
+      const get = async (id: string) => {
+        const req = request({ 'sb-access-token': a.tokens[a.approver]!, active_company_id: a.company }, 'POST') as unknown as { url: string; body: unknown };
+        req.url = '/api/payroll/emp501/returns/filing-file';
+        req.body = { versionId: id, format: 'irp5' };
+        const out = response();
+        await (filingFile as unknown as (q: unknown, s: NextApiResponse) => Promise<void>)(req, out.res);
+        const dl = (await a.pool.query(`SELECT changes FROM audit_log WHERE company_id = $1 AND entity_type = 'tax_return_version'
+          AND action = 'export' AND entity_id = $2 ORDER BY created_at DESC, id DESC LIMIT 1`, [a.company, id])).rows[0];
+        return { ...(out.state as unknown as { statusCode: number; body: unknown }), headers: out.headers, meta: dl?.changes.metadata };
+      };
+      // Finalised: the download records an empty pin, and filing accepts it (it threw 409 BANK_DETAILS_CHANGED on every try).
+      const finalisedId = await insert('2019-03-01', '2020-02-29', 'finalised');
+      const out = await get(finalisedId);
+      expect(out.statusCode).toBe(200);
+      expect(String(out.body)).not.toMatch(/^324[0-6],/m);
+      expect(out.meta).toMatchObject({ bankRows: '{}', servedSha256: sha(String(out.body)) });
+      const v = (await getVersionForUpdate(a.company, finalisedId))!;
+      expect(await emp501FilingPin(a.company, v)).toEqual({ bankRows: '{}', servedSha256: sha(String(out.body)) });
+      // Filed with that empty pin: re-served as stored, never refused.
+      const filedId = await insert('2018-03-01', '2019-02-28', 'filed');
+      await a.pool.query(`INSERT INTO audit_log (company_id, user_id, action, entity_type, entity_id, changes, created_at)
+        SELECT $1, $2, 'update', 'tax_return_version', $3, $4::jsonb, filed_at FROM tax_return_versions WHERE id = $3`,
+      [a.company, a.approver, filedId, JSON.stringify({ fields: [], metadata: { bankRows: '{}', servedSha256: 'x' } })]);
+      const again = await get(filedId);
+      expect(again.statusCode, JSON.stringify(again.body)).toBe(200);
+      expect(again.headers.get('x-filing-file-served-sha256')).toBe(again.headers.get('x-filing-file-stored-sha256'));
+      expect(again.meta).toMatchObject({ bankRows: '{}', liveBankFields: 'false' });
     });
   });
 });

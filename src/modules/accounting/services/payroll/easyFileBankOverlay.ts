@@ -52,7 +52,9 @@ export async function withLiveBankAccounts(
   /** A filed version's pinned rows (emp501BankPin); absent = the active ones. */
   pinned?: Map<string, string | null>,
 ): Promise<{ body: string; rowIds: Map<string, string | null> | null }> {
-  if (!certificateEmployees || certificateEmployees.length === 0) return { body, rowIds: null };
+  // No natural-person certificate (a PSP-only or nil return): no bank field to carry, so an empty pin, which filing
+  // accepts (emp501FilingPin), never none (that would refuse marking it filed on every attempt).
+  if (!certificateEmployees || certificateEmployees.length === 0) return { body, rowIds: new Map() };
   const read = await loadCertificateBankAccounts(companyId,
     certificateEmployees.map((c) => ({ id: c.employeeId, name: names.get(c.certificateNumber) ?? '' })), reader, pinned);
   if (!read.written) return { body, rowIds: null };
