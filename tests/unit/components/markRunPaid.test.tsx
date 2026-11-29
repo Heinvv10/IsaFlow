@@ -73,8 +73,11 @@ describe('RunPaidNote', () => {
     const r = render(<RunPaidNote run={{ status: 'paid', journalEntryId: 'j', paidOn: '2026-11-25', paidReference: 'EFT 42', paidByName: 'Ann Admin', paidAt: '2026-11-25T08:00:00Z' }} />);
     expect(screen.getByRole('status')).toHaveTextContent(/Paid on 25 Nov 2026 \(bank reference EFT 42\)\. Recorded by Ann Admin on 25 Nov 2026/);
     r.unmount();
-    render(<RunPaidNote run={{ status: 'paid', journalEntryId: 'j', paidOn: '2026-11-25', paidReference: null }} />);
-    expect(screen.getByRole('status')).toHaveTextContent(/its confirmed salary bank file/);
+    // Review #1911 (Codex x3): a paid row with a date and no reference has no stored link to a bank file (app_user can write
+    // exactly that), so the note shows the recorded date alone and claims no bank confirmation.
+    render(<RunPaidNote run={{ status: 'paid', journalEntryId: 'j', paidOn: '2026-11-25', paidReference: null, paidByName: 'Ann Admin' }} />);
+    expect(screen.getByRole('status')).toHaveTextContent('Paid on 25 Nov 2026. Recorded by Ann Admin. A paid run cannot be reopened.');
+    expect(screen.getByRole('status')).not.toHaveTextContent(/bank file|confirmed/);
     cleanup();
     // B7/Q2: a legacy paid row (no reference, no payment date) is not said to be paid by a bank file.
     render(<RunPaidNote run={{ status: 'paid', journalEntryId: 'j', paidOn: null, paidReference: null }} />);
