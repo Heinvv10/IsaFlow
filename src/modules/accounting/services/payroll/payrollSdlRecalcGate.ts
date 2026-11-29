@@ -5,8 +5,10 @@
  * sdl_applicable / sdl_leviable / sdl_exempt NULL) carried no para 2(4) reduction; recalculating it costs SDL under
  * today's basis (sdlLeviableCumulative) and so can move the run off the figures already declared. Judged in
  * calculatePayrollRun after the new lines are costed and before they are written:
- *   - the run's SDL total moves (cent tolerance) and the month's EMP201 is filed or finalised (emp201FilingFor, the
- *     reopen's test): refused, 409 SDL_EMP201_FILED, naming both amounts and the filing. Thrown, so the calculate
+ *   - the run's SDL total moves (cent tolerance), the month's EMP201 is filed or finalised (emp201FilingFor, the
+ *     reopen's test), and this run feeds or fed that EMP201 (payRunIsFinal: approved or paid with an approval time,
+ *     or wasApprovedBefore): refused, 409 SDL_EMP201_FILED, naming both amounts and the filing. A never-approved
+ *     draft does not feed the EMP201 (emp201Service / payRunFinalSql), so it is allowed. Thrown, so the calculate
  *     route's savepoint and the MCP tool's (registry) undo the loan writes made before this point.
  *   - it moves, the month is not filed, and the run is pre-957 or was approved before: allowed, with a warning
  *     SDL_CHANGED_ON_RECALC on the lines whose SDL moved (the first line when none of the remaining lines did).
@@ -18,6 +20,7 @@ import type { DbRow } from '@/lib/neon';
 import { log } from '@/lib/logger';
 import { formatMoney } from '@/lib/money/formatMoney';
 import { emp201FilingFor, emp201FilingText, wasApprovedBefore } from './payrollOffCycleCorrection';
+import { payRunIsFinal } from './payRunFinalSql';
 import type { ValidationResult } from './payrollTypes';
 
 export const SDL_CHANGED_ON_RECALC = 'SDL_CHANGED_ON_RECALC';
@@ -60,8 +63,9 @@ const label = (y: number, m: number) => `${y}-${String(m).padStart(2, '0')}`;
 interface NewLine { employeeId: string; sdl: number; validationResults: string }
 
 /**
- * Judge the new SDL against what the run stores: throws SdlEmp201FiledError when the month's EMP201 is filed, adds
- * SDL_CHANGED_ON_RECALC to the moved lines (mutating validationResults) when it must be visible, else nothing.
+ * Judge the new SDL against what the run stores: throws SdlEmp201FiledError when the month's EMP201 is filed and this
+ * run feeds or fed that EMP201, adds SDL_CHANGED_ON_RECALC to the moved lines (mutating validationResults) when it
+ * must be visible, else nothing.
  */
 export async function judgeSdlRecalc(
   companyId: string, run: DbRow, stored: StoredRunSdl, lines: NewLine[], newTotal: number,
@@ -73,7 +77,12 @@ export async function judgeSdlRecalc(
   const m = Number(run.period_month);
   const filing = await emp201FilingFor(companyId, y, m);
   const moved = `Recalculating would change this run's SDL from ${formatMoney(stored.total)} to ${formatMoney(next)}`;
-  if (filing) {
+  const feedsEmp201 = payRunIsFinal({
+    status: String(run.status ?? ''),
+    approvedAt: run.approved_at ?? run.approvedAt,
+    approvalGrandfatheredAt: run.approval_grandfathered_at ?? run.approvalGrandfatheredAt,
+  }) || wasApprovedBefore(run.approval_history);
+  if (filing && feedsEmp201) {
     throw new SdlEmp201FiledError(`${moved}, which would move it off the EMP201 for ${label(y, m)}: that EMP201 ${emp201FilingText(filing)}. `
       + 'The run was not recalculated and keeps its stored SDL.');
   }
