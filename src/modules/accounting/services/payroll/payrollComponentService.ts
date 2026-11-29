@@ -111,7 +111,7 @@ export async function getEmployeeComponents(
 
 /**
  * W29 (wave 7 PRA): the recurring earnings of the employee (in this company) with a plain amount that ended in the
- * period [periodStart, asOf) inside employment. A leaver's own row (ending ON the employee's end date) is read here only
+ * period [periodStart, asOf) and started by the employee's last day (one ending after it is paid to that day). A leaver's own row (ending ON the employee's end date) is read here only
  * on a weekly or fortnightly run (`leaverRowAnyDay`; review #1901 R3-L3: paid whole), unless it is replaced the next day
  * (LEAVER_ROW_HAS_SUCCESSOR_SQL, the same predicate the last-day reader applies). On a monthly run it is never read here
  * (coordinator ruling on #1901, 2026-11-26, option B; ruling 19 "own rows keep today's behaviour"; Hein 2026-11-02): in the
@@ -140,7 +140,10 @@ export async function recurringEarningsEndedInPeriod(
       AND pec.effective_to >= pec.effective_from
       AND pec.effective_to >= ${periodStart}::date
       AND pec.effective_to < ${asOf}::date
-      AND (pe.end_date IS NULL OR pec.effective_to <= pe.end_date)
+      -- A row ending AFTER the employee's last day (and before the read day) is read too, at its share up to that day
+      -- (recurringShareOf clamps to the employed window), as an open-ended row is (review #1901 on 470ec58d: it was paid
+      -- R0). One starting after the last day pays nothing (apportionRecurringRows; the guard flags it as after_end).
+      AND (pe.end_date IS NULL OR pec.effective_from <= pe.end_date)
       -- Ending before the employee started is outside employment (review #1901 M7): never read, never printed as 0 days.
       AND pec.effective_to >= pe.start_date
       -- A leaver's own row: never on a monthly run (option B, see above); on a weekly or fortnightly one unless it is
