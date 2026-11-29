@@ -12,8 +12,9 @@
  * invoice approved. Read from the template's own author columns:
  *   - recurring_invoices: created_by and content_authors (every editor whose
  *     change moved what it bills, and a merging user);
- *   - recurring_transaction_templates: the same (created_by is VARCHAR, cast
- *     only when it is a canonical uuid).
+ *   - recurring_transaction_templates: the same.
+ * Each created_by is cast to uuid only when it is a canonical uuid, compared as
+ * text, so the same SQL runs whether the column is uuid, VARCHAR or TEXT (AAb).
  * Append-only and de-duplicated; a NULL or non-uuid author adds nobody.
  *
  * Conversions (quote, sales order, time entries) are NOT stamped here: their
@@ -36,7 +37,8 @@ async function authorsOf(companyId: string, source: UpstreamSource): Promise<str
     case 'recurring_invoice':
       rows = (await sql`
         SELECT a::TEXT AS author FROM recurring_invoices ri,
-          unnest(ri.content_authors || ARRAY[ri.created_by]) a
+          unnest(ri.content_authors || ARRAY[CASE WHEN ri.created_by::TEXT
+            ~* '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' THEN ri.created_by::TEXT::UUID END]) a
         WHERE ri.id = ${source.id}::UUID AND ri.company_id = ${companyId}::UUID
       `) as Row[];
       break;
