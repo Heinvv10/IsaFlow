@@ -5,6 +5,7 @@
 
 import type { NextApiResponse } from 'next';
 import { withErrorHandler } from '@/lib/api-error-handler';
+import { withSavepoint } from '@/lib/neon';
 import { respondIfLockTimeout } from '@/lib/apiDocumentLock';
 import { apiResponse } from '@/lib/apiResponse';
 import {
@@ -25,6 +26,7 @@ import { PayrollRunDirectiveUseError } from '@/modules/accounting/services/payro
 import { EtiLaterMonthPostedError } from '@/modules/accounting/services/payroll/etiPeriodGuard';
 import { PreparerIdNotSupportedError } from '@/modules/accounting/services/payroll/payrollPreparerGuard';
 import { withPayrollModule } from '@/lib/auth/withPayrollModule';
+import { SdlEmp201FiledError } from '@/modules/accounting/services/payroll/payrollSdlRecalcGate';
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -45,7 +47,9 @@ async function handler(
   const userId = (req as AuthenticatedNextApiRequest).user.id;
 
   try {
-    const summary = await calculatePayrollRun(id, companyId, userId);
+    // One savepoint (IL-10): a refusal raised after the loan writes (SDL_EMP201_FILED, an off-cycle ETI basis) undoes
+    // them, though withAuth commits a 4xx answer.
+    const summary = await withSavepoint('payroll_calculate', () => calculatePayrollRun(id, companyId, userId));
     return apiResponse.success(res, summary);
   } catch (err) {
     // A later month of the ETI period has posted its journal (Hein ruling R-A): refused before any write.
@@ -54,6 +58,8 @@ async function handler(
     }
     // Wave 6 HYb: a non-UUID preparer of a run R-035 governs, refused before any write.
     if (err instanceof PreparerIdNotSupportedError) return apiResponse.conflict(res, err.message, { code: err.code });
+    // IL-10: the run's stored SDL would move under a filed EMP201; the savepoint above undid every write.
+    if (err instanceof SdlEmp201FiledError) return apiResponse.conflict(res, err.message, { code: err.code });
     // Not this company's, or a draft deleted while this request waited on its lock (wave 6 FQd, review #1622 L3).
     if (err instanceof PayrollRunNotFoundError) return apiResponse.notFound(res, 'PayrollRun', id);
     if (err instanceof PayrollRunLockedError) {
