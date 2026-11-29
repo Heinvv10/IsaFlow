@@ -174,10 +174,11 @@ BEGIN
     -- binding markPayrollRunPaid and the bank-file judge use; a run journal names no run id), linked to no other run
     -- (an earlier statement could link another run's journal to a run with none, 999n allowing NULL -> a journal), and
     -- in force.
-    run_journal := format('Payroll run %s-%s', NEW.period_year, lpad(NEW.period_month::text, 2, '0'));
-    IF NEW.run_kind = 'off_cycle' OR NEW.pay_frequency IS DISTINCT FROM 'monthly' THEN
-      run_journal := run_journal || ' ' || CASE WHEN NEW.run_kind = 'off_cycle' THEN NEW.off_cycle_reason ELSE NEW.pay_frequency END
-                     || ', paid ' || to_char(COALESCE(NEW.run_date, NEW.period_end), 'YYYY-MM-DD');
+    -- Read from OLD (the approved run as it stood), so the statement cannot reshape the run to fit a journal.
+    run_journal := format('Payroll run %s-%s', OLD.period_year, lpad(OLD.period_month::text, 2, '0'));
+    IF OLD.run_kind = 'off_cycle' OR OLD.pay_frequency IS DISTINCT FROM 'monthly' THEN
+      run_journal := run_journal || ' ' || CASE WHEN OLD.run_kind = 'off_cycle' THEN OLD.off_cycle_reason ELSE OLD.pay_frequency END
+                     || ', paid ' || to_char(COALESCE(OLD.run_date, OLD.period_end), 'YYYY-MM-DD');
     END IF;
     IF NEW.journal_entry_id IS NULL OR NEW.journal_entry_id IS DISTINCT FROM OLD.journal_entry_id
        OR NOT EXISTS (SELECT 1 FROM public.gl_journal_entries je
