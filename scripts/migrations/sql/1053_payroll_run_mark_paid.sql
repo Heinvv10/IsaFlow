@@ -11,10 +11,13 @@
 --     payroll_run_headers_paid_at_set         (status = 'paid') = (paid_at IS NOT NULL): every paid run says when.
 --   Trigger trg_payroll_run_headers_paid_evidence (SECURITY INVOKER, ENABLE ALWAYS), the write-once rule:
 --     entering 'paid' (INSERT as paid, or UPDATE from another status): paid_at is the clock (clock_timestamp()), never
---       what the writer sent, and paid_by is the session user (auth.uid(), as 999h stamps bank files) when there is one;
---       paid_reference and paid_on are kept as written (the CHECK bounds the reference). For everyone but a trusted
---       identity it also needs an approved predecessor with an approval time (UPDATE from 'approved'; INSERT as paid
---       refused), the run's journal in force (gl_journal_in_force, 1018) and paid_on (review #1911 B5);
+--       what the writer sent, and paid_by is the session user (auth.uid(), as 999h stamps bank files; only a trusted
+--       identity may write its own); paid_reference and paid_on are kept as written (the CHECK bounds the reference).
+--       For everyone but a trusted identity it also needs an approved predecessor with an approval time (UPDATE from
+--       'approved'; INSERT as paid refused), the run's own journal unchanged by the statement, this company's
+--       auto_payroll journal and in force (gl_journal_in_force, 1018), paid_on not after today (SAST), and payment
+--       evidence: a paid_reference, or a confirmed payroll_bank_files row of the run with action_date = paid_on
+--       (review #1911 B5, round 4);
 --     staying 'paid': the four columns never change (23514);
 --     leaving 'paid': refused (23514) for everyone but a trusted identity (review #1911 B4); a trusted one has the four
 --       cleared with it. The Demo company is exempt from B4 and B5, as from 999x's history guard (its reseed may run as a
@@ -29,8 +32,9 @@
 --
 -- WHAT THIS DOES NOT DO (residual, named)
 --   app_user holds table-level UPDATE on payroll_run_headers, so a session already holding app_user can still move an
---   approved run to paid below the service, if it supplies paid_on and the journal is in force (what the route judges,
---   less the bank-file and date rules); status writes move behind reviewed SECURITY DEFINERs in wave-7 AD1 and the
+--   approved run to paid below the service, if it supplies paid_on and a reference (or the run has a confirmed file
+--   on that date) and its journal is in force (what the route judges, less the file totals, the approval-day lower
+--   bound and the audit row); status writes move behind reviewed SECURITY DEFINERs in wave-7 AD1 and the
 --   direct grant goes in AD2. auth.uid() reads request.jwt.claims, which an app_user session can set itself (the 999h
 --   residual): paid_by records who withAuth says acted, not a SQL-level control.
 --
@@ -41,9 +45,9 @@
 --   or name columns: the extra columns are ignored. Its Demo reseed moves generated runs to 'paid' (paid_at stamped by
 --   the trigger) and back to 'calculated' (cleared by the trigger) as the table owner, a trusted identity: unchanged. A
 --   raw UPDATE to 'paid' by a trusted role (an old test or script as the owner or a superuser) is stamped, so it passes
---   the CHECK; as app_user it needs paid_on and the journal in force (B5).
+--   the CHECK; as app_user it needs paid_on, payment evidence and its own journal in force (B5).
 --
--- BACKFILL (stated): a legacy 'paid' row (prod: the Demo reseed's generated runs; dev: none) gets paid_at = updated_at,
+-- BACKFILL (stated): a legacy 'paid' row (prod: the Demo reseed's generated runs; dev: none) gets paid_at = COALESCE(updated_at, created_at, now()),
 --   paid_by / paid_reference / paid_on NULL (the record is unknown). Dev carries a paid_at column from the unmerged 385
 --   (999f's note); any value on a row that is not paid is cleared. The coordinator counts prod's 'paid' rows read-only
 --   before queueing (SELECT count(*) FROM payroll_run_headers WHERE status = 'paid').
@@ -104,7 +108,7 @@ END
 $$;
 
 -- The backfill, before the trigger exists (a re-run finds nothing to do: both statements are predicated).
-UPDATE public.payroll_run_headers SET paid_at = updated_at WHERE status = 'paid' AND paid_at IS NULL;
+UPDATE public.payroll_run_headers SET paid_at = COALESCE(updated_at, created_at, now()) WHERE status = 'paid' AND paid_at IS NULL;
 UPDATE public.payroll_run_headers SET paid_at = NULL WHERE status <> 'paid' AND paid_at IS NOT NULL;
 
 ALTER TABLE public.payroll_run_headers VALIDATE CONSTRAINT payroll_run_headers_paid_reference_len;
@@ -163,15 +167,32 @@ BEGIN
             AND COALESCE(OLD.approved_at, OLD.approval_grandfathered_at) IS NOT NULL) THEN
       RAISE EXCEPTION 'payroll_run_headers: only an approved run (with its approval on record) is marked paid' USING ERRCODE = '23514';
     END IF;
-    IF NEW.journal_entry_id IS NULL OR NOT public.gl_journal_in_force(NEW.journal_entry_id) THEN
+    -- Round 4: the run's OWN journal, as it stood before this statement (not one swapped in by it), this company's
+    -- payroll journal, in force.
+    IF NEW.journal_entry_id IS NULL OR NEW.journal_entry_id IS DISTINCT FROM OLD.journal_entry_id
+       OR NOT EXISTS (SELECT 1 FROM public.gl_journal_entries je
+                       WHERE je.id = NEW.journal_entry_id AND je.company_id = NEW.company_id AND je.source = 'auto_payroll')
+       OR NOT public.gl_journal_in_force(NEW.journal_entry_id) THEN
       RAISE EXCEPTION 'payroll_run_headers: a run is marked paid only with its payroll journal in force' USING ERRCODE = '23514';
     END IF;
     IF NEW.paid_on IS NULL THEN
       RAISE EXCEPTION 'payroll_run_headers: a run is marked paid only with its payment date (paid_on)' USING ERRCODE = '23514';
     END IF;
+    IF NEW.paid_on > (clock_timestamp() AT TIME ZONE 'Africa/Johannesburg')::date THEN
+      RAISE EXCEPTION 'payroll_run_headers: a run is not marked paid with a payment date in the future' USING ERRCODE = '23514';
+    END IF;
+    -- Round 4: payment evidence, as markPayrollRunPaid judges it: a typed reference, or a confirmed salary bank file of
+    -- this run paying on paid_on.
+    IF NEW.paid_reference IS NULL AND NOT EXISTS (
+         SELECT 1 FROM public.payroll_bank_files f
+          WHERE f.run_id = NEW.id AND f.company_id = NEW.company_id AND f.status = 'confirmed' AND f.action_date = NEW.paid_on) THEN
+      RAISE EXCEPTION 'payroll_run_headers: a run is marked paid only with payment evidence (a reference or a confirmed bank file paying on paid_on)'
+        USING ERRCODE = '23514';
+    END IF;
   END IF;
   NEW.paid_at := CASE WHEN trusted THEN COALESCE(NEW.paid_at, clock_timestamp()) ELSE clock_timestamp() END;
-  NEW.paid_by := COALESCE(uid, NEW.paid_by);
+  -- Only a trusted identity may write paid_by itself; for everyone else it is the session user (NULL with no claims).
+  NEW.paid_by := CASE WHEN trusted THEN COALESCE(uid, NEW.paid_by) ELSE uid END;
   RETURN NEW;
 END
 $$;
