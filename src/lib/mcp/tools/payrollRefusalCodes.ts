@@ -19,4 +19,5 @@ export const PAYROLL_REFUSAL_CODES = [
   'FREQUENCY_STRADDLE_ACK_REFUSED', // FQd payrollFrequencyStraddleAck: nothing to acknowledge, or the run is past calculation.
   'RECURRING_SHARE_ACK_REFUSED', // W29 PRA payrollRecurringShareAck: nothing to acknowledge, or the run is past calculation.
   'PSP_REGISTRATION_NOT_FOR_ENTITY', // PSP-H: a PSP's entity moved and the stored registration number (3066) is not for the new one, before any write.
+  'EMP201_FILED', // wave 7 EL payrollReopenFiledMonth: a reopen of a run whose month's EMP201 is filed, naming the EMP201's reference; before any write.
 ] as const;
