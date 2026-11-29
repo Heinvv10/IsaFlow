@@ -15,7 +15,9 @@ const AUTHOR_SHAPE = /approval_add_author\(|^ARRAY\[\$\{userId\}::UUID\]$|THEN (
 const ACTOR_EXPR = /\$\{([^}]*\b(?:userId|createdBy|actorId|approverUserId|processedBy|approvedBy|editedBy|by|user\.id|actor\.userId)\b[^}]*)\}/g;
 const BARE = /^[A-Za-z_$][\w$]*(?:\??\.[A-Za-z_$][\w$]*)*$/;
 /** The only calls allowed inside a `${…}` on a pinned line (none is an actor): any other call could wrap the actor (`${asActor(u)}`). */
-const CALLS_OK = new Set(['(p.amountCents / 100).toFixed(2)', 'JSON.stringify(input.lines)', 'recurringJournalAutoPosts(input.autoPost)']);
+const CALLS_OK = new Set(['(p.amountCents / 100).toFixed(2)', 'JSON.stringify(input.lines)', 'recurringJournalAutoPosts(input.autoPost)',
+  // #1900: a constant SQL fragment (a sourced-journal EXISTS) on a table-name literal, inside a SQL text constant, not a bind
+  "sourcedJournal('supplier_invoices')", "sourcedJournal('credit_notes')"]);
 const callsIn = (text: string) => [...text.matchAll(/\$\{([^}]*\([^}]*)\}/g)].map((m) => m[1]!.trim()).filter((e) => !CALLS_OK.has(e));
 const left = (text: string, f: string) => text.replace(/\$\{([^}]*)\}\s*::\s*"?(?:pg_catalog\.)?"?uuid"?(\[\])?/gi, (m, e: string) => (apArNonActorOk(e.trim(), f) ? '' : m));
 
