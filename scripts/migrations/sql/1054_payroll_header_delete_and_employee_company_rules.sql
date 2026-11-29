@@ -242,9 +242,12 @@ BEGIN
           AND (NEW.status IN ('approved', 'paid', 'cancelled')
                OR NEW.approved_at IS NOT NULL OR NEW.approval_grandfathered_at IS NOT NULL OR NEW.approved_by IS NOT NULL
                OR NEW.lines_confirmed_at IS NOT NULL OR NEW.reopened_at IS NOT NULL OR NEW.off_cycle_payday_at IS NOT NULL
-               OR NEW.journal_entry_id IS NOT NULL OR NEW.posted_journal_entry_id IS NOT NULL
+               OR NEW.journal_entry_id IS NOT NULL
                OR NEW.approved_plan_hash IS NOT NULL OR NEW.approved_taxed_employees IS NOT NULL
                OR NEW.approval_revision IS NOT NULL
+               -- Read through to_jsonb: production lacked both before 999f (paid_at still), and a trigger naming a
+               -- missing field fails every INSERT (prod-drift-999f rebuilds that shape).
+               OR (pg_catalog.to_jsonb(NEW) ->> 'posted_journal_entry_id') IS NOT NULL
                OR (pg_catalog.to_jsonb(NEW) ->> 'paid_at') IS NOT NULL
                OR (NEW.approval_history IS NOT NULL AND NOT pg_catalog.isempty(NEW.approval_history))) THEN
       -- A trusted restore of a row that left final before this file (or was dumped without the column): the in-row
