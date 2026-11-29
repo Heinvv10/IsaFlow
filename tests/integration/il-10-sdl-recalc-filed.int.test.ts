@@ -69,7 +69,7 @@ describe('IL-10: recalculating moves stored SDL only in plain sight', () => {
     expect(res.statusCode, JSON.stringify(res.body)).toBe(409);
     expect(JSON.stringify(res.body)).toContain('SDL_EMP201_FILED');
     expect(a.msg(res)).toMatch(/change this run's SDL from R\s?1[\s,]?200\.00 to R\s?1[\s,]?000\.00/);
-    expect(a.msg(res)).toContain('EMP201 for 2026-08 is filed (reference 7000111222)');
+    expect(a.msg(res)).toContain('EMP201 for 2026-08: that EMP201 is filed (reference 7000111222)');
     expect(await snapshot(run)).toEqual(before);
   });
 
