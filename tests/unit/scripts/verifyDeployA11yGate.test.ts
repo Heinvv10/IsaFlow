@@ -71,6 +71,7 @@ const DEV_ONLY_SPECS = [
   // Wave 7 EA1: the employee address card and the portal's read-only details; it writes an employee's address.
   'z37-employee-address',
   'z38-portal-payslip-periods',
+  'z39-garnishee-creditor-bank',
   'z4-employee-pay-on-create',
   'z5-employee-bank-details',
   'z6-payrun-review-grid',
