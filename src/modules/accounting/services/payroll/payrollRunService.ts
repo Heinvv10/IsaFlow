@@ -37,6 +37,7 @@ import { OffCycleEtiBasisError } from './payrollOffCycleMonth';
 import { assertPreparerSupported } from './payrollPreparerGuard';
 import { loadRunGarnisheeOrders, offCycleGarnisheeNotice, replaceRunGarnisheeDeductions } from './payrollGarnisheeRun';
 import { lineGarnisheeOrders } from './payrollGarnishee';
+import { judgeSdlRecalc, readStoredRunSdl } from './payrollSdlRecalcGate';
 
 export { getPayrollRunLines, type PayrollRunLine } from './payrollRunLines';
 
@@ -252,6 +253,8 @@ export async function calculatePayrollRun(
   const totalSdl = applySdlToLines(lineInserts, annualRemuneration, taxYear,
     await sdlCatchUp(companyId, runId, !isSdlExempt(annualRemuneration, taxYear)));
 
+  // IL-10: a stored SDL that moves is refused under a filed EMP201, else shown on the lines (payrollSdlRecalcGate).
+  await judgeSdlRecalc(companyId, run, await readStoredRunSdl(companyId, runId), lineInserts, r(totalSdl));
   await replaceRunLines(runId, companyId, lineInserts);
   await replaceRunGarnisheeDeductions(companyId, runId, garnisheeLines); // GA: recorded here; balances move only at approval
 
