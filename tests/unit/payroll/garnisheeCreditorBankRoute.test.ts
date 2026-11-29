@@ -88,7 +88,7 @@ describe('creditor bank details route', () => {
 
   it('a person signed in as themselves reaches the service; view=masked is passed through', async () => {
     expect((await call('PUT', BANK)).statusCode).toBe(200);
-    expect(vi.mocked(setCreditorBank).mock.calls[0]!.slice(0, 5)).toEqual(['c1', QUERY.id, QUERY.orderId, { ...BANK }, 'manager']);
+    expect(vi.mocked(setCreditorBank).mock.calls[0]!.slice(0, 5)).toEqual(['c1', QUERY.id, QUERY.orderId, { ...BANK, accountHolderRelationship: null }, 'manager']);
     expect((await call('GET', undefined, { ...QUERY, view: 'masked' })).statusCode).toBe(200);
     expect(vi.mocked(getCreditorBank).mock.calls[0]!.slice(0, 5)).toEqual(['c1', QUERY.id, QUERY.orderId, 'manager', true]);
     expect((await call('DELETE', undefined)).statusCode).toBe(405);
@@ -99,6 +99,7 @@ describe('creditor bank details route', () => {
     expect(res.statusCode).toBe(200);
     expect(vi.mocked(setCreditorBank).mock.calls[0]![3]).toEqual({
       bankName: 'Standard Bank', branchCode: '051001', accountNumber: '10098765432', accountType: 'savings', accountHolder: null,
+      accountHolderRelationship: null,
     });
   });
 
