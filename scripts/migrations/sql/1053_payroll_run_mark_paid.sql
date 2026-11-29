@@ -14,8 +14,9 @@
 --       what the writer sent, and paid_by is the session user (auth.uid(), as 999h stamps bank files; only a trusted
 --       identity may write its own); paid_reference and paid_on are kept as written (the CHECK bounds the reference).
 --       For everyone but a trusted identity it also needs an approved predecessor with an approval time (UPDATE from
---       'approved'; INSERT as paid refused), the run's own journal unchanged by the statement, this company's
---       auto_payroll journal and in force (gl_journal_in_force, 1018), paid_on not after today (SAST), and payment
+--       'approved'; INSERT as paid refused), the run's own journal (unchanged by the statement, this company's
+--       auto_payroll journal with the run's description, linked to no other run) in force (gl_journal_in_force,
+--       1018), paid_on not after today (SAST), and payment
 --       evidence: a paid_reference, or a confirmed payroll_bank_files row of the run with action_date = paid_on
 --       (review #1911 B5, round 4);
 --     staying 'paid': the four columns never change (23514);
@@ -130,6 +131,7 @@ DECLARE
   -- back, would otherwise be paid with no journal and no date.
   demo boolean := NEW.company_id = '00000000-0000-0000-0000-000000000001'::uuid
                   AND (TG_OP = 'INSERT' OR OLD.company_id = '00000000-0000-0000-0000-000000000001'::uuid);
+  run_journal text;
 BEGIN
   IF NEW.status IS DISTINCT FROM 'paid' THEN
     -- B4 (review #1911): only a trusted identity takes a run out of paid (the Demo reseed, as the table owner); for
@@ -167,11 +169,21 @@ BEGIN
             AND COALESCE(OLD.approved_at, OLD.approval_grandfathered_at) IS NOT NULL) THEN
       RAISE EXCEPTION 'payroll_run_headers: only an approved run (with its approval on record) is marked paid' USING ERRCODE = '23514';
     END IF;
-    -- Round 4: the run's OWN journal, as it stood before this statement (not one swapped in by it), this company's
-    -- payroll journal, in force.
+    -- Round 4: the run's OWN journal: as it stood before this statement (not one swapped in by it), this company's
+    -- auto_payroll journal carrying this run's description (runJournalDescriptionOf, payrollJournalDescription.ts: the
+    -- binding markPayrollRunPaid and the bank-file judge use; a run journal names no run id), linked to no other run
+    -- (an earlier statement could link another run's journal to a run with none, 999n allowing NULL -> a journal), and
+    -- in force.
+    run_journal := format('Payroll run %s-%s', NEW.period_year, lpad(NEW.period_month::text, 2, '0'));
+    IF NEW.run_kind = 'off_cycle' OR NEW.pay_frequency IS DISTINCT FROM 'monthly' THEN
+      run_journal := run_journal || ' ' || CASE WHEN NEW.run_kind = 'off_cycle' THEN NEW.off_cycle_reason ELSE NEW.pay_frequency END
+                     || ', paid ' || to_char(COALESCE(NEW.run_date, NEW.period_end), 'YYYY-MM-DD');
+    END IF;
     IF NEW.journal_entry_id IS NULL OR NEW.journal_entry_id IS DISTINCT FROM OLD.journal_entry_id
        OR NOT EXISTS (SELECT 1 FROM public.gl_journal_entries je
-                       WHERE je.id = NEW.journal_entry_id AND je.company_id = NEW.company_id AND je.source = 'auto_payroll')
+                       WHERE je.id = NEW.journal_entry_id AND je.company_id = NEW.company_id AND je.source = 'auto_payroll'
+                         AND je.description = run_journal)
+       OR EXISTS (SELECT 1 FROM public.payroll_run_headers o WHERE o.journal_entry_id = NEW.journal_entry_id AND o.id <> NEW.id)
        OR NOT public.gl_journal_in_force(NEW.journal_entry_id) THEN
       RAISE EXCEPTION 'payroll_run_headers: a run is marked paid only with its payroll journal in force' USING ERRCODE = '23514';
     END IF;

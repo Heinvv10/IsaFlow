@@ -47,12 +47,11 @@ const calculatedHeader = async (month: number) => String((await c.pool.query(
   `INSERT INTO payroll_run_headers (company_id, period_year, period_month, status, pay_frequency, period_start, period_end)
    VALUES ($1, 2025, $2, 'calculated', 'monthly', make_date(2025, $2, 1), (make_date(2025, $2, 1) + interval '1 month - 1 day')::date)
    RETURNING id`, [c.company, month])).rows[0]!.id);
-
 /** As app_user under the tenant's RLS with a session user, as withAuth sets it; committed, or always rolled back. */
 async function appUserTx(r: R, text: string, values: unknown[], commit: boolean): Promise<unknown[]> {
   const cl = new Client({ connectionString: process.env.DATABASE_URL });
-  await cl.connect();
   let done = false;
+  await cl.connect();
   try {
     await cl.query('BEGIN');
     await cl.query('SET LOCAL ROLE app_user');
@@ -164,21 +163,22 @@ describe('B5 below the service, and the Demo reseed as a NOSUPERUSER owner', () 
     expect((await c.api.approve(run)).statusCode).toBe(200);
     await expect(asAppUser(c, "UPDATE payroll_run_headers SET status = 'paid' WHERE id = $1", [run]))
       .rejects.toThrow(/only with its payment date/);
-    // Round 4: no payment evidence (no reference, no confirmed file paying on paid_on).
+    // Round 4: no evidence; a future date; another run's in-force journal swapped in (999n refuses it for a linked run; 1053 for a run with none).
     await expect(asAppUser(c, "UPDATE payroll_run_headers SET status = 'paid', paid_on = current_date WHERE id = $1", [run]))
       .rejects.toThrow(/only with payment evidence/);
-    // Round 4: a payment date in the future.
     await expect(asAppUser(c, "UPDATE payroll_run_headers SET status = 'paid', paid_reference = 'EFT R4', paid_on = current_date + 30 WHERE id = $1", [run]))
       .rejects.toThrow(/payment date in the future/);
-    // Round 4: another run's in-force journal swapped in (999n refuses it for a linked run; 1053 for a run with none).
-    const other = String((await c.pool.query(`SELECT journal_entry_id FROM payroll_run_headers
-      WHERE company_id = $1 AND id <> $2 AND status = 'paid' AND journal_entry_id IS NOT NULL LIMIT 1`, [c.company, run])).rows[0]!.journal_entry_id);
-    expect((await c.pool.query('SELECT gl_journal_in_force($1::uuid) AS f', [other])).rows[0]!.f).toBe(true);
+    const other = String((await c.pool.query(`SELECT journal_entry_id FROM payroll_run_headers WHERE company_id = $1 AND id <> $2
+      AND status = 'paid' AND gl_journal_in_force(journal_entry_id) LIMIT 1`, [c.company, run])).rows[0]!.journal_entry_id);
     await expect(asAppUser(c, "UPDATE payroll_run_headers SET status = 'paid', paid_reference = 'EFT R4', paid_on = current_date, journal_entry_id = $2 WHERE id = $1", [run, other]))
       .rejects.toThrow(/journal cannot be swapped|only with its payroll journal in force/);
     const own = String((await c.pool.query('SELECT journal_entry_id FROM payroll_run_headers WHERE id = $1', [run])).rows[0]!.journal_entry_id);
     await c.pool.query('UPDATE payroll_run_headers SET journal_entry_id = NULL WHERE id = $1', [run]);
     await expect(asAppUser(c, "UPDATE payroll_run_headers SET status = 'paid', paid_reference = 'EFT R4', paid_on = current_date, journal_entry_id = $2 WHERE id = $1", [run, other]))
+      .rejects.toThrow(/only with its payroll journal in force/);
+    // Or in two statements: link it first (999n allows NULL -> a journal), then mark paid.
+    await asAppUser(c, 'UPDATE payroll_run_headers SET journal_entry_id = $2 WHERE id = $1', [run, other]);
+    await expect(asAppUser(c, "UPDATE payroll_run_headers SET status = 'paid', paid_reference = 'EFT R4', paid_on = current_date WHERE id = $1", [run]))
       .rejects.toThrow(/only with its payroll journal in force/);
     await c.pool.query('UPDATE payroll_run_headers SET journal_entry_id = $2 WHERE id = $1', [run, own]);
     // With a reference, today and its own journal it passes; paid_by is the session user, not what the statement sent.
