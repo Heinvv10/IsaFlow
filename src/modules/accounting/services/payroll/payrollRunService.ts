@@ -36,6 +36,7 @@ import { assertOffCycleBeforeClose, OffCycleRunRefusedError } from './payrollOff
 import { OffCycleEtiBasisError } from './payrollOffCycleMonth';
 import { assertPreparerSupported } from './payrollPreparerGuard';
 import { loadRunGarnisheeOrders, offCycleGarnisheeNotice, replaceRunGarnisheeDeductions } from './payrollGarnisheeRun';
+import { lineGarnisheeOrders } from './payrollGarnishee';
 
 export { getPayrollRunLines, type PayrollRunLine } from './payrollRunLines';
 
@@ -177,7 +178,8 @@ export async function calculatePayrollRun(
       ...(item.monthEarlier ? { monthEarlier: item.monthEarlier } : {}),
       cadence: cadences.get(employee.id),
       // An off-cycle run takes no instalment (review #1679e): the month's is the regular run's; the line says so.
-      garnisheeOrders: onlySeverance || offCycle ? undefined : garnishees.get(employee.id),
+      // Settled (issue #1674, Hein 29 Nov 2026): no garnishee on off-cycle (bonus or termination) pay; regular run only.
+      garnisheeOrders: lineGarnisheeOrders(garnishees.get(employee.id), { offCycle: Boolean(offCycle), onlySeverance }),
     }));
     garnisheeLines.push({ employeeId: employee.id, garnishees: line.garnishees });
 
