@@ -13,7 +13,8 @@
 --     entering 'paid' (INSERT as paid, or UPDATE from another status): paid_at is the clock (clock_timestamp()), never
 --       what the writer sent, and paid_by is the session user (auth.uid(), as 999h stamps bank files) when there is one;
 --       paid_reference and paid_on are kept as written (the CHECK bounds the reference). For everyone but a trusted
---       identity it also needs the run's journal in force (gl_journal_in_force, 1018) and paid_on (review #1911 B5);
+--       identity it also needs an approved predecessor with an approval time (UPDATE from 'approved'; INSERT as paid
+--       refused), the run's journal in force (gl_journal_in_force, 1018) and paid_on (review #1911 B5);
 --     staying 'paid': the four columns never change (23514);
 --     leaving 'paid': refused (23514) for everyone but a trusted identity (review #1911 B4); a trusted one has the four
 --       cleared with it. The Demo company is exempt from B4 and B5, as from 999x's history guard (its reseed may run as a
@@ -153,9 +154,15 @@ BEGIN
     END IF;
     RETURN NEW;
   END IF;
-  -- B5 (review #1911): entering paid, for everyone but a trusted identity, needs the run's journal in force (1018's
-  -- gl_journal_in_force, read as the caller) and a payment date, as markPayrollRunPaid judges before it writes.
+  -- B5 (review #1911): entering paid, for everyone but a trusted identity, needs an approved run with an approval on
+  -- record (round 3: a reopened run is back at calculated with its journal still in force until reversed; INSERT as
+  -- paid has no predecessor), the run's journal in force (1018's gl_journal_in_force, read as the caller) and a payment
+  -- date, as markPayrollRunPaid judges before it writes.
   IF NOT trusted AND NOT demo THEN
+    IF NOT (TG_OP = 'UPDATE' AND OLD.status = 'approved'
+            AND COALESCE(OLD.approved_at, OLD.approval_grandfathered_at) IS NOT NULL) THEN
+      RAISE EXCEPTION 'payroll_run_headers: only an approved run (with its approval on record) is marked paid' USING ERRCODE = '23514';
+    END IF;
     IF NEW.journal_entry_id IS NULL OR NOT public.gl_journal_in_force(NEW.journal_entry_id) THEN
       RAISE EXCEPTION 'payroll_run_headers: a run is marked paid only with its payroll journal in force' USING ERRCODE = '23514';
     END IF;
