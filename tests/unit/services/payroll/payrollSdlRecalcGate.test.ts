@@ -1,7 +1,9 @@
 /**
  * IL-10 ruling 2: a recalculation never silently rewrites stored SDL (payrollSdlRecalcGate).
- * Filed EMP201 + moved SDL: refused (SDL_EMP201_FILED). Not filed + pre-957 or approved before: warned
- * (SDL_CHANGED_ON_RECALC, both amounts). Unchanged, or a first calculation: nothing, no EMP201 read.
+ * Filed EMP201 + moved SDL, and the run feeds or fed that EMP201 (approved/paid or wasApprovedBefore):
+ * refused (SDL_EMP201_FILED). A never-approved draft in a filed month is allowed. Not filed + pre-957 or
+ * approved before: warned (SDL_CHANGED_ON_RECALC, both amounts). Unchanged, or a first calculation: nothing,
+ * no EMP201 read.
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -19,7 +21,12 @@ import {
 } from '@/modules/accounting/services/payroll/payrollSdlRecalcGate';
 
 const CO = '22222222-2222-2222-2222-222222222222';
-const RUN = { id: 'run-1', period_year: 2026, period_month: 10, approval_history: null };
+const RUN = { id: 'run-1', period_year: 2026, period_month: 10, approval_history: null, status: 'calculated' };
+const APPROVED_BEFORE = {
+  ...RUN,
+  approval_history: '{["2026-10-25 10:00:00+00","2026-10-26 10:00:00+00")}',
+};
+const FINAL = { ...RUN, status: 'approved', approved_at: '2026-10-15T10:00:00Z' };
 const stored = (over: Partial<StoredRunSdl> = {}): StoredRunSdl => ({
   hasLines: true, total: 1000, byEmployee: new Map([['e1', 1000]]), pre957: true, ...over,
 });
@@ -32,7 +39,7 @@ describe('judgeSdlRecalc', () => {
   it('refuses when the SDL moves and the month EMP201 is filed, naming both amounts and the filing', async () => {
     vi.mocked(emp201FilingFor).mockResolvedValue({ source: 'filed_version', reference: '7123', versionNo: 1 });
     const l = line(940);
-    const err = await judgeSdlRecalc(CO, RUN, stored(), [l], 940).then(() => null, (e: unknown) => e);
+    const err = await judgeSdlRecalc(CO, APPROVED_BEFORE, stored(), [l], 940).then(() => null, (e: unknown) => e);
     expect(err).toBeInstanceOf(SdlEmp201FiledError);
     expect((err as SdlEmp201FiledError).code).toBe('SDL_EMP201_FILED');
     expect((err as SdlEmp201FiledError).status).toBe(409);
@@ -46,7 +53,26 @@ describe('judgeSdlRecalc', () => {
 
   it('refuses a finalised (not filed) EMP201 too, as the reopen does', async () => {
     vi.mocked(emp201FilingFor).mockResolvedValue({ source: 'finalised_version', reference: null, versionNo: 2 });
-    await expect(judgeSdlRecalc(CO, RUN, stored({ pre957: false }), [line(940)], 940)).rejects.toThrow(/finalised as version 2/);
+    await expect(judgeSdlRecalc(CO, APPROVED_BEFORE, stored({ pre957: false }), [line(940)], 940)).rejects.toThrow(/finalised as version 2/);
+  });
+
+  it('refuses a currently final run in a filed month (approved, with an approval time)', async () => {
+    vi.mocked(emp201FilingFor).mockResolvedValue({ source: 'filed_version', reference: '7123', versionNo: 1 });
+    await expect(judgeSdlRecalc(CO, FINAL, stored({ pre957: false }), [line(940)], 940)).rejects.toBeInstanceOf(SdlEmp201FiledError);
+  });
+
+  it('allows a never-approved draft in a filed month: post-957, no warning', async () => {
+    vi.mocked(emp201FilingFor).mockResolvedValue({ source: 'filed_version', reference: '7123', versionNo: 1 });
+    const l = line(1100);
+    await judgeSdlRecalc(CO, RUN, stored({ pre957: false }), [l], 1100);
+    expect(codes(l)).toEqual(['X']);
+  });
+
+  it('allows a never-approved pre-957 draft in a filed month, with the usual warning', async () => {
+    vi.mocked(emp201FilingFor).mockResolvedValue({ source: 'filed_version', reference: '7123', versionNo: 1 });
+    const l = line(940);
+    await judgeSdlRecalc(CO, RUN, stored(), [l], 940);
+    expect(codes(l)).toEqual(['X', SDL_CHANGED_ON_RECALC]);
   });
 
   it('warns on a pre-957 run when the month is not filed, with previous and new amounts, keeping other results', async () => {

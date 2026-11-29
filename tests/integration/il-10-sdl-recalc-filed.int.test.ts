@@ -1,8 +1,10 @@
 /**
  * IL-10 ruling 2 (Hein 2026-11-29): a recalculation never silently rewrites a run's stored SDL (payrollSdlRecalcGate).
  * Through the real calculate route (withAuth, its savepoint) and emp201FilingFor, on real PostgreSQL:
- *   1. A pre-957 run (sdl_* NULL) whose stored SDL differs from today's basis, in a month whose EMP201 is filed:
- *      refused 409 SDL_EMP201_FILED, naming both amounts and the filing; the lines and the header are unchanged.
+ *   1. A pre-957 run that was approved (so it fed the EMP201), then reopened, whose stored SDL differs from today's
+ *      basis, in a month whose EMP201 is filed: refused 409 SDL_EMP201_FILED, naming both amounts and the filing;
+ *      the lines and the header are unchanged. A never-approved draft in a filed month is calculated (it does not
+ *      feed the EMP201).
  *   2. The same in a month not filed: calculated, the new SDL stored, SDL_CHANGED_ON_RECALC naming both amounts.
  *      Recalculating again (SDL unchanged): no warning.
  *   3. A filed month whose SDL does not move: calculated (no refusal), no warning.
@@ -59,10 +61,12 @@ const warnings = async (run: string) => (await a.pool.query(
     WHERE l.run_id = $1 AND v->>'code' = 'SDL_CHANGED_ON_RECALC'`, [run])).rows.map((r) => String(r.message));
 
 describe('IL-10: recalculating moves stored SDL only in plain sight', () => {
-  it('a filed month: the recalculation is refused 409 SDL_EMP201_FILED and nothing is written', async () => {
+  it('a filed month, run approved then reopened: the recalculation is refused 409 SDL_EMP201_FILED and nothing is written', async () => {
     const run = await a.calculatedRun(8);
     expect(await totalSdl(run)).toBe(1000);
     await asPre957(run);
+    expect((await a.api.approve(run)).statusCode).toBe(200);
+    expect((await a.api.reopen(run)).statusCode).toBe(200);
     await fileEmp201(8);
     const before = await snapshot(run);
     const res = await a.api.calculate(run);
@@ -71,6 +75,19 @@ describe('IL-10: recalculating moves stored SDL only in plain sight', () => {
     expect(a.msg(res)).toMatch(/change this run's SDL from R\s?1[\s,]?200\.00 to R\s?1[\s,]?000\.00/);
     expect(a.msg(res)).toContain('EMP201 for 2026-08: that EMP201 is filed (reference 7000111222)');
     expect(await snapshot(run)).toEqual(before);
+  });
+
+  it('a filed month, never-approved draft: calculated, the new SDL stored and the change shown', async () => {
+    const run = await a.calculatedRun(7);
+    expect(await totalSdl(run)).toBe(1000);
+    await asPre957(run);
+    await fileEmp201(7);
+    const res = await a.api.calculate(run);
+    expect(res.statusCode, JSON.stringify(res.body)).toBe(200);
+    expect(await totalSdl(run)).toBe(1000);
+    const shown = await warnings(run);
+    expect(shown).toHaveLength(1);
+    expect(shown[0]).toMatch(/from R\s?1[\s,]?200\.00 to R\s?1[\s,]?000\.00/);
   });
 
   it('a month not filed: calculated, the new SDL stored and the change shown; a second recalculation shows nothing', async () => {
