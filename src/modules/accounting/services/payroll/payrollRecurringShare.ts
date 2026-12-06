@@ -97,6 +97,22 @@ export function recurringShareOf(
   return { share: days / of, days, of, basis: calendar ? 'calendar_days' : 'working_days' };
 }
 
+/**
+ * The whole-window share (every day of the employed window) a recurring row is stamped with when it covers it. Used for a row
+ * the ended-rows reader newly reads (review #1901 R7): pay is unchanged, but the line records the row as a share, so a hand
+ * once-off earning beside it is a share-beside-once-off pair that waits for acknowledgement. Null when not employed in the period.
+ */
+export function wholeShareOf(
+  frequency: PayFrequency | UnsupportedValue, period: PayrollPeriod, employee: ShareEmployee,
+): Omit<RecurringShare, 'fullAmount'> | null {
+  const w = employedWindowOf(period, employee);
+  if (!w) return null;
+  const calendar = ((frequency === 'weekly' || frequency === 'fortnightly') && period.start != null && period.end != null)
+    || workingDays(w.start, w.end) === 0;
+  const of = calendar ? dayNumber(w.end) - dayNumber(w.start) + 1 : workingDays(w.start, w.end);
+  return { share: 1, days: of, of, basis: calendar ? 'calendar_days' : 'working_days' };
+}
+
 /** A row this release apportions: a recurring earning with a plain amount and its dates read. */
 export function isApportionable(c: Pick<EmployeeComponent, 'isRecurring' | 'quantity' | 'percentOfRfi' | 'dbMemberCategoryFactor'>
   & { component: { componentType: string } }): boolean {
@@ -112,6 +128,8 @@ export function isApportionable(c: Pick<EmployeeComponent, 'isRecurring' | 'quan
  */
 export function apportionRecurringRows(
   components: EmployeeComponent[], employee: ShareEmployee & { payFrequency: PayFrequency | UnsupportedValue }, period: PayrollPeriod,
+  /** Assignment ids the ended-rows reader newly read: each carries a share even when it covers the whole window (review #1901 R7). */
+  stamp: ReadonlySet<string> = new Set(),
 ): EmployeeComponent[] {
   const out: EmployeeComponent[] = [];
   const tiles = new Map<string, { full: number; days: number; of: number; rounded: number; last: number; same: boolean; spans: Array<[string, string]> }>();
@@ -124,7 +142,13 @@ export function apportionRecurringRows(
     const share = isApportionable(c) && c.effectiveFrom !== undefined
       ? recurringShareOf(employee.payFrequency, period, { effectiveFrom: c.effectiveFrom, effectiveTo: c.effectiveTo ?? null }, employee)
       : null;
-    if (!share) { out.push(c); continue; }
+    if (!share) {
+      // A row the ended-rows reader newly reads and pays whole (a weekly leaver's own row, a row spanning the window): the same pay
+      // as before, recorded as a whole share so the share-beside-once-off gate sees it.
+      const whole = c.assignmentId && stamp.has(c.assignmentId) && isApportionable(c) ? wholeShareOf(employee.payFrequency, period, employee) : null;
+      out.push(whole ? { ...c, share: { ...whole, fullAmount: c.amount } } : c);
+      continue;
+    }
     if (share.days === 0) continue;
     const amount = round2((c.amount * share.days) / share.of);
     const t = tiles.get(c.component.id);

@@ -84,10 +84,10 @@ const EXPECTED_CASE_IDS = [
   'starter-mid-month-full-salary', // W29: ruling 19 pinned
   'starter-raise-mid-month-sums-to-window', // W29 review H1
   'statutory-2027-bracket-31pct-35000',
-  'three-rows-one-amount-sums-to-month', // W29 review R2-L1
   'statutory-2027-bracket-36pct-55000',
   'statutory-2027-bracket-39pct-60000',
   'statutory-2027-bracket-41pct-100000',
+  'three-rows-one-amount-sums-to-month', // W29 review R2-L1
   'ts-deemed-standard-tables-not-flat-25pct',
   'ts-non-standard-5h-day-over-394-flat-25pct',
   'ts-non-standard-5h-day-under-394-nil-paye',
@@ -99,8 +99,8 @@ const EXPECTED_CASE_IDS = [
   'weekly-1250-below-threshold',
   'weekly-6000-fourth-week-month-uif-ceiling',
   'weekly-6000-third-week-month-uif-ceiling',
-  'weekly-starter-fourth-week-averaged',
   'weekly-split-same-amount-sums-to-whole', // W29 review M1
+  'weekly-starter-fourth-week-averaged',
   'weekly-starter-g21-3-of-7-days',
   'weekly-week-53-medical-retirement',
   'weekly-week-53-pay-sunday',

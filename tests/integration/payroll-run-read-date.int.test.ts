@@ -159,7 +159,7 @@ describe('recurring rows bounded between the 28th and the month end (changed by 
 });
 
 describe('one read date for recurring and once-off rows', () => {
-  it('a standing allowance superseded by a once-off on 30 March is paid once in March: the once-off', async () => {
+  it('a standing allowance superseded by a once-off on 30 March: March pays the allowance its share (20 of 22 days) beside the once-off, the pair warned', async () => {
     expect(await paid(runs.feb, emp.mixedFlags)).toEqual([['Allowance', 700], ['Basic salary', SALARY]]);
     // W29: the standing allowance ran to Sunday the 29th, 20 of 22 working days (636.36), beside the once-off; the line warns
     // RECURRING_SHARE_BESIDE_ONCE_OFF in case the once-off was a hand pro-rata of the same days.

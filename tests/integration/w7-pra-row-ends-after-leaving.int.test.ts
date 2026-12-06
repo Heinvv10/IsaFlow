@@ -61,6 +61,8 @@ beforeAll(async () => {
   await emp('M-BASIC-ONCEOFF', '2026-07-15', [[20000, '2020-01-01', '2026-07-20', 'salary'], [9565.22, '2026-07-01', '2026-07-15', 'salary', false]]);
   await emp('M-DED-AFTER', '2026-07-15', [base, [100, '2026-07-16', null, 'dues']]);
   await emp('W-ENDS-AFTER', '2026-06-10', [[6000, '2020-01-01', null, 'salary'], [700, '2026-06-08', '2026-06-11', 'allowance']], 'weekly');
+  // R7: weekly run 6-12 June, last day Wed 10 June, own Basic row to the 10th, and the master-era hand once-off for 6-10 June.
+  await emp('W-LEAVER-ONCEOFF', '2026-06-10', [[6000, '2020-01-01', '2026-06-10', 'salary'], [4285.71, '2026-06-06', '2026-06-10', 'salary', false]], 'weekly');
   await emp('W-WIDE', '2026-06-10', [[6000, '2020-01-01', null, 'salary'], [700, '2026-06-01', '2026-06-11', 'allowance']], 'weekly');
   await pool.query(`INSERT INTO payroll_run_headers(id,company_id,period_month,period_year,status,pay_frequency,period_start,period_end)
     VALUES($1,$2,6,2026,'draft','weekly','2026-06-06','2026-06-12')`, [wk, co]);
@@ -106,9 +108,20 @@ describe('R6-M1: a row ending after the last day is never an unmarked whole besi
     expect(r.v.some((x) => x.code === 'RECURRING_SHARE_BESIDE_ONCE_OFF')).toBe(true);
     // The pro-rata flags of the other employees in this run come first in the approval; the share gate is the pair's own.
     expect((await runShareAckBlocker(co, jul))?.code).toBe('recurring_share_beside_once_off');
-    expect((await judgePayrollApproval(co, jul))?.blocker?.code).toBeTruthy();
+    // The other employees' pro-rata flags in this run (M-AFTER-START, M-DED-AFTER) are the first blocker.
+    expect((await judgePayrollApproval(co, jul))?.blocker?.code).toBe('recurring_needs_pro_rata');
   });
   it('a recurring deduction starting after the last day is flagged, not paid unseen', async () => {
     expect((await allowanceOf(jul, 'M-DED-AFTER')).flagged).toBe(true);
+  });
+});
+
+describe('R7: a row the ended-rows reader newly reads always carries a share', () => {
+  it('weekly leaver (last day Wed 10 June), own Basic R6 000 to the 10th beside a R4 285.71 hand once-off: both paid, the pair gated', async () => {
+    const r = (await pool.query('SELECT gross_pay::float8 AS g, validation_results AS v FROM payroll_run_lines WHERE run_id=$1 AND employee_id=$2', [wk, ids['W-LEAVER-ONCEOFF']])).rows[0] as
+      { g: number; v: Array<{ code: string }> };
+    expect(r.g).toBe(10285.71);
+    expect(r.v.some((x) => x.code === 'RECURRING_SHARE_BESIDE_ONCE_OFF')).toBe(true);
+    expect((await runShareAckBlocker(co, wk))?.code).toBe('recurring_share_beside_once_off');
   });
 });

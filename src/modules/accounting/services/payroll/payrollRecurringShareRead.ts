@@ -26,7 +26,9 @@ export async function readRunComponents(
   const ended = await recurringEarningsEndedInPeriod(employee.id, companyId, periodBoundsOf(period).start, readDate, !isMonthlyPeriod(period));
   // One reading of each row (a weekly leaver row can be both readers').
   const seen = new Set(read.map((c) => c.assignmentId));
-  return apportionRecurringRows([...read, ...ended.filter((c) => !seen.has(c.assignmentId))], employee, period);
+  const newlyRead = ended.filter((c) => !seen.has(c.assignmentId));
+  // Review #1901 R7: every row only the ended-rows reader reads (not on master) carries a share, whole when it covers the window.
+  return apportionRecurringRows([...read, ...newlyRead], employee, period, new Set(newlyRead.flatMap((c) => (c.assignmentId ? [c.assignmentId] : []))));
 }
 
 /**
