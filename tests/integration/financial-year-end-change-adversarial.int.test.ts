@@ -10,11 +10,11 @@ import { undoYearEndChange } from '@/modules/accounting/services/gl/financialYea
 import { closeYear } from '@/modules/accounting/services/gl/fiscalPeriodService';
 import route from '../../pages/api/accounting/financial-year-end-change';
 import { assertDisposable, request, response } from './mfa-impersonation-postgres.helpers';
+import { FY_LABEL, START, TODAY, moEnd, moNo, moStart, todayYear } from './helpers/yearEndAnchor';
 import { signSession } from './r-032-fake-gotrue.helpers';
 
 assertDisposable();
 const pool = new Pool({ connectionString: process.env.DATABASE_URL, max: 6 });
-const TODAY = '2026-10-23';
 const user = crypto.randomUUID();
 const made: string[] = [];
 const users: string[] = [user];
@@ -86,20 +86,20 @@ const changes = async (id: string) => (await pool.query(
 
 describe('REPRO law: s27(4)(a) once per financial year', () => {
   it('REPRO 1: two notices filed on the SAME day once the transition year is closed early', async () => {
-    const c = await company(3, ['2026-03-01']); // FY2027 = Mar 2026 - Feb 2027
-    await inTx(c.id, () => applyYearEndChange(c.id, user, { newYearEndMonth: 11, ...OK }, TODAY)); // shorten to Nov 2026
+    const c = await company(moNo(0), [START]); // the year holding today: months 0-11
+    await inTx(c.id, () => applyYearEndChange(c.id, user, { newYearEndMonth: moNo(8), ...OK }, TODAY)); // shorten to month 8, the month after today's
     // Close the (short) transition year early: closeYear has no "not in the future" guard.
-    await inTx(c.id, () => closeYear(c.id, 2027, user));
-    // Same filing day: the "current" year is now FY2028 (Dec 2026 - Nov 2027), and (a) is checked against ITS dates.
-    const second = await refusalOf(inTx(c.id, () => applyYearEndChange(c.id, user, { newYearEndMonth: 2, kind: 'extend', ...OK }, TODAY)));
+    await inTx(c.id, () => closeYear(c.id, FY_LABEL, user));
+    // Same filing day: the "current" year is now the one after it (months 9-20), and (a) is checked against ITS dates.
+    const second = await refusalOf(inTx(c.id, () => applyYearEndChange(c.id, user, { newYearEndMonth: moNo(11), kind: 'extend', ...OK }, TODAY)));
     expect(String(second) + JSON.stringify(await changes(c.id)), 'a second change filed in the same financial year must be refused').toMatch(/s27\(4\)\(a\)/);
   });
 
   it('REPRO 2: apply -> undo -> apply files a second notice in one financial year', async () => {
-    const c = await company(3, ['2026-03-01']);
-    await inTx(c.id, () => applyYearEndChange(c.id, user, { newYearEndMonth: 11, ...OK }, TODAY));
+    const c = await company(moNo(0), [START]);
+    await inTx(c.id, () => applyYearEndChange(c.id, user, { newYearEndMonth: moNo(8), ...OK }, TODAY));
     await inTx(c.id, () => undoYearEndChange(c.id, user, 'changed our mind about it'));
-    const again = await refusalOf(inTx(c.id, () => applyYearEndChange(c.id, user, { newYearEndMonth: 12, ...OK }, TODAY)));
+    const again = await refusalOf(inTx(c.id, () => applyYearEndChange(c.id, user, { newYearEndMonth: moNo(9), ...OK }, TODAY)));
     expect(String(again) + ' ' + JSON.stringify(await changes(c.id)), `records: ${JSON.stringify(await changes(c.id))}`).toMatch(/s27\(4\)\(a\)/);
   });
 });
@@ -108,10 +108,10 @@ describe('REPRO law: s27(4)(a) once per financial year', () => {
 
 describe('REPRO concurrency', () => {
   it('two applies racing: exactly one wins, the loser is a clean refusal', async () => {
-    const c = await company(3, ['2026-03-01']);
+    const c = await company(moNo(0), [START]);
     const out = await Promise.allSettled([
-      inTx(c.id, () => applyYearEndChange(c.id, user, { newYearEndMonth: 11, ...OK }, TODAY)),
-      inTx(c.id, () => applyYearEndChange(c.id, user, { newYearEndMonth: 12, ...OK }, TODAY)),
+      inTx(c.id, () => applyYearEndChange(c.id, user, { newYearEndMonth: moNo(8), ...OK }, TODAY)),
+      inTx(c.id, () => applyYearEndChange(c.id, user, { newYearEndMonth: moNo(9), ...OK }, TODAY)),
     ]);
     expect(out.filter((o) => o.status === 'fulfilled')).toHaveLength(1);
     const lost = out.find((o) => o.status === 'rejected') as PromiseRejectedResult;
@@ -124,19 +124,19 @@ describe('REPRO concurrency', () => {
 
 describe('REPRO undo', () => {
   it('REPRO 3: undo restores fiscal_years.created_at byte for byte', async () => {
-    const c = await company(1, ['2026-03-01', '2027-03-01']);
+    const c = await company(1, [`${todayYear}-03-01`, `${todayYear + 1}-03-01`]);
     const before = (await pool.query(`SELECT id, created_at::text c FROM fiscal_years WHERE company_id = $1 ORDER BY start_date`, [c.id])).rows;
-    await inTx(c.id, () => applyYearEndChange(c.id, user, { newYearEndMonth: 2, ...OK }, TODAY));
+    await inTx(c.id, () => applyYearEndChange(c.id, user, { newYearEndMonth: 2, kind: 'extend', ...OK }, TODAY));
     await inTx(c.id, () => undoYearEndChange(c.id, user, 'filed with CIPC in error'));
     const after = (await pool.query(`SELECT id, created_at::text c FROM fiscal_years WHERE company_id = $1 ORDER BY start_date`, [c.id])).rows;
     expect(after).toEqual(before);
   });
 
   it('REPRO 4: undo of change 1 after change 2 was applied and undone', async () => {
-    const c = await company(3, ['2026-03-01']);
-    await inTx(c.id, () => applyYearEndChange(c.id, user, { newYearEndMonth: 5, kind: 'extend', ...OK }, TODAY)); // FY2027 Mar26-May27
-    const later = '2027-07-01'; // in FY2028 (Jun 2027 - May 2028)
-    await inTx(c.id, () => applyYearEndChange(c.id, user, { newYearEndMonth: 2, ...OK }, later));
+    const c = await company(moNo(0), [START]);
+    await inTx(c.id, () => applyYearEndChange(c.id, user, { newYearEndMonth: moNo(2), kind: 'extend', ...OK }, TODAY)); // the year extended to month 14
+    const later = moStart(16); // in the year after the extended one (months 15-26)
+    await inTx(c.id, () => applyYearEndChange(c.id, user, { newYearEndMonth: moNo(11), ...OK }, later));
     await inTx(c.id, () => undoYearEndChange(c.id, user, 'second change in error'));
     // Change 2 is undone, so the layout is change 1's again: undoing change 1 is legitimate.
     await inTx(c.id, () => undoYearEndChange(c.id, user, 'first change in error too'));
@@ -146,9 +146,9 @@ describe('REPRO undo', () => {
   });
 
   it('postings into a generated period survive a shorten + undo with every invariant', async () => {
-    const c = await company(3, ['2026-03-01']);
-    await inTx(c.id, () => applyYearEndChange(c.id, user, { newYearEndMonth: 11, ...OK }, TODAY));
-    const je = await post(c, '2027-04-10', 55); // a period the change generated (Apr 2027)
+    const c = await company(moNo(0), [START]);
+    await inTx(c.id, () => applyYearEndChange(c.id, user, { newYearEndMonth: moNo(8), ...OK }, TODAY));
+    const je = await post(c, moStart(13).replace(/-01$/, '-10'), 55); // a period the change generated (month 13)
     await inTx(c.id, () => undoYearEndChange(c.id, user, 'filed with CIPC in error'));
     const bad = (await pool.query(
       `SELECT COUNT(*)::int n FROM gl_journal_entries je JOIN fiscal_periods fp ON fp.id = je.fiscal_period_id
@@ -165,7 +165,7 @@ describe('REPRO undo', () => {
 
 describe('REPRO record forgery through app_user', () => {
   it('REPRO 5: a member can INSERT a forged change record (backdated, already reversed, any snapshot)', async () => {
-    const c = await company(3, ['2026-03-01']);
+    const c = await company(moNo(0), [START]);
     const member = crypto.randomUUID();
     users.push(member);
     await pool.query(`INSERT INTO users (id, email, role, is_active) VALUES ($1, $2, 'viewer', true)`, [member, `${member}@test.local`]);
@@ -220,21 +220,21 @@ const writes = async (id: string) => (await pool.query(
 
 describe('REPRO route security', () => {
   it('viewer/accountant, no CSRF, impersonation, other tenant: refused with no writes', async () => {
-    const c = await company(3, ['2026-03-01']);
-    const other = await company(3, ['2026-03-01']);
+    const c = await company(moNo(0), [START]);
+    const other = await company(moNo(0), [START]);
     const owner = await routeUser(c.id, 'owner');
-    const body = { newYearEndMonth: 11, expectedEndDate: '2026-11-30', ...OK }; // FY2027 shortened to end Nov 2026
+    const body = { newYearEndMonth: moNo(8), expectedEndDate: moEnd(8), ...OK }; // the current year shortened to end next month
     const before = await writes(c.id);
 
     for (const role of ['viewer', 'accountant']) {
       const u = await routeUser(c.id, role);
-      expect((await call(u, c.id, 'GET', undefined, { newYearEndMonth: '11' })).status, `${role} GET`).toBe(403);
+      expect((await call(u, c.id, 'GET', undefined, { newYearEndMonth: String(moNo(8)) })).status, `${role} GET`).toBe(403);
       expect((await call(u, c.id, 'POST', body)).status, `${role} POST`).toBe(403);
       expect((await call(u, c.id, 'DELETE', { reason: 'undo it please now' })).status, `${role} DELETE`).toBe(403);
     }
     expect((await call(owner, c.id, 'POST', body, {}, false)).status, 'no CSRF').toBe(403);
     // Owner of c asking for the other company (not a member).
-    const cross = await call(owner, other.id, 'GET', undefined, { newYearEndMonth: '11' });
+    const cross = await call(owner, other.id, 'GET', undefined, { newYearEndMonth: String(moNo(8)) });
     expect(cross.status, `cross-tenant GET ${JSON.stringify(cross.body).slice(0, 200)}`).toBeGreaterThanOrEqual(400);
     expect((await call(owner, other.id, 'POST', body)).status).toBeGreaterThanOrEqual(400);
 
@@ -247,10 +247,10 @@ describe('REPRO route security', () => {
 
     // A 409 refusal commits nothing.
     expect((await call(owner, c.id, 'POST', { ...body, reason: 'short' })).status).toBe(409);
-    expect((await call(owner, c.id, 'POST', { ...body, newYearEndMonth: 8, expectedEndDate: '2026-08-31' })).status).toBe(409);
+    expect((await call(owner, c.id, 'POST', { ...body, newYearEndMonth: moNo(5), expectedEndDate: moEnd(5) })).status).toBe(409);
     expect((await call(owner, c.id, 'DELETE', { reason: 'nothing to undo yet' })).status).toBe(409);
     expect(await writes(c.id)).toEqual(before);
-    expect(await writes(other.id)).toMatchObject({ ch: 0, fys: 3 });
+    expect(await writes(other.id)).toMatchObject({ ch: 0, fys: moNo(0) });
 
     // Owner happy path through the real route, then GET.
     const ok = await call(owner, c.id, 'POST', body);
@@ -260,9 +260,9 @@ describe('REPRO route security', () => {
   });
 
   it('GET for a company with no stored year writes no year', async () => {
-    const c = await company(3, []);
+    const c = await company(moNo(0), []);
     const owner = await routeUser(c.id, 'owner');
-    const g = await call(owner, c.id, 'GET', undefined, { newYearEndMonth: '11' });
+    const g = await call(owner, c.id, 'GET', undefined, { newYearEndMonth: String(moNo(8)) });
     expect(g.status, JSON.stringify(g.body).slice(0, 300)).toBe(200);
     expect((await pool.query(`SELECT COUNT(*)::int n FROM fiscal_years WHERE company_id = $1`, [c.id])).rows[0].n).toBe(0);
   });
@@ -270,8 +270,8 @@ describe('REPRO route security', () => {
 
 describe('REPRO 5b', () => {
   it('a viewer marks the live change reversed through app_user, and a second change in the year is then allowed', async () => {
-    const c = await company(3, ['2026-03-01']);
-    await inTx(c.id, () => applyYearEndChange(c.id, user, { newYearEndMonth: 11, ...OK }, TODAY));
+    const c = await company(moNo(0), [START]);
+    await inTx(c.id, () => applyYearEndChange(c.id, user, { newYearEndMonth: moNo(8), ...OK }, TODAY));
     const member = crypto.randomUUID();
     users.push(member);
     await pool.query(`INSERT INTO users (id, email, role, is_active) VALUES ($1, $2, 'viewer', true)`, [member, `${member}@test.local`]);
@@ -285,7 +285,7 @@ describe('REPRO 5b', () => {
       await client.query(`UPDATE fiscal_year_end_changes SET reversed_at = now(), reversed_by = $1, reversal_reason = 'x' WHERE company_id = $2`, [member, c.id]);
       await client.query('COMMIT');
     } catch { await client.query('ROLLBACK'); } finally { client.release(); }
-    const again = await refusalOf(inTx(c.id, () => applyYearEndChange(c.id, user, { newYearEndMonth: 12, ...OK }, TODAY)));
+    const again = await refusalOf(inTx(c.id, () => applyYearEndChange(c.id, user, { newYearEndMonth: moNo(9), ...OK }, TODAY)));
     expect(String(again) + JSON.stringify(await changes(c.id))).toMatch(/s27\(4\)\(a\)/);
   });
 });
