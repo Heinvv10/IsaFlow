@@ -164,6 +164,8 @@ describe('one read date for recurring and once-off rows', () => {
     // W29: the standing allowance ran to Sunday the 29th, 20 of 22 working days (636.36), beside the once-off; the line warns
     // RECURRING_SHARE_BESIDE_ONCE_OFF in case the once-off was a hand pro-rata of the same days.
     expect(await paid(runs.mar, emp.mixedFlags)).toEqual([['Allowance', 636.36], ['Allowance', 900], ['Basic salary', SALARY]]);
+    const { rows } = await pool.query('SELECT validation_results FROM payroll_run_lines WHERE run_id=$1 AND employee_id=$2', [runs.mar, emp.mixedFlags]);
+    expect((rows[0].validation_results as Array<{ code: string }>).some((v) => v.code === 'RECURRING_SHARE_BESIDE_ONCE_OFF')).toBe(true);
     expect(await paid(runs.apr, emp.mixedFlags)).toEqual([['Basic salary', SALARY]]);
   });
 

@@ -2,7 +2,7 @@ import { sql } from '@/lib/neon';
 import type { DbRow } from '@/lib/neon';
 import { log } from '@/lib/logger';
 import { fmtDate } from '@/lib/fmtDate';
-import { LEAVER_ROW_HAS_SUCCESSOR_SQL, ONCE_OFF_SUCCESSOR_APPORTIONED_SQL } from './payrollLeaverSuccessor';
+import { LEAVER_ROW_HAS_SUCCESSOR_SQL, onceOffSuccessorApportionedSql } from './payrollLeaverSuccessor';
 import type { PayrollComponent, EmployeeComponent, QuantityUnit } from './payrollTypes';
 import { paidOutsidePayrollRefusal } from './retirementFund';
 
@@ -59,6 +59,8 @@ export async function getEmployeeComponents(
    */
   periodStart?: string,
 ): Promise<EmployeeComponent[]> {
+  // The run's first day and read date: a replaced once-off is read only when its successor is apportioned in this run (R8).
+  const replacedApportioned = onceOffSuccessorApportionedSql(periodStart ?? `${asOf.slice(0, 8)}01`, asOf);
   const rows = (await sql`
     SELECT
       pec.id AS assignment_id, pec.amount, pec.is_recurring, pec.quantity, pec.quantity_unit, pec.rate_multiplier, pec.percent_of_rfi, pec.employer_fund_as_cash, pec.db_member_category_factor, pec.db_member_retired, pec.db_fund_member_contribution,
@@ -92,8 +94,8 @@ export async function getEmployeeComponents(
           AND pec.effective_from >= COALESCE(${periodStart ?? null}::date, date_trunc('month', ${asOf}::date)::date)
           -- A once-off a recurring successor replaces is still read when that successor is apportioned (it pays only its share
           -- of the month; review #1901 R6-M2).
-          AND (pec.superseded_at IS NULL OR ${sql.unsafe(ONCE_OFF_SUCCESSOR_APPORTIONED_SQL)})
-          AND NOT (pec.supersede_inferred AND NOT ${sql.unsafe(ONCE_OFF_SUCCESSOR_APPORTIONED_SQL)} AND EXISTS (
+          AND (pec.superseded_at IS NULL OR ${sql.unsafe(replacedApportioned)})
+          AND NOT (pec.supersede_inferred AND NOT ${sql.unsafe(replacedApportioned)} AND EXISTS (
             SELECT 1 FROM payroll_employee_components nxt
             WHERE nxt.id <> pec.id
               AND nxt.employee_id = pec.employee_id
