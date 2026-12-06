@@ -513,7 +513,7 @@ describe('validateStatutoryCompliance', () => {
     vatNumber: '4560123456',
     taxNumber: null,
     issueDate: '2024-01-01',
-    expiryDate: '2027-01-01',
+    expiryDate: '2099-01-01',
     bbeeLevel: null,
     bbeeScore: null,
     verificationAgency: null,
