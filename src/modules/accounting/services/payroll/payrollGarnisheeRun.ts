@@ -22,7 +22,7 @@
  * total_debt - applied, and refuse an applied flag the run's status does not allow.
  */
 import { sql } from '@/lib/neon';
-import type { DbRow } from '@/lib/neon';
+import type { DbRow, TxSql } from '@/lib/neon';
 import { formatMoney } from '@/lib/money/formatMoney';
 import { PayrollApprovalRefusedError } from './payrollApprovalRefusal';
 import { judgeConfirmedCreditorPayments } from './payrollBankFileReapproval';
@@ -168,10 +168,29 @@ export async function restoreRunGarnishees(companyId: string, runId: string): Pr
   return settleBalances(companyId, restored.map((r) => String(r.order_id)));
 }
 
+/**
+ * Wave 7 CX (carried from GT's F12): a run being cancelled (payrollRunCancel / payrollRunCancelRegular, in its transaction
+ * `tx`, the header locked) drops its deductions. A run that can be cancelled was never approved or is reopened, so 999z
+ * holds its deductions unapplied and the balances already exclude them; any applied row is restored first all the same,
+ * and the balance is set again from what is counted (total_debt - payroll_garnishee_order_counted). Returns the rows dropped.
+ */
+export async function releaseCancelledRunGarnishees(tx: TxSql, companyId: string, runId: string): Promise<number> {
+  const restored = (await tx`
+    UPDATE payroll_garnishee_deductions SET balance_applied = false
+     WHERE run_id = ${runId}::uuid AND company_id = ${companyId}::uuid AND balance_applied
+     RETURNING order_id
+  `) as DbRow[];
+  const dropped = (await tx`
+    DELETE FROM payroll_garnishee_deductions WHERE run_id = ${runId}::uuid AND company_id = ${companyId}::uuid RETURNING order_id
+  `) as DbRow[];
+  await settleBalances(companyId, restored.map((r) => String(r.order_id)), tx);
+  return dropped.length;
+}
+
 /** balance = total_debt - per run max(applied deduction, confirmed file's creditor payment) (1057); nil = satisfied, above nil = active again (an ended order stays ended). */
-async function settleBalances(companyId: string, orderIds: string[]): Promise<number> {
+async function settleBalances(companyId: string, orderIds: string[], q: TxSql = sql): Promise<number> {
   if (orderIds.length === 0) return 0;
-  const moved = (await sql`
+  const moved = (await q`
     UPDATE payroll_garnishee_orders o
        SET balance = o.total_debt - a.applied,
            status = CASE WHEN o.status = 'ended' THEN 'ended'
