@@ -117,7 +117,8 @@ function payrollRows(input: AttentionInput): AttentionItem[] {
   const rows: AttentionItem[] = [];
   const p = input.cash.payroll;
   if (p && !p.canPay && p.totalRequired > 0) {
-    const estimate = p.status === 'estimated' ? ' Estimate: the run is not approved yet.' : '';
+    // Not beside a paid-basis note: a reopened run whose net pay left says so, and "not approved yet" would contradict it.
+    const estimate = p.status === 'estimated' && !p.paidBasis ? ' Estimate: the run is not approved yet.' : '';
     const notes = payrollNotes(p);
     const noteText = notes.length ? `${estimate ? '' : '.'} ${notes.join(' ')}` : '';
     rows.push({

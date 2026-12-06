@@ -78,6 +78,15 @@ describe('evidence, in order: marked paid, confirmed bank file, then the labelle
     expect(got).toMatchObject({ totalRequired: STATUTORY + 10_000 });
     expect(got!.paidBasis).toBeUndefined();
   });
+  // Review of 6aacb8ec, major 1: the pay date has passed but the confirmed file's action date has not; the payday inference
+  // must not take over and say the net pay left while R10 000 is still to leave the account.
+  it('action date after the pay date, asAt between them: net pay still owed, no paid basis (not inferred early)', () => {
+    const scheduled = run({ pay_date: '2026-06-25', bank_paid_on: '2026-06-27' });
+    const got = pickPayrollRun([scheduled], 0, '2026-06-26');
+    expect(got).toMatchObject({ totalRequired: STATUTORY + 10_000 });
+    expect(got!.paidBasis).toBeUndefined();
+    expect(pickPayrollRun([scheduled], 0, '2026-06-27')).toMatchObject({ paidBasis: 'bank_file', paidOn: '2026-06-27', totalRequired: STATUTORY });
+  });
 });
 
 // Review O1/O2 of a4486fab49: a garnishee creditor is paid from the same salary file, so it is cash the run needs;
@@ -95,6 +104,30 @@ describe('garnishee creditors and a re-approved run are cash the run still needs
   it('a paid run whose confirmed file paid the creditors owes no garnishee; a part-paid one the rest', () => {
     expect(pickPayrollRun([paid({ bank_file_id: 'f', creditor_short: 0 })], 0, '2026-06-28')).toMatchObject({ totalRequired: STATUTORY });
     expect(pickPayrollRun([paid({ bank_file_id: 'f', creditor_short: 4000 })], 0, '2026-06-28')).toMatchObject({ totalRequired: STATUTORY + 4000, garnisheeOwed: 4000 });
+  });
+  // Review of 6aacb8ec, major 2: nothing clears a garnishee whose payment is not known, so it is not counted for ever.
+  it('inferred paid (manual EFT payer): the garnishee is taken as paid with the net pay, before and after the EMP201 date', () => {
+    const inferred = run({ pay_date: '2026-05-25', garnishee: '3000', period_month: 5 });
+    for (const asAt of ['2026-05-28', '2026-06-10']) {
+      const got = pickPayrollRun([inferred], 0, asAt);
+      expect(got!.paidBasis).toBe('inferred');
+      expect(got!.garnisheeOwed).toBeUndefined();
+    }
+    expect(pickPayrollRun([inferred], 0, '2026-06-10')!.totalRequired).toBe(0);
+  });
+  it('typed-reference Mark paid: the garnishee counts until the EMP201 date, then stops', () => {
+    const typed = run({ status: 'paid', period_month: 5, pay_date: '2026-05-25', paid_on: '2026-05-25', garnishee: '3000' });
+    expect(pickPayrollRun([typed], 0, '2026-05-28')).toMatchObject({ garnisheeOwed: 3000 });
+    const after = pickPayrollRun([typed], 0, '2026-06-10');
+    expect(after!.garnisheeOwed).toBeUndefined();
+    expect(after!.totalRequired).toBe(0);
+  });
+  it('a confirmed file with no creditor lines: the garnishee counts until the EMP201 date, then stops; a file that paid part keeps its shortfall', () => {
+    const noLines = run({ period_month: 5, pay_date: '2026-05-25', bank_paid_on: '2026-05-25', bank_file_id: 'f', garnishee: '3000' });
+    expect(pickPayrollRun([noLines], 0, '2026-05-28')).toMatchObject({ paidBasis: 'bank_file', garnisheeOwed: 3000 });
+    expect(pickPayrollRun([noLines], 0, '2026-06-10')!.garnisheeOwed).toBeUndefined();
+    const part = { ...noLines, creditor_short: 1000 };
+    expect(pickPayrollRun([part], 0, '2026-06-10')).toMatchObject({ garnisheeOwed: 1000, totalRequired: 1000 });
   });
   it('O2: a confirmed file of an earlier approval, the run approved again higher: what the file left unpaid is owed', () => {
     const reapproved = run({ pay_date: '2026-06-25', bank_paid_on: '2026-06-25', bank_file_id: 'f', employee_owed: '5000' });

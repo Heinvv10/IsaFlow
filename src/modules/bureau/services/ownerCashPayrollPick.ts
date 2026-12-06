@@ -129,6 +129,9 @@ function paidBasisOf(r: PayrollRunRow, asAt: string | undefined): { basis: PaidB
   if (r.status === 'paid') return { basis: 'recorded', on: day(r.paid_on) };
   const bank = day(r.bank_paid_on);
   if (asAt !== undefined && bank !== null && bank <= asAt) return { basis: 'bank_file', on: bank };
+  // A confirmed file whose action date is still ahead (the bank pays on that day) has not paid yet: the net pay is still
+  // owed, and the payday inference below must not say otherwise (review of 6aacb8ec, major 1).
+  if (asAt !== undefined && bank !== null && bank > asAt) return null;
   const payDay = day(r.pay_date);
   if (asAt !== undefined && payDay !== null && payDay < asAt && (r.final === true || r.disbursed === true)) return { basis: 'inferred', on: payDay };
   return null;
@@ -154,7 +157,14 @@ function owedOf(r: PayrollRunRow, asAt: string | undefined): {
   // paid, all of it; once the net pay has left, what a confirmed file's creditor lines did not pay (a typed-reference
   // Mark paid leaves the payable open, so all of it).
   const garnAll = Math.max(0, num(r.garnishee));
-  const garnishee = !paid || r.bank_file_id == null || r.creditor_short == null ? garnAll : Math.min(garnAll, Math.max(0, num(r.creditor_short)));
+  // Review of 6aacb8ec, major 2: nothing clears the garnishee of a run whose creditor payment is not known, so it must not
+  // be counted for ever. `inferred`: assumed paid with the net pay. A typed-reference Mark paid, or a confirmed file with no
+  // creditor lines (its shortfall is unknown): counted until the month's EMP201 date, then dropped with the statutory window.
+  const pastWindow = asAt !== undefined && asAt > emp201Due(r);
+  const garnishee = !paid ? garnAll
+    : basis!.basis === 'inferred' ? 0
+    : r.bank_file_id != null && r.creditor_short != null ? Math.min(garnAll, Math.max(0, num(r.creditor_short)))
+    : pastWindow ? 0 : garnAll;
   if (!paid) return { owed: r2(num(r.total_net) + paye + other + garnishee), paye, credit, paid, basis, garnishee };
   // What a confirmed file left unpaid to employees (a re-approval at other figures, review O2) replaces the off-cycle snapshot's gap.
   const above = r.bank_file_id != null && r.employee_owed != null ? Math.max(0, num(r.employee_owed))

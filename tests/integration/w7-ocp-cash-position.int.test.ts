@@ -32,10 +32,21 @@ async function confirmedFile(c: PoolClient, t: Tenant, runId: string, actionDate
   const cents = Number((await c.query('SELECT round(net_pay * 100)::bigint AS c FROM payroll_run_lines WHERE run_id = $1', [runId])).rows[0].c);
   const file = String((await c.query(
     `INSERT INTO payroll_bank_files (company_id, run_id, layout, sha256, line_count, total_cents, action_date, run_approved_at, created_by)
-     SELECT company_id, id, 'fnb_obe_2023_02', repeat('e', 64), 1, $2, $3::date, COALESCE(approved_at, approval_grandfathered_at), 'x'
+     SELECT company_id, id, 'fnb_obe_2023_02', md5(random()::text) || md5(random()::text), 1, $2, $3::date, COALESCE(approved_at, approval_grandfathered_at), 'x'
        FROM payroll_run_headers WHERE id = $1 RETURNING id`, [runId, cents, actionDate])).rows[0].id);
   await c.query('INSERT INTO payroll_bank_file_items (company_id, file_id, employee_id, amount_cents) VALUES ($1, $2, $3, $4)', [t.company, file, t.employee, cents]);
   await c.query("UPDATE payroll_bank_files SET status = 'confirmed' WHERE id = $1", [file]);
+}
+
+/** Company B's CONFIRMED file naming company A's run id (synthetic: FKs and guards off, rolled back): it would be read as A's if the reader's company_id predicate were dropped. */
+async function foreignConfirmedFile(c: PoolClient, b: Tenant, aRunId: string, actionDate: string): Promise<void> {
+  await c.query("SET LOCAL session_replication_role = 'replica'");
+  await c.query('ALTER TABLE payroll_bank_files DISABLE TRIGGER USER');
+  await c.query(
+    `INSERT INTO payroll_bank_files (company_id, run_id, layout, sha256, line_count, total_cents, action_date, run_approved_at, status, created_by, confirmed_by, confirmed_at)
+     VALUES ($1, $2, 'fnb_obe_2023_02', md5(random()::text) || md5(random()::text), 1, 1, $3::date, now(), 'confirmed', 'x', 'x', now())`, [b.company, aRunId, actionDate]);
+  await c.query('ALTER TABLE payroll_bank_files ENABLE TRIGGER USER');
+  await c.query("SET LOCAL session_replication_role = 'origin'");
 }
 
 const at = (t: Tenant, cash = 1_000_000) => () => getOwnerCashPosition(t.company, cash, NOW, { payroll: true });
@@ -59,12 +70,13 @@ describe('a run marked paid by a typed reference', () => {
 
 describe('a confirmed salary bank file is the evidence when the run is not marked paid', () => {
   it('reopened after payday (L1): the file the bank accepted still says the net pay left', async () => {
+    // Payday 15 May is behind the window's 20 May (REGULAR's 25 May was still ahead, so this was not "after payday").
     const got = await twoRunsInMonth(pool, A, async (c) => {
-      const id = await seedRun(c, A, REGULAR);
-      await confirmedFile(c, A, id, '2026-05-19');
+      const id = await seedRun(c, A, { ...REGULAR, runDate: '2026-05-15', noRunDate: false });
+      await confirmedFile(c, A, id, '2026-05-15');
       await c.query("UPDATE payroll_run_headers SET status = 'calculated', approved_at = NULL WHERE id = $1", [id]);
     }, at(A));
-    expect(got.payroll).toMatchObject({ status: 'estimated', paidBasis: 'bank_file', paidOn: '2026-05-19', totalRequired: 2000 });
+    expect(got.payroll).toMatchObject({ status: 'estimated', paidBasis: 'bank_file', paidOn: '2026-05-15', totalRequired: 2000 });
   });
   it('a file whose action date is still ahead has not paid: the full run is owed', async () => {
     const got = await twoRunsInMonth(pool, A, async (c) => { await confirmedFile(c, A, await seedRun(c, A, REGULAR), '2026-05-25'); }, at(A));
@@ -74,8 +86,9 @@ describe('a confirmed salary bank file is the evidence when the run is not marke
   it('another tenant\'s confirmed file (10x the amounts) changes nothing here, and its own figure is its own', async () => {
     let bPaid = 0;
     const a = await twoRunsInMonth(pool, A, async (c) => {
-      await seedRun(c, A, REGULAR);
+      const mine = await seedRun(c, A, REGULAR);
       const other = await seedRun(c, B, REGULAR_10X);
+      await foreignConfirmedFile(c, B, mine, '2026-05-19'); // B's file also names A's run id: still not A's
       await confirmedFile(c, B, other, '2026-05-19');
       bPaid = Number((await c.query('SELECT count(*)::int AS n FROM payroll_bank_files WHERE run_id = $1', [other])).rows[0].n);
     }, at(A));
@@ -133,8 +146,9 @@ describe('garnishee creditors are cash the run needs (O1)', () => {
   });
   it('another tenant\'s garnishees (10x) never reach this company\'s figure', async () => {
     const got = await twoRunsInMonth(pool, A, async (c) => {
-      await seedRun(c, A, REGULAR);
+      const mine = await seedRun(c, A, REGULAR);
       await garnishee(c, B, await seedRun(c, B, REGULAR_10X), 30000);
+      await garnishee(c, B, mine, 30000); // B's deduction names A's run id: still not A's
     }, at(A));
     expect(got.payroll).toMatchObject({ totalRequired: 20000 });
     expect(got.payroll!.garnisheeOwed).toBeUndefined();
@@ -164,6 +178,26 @@ describe('garnishee creditors are cash the run needs (O1)', () => {
   });
 });
 
+describe('a garnishee nothing clears does not count for ever (review of 6aacb8ec, major 2)', () => {
+  const LATE = new Date('2026-06-10T10:00:00Z'); // after May's EMP201 date (5 June)
+  it('a manual-EFT run (inferred paid) with R3 000 of garnishees: nothing is owed on 10 June', async () => {
+    const got = await twoRunsInMonth(pool, A, async (c) => {
+      await garnishee(c, A, await seedRun(c, A, { ...REGULAR, runDate: '2026-05-15', noRunDate: false }), 3000);
+    }, () => getOwnerCashPosition(A.company, 1_000_000, LATE, { payroll: true }));
+    expect(got.payroll!.garnisheeOwed).toBeUndefined();
+    expect(got.payroll).toMatchObject({ totalRequired: 0 });
+  });
+  it('a typed-reference run: the garnishee counts in May and not on 10 June', async () => {
+    const seed = async (c: PoolClient) => {
+      const id = await seedRun(c, A, { ...REGULAR, status: 'paid', approvedAt: REGULAR.runDate });
+      await c.query("UPDATE payroll_run_headers SET paid_on = '2026-05-19', paid_reference = 'EFT 1' WHERE id = $1", [id]);
+      await garnishee(c, A, id, 3000);
+    };
+    expect((await twoRunsInMonth(pool, A, seed, at(A))).payroll).toMatchObject({ garnisheeOwed: 3000 });
+    expect((await twoRunsInMonth(pool, A, seed, () => getOwnerCashPosition(A.company, 1_000_000, LATE, { payroll: true }))).payroll!.garnisheeOwed).toBeUndefined();
+  });
+});
+
 describe('a confirmed file of an earlier approval, the run approved again higher (O2)', () => {
   it('what the file left unpaid to the employee is owed, not nothing', async () => {
     const got = await twoRunsInMonth(pool, A, async (c) => {
@@ -182,6 +216,6 @@ describe('one confirmed file per run (review: the bank_file_id subquery is bound
       await confirmedFile(c, A, id, '2026-05-19');
       await c.query('SAVEPOINT second');
       await confirmedFile(c, A, id, '2026-05-20');
-    }, at(A))).rejects.toThrow(/payroll_bank_files_one_live_per_run|duplicate key|already/i);
+    }, at(A))).rejects.toThrow(/payroll_bank_files_one_live_per_run/);
   });
 });

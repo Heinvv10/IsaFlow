@@ -235,6 +235,11 @@ describe('shapeAttention: salary shortfall', () => {
     expect(detail({ paidBasis: 'bank_file', paidOn: '2026-11-25' })).toMatch(/\)\. Net pay was paid: its salary bank file was confirmed\.$/);
     expect(detail({ paidBasis: 'inferred', paidOn: '2026-11-25' })).toMatch(/\)\. Net pay is assumed paid on its pay date; mark the run paid to confirm\.$/);
     expect(detail({})).not.toMatch(/Net pay/);
+    // A reopened run (status estimated) whose bank file was confirmed: no "not approved yet" beside "Net pay was paid".
+    const reopened = detail({ status: 'estimated', paidBasis: 'bank_file', paidOn: '2026-11-25' });
+    expect(reopened).not.toMatch(/not approved yet/);
+    expect(reopened).toMatch(/Net pay was paid: its salary bank file was confirmed\.$/);
+    expect(detail({ status: 'estimated' })).toMatch(/Estimate: the run is not approved yet\./);
   });
 
   it('no row for a run with no totals yet, even when cash is negative', () => {
