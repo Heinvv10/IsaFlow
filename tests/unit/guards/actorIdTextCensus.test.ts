@@ -49,7 +49,7 @@ const NON_ACTOR_UUID_BINDS: ReadonlySet<string> = new Set([
   // wave 6 BF: salary bank files, the paying GL account, the file's employees
   'fileId', 'holder.account.id', 'pay.employeeIds',
   // wave 7 GC2: the creditor journal a confirm posts, the creditor lines' employees and orders
-  'creditorJournalId', 'c.employeeIds', 'c.orderIds',
+  'creditorJournalId', 'c.employeeIds', 'c.orderIds', 'String(run.journal_entry_id)',
   // wave 6 GA: garnishee orders, their payable account, a run's deductions
   'orderId', 'payable.id', 'rows.map((r) => r.orderId)', 'rows.map((r) => r.employeeId)',
   // wave 6 EFa: a tax return version's row id
@@ -117,7 +117,7 @@ const SITES: Readonly<Record<string, Readonly<Record<number, string>>>> = {
   },
   // The IRP5 lump sum's payer (a tax directive payment's paid_by), an output key: not a header column.
   ['src/lib/mcp/tools/payrollSars.ts']: { 201: 'amount: l.amount, paye: l.paye, paye_code: l.payeCode, paid_by: l.paidBy,' },
-  [`${S}payroll/payrollRunReopen.ts`]: { 113: 'approved_by = NULL,          -- no longer approved; lines_confirmed_at stays (migration 718)' },
+  [`${S}payroll/payrollRunReopen.ts`]: { 139: 'approved_by = NULL,          -- no longer approved; lines_confirmed_at stays (migration 718)' },
   // Wave 6 BF: payroll_bank_files.created_by is TEXT, restamped by its trigger from the session user (999h).
   [`${S}payroll/payrollBankFileService.ts`]: {
     133: 'INSERT INTO payroll_bank_files (company_id, run_id, format, layout, sha256, line_count, total_cents, action_date, run_approved_at, created_by)',

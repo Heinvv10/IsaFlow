@@ -189,7 +189,10 @@ describe('B5 below the service, and the Demo reseed as a NOSUPERUSER owner', () 
       try {
         // The company-fixed trigger (review #1911 MEDIUM) now refuses the move first; the D3 rule refused the paid step
         // before it existed (mutation proof at 821e81a88a). Either way nothing is written.
-        await expect(attempt()).rejects.toThrow(/company is fixed|only with its payroll journal in force/);
+        // Since 1054 (RH, W10) the pay run's row policy no longer admits the run in the other company's context, so the
+        // move can also match no row and raise nothing: it is then a no-op. Either way the row assertion below holds.
+        const err = await attempt().then(() => null, (e: unknown) => e as Error);
+        if (err) expect(err.message).toMatch(/company is fixed|company are fixed|only with its payroll journal in force/);
       } finally {
         await cl.query('ROLLBACK').catch(() => undefined);
         await cl.end();
@@ -222,7 +225,9 @@ describe('B5 below the service, and the Demo reseed as a NOSUPERUSER owner', () 
         await cl.query('UPDATE payroll_run_headers SET company_id = $2 WHERE id = $1', [run, c.company]); // 3: back
         await cl.query('COMMIT');
       };
-      await expect(bounce()).rejects.toThrow(/a pay run's company is fixed/);
+      // Step 1 is refused or, since 1054 (RH, W10) narrowed the row policy, matches no row; the row assertion below holds either way.
+      const err = await bounce().then(() => null, (e: unknown) => e as Error);
+      if (err) expect(err.message).toMatch(/a pay run's company is fixed|company are fixed/);
     } finally {
       await cl.query('ROLLBACK').catch(() => undefined);
       await cl.end();

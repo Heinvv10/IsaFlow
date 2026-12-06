@@ -13,7 +13,7 @@ import { judgeCreditorConfirm } from '@/modules/accounting/services/payroll/payr
 import { readCreditorPayments } from '@/modules/accounting/services/payroll/payrollBankFileCreditors';
 import { PayrollBankFileRefusal } from '@/modules/accounting/services/payroll/payrollBankFileStatus';
 
-const RUN = { period_year: 2026, period_month: 11, pay_frequency: 'monthly', run_kind: 'regular', off_cycle_reason: null, run_date: null, period_end: '2026-11-30' };
+const RUN = { journal_entry_id: 'je-1', period_year: 2026, period_month: 11, pay_frequency: 'monthly', run_kind: 'regular', off_cycle_reason: null, run_date: null, period_end: '2026-11-30' };
 const item = (o: Partial<Record<string, unknown>> = {}) => ({
   cents: '1000000', creditor_name: 'Acme Credit', employee_number: 'E1', payable: 'pay-1', changed: false, payable_active: true,
   action_date: '2026-11-25', applied_cents: String(o.cents ?? '1000000'), ...o,
