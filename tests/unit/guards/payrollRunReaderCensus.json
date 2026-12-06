@@ -76,7 +76,7 @@
   ],
   "pages/api/payroll/irp5/summary.ts": [
    {"line":101,"text":"JOIN payroll_run_headers prh ON prh.id = prl.run_id","class":"S","owner":"FQb1","why":"tax-year sum per employee"},
-   {"line":120,"text":"FROM   payroll_employee_components pec","class":"S","owner":"FQb1","why":"current assignments as at CURRENT_DATE; no run"}
+   {"line":133,"text":"FROM   payroll_employee_components pec","class":"S","owner":"FQb1","why":"current assignments as at CURRENT_DATE; no run"}
   ],
   "src/lib/mcp/tools/payrollSars.ts": [
    {"line":47,"text":"'The UIF split is an approximation. payroll_run_headers stores a single combined employee-plus-employer total, so this halves it. Where the two halves genuinely differ — an employee over the UIF ceiling, or one excluded from UIF — the split will be wrong even though the combined total is right. ' +","class":"L","owner":"FQb1","why":"tool description text"}
@@ -201,7 +201,7 @@
    {"line":49,"text":"JOIN payroll_run_headers h ON h.id = f.run_id AND h.company_id = f.company_id","class":"S","owner":"FQb1","why":"bank file by id, joined to its own run by run id"}
   ],
   "src/modules/accounting/services/payroll/payrollBankFileCreditorJournal.ts": [
-   {"line":92,"text":"FROM payroll_run_headers WHERE id = ${runId}::uuid AND company_id = ${companyId}::uuid","class":"S","owner":"FQb1","why":"GC2: the file's own run by id, for its journal description"}
+   {"line":123,"text":"FROM payroll_run_headers WHERE id = ${runId}::uuid AND company_id = ${companyId}::uuid","class":"S","owner":"FQb1","why":"GC2: the file's own run by id, for its journal description"}
   ],
   "src/modules/accounting/services/payroll/payrollBankFileJudge.ts": [
    {"line":48,"text":"FROM payroll_bank_files f JOIN payroll_run_headers h ON h.id = f.run_id AND h.company_id = f.company_id","class":"S","owner":"FQb1","why":"the run's live bank files, by run id"},
@@ -209,14 +209,14 @@
    {"line":156,"text":"FROM payroll_run_headers h","class":"S","owner":"FQc","why":"FQc converted (R): by run id; the journal description required is runJournalDescriptionOf the run (its kind and pay date)"}
   ],
   "src/modules/accounting/services/payroll/payrollBankFileService.ts": [
-   {"line":62,"text":"FROM payroll_run_headers WHERE id = ${runId}::uuid AND company_id = ${companyId}::uuid","class":"S","owner":"FQb1","why":"lock and read the run by id"},
-   {"line":124,"text":"FROM payroll_run_headers h WHERE h.id = ${runId}::uuid AND h.company_id = ${companyId}::uuid","class":"S","owner":"FQb1","why":"file insert from the run by id"}
+   {"line":68,"text":"FROM payroll_run_headers WHERE id = ${runId}::uuid AND company_id = ${companyId}::uuid","class":"S","owner":"FQb1","why":"lock and read the run by id"},
+   {"line":136,"text":"FROM payroll_run_headers h WHERE h.id = ${runId}::uuid AND h.company_id = ${companyId}::uuid","class":"S","owner":"FQb1","why":"file insert from the run by id"}
   ],
   "src/modules/accounting/services/payroll/payrollBankFileSettlement.ts": [
-   {"line":30,"text":"FROM payroll_run_lines l JOIN payroll_run_headers h ON h.id = l.run_id AND h.company_id = ${companyId}::uuid","class":"S","owner":"FQb1","why":"the run's lines, by run id"}
+   {"line":32,"text":"FROM payroll_run_lines l JOIN payroll_run_headers h ON h.id = l.run_id AND h.company_id = ${companyId}::uuid","class":"S","owner":"FQb1","why":"the run's lines, by run id"}
   ],
   "src/modules/accounting/services/payroll/payrollBankFileStatus.ts": [
-   {"line":81,"text":"JOIN payroll_run_headers h ON h.id = f.run_id AND h.company_id = f.company_id","class":"S","owner":"FQb1","why":"list the run's files, by run id"}
+   {"line":93,"text":"JOIN payroll_run_headers h ON h.id = f.run_id AND h.company_id = f.company_id","class":"S","owner":"FQb1","why":"list the run's files, by run id"}
   ],
   "src/modules/accounting/services/payroll/payrollBatchPost.ts": [
    {"line":106,"text":"UPDATE payroll_batches","class":"S","owner":"FQb1","why":"batch write by id (a batch is not a run)"},
@@ -474,13 +474,13 @@
    {"line":172,"text":"OR EXISTS (SELECT 1 FROM payroll_run_directive_uses u WHERE u.company_id = h.company_id AND u.run_id = h.id AND u.employee_id = ${employeeId}::uuid))","class":"S","owner":"FQb1","why":"directive uses by run id"}
   ],
   "src/modules/accounting/services/payroll/payrollRunReopen.ts": [
-   {"line":111,"text":"UPDATE payroll_run_headers h","class":"S","owner":"FQb1","why":"write by run id"}
+   {"line":137,"text":"UPDATE payroll_run_headers h","class":"S","owner":"FQb1","why":"write by run id"}
   ],
   "src/modules/accounting/services/payroll/payrollRunMarkPaid.ts": [
-   {"line":76,"text":"UPDATE payroll_run_headers","class":"S","owner":"FQb1","why":"wave 7 MP: mark paid, a write by run id (predicated on status approved)"}
+   {"line":82,"text":"UPDATE payroll_run_headers","class":"S","owner":"FQb1","why":"wave 7 MP: mark paid, a write by run id (predicated on status approved)"}
   ],
   "src/modules/accounting/services/payroll/payrollRunMarkPaidJudge.ts": [
-   {"line":89,"text":"FROM payroll_run_headers h","class":"S","owner":"FQb1","why":"wave 7 MP: the run's own journal and approval day, a read by run id"}
+   {"line":93,"text":"FROM payroll_run_headers h","class":"S","owner":"FQb1","why":"wave 7 MP: the run's own journal and approval day, a read by run id"}
   ],
   "src/modules/accounting/services/payroll/payrollRunRowWrite.ts": [
    {"line":53,"text":"await tx`DELETE FROM payroll_employee_components WHERE id = ${rowId}::uuid AND employee_id = ${employeeId}::uuid`;","class":"S","owner":"FQb1","why":"assignment delete by id"},
@@ -673,7 +673,7 @@
    {"line":102,"text":"JOIN payroll_run_headers h ON h.id = d.run_id AND h.company_id = d.company_id","class":"S","owner":"FQb1","why":"GA: by each deduction's run id: a sum over the runs not yet approved"}
   ],
   "src/modules/accounting/services/payroll/payrollGarnisheeRun.ts": [
-   {"line":93,"text":"FROM payroll_run_headers h","class":"S","owner":"FQb1","why":"GA: by run id; the run's own period_start/period_end and calculated_at (stale-order refusal, rev #1574 M2), right for any frequency"}
+   {"line":133,"text":"FROM payroll_run_headers h","class":"S","owner":"FQb1","why":"GA: by run id; the run's own period_start/period_end and calculated_at (stale-order refusal, rev #1574 M2), right for any frequency"}
   ]
  }
 }

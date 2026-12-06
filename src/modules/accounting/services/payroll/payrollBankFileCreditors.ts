@@ -65,6 +65,10 @@ export async function readCreditorPayments(companyId: string, runId: string): Pr
     const account = String(r.creditor_account_number);
     if (account.length > 11) { problems.push(`${label}: the creditor account number has more than 11 digits, which a bank file cannot carry`); continue; }
     if (!ACB_TYPES.has(String(r.creditor_account_type))) { problems.push(`${label}: account type '${String(r.creditor_account_type)}' cannot be paid by bank file`); continue; }
+    // A partly-filled snapshot (a NULL name, branch or version token) would be written as the text 'null'.
+    if (r.creditor_bank_name == null || r.creditor_branch_code == null || r.set_at == null) {
+      problems.push(`${label}: the garnishee order's creditor bank details are incomplete (bank name, branch code or when they were set is missing)`); continue;
+    }
     const role = r.setter_role == null ? null : String(r.setter_role);
     if (role !== 'owner' && role !== 'admin') {
       warnings.push(`${label}: the creditor bank details (account ending ${account.slice(-4)}, ${formatCents(cents)}) were entered by `

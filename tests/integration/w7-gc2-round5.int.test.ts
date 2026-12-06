@@ -22,6 +22,7 @@ import { act, bank, cleanup, enable, generate, payingAccount, reason, voidNotSen
 interface T { r: R; emp: string; ord: string }
 let a: T;
 let b: T;
+let d: T;
 const TODAY = todayInSast();
 const BANK = { bankName: 'First National Bank', branchCode: '250655', accountNumber: '62001234567', accountType: 'cheque', accountHolder: 'Acme Credit Ltd' };
 
@@ -82,9 +83,10 @@ async function tenant(name: string, account: string): Promise<T> {
 beforeAll(async () => {
   a = await tenant('w7-gc2-round5', '4071234568');
   b = await tenant('w7-gc2-round5-b', '4071234569');
+  d = await tenant('w7-gc2-round5-d', '4071234560');
 }, 240_000);
 afterAll(async () => {
-  for (const t of [a, b].filter(Boolean)) {
+  for (const t of [a, b, d].filter(Boolean)) {
     const { r } = t;
     await r.pool.query("UPDATE fiscal_periods SET status = 'open' WHERE company_id = $1 AND status <> 'open'", [r.company]);
     await r.pool.query('DELETE FROM payroll_bank_file_items WHERE company_id = $1', [r.company]);
@@ -207,5 +209,54 @@ describe('MAJOR: 1057 confirms a creditor file only with a journal that debits t
 
     await confirmWith(await journal(payable, netAccount));
     expect((await r.pool.query('SELECT status FROM payroll_bank_files WHERE id = $1', [file])).rows[0]!.status).toBe('confirmed');
+  }, 300_000);
+});
+
+describe('MONEY SAFETY: a confirmed file\'s creditor journal is refused by the bank-file rule before any run lookup', () => {
+  it('on a reopened run that links the creditor journal, the reversal is refused with the bank-file message (not allowed by the run branch)', async () => {
+    const { run, file } = await generated(d, 3);
+    expect((await act(d.r, run, file, 'confirm', { body: {} })).statusCode).toBe(200);
+    const creditor = String((await d.r.pool.query('SELECT creditor_journal_id FROM payroll_bank_files WHERE id = $1', [file])).rows[0]!.creditor_journal_id);
+    expect((await d.r.api.reopen(run)).statusCode).toBe(200); // confirmed: allowed, the paid instalment stays counted
+    expect((await header(d, run)).status).toBe('calculated');
+    // Make the run branch of the guard match the creditor journal (a run that links it): the run is reopened, so that
+    // branch would allow the reversal. Superuser, guards off for this statement only, put back after.
+    const original = String((await header(d, run)).journal_entry_id);
+    await d.r.pool.query('ALTER TABLE payroll_run_headers DISABLE TRIGGER USER');
+    try {
+      await d.r.pool.query('UPDATE payroll_run_headers SET journal_entry_id = $2 WHERE id = $1', [run, creditor]);
+      const res = await d.r.api.reverse(creditor);
+      expect(res.statusCode, JSON.stringify(res.body)).toBeGreaterThanOrEqual(400);
+      expect(res.statusCode).toBeLessThan(500);
+      expect(JSON.stringify(res.body)).toContain('records the payment of garnishee creditors by a salary bank file the bank accepted');
+      expect((await d.r.pool.query('SELECT 1 FROM gl_journal_entries WHERE reversal_of_id = $1', [creditor])).rowCount).toBe(0);
+    } finally {
+      await d.r.pool.query('UPDATE payroll_run_headers SET journal_entry_id = $2 WHERE id = $1', [run, original]);
+      await d.r.pool.query('ALTER TABLE payroll_run_headers ENABLE TRIGGER USER');
+    }
+  }, 300_000);
+});
+
+describe('a creditor snapshot with a missing bank name is refused by name, not a 500', () => {
+  it('generate answers 409 CREDITORS_NOT_PAYABLE naming the order when its bank name is NULL (it was written as the text "null")', async () => {
+    const run = await d.r.calculatedRun(4, 2026);
+    expect((await d.r.api.approve(run)).statusCode).toBe(200);
+    expect(await applied(d, run)).toBe(10000);
+    // The table's CHECK makes a NULL name impossible while an account number is set; lift it for this test only (put back after).
+    const def = String((await d.r.pool.query(
+      "SELECT pg_get_constraintdef(oid) AS def FROM pg_constraint WHERE conname = 'payroll_garnishee_orders_creditor_bank' AND conrelid = 'payroll_garnishee_orders'::regclass")).rows[0]!.def);
+    await d.r.pool.query('ALTER TABLE payroll_garnishee_orders DISABLE TRIGGER USER');
+    await d.r.pool.query('ALTER TABLE payroll_garnishee_orders DROP CONSTRAINT payroll_garnishee_orders_creditor_bank');
+    try {
+      await d.r.pool.query('UPDATE payroll_garnishee_orders SET creditor_bank_name = NULL WHERE id = $1', [d.ord]);
+      const g = await generate(d.r, run, { actionDate: TODAY });
+      expect([g.statusCode, reason(g)], JSON.stringify(g.body)).toEqual([409, 'CREDITORS_NOT_PAYABLE']);
+      expect(JSON.stringify(g.body)).toContain('Acme Credit');
+      expect((await d.r.pool.query('SELECT count(*)::int AS n FROM payroll_bank_files WHERE run_id = $1', [run])).rows[0]!.n).toBe(0);
+    } finally {
+      await d.r.pool.query("UPDATE payroll_garnishee_orders SET creditor_bank_name = 'First National Bank' WHERE id = $1", [d.ord]);
+      await d.r.pool.query(`ALTER TABLE payroll_garnishee_orders ADD CONSTRAINT payroll_garnishee_orders_creditor_bank ${def}`);
+      await d.r.pool.query('ALTER TABLE payroll_garnishee_orders ENABLE TRIGGER USER');
+    }
   }, 300_000);
 });

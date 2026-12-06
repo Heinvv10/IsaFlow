@@ -151,9 +151,13 @@ async function judge(companyId: string, rootId: string, db: TxSql): Promise<stri
   const chain = await readJournalChain(companyId, rootId, db);
   const root = chain?.journals[0];
   if (!chain || !root) return null;
+  // First, before any run lookup: a creditor journal's description ("..., payroll 2026-11") can match a run key, and the
+  // run branch would then let it be reversed on a reopened run (the payable opens while the order's balance counts it).
+  const creditor = await bankFileCreditorRefusal(companyId, rootId, db);
+  if (creditor) return creditor;
   const run = await payRunOf(companyId, rootId, root.description, db);
   if (!run) {
-    return (await bankFileCreditorRefusal(companyId, rootId, db)) ?? (await directiveRevival(companyId, rootId, root.description, db))
+    return (await directiveRevival(companyId, rootId, root.description, db))
       ?? etiPeriodReversalRefusal(companyId, root);
   }
   const numbers = chain.journals.map((j) => j.entryNumber).join(', ');
@@ -208,10 +212,13 @@ export async function refuseReversalAgainstPayRun(
   const chain = await readJournalChain(companyId, rootId);
   const root = chain?.journals[0];
   if (!root) return null;
+  // First, before any run lookup (see judge): a confirmed file's creditor journal is never reversed, whatever run its description names.
+  const creditor = await bankFileCreditorRefusal(companyId, rootId, sql);
+  if (creditor) throw new PayrollJournalReversalRefusedError(creditor);
   const run = await payRunOf(companyId, rootId, root.description, sql);
   if (!run) {
     // No run lock to take: a directive payment's chain only ever goes from in force to out.
-    const refusal = (await bankFileCreditorRefusal(companyId, rootId, sql)) ?? (await directiveRevival(companyId, rootId, root.description, sql))
+    const refusal = (await directiveRevival(companyId, rootId, root.description, sql))
       ?? await etiPeriodReversalRefusal(companyId, root);
     if (refusal) throw new PayrollJournalReversalRefusedError(refusal);
     return null;
