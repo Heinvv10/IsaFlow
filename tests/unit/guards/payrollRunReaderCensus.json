@@ -677,10 +677,10 @@
    {"line":87,"text":"FROM payroll_run_lines l JOIN payroll_run_headers h ON h.id = l.run_id","class":"S","owner":"OC","why":"this run's own lines, by id (each employee's gross against what was last approved)"}
   ],
   "src/modules/accounting/services/payroll/payrollRunCancel.ts": [
-   {"line":34,"text":"OR EXISTS (SELECT 1 FROM payroll_run_directive_uses d WHERE d.run_id = h.id AND d.company_id = h.company_id)","class":"S","owner":"OC","why":"EXISTS by run id: the run being cancelled carries a directive use"},
-   {"line":36,"text":"OR EXISTS (SELECT 1 FROM payroll_loan_payments p WHERE p.run_id = h.id)) AS ever_approved","class":"S","owner":"OC","why":"EXISTS by run id: the run being cancelled carries a loan payment"},
-   {"line":37,"text":"FROM payroll_run_headers h","class":"S","owner":"OC","why":"the run being cancelled, by id, FOR UPDATE"},
-   {"line":51,"text":"UPDATE payroll_run_headers","class":"S","owner":"OC","why":"writes the run being cancelled, by id"}
+   {"line":43,"text":"OR EXISTS (SELECT 1 FROM payroll_run_directive_uses d WHERE d.run_id = h.id AND d.company_id = h.company_id)","class":"S","owner":"OC","why":"EXISTS by run id: the run being cancelled carries a directive use"},
+   {"line":45,"text":"OR EXISTS (SELECT 1 FROM payroll_loan_payments p WHERE p.run_id = h.id)) AS ever_approved","class":"S","owner":"OC","why":"EXISTS by run id: the run being cancelled carries a loan payment"},
+   {"line":46,"text":"FROM payroll_run_headers h","class":"S","owner":"OC","why":"the run being cancelled, by id, FOR UPDATE"},
+   {"line":65,"text":"UPDATE payroll_run_headers","class":"S","owner":"OC","why":"writes the run being cancelled, by id"}
   ],
   "src/modules/accounting/services/payroll/payrollRunCancelEvidence.ts": [
    {"line":56,"text":"(EXISTS (SELECT 1 FROM payroll_run_directive_uses d WHERE d.run_id = h.id AND d.company_id = h.company_id)","class":"S","owner":"CX","why":"wave 7 CX: EXISTS by run id: the run being cancelled carries a directive use (approval evidence)"},
@@ -699,12 +699,6 @@
   "src/modules/accounting/services/payroll/payrollGarnisheeOrders.ts": [
    {"line":99,"text":"JOIN payroll_run_headers h ON h.id = d.run_id AND h.company_id = d.company_id","class":"S","owner":"FQb1","why":"GA: by each deduction's run id: a sum over the approved/paid runs (rev #1574 L3)"},
    {"line":102,"text":"JOIN payroll_run_headers h ON h.id = d.run_id AND h.company_id = d.company_id","class":"S","owner":"FQb1","why":"GA: by each deduction's run id: a sum over the runs not yet approved"}
-  ],
-  "src/modules/accounting/services/payroll/payrollGarnisheeMonth.ts": [
-   {"line":34,"text":"SELECT 1 FROM payroll_run_headers me","class":"S","owner":"GT","why":"wave 7 GT: the run being costed or approved, by id"},
-   {"line":35,"text":"JOIN payroll_run_headers h2 ON h2.company_id = me.company_id AND h2.id <> me.id","class":"S","owner":"GT","why":"an EXISTS over every OTHER final monthly run of its month (payRunFinalSql) holding a deduction for the order: correct with several runs a month"},
-   {"line":44,"text":"SELECT 1 FROM payroll_run_headers me","class":"S","owner":"GT","why":"review #1939 D3: the run being costed or approved, by id"},
-   {"line":45,"text":"JOIN payroll_run_headers h2 ON h2.company_id = me.company_id AND h2.id <> me.id","class":"S","owner":"GT","why":"an EXISTS over every OTHER monthly run of its month, final or not, with a confirmed bank-file creditor line for the order: correct with several runs a month"}
   ],
   "src/modules/accounting/services/payroll/payrollGarnisheeRun.ts": [
    {"line":133,"text":"FROM payroll_run_headers h","class":"S","owner":"FQb1","why":"GA: by run id; the run's own period_start/period_end and calculated_at (stale-order refusal, rev #1574 M2), right for any frequency"}
