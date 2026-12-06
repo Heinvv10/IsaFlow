@@ -1,6 +1,6 @@
 /**
  * Wave 7 PRA (W29, review #1901 M2): the run page's card for a share beside a once-off earning. It lists each employee's
- * pair with the server's sentence; an owner or admin acknowledges one (POST { employeeId }) and the list reloads; anyone
+ * pair with the server's sentence; an owner or admin acknowledges one (POST { employeeId, pairKey }) and the list reloads; anyone
  * else sees no button; a refused acknowledgement shows the server's message; with no pairs it renders nothing.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -17,7 +17,7 @@ beforeEach(() => { fetchMock.mockReset(); vi.stubGlobal('fetch', fetchMock); });
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 
 describe('RecurringShareCard', () => {
-  it('names the pair; Acknowledge posts { employeeId } and reloads', async () => {
+  it('names the pair; Acknowledge posts { employeeId, pairKey } (the key shown, review #1901 R4) and reloads', async () => {
     let acked = false;
     fetchMock.mockImplementation(async (_u: string, init?: RequestInit) => {
       if (init?.method === 'POST') { acked = true; return json(pair(true)); }
@@ -29,7 +29,7 @@ describe('RecurringShareCard', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Acknowledge for Raj Raise' }));
     expect(await screen.findByText('Acknowledged')).toBeTruthy();
     const post = fetchMock.mock.calls.find(([, init]) => init?.method === 'POST')!;
-    expect([String(post[0]), JSON.parse(String(post[1].body))]).toEqual(['/api/payroll/runs/r1/recurring-share', { employeeId: 'e1' }]);
+    expect([String(post[0]), JSON.parse(String(post[1].body))]).toEqual(['/api/payroll/runs/r1/recurring-share', { employeeId: 'e1', pairKey: 'k' }]);
   });
 
   it('shows no button to anyone but an owner or admin', async () => {

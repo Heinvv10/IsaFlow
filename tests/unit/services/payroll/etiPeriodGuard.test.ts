@@ -16,6 +16,12 @@ vi.mock('@/modules/accounting/services/payroll/payrollOffCycleGates', async (ori
   ...await orig<typeof import('@/modules/accounting/services/payroll/payrollOffCycleGates')>(),
   laterOffCycleRefusal: vi.fn(async () => null),
 }));
+// Wave 7 EL: reopen also asks whether the run's month's EMP201 is filed (its own suites: payrollReopenFiledMonth,
+// w7-el-emp201-filed-reopen); none here, so the queued sql rows reach the ETI checks under test.
+vi.mock('@/modules/accounting/services/payroll/payrollReopenFiledMonth', async (orig) => ({
+  ...await orig<typeof import('@/modules/accounting/services/payroll/payrollReopenFiledMonth')>(),
+  regularReopenFiledRefusal: vi.fn(async () => null),
+}));
 
 vi.mock('@/modules/accounting/services/payroll/payrollRunLoanComponents', () => ({
   appendLoanComponents: (components: unknown[]) => components,
@@ -145,6 +151,7 @@ describe('its callers', () => {
   it('round 3: a reopen that goes through rebooks the later run-less months of May\'s ETI period', async () => {
     vi.mocked(lockPayrollRunHeader).mockResolvedValueOnce({ id: RUN, company_id: CO, status: 'approved', period_month: 5, period_year: 2026 } as never);
     hasEti(false);
+    vi.mocked(sql).mockResolvedValueOnce([] as never); // wave 7 GC2: no generated creditor file
     vi.mocked(sql).mockResolvedValueOnce([{ id: RUN }] as never); // the reopen UPDATE
     await reopenPayrollRun({ runId: RUN, companyId: CO, userId: 'u', reason: 'fix May hours' });
     expect(rebookEtiAfterEvent).toHaveBeenCalledWith(CO, { year: 2026, month: 5 }, 'u');

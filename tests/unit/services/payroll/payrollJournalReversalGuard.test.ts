@@ -15,7 +15,11 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 
 const db = vi.hoisted(() => ({ run: null as null | Record<string, unknown>, calls: [] as unknown[][] }));
 vi.mock('@/lib/neon', () => ({
-  sql: Object.assign(vi.fn(async (_s: TemplateStringsArray, ...values: unknown[]) => { db.calls.push(values); return db.run ? [db.run] : []; }),
+  sql: Object.assign(vi.fn(async (strings: TemplateStringsArray, ...values: unknown[]) => {
+    // Wave 7 GC2: the creditor-journal check is read first and answers nothing here (no confirmed file names the journal).
+    if (strings.join('?').includes('payroll_bank_files')) return [];
+    db.calls.push(values); return db.run ? [db.run] : [];
+  }),
     { unsafe: (text: string) => ({ unsafe: text }) }),
 }));
 vi.mock('@/modules/accounting/services/payroll/payrollJournalChain', () => ({

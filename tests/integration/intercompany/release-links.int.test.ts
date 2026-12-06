@@ -26,6 +26,8 @@ const MIGRATION_1027 = readFileSync(resolve(__dirname, '../../../scripts/migrati
 // 1031 (intercompany F) redefines the messages guard, the message-document check, the allocation sender, the cap lock and the target index:
 // replayed last, so the committed replay leaves the newest bodies
 const MIGRATION_1031 = readFileSync(resolve(__dirname, '../../../scripts/migrations/sql/1031_intercompany_p6f_payment_messages.sql'), 'utf8');
+// 1059 replaces 1027's intercompany_is_loan_class (the plural subtypes): a committed re-apply of 1027 re-applies it too, or every later suite in the shard reads 1027's body
+const MIGRATION_1059 = readFileSync(resolve(__dirname, '../../../scripts/migrations/sql/1059_intercompany_loan_class_subtype_spellings.sql'), 'utf8');
 
 beforeAll(() => setup(pool), 60000);
 afterAll(() => cleanup(pool));
@@ -277,6 +279,7 @@ describe('1002 on a database that already holds rows', () => {
       await client.query(MIGRATION_1025);
       await client.query(MIGRATION_1027);
       await client.query(MIGRATION_1031);
+      await client.query(MIGRATION_1059);
       await client.query('COMMIT');
     } finally {
       client.release();

@@ -3,7 +3,7 @@
  * inside employment at its share of the period (payrollRecurringShare). The last-day reader (getEmployeeComponents) does
  * not read a recurring row that ended before the period's last day, so the earnings that ended inside employment in the
  * period are read here as well: recurring, an earning with a plain amount, ending from the period's first day to the day
- * before its last, before the employee's end date, not voided (payrollComponentService.recurringEarningsEndedInPeriod). A
+ * before its last, not voided, a leaver's row ending after their last day included (payrollComponentService.recurringEarningsEndedInPeriod). A
  * monthly leaver's own row ending on their end date is the last-day reader's in the band and not read before it (option B,
  * #1901); a weekly or fortnightly one is read whole (R3-L3). The two reads are
  * disjoint: the last-day reader takes a recurring row ending before the last day only when it ends on the employee's end date.
@@ -26,7 +26,9 @@ export async function readRunComponents(
   const ended = await recurringEarningsEndedInPeriod(employee.id, companyId, periodBoundsOf(period).start, readDate, !isMonthlyPeriod(period));
   // One reading of each row (a weekly leaver row can be both readers').
   const seen = new Set(read.map((c) => c.assignmentId));
-  return apportionRecurringRows([...read, ...ended.filter((c) => !seen.has(c.assignmentId))], employee, period);
+  const newlyRead = ended.filter((c) => !seen.has(c.assignmentId));
+  // Review #1901 R7: every row only the ended-rows reader reads (not on master) carries a share, whole when it covers the window.
+  return apportionRecurringRows([...read, ...newlyRead], employee, period, new Set(newlyRead.flatMap((c) => (c.assignmentId ? [c.assignmentId] : []))));
 }
 
 /**

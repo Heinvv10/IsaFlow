@@ -54,13 +54,18 @@ export function employedWindowOf(period: PayrollPeriod, employee: ShareEmployee)
   return start > end ? null : { start, end };
 }
 
-/** The row starts or ends strictly inside the employed window (ruling 19). */
+/** The row starts or ends strictly inside the employed window (ruling 19), or ends after a leaver's last day inside the period. */
 export function insideEmploymentEdge(period: PayrollPeriod, row: ShareRow, employee: ShareEmployee): boolean {
   const w = employedWindowOf(period, employee);
   if (!w) return false;
   const startsInside = row.effectiveFrom > w.start && row.effectiveFrom <= w.end;
   const endsInside = row.effectiveTo != null && row.effectiveTo >= w.start && row.effectiveTo < w.end;
-  return startsInside || endsInside;
+  // Review #1901 R6-M1: a leaver's row that ends AFTER their last day but before the period's last day is read by the ended-rows
+  // reader and is apportioned to the last day, never paid as an unmarked whole: its share is stamped (whole when it covers the
+  // employed window), so a once-off beside it is a pair that waits for acknowledgement. The leaver's own row (ending ON the
+  // last day) and a row running to the period's end keep today's pay.
+  const endsAfterLastDay = row.effectiveTo != null && row.effectiveFrom <= w.end && row.effectiveTo > w.end && row.effectiveTo < periodBoundsOf(period).end;
+  return startsInside || endsInside || endsAfterLastDay;
 }
 
 /** Monday to Friday days from `from` to `to`, inclusive (public holidays not excluded, as employedShareOfMonth). */
@@ -92,6 +97,22 @@ export function recurringShareOf(
   return { share: days / of, days, of, basis: calendar ? 'calendar_days' : 'working_days' };
 }
 
+/**
+ * The whole-window share (every day of the employed window) a recurring row is stamped with when it covers it. Used for a row
+ * the ended-rows reader newly reads (review #1901 R7): pay is unchanged, but the line records the row as a share, so a hand
+ * once-off earning beside it is a share-beside-once-off pair that waits for acknowledgement. Null when not employed in the period.
+ */
+export function wholeShareOf(
+  frequency: PayFrequency | UnsupportedValue, period: PayrollPeriod, employee: ShareEmployee,
+): Omit<RecurringShare, 'fullAmount'> | null {
+  const w = employedWindowOf(period, employee);
+  if (!w) return null;
+  const calendar = ((frequency === 'weekly' || frequency === 'fortnightly') && period.start != null && period.end != null)
+    || workingDays(w.start, w.end) === 0;
+  const of = calendar ? dayNumber(w.end) - dayNumber(w.start) + 1 : workingDays(w.start, w.end);
+  return { share: 1, days: of, of, basis: calendar ? 'calendar_days' : 'working_days' };
+}
+
 /** A row this release apportions: a recurring earning with a plain amount and its dates read. */
 export function isApportionable(c: Pick<EmployeeComponent, 'isRecurring' | 'quantity' | 'percentOfRfi' | 'dbMemberCategoryFactor'>
   & { component: { componentType: string } }): boolean {
@@ -107,6 +128,8 @@ export function isApportionable(c: Pick<EmployeeComponent, 'isRecurring' | 'quan
  */
 export function apportionRecurringRows(
   components: EmployeeComponent[], employee: ShareEmployee & { payFrequency: PayFrequency | UnsupportedValue }, period: PayrollPeriod,
+  /** Assignment ids the ended-rows reader newly read: each carries a share even when it covers the whole window (review #1901 R7). */
+  stamp: ReadonlySet<string> = new Set(),
 ): EmployeeComponent[] {
   const out: EmployeeComponent[] = [];
   const tiles = new Map<string, { full: number; days: number; of: number; rounded: number; last: number; same: boolean; spans: Array<[string, string]> }>();
@@ -119,7 +142,13 @@ export function apportionRecurringRows(
     const share = isApportionable(c) && c.effectiveFrom !== undefined
       ? recurringShareOf(employee.payFrequency, period, { effectiveFrom: c.effectiveFrom, effectiveTo: c.effectiveTo ?? null }, employee)
       : null;
-    if (!share) { out.push(c); continue; }
+    if (!share) {
+      // A row the ended-rows reader newly reads and pays whole (a weekly leaver's own row, a row spanning the window): the same pay
+      // as before, recorded as a whole share so the share-beside-once-off gate sees it.
+      const whole = c.assignmentId && stamp.has(c.assignmentId) && isApportionable(c) ? wholeShareOf(employee.payFrequency, period, employee) : null;
+      out.push(whole ? { ...c, share: { ...whole, fullAmount: c.amount } } : c);
+      continue;
+    }
     if (share.days === 0) continue;
     const amount = round2((c.amount * share.days) / share.of);
     const t = tiles.get(c.component.id);
@@ -159,7 +188,8 @@ export function paidShareOf(
   if (!w || (row.effectiveTo != null && row.effectiveTo < row.effectiveFrom)) return '0';
   if (row.effectiveFrom > w.end || (row.effectiveTo != null && row.effectiveTo < w.start)) return '0';
   const share = recurringShareOf(frequency, period, row, employee);
-  return share ? `${share.days}/${share.of}` : '1';
+  // A share that covers the whole employed window pays the whole amount, as no share does (same pay, same key).
+  return share && share.days !== share.of ? `${share.days}/${share.of}` : '1';
 }
 
 /** "9 of 22 working days (0.4090)": the share as the payslip line prints it (truncated to four decimals, as G21 p. 10). */
@@ -174,14 +204,15 @@ export const SHARE_BESIDE_ONCE_OFF = 'RECURRING_SHARE_BESIDE_ONCE_OFF';
  * Before W29 the pro-rata guard told employers to end a part-month row and pay its days as a once-off; such a row is now
  * paid its share, so a once-off EARNING in the same period may pay those days twice (review #1901 M2). The run cannot tell
  * a hand pro-rata from a genuine extra payment (a bonus in a raise month), so the line records the pair and approval is
- * refused until an owner or admin acknowledges it for this run (payrollRecurringShareAck). `pairKey` names the exact rows
- * and amounts: a change to either side needs a new acknowledgement. Any component, not only the same one.
+ * refused until an owner or admin acknowledges it for this run (payrollRecurringShareAck). `pairKey` names the exact rows,
+ * amounts and dates: a change to either side needs a new acknowledgement. Any component, not only the same one.
  */
 export function shareBesideOnceOffResults(components: readonly EmployeeComponent[]): ValidationResult[] {
   const shared = components.filter((c) => c.share);
   const onceOff = components.filter((c) => c.isRecurring === false && c.component.componentType === 'earning');
   if (shared.length === 0 || onceOff.length === 0) return [];
-  const key = (c: EmployeeComponent) => `${c.assignmentId ?? c.component.id}:${c.amount.toFixed(2)}`;
+  // Review #1901 R4: the dates too, so moving a row to other days (same id, same amount) needs a new acknowledgement.
+  const key = (c: EmployeeComponent) => `${c.assignmentId ?? c.component.id}:${c.amount.toFixed(2)}:${c.effectiveFrom ?? ''}..${c.effectiveTo ?? ''}`;
   const pairKey = `share[${shared.map(key).sort().join(',')}]once[${onceOff.map(key).sort().join(',')}]`;
   const shares = shared.map((c) => `${c.component.name} (${describeShare(c.share!)})`).join(', ');
   const extras = onceOff.map((c) => `${c.component.name} ${c.amount.toFixed(2)}`).join(', ');

@@ -36,6 +36,8 @@ import { assertOffCycleBeforeClose, OffCycleRunRefusedError } from './payrollOff
 import { OffCycleEtiBasisError } from './payrollOffCycleMonth';
 import { assertPreparerSupported } from './payrollPreparerGuard';
 import { loadRunGarnisheeOrders, offCycleGarnisheeNotice, replaceRunGarnisheeDeductions } from './payrollGarnisheeRun';
+import { lineGarnisheeOrders } from './payrollGarnishee';
+import { judgeSdlRecalc, readStoredRunSdl } from './payrollSdlRecalcGate';
 
 export { getPayrollRunLines, type PayrollRunLine } from './payrollRunLines';
 
@@ -137,7 +139,7 @@ export async function calculatePayrollRun(
     : await prepareRunComponents({ companyId, runId, period, readDate, population });
 
   // GA: each employee's garnishee orders in force for the period (a severance-only leaver's line takes none).
-  const garnishees = await loadRunGarnisheeOrders(companyId, employees.map(e => e.id), run.period_start, run.period_end);
+  const garnishees = await loadRunGarnisheeOrders(companyId, employees.map(e => e.id), run.period_start, run.period_end, runId);
 
   // Preview all due loans before any payment write. A blocked employee takes none of them.
   const loanComponents = await loadLoanComponents(companyId);
@@ -177,7 +179,8 @@ export async function calculatePayrollRun(
       ...(item.monthEarlier ? { monthEarlier: item.monthEarlier } : {}),
       cadence: cadences.get(employee.id),
       // An off-cycle run takes no instalment (review #1679e): the month's is the regular run's; the line says so.
-      garnisheeOrders: onlySeverance || offCycle ? undefined : garnishees.get(employee.id),
+      // Settled (issue #1674, Hein 29 Nov 2026): no garnishee on off-cycle (bonus or termination) pay; regular run only.
+      garnisheeOrders: lineGarnisheeOrders(garnishees.get(employee.id), { offCycle: Boolean(offCycle), onlySeverance }),
     }));
     garnisheeLines.push({ employeeId: employee.id, garnishees: line.garnishees });
 
@@ -250,6 +253,8 @@ export async function calculatePayrollRun(
   const totalSdl = applySdlToLines(lineInserts, annualRemuneration, taxYear,
     await sdlCatchUp(companyId, runId, !isSdlExempt(annualRemuneration, taxYear)));
 
+  // IL-10: a stored SDL that moves is refused under a filed EMP201, else shown on the lines (payrollSdlRecalcGate).
+  await judgeSdlRecalc(companyId, run, await readStoredRunSdl(companyId, runId), lineInserts, r(totalSdl));
   await replaceRunLines(runId, companyId, lineInserts);
   await replaceRunGarnisheeDeductions(companyId, runId, garnisheeLines); // GA: recorded here; balances move only at approval
 
