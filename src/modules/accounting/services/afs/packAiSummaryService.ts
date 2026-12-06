@@ -6,6 +6,29 @@ import { AI_COMMENTARY_UNAVAILABLE, AI_SUMMARY_UNAVAILABLE } from './managementP
 
 const client = new Anthropic();
 
+/**
+ * Log data that keeps the underlying failure: the Error itself (the logger expands
+ * name/message/stack and the Bugsink bridge captures it with its stack), plus name,
+ * message and cause as plain fields, because `cause` is non-enumerable and would be
+ * dropped from the JSON line.
+ */
+export function errorDetail(err: unknown): {
+  error: unknown;
+  errorName: string;
+  errorMessage: string;
+  cause?: unknown;
+} {
+  if (err instanceof Error) {
+    return {
+      error: err,
+      errorName: err.name,
+      errorMessage: err.message,
+      ...(err.cause !== undefined ? { cause: err.cause } : {}),
+    };
+  }
+  return { error: err, errorName: typeof err, errorMessage: String(err) };
+}
+
 export interface ExecutiveSummaryParams {
   companyName: string;
   period: string;
@@ -65,10 +88,9 @@ export async function generateExecutiveSummary(params: ExecutiveSummaryParams): 
 
     return response.content[0]?.type === 'text' ? response.content[0].text : '';
   } catch (err) {
-    const message = err instanceof Error ? err.message : String(err);
     log.error(
       'Executive summary generation failed',
-      { period: params.period, error: message },
+      { period: params.period, ...errorDetail(err) },
       'packAiSummaryService',
     );
     return AI_SUMMARY_UNAVAILABLE;
@@ -108,10 +130,9 @@ Be specific with numbers. Identify key movements and risks. Do not reference bud
 
     return response.content[0]?.type === 'text' ? response.content[0].text : '';
   } catch (err) {
-    const message = err instanceof Error ? err.message : String(err);
     log.error(
       'Section commentary failed',
-      { sectionType: params.sectionType, error: message },
+      { sectionType: params.sectionType, ...errorDetail(err) },
       'packAiSummaryService',
     );
     return AI_COMMENTARY_UNAVAILABLE;
