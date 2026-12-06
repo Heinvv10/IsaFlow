@@ -95,7 +95,14 @@ async function nextPayrollSection(
   // What each confirmed file left unpaid (GC2 / review #1524 D-3): the creditors, and the employees of a re-approved run. One query at a time (one request transaction).
   for (const r of rows) {
     if (r.bank_file_id == null) continue;
-    r.creditor_short = (await creditorShortfall(companyId, r.id, r.bank_file_id)).reduce((t, c) => t + Math.max(0, c.cents), 0) / 100;
+    // NULL when the file has no creditor lines at all (it paid no creditor, so what it left unpaid is unknown, not nil):
+    // owedOf then counts the garnishee only until the month's EMP201 date. A file with lines reports its shortfall (0 = all paid).
+    const lines = Number((await sql`
+      SELECT count(*)::int AS n FROM payroll_bank_file_items
+       WHERE file_id = ${r.bank_file_id}::uuid AND company_id = ${companyId}::uuid AND garnishee_order_id IS NOT NULL
+    ` as unknown as Array<{ n: number }>)[0]?.n ?? 0);
+    r.creditor_short = lines === 0 ? null
+      : (await creditorShortfall(companyId, r.id, r.bank_file_id)).reduce((t, c) => t + Math.max(0, c.cents), 0) / 100;
     r.employee_owed = (await fileSettlement(companyId, r.id, r.bank_file_id)).owedCents / 100;
   }
   return pickPayrollRun(rows, cash, asAt);

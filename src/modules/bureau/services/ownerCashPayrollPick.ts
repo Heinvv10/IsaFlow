@@ -74,8 +74,6 @@ const MONTH_FULL = [
   'July', 'August', 'September', 'October', 'November', 'December',
 ] as const;
 
-
-
 export function shapePayrollAffordability(
   run: PayrollRunRow | null,
   cash: number,
@@ -96,19 +94,6 @@ export function shapePayrollAffordability(
 }
 
 /**
- * Which run of the window to report. Cash pays runs by PAY DATE (review #1679 codex 3), whatever order costs them
- * (runOrderKeySql puts a regular run before its month's off-cycle runs): rows are taken in pay-date order, the given
- * order breaking ties. A run whose pay date is today or later is STILL DUE: each is judged against what the due runs
- * before it left (review #1549 L1), so `totalRequired` is the due runs up to and including it and `runsCounted` how many.
- * Each run counts what it still needs (owedOf): a run paid on its pay date (final, or reopened after it) needs only its
- * statutory amounts until its EMP201 is due, and a reopened bonus the gross above what was paid; a run that needs
- * nothing more is reported only when no run needs anything, as covered (review #1679 codex 4). ACCEPTED LIMIT (review L1
- * of ed7bdab53e, wave 7 "regular-run paid snapshot"): a REGULAR run reopened after payday and recalculated higher owes
- * only its statutory amounts here, as regular runs keep no paid snapshot (999x snapshots off-cycle runs only). The first due run cash cannot cover is reported; when every due run is covered, the latest one (its
- * cumulative figure). A run with no totals yet (a draft) needs nothing and never hides a shortfall on another run; with
- * no totals at all, the earliest run. No `asAt`: every run is due.
- */
-/**
  * The day a month's EMP201 is due: the 7th of the next month, moved back to the business day before when it falls on a
  * weekend or SA public holiday (previousBusinessDay, as the compliance calendar does). After it the 13-week forecast
  * assumes it paid (readSars).
@@ -126,8 +111,16 @@ const day = (v: string | null | undefined): string | null => (v == null ? null :
  * is final (review #1679 M3) or an approval of it overlapped its payday (review M1 of e9f437f366).
  */
 function paidBasisOf(r: PayrollRunRow, asAt: string | undefined): { basis: PaidBasis; on: string | null } | null {
-  if (r.status === 'paid') return { basis: 'recorded', on: day(r.paid_on) };
   const bank = day(r.bank_paid_on);
+  if (r.status === 'paid') {
+    // Marked paid, but the money only leaves on the payment date (paid_on) and the confirmed file's action date: a date
+    // still ahead of `asAt` means the net pay has not gone yet (review of 18323738, major 1). Mark paid itself refuses a
+    // future paid_on or action date (judgePaidOnWindow, judgeBankFileEvidence, the 1053 trigger), so this is a guard for
+    // a row written another way (a trusted restore) or read as of an earlier day. No date at all (legacy row) = paid.
+    const paidOn = day(r.paid_on);
+    const ahead = asAt !== undefined && ((paidOn !== null && paidOn > asAt) || (bank !== null && bank > asAt));
+    return ahead ? null : { basis: 'recorded', on: paidOn };
+  }
   if (asAt !== undefined && bank !== null && bank <= asAt) return { basis: 'bank_file', on: bank };
   // A confirmed file whose action date is still ahead (the bank pays on that day) has not paid yet: the net pay is still
   // owed, and the payday inference below must not say otherwise (review of 6aacb8ec, major 1).
@@ -167,12 +160,27 @@ function owedOf(r: PayrollRunRow, asAt: string | undefined): {
     : pastWindow ? 0 : garnAll;
   if (!paid) return { owed: r2(num(r.total_net) + paye + other + garnishee), paye, credit, paid, basis, garnishee };
   // What a confirmed file left unpaid to employees (a re-approval at other figures, review O2) replaces the off-cycle snapshot's gap.
-  const above = r.bank_file_id != null && r.employee_owed != null ? Math.max(0, num(r.employee_owed))
+  // What a confirmed file left unpaid to employees is paid by manual EFT with nothing to clear it, so, like the garnishee,
+  // it counts only until the month's EMP201 date.
+  const above = r.bank_file_id != null && r.employee_owed != null ? (pastWindow ? 0 : Math.max(0, num(r.employee_owed)))
     : r.final !== true && r.paid_gross != null ? Math.max(0, r2(num(r.total_gross) - num(r.paid_gross))) : 0;
   if (asAt !== undefined && asAt > emp201Due(r)) return { owed: r2(above + garnishee), paye: 0, credit: 0, paid, basis, garnishee };
   return { owed: r2(paye + other + above + garnishee), paye, credit, paid, basis, garnishee };
 }
 
+/**
+ * Which run of the window to report. Cash pays runs by PAY DATE (review #1679 codex 3), whatever order costs them
+ * (runOrderKeySql puts a regular run before its month's off-cycle runs): rows are taken in pay-date order, the given
+ * order breaking ties. A run whose pay date is today or later is STILL DUE: each is judged against what the due runs
+ * before it left (review #1549 L1), so `totalRequired` is the due runs up to and including it and `runsCounted` how many.
+ * Each run counts what it still needs (owedOf): a run paid on its pay date (final, or reopened after it) needs only its
+ * statutory amounts until its EMP201 is due, and a reopened bonus the gross above what was paid; a run that needs
+ * nothing more is reported only when no run needs anything, as covered (review #1679 codex 4). ACCEPTED LIMIT (review L1
+ * of ed7bdab53e, wave 7 "regular-run paid snapshot"): a REGULAR run reopened after payday and recalculated higher owes
+ * only its statutory amounts here, as regular runs keep no paid snapshot (999x snapshots off-cycle runs only). The first due run cash cannot cover is reported; when every due run is covered, the latest one (its
+ * cumulative figure). A run with no totals yet (a draft) needs nothing and never hides a shortfall on another run; with
+ * no totals at all, the earliest run. No `asAt`: every run is due.
+ */
 export function pickPayrollRun(runs: PayrollRunRow[], cash: number, asAt?: string): CashPositionPayroll | null {
   const payDate = (r: PayrollRunRow): string => (r.pay_date == null ? '\uffff' : String(r.pay_date).slice(0, 10));
   const byPayDate = runs.map((r, i) => ({ r, i }))

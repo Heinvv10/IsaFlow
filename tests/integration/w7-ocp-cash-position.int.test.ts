@@ -175,6 +175,14 @@ describe('garnishee creditors are cash the run needs (O1)', () => {
       await garnishee(c, A, id, 3000);
     }, at(A));
     expect(notCovered.payroll).toMatchObject({ paidBasis: 'bank_file', totalRequired: 2000 + 3000, garnisheeOwed: 3000 });
+    // Past May's EMP201 date (5 June) nothing clears it, so it stops counting (the reader reports creditor_short = null for a file with no lines).
+    const late = await twoRunsInMonth(pool, A, async (c) => {
+      const id = await seedRun(c, A, REGULAR);
+      await confirmedFile(c, A, id, '2026-05-19');
+      await garnishee(c, A, id, 3000);
+    }, () => getOwnerCashPosition(A.company, 1_000_000, new Date('2026-06-10T10:00:00Z'), { payroll: true }));
+    expect(late.payroll!.garnisheeOwed).toBeUndefined();
+    expect(late.payroll).toMatchObject({ paidBasis: 'bank_file', totalRequired: 0 });
   });
 });
 
@@ -206,6 +214,13 @@ describe('a confirmed file of an earlier approval, the run approved again higher
       await c.query('UPDATE payroll_run_lines SET net_pay = net_pay + 500 WHERE run_id = $1', [id]);
     }, at(A));
     expect(got.payroll).toMatchObject({ paidBasis: 'bank_file', totalRequired: 2000 + 500 });
+    // Paid by manual EFT with nothing to clear it: not counted past the EMP201 date.
+    const late = await twoRunsInMonth(pool, A, async (c) => {
+      const id = await seedRun(c, A, REGULAR);
+      await confirmedFile(c, A, id, '2026-05-19');
+      await c.query('UPDATE payroll_run_lines SET net_pay = net_pay + 500 WHERE run_id = $1', [id]);
+    }, () => getOwnerCashPosition(A.company, 1_000_000, new Date('2026-06-10T10:00:00Z'), { payroll: true }));
+    expect(late.payroll).toMatchObject({ paidBasis: 'bank_file', totalRequired: 0 });
   });
 });
 

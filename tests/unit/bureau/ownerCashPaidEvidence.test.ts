@@ -10,6 +10,29 @@ const run = (over: Partial<PayrollRunRow> = {}): PayrollRunRow => ({
 });
 const STATUTORY = 2300;
 
+// Review of 18323738, major 1: marked paid is not "gone" before its payment date or the file's action date.
+describe('a paid run whose payment date is still ahead has not paid yet', () => {
+  const big = (over: Partial<PayrollRunRow>) => run({ status: 'paid', period_month: 11, period_year: 2026, total_net: '180000', total_paye: '0', total_uif: '0', total_sdl: '0', ...over });
+  it('marked paid on 20 Nov with a file whose action date is 25 Nov: on 22 Nov the R180 000 is still owed and cash R50 000 is short', () => {
+    const r = big({ pay_date: '2026-11-25', paid_on: '2026-11-20', bank_paid_on: '2026-11-25' });
+    const got = pickPayrollRun([r], 50_000, '2026-11-22');
+    expect(got).toMatchObject({ totalRequired: 180_000, canPay: false, shortfall: 130_000 });
+    expect(got!.paidBasis).toBeUndefined();
+    expect(pickPayrollRun([r], 50_000, '2026-11-25')).toMatchObject({ paidBasis: 'recorded', totalRequired: 0, canPay: true });
+  });
+  it('a paid_on after asAt is not paid either; paid_on on asAt is', () => {
+    const r = big({ pay_date: '2026-11-25', paid_on: '2026-11-24' });
+    expect(pickPayrollRun([r], 0, '2026-11-23')).toMatchObject({ totalRequired: 180_000 });
+    expect(pickPayrollRun([r], 0, '2026-11-24')).toMatchObject({ paidBasis: 'recorded' });
+  });
+  it('a reopened run (no longer paid) is judged on its own evidence: a stale paid_on is ignored', () => {
+    const reopened = run({ status: 'calculated', final: false, pay_date: '2026-06-25', paid_on: '2026-06-24', disbursed: false });
+    const got = pickPayrollRun([reopened], 0, '2026-06-28');
+    expect(got).toMatchObject({ totalRequired: STATUTORY + 10_000 });
+    expect(got!.paidBasis).toBeUndefined();
+  });
+});
+
 describe('a paid run is shown as paid, not estimated (grill F2, :102)', () => {
   it('shapePayrollAffordability labels status paid as paid', () => {
     expect(shapePayrollAffordability(run({ status: 'paid' }), 0)!.status).toBe('paid');
@@ -122,12 +145,22 @@ describe('garnishee creditors and a re-approved run are cash the run still needs
     expect(after!.garnisheeOwed).toBeUndefined();
     expect(after!.totalRequired).toBe(0);
   });
-  it('a confirmed file with no creditor lines: the garnishee counts until the EMP201 date, then stops; a file that paid part keeps its shortfall', () => {
-    const noLines = run({ period_month: 5, pay_date: '2026-05-25', bank_paid_on: '2026-05-25', bank_file_id: 'f', garnishee: '3000' });
+  // Reader-shaped rows (nextPayrollSection): a confirmed file with NO creditor lines has creditor_short = null (it paid no
+  // creditor, so what it left unpaid is unknown); a file WITH lines has a number (0 = all paid).
+  it('a confirmed file with no creditor lines (creditor_short null): the garnishee counts until the EMP201 date, then stops', () => {
+    const noLines = run({ period_month: 5, pay_date: '2026-05-25', bank_paid_on: '2026-05-25', bank_file_id: 'f', creditor_short: null, employee_owed: 0, garnishee: '3000' });
     expect(pickPayrollRun([noLines], 0, '2026-05-28')).toMatchObject({ paidBasis: 'bank_file', garnisheeOwed: 3000 });
     expect(pickPayrollRun([noLines], 0, '2026-06-10')!.garnisheeOwed).toBeUndefined();
-    const part = { ...noLines, creditor_short: 1000 };
+  });
+  it('a file with creditor lines keeps its shortfall past the EMP201 date (the payable is open until paid)', () => {
+    const part = run({ period_month: 5, pay_date: '2026-05-25', bank_paid_on: '2026-05-25', bank_file_id: 'f', creditor_short: 1000, employee_owed: 0, garnishee: '3000' });
     expect(pickPayrollRun([part], 0, '2026-06-10')).toMatchObject({ garnisheeOwed: 1000, totalRequired: 1000 });
+    expect(pickPayrollRun([{ ...part, creditor_short: 0 }], 0, '2026-06-10')!.garnisheeOwed).toBeUndefined();
+  });
+  it('what a re-approved run\'s file left unpaid to employees counts until the EMP201 date, then stops (paid by manual EFT, nothing clears it)', () => {
+    const owed = run({ period_month: 5, pay_date: '2026-05-25', bank_paid_on: '2026-05-25', bank_file_id: 'f', creditor_short: null, employee_owed: 5000 });
+    expect(pickPayrollRun([owed], 0, '2026-05-28')).toMatchObject({ totalRequired: STATUTORY + 5000 });
+    expect(pickPayrollRun([owed], 0, '2026-06-10')!.totalRequired).toBe(0);
   });
   it('O2: a confirmed file of an earlier approval, the run approved again higher: what the file left unpaid is owed', () => {
     const reapproved = run({ pay_date: '2026-06-25', bank_paid_on: '2026-06-25', bank_file_id: 'f', employee_owed: '5000' });
