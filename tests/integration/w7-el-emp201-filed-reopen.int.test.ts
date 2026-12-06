@@ -144,15 +144,21 @@ describeIfDb('W25: a regular run whose month\'s EMP201 is filed is not reopened'
   });
 });
 
-/** Polls until another backend waits on a lock (an advisory key or a row), at most ~10 s. */
-async function untilSomeoneWaits(): Promise<void> {
+/**
+ * Polls until `count` backends wait on a lock the backend `holderPid` holds (pg_blocking_pids), at most ~10 s. Keyed on
+ * the holder, not on "someone waits": an unrelated waiter must not release the holder early.
+ */
+async function untilBlockedBy(holderPid: number, count: number): Promise<void> {
   for (let i = 0; i < 200; i += 1) {
-    const w = (await sql`SELECT 1 FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock' LIMIT 1`) as Row[];
-    if (w.length > 0) return;
+    const w = (await sql`SELECT COUNT(*)::INT AS n FROM pg_stat_activity
+      WHERE datname = current_database() AND ${holderPid}::INT = ANY(pg_blocking_pids(pid))`) as Row[];
+    if (Number(w[0]!.n) >= count) return;
     await new Promise((r) => setTimeout(r, 50));
   }
-  throw new Error('no backend ever waited on a lock');
+  throw new Error(`fewer than ${count} backend(s) ever waited on backend ${holderPid}`);
 }
+const backendPid = async (client: { query: (q: string) => Promise<{ rows: Row[] }> }) =>
+  Number((await client.query('SELECT pg_backend_pid() AS pid')).rows[0]!.pid);
 
 describeIfDb('W26: the EMP201 filing\'s lock order', () => {
   beforeAll(async () => {
@@ -172,11 +178,12 @@ describeIfDb('W26: the EMP201 filing\'s lock order', () => {
     try {
       // An approval in flight holds the company's payroll approval lock: the filing and the reopen both queue on it.
       await holder.query('BEGIN');
+      const holderPid = await backendPid(holder);
       await holder.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', [`payroll_approval:${c()}`]);
       const t0 = Date.now();
       const filing = callRoute(file, c(), rf.admin.token, 'POST', { form: 'emp201' }, { versionId: v, reference: PRN('emp201', 801) });
       const reopening = reopen(run).then(() => null, (e: unknown) => e as Error & { code?: string });
-      await untilSomeoneWaits();
+      await untilBlockedBy(holderPid, 2); // both the filing and the reopen queue on the holder's key
       await holder.query('COMMIT');
       const [f, r] = await Promise.all([filing, reopening]);
       expect(Date.now() - t0).toBeLessThan(15_000);
@@ -198,6 +205,7 @@ describeIfDb('W26: the EMP201 filing\'s lock order', () => {
     try {
       // createOffCycleRun's first two statements (payrollOffCycleRun lockMonthFilings), the keys spelled as it spells them.
       await offCycle.query('BEGIN');
+      const offCyclePid = await backendPid(offCycle);
       await offCycle.query("SET LOCAL lock_timeout = '8s'");
       await offCycle.query(`SELECT pg_advisory_xact_lock(hashtextextended('sars-draft:' || $1::uuid::text || ':EMP201:'
         || make_date($2::int, $3::int, 1)::text || ':' || (make_date($2::int, $3::int, 1) + INTERVAL '1 month - 1 day')::date::text, 0))`,
@@ -205,7 +213,7 @@ describeIfDb('W26: the EMP201 filing\'s lock order', () => {
       expect(periodStart).toBe('2025-06-01');
       expect(periodEnd).toBe('2025-06-30');
       const filing = callRoute(file, c(), rf.admin.token, 'POST', { form: 'emp201' }, { versionId: v, reference: PRN('emp201', 802) });
-      await untilSomeoneWaits(); // the filing waits on the month's draft key the off-cycle create holds
+      await untilBlockedBy(offCyclePid, 1); // the filing waits on the month's draft key the off-cycle create holds
       // The off-cycle create's second key. Before W26 the filing already held it and waited on the draft key: 40P01.
       await offCycle.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', [`efa-prn:${c()}`]);
       await offCycle.query('COMMIT');
