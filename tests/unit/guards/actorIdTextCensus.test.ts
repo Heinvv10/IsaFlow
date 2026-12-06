@@ -15,6 +15,10 @@ import { describe, expect, it } from 'vitest';
 import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
+import {
+  AP_AR_CAST_CLEAN, AP_AR_CAST_SPELLINGS, AP_AR_COLUMN, AP_AR_SITES, AP_AR_TABLE, AP_AR_UUID_AUTHOR_EXEMPT, AP_AR_VALUE_BINDS, apArCastHits, apArCasts, isValuesBindLine,
+} from './apArCensusData';
+type Rec = Record<string, Record<number, string>>;
 
 const ROOT = resolve(__dirname, '../../..');
 const S = 'src/modules/accounting/services/';
@@ -45,7 +49,7 @@ const NON_ACTOR_UUID_BINDS: ReadonlySet<string> = new Set([
   // wave 6 BF: salary bank files, the paying GL account, the file's employees
   'fileId', 'holder.account.id', 'pay.employeeIds',
   // wave 7 GC2: the creditor journal a confirm posts, the creditor lines' employees and orders
-  'creditorJournalId', 'c.employeeIds', 'c.orderIds',
+  'creditorJournalId', 'c.employeeIds', 'c.orderIds', 'String(run.journal_entry_id)',
   // wave 6 GA: garnishee orders, their payable account, a run's deductions
   'orderId', 'payable.id', 'rows.map((r) => r.orderId)', 'rows.map((r) => r.employeeId)',
   // wave 6 EFa: a tax return version's row id
@@ -113,7 +117,7 @@ const SITES: Readonly<Record<string, Readonly<Record<number, string>>>> = {
   },
   // The IRP5 lump sum's payer (a tax directive payment's paid_by), an output key: not a header column.
   ['src/lib/mcp/tools/payrollSars.ts']: { 201: 'amount: l.amount, paye: l.paye, paye_code: l.payeCode, paid_by: l.paidBy,' },
-  [`${S}payroll/payrollRunReopen.ts`]: { 113: 'approved_by = NULL,          -- no longer approved; lines_confirmed_at stays (migration 718)' },
+  [`${S}payroll/payrollRunReopen.ts`]: { 139: 'approved_by = NULL,          -- no longer approved; lines_confirmed_at stays (migration 718)' },
   // Wave 6 BF: payroll_bank_files.created_by is TEXT, restamped by its trigger from the session user (999h).
   [`${S}payroll/payrollBankFileService.ts`]: {
     133: 'INSERT INTO payroll_bank_files (company_id, run_id, format, layout, sha256, line_count, total_cents, action_date, run_approved_at, created_by)',
@@ -270,5 +274,39 @@ describe('payroll_employees.tax_directive_number is dead (HYa marked it deprecat
       `${S}core/entityChanges/entityChangeMasking.ts:18`,
       'tests/unit/services/core/entityChangeTypes.test.ts:117',
     ]);
+  });
+});
+
+/** Wave 7 AAa (W20 part 1): the ten AP/AR tables' actor columns are uuid until AAb; the code binds the actor untyped, so AAb needs no code change. */
+describe('actor ids on the AP/AR tables are bound as text (AAa census)', () => {
+  const found: Rec = {}, casts: Rec = {}, values: Rec = {};
+  for (const f of trackedFiles()) {
+    const stripped = code(readFileSync(resolve(ROOT, f), 'utf8'));
+    if (!AP_AR_TABLE.test(stripped) || !AP_AR_COLUMN.test(stripped)) continue; // files that write an actor column
+    for (const at of apArCastHits(stripped, f)) { const n = stripped.slice(0, at).split('\n').length; (casts[f] ??= {})[n] = stripped.split('\n')[n - 1]!.trim(); }
+    stripped.split('\n').forEach((l, i) => {
+      if (AP_AR_COLUMN.test(l)) (found[f] ??= {})[i + 1] = l.trim();
+      if (isValuesBindLine(l)) (values[f] ??= {})[i + 1] = l.trim();
+    });
+  }
+
+  it('every actor-column line in those files is pinned, with its exact text', () => {
+    expect(found).toEqual(AP_AR_SITES);
+  });
+
+  it('every VALUES line that binds an actor on a line not naming the column is pinned', () => {
+    expect(values).toEqual(AP_AR_VALUE_BINDS);
+  });
+
+  it('every uuid cast in those files is a listed non-actor id or a pinned author array', () => {
+    expect(casts).toEqual(AP_AR_UUID_AUTHOR_EXEMPT);
+  });
+
+  it.each(AP_AR_CAST_SPELLINGS)('the cast patterns see %s', (line) => {
+    expect(apArCasts(line).length).toBeGreaterThan(0);
+  });
+
+  it.each(AP_AR_CAST_CLEAN)('the cast patterns pass %s', (line) => {
+    expect(apArCasts(line)).toEqual([]);
   });
 });

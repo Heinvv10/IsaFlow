@@ -31,8 +31,8 @@ import { SalaryBankFileCard } from '@/components/payroll/SalaryBankFileCard';
 import { runPeriodTitle } from '@/components/payroll/RunCards';
 import { emptyLinesMessage } from '@/components/payroll/runEmptyLines';
 import { FrequencyChangeCard } from '@/components/payroll/FrequencyChangeCard';
-import { RunPaidNote } from '@/components/payroll/MarkRunPaid';
 import { RecurringShareCard, sharePairsKey } from '@/components/payroll/RecurringShareCard';
+import { RunPaidNote } from '@/components/payroll/MarkRunPaid';
 
 
 export default function PayrollRunDetailPage() {

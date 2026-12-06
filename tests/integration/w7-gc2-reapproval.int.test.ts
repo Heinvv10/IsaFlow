@@ -75,6 +75,23 @@ afterAll(async () => {
   }
 }, 120_000);
 
+/**
+ * The old colour's reopen (the release before round 5 on #1929, serving beside this one in a blue/green switch): it has no
+ * CREDITOR_FILE_UNSETTLED rule. Run here with the file briefly out of 'generated' (guards off, one session), then put back,
+ * so the judge's CREDITOR_AMOUNT_DIFFERS stays covered as the second line of defence for a file such a reopen leaves behind.
+ */
+async function reopenAsOldColour(run: string, file: string): Promise<void> {
+  expect((await b.api.reopen(run)).statusCode).toBe(409); // this release refuses it
+  await b.pool.query('ALTER TABLE payroll_bank_files DISABLE TRIGGER USER');
+  try {
+    await b.pool.query("UPDATE payroll_bank_files SET status = 'voided', void_not_sent = true, voided_by = 'x', voided_at = now() WHERE id = $1", [file]);
+    expect((await b.api.reopen(run)).statusCode).toBe(200);
+    await b.pool.query("UPDATE payroll_bank_files SET status = 'generated', void_not_sent = false, voided_by = NULL, voided_at = NULL WHERE id = $1", [file]);
+  } finally {
+    await b.pool.query('ALTER TABLE payroll_bank_files ENABLE TRIGGER USER');
+  }
+}
+
 describe('re-approving a run whose confirmed bank file paid garnishee creditors', () => {
   it('G1+G3: a re-approval that would deduct a paid order differently is refused 409, writing nothing; over the months the creditor is paid exactly the debt', async () => {
     const emp = (await a.employee(200000)).employee;
@@ -129,7 +146,12 @@ describe('re-approving a run whose confirmed bank file paid garnishee creditors'
     const g = await generate(b, run, { actionDate: TODAY });
     expect(g.statusCode, JSON.stringify(g.body)).toBe(200);
     const file = String(g.body.data!.id);
-    expect((await b.api.reopen(run)).statusCode).toBe(200);
+    // Round 5 on #1929: this release refuses to reopen a run with a generated creditor file (409 CREDITOR_FILE_UNSETTLED).
+    expect((await b.api.reopen(run)).statusCode).toBe(409);
+    // The old colour (the release before round 5, serving beside this one in a blue/green switch) has no such rule. Its
+    // reopen is run here with the file briefly out of 'generated' (guards off, one session), then the file is put back:
+    // the judge's CREDITOR_AMOUNT_DIFFERS stays the second line of defence for a file left behind by it.
+    await reopenAsOldColour(run, file);
     const fileState = async () => (await b.pool.query('SELECT status, creditor_journal_id FROM payroll_bank_files WHERE id = $1', [file])).rows[0];
 
     // Reopened: no deduction applied, so the stale file cannot record a creditor payment (even attested).
@@ -153,7 +175,7 @@ describe('re-approving a run whose confirmed bank file paid garnishee creditors'
       .toEqual({ ...before, file: { status: 'generated', creditor_journal_id: null } });
 
     // Remedy: approved again with the deduction the file paid; the confirm then records it, and the balance counts it.
-    expect((await b.api.reopen(run)).statusCode).toBe(200);
+    await reopenAsOldColour(run, file);
     expect((await b.api.reverse(String((await head(b, run)).journal_entry_id))).statusCode).toBe(200);
     await b.setSalary(e.salaryRow, 2000000);
     expect((await b.api.calculate(run)).statusCode).toBe(200);

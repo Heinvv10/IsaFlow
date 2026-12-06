@@ -110,9 +110,12 @@ function shareDateMoved(p: PaidPeriod, before: AssignmentWindow, after: Assignme
   if (p.version == null || p.version < SHARE_BY_DATES_VERSION || !before.recurring || !after.recurring) return false;
   const period: PayrollPeriod = p.runStart && p.runEnd ? { year: p.year, month: p.month, start: p.runStart, end: p.runEnd } : { year: p.year, month: p.month };
   const frequency = p.runStart && p.runEnd && (p.frequency === 'weekly' || p.frequency === 'fortnightly') ? p.frequency : 'monthly';
-  const paidShare = (w: AssignmentWindow) => paidShareOf(frequency, period, { effectiveFrom: w.from, effectiveTo: w.to }, {
+  // Review #1901 R4: a monthly run reads a leaver's own row ending on their end date only in the band (the last-day
+  // reader); outside it no reader pays it (option B), so its paid share is nothing, whatever its dates' fraction.
+  const unread = (w: AssignmentWindow) => frequency === 'monthly' && w.to != null && w.to === w.employeeEnd && !assignmentReadInPeriod(w, p);
+  const paidShare = (w: AssignmentWindow) => (unread(w) ? '0' : paidShareOf(frequency, period, { effectiveFrom: w.from, effectiveTo: w.to }, {
     startDate: new Date(`${w.employeeStart ?? '1900-01-01'}T00:00:00Z`), endDate: w.employeeEnd ? new Date(`${w.employeeEnd}T00:00:00Z`) : null,
-  });
+  }));
   return paidShare(before) !== paidShare(after);
 }
 

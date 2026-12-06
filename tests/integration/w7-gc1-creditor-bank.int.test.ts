@@ -232,6 +232,21 @@ describe('garnishee creditor bank details', () => {
   const FIRST = `UPDATE payroll_garnishee_orders SET creditor_bank_name = 'FNB', creditor_branch_code = '250655',
     creditor_account_number = '62001234567', creditor_account_type = 'cheque' WHERE id = $1`;
 
+  it('#1895 round 3: as app_user a viewer (a member, not a payroll-detail role) cannot make the first entry on a fresh order', async () => {
+    const employee = (await a.employee(200000)).employee;
+    const made = await a.call(orders as Route, 'POST', `/api/payroll/employees/${employee}/garnishee-orders`, employee,
+      { body: { ...ORDER, reference: 'GC1-VIEWER', instalment: 10000, totalDebt: 500000, startDate: '2026-03-01' } });
+    expect(made.statusCode, JSON.stringify(made.body)).toBe(201);
+    const order = String(made.body.data!.id);
+    expect(await flag(order)).toBe(false);
+    const viewer = await a.addUser('viewer');
+    await expect(asManager((c) => c.query(FIRST, [order]), viewer)).rejects.toThrow(/only an owner, admin or manager enters/);
+    // The same write by a manager passes the trigger (rolled back): the refusal is the role, not the order.
+    const ok = (await asManager((c) => c.query(`${FIRST} RETURNING creditor_bank_set_by`, [order]))) as { rows: Array<{ creditor_bank_set_by: string }> };
+    expect(ok.rows[0]!.creditor_bank_set_by).toBe(manager);
+    expect(await stored(a, order)).toMatchObject({ creditor_account_number: null });
+  });
+
   it('B0/B1/R1: approval sets the flag; a manager\'s first entry is refused, and still after a reopen and a nil recalculation', async () => {
     const { employee, order, run } = await deductedOrder(11, 'EAO 11/2026');
     expect(await flag(order)).toBe(true);

@@ -1,12 +1,13 @@
 /**
  * GET  /api/payroll/runs/[id]/recurring-share   { pairs }       detail access: the run's employees whose line pays a
  *                                                recurring earning its share (W29) beside a once-off earning, acknowledged or not
- * POST /api/payroll/runs/[id]/recurring-share   { employeeId }  owner / admin, own session, never Login-as or an agent:
+ * POST /api/payroll/runs/[id]/recurring-share   { employeeId, pairKey }  owner / admin, own session, never Login-as or an agent:
  *                                                acknowledge that employee's pair on this run (audited), after checking no
  *                                                once-off pro-rates the same days
  *
  * Wave 7 PRA, review #1901 M2 (coordinator decision A: the wave 6 FQd frequency-change pattern; payrollRecurringShareAck).
- * 409 RECURRING_SHARE_ACK_REFUSED when there is nothing to acknowledge or the run is past calculation; 404 for a run that
+ * 409 RECURRING_SHARE_ACK_REFUSED when there is nothing to acknowledge, the pair's key is not the one displayed (a
+ * recalculation since), or the run is past calculation; 404 for a run that
  * is not this company's.
  */
 import type { NextApiRequest, NextApiResponse } from 'next';
@@ -39,13 +40,14 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
     return apiResponse.forbidden(res, 'Only an owner or admin can acknowledge a share beside a once-off.');
   }
   const body = req.body as Record<string, unknown> | undefined;
-  if (!body || typeof body !== 'object' || Object.keys(body).length !== 1 || typeof body.employeeId !== 'string' || !UUID.test(body.employeeId)) {
-    return apiResponse.badRequest(res, 'The body is { employeeId } only');
+  if (!body || typeof body !== 'object' || Object.keys(body).length !== 2 || typeof body.employeeId !== 'string' || !UUID.test(body.employeeId)
+    || typeof body.pairKey !== 'string' || body.pairKey.length === 0) {
+    return apiResponse.badRequest(res, 'The body is { employeeId, pairKey } only');
   }
   const actor = await payslipEmailActor(req, res);
   if (!actor) return;
   try {
-    return apiResponse.success(res, await acknowledgeRecurringShare(companyId, id, body.employeeId, actor));
+    return apiResponse.success(res, await acknowledgeRecurringShare(companyId, id, body.employeeId, body.pairKey, actor));
   } catch (err) {
     if (err instanceof RecurringShareAckRefused) return apiResponse.conflict(res, err.message, { reason: err.code });
     if (err instanceof PayrollRunNotFoundError) return apiResponse.notFound(res, 'PayrollRun', id);

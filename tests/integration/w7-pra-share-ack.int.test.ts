@@ -1,7 +1,7 @@
 /**
  * W29 (wave 7 PRA; review #1901 M2, coordinator decision A) through the real routes. A line that pays a recurring
  * earning its share beside a once-off earning is refused at approval (`recurring_share_beside_once_off`) until an owner or
- * admin acknowledges it on the run (POST /api/payroll/runs/[id]/recurring-share, one audit_log row). The same refusal
+ * admin acknowledges it on the run (POST /api/payroll/runs/[id]/recurring-share { employeeId, pairKey }, one audit_log row). The same refusal
  * reaches the approval preview, the approve route and the MCP approve_pay_run tool. A recalculation that changes either
  * side of the pair needs a new acknowledgement. A refused acknowledgement writes nothing; another company's row acks nothing.
  * November 2026: 21 working days; a raise from Monday 16 November pays 10 + 11 of them.
@@ -20,7 +20,11 @@ let bonusRow = '';
 const p: Record<string, string> = {};
 const url = () => `/api/payroll/runs/${run}/recurring-share`;
 const get = () => a.call(share as Route, 'GET', url(), run);
-const ack = (employeeId: unknown, o: { user?: string } = {}) => a.call(share as Route, 'POST', url(), run, { ...o, body: { employeeId } });
+/** The key the card shows for the employee (review #1901 R4: the POST carries it); '' when the run lists no pair for them. */
+const shownKey = async (employeeId: unknown) => ((await get()).body.data!.pairs as Array<{ employeeId: string; pairKey: string }>)
+  .find((x) => x.employeeId === employeeId)?.pairKey ?? 'none';
+const ack = async (employeeId: unknown, o: { user?: string; pairKey?: string } = {}) => a.call(share as Route, 'POST', url(), run,
+  { user: o.user, body: { employeeId, pairKey: o.pairKey ?? await shownKey(employeeId) } });
 const acks = async () => Number((await a.pool.query("SELECT count(*)::int AS n FROM audit_log WHERE company_id=$1 AND entity_type='recurring_share_ack'", [a.company])).rows[0].n);
 const blocker = async () => (await a.api.preview(run)).body.data?.blocker as { code: string; detail: string } | null | undefined;
 const mcpCtx = () => ({ companyId: a.company, userId: a.admin, scopes: ['write:payroll'], tokenJti: null, oauthAppId: null, role: 'admin' } as McpToolContext);
@@ -79,6 +83,7 @@ describe('a share beside a once-off earning', () => {
     const viewer = await a.addUser('viewer');
     expect((await ack(p.raise, { user: viewer })).statusCode).toBe(403);
     expect((await a.call(share as Route, 'POST', url(), run, { body: { employeeId: p.raise, extra: 1 } })).statusCode).toBe(400);
+    expect((await a.call(share as Route, 'POST', url(), run, { body: { employeeId: p.raise } })).statusCode).toBe(400);
     expect((await ack(p.plain)).statusCode).toBe(409);
     expect(await acks()).toBe(0);
   });
@@ -103,9 +108,14 @@ describe('a share beside a once-off earning', () => {
     expect((await ack(p.raise)).statusCode).toBe(409); // nothing left to acknowledge
   });
 
-  it('a recalculation that changes the once-off needs a new acknowledgement', async () => {
+  it('a recalculation that changes the once-off needs a new acknowledgement; the key shown before it is refused (R4)', async () => {
+    const before = await shownKey(p.raise);
     await a.pool.query('UPDATE payroll_employee_components SET amount=1500 WHERE id=$1', [bonusRow]);
     expect((await a.api.calculate(run)).statusCode).toBe(200);
+    expect((await blocker())?.code).toBe('recurring_share_beside_once_off');
+    const stale = await ack(p.raise, { pairKey: before });
+    expect(stale.statusCode, JSON.stringify(stale.body)).toBe(409);
+    expect(await acks()).toBe(1);
     expect((await blocker())?.code).toBe('recurring_share_beside_once_off');
     expect((await ack(p.raise)).statusCode).toBe(200);
     expect(await acks()).toBe(2);

@@ -174,12 +174,19 @@ describe('shareBesideOnceOffResults (review M2): a share beside any once-off EAR
     expect(r).toMatchObject({ code: 'RECURRING_SHARE_BESIDE_ONCE_OFF', severity: 'warning' });
     expect(r!.message).toContain('allow (8 of 23 working days (0.3478))');
     expect(r!.message).toContain('allow-prorata 800.00');
-    expect(r!.pairKey).toBe('share[allow:800.00]once[allow-prorata:800.00]');
+    expect(r!.pairKey).toBe('share[allow:800.00:2020-01-01..2026-07-10]once[allow-prorata:800.00:2026-07-01..2026-07-31]');
   });
   it('a changed amount on either side changes the key', () => {
     const key = (once: number) => shareBesideOnceOffResults(apportionRecurringRows(
       [earn('allow', 2300, '2020-01-01', '2026-07-10'), earn('x', once, '2026-07-01', '2026-07-31', false)], employee, july))[0]!.pairKey;
     expect(key(800)).not.toBe(key(801));
+  });
+  // Review #1901 R4: same id, same amount, other days (6-10 July moved to 13-17 July): a new acknowledgement.
+  it('moved dates on either side change the key, at the same amounts', () => {
+    const key = (from: string, to: string, onceFrom = '2026-07-01') => shareBesideOnceOffResults(apportionRecurringRows(
+      [earn('allow', 2300, from, to), earn('x', 500, onceFrom, '2026-07-31', false)], employee, july))[0]!.pairKey;
+    expect(key('2026-07-06', '2026-07-10')).not.toBe(key('2026-07-13', '2026-07-17'));
+    expect(key('2026-07-06', '2026-07-10')).not.toBe(key('2026-07-06', '2026-07-10', '2026-07-13'));
   });
   it('says nothing without a share, without a once-off earning, or beside a once-off deduction', () => {
     expect(shareBesideOnceOffResults(apportionRecurringRows([earn('a', 2100, '2026-07-16')], employee, july))).toEqual([]);

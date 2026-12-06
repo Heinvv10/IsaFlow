@@ -2,7 +2,7 @@ import { sql } from '@/lib/neon';
 import type { DbRow } from '@/lib/neon';
 import { log } from '@/lib/logger';
 import { fmtDate } from '@/lib/fmtDate';
-import { LEAVER_ROW_HAS_SUCCESSOR_SQL } from './payrollLeaverSuccessor';
+import { LEAVER_ROW_HAS_SUCCESSOR_SQL, onceOffSuccessorApportionedSql } from './payrollLeaverSuccessor';
 import type { PayrollComponent, EmployeeComponent, QuantityUnit } from './payrollTypes';
 import { paidOutsidePayrollRefusal } from './retirementFund';
 
@@ -59,6 +59,8 @@ export async function getEmployeeComponents(
    */
   periodStart?: string,
 ): Promise<EmployeeComponent[]> {
+  // The run's first day and read date: a replaced once-off is read only when its successor is apportioned in this run (R8).
+  const replacedApportioned = onceOffSuccessorApportionedSql(periodStart ?? `${asOf.slice(0, 8)}01`, asOf);
   const rows = (await sql`
     SELECT
       pec.id AS assignment_id, pec.amount, pec.is_recurring, pec.quantity, pec.quantity_unit, pec.rate_multiplier, pec.percent_of_rfi, pec.employer_fund_as_cash, pec.db_member_category_factor, pec.db_member_retired, pec.db_fund_member_contribution,
@@ -90,8 +92,10 @@ export async function getEmployeeComponents(
         OR (
           pec.is_recurring = FALSE
           AND pec.effective_from >= COALESCE(${periodStart ?? null}::date, date_trunc('month', ${asOf}::date)::date)
-          AND pec.superseded_at IS NULL
-          AND NOT (pec.supersede_inferred AND EXISTS (
+          -- A once-off a recurring successor replaces is still read when that successor is apportioned (it pays only its share
+          -- of the month; review #1901 R6-M2).
+          AND (pec.superseded_at IS NULL OR ${sql.unsafe(replacedApportioned)})
+          AND NOT (pec.supersede_inferred AND NOT ${sql.unsafe(replacedApportioned)} AND EXISTS (
             SELECT 1 FROM payroll_employee_components nxt
             WHERE nxt.id <> pec.id
               AND nxt.employee_id = pec.employee_id
@@ -111,7 +115,8 @@ export async function getEmployeeComponents(
 
 /**
  * W29 (wave 7 PRA): the recurring earnings of the employee (in this company) with a plain amount that ended in the
- * period [periodStart, asOf) inside employment. A leaver's own row (ending ON the employee's end date) is read here only
+ * period [periodStart, asOf), including one that ends after the employee's last day (apportioned to that day by
+ * apportionRecurringRows; review #1901 R5: it was paid R0). A leaver's own row (ending ON the employee's end date) is read here only
  * on a weekly or fortnightly run (`leaverRowAnyDay`; review #1901 R3-L3: paid whole), unless it is replaced the next day
  * (LEAVER_ROW_HAS_SUCCESSOR_SQL, the same predicate the last-day reader applies). On a monthly run it is never read here
  * (coordinator ruling on #1901, 2026-11-26, option B; ruling 19 "own rows keep today's behaviour"; Hein 2026-11-02): in the
@@ -140,7 +145,9 @@ export async function recurringEarningsEndedInPeriod(
       AND pec.effective_to >= pec.effective_from
       AND pec.effective_to >= ${periodStart}::date
       AND pec.effective_to < ${asOf}::date
-      AND (pe.end_date IS NULL OR pec.effective_to <= pe.end_date)
+      -- A row ending AFTER the employee's last day (still inside the period) is read too and apportioned to the last day, as the
+      -- same row left open-ended is by the last-day reader (review #1901 R5: it paid R0). A row starting after the last day is dropped
+      -- by apportionRecurringRows and flagged by the guard.
       -- Ending before the employee started is outside employment (review #1901 M7): never read, never printed as 0 days.
       AND pec.effective_to >= pe.start_date
       -- A leaver's own row: never on a monthly run (option B, see above); on a weekly or fortnightly one unless it is

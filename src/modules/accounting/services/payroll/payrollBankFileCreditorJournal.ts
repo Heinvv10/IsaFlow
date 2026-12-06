@@ -119,19 +119,21 @@ export async function judgeCreditorConfirm(opts: {
   }
 
   const run = ((await sql`
-    SELECT period_year, period_month, pay_frequency, run_kind, off_cycle_reason, run_date, period_end
+    SELECT period_year, period_month, pay_frequency, run_kind, off_cycle_reason, run_date, period_end, journal_entry_id::text AS journal_entry_id
       FROM payroll_run_headers WHERE id = ${runId}::uuid AND company_id = ${companyId}::uuid
   `) as DbRow[])[0];
-  // The run's latest posted journal of its own (a reversal is described "Reversal of …", so never matched).
-  const net = run ? ((await sql`
+  // The run's OWN journal, named by the header (journal_entry_id), posted and in force by the ledger (gl_journal_in_force,
+  // migration 1018), as mark-paid judges it (payrollRunMarkPaidJudge.judgeRunJournal). Not a search by description and
+  // reversed_at: a journal restored by reversing its reversal is in force but keeps its first reversal stamp.
+  const net = run && run.journal_entry_id != null ? ((await sql`
     SELECT jl.gl_account_id::text AS id, a.is_active
       FROM gl_journal_entries je
       JOIN gl_journal_lines jl ON jl.journal_entry_id = je.id
       JOIN gl_accounts a ON a.id = jl.gl_account_id AND a.company_id = je.company_id
-     WHERE je.company_id = ${companyId}::uuid AND je.source = 'auto_payroll' AND je.status = 'posted'
-       AND je.description = ${runJournalDescriptionOf(run)} AND je.reversal_of_id IS NULL AND je.reversed_at IS NULL
+     WHERE je.id = ${String(run.journal_entry_id)}::uuid AND je.company_id = ${companyId}::uuid AND je.source = 'auto_payroll'
+       AND je.status = 'posted' AND public.gl_journal_in_force(je.id) AND je.description = ${runJournalDescriptionOf(run)}
        AND jl.credit > 0 AND jl.description IN (${NET_PAY_DESCRIPTION}, ${NET_PAY_CLEARING_DESCRIPTION})
-     ORDER BY je.posted_at DESC NULLS LAST, je.created_at DESC
+     ORDER BY jl.credit DESC, jl.id
      LIMIT 1
   `) as DbRow[])[0] : undefined;
   if (!net) {

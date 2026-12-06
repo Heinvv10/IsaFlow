@@ -46,6 +46,11 @@ async function paid(run: string, key: string): Promise<Array<[string, number]>> 
     .sort(([a, x], [b, y]) => a.localeCompare(b) || x - y);
 }
 
+async function pairFlagged(run: string, key: string): Promise<boolean> {
+  const { rows } = await pool.query('SELECT validation_results FROM payroll_run_lines WHERE run_id=$1 AND employee_id=$2', [run, emp[key]]);
+  return (rows[0].validation_results as Array<{ code: string }>).some((v) => v.code === 'RECURRING_SHARE_BESIDE_ONCE_OFF');
+}
+
 beforeAll(async () => {
   vi.useFakeTimers({ toFake: ['Date'] });
   vi.setSystemTime(new Date('2026-12-31T12:00:00+02:00'));
@@ -71,6 +76,9 @@ beforeAll(async () => {
   // (superseded_at set, migration 953).
   await employee('replaced', [['allowance', 400, '2026-11-05', '2026-11-19', false], ['allowance', 650, '2026-11-20', null, true]]);
   await pool.query('UPDATE payroll_employee_components SET superseded_at = now() WHERE employee_id=$1 AND amount=400', [emp.replaced]);
+  // R8: an Acting once-off 15 Oct-10 Nov, cut to 31 Oct by a package from 1 Nov (superseded_at set, the recurring package row from 1 Nov).
+  await employee('acting', [['allowance', 3000, '2026-10-15', '2026-10-31', false], ['allowance', 3000, '2026-11-01', null, true]]);
+  await pool.query('UPDATE payroll_employee_components SET superseded_at = now() WHERE employee_id=$1 AND NOT is_recurring', [emp.acting]);
   // The same shape entered by hand (no supersede recorded): both are paid, like weekly once-offs.
   await employee('handPair', [['allowance', 400, '2026-11-05', '2026-11-19', false], ['allowance', 650, '2026-11-20', null, true]]);
   await employee('tail', [['bonus', 900, '2026-10-15', '2026-11-10', false]]);
@@ -127,9 +135,23 @@ describe('no double pay', () => {
   });
 
   it('a once-off ended by a same-component row starting the next day is not paid beside it', async () => {
-    // W29: the standing allowance from Friday the 20th pays 7 of November's 21 working days (216.67).
-    expect(await paid(runs.nov, 'replaced')).toEqual([['Allowance', 216.67], ['Basic salary', SALARY]]);
+    // W29: the standing allowance from Friday the 20th pays 7 of November's 21 working days (216.67), so the replaced once-off
+    // (5-19 November) is still paid: nobody else pays those days (review #1901 R6-M2). 400 + 216.67, not 650 and not 216.67.
+    expect(await paid(runs.nov, 'replaced')).toEqual([['Allowance', 216.67], ['Allowance', 400], ['Basic salary', SALARY]]);
     expect(await paid(runs.nov, 'handPair')).toEqual([['Allowance', 216.67], ['Allowance', 400], ['Basic salary', SALARY]]);
+    // The share beside a once-off is recorded, so approval waits for acknowledgement (R8).
+    expect(await pairFlagged(runs.nov, 'replaced')).toBe(true);
+    expect(await pairFlagged(runs.nov, 'handPair')).toBe(true);
+  });
+
+  it('R8: a once-off cut to 31 October by a package from 1 November is paid in October only (it covers the run\'s last day, as on master), the package whole in November, nothing twice', async () => {
+    // The once-off covers 31 October, so October reads it whatever the supersede (getEmployeeComponents' covering rule, unchanged).
+    // The package row starts in November, outside October's run, so the replaced-once-off rule (successor apportioned in THIS
+    // run) does not apply to it either way: November pays it whole, with no once-off beside it, so nothing is paired.
+    expect(await paid(runs.oct, 'acting')).toEqual([['Allowance', 3000], ['Basic salary', SALARY]]);
+    expect(await paid(runs.nov, 'acting')).toEqual([['Allowance', 3000], ['Basic salary', SALARY]]);
+    expect(await pairFlagged(runs.oct, 'acting')).toBe(false);
+    expect(await pairFlagged(runs.nov, 'acting')).toBe(false);
   });
 
   it('a window from 15 October to 10 November is paid in October only', async () => {

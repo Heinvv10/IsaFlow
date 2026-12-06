@@ -15,6 +15,8 @@ export const PAYROLL_REFUSAL = {
   RUN_PAID: 'RUN_PAID',
   /** Wave 7 CX: a cancel of a regular run that is not a calculated, never-approved run (the message names why). */
   RUN_NOT_CANCELLABLE: 'RUN_NOT_CANCELLABLE',
+  /** Wave 7 GC2: a reopen of a run whose generated salary bank file pays garnishee creditors (confirm or void it first). */
+  CREDITOR_FILE_UNSETTLED: 'CREDITOR_FILE_UNSETTLED',
 } as const;
 
 export type PayrollRefusalCode = typeof PAYROLL_REFUSAL[keyof typeof PAYROLL_REFUSAL];

@@ -48,6 +48,22 @@ export class PayrollRunPaidReopenError extends PayrollRunReopenRefusedError {
   }
 }
 
+/**
+ * Wave 7 GC2 (blocker, review of #1929): the run has a GENERATED salary bank file that pays garnishee creditors. If the
+ * bank already paid it, a reopen would hand the instalment back to the order's balance (a confirmed payment is only kept
+ * once confirmed) and a later run could pay it a second time. 409 CREDITOR_FILE_UNSETTLED, before any write.
+ */
+export class PayrollRunCreditorFileReopenError extends PayrollRunReopenRefusedError {
+  readonly code = PAYROLL_REFUSAL.CREDITOR_FILE_UNSETTLED;
+  readonly status = 409;
+  constructor(readonly fileIds: string[]) {
+    super('This run has a salary bank file that pays garnishee creditors and is neither confirmed nor voided. If the bank has paid it, '
+      + 'record that the bank accepted it (confirm); if it was never sent, void it saying so. Then reopen the run: reopening first '
+      + 'could let the same instalment be paid to the creditor twice.');
+    this.name = 'PayrollRunCreditorFileReopenError';
+  }
+}
+
 export async function reopenPayrollRun(opts: {
   runId: string;
   companyId: string;
@@ -97,6 +113,16 @@ export async function reopenPayrollRun(opts: {
   if (offCycleLater) throw new PayrollRunReopenRefusedError(offCycleLater);
   const etiLater = await laterEtiJournalRefusal(opts.companyId, { year: Number(run.period_year), month: Number(run.period_month) });
   if (etiLater) throw new PayrollRunReopenRefusedError(etiLater);
+  // Wave 7 GC2: nor while a generated file of the run pays garnishee creditors (the bank may have paid it already). Read under
+  // the header lock taken above; generate, confirm and void hold the header FOR SHARE, so none interleaves with this read.
+  const unsettled = (await sql`
+    SELECT f.id::text AS id FROM payroll_bank_files f
+     WHERE f.company_id = ${opts.companyId}::uuid AND f.run_id = ${opts.runId}::uuid AND f.status = 'generated'
+       AND EXISTS (SELECT 1 FROM payroll_bank_file_items i WHERE i.file_id = f.id AND i.company_id = f.company_id
+                    AND i.garnishee_order_id IS NOT NULL)
+     ORDER BY f.created_at, f.id
+  `) as DbRow[];
+  if (unsettled.length > 0) throw new PayrollRunCreditorFileReopenError(unsettled.map((r) => String(r.id)));
 
   // Predicated on the status just judged: a run that left 'approved' between
   // the read above and this write (paid, say) must not be reopened by it.

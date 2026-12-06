@@ -20,6 +20,7 @@ import { extractStatutoryDocWithVlm } from '@/modules/accounting/services/bank/v
 import { log } from '@/lib/logger';
 import { MIN_UPLOAD_BYTES } from '@/modules/onboarding/uploadLimits';
 import { runAfterCommit } from '@/lib/afterCommit';
+import { scopeRequestToCompany } from '@/modules/onboarding/services/onboardingSetupWriters';
 type Row = Record<string, unknown>;
 
 
@@ -125,6 +126,14 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
       return apiResponse.tooManyRequests(res);
     }
 
+    // company_documents' RLS WITH CHECK is `company_id = app.current_company_id()`, and
+    // withAuth set that to the active-company cookie. The membership + write-role
+    // check above admits any company the user belongs to, so a body companyId that is
+    // not the active one was refused by RLS as a 500. Scope this transaction to the
+    // validated company for the insert, then back (transaction-local, as withAuth's).
+    const activeCompanyId = String((req as unknown as { companyId: string }).companyId);
+    const crossCompany = activeCompanyId.toLowerCase() !== String(companyId).toLowerCase();
+    if (crossCompany) await scopeRequestToCompany(String(companyId));
     const rows = (await sql`
       INSERT INTO company_documents (
         company_id, document_type, document_name,
@@ -136,6 +145,9 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
       )
       RETURNING id
     `) as Row[];
+    // Not in a finally: after a failed INSERT the transaction is aborted and a
+    // set_config here would replace the real error (the request rolls back anyway).
+    if (crossCompany) await scopeRequestToCompany(activeCompanyId);
 
     const docId = String(rows[0]!.id);
 

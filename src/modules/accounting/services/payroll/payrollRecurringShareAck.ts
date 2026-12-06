@@ -8,8 +8,8 @@
  * the employee and the line's `pairKey` (the rows and amounts). A recalculation that changes either side writes a new key,
  * and the old acknowledgement no longer matches. An acknowledgement is read back only for a run of this company (joined to
  * payroll_run_headers) and an employee of this company.
- * Refused (RecurringShareAckRefused, 409) before any write: a run not draft or calculated, or an employee with no
- * unacknowledged pair on the run's stored line. Under the company's payroll-approval lock and the run's row lock.
+ * Refused (RecurringShareAckRefused, 409) before any write: a run not draft or calculated, an employee with no
+ * unacknowledged pair on the run's stored line, or a pair whose key is not the one the caller displayed. Under the company's payroll-approval lock and the run's row lock.
  */
 import { sql } from '@/lib/neon';
 import type { DbRow } from '@/lib/neon';
@@ -69,8 +69,12 @@ export async function runShareAckBlocker(companyId: string, runId: string): Prom
   };
 }
 
+/**
+ * `pairKey` is the key the card displayed (review #1901 R4): a recalculation between display and click writes a new key,
+ * and acknowledging it would clear approval for figures the admin never saw, so a mismatch is refused under the lock.
+ */
 export async function acknowledgeRecurringShare(
-  companyId: string, runId: string, employeeId: string, actor: EmployeeEmailActor,
+  companyId: string, runId: string, employeeId: string, pairKey: string, actor: EmployeeEmailActor,
 ): Promise<RunSharePair> {
   await lockCompanyPayrollApprovals(runId, companyId);
   const row = await lockPayrollRunHeader(runId, companyId);
@@ -80,6 +84,9 @@ export async function acknowledgeRecurringShare(
   }
   const found = (await listRunSharePairs(companyId, runId)).find((p) => p.employeeId === employeeId && !p.acknowledged);
   if (!found) throw new RecurringShareAckRefused('This employee has no share beside a once-off to acknowledge on this run.');
+  if (found.pairKey !== pairKey) {
+    throw new RecurringShareAckRefused('This run was recalculated since the page was loaded: reload it and check the pair again.');
+  }
   await logAuditOrThrow({
     companyId, userId: actor.userId, userEmail: actor.userEmail, action: 'approve', entityType: SHARE_ACK_ENTITY, entityId: runId,
     changes: {

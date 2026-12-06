@@ -4,8 +4,9 @@
  *    approved_at and payday stay as they were (1053 replaces that trigger function); its reopen is 409 RUN_PAID naming
  *    a new off-cycle run, and that correction run can still be created. A WEEKLY run is marked paid too.
  *  - Q4: a paid run refuses approve, calculate and a salary bank file.
- *  - B4/B5: below the service, as app_user, a paid run does not leave paid, and an approved run does not become paid
- *    without paid_on or with its journal reversed; the Demo reseed's reopen and re-finalise still work as a
+ *  - B4/B5: below the service, as app_user, a paid run does not leave paid; only an approved run with an approval
+ *    time becomes paid (not a reopened run whose journal is still in force, nor an INSERT as paid), and not without
+ *    paid_on or with its journal reversed; the Demo reseed's reopen and re-finalise still work as a
  *    NOSUPERUSER table owner (as production's postgres), in a transaction rolled back after.
  */
 import { Client } from 'pg';
@@ -46,23 +47,26 @@ const calculatedHeader = async (month: number) => String((await c.pool.query(
   `INSERT INTO payroll_run_headers (company_id, period_year, period_month, status, pay_frequency, period_start, period_end)
    VALUES ($1, 2025, $2, 'calculated', 'monthly', make_date(2025, $2, 1), (make_date(2025, $2, 1) + interval '1 month - 1 day')::date)
    RETURNING id`, [c.company, month])).rows[0]!.id);
-
-/** As app_user under the tenant's RLS with a session user, as withAuth sets it; rolled back on error. */
-async function asAppUser(r: R, text: string, values: unknown[]): Promise<void> {
+/** As app_user under the tenant's RLS with a session user, as withAuth sets it; committed, or always rolled back. */
+async function appUserTx(r: R, text: string, values: unknown[], commit: boolean): Promise<unknown[]> {
   const cl = new Client({ connectionString: process.env.DATABASE_URL });
+  let done = false;
   await cl.connect();
   try {
     await cl.query('BEGIN');
     await cl.query('SET LOCAL ROLE app_user');
     await cl.query("SELECT set_config('request.jwt.claims', $1, true)", [JSON.stringify({ sub: r.admin, role: 'authenticated' })]);
     await cl.query("SELECT set_config('app.current_company_id', $1, true)", [r.company]);
-    await cl.query(text, values);
-    await cl.query('COMMIT');
-  } catch (err) {
-    await cl.query('ROLLBACK');
-    throw err;
-  } finally { await cl.end(); }
+    const rows = (await cl.query(text, values)).rows;
+    if (commit) { await cl.query('COMMIT'); done = true; }
+    return rows;
+  } finally {
+    if (!done) await cl.query('ROLLBACK');
+    await cl.end();
+  }
 }
+const asAppUser = async (r: R, text: string, values: unknown[]): Promise<void> => { await appUserTx(r, text, values, true); };
+const asAppUserRolledBack = (r: R, text: string, values: unknown[]) => appUserTx(r, text, values, false);
 
 beforeAll(async () => {
   c = await rig('w7-mp-kinds-c');
@@ -159,8 +163,43 @@ describe('B5 below the service, and the Demo reseed as a NOSUPERUSER owner', () 
     expect((await c.api.approve(run)).statusCode).toBe(200);
     await expect(asAppUser(c, "UPDATE payroll_run_headers SET status = 'paid' WHERE id = $1", [run]))
       .rejects.toThrow(/only with its payment date/);
+    // Round 4: no evidence; a future date; another run's in-force journal swapped in (999n refuses it for a linked run; 1053 for a run with none).
+    await expect(asAppUser(c, "UPDATE payroll_run_headers SET status = 'paid', paid_on = current_date WHERE id = $1", [run]))
+      .rejects.toThrow(/only with payment evidence/);
+    await expect(asAppUser(c, "UPDATE payroll_run_headers SET status = 'paid', paid_reference = 'EFT R4', paid_on = current_date + 30 WHERE id = $1", [run]))
+      .rejects.toThrow(/payment date in the future/);
+    const other = String((await c.pool.query(`SELECT journal_entry_id FROM payroll_run_headers WHERE company_id = $1 AND id <> $2
+      AND status = 'paid' AND gl_journal_in_force(journal_entry_id) LIMIT 1`, [c.company, run])).rows[0]!.journal_entry_id);
+    await expect(asAppUser(c, "UPDATE payroll_run_headers SET status = 'paid', paid_reference = 'EFT R4', paid_on = current_date, journal_entry_id = $2 WHERE id = $1", [run, other]))
+      .rejects.toThrow(/journal cannot be swapped|only with its payroll journal in force/);
+    const own = String((await c.pool.query('SELECT journal_entry_id FROM payroll_run_headers WHERE id = $1', [run])).rows[0]!.journal_entry_id);
+    await c.pool.query('UPDATE payroll_run_headers SET journal_entry_id = NULL WHERE id = $1', [run]);
+    await expect(asAppUser(c, "UPDATE payroll_run_headers SET status = 'paid', paid_reference = 'EFT R4', paid_on = current_date, journal_entry_id = $2 WHERE id = $1", [run, other]))
+      .rejects.toThrow(/only with its payroll journal in force/);
+    // Or in two statements: link it first (999n allows NULL -> a journal), then mark paid.
+    await asAppUser(c, 'UPDATE payroll_run_headers SET journal_entry_id = $2 WHERE id = $1', [run, other]);
+    await expect(asAppUser(c, "UPDATE payroll_run_headers SET status = 'paid', paid_reference = 'EFT R4', paid_on = current_date WHERE id = $1", [run]))
+      .rejects.toThrow(/only with its payroll journal in force/);
+    await c.pool.query('UPDATE payroll_run_headers SET journal_entry_id = $2 WHERE id = $1', [run, own]);
+    // With a reference, today and its own journal it passes; paid_by is the session user, not what the statement sent.
+    expect(await asAppUserRolledBack(c, "UPDATE payroll_run_headers SET status = 'paid', paid_reference = 'EFT R4', paid_on = current_date, paid_by = 'forged' WHERE id = $1 RETURNING status, paid_by", [run]))
+      .toEqual([{ status: 'paid', paid_by: c.admin }]);
     const journal = String((await c.pool.query('SELECT journal_entry_id FROM payroll_run_headers WHERE id = $1', [run])).rows[0]!.journal_entry_id);
     expect((await c.api.reopen(run)).statusCode).toBe(200);
+    // Round 3: reopened (calculated), its journal still in force until reversed: app_user cannot mark it paid.
+    expect((await c.pool.query('SELECT status, gl_journal_in_force(journal_entry_id) AS in_force FROM payroll_run_headers WHERE id = $1', [run])).rows[0])
+      .toEqual({ status: 'calculated', in_force: true });
+    await expect(asAppUser(c, "UPDATE payroll_run_headers SET status = 'paid', paid_on = current_date WHERE id = $1", [run]))
+      .rejects.toThrow(/only an approved run \(with its approval on record\) is marked paid/);
+    // Nor INSERT a run as paid, even naming that in-force journal (951's approval guard may refuse it first).
+    await expect(asAppUser(c, `INSERT INTO payroll_run_headers (company_id, period_year, period_month, status, paid_on, journal_entry_id,
+        pay_frequency, period_start, period_end) VALUES ($1, 2025, 9, 'paid', current_date, $2, 'monthly', '2025-09-01', '2025-09-30')`,
+      [c.company, journal])).rejects.toThrow(/only an approved run \(with its approval on record\) is marked paid|starts without an approval history/);
+    // Nor an approved run with no approval time on record (approved_at and approval_grandfathered_at both nil).
+    await c.pool.query("UPDATE payroll_run_headers SET status = 'approved', approved_at = NULL, approval_grandfathered_at = NULL WHERE id = $1", [run]);
+    await expect(asAppUser(c, "UPDATE payroll_run_headers SET status = 'paid', paid_on = current_date WHERE id = $1", [run]))
+      .rejects.toThrow(/only an approved run \(with its approval on record\) is marked paid/);
+    await c.pool.query("UPDATE payroll_run_headers SET status = 'calculated' WHERE id = $1", [run]);
     expect((await c.api.reverse(journal)).statusCode).toBe(200);
     await c.pool.query("UPDATE payroll_run_headers SET status = 'approved', approved_at = clock_timestamp() WHERE id = $1", [run]);
     await expect(asAppUser(c, "UPDATE payroll_run_headers SET status = 'paid', paid_on = current_date WHERE id = $1", [run]))
@@ -189,13 +228,16 @@ describe('B5 below the service, and the Demo reseed as a NOSUPERUSER owner', () 
       try {
         // The company-fixed trigger (review #1911 MEDIUM) now refuses the move first; the D3 rule refused the paid step
         // before it existed (mutation proof at 821e81a88a). Either way nothing is written.
-        await expect(attempt()).rejects.toThrow(/company is fixed|only with its payroll journal in force/);
+        // Since 1054 (RH, W10) the row policy no longer admits the run in the other company's context, so the move can
+        // also match no row and raise nothing (a no-op). Both outcomes leave the row untouched, asserted below.
+        const err = await attempt().then(() => null, (e: unknown) => e as Error);
+        if (err) expect(err.message).toMatch(/company is fixed|company are fixed|only an approved run|only with its payroll journal in force/);
       } finally {
         await cl.query('ROLLBACK').catch(() => undefined);
         await cl.end();
       }
-      expect((await c.pool.query('SELECT company_id, status FROM payroll_run_headers WHERE id = $1', [run])).rows[0])
-        .toEqual({ company_id: c.company, status: 'calculated' });
+      expect((await c.pool.query('SELECT company_id, status, paid_at, paid_by, paid_reference, paid_on FROM payroll_run_headers WHERE id = $1', [run])).rows[0])
+        .toEqual({ company_id: c.company, status: 'calculated', paid_at: null, paid_by: null, paid_reference: null, paid_on: null });
     } finally {
       await c.pool.query('DELETE FROM company_users WHERE company_id = $1 AND user_id = $2', [DEMO, c.admin]);
       if (made) await c.pool.query('DELETE FROM companies WHERE id = $1', [DEMO]);
@@ -222,15 +264,17 @@ describe('B5 below the service, and the Demo reseed as a NOSUPERUSER owner', () 
         await cl.query('UPDATE payroll_run_headers SET company_id = $2 WHERE id = $1', [run, c.company]); // 3: back
         await cl.query('COMMIT');
       };
-      await expect(bounce()).rejects.toThrow(/a pay run's company is fixed/);
+      // Refused by the company-fixed trigger or, since 1054 (RH, W10) narrowed the row policy, a no-op that matches no row.
+      const err = await bounce().then(() => null, (e: unknown) => e as Error);
+      if (err) expect(err.message).toMatch(/a pay run's company is fixed|company are fixed/);
     } finally {
       await cl.query('ROLLBACK').catch(() => undefined);
       await cl.end();
       await c.pool.query('DELETE FROM company_users WHERE company_id = $1 AND user_id = $2', [DEMO, c.admin]);
       if (made) await c.pool.query('DELETE FROM companies WHERE id = $1', [DEMO]).catch(() => undefined);
     }
-    expect((await c.pool.query('SELECT company_id, status FROM payroll_run_headers WHERE id = $1', [run])).rows[0])
-      .toEqual({ company_id: c.company, status: 'calculated' });
+    expect((await c.pool.query('SELECT company_id, status, paid_at, paid_by, paid_reference, paid_on FROM payroll_run_headers WHERE id = $1', [run])).rows[0])
+      .toEqual({ company_id: c.company, status: 'calculated', paid_at: null, paid_by: null, paid_reference: null, paid_on: null });
   }, 120_000);
 
   it('the reseed reopens and re-finalises a paid run as a NOSUPERUSER owner of payroll_run_headers (rolled back)', async () => {
