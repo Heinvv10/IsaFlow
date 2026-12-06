@@ -491,6 +491,9 @@
   "src/modules/accounting/services/payroll/payrollSdlMonthGate.ts": [
    {"line":23,"text":"SELECT period_year, period_month, status FROM payroll_run_headers WHERE id = ${runId}::uuid AND company_id = ${companyId}::uuid","class":"S","owner":"FQb1","why":"FQd (review #1622, SDL catch-up): this run by id; its own SDL re-judged at approval (sdl_recalculate)"}
   ],
+  "src/modules/accounting/services/payroll/payrollSdlRecalcGate.ts": [
+   {"line":49,"text":"JOIN payroll_run_headers h ON h.id = l.run_id AND h.company_id = ${companyId}::uuid","class":"S","owner":"FQb1","why":"IL-10 ruling 2: this run's stored lines by run id (company-scoped), the SDL compared at recalculation"}
+  ],
   "src/modules/accounting/services/payroll/payrollSeveranceDirective.ts": [
    {"line":176,"text":"JOIN payroll_run_headers h ON h.id = l.run_id","class":"S","owner":"FQb1","why":"another run that paid 3901 (any)"}
   ],

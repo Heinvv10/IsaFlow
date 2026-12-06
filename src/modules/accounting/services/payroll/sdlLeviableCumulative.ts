@@ -41,6 +41,14 @@
  * is its own pay less its own deduction (no credit for earlier months). A later
  * reversal of such a contribution lowers the liable deduction but is capped at the
  * liable pay.
+ *
+ * The retirement half (flagged for review, IL-10, 2026-11-29; a reviewer doubts the s11F reduction: kept, not
+ * removed). SDL-GEN-01-G01 Rev 5 (25 June 2020, the published employer guide) s6: "The SDL is determined on the
+ * balance of remuneration after the deduction of all allowable deductions (i.e. pension fund contributions,
+ * provident fund contributions, RAF contributions and donations)", its step three citing para 2(4) of the Fourth
+ * Schedule; PAYE-GEN-01-G21 (2027) "SDL liable amount" says the same. Neither names s11F: the amount of those
+ * retirement fund deductions is the para 2(4) amount, which current law limits under s11F. PAYE 4c already computes
+ * that figure (`retirementDeduction`), and SDL uses the same number.
  */
 import type { PayeYearToDate } from './payrollTypes';
 

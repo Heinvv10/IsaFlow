@@ -43,6 +43,11 @@ vi.mock('@/modules/accounting/services/payroll/payrollYearToDate', () => ({
 }));
 vi.mock('@/modules/accounting/services/payroll/payrollRunRegularDirective', () => ({ loadRegularPayDirectives: vi.fn(async () => new Map()) }));
 vi.mock('@/modules/accounting/services/payroll/payrollRunDirectiveUses', () => ({ assertRunKeepsItsDirectives: vi.fn(async () => undefined) }));
+// IL-10: the SDL recalc gate reads the stored lines (proven in payrollSdlRecalcGate.test.ts and il-10-sdl-recalc-filed.int.test.ts).
+vi.mock('@/modules/accounting/services/payroll/payrollSdlRecalcGate', () => ({
+  readStoredRunSdl: vi.fn(async () => ({ hasLines: false, total: 0, byEmployee: new Map(), pre957: false })),
+  judgeSdlRecalc: vi.fn(async () => undefined),
+}));
 vi.mock('@/lib/neon', () => ({
   sql: vi.fn(),
   withTransaction: vi.fn(async (fn: (tx: unknown) => Promise<unknown>) =>
