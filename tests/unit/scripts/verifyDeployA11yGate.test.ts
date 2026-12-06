@@ -68,6 +68,7 @@ const DEV_ONLY_SPECS = [
   'z32-bank-tx-layout',
   'z33-off-cycle-run',
   'z34-settings-dirty-state',
+  'z35-mark-paid',
   // Wave 7 EA1: the employee address card and the portal's read-only details; it writes an employee's address.
   'z37-employee-address',
   'z38-portal-payslip-periods',
