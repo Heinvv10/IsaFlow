@@ -443,7 +443,8 @@
    {"line":43,"text":"const ref = `FROM payroll_run_headers order_ref WHERE order_ref.id = ${literal(runId)} AND order_ref.company_id = ${literal(companyId)}`;","class":"S","owner":"FQc","why":"runIsBeforeSql: the reference run, by id and company"}
   ],
   "src/modules/accounting/services/payroll/payrollLeaverSuccessor.ts": [
-   {"line":11,"text":"SELECT 1 FROM payroll_employee_components nxt","class":"S","owner":"PRA","why":"W29 review #1901 round 3: the one leaver-successor predicate (the next day, by date, no month), used by both readers"}
+   {"line":11,"text":"SELECT 1 FROM payroll_employee_components nxt","class":"S","owner":"PRA","why":"W29 review #1901 round 3: the one leaver-successor predicate (the next day, by date, no month), used by both readers"},
+   {"line":26,"text":"SELECT 1 FROM payroll_employee_components nxt","class":"S","owner":"PRA","why":"W29 review #1901 R6-M2: a once-off replaced the next day by an apportioned recurring row of its component is still read (by date, no month)"}
   ],
   "src/modules/accounting/services/payroll/payrollRecurringOverlap.ts": [
    {"line":19,"text":"FROM payroll_employee_components a","class":"S","owner":"PRA","why":"W29 review #1901 round 4: overlapping recurring rows touching the run's own period (periodStart..last), by date"},

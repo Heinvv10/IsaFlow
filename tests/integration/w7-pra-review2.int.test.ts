@@ -140,7 +140,10 @@ describe('R2-H1 / R2-L6: the paid-run guard on real rows (a v21 approved July)',
     expect(msg).toMatch(/2026-07/);
     expect((await pool.query('SELECT effective_to FROM payroll_employee_components WHERE id=$1', [rows['ACK#0']])).rows[0].effective_to).toBeNull();
   });
-  it("a leaver's open salary ended on the 20th, after their last day, is refused too: July read it, it would no longer", async () => {
+  // R6: the comment this replaces said July's reader would no longer read the row. It does now (the ended-rows reader pays a row
+  // ending after the last day, whole when it covers the employed window), so the pay is unchanged; the paid-run guard still
+  // judges "read by the last-day reader" and so refuses the edit: deliberately conservative ("refuses more, never less").
+  it("a leaver's open salary ended on the 20th, after their last day, is still refused (conservative: the last-day reader no longer reads it)", async () => {
     expect(await refusedWith(changeAssignmentDates(co, rows['L-OPEN#0']!, { kind: 'end', to: '2026-07-20' }, { userId: user, channel: 'rest' }))).toMatch(/2026-07/);
   });
   it("ending THREE's open salary row on 31 July (the paid month's last day) is allowed: July's share is unchanged", async () => {

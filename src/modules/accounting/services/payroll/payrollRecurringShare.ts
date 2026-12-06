@@ -54,13 +54,18 @@ export function employedWindowOf(period: PayrollPeriod, employee: ShareEmployee)
   return start > end ? null : { start, end };
 }
 
-/** The row starts or ends strictly inside the employed window (ruling 19). */
+/** The row starts or ends strictly inside the employed window (ruling 19), or ends after a leaver's last day inside the period. */
 export function insideEmploymentEdge(period: PayrollPeriod, row: ShareRow, employee: ShareEmployee): boolean {
   const w = employedWindowOf(period, employee);
   if (!w) return false;
   const startsInside = row.effectiveFrom > w.start && row.effectiveFrom <= w.end;
   const endsInside = row.effectiveTo != null && row.effectiveTo >= w.start && row.effectiveTo < w.end;
-  return startsInside || endsInside;
+  // Review #1901 R6-M1: a leaver's row that ends AFTER their last day but before the period's last day is read by the ended-rows
+  // reader and is apportioned to the last day, never paid as an unmarked whole: its share is stamped (whole when it covers the
+  // employed window), so a once-off beside it is a pair that waits for acknowledgement. The leaver's own row (ending ON the
+  // last day) and a row running to the period's end keep today's pay.
+  const endsAfterLastDay = row.effectiveTo != null && row.effectiveFrom <= w.end && row.effectiveTo > w.end && row.effectiveTo < periodBoundsOf(period).end;
+  return startsInside || endsInside || endsAfterLastDay;
 }
 
 /** Monday to Friday days from `from` to `to`, inclusive (public holidays not excluded, as employedShareOfMonth). */
@@ -159,7 +164,8 @@ export function paidShareOf(
   if (!w || (row.effectiveTo != null && row.effectiveTo < row.effectiveFrom)) return '0';
   if (row.effectiveFrom > w.end || (row.effectiveTo != null && row.effectiveTo < w.start)) return '0';
   const share = recurringShareOf(frequency, period, row, employee);
-  return share ? `${share.days}/${share.of}` : '1';
+  // A share that covers the whole employed window pays the whole amount, as no share does (same pay, same key).
+  return share && share.days !== share.of ? `${share.days}/${share.of}` : '1';
 }
 
 /** "9 of 22 working days (0.4090)": the share as the payslip line prints it (truncated to four decimals, as G21 p. 10). */

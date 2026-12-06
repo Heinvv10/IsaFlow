@@ -131,6 +131,13 @@ export async function recurringRowsNeedingProRata(
         from: fmtDate(r.effective_from), to: r.effective_to ? fmtDate(r.effective_to) : null, superseded: r.superseded_at != null });
       continue;
     }
+    // Review #1901 R6: a recurring row that is not apportioned (a deduction, hours, percent-of-RFI) starting after the last day is
+    // still read and paid in full from the leaver's last day on: flagged, never paid unseen.
+    if (paid && r.end_date != null && fmtDate(r.effective_from) > fmtDate(r.end_date) && !apportionableRow(r)) {
+      out.push({ employeeId: String(r.employee_id), employeeNumber: String(r.employee_number), componentName: String(r.name), edge: 'starts',
+        from: fmtDate(r.effective_from), to: r.effective_to ? fmtDate(r.effective_to) : null, superseded: r.superseded_at != null });
+      continue;
+    }
     // Option B (coordinator ruling on #1901, 2026-11-26; Hein 2026-11-02): a monthly leaver's own row ending before the 27th
     // is not paid and not flagged, as on master (the part month is entered by hand), unless another RECURRING row of its
     // component IS paid this month (a raise on the 10th paid at its share): that leaver would be half paid, so the row is flagged

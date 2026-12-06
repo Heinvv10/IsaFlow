@@ -127,8 +127,9 @@ describe('no double pay', () => {
   });
 
   it('a once-off ended by a same-component row starting the next day is not paid beside it', async () => {
-    // W29: the standing allowance from Friday the 20th pays 7 of November's 21 working days (216.67).
-    expect(await paid(runs.nov, 'replaced')).toEqual([['Allowance', 216.67], ['Basic salary', SALARY]]);
+    // W29: the standing allowance from Friday the 20th pays 7 of November's 21 working days (216.67), so the replaced once-off
+    // (5-19 November) is still paid: nobody else pays those days (review #1901 R6-M2). 400 + 216.67, not 650 and not 216.67.
+    expect(await paid(runs.nov, 'replaced')).toEqual([['Allowance', 216.67], ['Allowance', 400], ['Basic salary', SALARY]]);
     expect(await paid(runs.nov, 'handPair')).toEqual([['Allowance', 216.67], ['Allowance', 400], ['Basic salary', SALARY]]);
   });
 

@@ -2,7 +2,7 @@ import { sql } from '@/lib/neon';
 import type { DbRow } from '@/lib/neon';
 import { log } from '@/lib/logger';
 import { fmtDate } from '@/lib/fmtDate';
-import { LEAVER_ROW_HAS_SUCCESSOR_SQL } from './payrollLeaverSuccessor';
+import { LEAVER_ROW_HAS_SUCCESSOR_SQL, ONCE_OFF_SUCCESSOR_APPORTIONED_SQL } from './payrollLeaverSuccessor';
 import type { PayrollComponent, EmployeeComponent, QuantityUnit } from './payrollTypes';
 import { paidOutsidePayrollRefusal } from './retirementFund';
 
@@ -90,8 +90,10 @@ export async function getEmployeeComponents(
         OR (
           pec.is_recurring = FALSE
           AND pec.effective_from >= COALESCE(${periodStart ?? null}::date, date_trunc('month', ${asOf}::date)::date)
-          AND pec.superseded_at IS NULL
-          AND NOT (pec.supersede_inferred AND EXISTS (
+          -- A once-off a recurring successor replaces is still read when that successor is apportioned (it pays only its share
+          -- of the month; review #1901 R6-M2).
+          AND (pec.superseded_at IS NULL OR ${sql.unsafe(ONCE_OFF_SUCCESSOR_APPORTIONED_SQL)})
+          AND NOT (pec.supersede_inferred AND NOT ${sql.unsafe(ONCE_OFF_SUCCESSOR_APPORTIONED_SQL)} AND EXISTS (
             SELECT 1 FROM payroll_employee_components nxt
             WHERE nxt.id <> pec.id
               AND nxt.employee_id = pec.employee_id
