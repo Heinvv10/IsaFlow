@@ -13,7 +13,7 @@ import { sql, withSavepoint } from '@/lib/neon';
 import type { DbRow } from '@/lib/neon';
 import { assertNotImpersonating } from '@/lib/auth/impersonationGuard';
 import { assertVatGateClear } from '@/modules/accounting/services/reports/vatGateOverrideService';
-import { markSubmitted, saveDraftSubmission, type SARSSubmission } from '@/modules/accounting/services/reports/sarsComplianceService';
+import { markSubmitted, saveDraftSubmission, takeDraftPeriodLock, type SARSSubmission } from '@/modules/accounting/services/reports/sarsComplianceService';
 import { logAuditOrThrow } from '@/modules/accounting/services/core/auditTrailService';
 import { lockCompanyPayrollApprovals } from '@/modules/accounting/services/payroll/payrollRunLock';
 import { periodSendUncertain } from '@/modules/accounting/services/reports/sarsEfilingRepo';
@@ -24,6 +24,7 @@ import { assertMayActOnReturns, visibleText } from './returnGuards';
 import { getVersionForUpdate, isLockActive, markVersionFiled } from './returnVersionWrites';
 import { ReturnRefusal, STALE_RETURN_REFUSAL, type ReturnActor, type ReturnForm, type ReturnVersion } from './returnVersionTypes';
 import { EMP501_EASYFILE_KIND } from './emp501FileLayout';
+import { emp501FilingPin } from './emp501BankPin';
 
 export interface FiledReturn {
   version: ReturnVersion;
@@ -94,6 +95,10 @@ export async function markReturnFiled(
       + 'with fields under the wrong SARS codes, so it cannot be marked filed. Amend the return and finalise it again, then '
       + 'download the new file and file that one.', 'FILING_FILE_OLD_LAYOUT');
   }
+  // Wave 7 EL (W26): the period's draft key BEFORE the filing-reference key, as an off-cycle create takes them (draft,
+  // then PRN: payrollOffCycleRun lockMonthFilings). Taken after them (inside saveDraftSubmission) it made a cycle: a
+  // filing holding the PRN key waited on the month's draft key an off-cycle create held while it waited on the PRN key.
+  await takeDraftPeriodLock(companyId, v.formType, v.periodStart, v.periodEnd);
   const prnWarning = await assertFilingReferenceIsTheCompanys(companyId, v, ref);
   if (v.formType === 'VAT201' && !(v.vatPeriodLockId && await isLockActive(companyId, v.vatPeriodLockId))) {
     throw new ReturnRefusal(409,
@@ -130,6 +135,8 @@ export async function markReturnFiled(
     }
     correction = visibleText(opts.reason ?? '', 'A reason for correcting the legacy filing');
   }
+  // Wave 7 EA2: an EMP501 carrying live bank fields pins the rows of its latest download (refused if one changed since).
+  const bankPin = await emp501FilingPin(companyId, v);
   // form_data keeps what it held before wave 6: the recorded SARS form (sarsForm) stays on the version only.
   const { sarsForm: _form, ...submitted } = v.figures;
   return withSavepoint('file_return', async () => {
@@ -165,7 +172,7 @@ export async function markReturnFiled(
         fields: [{ field: 'status', old: 'finalised', new: 'filed', label: 'Status' }],
         metadata: {
           reference: ref, submissionId: submission.id, ...(overrideReason ? { vatGateOverridden: 'yes' } : {}),
-          ...(prnWarning ? { prnNotCrossChecked: prnWarning.message } : {}),
+          ...(prnWarning ? { prnNotCrossChecked: prnWarning.message } : {}), ...bankPin,
           ...(correction ? { supersededLegacySubmissions: legacy.map((l) => l.id).join(','), correctionReason: correction } : {}),
         },
       },
