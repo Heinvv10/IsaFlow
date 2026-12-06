@@ -10,11 +10,11 @@ import { undoYearEndChange } from '@/modules/accounting/services/gl/financialYea
 import { closeYear } from '@/modules/accounting/services/gl/fiscalPeriodService';
 
 import { assertDisposable } from './mfa-impersonation-postgres.helpers';
+import { START, TODAY, moEnd, moEndMinus, moNo, moStart, todayYear } from './helpers/yearEndAnchor';
 
 
 assertDisposable();
 const pool = new Pool({ connectionString: process.env.DATABASE_URL, max: 6 });
-const TODAY = '2026-10-23';
 const user = crypto.randomUUID();
 const made: string[] = [];
 const users: string[] = [user];
@@ -99,14 +99,14 @@ const invariants = async (id: string) => (await pool.query(
 describe('R3: undo exactness', () => {
   // updated_at records the undo itself (decided: the rows did change twice); everything else is exact.
   it('R3-1: undo restores every fiscal_years and fiscal_periods row byte for byte, updated_at aside', async () => {
-    const c = await company(1, ['2026-03-01', '2027-03-01']);
-    await post(c, '2027-02-03', 30);
+    const c = await company(1, [`${todayYear}-03-01`, `${todayYear + 1}-03-01`]);
+    await post(c, `${todayYear + 1}-02-03`, 30);
     const dump = async () => ({
       years: (await pool.query(`SELECT (to_jsonb(fy) - 'updated_at')::text j FROM fiscal_years fy WHERE company_id = $1 ORDER BY start_date`, [c.id])).rows.map((r) => r.j),
       periods: (await pool.query(`SELECT (to_jsonb(fp) - 'updated_at')::text j FROM fiscal_periods fp WHERE company_id = $1 ORDER BY start_date`, [c.id])).rows.map((r) => r.j),
     });
     const before = await dump();
-    await inTx(c.id, () => applyYearEndChange(c.id, user, { newYearEndMonth: 2, expectedEndDate: '2027-02-28', ...OK }, TODAY));
+    await inTx(c.id, () => applyYearEndChange(c.id, user, { newYearEndMonth: 2, kind: 'extend', expectedEndDate: `${todayYear + 1}-02-${new Date(Date.UTC(todayYear + 1, 2, 0)).getUTCDate()}`, ...OK }, TODAY));
     await inTx(c.id, () => undoYearEndChange(c.id, user, 'filed with CIPC in error'));
     const after = await dump();
     const diff = (a: string[], b: string[]) => a.map((x, i) => [x, b[i]]).filter(([x, y]) => x !== y)
@@ -115,29 +115,29 @@ describe('R3: undo exactness', () => {
   });
 
   it('R3-2: undo change 1 after change 2 applied+undone leaves every invariant and the pre-change layout', async () => {
-    const c = await company(3, ['2026-03-01']);
+    const c = await company(moNo(0), [START]);
     const layout = async () => (await pool.query(
       `SELECT fiscal_year, start_date::text s, end_date::text e, kind FROM fiscal_years WHERE company_id = $1 ORDER BY start_date`, [c.id])).rows;
     const before = await layout();
-    await inTx(c.id, () => applyYearEndChange(c.id, user, { newYearEndMonth: 5, kind: 'extend', expectedEndDate: '2027-05-31', ...OK }, TODAY));
-    await post(c, '2027-08-10', 40); // into the year change 1 built (FY2028 Jun27-May28)
-    await inTx(c.id, () => applyYearEndChange(c.id, user, { newYearEndMonth: 2, expectedEndDate: '2028-02-29', ...OK }, '2027-07-01'));
+    await inTx(c.id, () => applyYearEndChange(c.id, user, { newYearEndMonth: moNo(2), kind: 'extend', expectedEndDate: moEnd(14), ...OK }, TODAY));
+    await post(c, moStart(17).replace(/-01$/, '-10'), 40); // into the year change 1 built (months 15-26)
+    await inTx(c.id, () => applyYearEndChange(c.id, user, { newYearEndMonth: moNo(11), expectedEndDate: moEnd(23), ...OK }, moStart(16)));
     await inTx(c.id, () => undoYearEndChange(c.id, user, 'second change in error'));
     await inTx(c.id, () => undoYearEndChange(c.id, user, 'first change in error too'));
     expect(await invariants(c.id)).toEqual({ je_outside: 0, p_outside: 0, year_gaps: 0, dup_periods: 0 });
     expect((await layout()).slice(0, before.length)).toEqual(before);
-    expect((await pool.query('SELECT financial_year_start FROM companies WHERE id = $1', [c.id])).rows[0].financial_year_start).toBe(3);
+    expect((await pool.query('SELECT financial_year_start FROM companies WHERE id = $1', [c.id])).rows[0].financial_year_start).toBe(moNo(0));
   });
 });
 
 describe('R3: what is applied is what was previewed', () => {
   it('R3-3: the preview the user confirmed is not the change that is applied a day later', async () => {
-    const c = await company(3, ['2026-03-01']);
-    const previewDay = '2027-02-27', applyDay = '2027-03-01';
-    const p = await inTx(c.id, () => assessYearEndChange(c.id, { newYearEndMonth: 5 }, previewDay));
-    expect(p.chosen).toMatchObject({ endDate: '2027-05-31', months: 15 });
+    const c = await company(moNo(0), [START]);
+    const previewDay = moEndMinus(11, 1), applyDay = moStart(12); // the day before the year's last day, then the first day of the next
+    const p = await inTx(c.id, () => assessYearEndChange(c.id, { newYearEndMonth: moNo(2) }, previewDay));
+    expect(p.chosen).toMatchObject({ endDate: moEnd(14), months: 15 });
     // The wizard POSTs only { newYearEndMonth, kind, reason, confirmations } (StepConfirm.tsx).
-    const r = await refusalOf(inTx(c.id, () => applyYearEndChange(c.id, user, { newYearEndMonth: 5, kind: p.chosen!.kind, expectedEndDate: p.chosen!.endDate, ...OK }, applyDay)));
+    const r = await refusalOf(inTx(c.id, () => applyYearEndChange(c.id, user, { newYearEndMonth: moNo(2), kind: p.chosen!.kind, expectedEndDate: p.chosen!.endDate, ...OK }, applyDay)));
     const applied = (await pool.query(`SELECT transition_start::text s, to_end_date::text t, months FROM fiscal_year_end_changes WHERE company_id = $1`, [c.id])).rows;
     expect({ refusal: r, applied }, 'apply must refuse when the transition differs from the confirmed preview')
       .toEqual({ refusal: expect.any(String), applied: [] });
@@ -146,7 +146,7 @@ describe('R3: what is applied is what was previewed', () => {
 
 describe('R3: actor check', () => {
   it('R3-4 (informational): an app_user session naming an owner in request.jwt.claims passes the owner/admin trigger', async () => {
-    const c = await company(3, ['2026-03-01']);
+    const c = await company(moNo(0), [START]);
     const owner = crypto.randomUUID();
     users.push(owner);
     await pool.query(`INSERT INTO users (id, email, role, is_active) VALUES ($1, $2, 'admin', true)`, [owner, `${owner}@test.local`]);
@@ -162,7 +162,8 @@ describe('R3: actor check', () => {
       await client.query(
         `INSERT INTO fiscal_year_end_changes (company_id, fiscal_year_id, from_start_month, to_start_month, transition_start,
            from_end_date, to_end_date, months, reason, cipc_filed_confirmed, sars_notified_confirmed, applied_by)
-         VALUES ($1, $2, 3, 1, '2026-03-01', '2027-02-28', '2026-12-31', 10, 'record without the change', true, true, $3)`, [c.id, yearId, owner]);
+         VALUES ($1, $2, $4, $5, $6, $7, $8, 10, 'record without the change', true, true, $3)`,
+        [c.id, yearId, owner, moNo(0), moNo(10), START, moEnd(11), moEnd(9)]);
       await client.query('ROLLBACK');
     } catch (e) { err = e; await client.query('ROLLBACK'); } finally { client.release(); }
     expect(String(err)).toBe('null'); // documents the limit: the check is only as strong as the GUC
