@@ -93,6 +93,14 @@ describe('paidPeriodChanged judges the change in what the paid run paid (R2-H1)'
     const lb = (from: string) => ({ from, to: '2026-07-28', recurring: true, employeeEnd: '2026-07-28', employeeStart: '2020-01-01' });
     expect(paidPeriodChanged(july(21), lb('2026-07-01'), lb('2026-07-01'))).toBeNull();
   });
+  // #1901 review: a leaver whose last day is Wed 15 July, July paid. A row ending after the last day (20 July) is now read and
+  // paid to the 15th, so the guard's score is what the re-read pays: 6-14 and 7-20 both pay 7 of 11 working days (allowed),
+  // 6-14 to 10-20 pays 4 of 11 (refused).
+  it('a row that ends after the leaver\'s last day is judged by what the re-read pays', () => {
+    const lw = (from: string, to: string) => ({ from, to, recurring: true, employeeEnd: '2026-07-15', employeeStart: '2020-01-01' });
+    expect(paidPeriodChanged(july(21), lw('2026-07-06', '2026-07-14'), lw('2026-07-07', '2026-07-20'))).toBeNull();
+    expect(paidPeriodChanged(july(21), lw('2026-07-06', '2026-07-14'), lw('2026-07-10', '2026-07-20'))).not.toBeNull();
+  });
   it('R2-L2: a weekly run crossing a month end (27 Jul - 2 Aug, EMP201 August) is judged on its own dates', () => {
     const week = [{ year: 2026, month: 8, calculatedAt: 1, version: 21, runStart: '2026-07-27', runEnd: '2026-08-02', frequency: 'weekly' }];
     expect(paidPeriodChanged(week, w('2020-01-01', '2026-07-29'), w('2020-01-01', '2026-07-31'))).not.toBeNull();
