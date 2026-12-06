@@ -30,7 +30,7 @@ import {
 // (payrollRunLock, payRunApprovalAudit, payrollLineRemuneration, etiPeriodGuard, etiRebook -> directiveEtiJournal,
 // payrollRunKindGuard) only lock, read and post ETI journals; a run journal, if reversed, is reversed from Journal Entries,
 // whose route maps the refusal. reversePayrollRunJournal, the only payroll caller of reverseJournalEntry, has no caller.
-import { PayrollRunPaidReopenError, PayrollRunReopenRefusedError, reopenPayrollRun } from '@/modules/accounting/services/payroll/payrollRunReopen';
+import { PayrollRunCreditorFileReopenError, PayrollRunPaidReopenError, PayrollRunReopenRefusedError, reopenPayrollRun } from '@/modules/accounting/services/payroll/payrollRunReopen';
 import { OffCycleRunRefusedError } from '@/modules/accounting/services/payroll/payrollOffCycleRun';
 import { Emp201FiledReopenError } from '@/modules/accounting/services/payroll/payrollReopenFiledMonth';
 import { log } from '@/lib/logger';
@@ -80,6 +80,8 @@ async function handler(req: AuthenticatedNextApiRequest, res: NextApiResponse): 
     if (respondIfLockTimeout(res, err)) return;
     // Wave 7 MP: a run marked paid (409 RUN_PAID), before the generic 400 of its base class.
     if (err instanceof PayrollRunPaidReopenError) return apiResponse.conflict(res, err.message, { code: err.code });
+    // Wave 7 GC2: a generated file that pays garnishee creditors is confirmed or voided first (409 CREDITOR_FILE_UNSETTLED).
+    if (err instanceof PayrollRunCreditorFileReopenError) return apiResponse.conflict(res, err.message, { code: err.code, fileIds: err.fileIds });
     if (err instanceof PayrollRunReopenRefusedError) return apiResponse.badRequestFromError(res, err, 'Reopen failed');
     // Wave 6 OC: a paid off-cycle run is not reopened (409, the reason shown: it names what to do instead).
     if (err instanceof OffCycleRunRefusedError) return apiResponse.conflict(res, err.message, { code: err.code, ...(err.refusal ? { refusal: err.refusal } : {}) });
