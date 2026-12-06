@@ -228,13 +228,16 @@ describe('B5 below the service, and the Demo reseed as a NOSUPERUSER owner', () 
       try {
         // The company-fixed trigger (review #1911 MEDIUM) now refuses the move first; the D3 rule refused the paid step
         // before it existed (mutation proof at 821e81a88a). Either way nothing is written.
-        await expect(attempt()).rejects.toThrow(/company is fixed|only an approved run|only with its payroll journal in force/);
+        // Since 1054 (RH, W10) the row policy no longer admits the run in the other company's context, so the move can
+        // also match no row and raise nothing (a no-op). Both outcomes leave the row untouched, asserted below.
+        const err = await attempt().then(() => null, (e: unknown) => e as Error);
+        if (err) expect(err.message).toMatch(/company is fixed|company are fixed|only an approved run|only with its payroll journal in force/);
       } finally {
         await cl.query('ROLLBACK').catch(() => undefined);
         await cl.end();
       }
-      expect((await c.pool.query('SELECT company_id, status FROM payroll_run_headers WHERE id = $1', [run])).rows[0])
-        .toEqual({ company_id: c.company, status: 'calculated' });
+      expect((await c.pool.query('SELECT company_id, status, paid_at, paid_by, paid_reference, paid_on FROM payroll_run_headers WHERE id = $1', [run])).rows[0])
+        .toEqual({ company_id: c.company, status: 'calculated', paid_at: null, paid_by: null, paid_reference: null, paid_on: null });
     } finally {
       await c.pool.query('DELETE FROM company_users WHERE company_id = $1 AND user_id = $2', [DEMO, c.admin]);
       if (made) await c.pool.query('DELETE FROM companies WHERE id = $1', [DEMO]);
@@ -261,15 +264,17 @@ describe('B5 below the service, and the Demo reseed as a NOSUPERUSER owner', () 
         await cl.query('UPDATE payroll_run_headers SET company_id = $2 WHERE id = $1', [run, c.company]); // 3: back
         await cl.query('COMMIT');
       };
-      await expect(bounce()).rejects.toThrow(/a pay run's company is fixed/);
+      // Refused by the company-fixed trigger or, since 1054 (RH, W10) narrowed the row policy, a no-op that matches no row.
+      const err = await bounce().then(() => null, (e: unknown) => e as Error);
+      if (err) expect(err.message).toMatch(/a pay run's company is fixed|company are fixed/);
     } finally {
       await cl.query('ROLLBACK').catch(() => undefined);
       await cl.end();
       await c.pool.query('DELETE FROM company_users WHERE company_id = $1 AND user_id = $2', [DEMO, c.admin]);
       if (made) await c.pool.query('DELETE FROM companies WHERE id = $1', [DEMO]).catch(() => undefined);
     }
-    expect((await c.pool.query('SELECT company_id, status FROM payroll_run_headers WHERE id = $1', [run])).rows[0])
-      .toEqual({ company_id: c.company, status: 'calculated' });
+    expect((await c.pool.query('SELECT company_id, status, paid_at, paid_by, paid_reference, paid_on FROM payroll_run_headers WHERE id = $1', [run])).rows[0])
+      .toEqual({ company_id: c.company, status: 'calculated', paid_at: null, paid_by: null, paid_reference: null, paid_on: null });
   }, 120_000);
 
   it('the reseed reopens and re-finalises a paid run as a NOSUPERUSER owner of payroll_run_headers (rolled back)', async () => {
