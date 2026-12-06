@@ -107,7 +107,7 @@ export async function teardown(ids: S07bIds, pools: Pool[]): Promise<void> {
   try {
     const companies = [ids.company, ids.other];
     for (const t of ['customers', 'accounting_settings', 'company_feature_overrides', 'personal_access_tokens', 'company_invitations', 'company_users',
-      'gl_journal_entries', 'flow_wallet']) {
+      'gl_journal_entries', 'flow_wallet', 'audit_log']) { // audit_log: committed 1058 toggles write rows whose user_id FKs users
       await fixture.query(`DELETE FROM ${t} WHERE company_id = ANY($1)`, [companies]);
     }
     const users = [ids.me, ids.owner, ids.admin, ids.invitee];
