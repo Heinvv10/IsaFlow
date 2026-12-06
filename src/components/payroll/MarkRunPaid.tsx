@@ -6,7 +6,8 @@
  * payment date (POST { reference, paidOn }). The server judges everything (payrollRunMarkPaid); its refusal is shown.
  * Wave 7 GC2 (F13c): when the answer warns that the garnishee payable is still open (paid by reference, so no bank file
  * paid the creditors), the dialog stays open on those warnings until closed, then the page re-reads the run.
- * RunPaidNote: who recorded the payment, when, and its date and reference. A paid run cannot be reopened.
+ * RunPaidNote: who recorded the payment, when, and its date and any typed reference (never a bank-file claim: the row
+ * stores no link to the file). A paid run cannot be reopened.
  */
 import { useRef, useState } from 'react';
 import { BadgeCheck, Loader2 } from 'lucide-react';
@@ -152,12 +153,14 @@ export function RunPaidNote({ run }: { run: PaidRun }) {
       </div>
     );
   }
-  const how = run.paidReference ? `bank reference ${run.paidReference}` : 'its confirmed salary bank file';
+  // Review #1911: the row stores no link to a bank file, and a date without a reference can be written without one, so
+  // only a typed reference is named; otherwise the recorded payment date stands alone (no bank-file claim).
+  const how = run.paidReference ? ` (bank reference ${run.paidReference})` : '';
   const who = run.paidByName ? ` by ${run.paidByName}` : '';
   const when = run.paidAt ? ` on ${formatDisplayDateTime(run.paidAt)}` : '';
   return (
     <div role="status" className="px-4 py-2 rounded-lg bg-emerald-500/10 border border-emerald-500/30 text-emerald-800 dark:text-emerald-300 text-sm">
-      Paid{run.paidOn ? ` on ${formatDisplayDate(run.paidOn)}` : ''} ({how}). Recorded{who}{when}. A paid run cannot be reopened.
+      Paid{run.paidOn ? ` on ${formatDisplayDate(run.paidOn)}` : ''}{how}. Recorded{who}{when}. A paid run cannot be reopened.
     </div>
   );
 }

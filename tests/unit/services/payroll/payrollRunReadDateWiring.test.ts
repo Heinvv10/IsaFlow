@@ -42,6 +42,11 @@ vi.mock('@/modules/accounting/services/payroll/payrollYearToDate', () => ({
 }));
 vi.mock('@/modules/accounting/services/payroll/payrollRunRegularDirective', () => ({ loadRegularPayDirectives: vi.fn(async () => new Map()) }));
 vi.mock('@/modules/accounting/services/payroll/payrollRunDirectiveUses', () => ({ assertRunKeepsItsDirectives: vi.fn(async () => undefined) }));
+// IL-10: the SDL recalc gate reads the stored lines (proven in payrollSdlRecalcGate.test.ts and il-10-sdl-recalc-filed.int.test.ts).
+vi.mock('@/modules/accounting/services/payroll/payrollSdlRecalcGate', () => ({
+  readStoredRunSdl: vi.fn(async () => ({ hasLines: false, total: 0, byEmployee: new Map(), pre957: false })),
+  judgeSdlRecalc: vi.fn(async () => undefined),
+}));
 vi.mock('@/lib/neon', () => ({
   sql: vi.fn(),
   withTransaction: vi.fn(async (fn: (tx: unknown) => Promise<unknown>) => fn(() => Promise.resolve([]))),
@@ -71,6 +76,8 @@ vi.mock('@/modules/accounting/services/payroll/payRunApprovalAudit', () => ({
   recordPayRunApprovalAudit: vi.fn(),
 }));
 vi.mock('@/modules/accounting/services/payroll/payrollComponentService', () => ({
+  // W29: the rows that ended inside employment this period (none here).
+  recurringEarningsEndedInPeriod: vi.fn(async () => []),
   getEmployeeComponents: vi.fn(async () => []),
 }));
 // No recurring row needs a pro-rata (payroll-run-pro-rata-guard.int covers the guard).

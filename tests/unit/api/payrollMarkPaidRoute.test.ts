@@ -48,7 +48,7 @@ beforeEach(() => { vi.clearAllMocks(); });
 
 describe('POST /api/payroll/runs/[id]/mark-paid', () => {
   it('typed path: passes the reference and date and the actor to the service; 200 with its result', async () => {
-    vi.mocked(markPayrollRunPaid).mockResolvedValueOnce({ runId: RUN, status: 'paid', evidence: 'reference', paidAt: 'x', paidBy: 'u-1', paidReference: 'EFT1', paidOn: '2026-11-25' });
+    vi.mocked(markPayrollRunPaid).mockResolvedValueOnce({ runId: RUN, status: 'paid', evidence: 'reference', paidAt: 'x', paidBy: 'u-1', paidReference: 'EFT1', paidOn: '2026-11-25', warnings: [] });
     const { req, res } = mockReqRes({ body: { reference: 'EFT1', paidOn: '2026-11-25' } });
     await handler(req, res);
     expect(res.statusCode).toBe(200);
@@ -59,7 +59,7 @@ describe('POST /api/payroll/runs/[id]/mark-paid', () => {
   });
 
   it('file path: an empty body sends neither field', async () => {
-    vi.mocked(markPayrollRunPaid).mockResolvedValueOnce({ runId: RUN, status: 'paid', evidence: 'bank_file', paidAt: 'x', paidBy: 'u-1', paidReference: null, paidOn: '2026-11-25' });
+    vi.mocked(markPayrollRunPaid).mockResolvedValueOnce({ runId: RUN, status: 'paid', evidence: 'bank_file', paidAt: 'x', paidBy: 'u-1', paidReference: null, paidOn: '2026-11-25', warnings: [] });
     const { req, res } = mockReqRes({ body: undefined });
     await handler(req, res);
     expect(res.statusCode).toBe(200);

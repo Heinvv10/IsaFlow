@@ -151,6 +151,7 @@ describe('its callers', () => {
   it('round 3: a reopen that goes through rebooks the later run-less months of May\'s ETI period', async () => {
     vi.mocked(lockPayrollRunHeader).mockResolvedValueOnce({ id: RUN, company_id: CO, status: 'approved', period_month: 5, period_year: 2026 } as never);
     hasEti(false);
+    vi.mocked(sql).mockResolvedValueOnce([] as never); // wave 7 GC2: no generated creditor file
     vi.mocked(sql).mockResolvedValueOnce([{ id: RUN }] as never); // the reopen UPDATE
     await reopenPayrollRun({ runId: RUN, companyId: CO, userId: 'u', reason: 'fix May hours' });
     expect(rebookEtiAfterEvent).toHaveBeenCalledWith(CO, { year: 2026, month: 5 }, 'u');

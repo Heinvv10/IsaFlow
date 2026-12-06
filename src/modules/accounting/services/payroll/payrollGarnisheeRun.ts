@@ -225,6 +225,8 @@ export async function runGarnisheePayslipItems(companyId: string, runId: string)
  * Wave 6 OC (review #1679e): an off-cycle run (bonus or termination) takes no garnishee instalment. The month's
  * instalment is the regular run's, so taking one again on the off-cycle line would deduct it twice in the month. A line
  * with an order in force says so (info). Attaching a termination lump sum is logged for wave 7.
+ * Settled ruling (issue #1674, Hein 29 Nov 2026, option A): garnishees are not deducted on off-cycle pay, bonus or
+ * termination; only the regular run takes the instalment.
  */
 export function offCycleGarnisheeNotice(orders: readonly GarnisheeOrderInput[] | undefined): ValidationResult[] {
   if (!orders || orders.length === 0) return [];

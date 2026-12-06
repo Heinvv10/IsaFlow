@@ -20,7 +20,8 @@
 --     recorded (confirm): DR each payable, CR the account the run's net pay was credited to. Unique: one per file.
 --   payroll_bank_files_guard (replaced; 999h's rules kept word for word): an insert and a void carry no journal; a
 --     confirm of a file WITH creditor lines must name a POSTED journal of this company whose source_record_id is the file
---     and whose debits equal the file's creditor lines; a confirm of a file without creditor lines names none. So a
+--     and whose debits equal the file's creditor lines PER payable account and whose credits equal their total, on the account(s) the
+--     run's own journal credited net pay to; a confirm of a file without creditor lines names none. So a
 --     confirm that skips the creditor journal (the old colour's confirm of a new file) is refused, never half-recorded.
 --
 --   payroll_garnishee_order_counted + 999z's payroll_garnishee_orders_guard (balance line only): an order's balance is
@@ -215,6 +216,29 @@ BEGIN
        WHERE je.id = NEW.creditor_journal_id AND je.company_id = NEW.company_id AND je.status = 'posted'
          AND je.source_record_id = NEW.id
          AND (SELECT round(sum(jl.debit) * 100)::bigint FROM public.gl_journal_lines jl WHERE jl.journal_entry_id = je.id) = creditor_cents
+         -- Review of #1929 (round 4): the debits go to the right accounts, not just in the right total. Per account, what the
+         -- journal debits equals what the file's lines owe that payable (no account missing, none extra) ...
+         AND NOT EXISTS (
+           SELECT 1
+             FROM (SELECT o.payable_account_id AS acct, sum(i.amount_cents)::bigint AS cents
+                     FROM public.payroll_bank_file_items i
+                     JOIN public.payroll_garnishee_orders o ON o.id = i.garnishee_order_id AND o.company_id = i.company_id
+                    WHERE i.file_id = NEW.id AND i.company_id = NEW.company_id AND i.garnishee_order_id IS NOT NULL
+                    GROUP BY o.payable_account_id) want
+             FULL JOIN (SELECT jl.gl_account_id AS acct, round(sum(jl.debit) * 100)::bigint AS cents
+                          FROM public.gl_journal_lines jl WHERE jl.journal_entry_id = je.id AND jl.debit > 0
+                         GROUP BY jl.gl_account_id) got ON got.acct = want.acct
+            WHERE want.cents IS DISTINCT FROM got.cents)
+         -- ... and the balancing credit is the whole creditor total, on the account(s) the run's own journal credited net pay to.
+         AND (SELECT round(sum(jl.credit) * 100)::bigint FROM public.gl_journal_lines jl WHERE jl.journal_entry_id = je.id) = creditor_cents
+         AND NOT EXISTS (
+           SELECT 1 FROM public.gl_journal_lines jl
+            WHERE jl.journal_entry_id = je.id AND jl.credit > 0
+              AND jl.gl_account_id NOT IN (
+                SELECT nl.gl_account_id FROM public.payroll_run_headers rh
+                  JOIN public.gl_journal_lines nl ON nl.journal_entry_id = rh.journal_entry_id
+                 WHERE rh.id = NEW.run_id AND rh.company_id = NEW.company_id AND nl.credit > 0
+                   AND nl.description IN ('Net pay — bank disbursement', 'Net pay — net salaries payable')))
     ) THEN
       RAISE EXCEPTION 'payroll_bank_files: a file that paid garnishee creditors is confirmed with its posted creditor journal'
         USING ERRCODE = 'check_violation';

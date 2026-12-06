@@ -27,7 +27,7 @@ vi.mock('@/modules/accounting/services/payroll/payrollRunReopen', async (orig) =
   reopenPayrollRun: vi.fn(),
 }));
 
-import { PayrollRunPaidReopenError, PayrollRunReopenRefusedError, reopenPayrollRun } from '@/modules/accounting/services/payroll/payrollRunReopen';
+import { PayrollRunCreditorFileReopenError, PayrollRunPaidReopenError, PayrollRunReopenRefusedError, reopenPayrollRun } from '@/modules/accounting/services/payroll/payrollRunReopen';
 import { Emp201FiledReopenError } from '@/modules/accounting/services/payroll/payrollReopenFiledMonth';
 import handler from '../../../pages/api/payroll/runs/[id]/reopen';
 
@@ -76,6 +76,15 @@ describe('POST /api/payroll/runs/[id]/reopen', () => {
     expect(res.statusCode).toBe(409);
     expect(JSON.stringify(res.sent)).toContain('RUN_PAID');
     expect(JSON.stringify(res.sent)).toContain('marked paid on 2026-11-25');
+  });
+
+  it('wave 7 GC2: a generated file that pays garnishee creditors is a 409 CREDITOR_FILE_UNSETTLED naming the file (not the generic 400)', async () => {
+    vi.mocked(reopenPayrollRun).mockRejectedValueOnce(new PayrollRunCreditorFileReopenError(['file-1']));
+    const { req, res } = mockReqRes();
+    await handler(req, res);
+    expect(res.statusCode).toBe(409);
+    expect(JSON.stringify(res.sent)).toContain('CREDITOR_FILE_UNSETTLED');
+    expect(JSON.stringify(res.sent)).toContain('file-1');
   });
 
   it('PROPAGATES anything unexpected so the request rolls back', async () => {

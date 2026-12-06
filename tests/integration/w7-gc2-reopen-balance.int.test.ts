@@ -109,12 +109,17 @@ describe('the balance keeps what a confirmed file paid', () => {
     expect((await a.api.approve(oct)).statusCode).toBe(200);
     const g = await generate(a, oct, { actionDate: TODAY });
     const [c, ro] = await Promise.all([act(a, oct, String(g.body.data!.id), 'confirm', { body: {} }), a.api.reopen(oct)]);
-    // Serialised on the run header: either the confirm went first (paid, and the reopen kept it) or the reopen did
-    // (nothing applied, so the confirm is refused): never both "paid" and "given back".
+    // Serialised on the run header: either the confirm went first (paid, and the reopen kept it) or the reopen came
+    // first and was refused while the file was still generated (409 CREDITOR_FILE_UNSETTLED, round 5 on #1929), so the
+    // confirm then paid: the reopen never gives back an instalment the bank may have paid.
     expect([200, 409]).toContain(c.statusCode);
-    if (ro.statusCode !== 200) expect((await a.api.reopen(oct)).statusCode).toBe(200);
+    if (ro.statusCode !== 200) {
+      expect(JSON.stringify(ro.body)).toContain('CREDITOR_FILE_UNSETTLED');
+      expect(c.statusCode, JSON.stringify(c.body)).toBe(200);
+      expect((await a.api.reopen(oct)).statusCode).toBe(200);
+    }
     const octPaid = await paid(o);
-    expect(octPaid === 10000 ? c.statusCode : reason(c)).toBe(octPaid === 10000 ? 200 : 'CREDITOR_AMOUNT_DIFFERS');
+    expect(octPaid).toBe(10000);
     expect((await order(o)).balance).toBe(30000 - octPaid); // the reopen did not give the paid instalment back
 
     for (const [m, y] of [[11, 2026], [12, 2026], [1, 2027], [2, 2027]] as const) {
