@@ -6,6 +6,7 @@
  */
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { sql } from '@/lib/neon';
+import { fmtDate } from '@/lib/fmtDate';
 import { assertNotProductionDb } from '../helpers/assertNotProductionDb';
 import {
   callRoute, count, dropReturnFixture, loginAsToken, seedReturnFixture, type ReturnFixture,
@@ -80,14 +81,20 @@ describeIfDb('EMP201 finalise, against real pay runs', () => {
   });
 
   it('only a whole ended calendar month: anything else is 400, nothing written', async () => {
+    // Relative to today (the route reads the same clock): a fixed "current" or "future" month goes stale.
+    const [ty, tm] = fmtDate(new Date()).split('-').map(Number) as [number, number];
+    const calendarMonth = (ahead: number) => {
+      const y = ty + Math.floor((tm - 1 + ahead) / 12), m = ((tm - 1 + ahead) % 12) + 1;
+      return { periodStart: `${y}-${pad(m)}-01`, periodEnd: `${y}-${pad(m)}-${new Date(Date.UTC(y, m, 0)).getUTCDate()}` };
+    };
     const before = await count('tax_return_versions', c());
     for (const p of [
       { periodStart: '2026-10-02', periodEnd: '2026-10-31' }, // not the 1st
       { periodStart: '2026-02-01', periodEnd: '2026-02-27' }, // not the last day (28th)
       { periodStart: '2026-01-01', periodEnd: '2026-12-31' }, // a whole year
       { periodStart: '2026-09-01', periodEnd: '2026-10-31' }, // two months
-      { periodStart: '2026-11-01', periodEnd: '2026-11-30' }, // the current month has not ended
-      { periodStart: '2027-01-01', periodEnd: '2027-01-31' }, // the future
+      calendarMonth(0), // the current month has not ended
+      calendarMonth(1), // the future
       { periodStart: '2026-02-01', periodEnd: '2026-02-31' }, // not a date
     ]) expect((await postRaw(p)).status).toBe(400);
     expect(await count('tax_return_versions', c())).toBe(before);
