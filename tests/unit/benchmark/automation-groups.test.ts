@@ -513,7 +513,7 @@ describe('validateStatutoryCompliance', () => {
     vatNumber: '4560123456',
     taxNumber: null,
     issueDate: '2024-01-01',
-    expiryDate: '2099-01-01', // far future: a near date trips the 30-day expiry warning (score 0.9) once the clock passes it
+    expiryDate: new Date(Date.now() + 2 * 365 * 86_400_000).toISOString().slice(0, 10), // well past the expiring-soon window, whatever today is
     bbeeLevel: null,
     bbeeScore: null,
     verificationAgency: null,
