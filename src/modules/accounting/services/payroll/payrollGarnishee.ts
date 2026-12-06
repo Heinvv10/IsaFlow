@@ -170,3 +170,13 @@ export function applyGarnishees(input: {
   }
   return { deductions, total: deductions.reduce((s, d) => s + cents(d.amount), 0) / 100, warnings };
 }
+
+/**
+ * The orders a line's calculation takes (issue #1674 ruling, review #1679e): none on an off-cycle run or a
+ * severance-only line, the employee's in-force orders on a regular line.
+ */
+export function lineGarnisheeOrders(
+  orders: GarnisheeOrderInput[] | undefined, run: { offCycle: boolean; onlySeverance: boolean },
+): GarnisheeOrderInput[] | undefined {
+  return run.onlySeverance || run.offCycle ? undefined : orders;
+}

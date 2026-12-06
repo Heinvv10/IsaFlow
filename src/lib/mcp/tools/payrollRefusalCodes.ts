@@ -18,4 +18,6 @@ export const PAYROLL_REFUSAL_CODES = [
   'FREQUENCY_CHANGE_STRADDLE', // FQd payrollFrequencyStraddle: a first run at a new pay frequency pays days twice or leaves days unpaid, until acknowledged.
   'FREQUENCY_STRADDLE_ACK_REFUSED', // FQd payrollFrequencyStraddleAck: nothing to acknowledge, or the run is past calculation.
   'PSP_REGISTRATION_NOT_FOR_ENTITY', // PSP-H: a PSP's entity moved and the stored registration number (3066) is not for the new one, before any write.
+  'SDL_EMP201_FILED', // IL-10 payrollSdlRecalcGate: a recalculation that would move a run's stored SDL under a filed EMP201; thrown so the tool savepoint undoes the loan writes.
+  'EMP201_FILED', // wave 7 EL payrollReopenFiledMonth: a reopen of a run whose month's EMP201 is filed, naming the EMP201's reference; before any write.
 ] as const;
