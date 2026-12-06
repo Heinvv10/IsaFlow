@@ -9,9 +9,12 @@
 // golden:dev-only
 // Dev only: a layout check of the build; the post-deploy run has nothing to learn from it that CI did not.
 import { devices, expect, test, type Locator, type Page } from '@playwright/test';
+import { guardDevTarget } from '../helpers/devTarget';
 import { settle } from '../helpers/themeSpec';
 import { todayInSast } from '../../../src/lib/saDateParser';
 import { warmDevRoutes } from './helpers/warmDevRoutes';
+
+guardDevTarget(test);
 
 // The one page this spec loads and the read its shell needs; its other two answers are mocked.
 test.beforeAll(() => warmDevRoutes([
@@ -88,7 +91,10 @@ function seeThrough(bar: Element): string[] {
 for (const name of ['iPhone 14', 'Pixel 7'] as const) {
   const { defaultBrowserType: _webkitOrChromium, ...profile } = devices[name];
   test.describe(name, () => {
-    test.use({ ...profile, serviceWorkers: 'block' });
+    test.use({
+      viewport: profile.viewport, userAgent: profile.userAgent, deviceScaleFactor: profile.deviceScaleFactor,
+      isMobile: profile.isMobile, hasTouch: profile.hasTouch, serviceWorkers: 'block',
+    });
     test(`${name}: the closed-period warning is clear of the action bar right after typing`, async ({ page }) => {
       const answer = (data: unknown) => ({ status: 200, contentType: 'application/json', body: JSON.stringify({ success: true, data }) });
       await page.route(/\/api\/accounting\/fiscal-periods(\?|$)/, (r) => r.fulfill(answer(lockedNow())));
