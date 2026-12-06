@@ -81,26 +81,18 @@ async function findNestedSources(rootDirectory, directory = rootDirectory, sourc
 
 async function findMirrorDefinitions(rootDirectory) {
   const definitions = [];
-  const rootSource = path.join(rootDirectory, 'CLAUDE.md');
-
-  try {
-    const content = await readFile(rootSource, 'utf8');
-    definitions.push({
-      sourcePath: rootSource,
-      mirrorPath: path.join(rootDirectory, 'AGENTS.md'),
-      sourceLabel: 'CLAUDE.md',
-      mirrorLabel: 'AGENTS.md',
-      content,
-    });
-  } catch (error) {
-    if (error?.code !== 'ENOENT') {
-      throw error;
-    }
-  }
-
+  // The root AGENTS.md is a hand-kept pointer at CLAUDE.md, not a mirror, so
+  // there is no root definition here. A root `.claude.md` would be mirrored onto
+  // that pointer and overwrite it, which the guard below refuses.
   const nestedSources = await findNestedSources(rootDirectory);
   for (const sourcePath of nestedSources.sort()) {
     const directory = path.dirname(sourcePath);
+    if (directory === rootDirectory) {
+      throw new Error(
+        'A root .claude.md would overwrite the root AGENTS.md pointer at CLAUDE.md. ' +
+          'Put root instructions in CLAUDE.md instead.',
+      );
+    }
     const relativeDirectory = path.relative(rootDirectory, directory);
     const mirrorLabel = toPosixPath(path.join(relativeDirectory, 'AGENTS.md'));
     definitions.push({
@@ -110,24 +102,6 @@ async function findMirrorDefinitions(rootDirectory) {
       mirrorLabel,
       content: await readFile(sourcePath, 'utf8'),
     });
-  }
-
-  // Two sources claiming one mirror can never both be satisfied: generate
-  // would last-write-wins and check would report a permanent, unfixable STALE.
-  // The live case is a root `.claude.md` sitting beside `CLAUDE.md` — both
-  // target ./AGENTS.md. Fail loudly instead of oscillating.
-  const seen = new Map();
-  for (const definition of definitions) {
-    const claimed = seen.get(definition.mirrorPath);
-    if (claimed) {
-      throw new Error(
-        `Two canonical sources target the same mirror ${definition.mirrorLabel}: ` +
-          `${toPosixPath(path.relative(rootDirectory, claimed))} and ` +
-          `${toPosixPath(path.relative(rootDirectory, definition.sourcePath))}. ` +
-          'Remove one — a mirror can only have a single source.',
-      );
-    }
-    seen.set(definition.mirrorPath, definition.sourcePath);
   }
 
   return definitions;
