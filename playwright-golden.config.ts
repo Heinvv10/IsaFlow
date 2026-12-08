@@ -36,7 +36,8 @@ export default defineConfig({
   timeout: 90_000,
   retries: 0,
   workers: 1,
-  reporter: [['list']],
+  // CI also writes a JSON report (PLAYWRIGHT_JSON_OUTPUT_NAME) so the golden gate can name the red specs (golden-hosted/failed-specs.ts).
+  reporter: process.env.PLAYWRIGHT_JSON_OUTPUT_NAME ? [['list'], ['json']] : [['list']],
   use: {
     baseURL: process.env.BASE_URL || 'http://localhost:3200',
     headless: true,
