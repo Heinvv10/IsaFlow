@@ -30,6 +30,18 @@ Last updated: 2026-04-19 · 643 commits on `master` · 144 migrations (000 → 3
 
 ---
 
+## 2026-12-08 — Zero-Amount Journal Refusal, Golden Gate Failure Naming
+
+**Bank / GL**
+
+- R0.00 bank allocation line now returns 400 (`zero_amount_line`) instead of a 500 from the journal validator; unit test suite added (#1964)
+
+**CI / Golden Paths**
+
+- Failed golden-gate chunk and spec name are now surfaced in the CI output; `failed-specs.ts` extracts them from the Playwright report; `workflowRunsCiRule` updated with test coverage (#1963)
+
+---
+
 ## 2026-11-26 — Billing Mandate Ceiling Fix, Admin Mobile, Payroll Test & E2E Hardening
 
 **Billing**
