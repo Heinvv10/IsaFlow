@@ -19,7 +19,7 @@ import { mapTxRow } from './bankTransactionQueryService';
 import type { BankTransaction } from '../../types/bank.types';
 import { insertCustomerBankReceipt } from '../ar/customerBankReceipt';
 import { lockBankTransactionForUpdate } from './bankTxLock';
-import { BankAllocationRefusal } from './bankAllocationRefusal';
+import { BankAllocationRefusal, assertNonZeroAmount } from './bankAllocationRefusal';
 import { assertReallocatableRow } from './bankReallocationGuards';
 import { assertPostedForAllocation } from './bankFeedStateGuard';
 import { autoLinkCounterpartyTransfer } from './bankTransferAutoLink';
@@ -111,6 +111,7 @@ export async function allocateTransaction(
     }
   }
 
+  assertNonZeroAmount(tx.amount, bankTxId); // a R0.00 line has no journal to post (bankAllocationRefusal)
   // WP2 row 5 (Hein): the line's own bank as an account contra posts nothing — refused from the locked row
   // (bankContraTransfer). An account contra that IS a bank account is rerouted below, once the plan has read it.
   refuseOwnBankContra(requestedAllocType, entityId, contraAccountId, String(tx.bank_account_id));
