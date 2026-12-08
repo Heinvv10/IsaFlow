@@ -32,4 +32,11 @@ describe('playwright-golden.config.ts', () => {
   it('records nothing for the production verify, which shares the config', async () => {
     expect((await load('')).use).toMatchObject({ trace: 'off', screenshot: 'off' });
   });
+
+  it('adds the JSON reporter only when CI names a report file (the gate reads it to name red specs)', async () => {
+    vi.stubEnv('PLAYWRIGHT_JSON_OUTPUT_NAME', 'golden-results/p1-i0.json');
+    expect((await load('')).reporter).toEqual([['list'], ['json']]);
+    vi.stubEnv('PLAYWRIGHT_JSON_OUTPUT_NAME', '');
+    expect((await load('')).reporter).toEqual([['list']]);
+  });
 });

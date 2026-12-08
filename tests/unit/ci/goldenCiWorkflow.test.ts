@@ -112,6 +112,29 @@ describe('ci.yml golden failure evidence', () => {
   });
 });
 
+// TEXT GUARDS: the red specs are named for the aggregate, reporting only.
+describe('ci.yml golden failure names', () => {
+  const from = CI.indexOf('- name: Name the red specs');
+  const step = CI.slice(from, CI.indexOf('# Hosted only, red only:', from));
+  const agg = CI.slice(CI.indexOf('- name: Every golden chunk passed?'));
+
+  it('the chunk step runs always, writes only its own chunk output and never fails the job', () => {
+    expect(step).toContain("if: ${{ always() && steps.mq.outputs.skip != 'true' }}");
+    expect(step).toContain('echo "c${GOLDEN_CHUNK}<<GOLDEN_NAMES_EOF"');
+    expect(step).toContain('failed-specs.ts golden-results 2>/dev/null || true');
+  });
+
+  it('every chunk run writes a JSON report the step can read', () => {
+    expect(CI).toContain('PLAYWRIGHT_JSON_OUTPUT_NAME: golden-results/velo.json');
+    expect(readFileSync('scripts/ci/golden-hosted/run-chunk.ts', 'utf8')).toContain('PLAYWRIGHT_JSON_OUTPUT_NAME: `golden-results/p${piece}-i${index}.json`');
+  });
+
+  it('the aggregate names red chunks in the log and the step summary, and still ends on the verdict', () => {
+    expect(agg).toContain('tee -a "$GITHUB_STEP_SUMMARY"');
+    expect(agg).toMatch(/\n          \[ "\$CHUNKS" = "success" \]\n/);
+  });
+});
+
 // TEXT GUARD: the dev server's heap limit, against what a hosted runner can hold.
 describe('ci.yml golden dev server memory', () => {
   const limit = Number(/NODE_OPTIONS: --max-old-space-size=(\d+)/.exec(CI)?.[1]);
