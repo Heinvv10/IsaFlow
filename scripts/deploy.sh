@@ -173,7 +173,8 @@ if [ "${SKIP_CI:-0}" != "1" ]; then
     echo "CI gate: GitHub already passed every required check on $CI_GREEN_SHA (HEAD, release $GIT_SHA); local bun run ci skipped"
   else
     echo "Running CI gate (bun run ci)..."
-    $BUN run ci
+    # CI_RELEASE=1: a release skips the box-wide local CI slot cap (scripts/ci/ci-slot.sh); set only here.
+    CI_RELEASE=1 $BUN run ci
   fi
 else
   echo "WARNING: SKIP_CI=1 — CI gate bypassed"

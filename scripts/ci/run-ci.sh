@@ -56,6 +56,11 @@ declare -a VELO_SHARD=()
 declare -a INT_SLICE=()
 [ "$PARTS" -gt 1 ] && INT_SLICE=("$PART/$PARTS")
 echo "[ci] gate group: $GROUP, part $PART/$PARTS"
+# At most CI_SLOTS (3) local runs at once on this machine, prepush included;
+# GitHub jobs, releases (CI_RELEASE=1 from deploy.sh) and CI_NO_SLOTS=1 skip it.
+# shellcheck source=scripts/ci/ci-slot.sh
+. scripts/ci/ci-slot.sh
+ci_slot_take
 
 declare -a FAILED=()
 INTEGRATION_NOTE=""

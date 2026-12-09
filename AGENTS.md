@@ -44,7 +44,7 @@ Next.js 14 + TypeScript accounting SaaS for South African businesses. Multi-tena
 
 ## Commands
 
-- `bun run ci` is the full gate (`scripts/ci/run-ci.sh`); required before any PR.
+- `bun run ci` is the full gate (`scripts/ci/run-ci.sh`); required before any PR. At most 3 local runs at once on the machine (any group, the pre-push hook's `prepush` included); a 4th prints `waiting for CI slot (3 busy)` every 60 s until one frees. GitHub jobs and deploy.sh's run skip the cap; `CI_SLOTS=N` changes it, `CI_NO_SLOTS=1` turns it off (emergencies). Detail: `scripts/ci/ci-slot.sh`, `docs/agent-workflow.md`.
 - `bun run db:migrate` applies pending migrations; `bun run dev` serves on :3200.
 - Node `>=20.12.0` (Vitest 4/Rolldown needs `styleText`); use `.nvmrc`.
 
