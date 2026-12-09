@@ -1,7 +1,7 @@
 /**
  * Period Close Readiness Service — orchestrator
  *
- * Runs 7 advisory checks to determine whether a fiscal period is ready to
+ * Runs 6 advisory checks to determine whether a fiscal period is ready to
  * close.  Each check runs inside its OWN savepoint, SEQUENTIALLY, so a
  * DB-level error in one check rolls back to that savepoint instead of poisoning
  * the shared request transaction — and one failing check still cannot blank the
@@ -13,12 +13,6 @@
  *   4. ap_ties           — AP sub-ledger ties to GL payable control account
  *   5. vat_reviewed      — a VAT return covers this period
  *   6. tb_balanced       — sum(debits) == sum(credits) for posted entries
- *   7. opening_balance_cleared — Opening Balance Equity nets to zero at period end
- *   8. orphan_period_journals — no POSTED journal belongs to zero periods
- *
- * Check 8 is the only COMPANY-scoped one. An orphan journal belongs to no
- * period, so no period-scoped query can find it — and a close asserts a period
- * is complete, which is exactly what an invisible journal defeats.
  *
  * All checks are ADVISORY — they do not block period close.
  * Every SQL query is scoped by company_id (multi-tenant safe).
@@ -33,8 +27,6 @@ import { arSubLedgerCheck } from './closeReadinessChecks/arSubLedgerCheck';
 import { apSubLedgerCheck } from './closeReadinessChecks/apSubLedgerCheck';
 import { vatReviewedCheck } from './closeReadinessChecks/vatReviewedCheck';
 import { tbBalancedCheck } from './closeReadinessChecks/tbBalancedCheck';
-import { openingBalanceEquityCheck } from './closeReadinessChecks/openingBalanceEquityCheck';
-import { orphanPeriodJournalsCheck } from './closeReadinessChecks/orphanPeriodJournalsCheck';
 
 // ── Shared types (imported by check files) ───────────────────────────────────
 
@@ -46,9 +38,7 @@ export type ChecklistItemKey =
   | 'ar_ties'
   | 'ap_ties'
   | 'vat_reviewed'
-  | 'tb_balanced'
-  | 'opening_balance_cleared'
-  | 'orphan_period_journals';
+  | 'tb_balanced';
 
 export interface ChecklistItem {
   key: ChecklistItemKey;
@@ -74,8 +64,6 @@ const CHECK_KEYS: ChecklistItemKey[] = [
   'ap_ties',
   'vat_reviewed',
   'tb_balanced',
-  'opening_balance_cleared',
-  'orphan_period_journals',
 ];
 
 const CHECK_LABELS: string[] = [
@@ -85,8 +73,6 @@ const CHECK_LABELS: string[] = [
   'AP sub-ledger ties to GL',
   'VAT reviewed',
   'Trial balance balanced',
-  'Opening balance equity cleared',
-  'Journals outside every period',
 ];
 
 const CHECK_FALLBACK_HREFS: string[] = [
@@ -96,8 +82,6 @@ const CHECK_FALLBACK_HREFS: string[] = [
   '/accounting/supplier-invoices',
   '/accounting/reports/vat-return',
   '/accounting/trial-balance',
-  '/accounting/chart-of-accounts',
-  '/accounting/journal-entries',
 ];
 
 // ── Aggregation ──────────────────────────────────────────────────────────────
@@ -141,9 +125,6 @@ export async function getCloseReadiness(
     () => apSubLedgerCheck(companyId, { endDate }),
     () => vatReviewedCheck(companyId, { startDate, endDate }),
     () => tbBalancedCheck(companyId, { id: periodId }),
-    () => openingBalanceEquityCheck(companyId, { endDate }),
-    // Company-scoped by design — see the note at the top of this file.
-    () => orphanPeriodJournalsCheck(companyId),
   ];
 
   const items: ChecklistItem[] = [];

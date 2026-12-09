@@ -1,4 +1,3 @@
-import { IMPERSONATION_PROOF_COOKIE } from './impersonation-cookies';
 /**
  * Auth utilities for Next.js App Router routes (NextRequest).
  * Phase 2: Uses GoTrue JWT verification via parseCookies + verifyToken.
@@ -13,7 +12,6 @@ import { IMPERSONATION_PROOF_COOKIE } from './impersonation-cookies';
 import { NextRequest, NextResponse } from 'next/server';
 import { verifyToken } from './gotrue';
 import { ACCESS_COOKIE } from './cookies';
-import { requireActiveAccount } from './requireActiveAccount';
 
 export type AppRouterUser = {
   id: string;
@@ -47,13 +45,8 @@ export async function getUserFromRequest(req: NextRequest): Promise<AppRouterUse
   if (!token) return null;
 
   try {
-    const claims = await verifyToken(token, req.cookies.get(IMPERSONATION_PROOF_COOKIE)?.value);
+    const claims = await verifyToken(token);
     if (!claims.sub) return null;
-    // A suspended account resolves to null, so every caller's existing
-    // null-check turns into a 401 with no extra work. This helper has no
-    // callers today; it is gated so the first App Router route to adopt it
-    // does not silently reintroduce the ungated-identity hole.
-    if (await requireActiveAccount(claims.sub)) return null;
     return {
       id: claims.sub,
       email: typeof claims.email === 'string' ? claims.email : undefined,

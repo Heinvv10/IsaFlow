@@ -3,26 +3,19 @@
  * Bank Allocation Service — Sage Process Bank equivalent (allocate, split, reverse)
  */
 
-import { sql, withSavepoint, withTransaction } from '@/lib/neon';
+import { sql, withTransaction } from '@/lib/neon';
 import { fmtDate } from '@/lib/fmtDate';
 import type { DbRow } from '@/lib/neon';
 import { log } from '@/lib/logger';
-import { createJournalEntry, postJournalEntry, resolveReversalDate } from '../gl/journalEntryService';
-import { getPeriodStatusForDate } from '../gl/periodStatusService';
-import type { JournalEntryMeta, PostingActorOpts } from '../gl/journalEntryMeta';
+import { createJournalEntry, postJournalEntry } from '../gl/journalEntryService';
+import type { JournalEntryMeta } from '../gl/journalEntryMeta';
 import { getSystemAccountId } from '../gl/systemAccountResolver';
-import { isControlAccountSettlement } from '../gl/settlementVat';
 import { mapTxRow } from './bankTransactionQueryService';
 import type { BankTransaction } from '../../types/bank.types';
 import type { JournalLineInput } from '../../types/gl.types';
 import { recordPaymentMatch } from '../capture/fourWayMatchService';
-import { recordSupplierBankPayment } from '../ap/supplierAutoAllocate';
-import { autoApplyCustomerReceipt } from '../ar/customerAutoAllocate';
-import { unwindBankAllocationApplication } from './bankAllocationUnwind';
-import type { BankAllocationUnwindResult } from './bankAllocationUnwind';
 import { lockBankTransactionForUpdate } from './bankTxLock';
 import { autoLinkCounterpartyTransfer } from './bankTransferAutoLink';
-
 
 type Row = DbRow;
 
@@ -90,15 +83,7 @@ export async function allocateTransaction(
   description?: string, allocType: AllocationType = 'account', entityId?: string,
   vatCode?: string, cc1Id?: string, cc2Id?: string, buId?: string,
   invoiceId?: string,
-  /**
-   * `autoApply: false` says the CALLER has already named what this cash is for
-   * — a purchase order, say — so the payment document is still created but the
-   * supplier's `auto_allocate_strategy` is NOT run against its open bills.
-   * Applying it elsewhere would contradict the instruction the caller just
-   * gave. Default true: a line with no named target is exactly what the
-   * strategy exists to decide.
-   */
-  opts?: PostingActorOpts & { autoApply?: boolean },
+  opts?: { postingAgent?: string },
 ): Promise<{ journalEntryId: string; bankTransaction: BankTransaction }> {
   // FOR UPDATE: hold the row for the rest of the request so a concurrent
   // allocate blocks here rather than passing the same status check and posting
@@ -116,73 +101,14 @@ export async function allocateTransaction(
   const txDate = fmtDate(tx.transaction_date);
   const isSpent = Number(tx.amount) < 0;
 
-  // This is the ATTENDED path: the screen (and the MCP tools behind it) warned
-  // whoever chose this vat code — that an entertainment account normally denies
-  // input tax (s17(2)(a)(i) means only they know whether the proviso applies to
-  // their business), and that no supply can arise at all on a salary, tax,
-  // distribution, depreciation, donation or exempt-financial account. So the
-  // caller's choice stands here — nothing is coerced.
-  //
-  // THE UNATTENDED CALLERS GUARD BEFORE THEY CALL THIS, and there are THREE
-  // of them — each found separately, which is the point of counting them here:
-  //   1. `autoPostRuleLine` — the bank-rule sweep, takes the rule's vat_code.
-  //   2. `autoPostGateService.sweep` — the confidence gate, LLM and
-  //      categorisation tiers, posts `suggested_vat_code`.
-  //   3. `provisionalPostingService.postProvisional` — the gate's import
-  //      branch, which PREDICTS its own code from the most frequent one on
-  //      that supplier's history, so a ledger already carrying a bad claim
-  //      teaches it to repeat.
-  // All three route through `gl/ruleVatResolution`. A fourth guards itself the
-  // same way — do NOT move the coercion in here, or the attended path starts
-  // silently overriding a user who was shown a warning and chose anyway.
-  //
-  // The account row is still read up front because the branch below needs it.
-  const contraRows = (allocType === 'account' && contraAccountId)
-    ? (await sql`
-        SELECT account_code, account_name FROM gl_accounts
-        WHERE id = ${contraAccountId}::UUID AND company_id = ${companyId}::UUID
-      `) as Row[]
-    : [];
-  const effectiveVatCode = vatCode;
-
-  // K-016: the supplier and customer arms SETTLE a document that already
-  // carried its VAT, so no split may happen on them however the caller asked —
-  // see `isControlAccountSettlement`. This is not the coercion the block above
-  // forbids: nothing here overrides which ACCOUNT the user chose, and the
-  // `account` arm (including a supplier/customer call with no entity, which
-  // falls through to it) keeps the caller's code untouched.
-  const isSettlement = isControlAccountSettlement(allocType) && Boolean(entityId);
-  // Say so when a code actually goes away. The screen already renders N/A for
-  // these types, so this is for the MCP tools and anyone reading the log after
-  // the fact — a value the caller sent and the ledger did not use.
-  if (isSettlement && effectiveVatCode && effectiveVatCode !== 'none') {
-    log.info(
-      'VAT code dropped: allocation settles a control account, not a supply',
-      { companyId, bankTxId, allocType, requestedVatCode: effectiveVatCode },
-      'accounting',
-    );
-  }
-
-  const hasVat = effectiveVatCode === 'standard' && !isSettlement;
+  const hasVat = vatCode === 'standard';
   const vatRate = hasVat ? SA_VAT_RATE_PCT : 0;
   const netAmount = hasVat ? Math.round((totalAmount * 100 / (100 + SA_VAT_RATE_PCT)) * 100) / 100 : totalAmount;
   const vatAmount = hasVat ? Math.round((totalAmount - netAmount) * 100) / 100 : 0;
-  // Only the `account` branch can reach a VAT line now (K-016), and it has no
-  // entity, so the direction IS the only signal: money out is a purchase (input
-  // tax), money in is a supply (output tax).
-  //
-  // The supplier/customer arms used to pick the side from the alloc type rather
-  // than the sign, because a supplier REFUND reverses INPUT tax however the
-  // cash moved. That distinction has no line to land on any more — a settlement
-  // posts no VAT at all — so the two arms no longer reach this.
-  const vatAccountKey: 'vat_input' | 'vat_output' = isSpent ? 'vat_input' : 'vat_output';
-  // A settlement leg must not carry a vat_type either: VAT201 reads that column,
-  // so tagging the AP/AR leg 'standard' would declare the supply a second time
-  // even with the VAT line gone.
-  const mapVatType = isSettlement ? undefined
-    : effectiveVatCode === 'standard' ? 'standard' as const
-    : effectiveVatCode === 'zero_rated' ? 'zero_rated' as const
-    : effectiveVatCode === 'exempt' ? 'exempt' as const : undefined;
+  const vatAccountKey = isSpent ? 'vat_input' as const : 'vat_output' as const;
+  const mapVatType = vatCode === 'standard' ? 'standard' as const
+    : vatCode === 'zero_rated' ? 'zero_rated' as const
+    : vatCode === 'exempt' ? 'exempt' as const : undefined;
 
   let lines: JournalLineInput[];
   let source: import('../../types/gl.types').GLEntrySource;
@@ -248,34 +174,15 @@ export async function allocateTransaction(
     const supRows = (await sql`SELECT name FROM suppliers WHERE id = ${entityId}::UUID AND company_id = ${companyId}::UUID`) as Row[];
     const supName = supRows.length > 0 ? String(supRows[0]!.name) : `Supplier #${entityId}`;
     allocEntityName = supName;
-    entryDesc = description || (isSpent ? `Payment to ${supName}` : `Refund from ${supName}`);
+    entryDesc = description || `Payment to ${supName}`;
     source = 'auto_supplier_payment';
-    // isSpent (money out) → a payment: DR AP, CR Bank.
-    // deposit (money in)  → a refund:  DR Bank, CR AP.
-    //
-    // This branch ignored `isSpent` and always posted the payment direction, so
-    // a refund credited the bank that the statement says was debited and the
-    // account finished wrong by TWICE the line. Nothing failed: the call
-    // returned success and the row read as allocated. R261,651.64 on Velocity
-    // Fibre, found only by diffing the GL against the bank on signed amount.
-    if (isSpent) {
-      lines = [
-        { glAccountId: apAccountId, debit: netAmount, credit: 0, description: entryDesc, vatType: mapVatType },
-        { glAccountId: bankAccountId, debit: 0, credit: totalAmount, description: entryDesc },
-      ];
-      if (hasVat) {
-        const vatAcctId = await resolveVatAccountId(vatAccountKey, companyId);
-        lines.splice(1, 0, { glAccountId: vatAcctId, debit: vatAmount, credit: 0, description: `VAT @ ${vatRate}%`, vatType: 'standard' });
-      }
-    } else {
-      lines = [
-        { glAccountId: bankAccountId, debit: totalAmount, credit: 0, description: entryDesc },
-        { glAccountId: apAccountId, debit: 0, credit: netAmount, description: entryDesc, vatType: mapVatType },
-      ];
-      if (hasVat) {
-        const vatAcctId = await resolveVatAccountId(vatAccountKey, companyId);
-        lines.push({ glAccountId: vatAcctId, debit: 0, credit: vatAmount, description: `VAT @ ${vatRate}%`, vatType: 'standard' });
-      }
+    lines = [
+      { glAccountId: apAccountId, debit: netAmount, credit: 0, description: entryDesc, vatType: mapVatType },
+      { glAccountId: bankAccountId, debit: 0, credit: totalAmount, description: entryDesc },
+    ];
+    if (hasVat) {
+      const vatAcctId = await resolveVatAccountId(vatAccountKey, companyId);
+      lines.splice(1, 0, { glAccountId: vatAcctId, debit: vatAmount, credit: 0, description: `VAT @ ${vatRate}%`, vatType: 'standard' });
     }
   } else if (allocType === 'customer' && entityId) {
 
@@ -283,35 +190,20 @@ export async function allocateTransaction(
     const custRows = (await sql`SELECT name FROM customers WHERE id = ${entityId}::UUID AND company_id = ${companyId}::UUID`) as Row[];
     const custName = custRows.length > 0 ? String(custRows[0]!.name) : `Customer #${entityId}`;
     allocEntityName = custName;
-    entryDesc = description || (isSpent ? `Refund to ${custName}` : `Receipt from ${custName}`);
+    entryDesc = description || `Receipt from ${custName}`;
     source = 'auto_payment';
-    // The mirror of the supplier arm, and it carried the mirror bug with no
-    // occurrence yet: money OUT against a customer is a refund — DR AR, CR Bank
-    // — and posting the receipt direction moved the bank the wrong way by twice
-    // in exactly the same silence.
-    if (isSpent) {
-      lines = [
-        { glAccountId: arAccountId, debit: netAmount, credit: 0, description: entryDesc, vatType: mapVatType },
-        { glAccountId: bankAccountId, debit: 0, credit: totalAmount, description: entryDesc },
-      ];
-      if (hasVat) {
-        const vatAcctId = await resolveVatAccountId(vatAccountKey, companyId);
-        lines.splice(1, 0, { glAccountId: vatAcctId, debit: vatAmount, credit: 0, description: `VAT @ ${vatRate}%`, vatType: 'standard' });
-      }
-    } else {
-      lines = [
-        { glAccountId: bankAccountId, debit: totalAmount, credit: 0, description: entryDesc },
-        { glAccountId: arAccountId, debit: 0, credit: netAmount, description: entryDesc, vatType: mapVatType },
-      ];
-      if (hasVat) {
-        const vatAcctId = await resolveVatAccountId(vatAccountKey, companyId);
-        lines.push({ glAccountId: vatAcctId, debit: 0, credit: vatAmount, description: `VAT @ ${vatRate}%`, vatType: 'standard' });
-      }
+    lines = [
+      { glAccountId: bankAccountId, debit: totalAmount, credit: 0, description: entryDesc },
+      { glAccountId: arAccountId, debit: 0, credit: netAmount, description: entryDesc, vatType: mapVatType },
+    ];
+    if (hasVat) {
+      const vatAcctId = await resolveVatAccountId(vatAccountKey, companyId);
+      lines.push({ glAccountId: vatAcctId, debit: 0, credit: vatAmount, description: `VAT @ ${vatRate}%`, vatType: 'standard' });
     }
   } else {
     if (!contraAccountId) throw new Error('contraAccountId is required for account allocation');
-    allocEntityName = contraRows.length > 0
-      ? `${String(contraRows[0]!.account_code)} ${String(contraRows[0]!.account_name)}` : null;
+    const acctRows = (await sql`SELECT account_code, account_name FROM gl_accounts WHERE id = ${contraAccountId}::UUID AND company_id = ${companyId}::UUID`) as Row[];
+    allocEntityName = acctRows.length > 0 ? `${String(acctRows[0]!.account_code)} ${String(acctRows[0]!.account_name)}` : null;
     entryDesc = description || String(tx.description || 'Bank allocation');
     source = 'auto_bank_recon';
     if (!isSpent) {
@@ -361,11 +253,7 @@ export async function allocateTransaction(
   }
 
   const allocationMeta: JournalEntryMeta = {
-    // The actor rides with the stamp: an MCP caller supplies both, every other
-    // caller supplies neither and the columns stay NULL (derived at read time).
     postingAgent: opts?.postingAgent ?? 'system:bank-allocation:v1',
-    ...(opts?.actorType === undefined ? {} : { actorType: opts.actorType }),
-    ...(opts?.actorTokenJti === undefined ? {} : { actorTokenJti: opts.actorTokenJti }),
     sourceDocumentId: invoiceSourceDocId,
   };
 
@@ -381,14 +269,8 @@ export async function allocateTransaction(
       AND jl.company_id = ${companyId}::UUID LIMIT 1`) as Row[];
   const journalLineId = jeLines.length > 0 ? String(jeLines[0]!.id) : null;
 
-  // `!isSpent` here and on the INSERT below: a customer refund is cash going
-  // OUT, and a `customer_payments` row for it is a RECEIPT the company never
-  // received. It would surface in list_unapplied_receipts and on the customer
-  // statement as real cash — the same orphan shape that put R1.84m of phantom
-  // receipts on one statement — and the fallback lookup this guard also skips
-  // is a query with no reason to run.
   let paymentUserId: string | null = null;
-  if (allocType === 'customer' && entityId && !isSpent) {
+  if (allocType === 'customer' && entityId) {
     const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
     if (uuidPattern.test(userId)) {
       paymentUserId = userId;
@@ -398,7 +280,6 @@ export async function allocateTransaction(
     }
   }
 
-  let customerPaymentId: string | null = null;
   // Atomically update bank_transactions and optionally insert the customer_payment record.
   // If either write fails the whole block rolls back — no orphaned allocation state.
   await withTransaction(async (wTx) => {
@@ -407,8 +288,6 @@ export async function allocateTransaction(
         UPDATE bank_transactions
         SET status = 'allocated', matched_journal_line_id = ${journalLineId}::UUID,
             allocation_type = ${allocType}, allocated_entity_name = ${allocEntityName},
-            -- A manual allocation replaces whatever a rule did here.
-            allocation_rule_id = NULL, allocation_rule_name = NULL,
             counterparty_account_id = ${counterpartyAccountId}::UUID,
             transfer_journal_entry_id = ${allocType === 'transfer' ? je.id : null}::UUID,
             cc1_id = ${cc1Id || null}::UUID, cc2_id = ${cc2Id || null}::UUID,
@@ -419,8 +298,8 @@ export async function allocateTransaction(
             allocation_batch_id = NULL
         WHERE id = ${bankTxId}::UUID AND company_id = ${companyId}::UUID`;
     }
-    if (allocType === 'customer' && entityId && paymentUserId && !isSpent) {
-      const inserted = (await wTx`
+    if (allocType === 'customer' && entityId && paymentUserId) {
+      await wTx`
         INSERT INTO customer_payments (
           company_id, client_id, payment_date, total_amount, payment_method,
           bank_reference, bank_account_id, description, status,
@@ -430,88 +309,37 @@ export async function allocateTransaction(
           ${tx.reference || tx.bank_reference || tx.description || null},
           ${bankAccountId}::UUID, ${entryDesc}, 'confirmed',
           ${je.id}::UUID, ${paymentUserId}::UUID, ${paymentUserId}::UUID, NOW()
-        )
-        RETURNING id`) as Row[];
-      // Captured so the receipt can be APPLIED below. Before this the row was
-      // inserted and its id thrown away, which is why every one of them landed
-      // in list_unapplied_receipts.
-      customerPaymentId = inserted.length > 0 ? String(inserted[0]!.id) : null;
+        )`;
     }
   });
 
-  // ── The supplier side of the cash ──────────────────────────────────────────
-  //
-  // TWO DIFFERENT THINGS, and conflating them is what broke this path.
-  //
-  // A caller that NAMES a bill is running the four-way match against that bill,
-  // and `applyBankLineToSupplierInvoices` — which is the caller that names one
-  // — owns the payment document and the application itself. Only the match flag
-  // belongs here.
-  //
-  // A caller that names NO bill used to fall through to a lookup that took the
-  // supplier's most recently CREATED unpaid bill and flagged it
-  // `payment_matched` for the whole line, without moving `amount_paid` by a
-  // cent — a settlement recorded against a bill nobody chose, on a payment
-  // document that did not exist. That lookup is gone. The cash now gets the
-  // document it always needed, and is applied only on the supplier's own
-  // instruction (`auto_allocate_strategy`, migration 614).
-  //
-  // `isSpent` gates both: a refund is money coming back IN and is not a payment.
-  if (allocType === 'supplier' && entityId && isSpent) {
-    if (invoiceId) {
-      try {
-        await recordPaymentMatch(companyId, invoiceId, totalAmount);
-      } catch (matchErr) {
-        log.error('4-way match check failed — allocation still recorded', { bankTxId, entityId, invoiceId, error: matchErr }, 'accounting');
+  // 4-way match: prefer the explicit invoiceId (from bankMatchCandidates), fall
+  // back to the most-recent unpaid invoice for the supplier. The explicit path
+  // is correct when multiple invoices are outstanding; the fallback keeps older
+  // call sites functional without requiring them to know the invoice.
+  if (allocType === 'supplier' && entityId) {
+    try {
+      let targetInvoiceId: string | null = invoiceId ?? null;
+      if (!targetInvoiceId) {
+        const unpaidRows = (await sql`
+          SELECT id FROM supplier_invoices
+          WHERE company_id = ${companyId}::UUID
+            AND supplier_id = ${entityId}::UUID
+            AND payment_matched = false
+            AND status NOT IN ('cancelled', 'paid')
+          ORDER BY created_at DESC
+          LIMIT 1
+        `) as Row[];
+        if (unpaidRows.length > 0 && unpaidRows[0]!.id) {
+          targetInvoiceId = String(unpaidRows[0]!.id);
+        }
       }
-    } else {
-      // NOT caught. This writes, and a caught write is a partial commit under a
-      // success response — see the header of ap/supplierAutoAllocate.ts.
-      await recordSupplierBankPayment({
-        companyId,
-        supplierId: entityId,
-        // See the `autoApply` note on the signature: a caller that named a
-        // target gets the document without the strategy.
-        autoApply: opts?.autoApply ?? true,
-        bankTxId,
-        bankAccountId,
-        journalEntryId: je.id,
-        amount: totalAmount,
-        paymentDate: txDate,
-        description: entryDesc,
-        userId,
-      });
+      if (targetInvoiceId) {
+        await recordPaymentMatch(companyId, targetInvoiceId, totalAmount);
+      }
+    } catch (matchErr) {
+      log.error('4-way match check failed — allocation still recorded', { bankTxId, entityId, invoiceId, error: matchErr }, 'accounting');
     }
-  }
-
-  // The receipt's own application, on the same rule and the same instruction.
-  // The document already existed on this side; the instruction to apply it was
-  // written to a column nothing read.
-  //
-  // `!invoiceId` and `opts?.autoApply` carry the SAME meaning as on the
-  // supplier arm above, and leaving them off this arm was a real defect:
-  //
-  //   · `confirmReceiptMatch` passes an invoiceId and then applies the very
-  //     payment this function created (it re-reads it by journal id). Applying
-  //     it here first consumes the remainder, and its own
-  //     `planReceiptApplication` then refuses — "only R0.00 of this receipt is
-  //     unapplied" — so a bank receipt match would simply stop working for any
-  //     customer with a strategy set.
-  //   · `bank-match-confirm`'s customer branch names an invoice but passes no
-  //     id, and writes `amount_paid` on it ABSOLUTELY from a value read before
-  //     this call. If the strategy settled an older invoice, both writes stand
-  //     and the subledger drops by twice the receipt. It passes
-  //     `autoApply: false`.
-  if (allocType === 'customer' && entityId && customerPaymentId && !isSpent
-      && !invoiceId && (opts?.autoApply ?? true)) {
-    await autoApplyCustomerReceipt({
-      companyId,
-      customerId: entityId,
-      paymentId: customerPaymentId,
-      journalEntryId: je.id,
-      amount: totalAmount,
-      userId,
-    });
   }
 
   log.info('Allocated bank transaction', { bankTxId, journalEntryId: je.id, allocType, entityId, contraAccountId }, 'accounting');
@@ -557,19 +385,14 @@ export async function splitAllocateTransaction(
 
   for (const line of lines) {
     const lineAmount = Number(line.amount);
-    // Attended path, same as allocateTransaction: the split modal warned, the
-    // user chose. Not coerced here.
-    const lineVatCode = line.vatCode;
-    const hasVat = lineVatCode === 'standard';
+    const hasVat = line.vatCode === 'standard';
     const netAmount = hasVat ? Math.round((lineAmount * 100 / (100 + SA_VAT_RATE_PCT)) * 100) / 100 : lineAmount;
     const vatAmount = hasVat ? Math.round((lineAmount - netAmount) * 100) / 100 : 0;
-    // A split line is always a GL account — the split path has no entity — so
-    // here the direction genuinely IS the only signal available.
     const vatAccountKey = isSpent ? 'vat_input' as const : 'vat_output' as const;
     const lineDesc = line.description || entryDesc;
-    const mapVatType = lineVatCode === 'standard' ? 'standard' as const
-      : lineVatCode === 'zero_rated' ? 'zero_rated' as const
-      : lineVatCode === 'exempt' ? 'exempt' as const : undefined;
+    const mapVatType = line.vatCode === 'standard' ? 'standard' as const
+      : line.vatCode === 'zero_rated' ? 'zero_rated' as const
+      : line.vatCode === 'exempt' ? 'exempt' as const : undefined;
     if (isSpent) {
       journalLines.push({ glAccountId: line.contraAccountId, debit: netAmount, credit: 0, description: lineDesc, vatType: mapVatType });
       if (hasVat) {
@@ -610,7 +433,6 @@ export async function splitAllocateTransaction(
         UPDATE bank_transactions
         SET status = 'allocated', matched_journal_line_id = ${journalLineId}::UUID,
             allocation_type = 'account', allocated_entity_name = 'Split allocation', updated_at = NOW(),
-            allocation_rule_id = NULL, allocation_rule_name = NULL,
             allocation_batch_id = NULL
         WHERE id = ${bankTxId}::UUID AND company_id = ${companyId}::UUID`;
     });
@@ -624,46 +446,6 @@ export async function splitAllocateTransaction(
 // ── Reverse Reconciled ────────────────────────────────────────────────────────
 
 /**
- * Refuse a reversal whose contra could never post — BEFORE the unwind writes.
- *
- * `resolveReversalDate` checks an EXPLICIT reversal_date, but its default arm
- * falls back to today without checking that today's period is open. That
- * fallback is the reachable trigger: `postJournalEntry` then raises
- * `ClosedFiscalPeriodError` several writes after `unwindBankAllocationApplication`
- * has already reopened the invoice and deleted the allocation rows, and the
- * route answers 400 — which `withAuth` COMMITs, because it only ROLLBACKs on
- * `statusCode >= 500`. Checking the resolved date here turns that corrupting
- * 400 into an honest refusal that has written nothing.
- */
-async function assertReversalDatePostable(
-  companyId: string, journalEntryId: string, requested: string | undefined,
-): Promise<void> {
-  const rows = (await sql`
-    SELECT entry_date FROM gl_journal_entries
-    WHERE id = ${journalEntryId}::UUID AND company_id = ${companyId}::UUID`) as Row[];
-  if (rows.length === 0) throw new Error('Cannot reverse: journal entry not found');
-  const originalDate = fmtDate(rows[0]!.entry_date as string | Date);
-  const reversalDate = await resolveReversalDate(companyId, originalDate, requested);
-  const status = await getPeriodStatusForDate(companyId, reversalDate);
-  // `closed` ONLY — `no_period` is deliberately allowed through. createJournalEntry
-  // calls ensureFiscalPeriodForDate, which CREATES the fiscal year on demand for
-  // any year inside the auto-create window, and the only uncovered date that can
-  // reach here is today: resolveReversalDate has already proven an explicit date
-  // open, and its default arm returns either an open original date or today.
-  // Today is always inside that window, so refusing here would turn a reversal
-  // that used to auto-create its year into a 400 — the one outcome
-  // fiscalPeriodAutoCreate.ts was written to avoid. A guard fronting a write must
-  // refuse only what the write itself refuses.
-  if (status !== 'closed') return;
-  // getPeriodStatusForDate reports 'closed' for a LOCKED period too, so the
-  // message names both rather than telling someone to re-open a locked period.
-  throw new Error(
-    `Cannot reverse: the fiscal period covering ${reversalDate} is not open (closed or locked). `
-    + 'Re-open it before reversing.',
-  );
-}
-
-/**
  * Undo an allocation: post the contra for the matched journal, then return the
  * bank transaction to 'imported'.
  *
@@ -673,8 +455,8 @@ async function assertReversalDatePostable(
  */
 export async function reverseReconciledTransaction(
   companyId: string, bankTxId: string, userId: string,
-  opts?: PostingActorOpts & { reversalDate?: string },
-): Promise<BankAllocationUnwindResult> {
+  opts?: { postingAgent?: string; reversalDate?: string },
+): Promise<void> {
   const tx = await lockBankTransactionForUpdate(companyId, bankTxId); // see allocateTransaction
   if (!tx) throw new Error('Transaction not found');
   if (tx.status !== 'allocated' && tx.status !== 'matched' && tx.status !== 'reconciled') {
@@ -687,35 +469,6 @@ export async function reverseReconciledTransaction(
       WHERE jl.id = ${tx.matched_journal_line_id}::UUID AND jl.company_id = ${companyId}::UUID`) as Row[];
     if (jlRows.length > 0 && jlRows[0]!.journal_entry_id) {
       journalEntryId = String(jlRows[0]!.journal_entry_id);
-      // Read-only, and before the first write of this function.
-      await assertReversalDatePostable(companyId, journalEntryId, opts?.reversalDate);
-    }
-  }
-
-  // Every WRITE below runs inside one savepoint. The unwind has to precede the
-  // contra (see the comment on it), so without this a throw from the contra
-  // leaves the subledger unwound with the cash journal still standing — and a
-  // 400 from the route COMMITs that. Rolling the pair back together is what
-  // makes a refusal mean "nothing happened"; the bank-line reset joins them so
-  // a failure there cannot strand a reset line either.
-  //
-  // This depends on there BEING a request transaction: withSavepoint degrades to
-  // a bare fn() outside one, and each bare `sql` then auto-commits on its own.
-  // lockBankTransactionForUpdate above throws outside a request transaction, so
-  // no caller can reach this line without one — that refusal is what keeps this
-  // guarantee true, and a future cron caller would hit it rather than silently
-  // getting the pre-fix behaviour back.
-  const unwound = await withSavepoint('bank_reverse_reconciled', async () => {
-    let result: BankAllocationUnwindResult = {
-      invoicesReopened: 0, amountUnapplied: 0, paymentsCancelled: 0,
-    };
-    if (journalEntryId) {
-      // BEFORE the contra is posted, not after. A line that named an invoice
-      // moved the subledger; reversing the journal while that stands returns
-      // the credit to the control account with the invoice still reading as
-      // settled, which widens the subledger-to-control gap behind an
-      // ordinary-looking reversal.
-      result = await unwindBankAllocationApplication(companyId, journalEntryId);
       const { reverseJournalEntry } = await import('../gl/journalEntryService');
       try {
         await reverseJournalEntry(companyId, journalEntryId, userId, opts);
@@ -723,33 +476,25 @@ export async function reverseReconciledTransaction(
         throw new Error(`Cannot reverse: ${e instanceof Error ? e.message : 'Journal reversal failed'}`);
       }
     }
+  }
 
-    // Reset the bank transaction. If this fails after a successful GL reversal,
-    // log the inconsistency; the savepoint then takes the reversal back with it.
-    try {
-      await sql`
-        UPDATE bank_transactions
-        SET status = 'imported', matched_journal_line_id = NULL, reconciliation_id = NULL,
-            linked_po_id = NULL, allocation_type = NULL, allocated_entity_name = NULL,
-            allocation_rule_id = NULL, allocation_rule_name = NULL,
-            -- Reversing one line takes it OUT of its batch: the batch no longer
-            -- owns a journal here, and a later re-allocation must not be swept
-            -- up by reverse_bank_allocation_batch.
-            allocation_batch_id = NULL,
-            updated_at = NOW()
-        WHERE id = ${bankTxId}::UUID AND company_id = ${companyId}::UUID`;
-    } catch (resetErr) {
-      log.error('Bank transaction reset failed after GL reversal — rolling the reversal back',
-        { bankTxId, journalEntryId, error: resetErr }, 'accounting');
-      throw resetErr;
-    }
-    return result;
-  });
+  // Reset the bank transaction. If this fails after a successful GL reversal,
+  // log the inconsistency for manual correction.
+  try {
+    await sql`
+      UPDATE bank_transactions
+      SET status = 'imported', matched_journal_line_id = NULL, reconciliation_id = NULL,
+          linked_po_id = NULL, allocation_type = NULL, allocated_entity_name = NULL,
+          -- Reversing one line takes it OUT of its batch: the batch no longer
+          -- owns a journal here, and a later re-allocation must not be swept
+          -- up by reverse_bank_allocation_batch.
+          allocation_batch_id = NULL,
+          updated_at = NOW()
+      WHERE id = ${bankTxId}::UUID AND company_id = ${companyId}::UUID`;
+  } catch (resetErr) {
+    log.error('Bank transaction reset failed after GL reversal — manual correction required',
+      { bankTxId, journalEntryId, error: resetErr }, 'accounting');
+    throw resetErr;
+  }
   log.info('Reversed reconciled bank transaction', { bankTxId, userId }, 'accounting');
-  // Reported rather than discarded: `void_receipt` delegates to this function
-  // and previously had to answer "0 invoices reopened" for the branch that does
-  // the MOST work, because the counts were computed here and thrown away. An
-  // agent reading that reply concludes nothing was undone and re-applies the
-  // receipt. Callers that do not care keep ignoring the return value.
-  return unwound;
 }

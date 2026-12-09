@@ -7,7 +7,6 @@ import { sql } from '@/lib/neon';
 import type { DisclosureNote } from './disclosureNoteService';
 import type { DbRow } from '@/types/db';
 import { isVatRegistered, normalizeVatBasis } from '@/modules/bureau/services/vatPeriodHelper';
-import { getFiscalRange } from '@/modules/accounting/services/afs/afsFiscalPeriod';
 
 
 function fmt(n: number | null | undefined): string {
@@ -15,9 +14,9 @@ function fmt(n: number | null | undefined): string {
   return new Intl.NumberFormat('en-ZA', { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(n);
 }
 
-// A private second copy of the January-December assumption used to live here,
-// so fixing the AFS one left these disclosure notes reporting the wrong twelve
-// months. There is now one fiscal calendar, in afs/afsFiscalPeriod.
+function fiscalRange(year: number): { start: string; end: string } {
+  return { start: `${year}-01-01`, end: `${year}-12-31` };
+}
 
 // ── Note 1: Accounting Policies ───────────────────────────────────────────────
 
@@ -60,7 +59,7 @@ export async function noteAccountingPolicies(companyId: string, _fiscalYear: num
 // ── Note 2: Property, Plant & Equipment ───────────────────────────────────────
 
 export async function notePPE(companyId: string, fiscalYear: number): Promise<DisclosureNote> {
-  const { start, end } = await getFiscalRange(companyId, fiscalYear);
+  const { start, end } = fiscalRange(fiscalYear);
 
   const rows = await sql`
     SELECT
@@ -107,7 +106,7 @@ export async function notePPE(companyId: string, fiscalYear: number): Promise<Di
 // ── Note 3: Trade & Other Receivables ─────────────────────────────────────────
 
 export async function noteReceivables(companyId: string, fiscalYear: number): Promise<DisclosureNote> {
-  const { end } = await getFiscalRange(companyId, fiscalYear);
+  const { end } = fiscalRange(fiscalYear);
 
   const rows = await sql`
     SELECT
@@ -152,7 +151,7 @@ export async function noteReceivables(companyId: string, fiscalYear: number): Pr
 // ── Note 4: Trade & Other Payables ────────────────────────────────────────────
 
 export async function notePayables(companyId: string, fiscalYear: number): Promise<DisclosureNote> {
-  const { end } = await getFiscalRange(companyId, fiscalYear);
+  const { end } = fiscalRange(fiscalYear);
 
   const rows = await sql`
     SELECT
@@ -192,7 +191,7 @@ export async function notePayables(companyId: string, fiscalYear: number): Promi
 // ── Note 5: Revenue ───────────────────────────────────────────────────────────
 
 export async function noteRevenue(companyId: string, fiscalYear: number): Promise<DisclosureNote> {
-  const { start, end } = await getFiscalRange(companyId, fiscalYear);
+  const { start, end } = fiscalRange(fiscalYear);
 
   const rows = await sql`
     SELECT ga.account_name, ga.account_code,
@@ -224,7 +223,7 @@ export async function noteRevenue(companyId: string, fiscalYear: number): Promis
 // ── Note 6: Cash and Cash Equivalents ─────────────────────────────────────────
 
 export async function noteCash(companyId: string, fiscalYear: number): Promise<DisclosureNote> {
-  const { end } = await getFiscalRange(companyId, fiscalYear);
+  const { end } = fiscalRange(fiscalYear);
 
   const rows = await sql`
     SELECT ga.account_name, ga.account_code,
@@ -255,7 +254,7 @@ export async function noteCash(companyId: string, fiscalYear: number): Promise<D
 // ── Note 7: Taxation (VAT) ────────────────────────────────────────────────────
 
 export async function noteTaxation(companyId: string, fiscalYear: number): Promise<DisclosureNote> {
-  const { start, end } = await getFiscalRange(companyId, fiscalYear);
+  const { start, end } = fiscalRange(fiscalYear);
 
   const rows = await sql`
     SELECT
@@ -268,15 +267,6 @@ export async function noteTaxation(companyId: string, fiscalYear: number): Promi
       AND ga.account_subtype IN ('vat_input', 'vat_output')
       AND gje.entry_date BETWEEN ${start} AND ${end}
       AND gje.status = 'posted'
-      -- V-05: exclude vatSubmissionService's clearing journal. The FORWARD
-      -- settlement posts DR VAT Output / CR VAT Input, the opposite side to the
-      -- two FILTERs above, so it misses this note by direction. A REVERSAL does
-      -- not: reverseJournalEntry copies the source value verbatim and posts CR VAT
-      -- Output / DR VAT Input, which lands in both FILTERs and inflates a
-      -- signed set of financial statements. IS DISTINCT FROM, not <>: source is
-      -- nullable. 'auto_vat_adjustment' is a separate source value and is still
-      -- counted. Full rationale at the same predicate in vatReturnService.
-      AND gje.source IS DISTINCT FROM 'auto_vat_submission'
   ` as DbRow[];
 
   const r = rows[0] ?? {};

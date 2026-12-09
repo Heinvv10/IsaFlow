@@ -3,12 +3,11 @@
  * Fiscal Period Service
  */
 
-import { sql } from '@/lib/neon';
+import { sql, withTransaction } from '@/lib/neon';
 import { fmtDate } from '@/lib/fmtDate';
 import type { DbRow } from '@/lib/neon';
 import { log } from '@/lib/logger';
-import { mapFiscalPeriod as mapRow } from './fiscalPeriodMapping';
-import type { FiscalPeriod } from '../../types/gl.types';
+import type { FiscalPeriod, FiscalPeriodStatus } from '../../types/gl.types';
 
 type Row = DbRow;
 
@@ -130,16 +129,141 @@ export async function getFiscalPeriodIdForDate(
   }
 }
 
-// createFiscalYear lives in fiscalYearCreateService: it stopped being a
-// calendar loop when period generation started reading the company's
-// financial_year_start, and this file was already on the 300-line cap.
-export {
-  createFiscalYear,
-  resolveCompanyPeriodAlignment,
-  FiscalPeriodOverlapError,
-} from './fiscalYearCreateService';
+export async function createFiscalYear(companyId: string, year: number): Promise<FiscalPeriod[]> {
+  try {
+    const existing = (await sql`
+      SELECT COUNT(*) AS cnt FROM fiscal_periods WHERE company_id = ${companyId} AND fiscal_year = ${year}
+    `) as Row[];
+    if (Number(existing[0]!.cnt) > 0) {
+      throw new Error(`Fiscal year ${year} already exists`);
+    }
 
-export { closePeriod, lockPeriod, reopenPeriod, closeYear } from './fiscalPeriodControlService';
+    const months = [
+      'January', 'February', 'March', 'April', 'May', 'June',
+      'July', 'August', 'September', 'October', 'November', 'December',
+    ];
+
+    // Build period metadata before opening the transaction (no DB calls needed)
+    const periodDefs = Array.from({ length: 12 }, (_, i) => {
+      const periodNum = i + 1;
+      const startDate = `${year}-${String(periodNum).padStart(2, '0')}-01`;
+      const lastDay = new Date(year, periodNum, 0).getDate();
+      const endDate = `${year}-${String(periodNum).padStart(2, '0')}-${String(lastDay).padStart(2, '0')}`;
+      return { periodNum, name: months[i]! + ' ' + year, startDate, endDate };
+    });
+
+    // All 12 periods inserted atomically — partial failure rolls back the entire year
+    const periods = await withTransaction(async (tx) => {
+      const created: FiscalPeriod[] = [];
+      for (const def of periodDefs) {
+        const rows = (await tx`
+          INSERT INTO fiscal_periods (company_id, period_name, period_number, fiscal_year, start_date, end_date)
+          VALUES (${companyId}, ${def.name}, ${def.periodNum}, ${year}, ${def.startDate}, ${def.endDate})
+          RETURNING *
+        `) as Row[];
+        created.push(mapRow(rows[0]!));
+      }
+      return created;
+    });
+
+    return periods;
+  } catch (err) {
+    log.error('Failed to create fiscal year', { year, error: err }, 'accounting');
+    throw err;
+  }
+}
+
+export async function closePeriod(companyId: string, id: string, userId: string): Promise<FiscalPeriod> {
+  try {
+    const period = await getFiscalPeriodById(companyId, id);
+    if (!period) throw new Error(`Fiscal period ${id} not found`);
+    if (period.status === 'locked') throw new Error('Cannot close a locked period');
+    if (period.status === 'closed') throw new Error('Period is already closed');
+
+    const openPrior = (await sql`
+      SELECT COUNT(*) AS cnt FROM fiscal_periods
+      WHERE company_id = ${companyId}
+        AND fiscal_year = ${period.fiscalYear}
+        AND period_number < ${period.periodNumber}
+        AND status = 'open'
+    `) as Row[];
+    if (Number(openPrior[0]!.cnt) > 0) {
+      throw new Error('Cannot close period while prior periods are still open');
+    }
+
+    const rows = (await sql`
+      UPDATE fiscal_periods
+      SET status = 'closed', closed_by = ${userId}::UUID, closed_at = NOW()
+      WHERE id = ${id} AND company_id = ${companyId}
+      RETURNING *
+    `) as Row[];
+    return mapRow(rows[0]!);
+  } catch (err) {
+    log.error('Failed to close period', { id, error: err }, 'accounting');
+    throw err;
+  }
+}
+
+export async function lockPeriod(companyId: string, id: string): Promise<FiscalPeriod> {
+  try {
+    const period = await getFiscalPeriodById(companyId, id);
+    if (!period) throw new Error(`Fiscal period ${id} not found`);
+    if (period.status !== 'closed') throw new Error('Period must be closed before locking');
+
+    const rows = (await sql`
+      UPDATE fiscal_periods SET status = 'locked' WHERE id = ${id} AND company_id = ${companyId} RETURNING *
+    `) as Row[];
+    return mapRow(rows[0]!);
+  } catch (err) {
+    log.error('Failed to lock period', { id, error: err }, 'accounting');
+    throw err;
+  }
+}
+
+export async function reopenPeriod(companyId: string, id: string): Promise<FiscalPeriod> {
+  try {
+    const period = await getFiscalPeriodById(companyId, id);
+    if (!period) throw new Error(`Fiscal period ${id} not found`);
+    if (period.status === 'locked') throw new Error('Cannot reopen a locked period');
+    if (period.status === 'open') throw new Error('Period is already open');
+
+    const rows = (await sql`
+      UPDATE fiscal_periods
+      SET status = 'open', closed_by = NULL, closed_at = NULL
+      WHERE id = ${id} AND company_id = ${companyId}
+      RETURNING *
+    `) as Row[];
+    return mapRow(rows[0]!);
+  } catch (err) {
+    log.error('Failed to reopen period', { id, error: err }, 'accounting');
+    throw err;
+  }
+}
+
+export async function closeYear(companyId: string, fiscalYear: number, userId: string): Promise<FiscalPeriod[]> {
+  try {
+    const periods = await getFiscalPeriods(companyId, fiscalYear);
+    if (periods.length === 0) throw new Error(`No periods found for fiscal year ${fiscalYear}`);
+
+    const allDone = periods.every(p => p.status === 'closed' || p.status === 'locked');
+    if (allDone) throw new Error(`Fiscal year ${fiscalYear} is already closed`);
+
+    const rows = (await sql`
+      UPDATE fiscal_periods
+      SET status = 'closed', closed_by = ${userId}::UUID, closed_at = NOW()
+      WHERE company_id = ${companyId}
+        AND fiscal_year = ${fiscalYear}
+        AND status NOT IN ('closed', 'locked')
+      RETURNING *
+    `) as Row[];
+
+    log.info('Fiscal year closed', { companyId, fiscalYear, updated: rows.length }, 'accounting');
+    return rows.map(mapRow);
+  } catch (err) {
+    log.error('Failed to close fiscal year', { fiscalYear, error: err }, 'accounting');
+    throw err;
+  }
+}
 
 export async function getJournalCountsByYear(companyId: string, fiscalYear: number): Promise<Record<string, number>> {
   try {
@@ -157,4 +281,20 @@ export async function getJournalCountsByYear(companyId: string, fiscalYear: numb
     log.error('Failed to get journal counts', { fiscalYear, error: err }, 'accounting');
     throw err;
   }
+}
+
+function mapRow(row: Row): FiscalPeriod {
+  return {
+    id: String(row.id),
+    periodName: String(row.period_name),
+    periodNumber: Number(row.period_number),
+    fiscalYear: Number(row.fiscal_year),
+    startDate: fmtDate(row.start_date),
+    endDate: fmtDate(row.end_date),
+    status: String(row.status) as FiscalPeriodStatus,
+    closedBy: row.closed_by ? String(row.closed_by) : undefined,
+    closedAt: row.closed_at ? String(row.closed_at) : undefined,
+    createdAt: String(row.created_at),
+    updatedAt: String(row.updated_at),
+  };
 }

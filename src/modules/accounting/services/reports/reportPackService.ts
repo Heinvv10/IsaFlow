@@ -7,16 +7,6 @@
 import { calculateExtendedRatios, type FinancialData } from './reportingEngineService';
 import { buildKPIScorecard, type KPITargetConfig } from './kpiScorecardService';
 import { buildProfitWaterfall } from './waterfallDataService';
-import { marginPct, marginPct2dp } from './marginPct';
-
-/**
- * What the commentary says instead of a percentage when turnover is not
- * positive. Prose rather than the pack's row label (`NO_MARGIN_REASON` in
- * packs/packDocument.ts) because it has to finish a sentence, but it states
- * the same fact: there is no margin, not a margin of zero.
- */
-export const NO_MARGIN_SENTENCE =
-  'There is no meaningful net profit margin on non-positive turnover.';
 
 export interface ReportPackInput {
   companyName: string;
@@ -38,8 +28,6 @@ export interface ReportPackInput {
   capitalExpenditure?: number;
   otherIncome?: number;
   otherExpenses?: number;
-  /** From the classifier. Falls back to the derived line when absent. */
-  operatingProfit?: number;
   financingCashFlow?: number;
 }
 
@@ -114,35 +102,16 @@ function buildSectionData(
   const grossProfit = input.revenue - input.costOfSales;
 
   switch (type) {
-    case 'income_statement': {
-      // Every band, so the pack FOOTS. `revenue` and `operatingExpenses` come
-      // from the classifier (turnover only; finance cost and tax excluded)
-      // while `netProfit` is the full bottom line — so without these two lines
-      // Revenue - CoS - OpEx misses Net Profit by exactly otherIncome minus
-      // otherExpenses, R341,712.00 on Brightsphere, on a PDF sent to a client.
-      const otherIncome = input.otherIncome ?? 0;
-      const otherExpenses = input.otherExpenses ?? 0;
-      const operatingProfit =
-        input.operatingProfit ?? grossProfit + otherIncome - input.operatingExpenses;
+    case 'income_statement':
       return {
         revenue: input.revenue,
         costOfSales: input.costOfSales,
         grossProfit,
-        otherIncome,
         operatingExpenses: input.operatingExpenses,
-        operatingProfit,
-        otherExpenses,
         netProfit: input.netProfit,
-        // NULL, not 0. A margin needs turnover to be a margin OF, and on
-        // zero or negative turnover (credit notes exceeding sales) the pack
-        // printed "Gross margin 0.0%" — a figure nothing else on the page
-        // supports, on a document a director forwards to a bank. The null is
-        // carried through packToMargins to PackDocument, where it becomes a
-        // row with its reason instead of a percentage.
-        grossMargin: marginPct2dp(grossProfit, input.revenue),
-        netMargin: marginPct2dp(input.netProfit, input.revenue),
+        grossMargin: input.revenue > 0 ? Math.round((grossProfit / input.revenue) * 10000) / 100 : 0,
+        netMargin: input.revenue > 0 ? Math.round((input.netProfit / input.revenue) * 10000) / 100 : 0,
       };
-    }
 
     case 'balance_sheet':
       return {
@@ -194,14 +163,9 @@ function buildSectionData(
     }
 
     case 'trends': {
-      // Single-period snapshot — multi-period trends require historical data
-      // from the API layer. The two margins are NULL on non-positive turnover
-      // for the same reason the income_statement section's are: a margin needs
-      // turnover to be a margin OF, and 0 here is a figure the rest of the
-      // snapshot does not support. `currentRatio` keeps its 0 — that one is
-      // not a margin and no ruling moved it.
-      const gm = marginPct2dp(grossProfit, input.revenue);
-      const nm = marginPct2dp(input.netProfit, input.revenue);
+      // Single-period snapshot — multi-period trends require historical data from API layer
+      const gm = input.revenue > 0 ? Math.round((grossProfit / input.revenue) * 10000) / 100 : 0;
+      const nm = input.revenue > 0 ? Math.round((input.netProfit / input.revenue) * 10000) / 100 : 0;
       const cr = input.currentLiabilities > 0 ? Math.round((input.currentAssets / input.currentLiabilities) * 100) / 100 : 0;
       return {
         currentPeriod: {
@@ -215,21 +179,12 @@ function buildSectionData(
       };
     }
 
-    case 'commentary': {
-      // The same rule as every other margin on the pack. The sentence used to
-      // read "with a net profit margin of 0%" whenever turnover was zero or
-      // negative — a claim of break-even on a page showing a loss, in prose a
-      // director quotes verbatim.
-      const margin = marginPct(input.netProfit, input.revenue);
-      const revenue = `R ${input.revenue.toLocaleString('en-ZA')}`;
+    case 'commentary':
       return {
         period: input.period,
         companyName: input.companyName,
-        summary: margin === null
-          ? `${input.companyName} reported revenue of ${revenue}. ${NO_MARGIN_SENTENCE}`
-          : `${input.companyName} reported revenue of ${revenue} with a net profit margin of ${Math.round(margin)}%.`,
+        summary: `${input.companyName} reported revenue of R ${input.revenue.toLocaleString('en-ZA')} with a net profit margin of ${input.revenue > 0 ? Math.round((input.netProfit / input.revenue) * 100) : 0}%.`,
       };
-    }
 
     default:
       return {};
@@ -248,10 +203,6 @@ export function buildReportPack(
     revenue: data.revenue,
     costOfSales: data.costOfSales,
     operatingExpenses: data.operatingExpenses,
-    // Carried, so the pack's ratios use the same operating line as every other
-    // surface rather than re-deriving one without other income.
-    operatingProfit: data.operatingProfit,
-    otherIncome: data.otherIncome,
     netProfit: data.netProfit,
     totalAssets: data.totalAssets,
     totalLiabilities: data.totalLiabilities,

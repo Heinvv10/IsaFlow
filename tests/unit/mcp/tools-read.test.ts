@@ -4,18 +4,12 @@
  * Per-tool: happy path returns ok(data); the service receives ctx.companyId
  * (never an args-supplied company); misses return the generic NOT_FOUND text.
  * Suite-wide: token-scan (no credential material in any envelope/manifest)
- * and manifest shape (25 read tools, write:false, additionalProperties:false).
+ * and manifest shape (18 read tools, write:false, additionalProperties:false).
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 
 vi.mock('@/lib/neon', () => {
-  // `unsafe` is part of the real client — itemService uses it for its
-  // pre-validated enum fragments — so the stub carries it too. Without it the
-  // scan below cannot reach list_items at all.
-  const sqlFn = Object.assign(vi.fn().mockResolvedValue([]), {
-    transaction: vi.fn(),
-    unsafe: vi.fn((fragment: string) => fragment),
-  });
+  const sqlFn = Object.assign(vi.fn().mockResolvedValue([]), { transaction: vi.fn() });
   return {
     sql: sqlFn,
     withTransaction: vi.fn((cb: (tx: typeof sqlFn) => unknown) => cb(sqlFn)),
@@ -32,62 +26,10 @@ vi.mock('@/lib/logger', () => ({
 }));
 
 vi.mock('@/modules/accounting/services/core/companyService', () => ({ getCompany: vi.fn() }));
-// Spread the real module rather than enumerating its exports. This stub broke
-// the moment trial_balance became a WRAP of getTrialBalanceReport, and it also
-// has to carry the exported BALANCE_TOLERANCE the tool reports back.
-vi.mock('@/modules/accounting/services/gl/trialBalanceService', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('@/modules/accounting/services/gl/trialBalanceService')>()),
-  getTrialBalance: vi.fn(),
-  getTrialBalanceReport: vi.fn(),
-}));
-vi.mock('@/modules/accounting/services/gl/fiscalPeriodService', () => ({
-  getFiscalPeriodIdForDate: vi.fn(),
-  getFiscalPeriods: vi.fn().mockResolvedValue([]),
-  getFiscalPeriodById: vi.fn().mockResolvedValue(null),
-  getJournalCountsByYear: vi.fn().mockResolvedValue({}),
-  resolveCompanyPeriodAlignment: vi.fn().mockResolvedValue({
-    declaredStartMonth: 3, observedStartMonth: null, startMonth: 3, aligned: true,
-  }),
-}));
-vi.mock('@/modules/accounting/services/gl/periodCloseReadinessService', () => ({
-  getCloseReadiness: vi.fn().mockResolvedValue(null),
-}));
-vi.mock('@/modules/accounting/services/bank/bankStatementCoverageService', () => ({
-  DEFAULT_MIN_GAP_DAYS: 7,
-  getBankStatementCoverage: vi.fn().mockResolvedValue({
-    asAt: '2026-09-03', accounts: [],
-    totals: { glBalance: 0, statementBalance: 0, computedBalance: 0, difference: 0, transactionCount: 0 },
-    postedThrough: null,
-  }),
-}));
-vi.mock('@/modules/accounting/services/gl/openingBalanceReadService', () => ({
-  getOpeningBalances: vi.fn().mockResolvedValue({
-    rows: [], disagreements: [], accountsWithoutOpeningBalance: [],
-    totals: { posted: 0, metadata: 0 }, postedThrough: null,
-  }),
-}));
+vi.mock('@/modules/accounting/services/gl/trialBalanceService', () => ({ getTrialBalance: vi.fn() }));
+vi.mock('@/modules/accounting/services/gl/fiscalPeriodService', () => ({ getFiscalPeriodIdForDate: vi.fn() }));
 vi.mock('@/modules/accounting/services/reports/incomeStatementService', () => ({ getIncomeStatement: vi.fn() }));
-vi.mock('@/modules/accounting/services/gl/financialFiguresService', () => ({
-  getFinancialFigures: vi.fn().mockResolvedValue({
-    period: {
-      revenue: 0, otherIncome: 0, costOfSales: 0, grossProfit: 0,
-      operatingExpenses: 0, otherExpenses: 0, depreciation: 0, netProfit: 0,
-    },
-  }),
-}));
-vi.mock('@/modules/accounting/services/reports/classificationCoverageService', () => ({
-  getClassificationCoverage: vi.fn().mockResolvedValue({
-    revenue: { totalAmount: 0, classifiedAmount: 0, unclassifiedAmount: 0, unclassifiedAccountCount: 0, accounts: [], truncated: false },
-    expense: { totalAmount: 0, classifiedAmount: 0, unclassifiedAmount: 0, unclassifiedAccountCount: 0, accounts: [], truncated: false },
-  }),
-}));
-vi.mock('@/modules/accounting/services/reports/balanceSheetService', () => ({
-  getBalanceSheet: vi.fn(),
-  // balance_sheet v2 reads the POSTED equity accounts separately: the service's
-  // own totalEquity carries the injected retained-earnings plug and equals the
-  // residual by construction.
-  getEquityBases: vi.fn().mockResolvedValue({ posted: 0, derivedRetainedEarnings: 0 }),
-}));
+vi.mock('@/modules/accounting/services/reports/balanceSheetService', () => ({ getBalanceSheet: vi.fn() }));
 vi.mock('@/modules/accounting/services/ar/arAgingService', () => ({ getARAging: vi.fn() }));
 vi.mock('@/modules/accounting/services/ap/apAgingService', () => ({ getAPAging: vi.fn() }));
 vi.mock('@/modules/accounting/services/reports/accountLedgerService', () => ({ getAccountLedger: vi.fn() }));
@@ -107,31 +49,12 @@ vi.mock('@/modules/accounting/services/bank/bankAccountStatusService', () => ({
 vi.mock('@/modules/accounting/services/bank/bankTransactionQueryService', () => ({
   getBankTransactions: vi.fn(),
 }));
-vi.mock('@/modules/accounting/services/reports/vat201ReportService', () => ({ getVat201Report: vi.fn() }));
-vi.mock('@/modules/accounting/services/ap/supplierInvoiceService', () => ({
-  getSupplierInvoices: vi.fn(),
-  getSupplierInvoiceById: vi.fn(),
-}));
+vi.mock('@/modules/accounting/services/reports/vatReturnService', () => ({ getVATReturn: vi.fn() }));
 
-import {
-  getSupplierInvoices,
-  getSupplierInvoiceById,
-} from '@/modules/accounting/services/ap/supplierInvoiceService';
-
-vi.mock('@/modules/accounting/services/ar/creditNoteService', () => ({
-  getCreditNotes: vi.fn(),
-  getCreditNoteById: vi.fn(),
-}));
-
-import {
-  getCreditNotes,
-  getCreditNoteById,
-} from '@/modules/accounting/services/ar/creditNoteService';
 import { getCompany } from '@/modules/accounting/services/core/companyService';
-import { getTrialBalanceReport } from '@/modules/accounting/services/gl/trialBalanceService';
+import { getTrialBalance } from '@/modules/accounting/services/gl/trialBalanceService';
 import { getFiscalPeriodIdForDate } from '@/modules/accounting/services/gl/fiscalPeriodService';
 import { getIncomeStatement } from '@/modules/accounting/services/reports/incomeStatementService';
-import { getFinancialFigures } from '@/modules/accounting/services/gl/financialFiguresService';
 import { getBalanceSheet } from '@/modules/accounting/services/reports/balanceSheetService';
 import { getARAging } from '@/modules/accounting/services/ar/arAgingService';
 import { getAPAging } from '@/modules/accounting/services/ap/apAgingService';
@@ -149,9 +72,9 @@ import {
 import { getBankAccountsStatus } from '@/modules/accounting/services/bank/bankAccountStatusService';
 import { getBankTransactions } from '@/modules/accounting/services/bank/bankTransactionQueryService';
 import { InvalidCursorError } from '@/modules/accounting/services/bank/bankTxCursor';
-import { getVat201Report } from '@/modules/accounting/services/reports/vat201ReportService';
+import { getVATReturn } from '@/modules/accounting/services/reports/vatReturnService';
 
-import { mcpRegistry, MCP_TOOLS } from '@/lib/mcp/toolIndex';
+import { MCP_TOOLS } from '@/lib/mcp/toolIndex';
 import { CLIENT_MCP_TOOL_NAMES } from '@/lib/mcp/clientMetadata';
 import type { McpTool, McpToolContext } from '@/lib/mcp/types';
 
@@ -185,14 +108,6 @@ beforeEach(() => {
   vi.clearAllMocks();
 });
 
-const emptyVat201 = {
-  periodStart: '2026-05-01', periodEnd: '2026-06-30', detail: 'standard' as const,
-  boxes: [], totals: { outputTax: 0, inputTax: 0, netVat: 0, standardRatedSupplies: 0, standardRatedPurchases: 0 },
-  rateCheck: { rate: 0.15, outputImpliedTax: 0, outputVariance: 0, inputImpliedTax: 0, inputVariance: 0, ties: true, entriesWithoutBase: [], entriesWithoutBaseTotal: 0 },
-  rows: [], rowsTotal: 0, universeTotal: 0, excludedRows: [], excludedLineCount: 0, excludedAmount: 0,
-  nextCursor: null, postedThrough: '2026-06-30T00:00:00.000Z',
-};
-
 describe('company_profile', () => {
   it('returns a trimmed profile from getCompany(ctx.companyId)', async () => {
     vi.mocked(getCompany).mockResolvedValue({
@@ -217,71 +132,39 @@ describe('company_profile', () => {
 describe('reports tools', () => {
   it('trial_balance defaults to the fiscal period containing today', async () => {
     vi.mocked(getFiscalPeriodIdForDate).mockResolvedValue('fp-1');
-    vi.mocked(getTrialBalanceReport).mockResolvedValue({
-      fiscalPeriodId: 'fp-1', rows: [{ accountCode: '1000', accountName: 'Bank' }],
-      // Deliberately NON-TRIVIAL and deliberately inconsistent with the single
-      // row served: a mock that returns balanced:true / difference:0 /
-      // accountCount:rows.length cannot tell a pass-through from a hardcode,
-      // because those are exactly the values a hardcode would produce.
-      accountCount: 7, totalDebit: 112.5, totalCredit: 100, difference: 12.5, balanced: false,
-      periodStart: '2026-03-01', periodEnd: '2026-03-31', fiscalYearStart: '2026-03-01',
-      costCentreId: null,
-    } as never);
+    vi.mocked(getTrialBalance).mockResolvedValue([{ accountCode: '1000' }] as never);
     const data = parseOk(await tool('trial_balance').handler({}, ctx())) as Record<string, unknown>;
     expect(getFiscalPeriodIdForDate).toHaveBeenCalledWith(COMPANY_ID, expect.any(Date));
-    expect(getTrialBalanceReport).toHaveBeenCalledWith(COMPANY_ID, 'fp-1', expect.any(Object));
+    expect(getTrialBalance).toHaveBeenCalledWith(COMPANY_ID, 'fp-1');
     expect(data.fiscal_period_id).toBe('fp-1');
-    // The assertion, and the scope it covers, both come from the SERVICE.
-    // Recomputing either here is the defect this tool exists to stop repeating,
-    // so these values are the service's and must survive unchanged.
-    expect(data.balanced).toBe(false);
-    expect(data.difference).toBe(12.5);
-    expect(data.totalDebit).toBe(112.5);
-    // accountCount is the scope the balanced assertion covers, NOT the page
-    // size — 7 accounts asserted over while one row is served.
-    expect(data.accountCount).toBe(7);
-    expect(data.rowsTotal).toBe(7);
   });
 
   it('profit_and_loss requires both dates and passes companyId first', async () => {
-    // v2 wraps the OWNED classifier (financialFiguresService -> aggregateFigures)
-    // rather than getIncomeStatement, which is a recorded, deliberate
-    // divergence: the two agree on the bottom line and differ only in which
-    // band a figure sits in. See contracts/figures.ts revenue.period.v1.
+    vi.mocked(getIncomeStatement).mockResolvedValue({ netProfit: 100 } as never);
     parseOk(await tool('profit_and_loss').handler(
       { period_start: '2026-06-01', period_end: '2026-06-30' }, ctx(),
     ));
-    expect(getFinancialFigures).toHaveBeenCalledWith(COMPANY_ID, '2026-06-01', '2026-06-30');
+    expect(getIncomeStatement).toHaveBeenCalledWith(COMPANY_ID, '2026-06-01', '2026-06-30');
     const bad = await tool('profit_and_loss').handler({}, ctx());
     expect(bad.isError).toBe(true);
   });
 
   it('balance_sheet defaults as_at to today via fmtDate', async () => {
-    // A COMPLETE report: balance_sheet v2 flattens the three section arrays
-    // into envelope rows, so a mock carrying only a total is not the shape the
-    // service is typed to return and the tool would be being tested against a
-    // fiction.
-    vi.mocked(getBalanceSheet).mockResolvedValue({
-      asAtDate: '2026-07-19',
-      assets: [{ accountCode: '1101', accountName: 'Debtors', balance: 1 }],
-      liabilities: [], equity: [],
-      totalAssets: 1, totalLiabilities: 0, totalEquity: 1,
-    } as never);
+    vi.mocked(getBalanceSheet).mockResolvedValue({ totalAssets: 1 } as never);
     // 22:30 local on the 19th is 20:30 UTC the same day; the 00:30 case below
     // is the one that used to report the previous day.
     vi.useFakeTimers();
     try {
       vi.setSystemTime(new Date(2026, 6, 19, 22, 30, 0));
       parseOk(await tool('balance_sheet').handler({}, ctx()));
-      // cost_centre_id and compare_date are both absent, so both arrive undefined.
-      expect(getBalanceSheet).toHaveBeenCalledWith(COMPANY_ID, '2026-07-19', undefined, undefined);
+      expect(getBalanceSheet).toHaveBeenCalledWith(COMPANY_ID, '2026-07-19');
 
       // 00:30 SAST on the 19th is 22:30 UTC on the 18th. toISOString() would
       // default the balance sheet to the WRONG day; fmtDate must not.
       vi.mocked(getBalanceSheet).mockClear();
       vi.setSystemTime(new Date(2026, 6, 19, 0, 30, 0));
       parseOk(await tool('balance_sheet').handler({}, ctx()));
-      expect(getBalanceSheet).toHaveBeenCalledWith(COMPANY_ID, '2026-07-19', undefined, undefined);
+      expect(getBalanceSheet).toHaveBeenCalledWith(COMPANY_ID, '2026-07-19');
     } finally {
       vi.useRealTimers();
     }
@@ -293,10 +176,7 @@ describe('reports tools', () => {
     parseOk(await tool('aged_debtors').handler({ as_at: '2026-07-01' }, ctx()));
     parseOk(await tool('aged_creditors').handler({}, ctx()));
     expect(getARAging).toHaveBeenCalledWith(COMPANY_ID, '2026-07-01');
-    // v2 defaults as_at rather than passing undefined through: the report's own
-    // date has to appear in the envelope, and a service defaulting it silently
-    // means the response cannot say which day it describes.
-    expect(getAPAging).toHaveBeenCalledWith(COMPANY_ID, expect.stringMatching(/^\d{4}-\d{2}-\d{2}$/));
+    expect(getAPAging).toHaveBeenCalledWith(COMPANY_ID, undefined);
   });
 
   it('search_gl passes companyId inside the params object and caps the limit at 200', async () => {
@@ -352,48 +232,20 @@ describe('contact + bank + vat tools', () => {
 
     expect(listCustomers).toHaveBeenCalledWith(COMPANY_ID, 'brit');
     expect(listSuppliers).toHaveBeenCalledWith(COMPANY_ID, expect.any(Object));
-    // companyId stays first — the point of this test. The options arg opts the
-    // tool into inactive accounts: an agent asking for status is asking about
-    // money, and a deactivated account still holds a balance.
-    expect(getBankAccountsStatus).toHaveBeenCalledWith(COMPANY_ID, { includeInactive: true });
+    expect(getBankAccountsStatus).toHaveBeenCalledWith(COMPANY_ID);
     expect(getBankTransactions).toHaveBeenCalledWith(
       COMPANY_ID, expect.objectContaining({ allocationFilter: 'unallocated', limit: 50 }),
     );
   });
 
   it('vat_status requires the period and passes companyId first', async () => {
-    vi.mocked(getVat201Report).mockResolvedValue(emptyVat201 as never);
+    vi.mocked(getVATReturn).mockResolvedValue({ netVAT: 0 } as never);
     parseOk(await tool('vat_status').handler(
       { period_start: '2026-05-01', period_end: '2026-06-30' }, ctx(),
     ));
-    expect(getVat201Report).toHaveBeenCalledWith(
-      COMPANY_ID, '2026-05-01', '2026-06-30',
-      expect.objectContaining({ detail: 'standard' }),
-    );
+    expect(getVATReturn).toHaveBeenCalledWith(COMPANY_ID, '2026-05-01', '2026-06-30');
     const bad = await tool('vat_status').handler({}, ctx());
     expect(bad.isError).toBe(true);
-  });
-
-  it('vat_status refuses a period that runs backwards before touching the service', async () => {
-    vi.mocked(getVat201Report).mockClear();
-    const r = await tool('vat_status').handler(
-      { period_start: '2026-06-30', period_end: '2026-05-01' }, ctx(),
-    );
-    expect(r.isError).toBe(true);
-    expect(getVat201Report).not.toHaveBeenCalled();
-  });
-
-  it('vat_status accepts the specification spelling "boxes" as the standard level', async () => {
-    // The audit spec names the middle level `boxes`; the shared contract names
-    // it `standard`. They are the same level and both spellings are accepted.
-    vi.mocked(getVat201Report).mockResolvedValue(emptyVat201 as never);
-    parseOk(await tool('vat_status').handler(
-      { period_start: '2026-05-01', period_end: '2026-06-30', detail: 'boxes' }, ctx(),
-    ));
-    expect(getVat201Report).toHaveBeenLastCalledWith(
-      COMPANY_ID, '2026-05-01', '2026-06-30',
-      expect.objectContaining({ detail: 'standard' }),
-    );
   });
 });
 
@@ -570,8 +422,8 @@ describe('list_bank_transactions — paging and compact rows', () => {
 describe('suite-wide invariants', () => {
   const READ_TOOLS = MCP_TOOLS.filter((t) => !t.write);
 
-  it('exactly 69 read tools, all write:false, additionalProperties:false everywhere', () => {
-    expect(READ_TOOLS).toHaveLength(69);
+  it('exactly 18 read tools, all write:false, additionalProperties:false everywhere', () => {
+    expect(READ_TOOLS).toHaveLength(18);
     // Every registered tool is drift-guarded against CLIENT_MCP_TOOL_NAMES.
     expect(MCP_TOOLS).toHaveLength(CLIENT_MCP_TOOL_NAMES.length);
     for (const t of READ_TOOLS) {
@@ -582,100 +434,24 @@ describe('suite-wide invariants', () => {
     }
   });
 
-  // This used to assert that no tool schema mentions "company" at all. That was
-  // a PROXY for the real rule, and the proxy became wrong when write tools
-  // gained an assert-only `company_id`. The real rule — no tool takes its SCOPE
-  // from an argument — is pinned in three parts below, plus behaviourally in
-  // companyAssert.test.ts. A blanket name ban would now pass by forbidding the
-  // guard while saying nothing about where scope comes from.
-  // Narrowed once more, for the same reason it was narrowed before. The rule
-  // is that no tool takes its SCOPE from an argument — NOT that the word
-  // "company" may not appear. audit_trail's `acting_company_id` filters a DATA
-  // COLUMN (which firm the actor was acting for, migration 581); it is the same
-  // kind of argument as `user_id` or `source`, and it cannot widen scope
-  // because every query underneath still carries `company_id = ctx.companyId`
-  // — pinned by the scope test below and by the service's own suite.
-  //
-  // Ban the SELECTOR names exactly, and allow a data column to be named after
-  // a company. A blanket /company/i ban would forbid an honest filter while
-  // saying nothing about where scope comes from, which is the failure this
-  // assertion has already had once.
-  const SCOPE_SELECTOR_NAMES = ['company_id', 'companyid', 'company', 'tenant_id', 'tenantid'];
-  const SCOPE_SAFE_COMPANY_PROPS = new Set([
-    'acting_company_id',                  // which firm the actor acted for
-    'posted_from_outside_this_company',   // boolean filter; selects nothing
-  ]);
-
-  it('no tool DECLARES a company identifier that could select the tenant', () => {
+  it('no tool (read OR write) accepts a company identifier in its schema', () => {
     for (const t of MCP_TOOLS) {
       const props = Object.keys(
         ((t.inputSchema as { properties?: Record<string, unknown> }).properties ?? {}),
       );
       for (const p of props) {
-        expect(SCOPE_SELECTOR_NAMES).not.toContain(p.toLowerCase());
-        // Anything else mentioning a company must be on the reviewed list, so
-        // a new one cannot arrive without someone justifying it here.
-        if (/company/i.test(p)) expect(SCOPE_SAFE_COMPANY_PROPS.has(p)).toBe(true);
+        expect(p).not.toMatch(/company/i);
       }
     }
-  });
-
-  it('a scope-safe company property still cannot widen the tenant scope', async () => {
-    // audit_trail is the only tool with one. Its handler must pass ctx's
-    // company through unchanged no matter what the argument says.
-    const { queryAuditTrail } = await import(
-      '@/modules/accounting/services/gl/auditTrailLedgerService');
-    const spy = vi.spyOn(
-      await import('@/modules/accounting/services/gl/auditTrailLedgerService'),
-      'queryAuditTrail',
-    );
-    expect(typeof queryAuditTrail).toBe('function');
-    spy.mockRestore();
-
-    const t = MCP_TOOLS.find((x) => x.name === 'audit_trail')!;
-    const props = (t.inputSchema as { properties: Record<string, unknown> }).properties;
-    expect(props).toHaveProperty('acting_company_id');
-    expect(props).not.toHaveProperty('company_id');
-  });
-
-  it('the manifest offers the company_id ASSERTION on every write tool, and no read tool', () => {
-    const manifest = mcpRegistry.getManifest();
-    const byName = new Map(manifest.map((m) => [m.name, m]));
-    for (const t of MCP_TOOLS) {
-      const props = Object.keys(
-        ((byName.get(t.name)!.inputSchema as { properties?: Record<string, unknown> }).properties ?? {}),
-      );
-      // A read against the wrong company returns that company's data, which is
-      // visible and self-correcting. A write is not, so only writes carry it.
-      expect(props.includes('company_id')).toBe(t.write);
-    }
-  });
-
-  it('the assertion describes itself as a guard, never a selector', () => {
-    const write = mcpRegistry.getManifest().find((m) => m.name === 'create_draft_journal')!;
-    const desc = String(
-      ((write.inputSchema as { properties: Record<string, { description?: string }> })
-        .properties.company_id.description),
-    );
-    expect(desc).toMatch(/never redirect|cannot redirect|not a selector/i);
   });
 
   it('token-scan: no credential material in the manifest or any result envelope', async () => {
     // Feed every service mock innocuous data, run every tool, scan everything.
     vi.mocked(getCompany).mockResolvedValue({ name: 'Co' } as never);
     vi.mocked(getFiscalPeriodIdForDate).mockResolvedValue('fp-1');
-    vi.mocked(getTrialBalanceReport).mockResolvedValue({
-      fiscalPeriodId: 'fp-1', rows: [], accountCount: 0, totalDebit: 0, totalCredit: 0,
-      difference: 0, balanced: true, periodStart: '2026-03-01', periodEnd: '2026-03-31',
-      fiscalYearStart: '2026-03-01', costCentreId: null,
-    } as never);
-    // Not {}: the balance sheet's three section arrays are non-optional on
-    // BalanceSheetReport, and a mock thinner than the type it stands in for
-    // tests the tool against a shape the service cannot produce.
-    vi.mocked(getBalanceSheet).mockResolvedValue({
-      asAtDate: '2026-06-30', assets: [], liabilities: [], equity: [],
-      totalAssets: 0, totalLiabilities: 0, totalEquity: 0,
-    } as never);
+    vi.mocked(getTrialBalance).mockResolvedValue([] as never);
+    vi.mocked(getIncomeStatement).mockResolvedValue({} as never);
+    vi.mocked(getBalanceSheet).mockResolvedValue({} as never);
     vi.mocked(getARAging).mockResolvedValue([] as never);
     vi.mocked(getAPAging).mockResolvedValue([] as never);
     vi.mocked(getAccountLedger).mockResolvedValue({ rows: [] } as never);
@@ -687,23 +463,13 @@ describe('suite-wide invariants', () => {
     vi.mocked(listSuppliers).mockResolvedValue({ suppliers: [], total: 0 });
     vi.mocked(getBankAccountsStatus).mockResolvedValue([]);
     vi.mocked(getBankTransactions).mockResolvedValue({ transactions: [], total: 0 } as never);
-    vi.mocked(getVat201Report).mockResolvedValue(emptyVat201 as never);
-    vi.mocked(getSupplierInvoices).mockResolvedValue({ invoices: [], total: 0 } as never);
-    vi.mocked(getSupplierInvoiceById).mockResolvedValue(
-      { id: '2f9a4c1d-0b3e-4f8a-9c21-7d5e6a8b1c30', items: [] } as never,
-    );
-    vi.mocked(getCreditNotes).mockResolvedValue({ creditNotes: [], total: 0 } as never);
-    vi.mocked(getCreditNoteById).mockResolvedValue(
-      { id: '8b1c30d5-2f9a-4c1d-9c21-7d5e6a0b3e4f', type: 'customer' } as never,
-    );
+    vi.mocked(getVATReturn).mockResolvedValue({} as never);
 
     const happyArgs: Record<string, Record<string, unknown>> = {
       profit_and_loss: { period_start: '2026-06-01', period_end: '2026-06-30' },
       vat_status: { period_start: '2026-05-01', period_end: '2026-06-30' },
       search_gl: { account_code: '1000', from_date: '2026-01-01', to_date: '2026-06-30' },
       get_invoice: { invoice_id: '4cd9b767-2d7f-4ee8-8b51-fb1e049f6903' },
-      get_supplier_invoice: { invoice_id: '2f9a4c1d-0b3e-4f8a-9c21-7d5e6a8b1c30' },
-      get_credit_note: { credit_note_id: '8b1c30d5-2f9a-4c1d-9c21-7d5e6a0b3e4f' },
     };
 
     let corpus = JSON.stringify(MCP_TOOLS.map((t) => ({ name: t.name, description: t.description, inputSchema: t.inputSchema })));

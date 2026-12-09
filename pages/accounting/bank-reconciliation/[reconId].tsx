@@ -8,11 +8,9 @@ import { useRouter } from 'next/router';
 import { AppLayout } from '@/components/layout/AppLayout';
 import Link from 'next/link';
 import {
-  ArrowLeft, Landmark, Loader2, AlertCircle,
-  Zap, Link2, Unlink, Ban, Check, Trash2,
+  ArrowLeft, Landmark, Loader2, AlertCircle, CheckCircle2,
+  Zap, Link2, Unlink, Ban, Check,
 } from 'lucide-react';
-import { ConfirmDialog } from '@/components/accounting/ConfirmDialog';
-import { ReconciliationBalances } from '@/components/accounting/bank/ReconciliationBalances';
 import type { BankReconciliation, BankTransaction } from '@/modules/accounting/types/bank.types';
 import { formatCurrency } from '@/utils/formatters';
 import { apiFetch } from '@/lib/apiFetch';
@@ -51,8 +49,6 @@ export default function ReconciliationDetailPage() {
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
   const [actionLoading, setActionLoading] = useState('');
-
-  const [confirmCancelOpen, setConfirmCancelOpen] = useState(false);
 
   // Selected items for manual matching
   const [selectedTx, setSelectedTx] = useState<string | null>(null);
@@ -222,30 +218,6 @@ export default function ReconciliationDetailPage() {
     }
   };
 
-  const handleCancelRecon = async () => {
-    setActionLoading('cancel');
-    setError('');
-    try {
-      const res = await apiFetch('/api/accounting/bank-reconciliations-action', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        credentials: 'include',
-        body: JSON.stringify({ action: 'cancel', reconciliationId: reconId }),
-      });
-      const json = await res.json();
-      // apiFetch resolves on 4xx — the status is the only signal that the
-      // reconciliation was refused (already completed, reconciled rows).
-      if (!res.ok) throw new Error(json?.error?.message || 'Cannot cancel reconciliation');
-      setConfirmCancelOpen(false);
-      await router.push('/accounting/bank-reconciliation');
-    } catch (err) {
-      setConfirmCancelOpen(false);
-      setError(err instanceof Error ? err.message : 'Cannot cancel reconciliation');
-    } finally {
-      setActionLoading('');
-    }
-  };
-
   if (isLoading) {
     return (
       <AppLayout>
@@ -306,16 +278,6 @@ export default function ReconciliationDetailPage() {
                     Auto-Match
                   </button>
                 )}
-                {!isCompleted && (
-                  <button
-                    onClick={() => setConfirmCancelOpen(true)}
-                    disabled={!!actionLoading}
-                    className="inline-flex items-center gap-2 px-3 py-2 bg-transparent text-red-400 rounded-lg border border-red-500/40 hover:bg-red-500/10 disabled:opacity-50 transition-colors text-sm"
-                  >
-                    {actionLoading === 'cancel' ? <Loader2 className="h-4 w-4 animate-spin" /> : <Trash2 className="h-4 w-4" />}
-                    Cancel Reconciliation
-                  </button>
-                )}
                 {canComplete && (
                   <button
                     onClick={handleComplete}
@@ -346,7 +308,31 @@ export default function ReconciliationDetailPage() {
           )}
 
           {/* Balances Summary */}
-          <ReconciliationBalances recon={recon} />
+          <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
+            <div className="p-4 rounded-lg bg-[var(--ff-bg-secondary)] border border-[var(--ff-border-light)]">
+              <p className="text-xs text-[var(--ff-text-tertiary)]">Statement Balance</p>
+              <p className="text-xl font-bold text-[var(--ff-text-primary)]">{formatCurrency(recon.statementBalance)}</p>
+            </div>
+            <div className="p-4 rounded-lg bg-[var(--ff-bg-secondary)] border border-[var(--ff-border-light)]">
+              <p className="text-xs text-[var(--ff-text-tertiary)]">GL Balance</p>
+              <p className="text-xl font-bold text-[var(--ff-text-primary)]">{formatCurrency(recon.glBalance)}</p>
+            </div>
+            <div className="p-4 rounded-lg bg-[var(--ff-bg-secondary)] border border-[var(--ff-border-light)]">
+              <p className="text-xs text-[var(--ff-text-tertiary)]">Reconciled Balance</p>
+              <p className="text-xl font-bold text-blue-400">{formatCurrency(recon.reconciledBalance)}</p>
+            </div>
+            <div className={`p-4 rounded-lg border ${Math.abs(recon.difference) < 0.01 ? 'bg-teal-500/10 border-teal-500/30' : 'bg-red-500/10 border-red-500/30'}`}>
+              <p className="text-xs text-[var(--ff-text-tertiary)]">Difference</p>
+              <p className={`text-xl font-bold ${Math.abs(recon.difference) < 0.01 ? 'text-teal-400' : 'text-red-400'}`}>
+                {formatCurrency(recon.difference)}
+              </p>
+              {Math.abs(recon.difference) < 0.01 && (
+                <p className="text-xs text-teal-400 flex items-center gap-1 mt-1">
+                  <CheckCircle2 className="h-3 w-3" /> Balanced
+                </p>
+              )}
+            </div>
+          </div>
 
           {/* Manual Match Controls */}
           {!isCompleted && selectedTx && selectedGl && (
@@ -498,25 +484,6 @@ export default function ReconciliationDetailPage() {
           </div>
         </div>
       </div>
-
-      <ConfirmDialog
-        open={confirmCancelOpen}
-        title="Cancel this reconciliation?"
-        message={
-          <>
-            The reconciliation session is deleted and its {transactions.length} transaction
-            {transactions.length === 1 ? '' : 's'} are released back to the bank account.
-            {'\n\n'}Matches made here are undone. Allocated and excluded transactions keep
-            their status and their journal entries — nothing is removed from the GL.
-          </>
-        }
-        confirmLabel="Cancel reconciliation"
-        cancelLabel="Keep working"
-        confirmTone="danger"
-        busy={actionLoading === 'cancel'}
-        onConfirm={handleCancelRecon}
-        onCancel={() => setConfirmCancelOpen(false)}
-      />
     </AppLayout>
   );
 }

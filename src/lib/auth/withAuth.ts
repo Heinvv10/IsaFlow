@@ -1,23 +1,18 @@
-import { finalizeRequestTransaction } from './transactionFinalization';
-import { settleControlTransaction } from '@/modules/accounting/services/controls/transactionObservers';
-import { getCompanyMembership, type CompanyMembershipRow } from './companyMembership';
-import { IMPERSONATION_PROOF_COOKIE } from './impersonation-cookies';
 // src/lib/auth/withAuth.ts
 import type { NextApiRequest, NextApiResponse, NextApiHandler } from 'next';
 import * as Sentry from '@sentry/nextjs';
+import pg from 'pg';
+// Side-effect import: registers the DATE (OID 1082) parser for every pg Pool
+// in this process. This file builds its own Pool, so it must not depend on
+// src/lib/neon.ts having been imported first. See src/lib/pgTypes.ts.
+import '@/lib/pgTypes';
 import { verifyToken } from './gotrue';
-import { authenticatePrintToken } from './withAuthPrint';
-import { getAuthPool } from './authPool';
 import { parseCookies, clearAuthCookies, ACCESS_COOKIE, ACTIVE_COMPANY_COOKIE } from './cookies';
-import { ControlIntegrityError, withControlRequest } from '@/modules/accounting/services/controls/context';
+import { als } from '@/lib/als';
 import { log } from '@/lib/logger';
 import { setTenantTags, sanitizeRoute } from '@/lib/sentry/tags';
 import { checkRateLimit } from '@/lib/rateLimit';
-import { isActiveUserAccount, SUSPENDED_ACCOUNT_ERROR, MISSING_PROFILE_ERROR } from './userAccountStatus';
-
-// Re-exported so every existing `import { withRole } from '@/lib/auth/withAuth'`
-// keeps working; the implementation moved to withRole.ts (300-line ceiling).
-export { withRole } from './withRole';
+import { ROLE_HIERARCHY, type AuthRole } from './types';
 
 /**
  * Route categories that get per-company rate limiting applied inside withAuth
@@ -37,6 +32,50 @@ export interface CompanyAuthedRequest extends NextApiRequest {
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Handler = (req: any, res: NextApiResponse<any>) => any;
+
+/**
+ * Role gate — must be composed inside withAuth.
+ * Checks req.companyRole against the ROLE_HIERARCHY.
+ *
+ * Usage: withAuth(withRole('admin')(withErrorHandler(handler)))
+ */
+export function withRole(requiredRole: AuthRole) {
+  return (handler: Handler): Handler => {
+    return async (req: NextApiRequest, res: NextApiResponse) => {
+      const authedReq = req as CompanyAuthedRequest;
+      const userRoleLevel = ROLE_HIERARCHY[authedReq.companyRole as AuthRole] ?? 0;
+      const requiredRoleLevel = ROLE_HIERARCHY[requiredRole] ?? 0;
+      if (userRoleLevel < requiredRoleLevel) {
+        return res.status(403).json({
+          success: false,
+          error: { code: 'FORBIDDEN', message: `This action requires ${requiredRole} role or higher` },
+        });
+      }
+      return handler(req, res);
+    };
+  };
+}
+
+let _pool: pg.Pool | null = null;
+function getAuthPool(): pg.Pool {
+  if (_pool) return _pool;
+  const url = process.env.DATABASE_URL;
+  if (!url) throw new Error('DATABASE_URL required');
+  _pool = new pg.Pool({
+    connectionString: url,
+    max: Number(process.env.AUTH_POOL_MAX ?? 20),
+    connectionTimeoutMillis: 15000,
+    idleTimeoutMillis: 30000,
+    ssl:
+      process.env.DATABASE_SSL === 'strict'
+        ? { rejectUnauthorized: true }
+        : process.env.DATABASE_SSL === 'disable'
+          ? false
+          : { rejectUnauthorized: false },
+  });
+  _pool.on('error', (err) => log.warn('withAuth pool background error', { message: err.message }, 'Auth'));
+  return _pool;
+}
 
 export function withAuth(handler: Handler): NextApiHandler {
   return async (req, res) => {
@@ -61,39 +100,11 @@ export function withAuth(handler: Handler): NextApiHandler {
 
     let claims;
     try {
-      claims = await verifyToken(token, cookies[IMPERSONATION_PROOF_COOKIE]);
+      claims = await verifyToken(token);
     } catch (err) {
-      // Print-pipeline fallback (src/lib/pdf/renderPagePdf.ts): a headless
-      // Chromium request carries a short-lived print token instead of a
-      // GoTrue session in the SAME cookie. The whole decision lives in
-      // authenticatePrintToken (withAuthPrint.ts), which calls the tested
-      // verifyPrintToken rather than re-checking the bound paths here — an
-      // inline copy of that check is how the exact-match rule ended up with
-      // no production caller. It is a no-op (always rejected) unless
-      // PRINT_TOKEN_SECRET is set, so the branch is disabled by default.
-      // The method goes in too: a print token authorises GETs only, so a
-      // captured one cannot become a write credential if a bound route ever
-      // grows a write method.
-      const requestPath = req.url?.split('?')[0] ?? '';
-      const outcome = authenticatePrintToken(token, requestPath, activeCompanyId, req.method);
-      if (outcome.kind === 'rejected') {
-        if (outcome.clearCookies) {
-          log.warn('withAuth: invalid token', { message: err instanceof Error ? err.message : String(err) }, 'Auth');
-          clearAuthCookies(res);
-        } else {
-          // A genuine print token bound elsewhere — AppLayout's own background
-          // calls present the same cookie. Clearing here wiped the render's
-          // credentials mid-render.
-          log.warn('withAuth: print token not valid for this request', { requestPath, activeCompanyId }, 'Auth');
-        }
-        return res.status(401).json({ success: false, error: { code: 'INVALID_TOKEN', message: 'Invalid or expired token' } });
-      }
-      log.info('withAuth: print token accepted', {
-        companyId: outcome.payload.companyId,
-        userId: outcome.payload.userId,
-        paths: outcome.payload.paths,
-      }, 'Auth');
-      claims = { sub: outcome.payload.userId } as Awaited<ReturnType<typeof verifyToken>>;
+      log.warn('withAuth: invalid token', { message: err instanceof Error ? err.message : String(err) }, 'Auth');
+      clearAuthCookies(res);
+      return res.status(401).json({ success: false, error: { code: 'INVALID_TOKEN', message: 'Invalid or expired token' } });
     }
 
     const startedAt = Date.now();
@@ -104,23 +115,17 @@ export function withAuth(handler: Handler): NextApiHandler {
       await client.query(`SELECT set_config('request.jwt.claims', $1, true)`, [JSON.stringify(claims)]);
       await client.query(`SELECT set_config('app.current_company_id', $1, true)`, [activeCompanyId]);
 
-      // Belt-and-braces membership + account-standing check. Runs under
-      // app_user (inside the RLS scope) so this query also validates that the
-      // RLS policies don't regress — if app_user can't see its own
-      // company_users row, the policy is wrong. Wrapped in try/catch because a
-      // forged cookie may contain a non-UUID string, which pg rejects at cast
-      // time.
-      //
-      // The LEFT JOIN onto users is what makes suspension real: suspendUser()
-      // flips is_active/suspended_at but cannot revoke a live GoTrue cookie,
-      // so without this the suspended user keeps full access until the token
-      // expires. The join is LEFT so a membership with no profile behind it
-      // (company_users.user_id has no FK to users) is denied by the predicate
-      // rather than silently disappearing into the membership-missing branch.
-      // Neither user_id nor users.id is cast: both are TEXT columns.
-      let membership: { rows: CompanyMembershipRow[] };
+      // Belt-and-braces membership check. Runs under app_user (inside the RLS
+      // scope) so this query also validates that the RLS policies don't
+      // regress — if app_user can't see its own company_users row, the policy
+      // is wrong. Wrapped in try/catch because a forged cookie may contain
+      // a non-UUID string, which pg rejects at cast time.
+      let membership: { rows: Array<{ role: string }> };
       try {
-        membership = await getCompanyMembership(client, claims.sub, activeCompanyId);
+        membership = await client.query<{ role: string }>(
+          `SELECT role FROM company_users WHERE user_id = $1 AND company_id = $2::uuid LIMIT 1`,
+          [claims.sub, activeCompanyId]
+        );
       } catch {
         await client.query('ROLLBACK');
         return res.status(403).json({ success: false, error: { code: 'FORBIDDEN', message: 'Not a member of this company' } });
@@ -130,31 +135,6 @@ export function withAuth(handler: Handler): NextApiHandler {
         await client.query('ROLLBACK');
         clearAuthCookies(res);
         return res.status(403).json({ success: false, error: { code: 'FORBIDDEN', message: 'Not a member of this company' } });
-      }
-
-      // Two distinct refusals. A membership with no profile behind it is a
-      // broken data state, not a suspension — conflating them sends an operator
-      // hunting for a suspension that was never applied.
-      const account = membership.rows[0]!;
-      if (account.account_user_id === null) {
-        await client.query('ROLLBACK');
-        log.warn('withAuth: membership has no users profile', {
-          userId: claims.sub,
-          companyId: activeCompanyId,
-          url: req.url,
-        }, 'Auth');
-        clearAuthCookies(res);
-        return res.status(403).json({ success: false, error: { ...MISSING_PROFILE_ERROR } });
-      }
-      if (!isActiveUserAccount(account)) {
-        await client.query('ROLLBACK');
-        log.warn('withAuth: account not in good standing', {
-          userId: claims.sub,
-          companyId: activeCompanyId,
-          url: req.url,
-        }, 'Auth');
-        clearAuthCookies(res);
-        return res.status(403).json({ success: false, error: { ...SUSPENDED_ACCOUNT_ERROR } });
       }
 
       (req as CompanyAuthedRequest).user = {
@@ -203,23 +183,11 @@ export function withAuth(handler: Handler): NextApiHandler {
         return res;
       };
 
-      const runHandler = async () => {
-        try {
-          await withControlRequest(
-            { client, userId: claims.sub, companyId: activeCompanyId, claims: claims as Record<string, unknown> },
-            { personId: claims.sub, companyId: activeCompanyId, authMethod: 'cookie' },
-            async () => { await handler(req, res); }
-          );
-        } catch (error) {
-          if (!(error instanceof ControlIntegrityError)) throw error;
-          const body = JSON.stringify({ success: false, data: null,
-            message: 'An unexpected error occurred', code: 'CONTROL_INTEGRITY_FAILED' });
-          res.statusCode = 500;
-          if (!res.headersSent) res.setHeader('Content-Type', 'application/json; charset=utf-8');
-          if (!res.headersSent) res.setHeader('Content-Length', Buffer.byteLength(body));
-          bufferedEndArgs = res.headersSent ? [] : [body]; handlerEnded = true;
-        } finally { res.end = realEnd as typeof res.end; }
-      };
+      const runHandler = async () =>
+        als.run(
+          { client, userId: claims.sub, companyId: activeCompanyId, claims: claims as Record<string, unknown> },
+          async () => { await handler(req, res); }
+        );
 
       if (process.env.SENTRY_ENABLED === 'true') {
         await Sentry.withIsolationScope(async () => {
@@ -237,7 +205,7 @@ export function withAuth(handler: Handler): NextApiHandler {
       // validate-then-4xx almost always return before any write).
       const handlerFailed = res.statusCode >= 500;
       try {
-        await finalizeRequestTransaction(client, handlerFailed);
+        await client.query(handlerFailed ? 'ROLLBACK' : 'COMMIT');
       } catch (finalizeErr) {
         // The transaction could not be finalised after the handler "responded".
         // Best-effort rollback, then (for the common deferred-flush case where
@@ -283,7 +251,6 @@ export function withAuth(handler: Handler): NextApiHandler {
       try { await client.query('ROLLBACK'); } catch { /* secondary */ }
       throw err;
     } finally {
-      await settleControlTransaction(client, 'unknown');
       client.release();
       const ms = Date.now() - startedAt;
       if (ms > 100) log.info('withAuth slow request', { ms, url: req.url }, 'Auth');

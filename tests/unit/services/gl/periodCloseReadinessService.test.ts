@@ -25,7 +25,7 @@
  * 21. COALESCE(amount_paid) — AR total when amount_paid is NULL.
  */
 
-import { describe, it, expect, vi, beforeEach, afterEach, type MockedFunction } from 'vitest';
+import { describe, it, expect, vi, beforeEach, type MockedFunction } from 'vitest';
 
 vi.mock('@/lib/neon', () => ({
   sql: vi.fn(),
@@ -49,7 +49,6 @@ import { arSubLedgerCheck } from '@/modules/accounting/services/gl/closeReadines
 import { apSubLedgerCheck } from '@/modules/accounting/services/gl/closeReadinessChecks/apSubLedgerCheck';
 import { unpostedJournalsCheck } from '@/modules/accounting/services/gl/closeReadinessChecks/unpostedJournalsCheck';
 import { tbBalancedCheck } from '@/modules/accounting/services/gl/closeReadinessChecks/tbBalancedCheck';
-import { BALANCE_TOLERANCE } from '@/modules/accounting/services/gl/trialBalanceService';
 import { vatReviewedCheck } from '@/modules/accounting/services/gl/closeReadinessChecks/vatReviewedCheck';
 import type { FiscalPeriod } from '@/modules/accounting/types/gl.types';
 
@@ -79,7 +78,7 @@ function makePeriod(overrides: Partial<FiscalPeriod> = {}): FiscalPeriod {
 }
 
 /**
- * Sets up mocks for all 7 SQL checks in SEQUENTIAL execution order. The checks
+ * Sets up mocks for all 6 SQL checks in SEQUENTIAL execution order. The checks
  * now run one-at-a-time (each inside its own savepoint), and the ar/ap checks
  * issue two queries in sequence (invoice sum then GL balance), so the SQL call
  * order is:
@@ -90,10 +89,7 @@ function makePeriod(overrides: Partial<FiscalPeriod> = {}): FiscalPeriod {
  *  Call 5: ap invoice sum
  *  Call 6: ap GL balance
  *  Call 7: vat        (1 query)
- *  Call 8-12: tb — fiscal-year lookup (close paths refuse to assume March),
- *             this period's postings, then getTrialBalanceReport's period
- *             basis, balances and brought-forward profit (5 queries)
- *  Call 13: opening balance equity (1 query)
+ *  Call 8: tb         (1 query)
  */
 function mockAllChecksPass(): void {
   mockSql
@@ -104,19 +100,7 @@ function mockAllChecksPass(): void {
     .mockResolvedValueOnce([{ ap_total: '500.00' }])       // ap invoice sum
     .mockResolvedValueOnce([{ gl_balance: '500.00' }])     // ap GL balance
     .mockResolvedValueOnce([{ vat_count: '1' }])           // vat
-    // tb — fiscal year lookup, this period's postings, then the report itself
-    .mockResolvedValueOnce([{ financial_year_start: 3 }])
-    .mockResolvedValueOnce([{ total_debit: '10000.00', total_credit: '10000.00' }])
-    .mockResolvedValueOnce([{ start_date: '2026-02-01', end_date: '2026-02-28', fy_start_month: 3 }])
-    .mockResolvedValueOnce([
-      { account_code: '1000', account_name: 'Bank', account_type: 'asset', normal_balance: 'debit',
-        closing_debit: '10000.00', closing_credit: '0', period_debit: '10000.00', period_credit: '0' },
-      { account_code: '2001', account_name: 'Creditors', account_type: 'liability', normal_balance: 'credit',
-        closing_debit: '0', closing_credit: '10000.00', period_debit: '0', period_credit: '10000.00' },
-    ])
-    .mockResolvedValueOnce([{ retained: '0' }])
-    .mockResolvedValueOnce([{ accounts: '0', balance: '0' }]) // opening balance equity
-    .mockResolvedValueOnce([{ orphan_count: '0', earliest: null, latest: null, total: '0' }])
+    .mockResolvedValueOnce([{ total_debit: '10000.00', total_credit: '10000.00' }]); // tb
 }
 
 describe('getCloseReadiness — orchestrator', () => {
@@ -145,7 +129,7 @@ describe('getCloseReadiness — orchestrator', () => {
 
     expect(result).not.toBeNull();
     expect(result!.overallStatus).toBe('pass');
-    expect(result!.items).toHaveLength(8);
+    expect(result!.items).toHaveLength(6);
     for (const item of result!.items) {
       expect(item.status).toBe('pass');
     }
@@ -163,13 +147,7 @@ describe('getCloseReadiness — orchestrator', () => {
       .mockResolvedValueOnce([{ ap_total: '500.00' }])
       .mockResolvedValueOnce([{ gl_balance: '500.00' }])
       .mockResolvedValueOnce([{ vat_count: '0' }])         // VAT: WARN
-      // tb — fiscal year lookup, period postings, then the report itself
-      .mockResolvedValueOnce([{ financial_year_start: 3 }])
-      .mockResolvedValueOnce([{ total_debit: '10000.00', total_credit: '10000.00' }])
-      .mockResolvedValueOnce([{ start_date: '2026-02-01', end_date: '2026-02-28', fy_start_month: 3 }])
-      .mockResolvedValueOnce([])
-      .mockResolvedValueOnce([{ retained: '0' }])
-      .mockResolvedValueOnce([{ accounts: '0', balance: '0' }]) // opening balance equity
+      .mockResolvedValueOnce([{ total_debit: '10000.00', total_credit: '10000.00' }]);
 
     const result = await getCloseReadiness(COMPANY_A, PERIOD_ID);
 
@@ -188,8 +166,7 @@ describe('getCloseReadiness — orchestrator', () => {
       .mockResolvedValueOnce([{ ap_total: '500.00' }])
       .mockResolvedValueOnce([{ gl_balance: '500.00' }])
       .mockResolvedValueOnce([{ vat_count: '1' }])
-      .mockResolvedValueOnce([{ total_debit: '10000.00', total_credit: '10000.00' }])
-      .mockResolvedValueOnce([{ accounts: '0', balance: '0' }]) // opening balance equity
+      .mockResolvedValueOnce([{ total_debit: '10000.00', total_credit: '10000.00' }]);
 
     const result = await getCloseReadiness(COMPANY_A, PERIOD_ID);
 
@@ -206,15 +183,10 @@ describe('getCloseReadiness — orchestrator', () => {
 
     await getCloseReadiness(COMPANY_A, PERIOD_ID);
 
-    // 8 single-query checks + the 5 the trial balance check now issues.
-    expect(mockSql).toHaveBeenCalledTimes(14);
-    // Every query must be company-scoped. Asserted on membership rather than
-    // position: a query with conditional aggregation interpolates its CASE
-    // bounds before it reaches the WHERE clause, and an unscoped query fails
-    // this exactly as it failed the positional form.
+    expect(mockSql).toHaveBeenCalledTimes(8);
     for (const call of mockSql.mock.calls) {
-      const args = (call as unknown[]).slice(1);
-      expect(args).toContain(COMPANY_A);
+      const firstArg = call[1] as string;
+      expect(firstArg).toBe(COMPANY_A);
     }
   });
 
@@ -286,7 +258,7 @@ describe('getCloseReadiness — orchestrator', () => {
       (name: string, fn: () => Promise<unknown>) => Promise<unknown>
     >;
     // one savepoint per check — six checks
-    expect(mockWithSavepoint).toHaveBeenCalledTimes(8);
+    expect(mockWithSavepoint).toHaveBeenCalledTimes(6);
     // every savepoint name is a valid identifier (withSavepoint rejects bad names at runtime)
     for (const call of mockWithSavepoint.mock.calls) {
       expect(String(call[0])).toMatch(/^[a-zA-Z_][a-zA-Z0-9_]{0,30}$/);
@@ -343,13 +315,12 @@ describe('getCloseReadiness — orchestrator', () => {
       .mockResolvedValueOnce([{ ap_total: '500.00' }])
       .mockResolvedValueOnce([{ gl_balance: '500.00' }])
       .mockResolvedValueOnce([{ vat_count: '1' }])
-      .mockResolvedValueOnce([{ total_debit: '10000.00', total_credit: '10000.00' }])
-      .mockResolvedValueOnce([{ accounts: '0', balance: '0' }]) // opening balance equity
+      .mockResolvedValueOnce([{ total_debit: '10000.00', total_credit: '10000.00' }]);
 
     const result = await getCloseReadiness(COMPANY_A, PERIOD_ID);
 
     expect(result).not.toBeNull();
-    expect(result!.items).toHaveLength(8);
+    expect(result!.items).toHaveLength(6);
 
     const bankItem = result!.items.find(i => i.key === 'bank_reconciled');
     expect(bankItem!.status).toBe('warn');
@@ -378,18 +349,7 @@ describe('getCloseReadiness — orchestrator', () => {
       .mockResolvedValueOnce([{ gl_balance: '1000.00' }])      // ar GL balance
       .mockRejectedValueOnce(new Error('AP table unavailable')) // ap invoice sum: THROWS (ap GL never runs)
       .mockResolvedValueOnce([{ vat_count: '1' }])             // vat: pass
-      // tb: pass — fiscal year lookup, period postings, then the report
-      .mockResolvedValueOnce([{ financial_year_start: 3 }])
-      .mockResolvedValueOnce([{ total_debit: '1000.00', total_credit: '1000.00' }])
-      .mockResolvedValueOnce([{ start_date: '2026-02-01', end_date: '2026-02-28', fy_start_month: 3 }])
-      .mockResolvedValueOnce([
-        { account_code: '1000', account_name: 'Bank', account_type: 'asset', normal_balance: 'debit',
-          closing_debit: '1000.00', closing_credit: '0', period_debit: '1000.00', period_credit: '0' },
-        { account_code: '2001', account_name: 'Creditors', account_type: 'liability', normal_balance: 'credit',
-          closing_debit: '0', closing_credit: '1000.00', period_debit: '0', period_credit: '1000.00' },
-      ])
-      .mockResolvedValueOnce([{ retained: '0' }])
-      .mockResolvedValueOnce([{ accounts: '0', balance: '0' }]) // opening balance equity
+      .mockResolvedValueOnce([{ total_debit: '1000.00', total_credit: '1000.00' }]); // tb: pass
 
     const result = await getCloseReadiness(COMPANY_A, PERIOD_ID);
 
@@ -415,8 +375,7 @@ describe('getCloseReadiness — orchestrator', () => {
       .mockResolvedValueOnce([{ ap_total: '1000' }])          // ap invoice sum
       .mockResolvedValueOnce([{ gl_balance: '500' }])         // ap GL balance
       .mockResolvedValueOnce([{ vat_count: '0' }])            // vat
-      .mockResolvedValueOnce([{ total_debit: '10200', total_credit: '10000' }]) // tb
-      .mockResolvedValueOnce([{ accounts: '0', balance: '0' }]) // opening balance equity
+      .mockResolvedValueOnce([{ total_debit: '10200', total_credit: '10000' }]); // tb
 
     const result = await getCloseReadiness(COMPANY_A, PERIOD_ID);
     const byKey = Object.fromEntries(result!.items.map(i => [i.key, i]));
@@ -694,135 +653,37 @@ describe('unpostedJournalsCheck', () => {
 // ── tbBalancedCheck ───────────────────────────────────────────────────────────
 
 describe('tbBalancedCheck', () => {
-  /**
-   * `vi.clearAllMocks()` clears recorded calls but NOT queued
-   * `mockResolvedValueOnce` values. This check short-circuits on a bad fiscal
-   * year without consuming its queue, so an undrained queue leaked into the
-   * next test — and out of this describe entirely. Reset the queue on both
-   * edges rather than relying on every test consuming exactly what it primes.
-   */
-  beforeEach(() => {
-    vi.clearAllMocks();
-    mockSql.mockReset();
-  });
-  afterEach(() => mockSql.mockReset());
+  beforeEach(() => vi.clearAllMocks());
 
   const PERIOD = { id: PERIOD_ID };
 
-  /**
-   * Queries in order: this period's postings, then getTrialBalanceReport's
-   * three (period basis, balances, brought-forward profit).
-   */
-  function prime(
-    postings: { debit: string; credit: string },
-    tbRows: Array<Record<string, unknown>>,
-    fyStartMonth: unknown = 3,
-  ) {
-    mockSql
-      .mockResolvedValueOnce([{ financial_year_start: fyStartMonth }])
-      .mockResolvedValueOnce([{ total_debit: postings.debit, total_credit: postings.credit }])
-      .mockResolvedValueOnce([{ start_date: '2026-02-01', end_date: '2026-02-28', fy_start_month: 3 }])
-      .mockResolvedValueOnce(tbRows)
-      .mockResolvedValueOnce([{ retained: '0' }]);
-  }
-
-  const tbRow = (o: Record<string, unknown> = {}) => ({
-    account_code: '1000', account_name: 'Bank', account_type: 'asset', normal_balance: 'debit',
-    closing_debit: '10000.00', closing_credit: '0', period_debit: '10000.00', period_credit: '0', ...o,
-  });
-
-  const balancedTb = [
-    tbRow(),
-    tbRow({
-      account_code: '2001', account_type: 'liability', normal_balance: 'credit',
-      closing_debit: '0', closing_credit: '10000.00', period_debit: '0', period_credit: '10000.00',
-    }),
-  ];
-
-  it('passes when the trial balance and the period postings both balance', async () => {
-    prime({ debit: '10000.00', credit: '10000.00' }, balancedTb);
+  it('passes when debits equal credits', async () => {
+    mockSql.mockResolvedValueOnce([{ total_debit: '10000.00', total_credit: '10000.00' }]);
     const item = await tbBalancedCheck(COMPANY_A, PERIOD);
     expect(item.status).toBe('pass');
   });
 
-  /**
-   * The label says "Trial balance balanced" and links to the trial balance, so
-   * the check must actually read it. Asserting only on this period's postings
-   * was a true statement about a report it never looked at.
-   */
-  it('fails on an out-of-balance TRIAL BALANCE even when this period posted evenly', async () => {
-    prime({ debit: '10000.00', credit: '10000.00' }, [tbRow({ closing_debit: '10200.00' })]);
+  it('fails when debits != credits', async () => {
+    mockSql.mockResolvedValueOnce([{ total_debit: '10200.00', total_credit: '10000.00' }]);
     const item = await tbBalancedCheck(COMPANY_A, PERIOD);
     expect(item.status).toBe('fail');
-    expect(item.reason).toContain('Trial balance');
     expect(item.fixHref).toBe('/accounting/trial-balance');
   });
 
-  /**
-   * Offsetting errors across two periods leave the cumulative trial balance
-   * balanced while this period is broken — the cumulative check alone misses it.
-   */
-  it('fails on unbalanced period postings even when the trial balance balances', async () => {
-    prime({ debit: '10200.00', credit: '10000.00' }, balancedTb);
-    const item = await tbBalancedCheck(COMPANY_A, PERIOD);
-    expect(item.status).toBe('fail');
-    expect(item.reason).toContain("period's own postings");
-    expect(item.reason).toContain('200.00');
-  });
-
-  it('reports the account count the balanced assertion covers', async () => {
-    prime({ debit: '10000.00', credit: '10000.00' }, balancedTb);
-    const item = await tbBalancedCheck(COMPANY_A, PERIOD);
-    expect(item.reason).toContain('2 accounts');
-  });
-
-  it('shares one tolerance with the trial balance service', async () => {
-    // Half a cent, not the 0.01 this check used to carry independently.
-    expect(BALANCE_TOLERANCE).toBe(0.005);
-    prime({ debit: '10000.001', credit: '10000.00' }, balancedTb);
-    expect((await tbBalancedCheck(COMPANY_A, PERIOD)).status).toBe('pass');
-  });
-
   it('SQL references gl_journal_lines and gl_journal_entries', async () => {
-    prime({ debit: '0', credit: '0' }, []);
+    mockSql.mockResolvedValueOnce([{ total_debit: '0', total_credit: '0' }]);
     await tbBalancedCheck(COMPANY_A, PERIOD);
 
-    // call 0 is the fiscal-year lookup; call 1 is this period's postings.
-    const template = mockSql.mock.calls[1]![0] as TemplateStringsArray;
+    const template = mockSql.mock.calls[0]![0] as TemplateStringsArray;
     const q = template.join('?');
     expect(q).toContain('gl_journal_lines');
     expect(q).toContain('gl_journal_entries');
   });
 
   it('company_id is first interpolated arg', async () => {
-    prime({ debit: '0', credit: '0' }, []);
+    mockSql.mockResolvedValueOnce([{ total_debit: '0', total_credit: '0' }]);
     await tbBalancedCheck(COMPANY_A, PERIOD);
-    expect(mockSql.mock.calls[1]![1]).toBe(COMPANY_A);
-  });
-
-  /**
-   * A close path must not assume March. The read path defaults explicitly so
-   * the report still renders; closing a period on an assumed year start would
-   * measure the income statement half from the wrong date and say nothing.
-   */
-  it('fails, rather than assuming March, when financial_year_start is not set', async () => {
-    prime({ debit: '0', credit: '0' }, [], null);
-    const item = await tbBalancedCheck(COMPANY_A, PERIOD);
-    expect(item.status).toBe('fail');
-    expect(item.reason).toContain('financial_year_start');
-    expect(item.fixHref).toBe('/accounting/trial-balance');
-  });
-
-  it('does not compute a trial balance at all once the year start is unusable', async () => {
-    prime({ debit: '0', credit: '0' }, [], null);
-    await tbBalancedCheck(COMPANY_A, PERIOD);
-    // Only the fiscal-year lookup ran.
-    expect(mockSql).toHaveBeenCalledTimes(1);
-  });
-
-  it('accepts a configured non-March year start', async () => {
-    prime({ debit: '10000.00', credit: '10000.00' }, balancedTb, 12);
-    expect((await tbBalancedCheck(COMPANY_A, PERIOD)).status).toBe('pass');
+    expect(mockSql.mock.calls[0]![1]).toBe(COMPANY_A);
   });
 });
 

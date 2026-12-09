@@ -152,9 +152,6 @@ describe('create_draft_invoice', () => {
     expect(createDraftCustomerInvoice).toHaveBeenCalledWith(
       COMPANY_ID, USER_ID,
       expect.objectContaining({ clientId: '21d12090-6fd3-44b1-8c7a-5ea3e84254bb', items: [{ description: 'Work', unitPrice: 100, quantity: 2 }] }),
-      // The document itself records the actor: a draft invoice posts no
-      // journal, so until approval this is the only trace of who raised it.
-      { postingAgent: 'mcp:create_draft_invoice:v1', actorType: 'agent', actorTokenJti: 'jti-1' },
     );
     expect(data.invoiceNumber).toBe('INV-0001');
   });
@@ -218,7 +215,7 @@ describe('create_draft_journal', () => {
         ],
       }),
       USER_ID,
-      { postingAgent: 'mcp:create_draft_journal:v1', actorType: 'agent', actorTokenJti: 'jti-1' },
+      { postingAgent: 'mcp:create_draft_journal:v1' },
     );
   });
 
@@ -237,7 +234,7 @@ describe('create_draft_journal', () => {
     }, ctx());
 
     const meta = vi.mocked(createJournalEntry).mock.calls[0]![3];
-    expect(meta).toEqual({ postingAgent: 'mcp:create_draft_journal:v1', actorType: 'agent', actorTokenJti: 'jti-1' });
+    expect(meta).toEqual({ postingAgent: 'mcp:create_draft_journal:v1' });
     expect(meta?.postingAgent).not.toContain('human:');
   });
 
@@ -294,8 +291,7 @@ describe('post_journal / finalize_invoice (post tools)', () => {
     vi.mocked(approveCustomerInvoice).mockResolvedValue({ id: 'eec03106-2910-4a7a-8e91-0c4f396ec98f', status: 'approved', glJournalEntryId: 'je-9', evidenceDocumentId: null });
     parseOk(await tool('finalize_invoice').handler({ invoice_id: 'eec03106-2910-4a7a-8e91-0c4f396ec98f', ...KEY }, ctx()));
     expect(approveCustomerInvoice).toHaveBeenCalledWith(
-      COMPANY_ID, 'eec03106-2910-4a7a-8e91-0c4f396ec98f', USER_ID,
-      { postingAgent: 'mcp:finalize_invoice:v1', actorType: 'agent', actorTokenJti: 'jti-1' },
+      COMPANY_ID, 'eec03106-2910-4a7a-8e91-0c4f396ec98f', USER_ID, { postingAgent: 'mcp:finalize_invoice:v1' },
     );
   });
 
@@ -446,55 +442,8 @@ describe('write-tool manifest invariants', () => {
   it('exactly the posting tools require write:post — the batch pair included', () => {
     const requiresPost = MCP_TOOLS.filter((t) => t.requiresPost).map((t) => t.name).sort();
     expect(requiresPost).toEqual([
-      'allocate_bank_transaction',
-      // Cash application moves a document's outstanding balance and, on the
-      // bank-line branch, posts DR Bank / CR AR.
-      'apply_payment_to_supplier_invoice',
-      'apply_receipt_to_invoice',
-      'approve_credit_note',
-      'approve_pay_run',
-      'approve_supplier_invoice',
-      'bulk_allocate_bank_transactions',
-      'bulk_approve_credit_notes',
-      'bulk_approve_supplier_invoices',
-      'bulk_finalize_invoices',
-      'cancel_credit_note',
-      // Closing a period changes what may post; closing a year posts to equity
-      // and locks every period behind it; reopening removes a posting lock; and
-      // completing a reconciliation marks transactions terminally reconciled.
-      'close_fiscal_period',
-      'finalize_invoice',
-      // lock_vat_period posts no journal, and requires write:post anyway: it
-      // freezes a filed return, and a control an agent can set without the
-      // posting permission is not a control.
-      'lock_vat_period',
-      // merge_gl_accounts posts no journal, and rewrites POSTED journal lines
-      // in place — potentially thousands at once. write:post is the scope that
-      // gates changing what is in the ledger, so it gates this too.
-      'merge_gl_accounts',
-      'perform_bank_reconciliation',
-      'post_journal',
-      // create_pay_run opens an empty period and posts nothing; posting the
-      // payroll journal writes to gl_journal_entries, so only this one posts.
-      'post_payroll_journal',
-      // A reclassification posts real journals to the ledger, so it needs the
-      // same explicit opt-in every other posting path does.
-      'post_reclassification_batch',
-      'reopen_fiscal_period',
-      'reverse_allocations',
-      'reverse_bank_allocation',
-      'reverse_bank_allocation_batch',
-      'reverse_journal_entry',
-      'run_depreciation',
-      'set_opening_balance',
-      // A contra settles a debtor or creditor against a balance-sheet account,
-      // so it posts.
-      'settle_by_contra',
-      // Voiding a posted receipt or payment writes a reversing journal — the
-      // same authority reverse_bank_allocation asks for.
-      'void_payment',
-      'void_receipt',
-      'year_end_close',
+      'allocate_bank_transaction', 'bulk_allocate_bank_transactions', 'finalize_invoice',
+      'post_journal', 'reverse_bank_allocation', 'reverse_bank_allocation_batch',
     ]);
   });
 
@@ -504,30 +453,6 @@ describe('write-tool manifest invariants', () => {
         ((tool(name).inputSchema as { properties?: Record<string, unknown> }).properties ?? {}),
       );
       for (const p of props) expect(p).not.toMatch(/company/i);
-    }
-  });
-
-  /**
-   * The registry does NOT validate args against inputSchema — getManifest only
-   * decorates it (registry.ts). So `required`, `enum`, `exclusiveMinimum` and
-   * `additionalProperties: false` are advisory to the MODEL, not enforced: a
-   * handler that trusts its schema is trusting nothing.
-   *
-   * What this pins: called with the idempotency key alone, no write tool may
-   * answer with a SUCCESS envelope. That is the shape that matters — a handler
-   * reading a required argument as undefined and carrying on into a write.
-   *
-   * What it does NOT pin, deliberately stated rather than implied: it does not
-   * prove the refusal came from an explicit argument check. A tool that drops
-   * its `if (!id) return toolError(...)` guard usually still refuses, one step
-   * later, when the id it invented misses its ownership read — verified by
-   * mutation, and that mutant survives this test. Per-tool argument handling is
-   * covered in each tool's own suite; this is the floor beneath all of them.
-   */
-  it('every write tool refuses when called with only an idempotency key', async () => {
-    for (const name of WRITE_NAMES) {
-      const r = await tool(name).handler({ ...KEY }, ctx());
-      expect(r.isError, `${name} did not refuse a call carrying no arguments`).toBe(true);
     }
   });
 
@@ -562,96 +487,6 @@ describe('write-tool manifest invariants', () => {
       // ends up in the envelope, and an error envelope is still an envelope.
       import_bank_statement: { ...KEY },
       undo_bank_import: { ...KEY },
-      // Same treatment for the chart-of-accounts and AP tools: each refuses on
-      // a missing required argument BEFORE touching a service, which is the
-      // only path available in a file that does not mock those services.
-      // Dedicated behaviour tests live in writeGlAccountsTool.test.ts and
-      // writeSupplierInvoicesTool.test.ts.
-      create_gl_account: { ...KEY },
-      update_gl_account: { ...KEY },
-      deactivate_gl_account: { ...KEY },
-      merge_gl_accounts: { ...KEY },
-      create_supplier_invoice: { ...KEY },
-      // The three bulk approve arms refuse on the missing id array before
-      // touching a service — parseDocumentIds runs first in every one — which
-      // is the only path available in a file that does not mock them. An error
-      // envelope is still an envelope, which is what the scan reads.
-      // Behaviour lives in bulkApproveTools.test.ts.
-      bulk_approve_supplier_invoices: { ...KEY },
-      bulk_finalize_invoices: { ...KEY },
-      bulk_approve_credit_notes: { ...KEY },
-      approve_supplier_invoice: { ...KEY },
-      // Bank-rule writes refuse on a missing required argument before touching
-      // a service; behaviour is covered in bankRulesTools.test.ts.
-      create_bank_rule: { ...KEY },
-      update_bank_rule: { ...KEY },
-      disable_bank_rule: { ...KEY },
-      reverse_allocations: { ...KEY },
-      set_opening_balance: { ...KEY },
-      // Refuses on the missing file_name before any lookup; behaviour in attachDocumentTool.test.ts.
-      attach_document: { ...KEY },
-      // Refuses on the missing reconciliation_id before any lookup; behaviour
-      // in bankReconciliationTools.test.ts.
-      cancel_bank_reconciliation: { ...KEY },
-      // All four practice write tools refuse on a missing required argument
-      // before touching the database; behaviour in practiceTools.test.ts.
-      // lock_vat_period refuses on the missing period before reading anything;
-      // behaviour is covered in vatPeriodLock.db.test.ts against a real ledger.
-      lock_vat_period: { ...KEY },
-      create_job_category: { ...KEY },
-      create_work_item: { ...KEY },
-      log_time_entry: { ...KEY },
-      submit_time_entries: { ...KEY },
-      // Credit-note writes each refuse on a missing required argument before
-      // touching a service; behaviour in creditNoteTools.test.ts.
-      create_credit_note: { ...KEY },
-      approve_credit_note: { ...KEY },
-      cancel_credit_note: { ...KEY },
-      // Refuses on neither-source-named before any lookup; behaviour in
-      // applyReceiptTool.test.ts.
-      apply_receipt_to_invoice: { ...KEY },
-      apply_payment_to_supplier_invoice: { ...KEY },
-      // Refuses on the missing journal_entry_id before any lookup.
-      reverse_journal_entry: { ...KEY },
-      // Refuses on the missing subledger before any lookup.
-      settle_by_contra: { ...KEY },
-      // Each refuses on its missing required argument before any lookup.
-      create_customer: { ...KEY },
-      update_customer: { ...KEY },
-      create_supplier: { ...KEY },
-      update_supplier: { ...KEY },
-      // Period-control writes each refuse on the missing required argument
-      // before any service call; behaviour in fiscalPeriodTools.test.ts.
-      close_fiscal_period: { ...KEY },
-      reopen_fiscal_period: { ...KEY },
-      year_end_close: { ...KEY },
-      perform_bank_reconciliation: { ...KEY },
-      // Payroll writes refuse on a missing/invalid required argument before
-      // touching a service; behaviour in payrollTools.test.ts.
-      create_pay_run: { ...KEY },
-      post_payroll_journal: { ...KEY },
-      // The depreciation run refuses on a malformed period_date before any
-      // service call; behaviour in runDepreciationTool.test.ts.
-      run_depreciation: { ...KEY, period_date: '2026-02-31' },
-      // Refuses on the missing account ids before any query; behaviour in
-      // reclassificationTools.test.ts.
-      post_reclassification_batch: { ...KEY },
-      // Bulk creates refuse the missing `invoices` array before any query;
-      // behaviour in bulkInvoiceTools.test.ts.
-      bulk_create_supplier_invoices: { ...KEY },
-      bulk_create_customer_invoices: { ...KEY },
-      // Voids refuse the missing document id before any query; behaviour in
-      // voidPaymentTools.test.ts.
-      void_receipt: { ...KEY },
-      void_payment: { ...KEY },
-      // Payroll setup refuses on the missing required argument before any
-      // query; behaviour in employeeTools.test.ts / payRunLifecycle.test.ts.
-      create_employee: { ...KEY },
-      update_employee: { ...KEY },
-      assign_employee_component: { ...KEY },
-      end_employee_component: { ...KEY },
-      calculate_pay_run: { ...KEY },
-      approve_pay_run: { ...KEY },
     };
     let corpus = JSON.stringify(MCP_TOOLS.map((t) => ({ n: t.name, s: t.inputSchema })));
     for (const name of WRITE_NAMES) {

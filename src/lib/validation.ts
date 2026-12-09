@@ -10,19 +10,6 @@ export function isValidUUID(s: string): boolean {
 }
 
 /**
- * A Next.js dynamic route parameter that must be a UUID.
- *
- * `req.query.id` is `string | string[] | undefined` — a repeated query
- * parameter arrives as an array — so every route guarding one needs both the
- * shape check and the pattern check. Four WS3 routes had written out the same
- * regex literal and the same `typeof` beside it; a fifth copy is a fifth
- * chance to paste one that is subtly looser.
- */
-export function isUuidParam(value: unknown): value is string {
-  return typeof value === 'string' && UUID_RE.test(value);
-}
-
-/**
  * Strict calendar-date check for a value about to be cast in SQL (`$n::DATE`).
  * Unlike `isValidDate` above, this REJECTS an overflowing date: Date.parse
  * accepts '2026-02-31' by rolling forward to 3 March, while Postgres throws
@@ -47,26 +34,6 @@ export function isRealCalendarDate(value: string): boolean {
   dt.setUTCFullYear(y, mo - 1, d);
   dt.setUTCHours(0, 0, 0, 0);
   return dt.getUTCFullYear() === y && dt.getUTCMonth() === mo - 1 && dt.getUTCDate() === d;
-}
-
-const TIMESTAMPTZ_RE =
-  /^(\d{4}-\d{2}-\d{2})[ T](\d{2}):(\d{2}):(\d{2})(?:\.\d{1,6})?(?:Z|([+-])(\d{2})(?::?(\d{2}))?)$/;
-
-/**
- * Postgres's own text rendering of a TIMESTAMPTZ (or an ISO-8601 equivalent),
- * with every component range-checked, so the value survives `$N::TIMESTAMPTZ`.
- * Digit counts are not enough: '9999-99-99T99:99:99Z' has the right shape and
- * is a 22008 at the cast — on a read path with no savepoint that aborts the
- * whole request transaction. Same contract as isRealCalendarDate.
- */
-export function isRealTimestamp(value: string): boolean {
-  const m = TIMESTAMPTZ_RE.exec(value);
-  if (!m) return false;
-  const [, date, hh, mm, ss, , tzh, tzm] = m;
-  if (!isRealCalendarDate(date!)) return false;
-  if (Number(hh) > 23 || Number(mm) > 59 || Number(ss) > 59) return false;
-  if (tzh !== undefined && (Number(tzh) > 15 || Number(tzm ?? '0') > 59)) return false;
-  return true;
 }
 
 export function safeInt(value: unknown, fallback: number, max = 1000): number {

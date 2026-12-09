@@ -9,7 +9,6 @@
  */
 
 import type { NextApiRequest, NextApiResponse } from 'next';
-import { reasonLabel } from '@/modules/accounting/services/reports/incomeStatementDisclosure';
 import { withErrorHandler } from '@/lib/api-error-handler';
 import { apiResponse } from '@/lib/apiResponse';
 import { withAuth, type CompanyAuthedRequest, withWriteAccess} from '@/lib/auth';
@@ -51,10 +50,10 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
     // Revenue lines
     for (const item of report.revenue) {
       csvLines.push(
-        `${csvVal('Turnover')},${csvVal(item.accountCode)},${csvVal(item.accountName)},${Number(item.amount).toFixed(2)}`
+        `${csvVal('Revenue')},${csvVal(item.accountCode)},${csvVal(item.accountName)},${Number(item.amount).toFixed(2)}`
       );
     }
-    csvLines.push(`${csvVal('Turnover')},${csvVal('')},${csvVal('Total Turnover')},${Number(report.totalRevenue).toFixed(2)}`);
+    csvLines.push(`${csvVal('Revenue')},${csvVal('')},${csvVal('Total Revenue')},${Number(report.totalRevenue).toFixed(2)}`);
 
     // Cost of Sales lines
     for (const item of report.costOfSales) {
@@ -67,16 +66,6 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
     // Gross Profit summary
     csvLines.push(`${csvVal('Summary')},${csvVal('')},${csvVal('Gross Profit')},${Number(report.grossProfit).toFixed(2)}`);
 
-    // Other Income — below gross profit, not inside turnover (B75)
-    for (const item of report.otherIncome) {
-      csvLines.push(
-        `${csvVal('Other Income')},${csvVal(item.accountCode)},${csvVal(item.accountName)},${Number(item.amount).toFixed(2)}`
-      );
-    }
-    if (report.otherIncome.length > 0) {
-      csvLines.push(`${csvVal('Other Income')},${csvVal('')},${csvVal('Total Other Income')},${Number(report.totalOtherIncome).toFixed(2)}`);
-    }
-
     // Operating Expenses lines
     for (const item of report.operatingExpenses) {
       csvLines.push(
@@ -85,54 +74,12 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
     }
     csvLines.push(`${csvVal('Operating Expenses')},${csvVal('')},${csvVal('Total Operating Expenses')},${Number(report.totalOperatingExpenses).toFixed(2)}`);
 
-    // Operating Profit summary
-    csvLines.push(`${csvVal('Summary')},${csvVal('')},${csvVal('Operating Profit')},${Number(report.operatingProfit).toFixed(2)}`);
-
-
-    // Other Expenses — finance cost, tax, other
-    for (const item of report.otherExpenses) {
-      csvLines.push(
-        `${csvVal('Other Expenses')},${csvVal(item.accountCode)},${csvVal(item.accountName)},${Number(item.amount).toFixed(2)}`
-      );
-    }
-    if (report.otherExpenses.length > 0) {
-      csvLines.push(`${csvVal('Other Expenses')},${csvVal('')},${csvVal('Total Other Expenses')},${Number(report.totalOtherExpenses).toFixed(2)}`);
-    }
-
     // Net Profit summary
     csvLines.push(`${csvVal('Summary')},${csvVal('')},${csvVal('Net Profit')},${Number(report.netProfit).toFixed(2)}`);
 
     // Margin summaries
     csvLines.push(`${csvVal('Summary')},${csvVal('')},${csvVal('Gross Margin %')},${report.totalRevenue > 0 ? ((report.grossProfit / report.totalRevenue) * 100).toFixed(1) + '%' : '—'}`);
     csvLines.push(`${csvVal('Summary')},${csvVal('')},${csvVal('Net Margin %')},${report.totalRevenue > 0 ? ((report.netProfit / report.totalRevenue) * 100).toFixed(1) + '%' : '—'}`);
-
-    // An exported file leaves the app and carries the margins with no screen to
-    // qualify them, so the caveat travels WITH the figures — immediately after
-    // the margin rows it applies to, not interleaved into the statement body.
-    if (report.subtypeDisclosure) {
-      csvLines.push(
-        `${csvVal('Warning')},${csvVal('')},${csvVal('Expense that could be cost of sales (at most)')},${Number(report.subtypeDisclosure.costOfSalesExposureAtMost).toFixed(2)}`
-      );
-      csvLines.push(
-        `${csvVal('Warning')},${csvVal('')},${csvVal('Revenue that could be other income (at most)')},${Number(report.subtypeDisclosure.otherIncomeExposureAtMost).toFixed(2)}`
-      );
-      for (const line of report.subtypeDisclosure.notices) {
-        csvLines.push(`${csvVal('Warning')},${csvVal('')},${csvVal(line)},${csvVal('')}`);
-      }
-      for (const a of report.subtypeDisclosure.accounts) {
-        csvLines.push(
-          `${csvVal('Warning')},${csvVal(a.accountCode)},${csvVal(`${a.accountName} — ${reasonLabel(a.reason)}`)},${Number(a.amount).toFixed(2)}`
-        );
-      }
-      if (report.subtypeDisclosure.unnamedAccounts > 0) {
-        csvLines.push(
-          `${csvVal('Warning')},${csvVal('')},${csvVal(`and ${report.subtypeDisclosure.unnamedAccounts} further affected account(s)`)},${csvVal('')}`
-        );
-      }
-      csvLines.push(
-        `${csvVal('Warning')},${csvVal('')},${csvVal('The amounts above are repeated elsewhere in this file — do not add them again.')},${csvVal('')}`
-      );
-    }
 
     const csv = csvLines.join('\n');
     const filename = `income-statement-${periodStart}-to-${periodEnd}.csv`;

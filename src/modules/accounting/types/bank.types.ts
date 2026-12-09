@@ -81,37 +81,9 @@ export interface BankTransaction {
   cc1Name?: string;
   cc2Name?: string;
   buName?: string;
-  /**
-   * VAT treatment derived from the POSTED JOURNAL, not from the suggestion
-   * columns — which the rule auto-post path NULLs on allocation, leaving the
-   * screen to render "No VAT" over an entry that claimed input tax at 15%.
-   * Present only for rows with a matched journal line.
-   */
-  postedVatCode?: 'none' | 'standard' | 'zero_rated' | 'exempt';
-  /** Input/output tax actually posted, in rands. 0 when no VAT line exists. */
-  postedVatAmount?: number;
   // Allocation tracking — populated when status is matched/reconciled
   allocationType?: 'account' | 'supplier' | 'customer' | 'transfer';
-  /**
-   * The GL account the money actually landed in, as "<code> <name>", resolved
-   * from the posted journal — NOT the cached bank_transactions label, which the
-   * rule auto-post path used to fill with the rule's name.
-   */
   allocatedEntityName?: string;
-  /** Resolved GL account code of the contra line (absent if the journal is gone). */
-  allocatedAccountCode?: string;
-  /** Resolved GL account name of the contra line. */
-  allocatedAccountName?: string;
-  /** Name of the categorisation rule that auto-posted this row, if any. */
-  allocationRuleName?: string;
-  /** Id of the categorisation rule that auto-posted this row, if any. */
-  allocationRuleId?: string;
-  /**
-   * Supplier / customer / transfer counterparty label as stored at allocation
-   * time. Kept separate from the account so one column never carries two
-   * different kinds of value again.
-   */
-  allocatedCounterpartyName?: string;
   /** For allocationType = 'transfer': the GL account id of the other bank account. */
   counterpartyAccountId?: string;
   /** For allocationType = 'transfer': the single balanced JE id shared by both legs. */
@@ -252,25 +224,6 @@ export interface RuleApplyResult {
    * kind of thing that reads as "rules aren't working".
    */
   autoPostSkippedRaced?: number;
-  /**
-   * Number of lines this sweep posted GROSS because the rule asked to claim
-   * input tax against an account flagged `vat_input_denied` (s17(2)(a)
-   * entertainment). The line still posts — only the claim is dropped. Reported
-   * because a rule set to claim on an entertainment account is a configuration
-   * mistake, and leaving it silent is how R43,008.01 accumulated unnoticed.
-   */
-  autoPostVatDenied?: number;
-  /**
-   * Number of lines this sweep posted GROSS because the rule asked to claim
-   * VAT against an account on which NO SUPPLY CAN ARISE — salaries, statutory
-   * deductions, taxes, distributions, depreciation, donations, exempt
-   * financial services. A different statute from `autoPostVatDenied` above:
-   * there a supply happened and the claim is refused, here nothing was
-   * supplied at all. Reported for the same reason: R400,388.14 of input tax
-   * accumulated on Velocity's salary account unnoticed, and R237,021.60 again
-   * when the ledger was rebuilt.
-   */
-  autoPostNonSupply?: number;
   /**
    * Number of auto-post attempts skipped because another request held the
    * transaction's row lock for longer than the 5s timeout. Retryable: nothing

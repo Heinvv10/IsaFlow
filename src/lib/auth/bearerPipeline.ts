@@ -1,8 +1,6 @@
-import { finalizeRequestTransaction } from './transactionFinalization';
-import { settleControlTransaction } from '@/modules/accounting/services/controls/transactionObservers';
-import { getCompanyMembership, type CompanyMembershipRow } from './companyMembership';
 /**
  * Shared Bearer-token request pipeline (PRD-10 / MCP).
+ *
  * ONE implementation of: token validation (pat_/oat_), app_user transaction
  * with RLS GUCs (request.jwt.claims + app.current_company_id), the
  * company_users membership re-check, the per-company auto rate-limit mirror,
@@ -13,15 +11,17 @@ import { getCompanyMembership, type CompanyMembershipRow } from './companyMember
 import type { NextApiRequest, NextApiResponse } from 'next';
 import * as Sentry from '@sentry/nextjs';
 import pg from 'pg';
+// Side-effect import: registers the DATE (OID 1082) parser for every pg Pool
+// in this process. This file builds its own Pool, so it must not depend on
+// src/lib/neon.ts having been imported first. See src/lib/pgTypes.ts.
 import '@/lib/pgTypes';
-import { ControlIntegrityError, withControlRequest } from '@/modules/accounting/services/controls/context';
+import { als } from '@/lib/als';
 import { log } from '@/lib/logger';
 import { setTenantTags, sanitizeRoute } from '@/lib/sentry/tags';
 import { checkRateLimit, getClientIp } from '@/lib/rateLimit';
 import { validatePat } from './personalAccessTokens';
 import { validateOauthAccessToken, type OauthAccessContext } from './oauth';
 import type { CompanyAuthedRequest } from './withAuth';
-import { isActiveUserAccount, SUSPENDED_ACCOUNT_ERROR, MISSING_PROFILE_ERROR } from './userAccountStatus';
 
 /**
  * Auto rate-limit table — must stay in sync with the equivalent table in
@@ -32,6 +32,7 @@ const AUTO_RATE_LIMIT: Array<{ prefix: string; key: string; max: number; windowS
   { prefix: '/api/accounting/reports-', key: 'reports', max: 60, windowSecs: 60 },
 ];
 
+/** Postgres SQLSTATE for invalid_text_representation — i.e. UUID cast errors. */
 const PG_INVALID_TEXT_REPRESENTATION = '22P02';
 
 export interface BearerAuthedRequest extends CompanyAuthedRequest {
@@ -132,14 +133,27 @@ export async function runBearerRequest(
   try {
     await client.query('BEGIN');
     await client.query('SET LOCAL ROLE app_user');
+    // Synthesize the JWT claims that RLS policies actually read. `sub` keys
+    // policies via auth.uid(); `company_id` is read directly by mig 395
+    // (practice_client_rate_overrides) and mig 396 (payroll_leave_*) — without
+    // it those policies evaluate `NULL = NULL` and silently return zero rows.
     const claims = { sub: ctx.userId, role: 'authenticated', company_id: ctx.companyId };
     await client.query(`SELECT set_config('request.jwt.claims', $1, true)`, [JSON.stringify(claims)]);
     await client.query(`SELECT set_config('app.current_company_id', $1, true)`, [ctx.companyId]);
 
-    let membership: { rows: CompanyMembershipRow[] };
+    // Belt-and-braces membership check — same posture as withAuth. Catches
+    // the case where a user's company access was revoked since the token was
+    // minted (we don't auto-revoke tokens on company_users delete).
+    let membership: { rows: Array<{ role: string }> };
     try {
-      membership = await getCompanyMembership(client, ctx.userId, ctx.companyId);
+      membership = await client.query<{ role: string }>(
+        `SELECT role FROM company_users WHERE user_id = $1::text AND company_id = $2::uuid LIMIT 1`,
+        [ctx.userId, ctx.companyId],
+      );
     } catch (err) {
+      // Only treat invalid-UUID casts as 403 (forged or stale token pointing
+      // at a non-UUID company). Real DB errors (timeout, pool exhaustion)
+      // must propagate so they surface as 500, not a misleading FORBIDDEN.
       const code = (err as { code?: string } | null)?.code;
       if (code === PG_INVALID_TEXT_REPRESENTATION) {
         await client.query('ROLLBACK');
@@ -159,24 +173,6 @@ export async function runBearerRequest(
       return;
     }
 
-    const account = membership.rows[0]!;
-    if (account.account_user_id === null) {
-      await client.query('ROLLBACK');
-      log.warn('bearerPipeline: membership has no users profile', {
-        userId: ctx.userId, companyId: ctx.companyId, authMethod: ctx.method, url: req.url,
-      }, 'Auth');
-      res.status(403).json({ success: false, error: { ...MISSING_PROFILE_ERROR } });
-      return;
-    }
-    if (!isActiveUserAccount(account)) {
-      await client.query('ROLLBACK');
-      log.warn('bearerPipeline: account not in good standing', {
-        userId: ctx.userId, companyId: ctx.companyId, authMethod: ctx.method, url: req.url,
-      }, 'Auth');
-      res.status(403).json({ success: false, error: { ...SUSPENDED_ACCOUNT_ERROR } });
-      return;
-    }
-
     const authedReq = req as BearerAuthedRequest;
     authedReq.user = { id: ctx.userId, claims };
     authedReq.companyId = ctx.companyId;
@@ -190,6 +186,8 @@ export async function runBearerRequest(
       authedReq.oauthAppId = ctx.oauthAppId;
     }
 
+    // Mirror withAuth's per-company rate limit so Bearer-authed reports calls
+    // don't bypass the limiter that protects the pool from full-GL aggregations.
     const path = req.url?.split('?')[0] ?? '';
     const bucket = AUTO_RATE_LIMIT.find((b) => path.startsWith(b.prefix));
     if (bucket) {
@@ -207,7 +205,14 @@ export async function runBearerRequest(
       }
     }
 
-    // Buffer Next's json/end until COMMIT or ROLLBACK, then flush exactly once.
+    // ── Defer the response flush until AFTER the transaction is finalised ──
+    // Mirrors withAuth (PR #169): the handler calls res.json/res.end INSIDE the
+    // open tx. If the response flushes before COMMIT, a write tool can report
+    // success to an autonomous agent for a transaction that then fails to commit
+    // (deadlock, timeout, a poisoned audit insert) — a silent financial lie.
+    // Next's res.json funnels through res.end, so buffering the single final
+    // end() captures every response; we COMMIT/ROLLBACK on the resolved status,
+    // then replay (or replace a 2xx with an honest 500 on a failed COMMIT).
     let bufferedEndArgs: unknown[] | null = null;
     let handlerEnded = false;
     const realEnd = res.end.bind(res) as (...a: unknown[]) => unknown;
@@ -219,23 +224,10 @@ export async function runBearerRequest(
       return res;
     };
 
-    const runHandler = async () => {
-      try {
-        await withControlRequest(
-          { client, userId: ctx.userId, companyId: ctx.companyId, claims },
-          { personId: ctx.userId, companyId: ctx.companyId, authMethod: ctx.method,
-            connectionId: ctx.patId ?? ctx.oauthAuthorisationId, grantId: ctx.patId ?? ctx.oauthAuthorisationId,
-            grantedScopes: ctx.scopes }, async () => { await handler(authedReq, res); });
-      } catch (error) {
-        if (!(error instanceof ControlIntegrityError)) throw error;
-        const body = JSON.stringify({ success: false, data: null,
-          message: 'An unexpected error occurred', code: 'CONTROL_INTEGRITY_FAILED' });
-        res.statusCode = 500;
-        if (!res.headersSent) res.setHeader('Content-Type', 'application/json; charset=utf-8');
-        if (!res.headersSent) res.setHeader('Content-Length', Buffer.byteLength(body));
-        bufferedEndArgs = res.headersSent ? [] : [body]; handlerEnded = true;
-      } finally { res.end = realEnd as typeof res.end; }
-    };
+    const runHandler = async () =>
+      als.run({ client, userId: ctx.userId, companyId: ctx.companyId, claims }, async () => {
+        await handler(authedReq, res);
+      });
 
     if (process.env.SENTRY_ENABLED === 'true') {
       await Sentry.withIsolationScope(async () => {
@@ -253,7 +245,7 @@ export async function runBearerRequest(
     // caught+responded 500) — never COMMIT its partial writes.
     const handlerFailed = res.statusCode >= 500;
     try {
-      await finalizeRequestTransaction(client, handlerFailed);
+      await client.query(handlerFailed ? 'ROLLBACK' : 'COMMIT');
     } catch (finalizeErr) {
       try { await client.query('ROLLBACK'); } catch { /* secondary */ }
       log.error('bearerPipeline: transaction finalize failed after handler responded', {
@@ -286,7 +278,6 @@ export async function runBearerRequest(
     try { await client.query('ROLLBACK'); } catch { /* secondary */ }
     throw err;
   } finally {
-    await settleControlTransaction(client, 'unknown');
     client.release();
     const ms = Date.now() - startedAt;
     if (ms > 100) log.info('bearerPipeline slow request', { ms, url: req.url }, 'Auth');

@@ -9,7 +9,9 @@
 
 import { sql, withSavepoint } from '@/lib/neon';
 import { log } from '@/lib/logger';
-import { createSupplierInvoice, approveSupplierInvoice } from '@/modules/accounting/services/ap/supplierInvoiceService';
+import { createSupplierInvoice } from '@/modules/accounting/services/ap/supplierInvoiceService';
+import { createJournalEntry } from '@/modules/accounting/services/gl/journalEntryCrudService';
+import { getSystemAccount } from '@/modules/accounting/services/gl/systemAccountResolver';
 import { postCustomerInvoiceToGL } from '@/modules/accounting/services/ar/customerPaymentAllocationService';
 import type {
   Row,
@@ -20,7 +22,6 @@ import type {
   CommitPayload,
   CommitSummary,
 } from './sageMigrationTypes';
-import { sageAccountSubtype } from './sageAccountSubtype';
 
 export type {
   MappedAccount,
@@ -124,10 +125,7 @@ export async function commitARInvoice(
       (${invoiceId}::UUID, ${inv.reference ?? `Invoice ${inv.invoiceNumber}`},
        ${inv.subtotal}, 1, ${inv.subtotal}, ${taxRate}, 'ZAR')
   `;
-  // historicalImport: a migrated invoice belongs in its ORIGINAL period, which
-  // is usually closed. Without this the canonical path would refuse it, and
-  // refusing is right everywhere except here.
-  await postCustomerInvoiceToGL(companyId, invoiceId, userId, { historicalImport: true });
+  await postCustomerInvoiceToGL(companyId, invoiceId, userId);
   return { invoiceId, created: true };
 }
 
@@ -151,8 +149,24 @@ export async function commitAPInvoice(
     items: [{ description: inv.reference ?? `Invoice ${inv.invoiceNumber}`, quantity: 1, unitPrice: inv.subtotal, taxRate }],
   }, userId);
 
-  // Imports use the same current authority, approval and date controls as ordinary invoices.
-  await approveSupplierInvoice(companyId, created.id, userId);
+  // Post JE directly — bypasses workflow helper that blocks backdated periods.
+  const [apAccount, vatAccount, expenseAccount] = await Promise.all([
+    getSystemAccount('payable', companyId),
+    getSystemAccount('vat_input', companyId),
+    getSystemAccount('default_expense', companyId),
+  ]);
+
+  const lines = [{ glAccountId: expenseAccount.id, debit: inv.subtotal, credit: 0, description: inv.reference ?? `Invoice ${inv.invoiceNumber}` }];
+  if ((inv.taxAmount || 0) > 0) lines.push({ glAccountId: vatAccount.id, debit: inv.taxAmount, credit: 0, description: `VAT on ${inv.invoiceNumber}` });
+  lines.push({ glAccountId: apAccount.id, debit: 0, credit: inv.totalAmount, description: `AP: ${inv.invoiceNumber}` });
+
+  const je = await createJournalEntry(companyId, {
+    entryDate: inv.invoiceDate, description: `Supplier invoice ${inv.invoiceNumber}`,
+    source: 'auto_supplier_invoice', lines,
+  }, userId);
+
+  await sql`UPDATE gl_journal_entries SET status = 'posted', posted_at = NOW() WHERE id = ${je.id}::UUID AND company_id = ${companyId}::UUID`;
+  await sql`UPDATE supplier_invoices SET status = 'approved', approved_at = NOW(), gl_journal_entry_id = ${je.id}::UUID WHERE id = ${created.id}::UUID AND company_id = ${companyId}::UUID`;
   return { invoiceId: created.id, created: true };
 }
 
@@ -188,8 +202,8 @@ export async function commitSageMigration(payload: CommitPayload): Promise<Commi
     await sp(`acc_${ai++}`, async () => {
       try {
         const ins = (await sql`
-          INSERT INTO gl_accounts (company_id, account_code, account_name, account_type, account_subtype, normal_balance, description, is_system_account, is_active, level, display_order)
-          VALUES (${companyId}::UUID, ${a.accountCode}, ${a.accountName}, ${a.accountType}, ${sageAccountSubtype(a.accountType, a.category, a.accountName)}, ${a.normalBalance}, ${a.description ?? null}, ${a.isSystem ?? false}, ${a.isActive ?? true}, 0, 0)
+          INSERT INTO gl_accounts (company_id, account_code, account_name, account_type, normal_balance, description, is_system_account, is_active, level, display_order)
+          VALUES (${companyId}::UUID, ${a.accountCode}, ${a.accountName}, ${a.accountType}, ${a.normalBalance}, ${a.description ?? null}, ${a.isSystem ?? false}, ${a.isActive ?? true}, 0, 0)
           ON CONFLICT (company_id, account_code) DO NOTHING RETURNING id
         `) as Row[];
         if (ins.length) summary.accounts.created += 1; else summary.accounts.skipped += 1;

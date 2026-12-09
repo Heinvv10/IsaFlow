@@ -29,10 +29,8 @@ export type GLAccountSubtype =
   | 'default_expense'
   | 'admin_expense'
   | 'depreciation_expense'
-  | 'disposal_profit_loss'
   | 'equity'
   | 'retained_earnings'
-  | 'opening_balance_equity'
   | 'other_current_asset'
   | 'other_current_liability'
   | 'other';
@@ -83,7 +81,6 @@ export const GL_ENTRY_SOURCES = [
   'auto_asset_disposal',
   'auto_asset_expense',
   'auto_gl_import',
-  'year_end',
 ] as const;
 
 export type GLEntrySource = (typeof GL_ENTRY_SOURCES)[number];
@@ -172,12 +169,6 @@ export interface GLAccount {
   bankAccountNumber?: string;
   /** Default VAT treatment for transactions posted to this account */
   defaultVatCode?: 'none' | 'standard' | 'zero_rated' | 'exempt';
-  /**
-   * VAT Act s17(2)(a): input tax on this account is denied (entertainment).
-   * Distinct from defaultVatCode, which only says what to default to — an
-   * account can default to 'none' and still allow a standard claim.
-   */
-  vatInputDenied?: boolean;
   createdAt: string;
   updatedAt: string;
   // Tree display
@@ -213,8 +204,6 @@ export interface JournalEntry {
   description?: string;
   source: GLEntrySource;
   sourceDocumentId?: string;
-  /** Id of the record that caused this journal, keyed by `source`. */
-  sourceRecordId?: string;
   status: GLEntryStatus;
   postedBy?: string;
   postedAt?: string;
@@ -237,7 +226,6 @@ export interface JournalLine {
   description?: string;
   projectId?: string;
   costCenterId?: string;
-  buId?: string;
   vatType?: VatType;
   createdAt: string;
   // Joined
@@ -249,14 +237,7 @@ export interface JournalEntryCreateInput {
   entryDate: string;
   description?: string;
   source?: GLEntrySource;
-  /** captured_documents(id) ONLY — it carries an FK. Anything else throws. */
   sourceDocumentId?: string;
-  /**
-   * Id of the record that caused this journal — a reconciliation, a supplier
-   * invoice — read against `source`, which says which table it points at.
-   * Not the OCR document: that is sourceDocumentId.
-   */
-  sourceRecordId?: string;
   fiscalPeriodId?: string;
   /**
    * Human-facing document reference (claim number, disposal tag, import batch).

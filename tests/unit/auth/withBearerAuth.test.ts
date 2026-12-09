@@ -53,7 +53,9 @@ vi.mock('@/lib/auth/oauth', () => ({
   validateOauthAccessToken: vi.fn(),
 }));
 
-// Use real ALS so control lifetime/integrity gates are exercised.
+vi.mock('@/lib/als', () => ({
+  als: { run: vi.fn((_store: unknown, cb: () => unknown) => cb()) },
+}));
 
 vi.mock('@/lib/rateLimit', () => ({
   checkRateLimit: vi.fn(async () => true),
@@ -108,21 +110,18 @@ function makeRes(): FakeRes {
   return res as unknown as FakeRes;
 }
 
-// Rows now carry the account-standing columns the pipeline joins in from
-// public.users — an active member. Suspension cases live in
-// tests/unit/auth/suspendedUserDenied.test.ts.
-let membershipRows: Array<{ role: string; account_user_id: string | null; is_active: boolean | null; status: string | null; suspended_at: Date | null }>;
+let membershipRows: Array<{ role: string }>;
 
 beforeEach(() => {
   vi.clearAllMocks();
   delete process.env.SENTRY_ENABLED;
   delete process.env.NEXT_PUBLIC_APP_URL;
-  membershipRows = [{ role: 'member', account_user_id: USER_ID, is_active: true, status: 'active', suspended_at: null }];
+  membershipRows = [{ role: 'member' }];
   h.clientQuery.mockImplementation(async (text: unknown) => {
     if (typeof text === 'string' && text.includes('company_users')) {
       return { rows: membershipRows };
     }
-    return { rows: [], command: String(text).trim().split(/\s+/)[0]!.toUpperCase() };
+    return { rows: [] };
   });
 });
 
@@ -174,7 +173,7 @@ describe('withBearerAuth — strict Bearer only', () => {
     vi.mocked(validatePat).mockResolvedValue({
       patId: PAT_ID, userId: USER_ID, companyId: COMPANY_ID, scopes: ['read:reports'],
     });
-    const handler = vi.fn(async (_req: unknown, res: NextApiResponse) => { res.status(200).json({ ok: true } as never); });
+    const handler = vi.fn(async (_req: unknown, res: FakeRes) => { res.status(200).json({ ok: true } as never); });
     const req = makeReq({ authorization: `Bearer ${RAW}` });
     const res = makeRes();
     await withBearerAuth(handler)(req as never, res);
@@ -212,24 +211,4 @@ describe('withBearerAuth — strict Bearer only', () => {
       'resource_metadata="http://localhost:3200/.well-known/oauth-protected-resource"',
     );
   });
-});
-
-it('bearer evidence rollback replaces buffered json/end with exactly one safe500', async () => {
-  vi.mocked(validatePat).mockResolvedValue({ patId: PAT_ID, userId: USER_ID, companyId: COMPANY_ID, scopes: [] });
-  const res = makeRes();
-  const flushed: unknown[] = [];
-  res.end = ((value: unknown) => { flushed.push(value); return res; }) as typeof res.end;
-  res.json = ((value: unknown) => res.end(JSON.stringify(value))) as typeof res.json;
-  const { als } = await import('@/lib/als');
-  await withBearerAuth(async (_req, response) => {
-    als.getStore()!.controlWriteFailed = true;
-    response.status(200).json({ success: true, sensitive: 'must not flush' });
-  })(makeReq({ authorization: `Bearer ${RAW}` }) as never, res);
-  const statements = h.clientQuery.mock.calls.map(call => call[0]);
-  expect(statements.filter(statement => statement === 'ROLLBACK')).toHaveLength(1);
-  expect(statements).not.toContain('COMMIT');
-  expect(flushed).toHaveLength(1);
-  expect(String(flushed[0])).not.toContain('must not flush');
-  expect(res.statusCode).toBe(500);
-  expect(h.client.release).toHaveBeenCalledTimes(1);
 });

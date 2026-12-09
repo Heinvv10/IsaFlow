@@ -7,15 +7,6 @@ import { sql } from '@/lib/neon';
 import { log } from '@/lib/logger';
 import type { IncomeStatementReport } from '../../types/gl.types';
 import type { DbRow } from '@/types/db';
-import {
-  expenseBand,
-  revenueBand,
-} from '@/modules/accounting/services/gl/accountClassification';
-import {
-  buildIncomeStatementSubtypeDisclosure,
-  type DisclosureInputRow,
-} from './incomeStatementDisclosure';
-import { marginPct } from './marginPct';
 
 
 interface ReportLineItem {
@@ -58,14 +49,8 @@ async function fetchIncomeStatementRows(
   `) as DbRow[];
 
   const revenue: ReportLineItem[] = [];
-  const otherIncome: ReportLineItem[] = [];
   const costOfSales: ReportLineItem[] = [];
   const operatingExpenses: ReportLineItem[] = [];
-  const otherExpenses: ReportLineItem[] = [];
-  // Collected in the SAME loop that bands the lines, from the same rows over
-  // the same period, so the disclosure cannot disagree with the totals it sits
-  // under. See ./incomeStatementDisclosure.ts.
-  const disclosureRows: DisclosureInputRow[] = [];
 
   for (const r of rows) {
     const type = String(r.account_type);
@@ -73,73 +58,28 @@ async function fetchIncomeStatementRows(
     const debit = Number(r.total_debit);
     const credit = Number(r.total_credit);
 
-    const accountCode = String(r.account_code);
-    const accountName = String(r.account_name);
-
-    // Bands come from `accountClassification`, the same functions
-    // `aggregateFigures` uses. Deciding them here independently is what made
-    // the two surfaces report different gross profits (B75).
     if (type === 'revenue') {
       const amount = credit - debit;
       if (Math.abs(amount) > 0.001) {
-        const item = { accountCode, accountName, amount };
-        if (revenueBand(subtype) === 'other_income') otherIncome.push(item);
-        else revenue.push(item);
-        disclosureRows.push({ accountCode, accountName, accountType: 'revenue', accountSubtype: subtype, amount });
+        revenue.push({ accountCode: String(r.account_code), accountName: String(r.account_name), amount });
       }
     } else if (type === 'expense') {
       const amount = debit - credit;
       if (Math.abs(amount) > 0.001) {
-        const item = { accountCode, accountName, amount };
-        switch (expenseBand(subtype)) {
-          case 'cost_of_sales': costOfSales.push(item); break;
-          case 'other_expense': otherExpenses.push(item); break;
-          default: operatingExpenses.push(item); break;
-        }
-        disclosureRows.push({ accountCode, accountName, accountType: 'expense', accountSubtype: subtype, amount });
+        const item = { accountCode: String(r.account_code), accountName: String(r.account_name), amount };
+        if (subtype === 'cost_of_sales') costOfSales.push(item);
+        else operatingExpenses.push(item);
       }
     }
   }
 
   const totalRevenue = revenue.reduce((s, i) => s + i.amount, 0);
-  const totalOtherIncome = otherIncome.reduce((s, i) => s + i.amount, 0);
   const totalCostOfSales = costOfSales.reduce((s, i) => s + i.amount, 0);
-  const totalOperatingExpenses = operatingExpenses.reduce((s, i) => s + i.amount, 0);
-  const totalOtherExpenses = otherExpenses.reduce((s, i) => s + i.amount, 0);
-
-  // Gross profit is TRADING only — turnover less cost of sales. Other income is
-  // not trading revenue and must not reach it.
   const grossProfit = totalRevenue - totalCostOfSales;
-  // Operating profit puts other income ABOVE the line and finance cost and tax
-  // below it, matching `aggregateFigures` and `profit_and_loss`'s shipped
-  // description. An earlier cut of this file excluded other income here, which
-  // simply moved the B75 divergence from gross profit onto a line this change
-  // introduced — the same defect one row down.
-  const operatingProfit = grossProfit + totalOtherIncome - totalOperatingExpenses;
-  // Net profit is unchanged by the split, to the cent: every figure that moved
-  // was already inside the bottom line, just in the wrong band. That invariant
-  // is what makes this a reclassification rather than a restatement.
-  const netProfit = operatingProfit - totalOtherExpenses;
+  const totalOperatingExpenses = operatingExpenses.reduce((s, i) => s + i.amount, 0);
+  const netProfit = grossProfit - totalOperatingExpenses;
 
-  // The two margins the screen used to derive for itself. They are ratios of
-  // service figures and belong with the figures: the 96.6% gross margin a
-  // reader took off this statement was wrong because of how the bands were
-  // built, and a component deriving its own version hides that from every
-  // other surface. Null rather than 0 when there is no turnover — a margin on
-  // no revenue is undefined, not zero.
-  // `allowNegativeRevenue`: this service has guarded `totalRevenue !== 0` and
-  // computed through a negative since the field was added. See marginPct.ts.
-  const grossMarginPct = marginPct(grossProfit, totalRevenue, { allowNegativeRevenue: true });
-  const netMarginPct = marginPct(netProfit, totalRevenue, { allowNegativeRevenue: true });
-
-  return {
-    revenue, otherIncome, costOfSales, operatingExpenses, otherExpenses,
-    totalRevenue, totalOtherIncome, totalCostOfSales,
-    totalOperatingExpenses, totalOtherExpenses,
-    grossProfit, operatingProfit, netProfit,
-    grossMarginPct, netMarginPct,
-    subtypeDisclosure: buildIncomeStatementSubtypeDisclosure(disclosureRows),
-  };
+  return { revenue, costOfSales, operatingExpenses, totalRevenue, totalCostOfSales, grossProfit, totalOperatingExpenses, netProfit };
 }
 
 export async function getIncomeStatement(companyId: string,
@@ -162,37 +102,22 @@ export async function getIncomeStatement(companyId: string,
       projectId: opts.projectId,
       costCentreId: opts.costCentreId,
       revenue: current.revenue,
-      otherIncome: current.otherIncome,
       costOfSales: current.costOfSales,
       operatingExpenses: current.operatingExpenses,
-      otherExpenses: current.otherExpenses,
       totalRevenue: current.totalRevenue,
-      totalOtherIncome: current.totalOtherIncome,
       totalCostOfSales: current.totalCostOfSales,
-      totalOperatingExpenses: current.totalOperatingExpenses,
-      totalOtherExpenses: current.totalOtherExpenses,
       grossProfit: current.grossProfit,
-      operatingProfit: current.operatingProfit,
+      totalOperatingExpenses: current.totalOperatingExpenses,
       netProfit: current.netProfit,
-      grossMarginPct: current.grossMarginPct,
-      netMarginPct: current.netMarginPct,
-      subtypeDisclosure: current.subtypeDisclosure,
     };
 
     if (comparePeriod && prior) {
       report.comparativePeriod = comparePeriod;
       report.priorTotalRevenue = prior.totalRevenue;
-      report.priorTotalOtherIncome = prior.totalOtherIncome;
       report.priorTotalCostOfSales = prior.totalCostOfSales;
       report.priorGrossProfit = prior.grossProfit;
-      report.priorOperatingProfit = prior.operatingProfit;
       report.priorTotalOperatingExpenses = prior.totalOperatingExpenses;
-      report.priorTotalOtherExpenses = prior.totalOtherExpenses;
       report.priorNetProfit = prior.netProfit;
-      // The prior period has its own unclassified mix, so every variance
-      // column is a difference between two differently-banded numbers. One
-      // banner over the current period reads as though it qualified both.
-      report.priorSubtypeDisclosure = prior.subtypeDisclosure;
 
       const mergeLineItems = (curr: ReportLineItem[], prev: ReportLineItem[]) => {
         const priorMap = new Map(prev.map(p => [p.accountCode, p.amount]));
@@ -203,10 +128,8 @@ export async function getIncomeStatement(companyId: string,
         });
       };
       report.revenue = mergeLineItems(current.revenue, prior.revenue);
-      report.otherIncome = mergeLineItems(current.otherIncome, prior.otherIncome);
       report.costOfSales = mergeLineItems(current.costOfSales, prior.costOfSales);
       report.operatingExpenses = mergeLineItems(current.operatingExpenses, prior.operatingExpenses);
-      report.otherExpenses = mergeLineItems(current.otherExpenses, prior.otherExpenses);
     }
 
     return report;

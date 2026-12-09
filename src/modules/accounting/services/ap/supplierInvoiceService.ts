@@ -21,8 +21,6 @@ import type { VatType } from '../../types/gl.types';
 import { computeFingerprint } from '../capture/captureDeduplicationService';
 import { resolvePendingAlertForInvoice } from '../capture/alertResolutionService';
 import { mapInvoiceRow } from './supplierInvoiceQueryService';
-import type { PostingActorOpts } from '../gl/journalEntryMeta';
-import { DEFAULT_SUPPLIER_TAX_RATE } from '../../constants/supplierInvoiceDefaults';
 
 type Row = DbRow;
 
@@ -67,8 +65,6 @@ export async function createSupplierInvoice(
   companyId: string,
   input: SupplierInvoiceCreateInput,
   userId: string,
-  /** Migration 530 actor. Omitted by the REST route; the MCP tool supplies it. */
-  actor?: PostingActorOpts,
 ): Promise<SupplierInvoice> {
   try {
     // W1 (P2.1): negative quantities/prices produce negative documents.
@@ -80,7 +76,7 @@ export async function createSupplierInvoice(
         throw new Error(`Line "${item.description}": unit price cannot be negative`);
       }
     }
-    const invoiceTaxRate = input.taxRate ?? DEFAULT_SUPPLIER_TAX_RATE;
+    const invoiceTaxRate = input.taxRate ?? 15;
     let subtotal = 0;
     let totalTax = 0;
 
@@ -126,7 +122,7 @@ export async function createSupplierInvoice(
           total_amount, payment_terms, reference, project_id,
           cost_center_id, notes, created_by,
           currency_code, exchange_rate, functional_total,
-          duplicate_fingerprint, actor_type, actor_token_jti
+          duplicate_fingerprint
         ) VALUES (
           ${companyId}::UUID, ${input.invoiceNumber}, ${input.supplierId},
           ${input.purchaseOrderId || null}, ${input.grnId || null},
@@ -136,8 +132,7 @@ export async function createSupplierInvoice(
           ${input.projectId || null}, ${input.costCenterId || null},
           ${input.notes || null}, ${userId}::UUID,
           ${currencyCode}, ${exchangeRate}, ${functionalTotal},
-          ${fingerprint},
-          ${actor?.actorType ?? null}, ${actor?.actorTokenJti ?? null}
+          ${fingerprint}
         ) RETURNING *
       `) as Row[];
 

@@ -7,7 +7,6 @@
  */
 
 import type { NextApiRequest, NextApiResponse } from 'next';
-import { incomeStatementPackRows, NO_MARGIN_CELL } from '@/modules/accounting/services/reports/incomeStatementPackRows';
 import { withErrorHandler } from '@/lib/api-error-handler';
 import { apiResponse } from '@/lib/apiResponse';
 import { withAuth, type CompanyAuthedRequest, withWriteAccess } from '@/lib/auth';
@@ -18,6 +17,7 @@ import {
   buildReportPack,
   type PackType,
   type PackSection,
+  type ReportPackInput,
 } from '@/modules/accounting/services/reports/reportPackService';
 import {
   fmtZAR,
@@ -27,7 +27,7 @@ import {
   getCompanyDetailsFromCompany,
   type CompanyDetails,
 } from '@/modules/accounting/services/core/pdfShared';
-import { getReportPackInput } from '@/modules/accounting/services/reports/reportPackDataService';
+import { getIncomeStatement, getBalanceSheet } from '@/modules/accounting/services/reports/financialReportingService';
 import type { KPIScorecardItem } from '@/modules/accounting/services/reports/kpiScorecardService';
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -53,13 +53,38 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
     return apiResponse.badRequest(res, 'from and to dates are required');
   }
 
-  const [company, data] = await Promise.all([
+  const [isReport, bsReport, company] = await Promise.all([
+    getIncomeStatement(companyId, from, to, {}),
+    getBalanceSheet(companyId, to),
     getCompanyDetailsFromCompany(companyId),
-    getReportPackInput(companyId, '', from, to),
   ]);
 
-  // companyName is resolved after the figures, which do not need it.
-  data.companyName = company.name;
+  const revenue = isReport.totalRevenue;
+  const costOfSales = isReport.totalCostOfSales;
+  const operatingExpenses = isReport.totalOperatingExpenses;
+  const netProfit = isReport.netProfit;
+
+  const data: ReportPackInput = {
+    companyName: company.name,
+    period: `${from} to ${to}`,
+    revenue,
+    costOfSales,
+    operatingExpenses,
+    netProfit,
+    totalAssets: bsReport.totalAssets,
+    totalLiabilities: bsReport.totalLiabilities,
+    totalEquity: bsReport.totalEquity,
+    currentAssets: bsReport.assets
+      .filter(a => a.accountCode?.startsWith('1') && Number(a.accountCode) < 1200)
+      .reduce((s, a) => s + a.balance, 0),
+    currentLiabilities: bsReport.liabilities
+      .filter(a => a.accountCode?.startsWith('2') && Number(a.accountCode) < 2200)
+      .reduce((s, a) => s + a.balance, 0),
+    cash: 0,
+    accountsReceivable: 0,
+    accountsPayable: 0,
+    inventory: 0,
+  };
 
   const pack = buildReportPack(type as PackType, data, from, to);
 
@@ -75,11 +100,6 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
 // ── PDF generation ────────────────────────────────────────────────────────────
 const n = (v: unknown): number => (typeof v === 'number' ? v : parseFloat(String(v ?? '0')));
 const pct = (v: unknown): string => `${Number(n(v)).toFixed(1)}%`;
-
-/** The Margin column for one P&L row. Blank when the band has no margin,
- *  NO_MARGIN_CELL when turnover is not positive so there is none to take. */
-const marginCell = (margin: number | null | undefined): string =>
-  margin === undefined ? '' : margin === null ? NO_MARGIN_CELL : pct(margin);
 const getPrimaryRgb = (c: string) => { try { return hexToRgb(c); } catch { return TEAL; } };
 
 function renderSectionHeader(
@@ -115,12 +135,7 @@ function renderTable(doc: JsPDFDoc, autoTable: any, head: string[][], body: stri
   return (doc.lastAutoTable?.finalY ?? startY) + 8;
 }
 
-/**
- * Exported so the WIRING is testable — see `renderSectionHtml`'s note. The
- * jsPDF document and autoTable are injected, so a test can pass fakes and
- * assert on the rows this hands to the table.
- */
-export function renderSection(
+function renderSection(
   doc: JsPDFDoc,
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   autoTable: any,
@@ -146,12 +161,13 @@ export function renderSection(
         doc,
         autoTable,
         [['Item', 'Amount', 'Margin']],
-        // One row list, shared with the HTML pack — see incomeStatementPackRows.
-        // undefined = this band has no margin (blank cell); null = it has one
-        // in principle but turnover is not positive, so there is no margin to
-        // print. Coercing null to 0 here printed "0.0%" on a loss period.
-        incomeStatementPackRows(d as Record<string, unknown>).map(r =>
-          [r.label, fmtZAR(n(r.amount)), marginCell(r.margin)]),
+        [
+          ['Revenue', fmtZAR(n(d.revenue)), ''],
+          ['Cost of Sales', fmtZAR(n(d.costOfSales)), ''],
+          ['Gross Profit', fmtZAR(n(d.grossProfit)), pct(d.grossMargin)],
+          ['Operating Expenses', fmtZAR(n(d.operatingExpenses)), ''],
+          ['Net Profit', fmtZAR(n(d.netProfit)), pct(d.netMargin)],
+        ],
         y,
         margin,
       );

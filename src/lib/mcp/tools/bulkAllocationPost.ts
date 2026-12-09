@@ -10,42 +10,17 @@ import { withSavepoint } from '@/lib/neon';
 import { BulkAllocationLineError } from '../bulkAllocationLineError';
 import type { ResolvedLine } from './bulkAllocationPrepare';
 import { reasonForStatus, type SkippedLine } from './bulkAllocationSkip';
-import { prefetchAllocationVatFacts, type VatCoercionReason } from './allocationVatGuard';
 import { postAllocationLine } from './allocationLine';
-import type { McpToolContext } from '../types';
 
 export interface PostedLine {
   transaction_id: string;
   journal_entry_id: string;
-  /** Present only when a guard changed this line's VAT code before posting. */
-  vat_coerced?: { from: string; to: string; reason: VatCoercionReason };
-}
-
-/** One line whose VAT claim a guard dropped before it posted. */
-export interface CoercedVatLine {
-  index: number;
-  transaction_id: string;
-  from: string;
-  to: string;
-  /**
-   * `input_tax_denied` = s17(2)(a) entertainment. `no_supply` = no supply can
-   * arise on the account. `settlement` = the line settles a bill or an invoice
-   * that already accounted for the VAT. Aliased, not restated, so a new reason
-   * cannot be added to the guard and forgotten here.
-   */
-  reason: VatCoercionReason;
 }
 
 export interface PostedBatch {
   lines: PostedLine[];
   /** Rows that became unallocatable AFTER the pre-check — a lost race. */
   raced: SkippedLine[];
-  /**
-   * Lines that POSTED, but gross: a guard refused the VAT claim. Reported per
-   * batch because a caller reading only the summary would otherwise miss that
-   * 40 of its 500 lines did not do what it asked.
-   */
-  vatCoerced: CoercedVatLine[];
 }
 
 /**
@@ -154,24 +129,13 @@ export function safeLineDetail(err: unknown): string {
  *     unlocatable generic failure.
  */
 export async function postPreparedLines(
-  // ctx, not companyId + userId — see postAllocationLine: the token identity
-  // is part of what every posted line must record.
-  ctx: McpToolContext,
+  companyId: string,
+  userId: string,
   ordered: readonly ResolvedLine[],
   toolName: string,
 ): Promise<PostedBatch> {
-  // Two queries for the whole batch instead of two per line. Unbatched, a
-  // 500-line run of standard-coded account lines does up to 1,000 sequential
-  // SELECTs inside the savepoint loop below — and a salary batch is exactly
-  // that shape, so the worst case is the case this guard exists for.
-  const vatFacts = await prefetchAllocationVatFacts(
-    ctx.companyId, ordered.map(({ line }) => line.contraAccountId),
-  );
   const lines: PostedLine[] = [];
   const raced: SkippedLine[] = [];
-  // Per batch, not per line: a run that quietly dropped a claim on 40 of 500
-  // lines is exactly the thing a caller reading only the summary would miss.
-  const vatCoerced: CoercedVatLine[] = [];
 
   for (const { index, txId, line } of ordered) {
     // Sequential, not Promise.all: these share one pg connection, and
@@ -182,14 +146,12 @@ export async function postPreparedLines(
         // ≤31 chars for every index up to 499 — withSavepoint THROWS on a
         // longer name, which would fail the batch before it posted anything.
         `bulk_alloc_line_${index}`,
-        () => postAllocationLine(ctx, txId, line, toolName, vatFacts),
+        () => postAllocationLine(companyId, userId, txId, line, toolName),
       );
       lines.push({
         transaction_id: result.transactionId,
         journal_entry_id: result.journalEntryId,
-        ...(result.vatCoerced ? { vat_coerced: result.vatCoerced } : {}),
       });
-      if (result.vatCoerced) vatCoerced.push({ index, transaction_id: txId, ...result.vatCoerced });
     } catch (err) {
       const status = racedStatus(err);
       if (status !== null) {
@@ -208,5 +170,5 @@ export async function postPreparedLines(
     }
   }
 
-  return { lines, raced, vatCoerced };
+  return { lines, raced };
 }

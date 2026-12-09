@@ -4,7 +4,7 @@
  * Transfer between own bank accounts (creates balanced journal entry)
  */
 
-import { useState, useEffect, useCallback, useRef } from 'react';
+import { useState, useEffect, useCallback } from 'react';
 import { AppLayout } from '@/components/layout/AppLayout';
 import { ArrowLeftRight, Loader2, AlertCircle } from 'lucide-react';
 import { apiFetch } from '@/lib/apiFetch';
@@ -14,7 +14,6 @@ interface BankAccount {
   account_code: string;
   account_name: string;
 }
-interface PreparedTransfer { inputRevision: number; fromLabel: string; toLabel: string; intentId: string; requiresApproval: boolean; amount: string; currency: string; accountingDate: string }
 
 export default function BankTransfersPage() {
   const [bankAccounts, setBankAccounts] = useState<BankAccount[]>([]);
@@ -22,11 +21,7 @@ export default function BankTransfersPage() {
   const [toAccount, setToAccount] = useState('');
   const [amount, setAmount] = useState('');
   const [reference, setReference] = useState('');
-  const [transferDate, setTransferDate] = useState(new Intl.DateTimeFormat('en-CA', { timeZone: 'Africa/Johannesburg' }).format(new Date()));
-  const [prepared, setPrepared] = useState<PreparedTransfer | null>(null);
-  const inputRevision = useRef(0);
-  const invalidatePreparation = () => { inputRevision.current += 1; setPrepared(null); setApprovalId(''); };
-  const [approvalId, setApprovalId] = useState('');
+  const [transferDate, setTransferDate] = useState(new Date().toISOString().split('T')[0]);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [isLoading, setIsLoading] = useState(true);
   const [message, setMessage] = useState({ type: '', text: '' });
@@ -52,9 +47,6 @@ export default function BankTransfersPage() {
       setMessage({ type: 'error', text: 'Please fill all fields and select different accounts' });
       return;
     }
-    const revision = inputRevision.current;
-    const fromLabel = bankAccounts.find(account => account.id === fromAccount)?.account_name ?? fromAccount;
-    const toLabel = bankAccounts.find(account => account.id === toAccount)?.account_name ?? toAccount;
     setIsSubmitting(true);
     setMessage({ type: '', text: '' });
     try {
@@ -64,18 +56,16 @@ export default function BankTransfersPage() {
         body: JSON.stringify({
           fromAccountId: fromAccount,
           toAccountId: toAccount,
-          amount,
+          amount: parseFloat(amount),
           reference,
           transferDate,
         }),
       });
       const json = await res.json();
-      if (revision !== inputRevision.current) return;
       if (res.ok) {
-        const data = json.data;
-        if (!data?.intentId || !['prepared', 'approval_required'].includes(data.status)) throw new Error('Unexpected preparation response');
-        setPrepared({ ...data, inputRevision: revision, fromLabel, toLabel });
-        setMessage({ type: 'success', text: data.requiresApproval ? 'Transfer prepared; independent approval required.' : 'Transfer prepared. Review the details before posting.' });
+        setMessage({ type: 'success', text: 'Transfer completed — journal entry created' });
+        setAmount('');
+        setReference('');
       } else {
         setMessage({ type: 'error', text: json.message || 'Transfer failed' });
       }
@@ -84,23 +74,6 @@ export default function BankTransfersPage() {
     } finally {
       setIsSubmitting(false);
     }
-  };
-
-  const handlePost = async () => {
-    if (!prepared || prepared.inputRevision !== inputRevision.current || (prepared.requiresApproval && !approvalId.trim())) return;
-    setIsSubmitting(true);
-    try {
-      const res = await apiFetch('/api/accounting/bank-transfers', { method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ action: 'execute', intentId: prepared.intentId, ...(approvalId.trim() ? { approvalId: approvalId.trim() } : {}) }) });
-      const json = await res.json();
-      if (!res.ok) { setMessage({ type: 'error', text: json.message || 'Transfer could not be posted' }); return; }
-      if (json.data?.status !== 'posted' || !json.data.journalEntryId) throw new Error('Posting outcome unavailable');
-      setMessage({ type: 'success', text: `Transfer completed. Journal ${json.data.journalEntryId} posted.` });
-      setPrepared(null); setAmount(''); setReference('');
-      await loadBankAccounts();
-    } catch {
-      setMessage({ type: 'error', text: 'Posting outcome unavailable. Keep this prepared intent and check its status before retrying.' });
-    } finally { setIsSubmitting(false); }
   };
 
   return (
@@ -134,7 +107,7 @@ export default function BankTransfersPage() {
                   <label className="block text-sm font-medium text-[var(--ff-text-secondary)] mb-1">From Account</label>
                   <select
                     value={fromAccount}
-                    onChange={(e) => { invalidatePreparation(); setFromAccount(e.target.value); }}
+                    onChange={(e) => setFromAccount(e.target.value)}
                     className="w-full px-3 py-2 rounded-lg bg-[var(--ff-bg-tertiary)] border border-[var(--ff-border-light)] text-[var(--ff-text-primary)]"
                   >
                     <option value="">Select source account...</option>
@@ -152,7 +125,7 @@ export default function BankTransfersPage() {
                   <label className="block text-sm font-medium text-[var(--ff-text-secondary)] mb-1">To Account</label>
                   <select
                     value={toAccount}
-                    onChange={(e) => { invalidatePreparation(); setToAccount(e.target.value); }}
+                    onChange={(e) => setToAccount(e.target.value)}
                     className="w-full px-3 py-2 rounded-lg bg-[var(--ff-bg-tertiary)] border border-[var(--ff-border-light)] text-[var(--ff-text-primary)]"
                   >
                     <option value="">Select destination account...</option>
@@ -164,13 +137,13 @@ export default function BankTransfersPage() {
 
                 <div className="grid grid-cols-2 gap-4">
                   <div>
-                    <label className="block text-sm font-medium text-[var(--ff-text-secondary)] mb-1">Amount (account currency)</label>
+                    <label className="block text-sm font-medium text-[var(--ff-text-secondary)] mb-1">Amount (ZAR)</label>
                     <input
                       type="number"
                       step="0.01"
                       min="0"
                       value={amount}
-                      onChange={(e) => { invalidatePreparation(); setAmount(e.target.value); }}
+                      onChange={(e) => setAmount(e.target.value)}
                       className="w-full px-3 py-2 rounded-lg bg-[var(--ff-bg-tertiary)] border border-[var(--ff-border-light)] text-[var(--ff-text-primary)]"
                       placeholder="0.00"
                     />
@@ -180,7 +153,7 @@ export default function BankTransfersPage() {
                     <input
                       type="date"
                       value={transferDate}
-                      onChange={(e) => { invalidatePreparation(); setTransferDate(e.target.value); }}
+                      onChange={(e) => setTransferDate(e.target.value)}
                       className="w-full px-3 py-2 rounded-lg bg-[var(--ff-bg-tertiary)] border border-[var(--ff-border-light)] text-[var(--ff-text-primary)]"
                     />
                   </div>
@@ -191,7 +164,7 @@ export default function BankTransfersPage() {
                   <input
                     type="text"
                     value={reference}
-                    onChange={(e) => { invalidatePreparation(); setReference(e.target.value); }}
+                    onChange={(e) => setReference(e.target.value)}
                     className="w-full px-3 py-2 rounded-lg bg-[var(--ff-bg-tertiary)] border border-[var(--ff-border-light)] text-[var(--ff-text-primary)]"
                     placeholder="e.g. Inter-account transfer"
                   />
@@ -212,19 +185,8 @@ export default function BankTransfersPage() {
                   className="w-full px-4 py-2.5 bg-teal-600 hover:bg-teal-700 disabled:opacity-50 text-white rounded-lg flex items-center justify-center gap-2 text-sm font-medium"
                 >
                   {isSubmitting ? <Loader2 className="h-4 w-4 animate-spin" /> : <ArrowLeftRight className="h-4 w-4" />}
-                  Prepare Transfer
+                  Process Transfer
                 </button>
-                {prepared && <div className="space-y-3 text-sm text-[var(--ff-text-primary)]">
-                  <p>Prepared: {prepared.currency} {prepared.amount} on {prepared.accountingDate}</p>
-                  <p>Intent: {prepared.intentId}</p>
-                  <p>From {prepared.fromLabel} to {prepared.toLabel}</p>
-                  <label className="block">Approval reference{prepared.requiresApproval ? ' (required)' : ' (optional)'}
-                    <input value={approvalId} onChange={event => setApprovalId(event.target.value)}
-                      className="mt-1 w-full px-3 py-2 rounded-lg bg-[var(--ff-bg-tertiary)] border border-[var(--ff-border-light)]" />
-                  </label>
-                  <button onClick={handlePost} disabled={isSubmitting || (prepared.requiresApproval && !approvalId.trim())}
-                    className="w-full px-4 py-2.5 bg-teal-600 disabled:opacity-50 text-white rounded-lg">Post Prepared Transfer</button>
-                </div>}
               </div>
             </div>
           )}

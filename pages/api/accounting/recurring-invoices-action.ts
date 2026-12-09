@@ -1,5 +1,3 @@
-import {prepareRecurringInvoiceRun} from '@/modules/accounting/services/ar/recurringInvoiceControl';
-import {parseArActionOptions} from '@/modules/accounting/services/ar/arActionOptions';
 /**
  * Recurring Invoice Actions API
  * POST — pause, resume, cancel, generate
@@ -11,7 +9,6 @@ import { apiResponse } from '@/lib/apiResponse';
 import { withAuth, type AuthenticatedNextApiRequest, type CompanyAuthedRequest, withWriteAccess} from '@/lib/auth';
 import { withCsrf } from '@/lib/auth/withCsrf';
 import { log } from '@/lib/logger';
-import { assertTxUsable } from '@/lib/als';
 import {
   updateRecurringStatus,
   generateInvoiceFromRecurring,
@@ -39,12 +36,8 @@ async function handler(req: AuthenticatedNextApiRequest, res: NextApiResponse) {
       case 'cancel':
         await updateRecurringStatus(companyId, id, 'cancelled');
         return apiResponse.success(res, { status: 'cancelled' });
-      case 'prepare': {
-        const operation=await prepareRecurringInvoiceRun(companyId,id,userId);
-        return apiResponse.success(res,{operation});
-      }
       case 'generate': {
-        const invoiceId = await generateInvoiceFromRecurring(companyId, id, userId, parseArActionOptions(req.body));
+        const invoiceId = await generateInvoiceFromRecurring(companyId, id, userId);
         return apiResponse.success(res, { invoiceId });
       }
       default:
@@ -52,10 +45,6 @@ async function handler(req: AuthenticatedNextApiRequest, res: NextApiResponse) {
     }
   } catch (err) {
     log.error('Recurring invoice action failed', { error: err }, 'accounting-api');
-    // A 4xx is COMMITted by withAuth. That is right for a refusal, which writes
-    // nothing — but not when the failure poisoned the request transaction, so
-    // let that one through as a 500 and be rolled back.
-    assertTxUsable();
     return apiResponse.badRequestFromError(res, err, 'Action failed');
   }
 }

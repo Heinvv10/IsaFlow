@@ -1,8 +1,12 @@
-/** Tenant invocation history and separately retained financial replay receipts. */
+/**
+ * MCP tool-call audit + idempotency persistence (mcp_tool_calls, mig 507).
+ *
+ * Runs inside the request's app_user GUC context, so tenant RLS holds on
+ * every read/write here. Audit rows are append-only.
+ */
 import { createHash } from 'crypto';
 import { sql } from '@/lib/neon';
 import { log } from '@/lib/logger';
-import { storeIdempotentResult } from './idempotencyStore';
 import type { McpToolContext, McpToolResult } from './types';
 
 type Row = Record<string, unknown>;
@@ -52,10 +56,11 @@ export async function recordToolCall(row: {
   durationMs: number;
 }): Promise<void> {
   try {
-    if (row.status === 'ok' && row.idempotencyKey !== null) {
-      await storeIdempotentResult(row.ctx.companyId, row.tool, row.idempotencyKey, row.argsHash, row.result);
-    }
-    // Invocation history retention is independent of the immutable effect receipt.
+    // ON CONFLICT DO NOTHING on the partial idempotency index: a concurrent
+    // duplicate write (same company/tool/key) must not throw here — an
+    // unhandled unique-violation aborts the request tx and cascades into a
+    // failed COMMIT. Silently skipping the duplicate audit row is correct; the
+    // conflict is already surfaced to the caller by the replay/args-hash path.
     await sql`
       INSERT INTO mcp_tool_calls (
         company_id, user_id, token_jti, oauth_app_id,
@@ -68,20 +73,21 @@ export async function recordToolCall(row: {
         ${row.ctx.oauthAppId},
         ${row.tool},
         ${row.argsHash},
-        ${null},
+        ${row.idempotencyKey},
         ${row.status},
-        ${null}::jsonb,
+        ${JSON.stringify(row.result ?? null)}::jsonb,
         ${row.durationMs}
       )
+      ON CONFLICT (company_id, tool, idempotency_key) WHERE idempotency_key IS NOT NULL
+      DO NOTHING
     `;
   } catch (err) {
+    // Any other audit failure must not mask the tool result.
     log.error(
       'MCP audit: recordToolCall failed',
       { tool: row.tool, err: err instanceof Error ? err.message : String(err) },
       'mcp',
     );
-    // A successful keyed write must roll back when its durable receipt fails.
-    if (row.status === 'ok' && row.idempotencyKey !== null) throw err;
   }
 }
 
@@ -103,10 +109,11 @@ export async function findIdempotentReplay(
   argsHash: string,
 ): Promise<IdempotencyLookup> {
   const rows = (await sql`
-    SELECT result, args_hash FROM mcp_idempotency_results
+    SELECT result, args_hash FROM mcp_tool_calls
     WHERE company_id = ${companyId}::uuid
       AND tool = ${tool}
       AND idempotency_key = ${key}
+      AND status = 'ok'
     LIMIT 1
   `) as Row[];
   if (rows.length === 0) return { status: 'none' };

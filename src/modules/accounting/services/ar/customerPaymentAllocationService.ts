@@ -9,36 +9,19 @@ import { fmtDate } from '@/lib/fmtDate';
 import type { DbRow } from '@/lib/neon';
 import { log } from '@/lib/logger';
 import { createJournalEntry, postJournalEntry, reverseJournalEntry } from '../gl/journalEntryService';
-import { defaultHumanMeta, type PostingActorOpts } from '../gl/journalEntryMeta';
-import Decimal from 'decimal.js';
-import {resolveArAccounts} from '../controls/arControlAccounts';
-import {lockArPaymentSources} from '../controls/arSourceMaterial';
-import {registerGeneratedJournal} from '../controls/generatedJournalPermit';
-import type {ArParentControl} from './customerInvoiceFinancialEffect';
-import {mutateArInvoiceBalance} from './arInvoiceBalanceEffect';
+import { resolveUserUuid } from '../gl/journalEntryCrudService';
+import { defaultHumanMeta } from '../gl/journalEntryMeta';
+import { getSystemAccount } from '../gl/systemAccountResolver';
 import { getCustomerPaymentById } from './customerPaymentService';
 import type { CustomerPayment } from '../../types/ar.types';
 import type { JournalLineInput } from '../../types/gl.types';
 
-import {approveCustomerInvoice} from './customerInvoiceApprovalService';
-import {runArControlled,requireArControl,type ArApprovalOptions} from './arControlBoundary';
 type Row = DbRow;
 
-/**
- * @param opts.postingAgent Stamp for the DR Bank / CR AR journal this posts.
- *   Optional and last-positional so every existing caller keeps its current
- *   `human:<userId>` attribution; only callers that are NOT a human clicking
- *   Confirm (the MCP settle_by_contra tool) pass it. Without it
- *   `createJournalEntry` falls back to `defaultHumanMeta(userId)`, which
- *   affirmatively claims the token owner made the entry by hand and hides it
- *   from `list_agent_postings`. Mirrors postCustomerInvoiceToGL.
- */
-async function confirmCustomerPaymentEffect(
+export async function confirmCustomerPayment(
   companyId: string,
   id: string,
   userId: string,
-  opts: PostingActorOpts|undefined,
-  parentControl:ArParentControl,
 ): Promise<CustomerPayment> {
   try {
     const payment = await getCustomerPaymentById(companyId, id);
@@ -46,15 +29,11 @@ async function confirmCustomerPaymentEffect(
     if (payment.status !== 'draft') throw new Error(`Cannot confirm payment with status: ${payment.status}`);
 
     // Auto-post GL: DR Bank, CR Accounts Receivable
-    const ctx=requireArControl(companyId,userId),data=await lockArPaymentSources(ctx,id);
-    for(const allocation of data.allocations){
-      if(!allocation.invoice_journal_id||!['approved','sent','partially_paid','partial','paid'].includes(String(allocation.invoice_status)))throw new Error('Receipt allocation requires a posted invoice');
-      const [invoiceJournal]=await ctx.sql`SELECT status,reversed_at FROM gl_journal_entries WHERE company_id=${companyId}::uuid AND id=${String(allocation.invoice_journal_id)}::uuid FOR SHARE` as Array<{status:string;reversed_at:unknown}>;
-      if(!invoiceJournal||invoiceJournal.status!=='posted'||invoiceJournal.reversed_at)throw new Error('Receipt allocation requires a live posted invoice journal');
-      if(allocation.invoice_status==='cancelled'||new Decimal(String(allocation.invoice_total)).sub(String(allocation.invoice_paid)).lt(String(allocation.amount_allocated)))throw new Error('Payment allocation exceeds current invoice balance');
-    }
-    const accounts=await resolveArAccounts(ctx,payment.bankAccountId?['receivable']:['receivable','bank'],payment.bankAccountId?[payment.bankAccountId]:[]);
-    const arAccount=accounts.chosen.receivable!,bankAccount=payment.bankAccountId?accounts.explicit[0]!:accounts.chosen.bank!;
+    const arAccount = await getSystemAccount('receivable', companyId);
+    const bankAccount = payment.bankAccountId
+      ? ((await sql`SELECT id FROM gl_accounts WHERE id = ${payment.bankAccountId} AND company_id = ${companyId}`) as Row[])[0]
+      : await getSystemAccount('bank', companyId);
+    if (!bankAccount) throw new Error('Bank account not found');
 
     const lines: JournalLineInput[] = [
       { glAccountId: String(bankAccount.id), debit: payment.totalAmount, credit: 0,
@@ -64,20 +43,18 @@ async function confirmCustomerPaymentEffect(
     ];
 
     const je = await createJournalEntry(companyId, {
-      entryDate: parentControl.permit.accountingDate,
+      entryDate: payment.paymentDate,
       description: `Customer payment ${payment.paymentNumber}`,
       source: 'auto_payment',
-      sourceRecordId: id,
       lines,
-    }, userId, opts?.postingAgent ? { postingAgent: opts.postingAgent } : defaultHumanMeta(userId));
-    await registerGeneratedJournal(ctx,parentControl,je.id,'journal.post');
-    await postJournalEntry(companyId,je.id,userId,{parentControl});
+    }, userId);
+    await postJournalEntry(companyId, je.id, userId);
 
     // Update invoice balances and mark payment confirmed — runs on the ALS-bound
     // connection so the outer withAuth transaction provides atomicity.
     for (const alloc of payment.allocations) {
       const newPaid = alloc.amountAllocated;
-      await mutateArInvoiceBalance(ctx,alloc.invoiceId,parentControl,'payment_applied',()=>sql`
+      await sql`
         UPDATE customer_invoices
         SET amount_paid = amount_paid + ${newPaid},
             status = CASE
@@ -90,7 +67,7 @@ async function confirmCustomerPaymentEffect(
               ELSE paid_at
             END
         WHERE id = ${alloc.invoiceId}::UUID AND company_id = ${companyId}::UUID
-      `);
+      `;
     }
 
     const updatedRows = (await sql`
@@ -109,12 +86,11 @@ async function confirmCustomerPaymentEffect(
   }
 }
 
-async function cancelCustomerPaymentEffect(
+export async function cancelCustomerPayment(
   companyId: string,
   id: string,
   userId: string,
-  reason: string|undefined,
-  parentControl:ArParentControl,
+  reason?: string,
 ): Promise<CustomerPayment> {
   try {
     const payment = await getCustomerPaymentById(companyId, id);
@@ -123,31 +99,25 @@ async function cancelCustomerPaymentEffect(
       throw new Error(`Cannot cancel payment with status: ${payment.status}`);
     }
 
-    const ctx=requireArControl(companyId,userId);
-    const data=await lockArPaymentSources(ctx,id);
-    for(const allocation of data.allocations){
-      if(new Decimal(String(allocation.invoice_paid)).lt(String(allocation.amount_allocated)))throw new Error('Invoice balance cannot absorb the receipt cancellation');
-    }
     // Reverse GL journal entry
     if (payment.glJournalEntryId) {
-      await registerGeneratedJournal(ctx,parentControl,payment.glJournalEntryId,'journal.reverse');
-      await reverseJournalEntry(companyId,payment.glJournalEntryId,userId,{parentControl,reversalDate:parentControl.permit.accountingDate});
+      await reverseJournalEntry(companyId, payment.glJournalEntryId, userId);
     }
 
     // Reverse invoice balances + cancel payment — runs on the ALS-bound
     // connection so the outer withAuth transaction provides atomicity.
     for (const alloc of payment.allocations) {
-      await mutateArInvoiceBalance(ctx,alloc.invoiceId,parentControl,'payment_unapplied',()=>sql`
+      await sql`
         UPDATE customer_invoices
-        SET amount_paid = (amount_paid - ${alloc.amountAllocated}),
+        SET amount_paid = GREATEST(0, amount_paid - ${alloc.amountAllocated}),
             status = CASE
-              WHEN (amount_paid - ${alloc.amountAllocated}) <= 0.01 THEN 'approved'
-              WHEN (amount_paid - ${alloc.amountAllocated}) < total_amount THEN 'partially_paid'
+              WHEN GREATEST(0, amount_paid - ${alloc.amountAllocated}) <= 0.01 THEN 'approved'
+              WHEN GREATEST(0, amount_paid - ${alloc.amountAllocated}) < total_amount THEN 'partially_paid'
               ELSE status
             END,
-            paid_at = CASE WHEN (amount_paid - ${alloc.amountAllocated}) <= 0.01 THEN NULL ELSE paid_at END
+            paid_at = CASE WHEN GREATEST(0, amount_paid - ${alloc.amountAllocated}) <= 0.01 THEN NULL ELSE paid_at END
         WHERE id = ${alloc.invoiceId}::UUID AND company_id = ${companyId}
-      `);
+      `;
     }
 
     const cancelNote = reason ? ` [CANCELLED: ${reason}]` : ' [CANCELLED]';
@@ -173,10 +143,87 @@ async function cancelCustomerPaymentEffect(
  *   Approve (the MCP finalize_invoice tool) pass it. Mirrors the
  *   reverseJournalEntry / reverseReconciledTransaction opts pattern.
  */
-export async function postCustomerInvoiceToGL(companyId:string,invoiceId:string,userId:string,opts?:PostingActorOpts&ArApprovalOptions&{historicalImport?:boolean}):Promise<string>{
- if(opts?.historicalImport)throw new Error('Historical import requires an explicit persisted import authorization');
- const result=await approveCustomerInvoice(companyId,invoiceId,userId,opts);
- if(!result.glJournalEntryId)throw new Error('Customer invoice journal was not posted');return result.glJournalEntryId;
+export async function postCustomerInvoiceToGL(
+  companyId: string,
+  invoiceId: string,
+  userId: string,
+  opts?: { postingAgent?: string },
+): Promise<string> {
+  try {
+    const invRows = (await sql`
+      SELECT ci.*, c.name AS client_name
+      FROM customer_invoices ci LEFT JOIN customers c ON c.id = ci.client_id
+      WHERE ci.id = ${invoiceId}::UUID AND ci.company_id = ${companyId}::UUID
+    `) as Row[];
+    if (invRows.length === 0) throw new Error(`Invoice ${invoiceId} not found`);
+    const inv = invRows[0]!;
+
+    // Cancel NULLs gl_journal_entry_id after reversing the journal — without
+    // this status guard the backfill would re-post a fresh AR/Revenue/VAT
+    // journal for a cancelled document (the inverse of audit C1).
+    if (String(inv.status) === 'cancelled') {
+      throw new Error('Cannot post a cancelled invoice to GL');
+    }
+
+    if (inv.gl_journal_entry_id) return String(inv.gl_journal_entry_id);
+
+    const arAccount = await getSystemAccount('receivable', companyId);
+    const revenueAccount = await getSystemAccount('default_revenue', companyId);
+    const vatAccount = await getSystemAccount('vat_output', companyId);
+
+    const lines: JournalLineInput[] = [
+      { glAccountId: arAccount.id, debit: Number(inv.total_amount), credit: 0,
+        description: `AR: ${inv.invoice_number}` },
+      { glAccountId: revenueAccount.id, debit: 0, credit: Number(inv.subtotal),
+        description: `Revenue: ${inv.invoice_number}` },
+    ];
+
+    if (Number(inv.tax_amount) > 0) {
+      lines.push({
+        glAccountId: vatAccount.id, debit: 0, credit: Number(inv.tax_amount),
+        description: `VAT Output: ${inv.invoice_number}`,
+      });
+    }
+
+    // pg returns DATE columns as JS Date objects at LOCAL midnight — on this
+    // UTC+2 server toISOString() rolls the date back a day, so every
+    // auto_invoice journal was dated one day before its invoice (baseline
+    // finding N4). fmtDate uses local getters and handles both shapes.
+    const entryDate = fmtDate(inv.invoice_date);
+    // sourceDocumentId FKs to captured_documents(id) — not customer_invoices.
+    // The invoice↔JE link is maintained via customer_invoices.gl_journal_entry_id
+    // below.
+    const je = await createJournalEntry(companyId, {
+      entryDate,
+      description: `Customer invoice ${inv.invoice_number}`,
+      source: 'auto_invoice',
+      lines,
+    }, userId, opts?.postingAgent ? { postingAgent: opts.postingAgent } : defaultHumanMeta(userId));
+
+    const safeUserId = await resolveUserUuid(userId);
+
+    // Use the ALS-bound connection (plain `sql`) rather than withTransaction.
+    // withTransaction gets a fresh pool connection that can't see the invoice
+    // INSERT when we're nested inside an outer request transaction (e.g. the
+    // admin Sage commit handler), so the link-back UPDATE silently matched
+    // 0 rows. Same-connection queries participate in the outer tx and see
+    // the invoice row.
+    await sql`
+      UPDATE gl_journal_entries
+      SET status = 'posted', posted_by = ${safeUserId}::UUID, posted_at = NOW()
+      WHERE id = ${je.id}::UUID AND company_id = ${companyId}
+    `;
+    await sql`
+      UPDATE customer_invoices SET gl_journal_entry_id = ${je.id}::UUID
+      WHERE id = ${invoiceId}::UUID AND company_id = ${companyId}::UUID
+    `;
+
+    log.info('Posted customer invoice to GL', { invoiceId, journalEntryId: je.id }, 'accounting');
+    return je.id;
+  } catch (err) {
+    log.error('Failed to post customer invoice to GL', { invoiceId, error: err }, 'accounting');
+    throw err;
+  }
 }
 
 // ── Private mapper ────────────────────────────────────────────────────────────
@@ -204,13 +251,4 @@ function mapPaymentRow(row: Row): CustomerPayment {
     clientName: row.client_name ? String(row.client_name) : undefined,
     allocatedAmount: row.allocated_amount !== undefined ? Number(row.allocated_amount) : 0,
   };
-}
-
-export async function confirmCustomerPayment(companyId:string,id:string,userId:string,opts?:PostingActorOpts&ArApprovalOptions):Promise<CustomerPayment>{
- const parent={entityType:'customer_payment',entityId:id,operation:'customer_payment.confirm'} as const;
- return runArControlled(companyId,userId,parent,opts,permit=>confirmCustomerPaymentEffect(companyId,id,userId,opts,{permit,parent}));
-}
-export async function cancelCustomerPayment(companyId:string,id:string,userId:string,reason?:string,opts?:ArApprovalOptions&{reversalDate?:string}):Promise<CustomerPayment>{
- const parent={entityType:'customer_payment',entityId:id,operation:'customer_payment.cancel',...(opts?.reversalDate===undefined?{}:{reversalDate:opts.reversalDate})} as const;
- return runArControlled(companyId,userId,parent,opts,permit=>cancelCustomerPaymentEffect(companyId,id,userId,reason,{permit,parent}));
 }

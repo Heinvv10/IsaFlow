@@ -10,8 +10,6 @@ import { updateSession } from './migrationService';
 import type { ImportResult, MigrationError } from './migrationService';
 import type { GLAccountType } from '../../types/gl.types';
 import type { DbRow } from '@/types/db';
-import { GL_ACCOUNT_SUBTYPES_BY_TYPE } from '../../types/glAccountSubtypes';
-import { subtypeErrorFor, defaultIncomeStatementSubtype } from '../gl/accountSubtypeRules';
 
 
 export interface AccountImportRow {
@@ -36,50 +34,6 @@ export interface SystemAccountMap {
   admin_expense: string;
 }
 
-const SYSTEM_MAP_KEYS: readonly (keyof SystemAccountMap)[] = [
-  'bank', 'receivable', 'payable', 'vat_input', 'vat_output', 'retained_earnings',
-  'default_revenue', 'default_expense', 'admin_expense',
-];
-
-/**
- * The map arrives as raw request JSON. Its keys become `account_subtype` and
- * its values are flagged `is_system_account = true` verbatim, and the
- * resolver hands those rows to every auto-posting path — so an unknown key,
- * or a mapped account whose type cannot carry the role (an expense account as
- * vat_input), must refuse the whole import BEFORE any row is written.
- * Returns the refusals; empty means proceed.
- */
-export function validateSystemAccountMap(
-  map: Record<string, unknown>,
-  accounts: readonly AccountImportRow[],
-): MigrationError[] {
-  const errors: MigrationError[] = [];
-  const byCode = new Map(accounts.map((a) => [a.accountCode, a]));
-  for (const [key, code] of Object.entries(map)) {
-    if (!(SYSTEM_MAP_KEYS as readonly string[]).includes(key)) {
-      errors.push({ step: 'coa', row: -1, field: `systemAccountMap.${key}`, message: `Unknown system account role "${key}"` });
-      continue;
-    }
-    if (typeof code !== 'string' || !code.trim()) {
-      errors.push({ step: 'coa', row: -1, field: `systemAccountMap.${key}`, message: 'Account code is required' });
-      continue;
-    }
-    const acct = byCode.get(code);
-    if (!acct) {
-      errors.push({ step: 'coa', row: -1, field: `systemAccountMap.${key}`, message: `Account ${code} is not in this import` });
-      continue;
-    }
-    const allowed = GL_ACCOUNT_SUBTYPES_BY_TYPE[acct.accountType] as readonly string[] | undefined;
-    if (!allowed?.includes(key)) {
-      errors.push({
-        step: 'coa', row: -1, field: `systemAccountMap.${key}`,
-        message: `Account ${code} is ${acct.accountType}; the ${key} role needs one of: ${Object.entries(GL_ACCOUNT_SUBTYPES_BY_TYPE).filter(([, v]) => (v as readonly string[]).includes(key)).map(([t]) => t).join(', ')}`,
-      });
-    }
-  }
-  return errors;
-}
-
 // ── Public API ───────────────────────────────────────────────────────────────
 
 export async function importChartOfAccounts(
@@ -91,14 +45,6 @@ export async function importChartOfAccounts(
   const errors: MigrationError[] = [];
   let imported = 0;
   let skipped = 0;
-
-  // Refuse before the first write: a bad map is a fault in the request, and
-  // half an import with a mis-flagged system account is worse than none.
-  const mapErrors = validateSystemAccountMap(systemAccountMap as unknown as Record<string, unknown>, accounts);
-  if (mapErrors.length > 0) {
-    log.warn('COA import refused: invalid system account map', { companyId, errors: mapErrors }, 'migration');
-    return { imported: 0, skipped: accounts.length, errors: mapErrors };
-  }
 
   // Sort: accounts without parents first, then those with parents (preserves hierarchy)
   const sorted = [...accounts.filter(a => !a.parentCode), ...accounts.filter(a => a.parentCode)];
@@ -121,34 +67,8 @@ export async function importChartOfAccounts(
       }
 
       const subtypeEntry = Object.entries(systemAccountMap).find(([, code]) => code === acct.accountCode);
+      const accountSubtype = subtypeEntry ? subtypeEntry[0] : (acct.accountSubtype ?? null);
       const isSystem = subtypeEntry != null;
-      // What the row itself said. Stays NULL when it said nothing, so that a
-      // re-import never overwrites a classification someone made by hand.
-      const explicitSubtype = subtypeEntry ? subtypeEntry[0] : (acct.accountSubtype || null);
-      let accountSubtype = explicitSubtype;
-      // A revenue/expense row with no subtype is imported under the type's
-      // default and SAID SO, rather than skipped: the alternative strands
-      // every income-statement code the opening balances reference.
-      if (!isSystem && !accountSubtype) {
-        const fallback = defaultIncomeStatementSubtype(acct.accountType);
-        if (fallback) {
-          accountSubtype = fallback;
-          errors.push({ step: 'coa', row: i, field: 'accountSubtype',
-            message: `No subtype given; imported as ${fallback} (an existing classification is kept). Reclassify cost-of-sales accounts before reporting.` });
-        }
-      }
-      // A row's own subtype goes through the same gate as every other write
-      // path (createAccount, reclassifyAccount, the MCP tools): unknown values
-      // behave like NULL downstream, and a reserved one would sit beside the
-      // real system account. The mapped system rows are set by the map, not here.
-      if (!isSystem) {
-        const subtypeError = subtypeErrorFor({ accountType: acct.accountType }, accountSubtype);
-        if (subtypeError) {
-          errors.push({ step: 'coa', row: i, field: 'accountSubtype', message: subtypeError });
-          skipped++;
-          continue;
-        }
-      }
 
       await sql`
         INSERT INTO gl_accounts (
@@ -171,7 +91,7 @@ export async function importChartOfAccounts(
         ON CONFLICT (company_id, account_code) DO UPDATE SET
           account_name      = EXCLUDED.account_name,
           account_type      = EXCLUDED.account_type,
-          account_subtype   = COALESCE(${explicitSubtype}, gl_accounts.account_subtype, EXCLUDED.account_subtype),
+          account_subtype   = COALESCE(EXCLUDED.account_subtype, gl_accounts.account_subtype),
           normal_balance    = EXCLUDED.normal_balance,
           description       = COALESCE(EXCLUDED.description, gl_accounts.description),
           is_system_account = EXCLUDED.is_system_account OR gl_accounts.is_system_account
@@ -184,28 +104,8 @@ export async function importChartOfAccounts(
     }
   }
 
-  // The map is the company's statement of which account holds each role, so
-  // it is EXCLUSIVE: any other row still flagged for that role is demoted
-  // first. Without this a re-import that maps a role to a new code left the
-  // old system row in place — two rows for one role, the resolver choosing
-  // between them, which is exactly how the Sage SYS-* controls came to sit
-  // beside the seeded chart in production (migration 525).
-  // A demoted revenue/expense row is NOT cleared to NULL — that would put an
-  // income-statement account back into the unbanded state the creation and
-  // edit gates refuse — it falls to the type's default and stays classified.
+  // Enforce system account subtype + flag for explicitly mapped accounts
   for (const [subtype, accountCode] of Object.entries(systemAccountMap)) {
-    await sql`
-      UPDATE gl_accounts
-      SET is_system_account = false,
-          account_subtype = CASE account_type
-            WHEN 'revenue' THEN 'revenue'
-            WHEN 'expense' THEN 'operating_expense'
-            ELSE NULL END
-      WHERE company_id = ${companyId}::UUID
-        AND account_subtype = ${subtype}
-        AND is_system_account = true
-        AND account_code <> ${accountCode}
-    `;
     await sql`
       UPDATE gl_accounts
       SET account_subtype = ${subtype}, is_system_account = true
@@ -213,7 +113,7 @@ export async function importChartOfAccounts(
     `;
   }
 
-  clearSystemAccountCache(companyId);
+  clearSystemAccountCache();
 
   await updateSession(sessionId, companyId, {
     coaRecordsImported: imported,

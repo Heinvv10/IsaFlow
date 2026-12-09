@@ -18,9 +18,7 @@ export type ProposalKind =
   | 'ar_untied'
   | 'ap_untied'
   | 'vat_unreviewed'
-  | 'tb_unbalanced'
-  | 'opening_balance_residual'
-  | 'orphan_period_journals';
+  | 'tb_unbalanced';
 
 export type ProposalActionType = 'auto_post' | 'advisory';
 

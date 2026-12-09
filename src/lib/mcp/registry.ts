@@ -2,8 +2,8 @@
  * MCP tool registry — the security fence for every tools/call.
  *
  * call() order is the invariant (proven by tests, not convention):
- *   durable admission → resolve tool → scope check → write:post check → idempotency-key presence
- *   → current authority → replay lookup → handler → transactional receipt → observed COMMIT.
+ *   resolve tool → scope check → write:post check → idempotency-key presence
+ *   → replay lookup → handler → audit.
  * Rejections happen BEFORE the handler runs and are audited as 'rejected'.
  * Handler errors return a GENERIC message — never stack traces or SQL.
  */
@@ -13,15 +13,6 @@ import type { McpTool, McpToolContext, McpToolResult } from './types';
 import { acquireIdempotencyLock, findIdempotentReplay, hashArgs, recordToolCall } from './audit';
 import { debitForTool, refundForTool } from './flowMetering';
 import { BulkAllocationLineError, bulkAllocationLineErrorText } from './bulkAllocationLineError';
-import { BankLineDirectionError, bankLineDirectionErrorText } from './bankLineDirectionError';
-import {
-  MissingSystemAccountError,
-  missingSystemAccountText,
-} from '@/modules/accounting/services/gl/systemAccountKeys';
-import { insufficientScopeMessage } from './scopeRemediation';
-import { assertCurrentToolAuthority } from './currentToolAuthority';
-import { validateToolArguments } from './inputValidation';
-import {withMcpInvocation,type MarkInvocation} from './invocationBoundary';
 
 /**
  * The SAVEPOINT name a write tool runs under.
@@ -34,18 +25,12 @@ import {withMcpInvocation,type MarkInvocation} from './invocationBoundary';
  * the truncated names stay distinct, which is what stops one tool releasing
  * another's savepoint.
  */
-import { COMPANY_ASSERT_PROPERTY, assertCompanyMatches } from './companyAssert';
-
 export function savepointNameFor(toolName: string): string {
   return `mcp_${toolName}`.slice(0, 31);
 }
 
 function errorResult(text: string): McpToolResult {
   return { content: [{ type: 'text', text }], isError: true };
-}
-
-class HandlerRefusal extends Error {
-  constructor(readonly result:McpToolResult){super('Tool refused');}
 }
 
 const GENERIC_FAILURE = 'The operation failed. Please try again or contact support.';
@@ -60,16 +45,11 @@ export class McpRegistry {
     this.tools.set(tool.name, tool);
   }
 
-  /**
-   * The optional `company_id` assertion is injected HERE rather than written
-   * into each tool's schema, so a new write tool cannot ship without it. It is
-   * a guard, never a selector — see companyAssert.ts.
-   */
   getManifest(): Array<{ name: string; description: string; inputSchema: Record<string, unknown> }> {
     return [...this.tools.values()].map((t) => ({
       name: t.name,
       description: t.description,
-      inputSchema: t.write ? withCompanyAssert(t.inputSchema) : t.inputSchema,
+      inputSchema: t.inputSchema,
     }));
   }
 
@@ -83,12 +63,8 @@ export class McpRegistry {
     args: Record<string, unknown>,
     ctx: McpToolContext,
   ): Promise<McpToolResult> {
-    return withMcpInvocation(name,args,mark=>this.callAdmitted(name,args,ctx,mark));
-  }
-
-  private async callAdmitted(name:string,args:Record<string,unknown>,ctx:McpToolContext,mark:MarkInvocation):Promise<McpToolResult> {
     const started = Date.now();
-    let argsHash = hashArgs({ invalidArguments: true });
+    const argsHash = hashArgs(args);
 
     const reject = async (text: string, idempotencyKey: string | null): Promise<McpToolResult> => {
       await recordToolCall({
@@ -102,10 +78,7 @@ export class McpRegistry {
     if (!tool) return reject(`Unknown tool: ${name}`, null);
 
     if (tool.scope && !ctx.scopes.includes(tool.scope)) {
-      // A scope added after tokens were minted is missing from every existing
-      // connection, so this reply is the whole user experience of that change:
-      // it has to say what to do, not merely what failed. See scopeRemediation.
-      return reject(insufficientScopeMessage(tool.scope), null);
+      return reject(`Insufficient scope: this tool requires ${tool.scope}`, null);
     }
 
     if (tool.requiresPost && !ctx.scopes.includes('write:post')) {
@@ -115,35 +88,11 @@ export class McpRegistry {
       );
     }
 
-    const validated = validateToolArguments(tool, args);
-    if (!validated.ok) return reject(validated.message, null);
-    args = validated.args;
-    argsHash = hashArgs(args);
-
-    try { await assertCurrentToolAuthority(tool, ctx); }
-    catch { return reject('Current permissions do not allow this operation.', null); }
-
-    // Assert-only company guard. Runs before the idempotency-key check so a
-    // mismatch never burns a key, and before any handler so nothing is
-    // written. Applied to writes only: a read against the wrong company
-    // returns that company's data, which is visible and self-correcting,
-    // whereas a write is not.
-    if (tool.write) {
-      const mismatch = assertCompanyMatches(args, ctx.companyId);
-      if (mismatch) return reject(mismatch.content[0]!.text, null);
-    }
-
     const rawKey = args.idempotency_key;
-    const suppliedKey =
-      typeof rawKey === 'string' && rawKey.trim() ? rawKey.trim() : null;
-    // A per-user tool's key is namespaced by the caller, so two staff members
-    // reusing the same natural key do not collide — see McpTool.perUserIdempotency.
-    // Everything downstream (lock, replay, audit) uses this composed value, so
-    // the existing unique index does the enforcing.
     const idempotencyKey =
-      suppliedKey && tool.perUserIdempotency ? `u:${ctx.userId}:${suppliedKey}` : suppliedKey;
+      typeof rawKey === 'string' && rawKey.trim() ? rawKey.trim() : null;
 
-    if (tool.write && !suppliedKey) {
+    if (tool.write && !idempotencyKey) {
       return reject('idempotency_key is required for write operations', null);
     }
 
@@ -157,7 +106,6 @@ export class McpRegistry {
         log.info('MCP: idempotent replay served', { tool: name, companyId: ctx.companyId }, 'mcp');
         // Stored results may carry registry-internal flags (billable) — strip on replay too.
         const { billable: _b, wroteNothing: _w, ...replayWire } = replay.result;
-        mark({status:'replay',reportedWrite:false,reasonCode:'REPLAY'});
         return replayWire;
       }
       if (replay.status === 'conflict') {
@@ -174,9 +122,22 @@ export class McpRegistry {
     // would be a second at-rest copy of financial data with no use.
     const runAndAudit = async (): Promise<McpToolResult> => {
       const result = await tool.handler(args, ctx);
-      // Refusals are not replayable; successful dry runs also leave the key free.
+      // A handler REFUSAL is audited as 'rejected' with a NULL key, never as a
+      // replayable 'ok'. Same reasoning as the insufficient-Flows and
+      // handler-throw paths below: the partial unique index is
+      // (company_id, tool, idempotency_key) with no status column and
+      // recordToolCall does ON CONFLICT DO NOTHING, so a row carrying the real
+      // key permanently occupies that slot.
+      //
+      // Stored under the key instead, a refusal replays FOREVER. Most of these
+      // refusals are state-dependent, not argument-dependent — "Not found" for
+      // a batch that had not committed yet, "Transaction already allocated",
+      // an ownership check racing a customer being created. Once the state is
+      // fixed the identical call is still correct, and the agent (which chose
+      // one key per logical operation) would get the stale error back with no
+      // way to tell it apart from a fresh one. Nothing is lost by re-running:
+      // a refusal wrote nothing, so there is no duplicate to protect against.
       const refused = result.isError === true;
-      if(tool.write && refused)throw new HandlerRefusal(result);
       // A success that wrote nothing (a dry run) must not occupy the key
       // either: the real call that follows carries the same intent and the same
       // natural key, and would otherwise be served the dry run's "posted: 0"
@@ -200,7 +161,14 @@ export class McpRegistry {
     // again would bill twice for one operation.
     const debit = await debitForTool(ctx.companyId, name, args);
     if (!debit.ok) {
-      // Insufficient funds never consume the immutable result key.
+      // Audited WITHOUT the idempotency key, deliberately. The partial unique
+      // index is (company_id, tool, idempotency_key) with no status column, and
+      // recordToolCall does ON CONFLICT DO NOTHING — so a 'rejected' row here
+      // would permanently occupy the key. The later successful call's 'ok' row
+      // would be silently dropped, and findIdempotentReplay (which matches only
+      // status='ok') would never see it again: every retry of that key would
+      // re-run the handler, creating duplicate documents and duplicate debits.
+      // Running out of Flows must not burn the key.
       return reject(
         `Insufficient Flows: ${name} costs ${debit.required} and the wallet holds ${debit.balance}. Top up to continue.`,
         null,
@@ -229,57 +197,42 @@ export class McpRegistry {
       }
       // Both flags are registry-internal — never put them on the wire.
       const { billable: _billable, wroteNothing: _wroteNothing, ...wire } = result;
-      mark({status:result.isError===true?'rejected':'ok',reportedWrite:tool.write&&result.isError!==true&&result.wroteNothing!==true,
-        reasonCode:result.isError===true?'TOOL_REJECTED':'SUCCESS'});
       return wire;
     } catch (err) {
-      const refused=err instanceof HandlerRefusal;
-      mark({status:refused?'rejected':'error',reportedWrite:false,reasonCode:refused?'TOOL_REJECTED':'HANDLER_ERROR'});
-      if(!refused)log.error(
+      log.error(
         'MCP tool handler failed',
-        { tool: name, companyId: ctx.companyId },
+        { tool: name, companyId: ctx.companyId, err: err instanceof Error ? err.message : String(err) },
         'mcp',
       );
       if (debit.handle) await refundForTool(ctx.companyId, debit.handle);
-      // Error history remains independent of successful idempotency receipts.
+      // Audited WITHOUT the idempotency key — same reasoning as the
+      // insufficient-Flows reject above. The partial unique index is
+      // (company_id, tool, idempotency_key) and recordToolCall does
+      // ON CONFLICT DO NOTHING, so an 'error' row carrying the real key
+      // permanently occupies that slot: the retry's successful 'ok' row is
+      // silently dropped, and because findIdempotentReplay matches only
+      // status='ok', every later retry of that key re-runs the handler instead
+      // of replaying. A failed call must not burn the key.
+      //
+      // This became reachable for finalize_invoice once it stopped swallowing
+      // its GL failures (a swallowed error returned an isError envelope and
+      // never reached this catch at all).
       await recordToolCall({
         ctx, tool: name, argsHash, idempotencyKey: null,
-        status: refused?'rejected':'error', result: null, durationMs: Date.now() - started,
+        status: 'error', result: null, durationMs: Date.now() - started,
       });
-      if(err instanceof HandlerRefusal){
-        const {billable:_billable,wroteNothing:_wroteNothing,...wire}=err.result;
-        return wire;
-      }
-      // A line-specific refusal contains only safe caller-owned input.
+      // A BATCH tool that failed on one identifiable line is the one case where
+      // GENERIC_FAILURE is the wrong answer. "The operation failed" tells an
+      // agent holding 124 lines nothing it can act on — the pilot bisected such
+      // a batch by hand. The line index and its transaction id are the agent's
+      // OWN input, so naming them leaks nothing, and the message the tool built
+      // is already free of SQL and stack. Everything else about this path is
+      // unchanged: rolled back by the savepoint, refunded, audited 'error' with
+      // a NULL key so the retry is not burned.
       if (err instanceof BulkAllocationLineError) {
         return errorResult(bulkAllocationLineErrorText(name, err));
-      }
-      // Missing system-account errors are already safe and actionable.
-      if (err instanceof MissingSystemAccountError) {
-        return errorResult(missingSystemAccountText(name, err));
-      }
-      // A line whose sign contradicts the invoice it names is the third. The
-      // refusal has to say WHICH way to go — drop invoice_id and it posts as a
-      // refund — because "the operation failed" on a payload the agent believes
-      // is a routine settlement invites the retry that keeps failing. Nothing
-      // in the message but the caller's own transaction id.
-      if (err instanceof BankLineDirectionError) {
-        return errorResult(bankLineDirectionErrorText(name, err));
       }
       return errorResult(GENERIC_FAILURE);
     }
   }
-}
-
-/**
- * Add the optional `company_id` assertion to a write tool's schema without
- * mutating the tool's own object (the manifest is rebuilt per request, and the
- * tool records are shared).
- */
-function withCompanyAssert(schema: Record<string, unknown>): Record<string, unknown> {
-  const properties = (schema.properties ?? {}) as Record<string, unknown>;
-  // A tool that already declares company_id keeps its own definition — nothing
-  // does today, and the drift test asserts none starts.
-  if ('company_id' in properties) return schema;
-  return { ...schema, properties: { ...properties, ...COMPANY_ASSERT_PROPERTY } };
 }

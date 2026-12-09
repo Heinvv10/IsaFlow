@@ -26,14 +26,9 @@ vi.mock('@/modules/accounting/services/gl/journalEntryCrudService', () => ({
   resolveUserUuid: vi.fn(async (u: string) => u),
   mapEntryRow: vi.fn((r: unknown) => r),
 }));
-// actorMeta is REAL here: the two tests below assert what the contra is
-// stamped with, and mocking the very function that assembles that stamp would
-// make them pass whatever it does.
-vi.mock('@/modules/accounting/services/gl/journalEntryMeta', async () => {
-  const actual = await vi.importActual<typeof import('@/modules/accounting/services/gl/journalEntryMeta')>(
-    '@/modules/accounting/services/gl/journalEntryMeta');
-  return { ...actual, defaultHumanMeta: vi.fn(() => ({ postingAgent: 'human' })) };
-});
+vi.mock('@/modules/accounting/services/gl/journalEntryMeta', () => ({
+  defaultHumanMeta: vi.fn(() => ({ postingAgent: 'human' })),
+}));
 // reverseJournalEntry asks whether the ORIGINAL entry's period is still open,
 // to decide whether the contra can carry the original date. Mocked so this
 // suite keeps asserting reversal SEMANTICS against a fixed `sql` call sequence;
@@ -95,27 +90,6 @@ function joinSql(call: unknown[]): string {
 beforeEach(() => vi.clearAllMocks());
 
 describe('reverseJournalEntry — semantics', () => {
-  it.each([
-    ['66666666-6666-6666-6666-666666666666', '77777777-7777-7777-7777-777777777777'],
-    [undefined, undefined],
-  ])('preserves each line business unit when reversing (%s, %s)', async (firstBu, secondBu) => {
-    const original = originalEntry();
-    const lines = original.lines.map((line, i) => ({ ...line, buId: i === 0 ? firstBu : secondBu }));
-    mockGetById.mockResolvedValueOnce({ ...original, lines }).mockResolvedValueOnce(contraEntryDraft());
-    mockCreate.mockResolvedValueOnce({ id: REVERSAL_ID });
-    mockSql.mockResolvedValueOnce([{ status: 'open' }]).mockResolvedValueOnce([])
-      .mockResolvedValueOnce([{ status: 'posted' }]).mockResolvedValueOnce([]).mockResolvedValueOnce([]);
-
-    await reverseJournalEntry(COMPANY_ID, ENTRY_ID, USER_ID);
-
-    const input = mockCreate.mock.calls[0]![1] as { lines: typeof lines };
-    expect(input.lines.map(line => line.buId)).toEqual([firstBu, secondBu]);
-    for (let i = 0; i < lines.length; i++) {
-      expect(input.lines[i]!.debit).toBe(lines[i]!.credit);
-      expect(input.lines[i]!.credit).toBe(lines[i]!.debit);
-    }
-  });
-
   it('marks the original with reversed_at metadata and does NOT flip its status', async () => {
     mockGetById
       .mockResolvedValueOnce(originalEntry()) // reverseJournalEntry: load original
@@ -125,8 +99,6 @@ describe('reverseJournalEntry — semantics', () => {
     // then reverseJournalEntry's two link-back UPDATEs.
     mockSql
       .mockResolvedValueOnce([{ status: 'open' }])
-      // postJournalEntry's inactive-account guard: none on the contra
-      .mockResolvedValueOnce([])
       .mockResolvedValueOnce([{ entry_number: 'JE-2026-00002', status: 'posted' }])
       .mockResolvedValueOnce([])
       .mockResolvedValueOnce([]);
@@ -170,8 +142,6 @@ describe('reverseJournalEntry — contra attribution', () => {
     mockCreate.mockResolvedValueOnce({ id: REVERSAL_ID, entryNumber: 'JE-2026-00002' });
     mockSql
       .mockResolvedValueOnce([{ status: 'open' }])
-      // postJournalEntry's inactive-account guard: none on the contra
-      .mockResolvedValueOnce([])
       .mockResolvedValueOnce([{ entry_number: 'JE-2026-00002', status: 'posted' }])
       .mockResolvedValueOnce([])
       .mockResolvedValueOnce([]);

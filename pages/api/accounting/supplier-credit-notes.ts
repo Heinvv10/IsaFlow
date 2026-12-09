@@ -1,4 +1,3 @@
-import {parseArActionOptions} from '@/modules/accounting/services/ar/arActionOptions';
 /**
  * Supplier Credit Notes API
  * GET  /api/accounting/supplier-credit-notes          - List supplier credit notes
@@ -126,12 +125,12 @@ async function handler(req: AuthenticatedNextApiRequest, res: NextApiResponse) {
       if (existing.type !== 'supplier') return apiResponse.notFound(res, 'Supplier Credit Note', id);
 
       if (action === 'post') {
-        const posted = await approveCreditNote(companyId, id, userId, parseArActionOptions(req.body));
+        const posted = await approveCreditNote(companyId, id, userId);
         return apiResponse.success(res, posted);
       }
 
       if (action === 'reverse') {
-        const reversed = await cancelCreditNote(companyId, id, userId, undefined, parseArActionOptions(req.body));
+        const reversed = await cancelCreditNote(companyId, id, userId);
         return apiResponse.success(res, reversed);
       }
 

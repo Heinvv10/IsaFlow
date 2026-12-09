@@ -6,21 +6,21 @@
 import { useState, useEffect, useCallback } from 'react';
 import { AppLayout } from '@/components/layout/AppLayout';
 import Link from 'next/link';
+import dynamic from 'next/dynamic';
 import {
   ArrowLeft, LayoutDashboard, TrendingUp, TrendingDown, Minus,
   AlertTriangle, AlertCircle, CheckCircle, Loader2,
 } from 'lucide-react';
-import { apiFetch, assertOk } from '@/lib/apiFetch';
-import {
-  DataQualityNotice,
-  type UnclassifiedWarning,
-  type InventoryWarning,
-} from '@/components/accounting/DataQualityNotice';
-import { KpiTile } from '@/components/accounting/kpi/KpiTile';
-import { CashPositionChart } from '@/components/accounting/charts/CashPositionChart';
+import { apiFetch } from '@/lib/apiFetch';
 import { log } from '@/lib/logger';
-import { DensityToggle } from '@/components/accounting/reportControls/DensityToggle';
-import { useDensity } from '@/components/accounting/reportControls/useDensity';
+
+const BarChart = dynamic(() => import('recharts').then(m => m.BarChart), { ssr: false });
+const Bar = dynamic(() => import('recharts').then(m => m.Bar), { ssr: false });
+const XAxis = dynamic(() => import('recharts').then(m => m.XAxis), { ssr: false });
+const YAxis = dynamic(() => import('recharts').then(m => m.YAxis), { ssr: false });
+const CartesianGrid = dynamic(() => import('recharts').then(m => m.CartesianGrid), { ssr: false });
+const Tooltip = dynamic(() => import('recharts').then(m => m.Tooltip), { ssr: false });
+const ResponsiveContainer = dynamic(() => import('recharts').then(m => m.ResponsiveContainer), { ssr: false });
 
 interface ExecutiveKPIs {
   revenue: number;
@@ -46,64 +46,49 @@ interface Highlight { type: 'positive' | 'negative' | 'neutral'; message: string
 interface Alert { severity: 'info' | 'warning' | 'danger'; message: string }
 interface Summary { period: string; companyName: string; kpis: ExecutiveKPIs; cashPosition: CashPosition; highlights: Highlight[]; alerts: Alert[] }
 
+const fmt = (n: number) => `R ${Math.abs(n).toLocaleString('en-ZA', { maximumFractionDigits: 0 })}`;
+const fmtPct = (n: number) => `${n >= 0 ? '+' : ''}${n.toFixed(1)}%`;
 const alertIcon = { info: CheckCircle, warning: AlertTriangle, danger: AlertCircle };
 const alertColor = { info: 'border-teal-500/30 bg-teal-500/10 text-teal-400', warning: 'border-amber-500/30 bg-amber-500/10 text-amber-400', danger: 'border-red-500/30 bg-red-500/10 text-red-400' };
 
-/** A growth figure that is not a number (no prior period, divide by zero)
- * must leave the tile neutral rather than colour it unfavourable red. */
-const favourableGrowth = (growth: number): boolean | undefined =>
-  Number.isFinite(growth) ? growth >= 0 : undefined;
+function KPICard({ label, value, sub, trend }: { label: string; value: string; sub?: string; trend?: number }) {
+  const Icon = trend === undefined ? Minus : trend > 0 ? TrendingUp : trend < 0 ? TrendingDown : Minus;
+  const trendColor = trend === undefined ? 'text-gray-400' : trend > 0 ? 'text-teal-400' : trend < 0 ? 'text-red-400' : 'text-gray-400';
+  return (
+    <div className="bg-[var(--ff-bg-secondary)] rounded-lg border border-[var(--ff-border-light)] p-4">
+      <p className="text-xs text-[var(--ff-text-tertiary)] mb-1">{label}</p>
+      <p className="text-2xl font-bold text-[var(--ff-text-primary)]">{value}</p>
+      {(sub || trend !== undefined) && (
+        <div className="flex items-center gap-1 mt-1">
+          {trend !== undefined && <Icon className={`h-3.5 w-3.5 ${trendColor}`} />}
+          {sub && <span className={`text-xs ${trendColor}`}>{sub}</span>}
+        </div>
+      )}
+    </div>
+  );
+}
 
 export default function ExecutiveDashboardPage() {
   const [summary, setSummary] = useState<Summary | null>(null);
-  const [scorecard, setScorecard] = useState<Array<{ ratioKey: string; name: string; value: number | null; target: number; status: 'green' | 'amber' | 'red' | 'not_meaningful'; reason?: string }>>([]);
+  const [scorecard, setScorecard] = useState<Array<{ ratioKey: string; name: string; value: number; target: number; status: 'green' | 'amber' | 'red' }>>([]);
   const [loading, setLoading] = useState(true);
-  const [error, setError] = useState('');
-  const [unclassified, setUnclassified] = useState<UnclassifiedWarning | null>(null);
-  const [inventory, setInventory] = useState<InventoryWarning | null>(null);
   const [from, setFrom] = useState(() => new Date(new Date().getFullYear(), 0, 1).toISOString().split('T')[0]!);
   const [to, setTo] = useState(() => new Date().toISOString().split('T')[0]!);
-  // Density changes what is SHOWN and never what a figure IS: the owner view
-  // hides the four ratio tiles and the scorecard, and computes nothing
-  // differently.
-  const { density, setDensity, error: densityError } = useDensity();
 
   const loadData = useCallback(async () => {
     setLoading(true);
-    setError('');
     try {
-      const [sumRawRes, scRawRes] = await Promise.all([
-        apiFetch(`/api/accounting/reports-executive-summary?from=${from}&to=${to}`),
-        apiFetch(`/api/accounting/reports-kpi-scorecard?from=${from}&to=${to}`),
+      const [sumRes, scRes] = await Promise.all([
+        apiFetch(`/api/accounting/reports-executive-summary?from=${from}&to=${to}`).then(r => r.json()),
+        apiFetch(`/api/accounting/reports-kpi-scorecard?from=${from}&to=${to}`).then(r => r.json()),
       ]);
-      // apiFetch resolves on a 4xx/5xx status — a rejected promise here would
-      // only ever be a network failure. Without this check, a failed request
-      // (e.g. an expired session) reads .json() on an error body and renders
-      // "No financial data available for the selected period", which claims
-      // the ledger has nothing for the range instead of reporting the
-      // failure that actually happened.
-      await assertOk(sumRawRes, 'Failed to load the executive summary');
-      await assertOk(scRawRes, 'Failed to load the KPI scorecard');
-      const sumRes = await sumRawRes.json();
-      const scRes = await scRawRes.json();
       if (sumRes.data?.summary) setSummary(sumRes.data.summary);
-      if (sumRes.data) setUnclassified(sumRes.data.unclassifiedAccounts ?? null);
       if (scRes.data?.scorecard) setScorecard(scRes.data.scorecard);
-      if (scRes.data) setInventory(scRes.data.inventory ?? null);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to load the executive dashboard');
-      log.error('Failed to load executive summary', { error: err instanceof Error ? err.message : String(err) });
-    } finally { setLoading(false); }
+    } catch (err) { log.error('Failed to load executive summary', { error: err instanceof Error ? err.message : String(err) }); }
+    finally { setLoading(false); }
   }, [from, to]);
 
   useEffect(() => { void loadData(); }, [loadData]);
-
-  // The KPI Scorecard already marks a ratio not_meaningful (e.g. negative
-  // equity inverting debt-to-equity) — reuse that verdict here so the tile
-  // row never contradicts the scorecard for the same period.
-  const notMeaningful = new Map(
-    scorecard.filter(item => item.status === 'not_meaningful').map(item => [item.ratioKey, item.reason]),
-  );
 
   const cashChartData = summary ? [
     { name: 'Cash', value: summary.cashPosition.cashBalance },
@@ -119,11 +104,7 @@ export default function ExecutiveDashboardPage() {
           <Link href="/accounting/reports" className="inline-flex items-center gap-1 text-sm text-[var(--ff-text-secondary)] hover:text-teal-400 mb-2">
             <ArrowLeft className="h-4 w-4" /> Back to Reports
           </Link>
-          {/* Both rows wrap. The density toggle is a third control in a row
-              that already held two date inputs, and without wrapping it pushed
-              the "to" date off the right edge at 375 — where the page body
-              does not scroll horizontally, so the control was unreachable. */}
-          <div className="flex flex-wrap items-center justify-between gap-y-3">
+          <div className="flex items-center justify-between">
             <div className="flex items-center gap-3">
               <div className="p-2 rounded-lg bg-teal-500/10"><LayoutDashboard className="h-6 w-6 text-teal-500" /></div>
               <div>
@@ -131,25 +112,15 @@ export default function ExecutiveDashboardPage() {
                 <p className="text-sm text-[var(--ff-text-secondary)]">KPI overview, cash position & alerts</p>
               </div>
             </div>
-            <div className="flex flex-wrap items-center gap-2 gap-y-2">
-              <DensityToggle density={density} onChange={setDensity} />
+            <div className="flex items-center gap-2">
               <input type="date" value={from} onChange={e => setFrom(e.target.value)} className="ff-input text-sm" />
               <span className="text-[var(--ff-text-secondary)]">to</span>
               <input type="date" value={to} onChange={e => setTo(e.target.value)} className="ff-input text-sm" />
             </div>
           </div>
-          {densityError && (
-            <p role="alert" className="mt-2 text-xs text-red-400">{densityError}</p>
-          )}
         </div>
 
         <div className="p-6 space-y-6 max-w-7xl">
-          <DataQualityNotice unclassifiedAccounts={unclassified} inventory={inventory} />
-          {error && (
-            <div className="flex items-center gap-2 p-3 rounded-lg bg-red-500/10 text-red-400 text-sm">
-              <AlertCircle className="h-4 w-4" /> {error}
-            </div>
-          )}
           {loading ? (
             <div className="flex items-center justify-center py-20"><Loader2 className="h-8 w-8 text-teal-500 animate-spin" /></div>
           ) : summary ? (
@@ -170,24 +141,31 @@ export default function ExecutiveDashboardPage() {
               )}
 
               {/* KPI Cards */}
-              <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
-                <KpiTile label="Revenue" value={summary.kpis.revenue} kind="money" deltaPct={summary.kpis.revenueGrowth} favourable={favourableGrowth(summary.kpis.revenueGrowth)} />
-                <KpiTile label="Net profit" value={summary.kpis.netProfit} kind="money" deltaPct={summary.kpis.profitGrowth} favourable={favourableGrowth(summary.kpis.profitGrowth)} />
-                <KpiTile label="Cash balance" value={summary.kpis.cashBalance} kind="money" />
-                <KpiTile label="NWC" value={summary.cashPosition.netWorkingCapital} kind="money" />
-                {density === 'accountant' && (
-                  <>
-                    <KpiTile label="Gross margin" value={summary.kpis.grossProfitMargin} kind="pct" />
-                    <KpiTile label="Net margin" value={summary.kpis.netProfitMargin} kind="pct" />
-                    <KpiTile label="Current ratio" value={summary.kpis.currentRatio} kind="ratio" unavailable={notMeaningful.get('currentRatio') ? 'Not meaningful' : undefined} />
-                    <KpiTile label="Debt/equity" value={summary.kpis.debtToEquity} kind="ratio" unavailable={notMeaningful.get('debtToEquity') ? 'Not meaningful' : undefined} />
-                  </>
-                )}
+              <div className="grid grid-cols-3 md:grid-cols-5 gap-4">
+                <KPICard label="Revenue" value={fmt(summary.kpis.revenue)} trend={summary.kpis.revenueGrowth} sub={fmtPct(summary.kpis.revenueGrowth)} />
+                <KPICard label="Net Profit" value={fmt(summary.kpis.netProfit)} trend={summary.kpis.profitGrowth} sub={fmtPct(summary.kpis.profitGrowth)} />
+                <KPICard label="Gross Margin" value={`${summary.kpis.grossProfitMargin.toFixed(1)}%`} />
+                <KPICard label="Net Margin" value={`${summary.kpis.netProfitMargin.toFixed(1)}%`} />
+                <KPICard label="Cash Balance" value={fmt(summary.kpis.cashBalance)} />
+                <KPICard label="Current Ratio" value={summary.kpis.currentRatio.toFixed(2)} />
+                <KPICard label="Debt/Equity" value={summary.kpis.debtToEquity.toFixed(2)} />
+                <KPICard label="NWC" value={fmt(summary.cashPosition.netWorkingCapital)} />
               </div>
 
               <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
                 {/* Cash Position Chart */}
-                <CashPositionChart points={cashChartData} />
+                <div className="bg-[var(--ff-bg-secondary)] rounded-lg border border-[var(--ff-border-light)] p-5">
+                  <h2 className="text-sm font-semibold text-[var(--ff-text-primary)] mb-4">Cash Position</h2>
+                  <ResponsiveContainer width="100%" height={200}>
+                    <BarChart data={cashChartData}>
+                      <CartesianGrid strokeDasharray="3 3" stroke="rgba(255,255,255,0.05)" />
+                      <XAxis dataKey="name" tick={{ fontSize: 11, fill: '#888' }} />
+                      <YAxis tick={{ fontSize: 10, fill: '#888' }} width={60} tickFormatter={v => `R${(v / 1000).toFixed(0)}K`} />
+                      <Tooltip contentStyle={{ backgroundColor: '#1a1a2e', border: '1px solid #333', borderRadius: 8 }} formatter={(v) => [`R ${Number(v).toLocaleString('en-ZA')}`, '']} />
+                      <Bar dataKey="value" fill="#14b8a6" radius={[4, 4, 0, 0]} />
+                    </BarChart>
+                  </ResponsiveContainer>
+                </div>
 
                 {/* Highlights */}
                 <div className="bg-[var(--ff-bg-secondary)] rounded-lg border border-[var(--ff-border-light)] p-5">
@@ -204,36 +182,25 @@ export default function ExecutiveDashboardPage() {
               </div>
 
               {/* KPI Scorecard */}
-              {density === 'accountant' && scorecard.length > 0 && (
+              {scorecard.length > 0 && (
                 <div className="bg-[var(--ff-bg-secondary)] rounded-lg border border-[var(--ff-border-light)] p-5">
                   <h2 className="text-sm font-semibold text-[var(--ff-text-primary)] mb-4">KPI Scorecard</h2>
                   <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
                     {scorecard.slice(0, 8).map(item => (
-                      <div key={item.ratioKey} className={`rounded-lg border p-3 ${item.status === 'green' ? 'border-teal-500/30 bg-teal-500/10' : item.status === 'amber' ? 'border-amber-500/30 bg-amber-500/10' : item.status === 'not_meaningful' ? 'border-[var(--ff-border-light)] bg-[var(--ff-bg-secondary)]' : 'border-red-500/30 bg-red-500/10'}`}>
+                      <div key={item.ratioKey} className={`rounded-lg border p-3 ${item.status === 'green' ? 'border-teal-500/30 bg-teal-500/10' : item.status === 'amber' ? 'border-amber-500/30 bg-amber-500/10' : 'border-red-500/30 bg-red-500/10'}`}>
                         <div className="flex justify-between mb-1">
                           <span className="text-xs opacity-70">{item.name}</span>
-                          <span className={`w-2 h-2 rounded-full ${item.status === 'green' ? 'bg-teal-400' : item.status === 'amber' ? 'bg-amber-400' : item.status === 'not_meaningful' ? 'bg-[var(--ff-text-secondary)]' : 'bg-red-400'}`} />
+                          <span className={`w-2 h-2 rounded-full ${item.status === 'green' ? 'bg-teal-400' : item.status === 'amber' ? 'bg-amber-400' : 'bg-red-400'}`} />
                         </div>
-                        {item.status === 'not_meaningful' || item.value === null ? (
-                          <>
-                            {/* Stating the condition beats an empty cell, which
-                                reads as a broken report rather than a true one. */}
-                            <p className="text-sm font-semibold text-[var(--ff-text-secondary)]">Not meaningful</p>
-                            <p className="text-xs opacity-60">{item.reason}</p>
-                          </>
-                        ) : (
-                          <>
-                            <p className={`text-lg font-bold ${item.status === 'green' ? 'text-teal-400' : item.status === 'amber' ? 'text-amber-400' : 'text-red-400'}`}>{item.value.toFixed(2)}</p>
-                            <p className="text-xs opacity-60">Target: {item.target}</p>
-                          </>
-                        )}
+                        <p className={`text-lg font-bold ${item.status === 'green' ? 'text-teal-400' : item.status === 'amber' ? 'text-amber-400' : 'text-red-400'}`}>{item.value.toFixed(2)}</p>
+                        <p className="text-xs opacity-60">Target: {item.target}</p>
                       </div>
                     ))}
                   </div>
                 </div>
               )}
             </>
-          ) : error ? null : (
+          ) : (
             <div className="flex flex-col items-center justify-center py-20 text-[var(--ff-text-secondary)]">
               <LayoutDashboard className="h-12 w-12 mb-3 opacity-30" />
               <p>No financial data available for the selected period.</p>

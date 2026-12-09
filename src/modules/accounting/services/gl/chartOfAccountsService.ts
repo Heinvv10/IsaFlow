@@ -5,12 +5,9 @@
 
 import { sql } from '@/lib/neon';
 import { log } from '@/lib/logger';
-import { getPostedAccountBalance, holdsMoney, formatAccountBalance } from './glAccountBalance';
 import { cacheThrough, cache } from '@/lib/cache';
 import { CACHE_KEYS, CACHE_TTL } from '@/lib/cache-keys';
 import type { GLAccount, GLAccountType } from '../../types/gl.types';
-import { subtypeErrorFor, missingSubtypeError } from './accountSubtypeRules';
-import { assertParentUsable } from './accountParentRules';
 
 export interface CreateAccountInput {
   accountCode: string;
@@ -21,8 +18,6 @@ export interface CreateAccountInput {
   description?: string;
   normalBalance: 'debit' | 'credit';
   defaultVatCode?: 'none' | 'standard' | 'zero_rated' | 'exempt';
-  /** VAT Act s17(2)(a): input tax on this account is denied (entertainment). */
-  vatInputDenied?: boolean;
 }
 
 export interface UpdateAccountInput {
@@ -31,8 +26,6 @@ export interface UpdateAccountInput {
   isActive?: boolean;
   displayOrder?: number;
   defaultVatCode?: 'none' | 'standard' | 'zero_rated' | 'exempt';
-  /** VAT Act s17(2)(a): input tax on this account is denied (entertainment). */
-  vatInputDenied?: boolean;
 }
 
 interface AccountTreeNode extends GLAccount {
@@ -237,14 +230,6 @@ export async function suggestNextAccountCode(
 
 export async function createAccount(companyId: string, input: CreateAccountInput): Promise<GLAccount> {
   try {
-    // `account_subtype` is plain TEXT with no CHECK constraint, so before this
-    // guard a typo ('bank ' with a space, 'Bank') wrote fine and then behaved
-    // exactly like NULL — invisible to every consumer that filters on a known
-    // value, with nothing anywhere reporting a problem.
-    const subtypeError = subtypeErrorFor({ accountType: input.accountType }, input.accountSubtype)
-      ?? missingSubtypeError(input.accountType, input.accountSubtype);
-    if (subtypeError) throw new Error(subtypeError);
-
     const existing = await sql`
       SELECT id FROM gl_accounts WHERE account_code = ${input.accountCode} AND company_id = ${companyId}
     `;
@@ -254,29 +239,24 @@ export async function createAccount(companyId: string, input: CreateAccountInput
 
     let level = 1;
     if (input.parentAccountId) {
-      // Previously this only checked the parent EXISTED in the company. It let a
-      // new child be attached to an account that already carries postings, which
-      // turns that account into a header — and the balance sheet excludes
-      // headers, so its balance silently vanishes from the statements
-      // (migration 484). `reclassifyAccount` has always refused that; this path
-      // did not, and it is reachable from the Add Account dialog, the POST route
-      // and the create_gl_account MCP tool.
-      const { childLevel } = await assertParentUsable(
-        companyId, input.parentAccountId, input.accountType,
-      );
-      level = childLevel;
+      const parent = await sql`
+        SELECT id, level FROM gl_accounts
+        WHERE id = ${input.parentAccountId} AND company_id = ${companyId}
+      ` as { level: number }[];
+      if (parent.length === 0) {
+        throw new Error(`Parent account ${input.parentAccountId} not found`);
+      }
+      level = Number(parent[0]!.level) + 1;
     }
 
     const rows = await sql`
       INSERT INTO gl_accounts (
         company_id, account_code, account_name, account_type, account_subtype,
-        parent_account_id, description, normal_balance, level,
-        default_vat_code, vat_input_denied
+        parent_account_id, description, normal_balance, level
       ) VALUES (
         ${companyId}, ${input.accountCode}, ${input.accountName}, ${input.accountType},
         ${input.accountSubtype || null}, ${input.parentAccountId || null},
-        ${input.description || null}, ${input.normalBalance}, ${level},
-        ${input.defaultVatCode || null}, ${input.vatInputDenied ?? false}
+        ${input.description || null}, ${input.normalBalance}, ${level}
       )
       RETURNING *
     `;
@@ -348,32 +328,11 @@ export async function updateAccount(companyId: string, id: string, input: Update
   try {
     const account = await sql`SELECT * FROM gl_accounts WHERE id = ${id} AND company_id = ${companyId}` as {
       is_system_account: boolean;
-      account_name: string;
     }[];
     if (account.length === 0) throw new Error(`Account ${id} not found`);
 
     if (account[0]!.is_system_account && input.isActive === false) {
       throw new Error('Cannot deactivate a system account');
-    }
-
-    // Money in the account blocks deactivation, the same rule deleteAccount
-    // enforces. Without it the edit form, the bulk PUT and the MCP update tool
-    // could each do what the delete path forbade -- which is how four
-    // production accounts ended up deactivated holding R137,317.39 between
-    // them, invisible to every report that filtered on is_active.
-    //
-    // Only deactivation is checked. REACTIVATION must stay possible whatever
-    // the balance (an account holding money is exactly the one you may need to
-    // switch back on), and an edit that leaves is_active alone never pays for
-    // the query.
-    if (input.isActive === false) {
-      const balance = await getPostedAccountBalance(companyId, id);
-      if (holdsMoney(balance)) {
-        throw new Error(
-          `Cannot deactivate "${account[0]!.account_name}" — GL balance is R ${formatAccountBalance(balance)}. ` +
-            `Transfer the balance to another account or reconcile it to zero first.`,
-        );
-      }
     }
 
     const rows = await sql`
@@ -382,8 +341,7 @@ export async function updateAccount(companyId: string, id: string, input: Update
         description = COALESCE(${input.description ?? null}, description),
         is_active = COALESCE(${input.isActive ?? null}, is_active),
         display_order = COALESCE(${input.displayOrder ?? null}, display_order),
-        default_vat_code = COALESCE(${input.defaultVatCode || null}, default_vat_code),
-        vat_input_denied = COALESCE(${input.vatInputDenied ?? null}, vat_input_denied)
+        default_vat_code = COALESCE(${input.defaultVatCode || null}, default_vat_code)
       WHERE id = ${id} AND company_id = ${companyId}
       RETURNING *
     `;
@@ -428,16 +386,25 @@ export async function deleteAccount(companyId: string, id: string): Promise<void
     //    "Cannot delete if there's money in it." An account that has
     //    been used but fully reconciled back to zero is fine to close;
     //    an account with a live balance is not.
-    //    Shared with updateAccount so both refusals use ONE definition of
-    //    "holds money" -- the trial balance's. This query used to be inline
-    //    here and summed ALL journal lines including drafts, so it disagreed
-    //    with the report the user was looking at and could block a legitimate
-    //    close over a draft that is not money yet.
-    const balance = await getPostedAccountBalance(companyId, id);
+    const glBalanceRows = await sql`
+      SELECT
+        COALESCE(SUM(debit), 0) AS debit_total,
+        COALESCE(SUM(credit), 0) AS credit_total
+      FROM gl_journal_lines jl
+      WHERE jl.gl_account_id = ${id} AND jl.company_id = ${companyId}::UUID
+    ` as { debit_total: string; credit_total: string }[];
 
-    if (holdsMoney(balance)) {
+    const debitTotal = Number(glBalanceRows[0]?.debit_total ?? '0');
+    const creditTotal = Number(glBalanceRows[0]?.credit_total ?? '0');
+    const balance = debitTotal - creditTotal;
+
+    if (Math.abs(balance) > 0.005) {
+      // Round to 2dp so the user sees a clean ZAR figure. The sign
+      // makes sense regardless of normal balance: a positive number
+      // means debits exceed credits, negative means credits exceed debits.
+      const displayBalance = (Math.round(balance * 100) / 100).toFixed(2);
       throw new Error(
-        `Cannot delete "${accountName}" — GL balance is R ${formatAccountBalance(balance)}. ` +
+        `Cannot delete "${accountName}" — GL balance is R ${displayBalance}. ` +
           `Transfer the balance to another account or reconcile it to zero first.`,
       );
     }
@@ -493,7 +460,6 @@ function mapRow(row: any): GLAccount {
     displayOrder: Number(row.display_order),
     bankAccountNumber: row.bank_account_number ? String(row.bank_account_number) : undefined,
     defaultVatCode: (row.default_vat_code || 'none') as GLAccount['defaultVatCode'],
-    vatInputDenied: Boolean(row.vat_input_denied),
     createdAt: String(row.created_at),
     updatedAt: String(row.updated_at),
     hasTransactions: row.has_transactions !== undefined ? Boolean(row.has_transactions) : undefined,

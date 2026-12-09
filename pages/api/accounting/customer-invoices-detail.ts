@@ -1,5 +1,3 @@
-import {ArApprovalRequiredError} from '@/modules/accounting/services/ar/arControlBoundary';
-import {parseArActionOptions} from '@/modules/accounting/services/ar/arActionOptions';
 /**
  * Customer Invoice Detail API
  * GET  ?id=UUID — single invoice with line items
@@ -199,14 +197,13 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
     // so a plain status flip can never orphan a posted journal.
     if (action === 'cancel') {
       try {
-        const { reversedJournalEntryId } = await cancelCustomerInvoice(companyId, id, userId, parseArActionOptions(req.body));
+        const { reversedJournalEntryId } = await cancelCustomerInvoice(companyId, id, userId);
         log.info('Customer invoice action', { id, action, newStatus: 'cancelled', reversedJournalEntryId });
         return apiResponse.success(res, {
           id, status: 'cancelled', glJournalEntryId: null,
           evidenceDocumentId: null, reversedJournalEntryId,
         });
       } catch (err) {
-        if (err instanceof ArApprovalRequiredError) return apiResponse.badRequest(res,err.message);
         if (err instanceof InvoiceNotFoundError) return apiResponse.notFound(res, 'Invoice', id);
         if (err instanceof InvoiceHasPaymentsError) return apiResponse.badRequest(res, err.message);
         // The GL reversal cannot post into a closed/locked fiscal period; surface
@@ -220,14 +217,13 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
 
     if (action === 'approve') {
       try {
-        const result = await approveCustomerInvoice(companyId, id, userId, parseArActionOptions(req.body));
+        const result = await approveCustomerInvoice(companyId, id, userId);
         log.info('Customer invoice action', { id, action, newStatus: result.status });
         return apiResponse.success(res, {
           id, status: result.status, glJournalEntryId: result.glJournalEntryId,
           evidenceDocumentId: result.evidenceDocumentId,
         });
       } catch (err) {
-        if (err instanceof ArApprovalRequiredError) return apiResponse.badRequest(res,err.message);
         if (err instanceof InvoiceNotApprovableError) {
           return err.notFound ? apiResponse.notFound(res, 'Invoice', id) : apiResponse.badRequest(res, err.message);
         }

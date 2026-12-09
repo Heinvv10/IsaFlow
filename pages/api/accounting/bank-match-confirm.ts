@@ -25,10 +25,6 @@ import {
   allocateTransaction,
   matchTransaction,
 } from '@/modules/accounting/services/bank/bankReconciliationService';
-import {
-  signMismatchReason,
-  type SettlementKind,
-} from '@/modules/accounting/services/bank/bankLineDirection';
 type Row = Record<string, unknown>;
 
 const BodySchema = z.object({
@@ -63,31 +59,7 @@ async function handler(req: CompanyAuthedRequest, res: NextApiResponse) {
     if (txRows.length === 0) {
       return apiResponse.notFound(res, 'Bank transaction', bankTransactionId);
     }
-    // SIGNED first, magnitude second. This route settles the document with
-    // arithmetic of its own (`amount_paid += min(paymentAmount, outstanding)`)
-    // which has no idea which way the money went, and `allocateTransaction` now
-    // posts the journal in the direction the sign implies. Unguarded, a refund
-    // matched here raises the AP liability in the GL while this route reduces
-    // it in the subledger — control and subledger differ by TWICE the line,
-    // behind a match a human confirmed on screen.
-    //
-    // Refused rather than reinterpreted, and BEFORE the first write: `withAuth`
-    // decides COMMIT vs ROLLBACK on `statusCode >= 500`, so a 400 raised after
-    // a write commits it. `bank_transfer` and `journal_line` are absent from
-    // this map deliberately — they tie a line to a journal that already exists
-    // and settle no document, so they have no direction to contradict.
-    const signedAmount = Number(txRows[0]!.amount);
-    const settles: Partial<Record<typeof candidateType, SettlementKind>> = {
-      supplier_invoice: 'supplier',
-      purchase_order: 'supplier',
-      customer_invoice: 'customer',
-    };
-    const settlementKind = settles[candidateType];
-    if (settlementKind) {
-      const wrongWay = signMismatchReason(settlementKind, signedAmount);
-      if (wrongWay) return apiResponse.badRequest(res, wrongWay);
-    }
-    const paymentAmount = Math.abs(signedAmount);
+    const paymentAmount = Math.abs(Number(txRows[0]!.amount));
 
     if (candidateType === 'supplier_invoice') {
       const invRows = (await sql`
@@ -144,17 +116,9 @@ async function handler(req: CompanyAuthedRequest, res: NextApiResponse) {
       const invoiceTotal = Number(ci.total_amount);
       const outstandingBalance = invoiceTotal - currentPaid;
 
-      // Create GL entry: DR Bank, CR Accounts Receivable.
-      //
-      // `autoApply: false`: this branch settles `candidateId` itself, with the
-      // absolute `amount_paid` write below, computed from a balance read
-      // BEFORE this call. Letting the customer's auto-allocate strategy also
-      // apply the receipt would reduce the subledger twice for one deposit —
-      // once on whichever invoice the strategy picked, once here — while the
-      // AR control account moved only by the line.
+      // Create GL entry: DR Bank, CR Accounts Receivable
       await allocateTransaction(
         companyId, bankTransactionId, '', userId, undefined, 'customer', customerId,
-        undefined, undefined, undefined, undefined, undefined, { autoApply: false },
       );
 
       // Update invoice payment tracking
@@ -184,19 +148,9 @@ async function handler(req: CompanyAuthedRequest, res: NextApiResponse) {
       }
       const supplierId = String(poRows[0]!.supplier_id);
 
-      // Create GL entry: DR Accounts Payable, CR Bank.
-      //
-      // `autoApply: false`: the user confirmed this line against a PURCHASE
-      // ORDER, and a purchase order is not a bill. The payment document is
-      // created — the cash left the bank and needs one — but the supplier's
-      // auto-allocate strategy is NOT run, because settling some unrelated
-      // open bill with money the user just told us was for this PO would
-      // contradict the match they confirmed. The cash stays unapplied and
-      // `list_unapplied_payments` reports it against the bill it eventually
-      // belongs to.
+      // Create GL entry: DR Accounts Payable, CR Bank
       await allocateTransaction(
         companyId, bankTransactionId, '', userId, undefined, 'supplier', supplierId,
-        undefined, undefined, undefined, undefined, undefined, { autoApply: false },
       );
 
       await sql`

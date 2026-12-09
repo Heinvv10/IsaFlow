@@ -9,10 +9,6 @@ import { useState, useRef, useEffect } from 'react';
 import Link from 'next/link';
 import { Check, X, Undo2, Search, Scissors, SearchCheck, RotateCcw, Paperclip, BookmarkPlus, Plus, Clock, MessageCircle } from 'lucide-react';
 import { useBankTxKeyboardNav } from '@/components/accounting/useBankTxKeyboardNav';
-import {
-  NON_SUPPLY_ADVICE, NON_SUPPLY_LABEL, shouldWarnOnNonSupply,
-} from '@/modules/accounting/services/gl/nonSupplyAccounts';
-import { AllocatedAccountCell } from './BankTxAllocatedAccountCell';
 
 export type AllocType = 'account' | 'supplier' | 'customer' | 'transfer';
 export type VatCode = 'none' | 'standard' | 'zero_rated' | 'exempt';
@@ -57,29 +53,13 @@ export interface BankTx {
   buName?: string;
   /** Allocation tracking — populated for matched/reconciled transactions */
   allocationType?: AllocType;
-  /** Resolved from the posted journal: "<code> <account name>". */
   allocatedEntityName?: string;
-  allocatedAccountCode?: string;
-  allocatedAccountName?: string;
-  /** Name of the categorisation rule that auto-posted this row, if any. */
-  allocationRuleName?: string;
-  /** Supplier / customer / transfer counterparty recorded at allocation time. */
-  allocatedCounterpartyName?: string;
   /** PRD-05 Phase 5: provisional journal entry id (status = 'provisional') */
   provisionalJeId?: string | null;
   /** PRD-05 Phase 5: true when the provisional JE has no attached evidence yet */
   needsEvidence?: boolean;
   /** LLM tier: categorization strategy used ('llm' | 'rule' | 'history' | ...) */
   suggestedStrategy?: string;
-  /**
-   * VAT treatment read back off the POSTED JOURNAL. For an allocated row this
-   * is the only truthful source: the suggestion columns this table used to read
-   * are cleared at allocation time, so every rule-posted row rendered "No VAT"
-   * over a journal that had claimed input tax at 15%.
-   */
-  postedVatCode?: VatCode;
-  /** Input/output tax actually posted, in rands. */
-  postedVatAmount?: number;
 }
 
 export interface SelectOption {
@@ -87,8 +67,6 @@ export interface SelectOption {
   code?: string;
   name: string;
   defaultVatCode?: string;
-  /** VAT Act s17(2)(a): claiming input tax here warrants a warning. */
-  vatInputDenied?: boolean;
 }
 
 export interface RowSelection {
@@ -299,10 +277,6 @@ export function BankTxTable(props: Props) {
               <th className={`${TH} w-36`}>Notes</th>
               <th className={`${TH} w-24`}>Type</th>
               <th className={`${TH} w-52`}>Selection</th>
-              {/* Always rendered. Deriving its presence from the loaded rows made the
-                  column appear and vanish between pages depending on which rows
-                  happened to be rule-allocated. */}
-              <th className={`${TH} w-32`}>Rule</th>
               <th className={`${TH} w-24`}>VAT</th>
               {showCC && <th className={`${TH} w-24`}>CC1</th>}
               {showCC && <th className={`${TH} w-24`}>CC2</th>}
@@ -322,24 +296,6 @@ export function BankTxTable(props: Props) {
               const spent = tx.amount < 0 ? Math.abs(tx.amount) : null;
               const received = tx.amount > 0 ? tx.amount : null;
               const rawOptions = filterOptions(getOptionsForType(rowType), isOpen ? search : '');
-              // s17(2)(a) denies input tax on entertainment — but its proviso
-              // lets a vendor who continuously supplies entertainment claim it,
-              // and only the user knows whether that is them. So this WARNS and
-              // leaves the choice alone. The unattended rule sweep is the only
-              // path that overrides.
-              const vatDenied = rowType === 'account' && !!sel?.entityId
-                && getOptionsForType('account').find(o => o.id === sel.entityId)?.vatInputDenied === true;
-              const vatWarn = vatDenied && (sel?.vatCode || 'none') === 'standard';
-              // Second guard, different statute: no supply arises on this
-              // account at all. Classified on NAME, in the browser, from the
-              // same pure module the report and the posting guard use — so a
-              // pattern change cannot make the screen and the ledger disagree.
-              const nonSupply = rowType === 'account' && !!sel?.entityId
-                ? shouldWarnOnNonSupply(
-                    getOptionsForType('account').find(o => o.id === sel.entityId)?.name,
-                    sel?.vatCode,
-                  )
-                : null;
               const options = (isOpen && !search) ? sortByDescriptionMatch(rawOptions, tx.description || '') : rawOptions;
   
               const isExcluded = tx.status === 'excluded';
@@ -526,63 +482,35 @@ export function BankTxTable(props: Props) {
                         )}
                       </>
                     ) : (
-                      <AllocatedAccountCell tx={tx} fallbackLabel={sel?.label} />
+                      <span className={`text-xs truncate max-w-[200px] block ${
+                        (tx.allocationType) === 'supplier' ? 'text-blue-400'
+                        : (tx.allocationType) === 'customer' ? 'text-purple-400'
+                        : (tx.allocationType) === 'transfer' ? 'text-orange-400'
+                        : 'text-teal-400'
+                      }`} title={tx.allocatedEntityName || sel?.label || 'Allocated'}>
+                        {tx.allocatedEntityName || sel?.label || 'Allocated'}
+                      </span>
                     )}
-                  </td>
-                  <td className="py-2 px-2">
-                    <span className="text-xs text-[var(--ff-text-tertiary)] truncate max-w-[120px] block"
-                      title={tx.allocationRuleName || ''}>
-                      {tx.allocationRuleName || '—'}
-                    </span>
                   </td>
                   <td className="py-2 px-2">
                     {sel?.type === 'supplier' || sel?.type === 'customer' || sel?.type === 'transfer' ? (
                       <span className="text-xs text-[var(--ff-text-tertiary)] italic">N/A</span>
                     ) : isNew ? (
-                      <>
-                        <select
-                          value={sel?.vatCode || 'none'}
-                          onChange={e => onRowVatChange(tx.id, e.target.value as VatCode)}
-                          className={`text-xs px-1 py-0.5 rounded bg-[var(--ff-bg-primary)] w-full ${
-                            vatWarn
-                              ? 'border border-amber-500 text-amber-500'
-                              : `border border-[var(--ff-border-light)] ${
-                                (sel?.vatCode || 'none') === 'standard'
-                                  ? 'text-cyan-400' : 'text-[var(--ff-text-primary)]'}`
-                          }`}
-                        >
-                          {VAT_OPTIONS.map(v => (
-                            <option key={v.value} value={v.value}>{v.label}</option>
-                          ))}
-                        </select>
-                        {vatWarn && (
-                          <span
-                            className="mt-0.5 block text-[10px] leading-tight text-amber-500"
-                            title="VAT Act s17(2)(a). Claim it only if this business continuously supplies entertainment for a charge."
-                          >
-                            ⚠ Entertainment — input tax normally denied
-                          </span>
-                        )}
-                        {!vatWarn && nonSupply && (
-                          <span
-                            className="mt-0.5 block text-[10px] leading-tight text-amber-500"
-                            title={NON_SUPPLY_ADVICE[nonSupply]}
-                          >
-                            ⚠ {NON_SUPPLY_LABEL[nonSupply]} — no supply, so no VAT
-                          </span>
-                        )}
-                      </>
-                    ) : (
-                      // Allocated row: report what the JOURNAL did, never the
-                      // row's suggestion — that is cleared on allocation and
-                      // fell through to "No VAT" over a 15% claim.
-                      <span
-                        className={`text-xs ${tx.postedVatCode === 'standard'
-                          ? 'text-cyan-400' : 'text-[var(--ff-text-tertiary)]'}`}
-                        title={tx.postedVatAmount
-                          ? `VAT posted: ${fmtCurrency(tx.postedVatAmount)}` : undefined}
+                      <select
+                        value={sel?.vatCode || 'none'}
+                        onChange={e => onRowVatChange(tx.id, e.target.value as VatCode)}
+                        className={`text-xs px-1 py-0.5 rounded bg-[var(--ff-bg-primary)] border border-[var(--ff-border-light)] w-full ${
+                          (sel?.vatCode || 'none') === 'standard'
+                            ? 'text-cyan-400' : 'text-[var(--ff-text-primary)]'
+                        }`}
                       >
-                        {VAT_OPTIONS.find(v => v.value === (tx.postedVatCode || 'none'))?.label || 'No VAT'}
+                        {VAT_OPTIONS.map(v => (
+                          <option key={v.value} value={v.value}>{v.label}</option>
+                        ))}
+                      </select>
+                    ) : (
+                      <span className="text-xs text-[var(--ff-text-tertiary)]">
+                        {VAT_OPTIONS.find(v => v.value === (sel?.vatCode || 'none'))?.label || 'No VAT'}
                       </span>
                     )}
                   </td>

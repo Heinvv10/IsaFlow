@@ -15,8 +15,7 @@ export interface CustomerPayment {
   clientId: string;
   paymentDate: string;
   totalAmount: number;
-  /** `'contra'` (migration 540) = settled by netting, no cash moved. */
-  paymentMethod: 'eft' | 'cheque' | 'cash' | 'card' | 'contra';
+  paymentMethod: 'eft' | 'cheque' | 'cash' | 'card';
   bankReference?: string;
   bankAccountId?: string;
   description?: string;
@@ -48,8 +47,7 @@ export interface CustomerPaymentCreateInput {
   clientId: string;
   paymentDate: string;
   totalAmount: number;
-  /** `'contra'` (migration 540) = settled by netting, no cash moved. */
-  paymentMethod?: 'eft' | 'cheque' | 'cash' | 'card' | 'contra';
+  paymentMethod?: 'eft' | 'cheque' | 'cash' | 'card';
   bankReference?: string;
   bankAccountId?: string;
   description?: string;
@@ -73,10 +71,6 @@ export interface CreditNote {
   taxRate: number;
   taxAmount: number;
   totalAmount: number;
-  /** What was actually credited to the linked invoice — the apply path caps at
-   *  the invoice's outstanding balance, so this is <= totalAmount. Cancel
-   *  reverses THIS, never the face value. */
-  appliedAmount: number;
   status: CreditNoteStatus;
   glJournalEntryId?: string;
   projectId?: string;

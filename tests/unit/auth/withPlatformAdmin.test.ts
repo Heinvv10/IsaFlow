@@ -6,7 +6,7 @@ import { SignJWT } from 'jose';
 const TEST_SECRET = 'a'.repeat(40);
 
 async function makeToken(sub: string) {
-  return new SignJWT({ sub, email: 'x@y.z', aud: 'authenticated', role: 'authenticated', aal: 'aal2' })
+  return new SignJWT({ sub, email: 'x@y.z', aud: 'authenticated', role: 'authenticated' })
     .setProtectedHeader({ alg: 'HS256' })
     .setExpirationTime('1h')
     .sign(new TextEncoder().encode(TEST_SECRET));
@@ -47,20 +47,11 @@ function makeFakeClient(roleRow: string | null, shouldError = false): FakeClient
     get released() { return released; },
     async query(text: string, values: unknown[] = []) {
       queries.push({ text, values });
-      // Matched on the table, not the column list: the gate query now also
-      // selects the account-standing columns, and a text-exact mock would have
-      // silently stopped matching.
-      if (shouldError && /FROM users/i.test(text)) {
+      if (shouldError && /SELECT role FROM users/i.test(text)) {
         throw new Error('simulated DB failure');
       }
-      if (/FROM users/i.test(text)) {
-        // Standing columns describe an active account — suspension cases live
-        // in tests/unit/auth/suspendedIdentityPaths.test.ts.
-        return {
-          rows: roleRow
-            ? [{ role: roleRow, is_active: true, status: 'active', suspended_at: null }]
-            : [],
-        };
+      if (/SELECT role FROM users/i.test(text)) {
+        return { rows: roleRow ? [{ role: roleRow }] : [] };
       }
       return { rows: [] };
     },

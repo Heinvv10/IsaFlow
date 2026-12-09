@@ -17,11 +17,6 @@ import {
   findVatOnBalanceSheetLines,
   mapVatOnBalanceSheetLine,
 } from './vatBalanceSheetExceptions';
-import { findVatControlMovement } from './vatControlMovement';
-import {
-  findVatNonSupplyLines,
-  mapVatNonSupplyLine,
-} from './vatNonSupplyExceptions';
 import type { VatControlRecon, VatExceptionsReport } from './vatExceptionsTypes';
 
 export type {
@@ -36,7 +31,7 @@ const CENT = 0.005;
 
 /**
  * Build the VAT exceptions report for a period.
- * Runs 9 scoped queries plus the invoice-based VAT201 (single source of truth
+ * Runs 8 scoped queries plus the invoice-based VAT201 (single source of truth
  * for box totals so the recon matches what the VAT201 page displays).
  */
 export async function getVatExceptions(
@@ -48,14 +43,10 @@ export async function getVatExceptions(
 
   const [
     uncoded, ciTaxIssues, siTaxIssues, ciMismatches, siMismatches, glControl, unposted,
-    balanceSheetVat, nonSupplyVat, vat201,
+    balanceSheetVat, vat201,
   ] =
     await Promise.all([
-      // 1. Posted GL lines on VAT control accounts with no vat_type coding.
-      // Excludes the VAT submission clearing journal (same predicate and same
-      // reasoning as vatControlMovement.ts): its two control-account legs are
-      // vat_type NULL by construction, so every filed period grew two
-      // exceptions nobody could ever clear — 12 rows in production.
+      // 1. Posted GL lines on VAT control accounts with no vat_type coding
       sql`
         SELECT jl.journal_entry_id, je.entry_number, je.entry_date,
           ga.account_code, ga.account_name, ga.account_subtype,
@@ -72,7 +63,6 @@ export async function getVatExceptions(
           AND je.entry_date >= ${periodStart}::DATE
           AND je.entry_date <= ${periodEnd}::DATE
           AND ga.account_subtype IN ('vat_input', 'vat_output')
-          AND je.source IS DISTINCT FROM 'auto_vat_submission'
           AND jl.vat_type IS NULL
         ORDER BY je.entry_date, je.entry_number
         LIMIT ${LIST_CAP}
@@ -178,11 +168,23 @@ export async function getVatExceptions(
         ORDER BY si.invoice_date, si.invoice_number
         LIMIT ${LIST_CAP}
       ` as Promise<Row[]>,
-      // 6. GL VAT control account movement for the period.
-      // Extracted so the long "why this is not getVATReturn, and why the VAT
-      // submission clearing journal is excluded" rationale lives next to the
-      // SQL it governs. Read it before collapsing the two aggregations.
-      findVatControlMovement(companyId, periodStart, periodEnd),
+      // 6. GL VAT control account movement for the period
+      sql`
+        SELECT
+          COALESCE(SUM(CASE WHEN ga.account_subtype = 'vat_output'
+            THEN jl.credit - jl.debit ELSE 0 END), 0) AS gl_output,
+          COALESCE(SUM(CASE WHEN ga.account_subtype = 'vat_input'
+            THEN jl.debit - jl.credit ELSE 0 END), 0) AS gl_input
+        FROM gl_journal_lines jl
+        JOIN gl_journal_entries je ON je.id = jl.journal_entry_id
+        JOIN gl_accounts ga ON ga.id = jl.gl_account_id
+        WHERE jl.company_id = ${companyId}::UUID
+          AND je.company_id = ${companyId}::UUID
+          AND je.status = 'posted'
+          AND je.entry_date >= ${periodStart}::DATE
+          AND je.entry_date <= ${periodEnd}::DATE
+          AND ga.account_subtype IN ('vat_input', 'vat_output')
+      ` as Promise<Row[]>,
       // 7. Invoice VAT not yet posted to the GL (context for recon variance).
       // Supplier side aggregates from supplier_invoice_items when an invoice
       // has items — the same source generateVAT201 uses for field10 — falling
@@ -214,17 +216,11 @@ export async function getVatExceptions(
       // reason to carry it. Appended LAST so the existing seven keep their
       // positions — the test helper queues results by index.
       findVatOnBalanceSheetLines(companyId, periodStart, periodEnd),
-      // 9. VAT claimed against an account on which no supply can arise —
-      // salaries, statutory deductions, taxes, distributions, depreciation,
-      // donations, exempt financial services. Appended after 8 for the same
-      // reason 8 was appended after 7: the test helper queues by index.
-      findVatNonSupplyLines(companyId, periodStart, periodEnd),
       generateVAT201(companyId, periodStart, periodEnd),
     ]);
 
   const uncodedGlLines = uncoded.map(mapUncodedLine);
   const vatOnBalanceSheetLines = balanceSheetVat.map(mapVatOnBalanceSheetLine);
-  const vatNonSupplyLines = nonSupplyVat.map(mapVatNonSupplyLine);
 
   const invoiceTaxCodeIssues = [
     ...ciTaxIssues.map(mapTaxIssue('customer')),
@@ -261,7 +257,6 @@ export async function getVatExceptions(
   const invoiceTaxCodeIssueCount = totalCount(ciTaxIssues) + totalCount(siTaxIssues);
   const invoiceGlMismatchCount = totalCount(ciMismatches) + totalCount(siMismatches);
   const vatOnBalanceSheetCount = totalCount(balanceSheetVat);
-  const vatNonSupplyCount = totalCount(nonSupplyVat);
   const reconExceptions =
     (Math.abs(controlRecon.outputVariance) > CENT ? 1 : 0) +
     (Math.abs(controlRecon.inputVariance) > CENT ? 1 : 0);
@@ -277,12 +272,10 @@ export async function getVatExceptions(
     invoiceGlMismatchCount,
     vatOnBalanceSheetLines,
     vatOnBalanceSheetCount,
-    vatNonSupplyLines,
-    vatNonSupplyCount,
     controlRecon,
     totalExceptions:
       uncodedGlLineCount + invoiceTaxCodeIssueCount + invoiceGlMismatchCount
-      + vatOnBalanceSheetCount + vatNonSupplyCount + reconExceptions,
+      + vatOnBalanceSheetCount + reconExceptions,
     degradedData: vat201.degradedSources.length > 0,
     degradedSources: vat201.degradedSources,
   };

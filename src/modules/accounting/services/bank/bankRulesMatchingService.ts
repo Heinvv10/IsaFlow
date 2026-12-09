@@ -7,9 +7,6 @@
 import { sql, withSavepoint } from '@/lib/neon';
 import { log } from '@/lib/logger';
 import { getSystemAccountId } from '../gl/systemAccountResolver';
-import { fetchVatDenialFlags } from '../gl/inputVatDenial';
-import { fetchAccountNames } from '../gl/nonSupplyVatGuard';
-import { fetchBankContraFlags } from '../gl/bankContraVat';
 import type { RuleApplyResult } from '../../types/bank.types';
 import {
   toSqlPattern, findMatchingTxs, MAX_RULE_CANDIDATES, type RuleAllocType,
@@ -157,34 +154,6 @@ export async function applyRules(
     let autoPostSkippedRaced = 0;
     let autoPostSkippedLocked = 0;
     let autoPostTruncatedRules = 0;
-    // Lines this sweep posted GROSS because the rule asked to claim input tax on
-    // an account flagged s17(2)(a). Reported, not silent: a rule set to claim on
-    // an entertainment account is a configuration mistake the user must see.
-    let autoPostVatDenied = 0;
-    // Same shape as the line above: a rule that would have claimed VAT on an
-    // account where no supply can arise is a configuration mistake the user
-    // must see, not something to fix silently every sweep.
-    let autoPostNonSupply = 0;
-
-    // One query for every rule's target account. A sweep posts hundreds of
-    // lines against a handful of accounts, so resolving the s17(2)(a) denial
-    // inside autoPostRuleLine would be one redundant SELECT per transaction.
-    const ruleAccountIds = autoCreateRules
-      .map((r) => (r.gl_account_id ? String(r.gl_account_id) : ''))
-      .filter(Boolean);
-    const [ruleAccountVatDenied, ruleAccountNames, ruleAccountIsBank] = await Promise.all([
-      fetchVatDenialFlags(companyId, ruleAccountIds),
-      // The non-supply guard classifies on account NAME, so the batched branch
-      // needs these for the same reason and on the same one-query-per-sweep
-      // budget as the denial flags beside them.
-      fetchAccountNames(companyId, ruleAccountIds),
-      // A transfer rule stores its counterparty BANK in gl_account_id and so
-      // arrives as an ordinary `account` line. The name guard cannot see that
-      // — "FNB Cheque Account" reads like any other — so the subtype comes
-      // along on the same budget.
-      fetchBankContraFlags(companyId, ruleAccountIds),
-    ]);
-
     for (const rule of (bankGlAccountId ? autoCreateRules : [])) {
       const pattern = toSqlPattern(String(rule.match_type), String(rule.match_pattern));
       const field = String(rule.match_field);
@@ -248,23 +217,8 @@ export async function applyRules(
           // first statement raises 25P02 and the whole run dies after one skip.
           outcome = await withSavepoint('rule_autopost_line', () => autoPostRuleLine({
             companyId, userId, tx, rule, ruleName, allocType, ruleGlAccountId,
-            ruleGlAccountVatDenied: ruleGlAccountId
-              ? ruleAccountVatDenied.get(ruleGlAccountId) ?? false : false,
-            // `?? null` and never undefined: autoPostRuleLine reads undefined
-            // as "the caller did not resolve this" and falls back to a
-            // per-line lookup, which is the safe reading but not the one we
-            // want when the sweep DID resolve it and the account has no name.
-            ruleGlAccountName: ruleGlAccountId
-              ? ruleAccountNames.get(ruleGlAccountId) ?? null : null,
-            // No `?? false`. `bankContraVat` states that absent from the map
-            // means "not asked about", never "not a bank", and coalescing here
-            // would skip the guard instead of falling back to the per-line
-            // lookup — the same reason `ruleGlAccountName` above uses `?? null`
-            // for its OWN meaning of absent rather than borrowing this one.
-            ruleGlAccountIsBank: ruleGlAccountId
-              ? ruleAccountIsBank.get(ruleGlAccountId) : false,
             bankGlAccountId: bankGlAccountId!, apAccountId, arAccountId,
-            supplierName, supplierId: ruleSupplierId ?? null, customerName,
+            supplierName, customerName,
           }));
         } catch (lineErr) {
           // Another request is holding this row. One contended transaction must
@@ -280,8 +234,6 @@ export async function applyRules(
         if (outcome.kind === 'closed_period') { autoPostSkippedClosedPeriod++; continue; }
 
         entries.push({ bankTxId: String(tx.id), ruleName, journalEntryId: outcome.journalEntryId });
-        if (outcome.vatDenied) autoPostVatDenied++;
-        if (outcome.nonSupplyCoerced) autoPostNonSupply++;
         totalApplied++;
       }
     }
@@ -310,8 +262,6 @@ export async function applyRules(
         autoPostSkippedRaced,
         autoPostSkippedLocked,
         autoPostTruncatedRules,
-        autoPostVatDenied,
-        autoPostNonSupply,
       },
       'accounting',
     );
@@ -325,8 +275,6 @@ export async function applyRules(
       autoPostSkippedRaced,
       autoPostSkippedLocked,
       autoPostTruncatedRules,
-      autoPostVatDenied,
-      autoPostNonSupply,
     };
   } catch (err) {
     log.error('Failed to apply bank rules', { error: err }, 'accounting');

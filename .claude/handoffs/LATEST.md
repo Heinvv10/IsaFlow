@@ -1,67 +1,108 @@
-# Handoff — 2026-09-07 18:05 SAST
+> **There is a second open handoff:** `.claude/handoffs/2026-08-17-0941-mcp-connector-next-features.md` (MCP connector — next-features roadmap, Tier 1 payments vs VAT201 wedge). Read it if continuing that work. NOTE: it references master @ `16b0b7f2`, which is stale — master is now `6b81b3c8`.
+
+# Handoff — 2026-08-17 09:55 SAST
 
 **Project:** IsaFlow
-**Branch:** `master` (clean, in sync with origin, nothing unpushed)
-**Session goal:** Work the eleven-defect connector brief at `~/Downloads/isaflow-dev-brief.md` (Velocity Fibre rebuild, 2–7 Sep) — verify each claim against the code, then fix the ones that are real.
+**Branch:** `master`, clean, in sync with `origin/master` @ `6b81b3c8`
+**Session goal:** Continue from the prior handoff; ended up fixing the group-companies feature end to end, which uncovered a systemic API-envelope defect class. **Next session's job: triage and fix that class.**
 
 ## Status
 
-Two PRs merged and **deployed to production**. Prod = master = `2f909043`, deployed 17:58 SAST, verified: `RELEASE_SHA` on the deploy dir matches, service active, `/api/health` returns `{"status":"ok","db":"ok"}`, post-deploy gate green (health + golden paths + integrity). Rollback snapshot at `/home/velo/isaflow-rollback` holds `9207fae5`.
+Production = master = **`6b81b3c8`**, deployed 2026-08-17 09:46:59 SAST (business hours, on Hein's explicit instruction). 0 migrations, golden paths 12/12, integrity 15/15, 0 restarts, 0 journal errors. Rollback target **`cb4476fc`** at `/home/velo/isaflow-rollback`.
 
-Five brief items are closed. Three defects the reviews found that were **not** in the brief are also closed. The remaining brief items each need a decision or a bigger piece of work — none is half-done.
+The group-companies feature now works and **was verified in a real browser** — `/accounting/group` renders Incendio Global with 3 entities, populated stat cards and a reconciling entity table, zero console errors. Screenshot at `/tmp/claude-1003/-home-hein-Workspace-IsaFlow/2ff16a3a-fb35-43c8-9ae3-43ba4c5ecf40/scratchpad/group-renders.png` (temp — copy it if you need it).
+
+**The open work is a defect class, not a feature.** A blind-review repo sweep (~483 `.json()` call sites) found **13 HIGH/HIGH-MEDIUM UI bugs** where a call site re-guesses the API response envelope. Full detail in memory: **`project_api_envelope_defect_class`**.
 
 ## What got done this session
 
-**PR #338 — `9207fae5`** — bank allocation direction + CSV Reference column
-- `allocateTransaction` computed `isSpent` and used it in 2 of 4 branches. `supplier` always posted DR AP / CR Bank, `customer` always DR Bank / CR AR. A supplier refund (money in) was booked as a payment out: bank wrong by 2x, call returns success, no unallocated line to find it by. **R261,651.64 on Velocity Fibre** across 5 lines.
-- Three things rode on the sign and were each wrong on a refund: VAT account (a refund reverses INPUT tax; key now follows alloc type, only DR/CR follows sign), the 4-way match (gated on `isSpent`), and the `customer_payments` insert (gated on `!isSpent`).
-- Apply path is **refused, not guessed**: `signMismatchReason` in `src/modules/accounting/services/bank/bankLineDirection.ts`, pre-write on all three surfaces.
-- CSV `Reference` column now persists (`bankCsvParserGeneric.ts`), resolvable via `bank_reference`.
+Four PRs, all merged and deployed:
 
-**PR #339 — `2f909043`** — bulk-create duplicate skip
-- A repeated `(supplier_id, invoice_number)` is skipped, not a refusal of the whole call. A repeat must be **identical** (whole parsed element); same pair + any difference = refusal naming the differing fields.
-- `flowQuantityFor` counts what will be created, not what was sent — skipped elements were being billed with no refund path.
-- File split: `writeBulkInvoices.ts` 355 -> 208, plus `writeBulkCustomerInvoices.ts` (120) and `bulkInvoiceDuplicateSkip.ts` (142).
+| PR | Squash | What |
+|---|---|---|
+| #248 | `f631ad70` | continuous-close 42703 — 4 dead schema references |
+| #249 | `3e20746f` | vestigial `bank_accounts` table read in 3 live call sites |
+| #250 | `1f75cddb` | 16 user-identity `::UUID` casts throwing `text = uuid` |
+| #251 | `cb4476fc` | group setup surface — 9 casing/action breakages |
+| #252 | `6b81b3c8` | group dashboard page crash + 5th envelope instance |
 
-**Found by review, not in the brief — all fixed in #338/#339:**
-1. `pages/api/accounting/bank-match-confirm.ts` — the sign fix *created* a regression here. Before, GL and subledger were both wrong in the same direction so they stayed equal; after, GL raises the AP liability while the route still reduces `amount_paid`, diverging by 2x. Now refuses pre-write (`withAuth` commits on a 4xx, so it must be pre-write).
-2. `buildAutoCreateLines` (`bankRulesMatchingHelpers.ts`) — the **unattended rule sweep** had the identical sign defect, and the CSV Reference fix *activated* `match_field='reference'` rules that had never matched anything. The P1 half armed the P0 half.
-3. `signMismatchReason` passed a zero line; `skipReasonForInvoice(state, id, 0)` runs `0 > 500.01` = false, so it was postable and threw mid-write, unwinding a whole 500-line batch.
+Also deployed the 8 pentest fixes that were merged-but-undeployed at session start (incl. a live cross-tenant NL-query bypass).
+
+New CI step **`user-id-casts`** (`scripts/ci/audit-user-id-casts.ts` + `userIdCastRules.ts`, 14 own unit tests) wired into BOTH `scripts/ci/run-ci.sh` and `.github/workflows/ci.yml`.
+
+**Incendio Global group created in prod** (`ac239a4d-b912-4fdf-9f0b-94507304cbd8`): Brightsphere, H10 Holdings, Velocity Fibre. `holding_company_id` is **NULL by Hein's decision** — Incendio itself is the holding company and has no company record in IsaFlow. **Do not create an Incendio tenant or set a holding company without asking.**
 
 ## What's next
 
-1. **FibreFlow procurement 403** (brief #4) — largest open item: R33.4m of PO bills, ~R29m wrong on AP, FY26 cannot close. Root cause found: `procurement` is on `MCP_DENIED_GROUPS` in `FF_Next.js/src/lib/auth/mcpDeniedAreas.ts:61`, a deliberate deny-list applied in `middleware.ts:226` before the handler. **Not a token/scope grant** — no permission gets past it and there is no per-path allow mechanism. Needs a code change in FF_Next.js plus Hein's decision (procurement was deny-listed on purpose).
-2. **Brief #9 — bulk approve** — `bulk_approve_supplier_invoices` / `bulk_finalize_invoices` / `bulk_approve_credit_notes`. `approve_supplier_invoice` POSTS a journal (DR Expense + DR VAT / CR AP), so these are ledger-writing tools: per-element savepoints (see `bulkAllocationPost.ts`), skip-vs-throw partitioning, per-element metering. Run two reviewers from the start.
-3. **Flaky CI gate** — `tests/unit/components/reports/reportPacksShareMount.test.tsx:110` aborted a production deploy. It waits for a button then assumes a fetch fired; `asked.find(...)!` returns undefined under load and `new URL(undefined, base)` does not throw, so it fails as `expected null to be 'board'` instead of "no call happened". One-line fix: `await waitFor(() => expect(asked.some(u => u.startsWith('/api/accounting/commentary?'))).toBe(true))` before the assertions. NOT done — it is the reporting workstream's file with WS4b in flight at `613c97e7`.
-4. **Brief #6 — `search_gl`** still caps at 200 rows with no cursor. `general_ledger` (PR #309) covers the use case with a keyset cursor; cheapest fix is a cross-reference in `search_gl`'s description.
+**Triage and fix the API-envelope defect class.** Read `project_api_envelope_defect_class` in memory first.
+
+### Confirmed by direct code inspection (6)
+
+| # | File | Reads | API returns | Symptom |
+|---|---|---|---|---|
+| 1 | `pages/admin/users/[id].tsx:158` | `json.data.token` | `pages/api/admin/users/[id]/impersonate.ts:116` → `{data:{redirect}}`, never a token (auth is cookie-based) | **Admin "Login As" 100% broken** — always throws `'No token returned'` AFTER the impersonation succeeded server-side |
+| 2 | `src/components/dashboard/widgets/VatSummaryWidget.tsx:52-56` | `output_vat`/`outputVat`/`input_vat`/`inputVat`/`net_vat`/`netVat` | `vatReturnService.ts:187-189` → `outputVAT`/`inputVAT`/`netVAT` (full-caps VAT) | **Dashboard VAT always R0.00** |
+| 3 | `pages/accounting/settings/currencies.tsx:33` | `json.data?.currencies` | `pages/api/accounting/currencies.ts:20` → `apiResponse.success(res, currencies)` = bare array | Currencies list always empty |
+| 4-6 | `pages/accounting/migration/{ar-invoices,customers,opening-balances}.tsx` | `sessionJson.data?.id` | `pages/api/accounting/migration/session.ts:31,46` → `{data:{session:{...}}}` | **3 of 4 migration flows always fail "No active session."** `migration/index.tsx:76` unwraps correctly (`json.data.session ?? json.data`) — proves the other three are the regression, not shape ambiguity |
+
+### Reported by the sweep, NOT independently verified (7) — verify before fixing
+
+- `pages/accounting/expenses/[id].tsx:117` — `json.data?.accounts`; GL account dropdown always empty
+- `pages/accounting/batch-payments/[batchId].tsx:178` — `batch.payments`; claim is the mapper never sets it at all
+- `src/components/.../CaptureApiKeysSection.tsx` + `ThreeWayMatchPanel.tsx` — `json.error` assumed string, actually `{code,message}` → React "objects are not valid as a child" **crash**
+- `pages/accounting/capture/settings.tsx` — inbox address never shows
+- `pages/accounting/suppliers/[supplierId]/rules.tsx` — cost-centre picker never renders
+- `src/components/.../TimeEntryForm.tsx` — templates/work-items/rate all broken
+- `OverviewTab.tsx` (provisional-entries banner), `DetailsTab.tsx` + `company-settings.tsx` (documents tab empty)
+- plus ~10 LOW `{error:string}` vs `{error:{code,message}}` → `[object Object]` toasts across practice/bank/financial-years pages
 
 ## Open questions / blockers
 
-- **The R261,651.64 already in Velocity's books is uncorrected.** The deploy fixed what gets posted from here; it changed nothing historical. Needs the GL-vs-bank diff re-run on (date, signed amount) against prod, then a correcting journal. Hein said "dont worry about accounting issues now" — this is deliberately out of scope, not forgotten.
-- Whether to fix the flaky reporting test (item 3) or hand it to the WS owner.
-- Brief #8 (`posted_through` ~1h lag) **could not be reproduced**: `trial_balance` reads `gl_journal_lines` directly, no materialized view, no cache, and `posted_through` is `MAX(created_at)` of consumed rows. Needs a repro from the brief's author before it is worth chasing.
+- **HEIN'S DECISION, still unanswered: structural fix vs patch round.** Options put to him: (a) build a typed `apiFetch<T>()` forcing callers to import the real response type, plus a CI guard banning bare `.json()` casts, THEN sweep; (b) fix the worst 3-4 now (Login-As, VAT widget, migration sessions) and defer the structural work; (c) catalogue and decide later. **My recommendation was (a)** — this class was declared closed twice and was wrong twice; fixing 13 sites against the same untyped floor yields a 14th. Counter-argument: the typed-client work is day-shaped, and three of the bugs are user-facing and cheap now.
+- **Proposed CI guard shape** (narrow, to stay decidable): flag files that BOTH declare a local `interface`/`type` AND contain `res.json()` / `json.data ?? json`, requiring an explicit opt-out comment. Precedent that worked: `scripts/ci/audit-user-id-casts.ts`.
+- **Off-host backup destination** — unchanged, asked repeatedly across sessions, still unanswered. Daily dumps + weekly base + continuous WAL + Sunday restore drill all exist but ALL on this one machine. Options: `fibreflow-wa-vps` over Tailscale, or cloud object storage.
 
 ## Context the next session needs
 
-- **Brief claims are not ground truth — two were wrong.** #10 said a `(supplier_id, invoice_number)` constraint rejected the batch: verified against the live schema, `supplier_invoices` has **no** unique index on invoice_number (only the PK) and `idx_supplier_invoices_duplicate_fp` is non-unique. The tool's own in-batch guard was the whole cause. #11 (deactivated-account error naming one account) was **already fixed** — `InactiveAccountError` lists all, ordered by code.
-- **Run the adversarial reviewer on anything touching money.** Across two PRs the general reviewer approved and the adversarial reviewer found: money silently discarded, PAYG tenants billed for work never done, and the change's headline behaviour untested. Same diffs. The general reviewer verified every claim *made*; the adversarial one asked what the code fails to consider.
-- **A guard fails in both directions.** #339's strict comparison (added to stop a wrong skip losing money) then wrongly refused `tax_rate` omitted vs `tax_rate: 15` — the same bill, since the service applies `?? 15`. Constant defaults are resolved via an imported constant (`src/modules/accounting/constants/supplierInvoiceDefaults.ts`, created for exactly this — do not restate `15`); computed defaults (`dueDate` from `calculateDueDate`) are deliberately NOT resolved.
-- **`node_modules` was missing declared deps twice.** `echarts`, `@testing-library/*`, `happy-dom` (then `pptxgenjs` after merging master) were in `package.json` but absent, failing type-check/component-tests/build before any of this session's code was touched. `bun install` fixed it both times; lockfile unchanged.
-- **`git status` hides untracked files** in this repo (`status.showUntrackedFiles=no`). Before a deploy, check with `git status -uall --short` — 75 untracked files were present, none in build paths.
-- The deploy's CI gate runs **before** the build, migrations and rsync, so a gate failure touches production not at all. Confirmed live when the flaky test aborted the first attempt.
-- `bun run agent-docs:generate` now emits **74** mirrors (was 60) after merging master.
-- `.claude.md` "## Recent changes" has **no blank line** after the heading post-merge — an insert asserting on `"## Recent changes\n\n"` fails silently in a background job. Read the HEAD of background output, not just the tail.
+- **The defect is NOT scoped by directory.** Two sweeps were scoped by folder and both missed live bugs. The defect shape is "a UI file declares its own copy of an API response shape and feeds an untyped `res.json()` into it". Sweep repo-wide by shape.
+- **The fix pattern that works:** stop redeclaring — import or re-export the service's own exported type. In #252, deleting one local redeclaration surfaced **26 compile errors** that had all been silent `undefined` reads. tsc becomes the guard once the local type is gone.
+- **A test asserting a hardcoded fixture against a TYPE is decorative.** Mine passed 8/8 with the production page reverted to the exact crash, while its own comment claimed it would fail. Blind review caught it. Test the real service against the real schema; let tsc guard field names. Deleted file: `tests/unit/components/groupDashboardContract.test.ts`.
+- **A dead code path hides its own bugs.** Three times this session, repairing a path exposed the next defect behind it: #250's guard threw before #249's repaired queries ran; #251's casing fix would have activated an ungated `holdingCompanyId` (pentest-H1 vector); #252's crash only became reachable once #250 and the group creation both landed. When reviving a dead path, re-review every guard it passes and every field it forwards.
+- **"The SQL works" is not "the route works", and "the API works" is not "the page renders."** I reported the group dashboard fixed twice on query-level proof. It crashed on the first real browser load. For anything user-facing, load it.
+- **Integration-test baseline is 33 failures / 14 files** (`api/health`, `api/zod-validation`, `csp-headers`, `rls-policy-coverage`) — pre-existing, need a running dev server + GoTrue. `bun run ci` exits 1 because of them. Compare the failing FILE SET against `origin/master`, not the pass count.
+- **`bun run ci` runs integration only if `DATABASE_URL` is exported.** In a bare shell it silently skips. `.env.local` cannot be `source`d (line 34 `SMTP_FROM=ISAFlow <noreply@...>` is unquoted).
+- **Query params on `/api/accounting/company-groups` are snake_case; JSON bodies are camelCase.** Deliberate, not a tidy-up target — the DELETE branches read `req.query.member_id`. `src/components/accounting/group/groupRequests.ts` encodes both.
+- **Fixture UUIDs must be valid hex.** `...cu01` and `...bas0` were both rejected (`u`, `s` are not hex). Cost two round trips.
+- **`pgrep -f "next dev|next-server"` self-matches your own shell** whose cmdline contains the pattern. It produced three false "dev server running" alarms. Verify via `/proc/PID/cwd` and `ls -la /proc/PID`, or check the listening port owner. Port 3200 belongs to **ApexSignal**, not IsaFlow.
+- **Deploy timing:** a ~6-minute deploy started after ~07:52 on a weekday WILL cross the 08:00 gate. Don't treat "started before 08:00" as "finished before 08:00".
+- **Read the rollback target off the deploy log's `Snapshotting current release (SHA)` line.** I twice stated a stale prod SHA from memory; the snapshot line is the authority.
+
+### DO NOT RESURRECT
+
+- **`userCreatedGroup` on the `auto-map` handler** — it was applied there by accident (Python `str.replace()` has no count limit and `auto-map` had a byte-identical guard block), reverted after review. `auto-map` is membership-only. `userCreatedGroup` exists ONLY to let a group creator add the FIRST member, and must NOT be folded into `userBelongsToGroup`, which fronts consolidated financial reads and stays membership-only.
+- **`listGroups()`** in `groupCrudService.ts` — unscoped, returns every tenant's groups. No caller; documented as a footgun. Use `listGroupsForUser(userId)`.
+- **A local `interface` mirroring an API response** anywhere in `pages/` or `src/components/` — that IS the defect class.
 
 ## Git state
 
-- **Uncommitted:** `.claude/handoffs/LATEST.md` — pre-existing at session start (another session copied `2026-09-06-1654.md` over it without committing). Not this session's.
+- **Uncommitted:** clean (`.claude/audit-manifest.json` and `.claude/handoffs/LATEST.md` were modified earlier this session and have since been committed/superseded)
 - **Unpushed commits:** none
-- **Stashes:** 3, all pre-existing and belonging to other work — `stash@{0}`/`stash@{1}` on `refactor/afs-validation-helpers`, `stash@{2}` on master. **Do not `git stash pop`** — `refs/stash` is shared across all worktrees (repo CLAUDE.md rule).
-- **Background processes at teardown:** 0 `gh run watch`, 0 test-db containers. Live: a vitest fork in the `ws4-board` worktree (~11h, another session), a `next dev` on port 3471 in a scratchpad worktree (~7.8h), and FF_Next.js CI runners (different repo). None in this checkout — nothing to kill for this session.
-- **27 worktrees** registered. Nothing in this session used one.
+- **Stashes:** 16, all pre-dating this session
+- **Worktrees:** 15
+
+## Session teardown
+
+Nothing from this session is running. These belong to **other projects** and were already running — do not kill them:
+- PID 1195412 / 1195418 — `next dev` in `/home/hein/Workspace/FF_Next.js-actions` (FibreFlow)
+- PID 3147030 — `next dev` in `/home/hein/Workspace/FF_Next.js-histstock` (FibreFlow)
+
+No `gh run watch`, no test DB containers, no IsaFlow dev server.
 
 ## Where to resume
 
-Read this file, then pick one:
-- FibreFlow scope decision: `FF_Next.js/src/lib/auth/mcpDeniedAreas.ts:61` (remove `procurement` from the group, or add a per-path allow for `/api/procurement/purchase-orders` + `/grn`).
-- Bulk approve: model on `src/lib/mcp/tools/writeSupplierInvoices.ts:129` (`approveSupplierInvoiceTool`) and `src/lib/mcp/tools/bulkAllocationPost.ts` for the per-line savepoint pattern.
+```bash
+git fetch origin && git log origin/master --oneline -5
+curl -s https://app.isaflow.co.za/api/health
+```
+
+Then read memory `project_api_envelope_defect_class`, and **ask Hein the structural-vs-patch question before writing code** — it changes the shape of the whole task.

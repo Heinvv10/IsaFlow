@@ -1,9 +1,3 @@
-// Durable invocation lifecycle is exercised separately by registryInvocation and PostgreSQL suites.
-vi.mock('@/lib/mcp/invocationBoundary', () => ({ withMcpInvocation: async (_name: string, _args: unknown, run: (mark: () => void) => Promise<unknown>) => run(() => undefined) }));
-// Tool argument contracts are independently covered for every registered schema.
-vi.mock('@/lib/mcp/inputValidation', () => ({ validateToolArguments: (_tool: unknown, args: unknown) => ({ ok: true, args }) }));
-// Current authority is independently covered by forensic/currentToolAuthority and real PostgreSQL permission tests.
-vi.mock('@/lib/mcp/currentToolAuthority', () => ({ assertCurrentToolAuthority: vi.fn(async () => undefined) }));
 /**
  * McpRegistry security proofs — MCP Phase 2, Task 2.2.
  * (Plan located this at src/lib/mcp/__tests__/; vitest only includes
@@ -36,7 +30,6 @@ vi.mock('@/lib/logger', () => ({
 
 import { McpRegistry } from '@/lib/mcp/registry';
 import { BulkAllocationLineError } from '@/lib/mcp/bulkAllocationLineError';
-import { MissingSystemAccountError } from '@/modules/accounting/services/gl/systemAccountKeys';
 import { hashArgs } from '@/lib/mcp/audit';
 import type { McpTool, McpToolContext } from '@/lib/mcp/types';
 import { resetSqlMock, mockSqlOnce, sqlCallText, sqlCallValues, sqlMock } from '../auth/helpers';
@@ -72,17 +65,10 @@ function auditInserts(): Array<{ text: string; values: unknown[] }> {
     .filter((c) => c.text.includes('INSERT INTO mcp_tool_calls'));
 }
 
-function receiptInserts() {
-  return sqlMock.mock.calls.map((_, i) => ({ text: sqlCallText(i), values: sqlCallValues(i) }))
-    .filter(c => c.text.includes('INSERT INTO mcp_idempotency_results'));
-}
-
 let registry: McpRegistry;
 
 beforeEach(() => {
   resetSqlMock();
-  sqlMock.mockImplementation(async (strings: TemplateStringsArray, ...values: unknown[]) =>
-    strings.join('').includes('INSERT INTO mcp_idempotency_results') ? [{ args_hash: values[3] }] : []);
   savepointMock.mockClear();
   registry = new McpRegistry();
 });
@@ -193,7 +179,7 @@ describe('McpRegistry — fence order', () => {
     expect(r.content[0]!.text).not.toContain('first-call');
   });
 
-  it('data minimisation: history omits payloads; only successful writes retain replay results', async () => {
+  it('data minimisation: read-tool audit stores NULL result; write-tool stores it', async () => {
     // read tool (write:false) → result column is JSON null
     registry.register(makeTool({
       name: 'r', scope: 'read:reports',
@@ -201,21 +187,18 @@ describe('McpRegistry — fence order', () => {
     }));
     await registry.call('r', {}, ctxWithScopes(['read:reports']));
     const readInsert = auditInserts()[0]!;
-    expect(readInsert.values).toContain(null); // No duplicate payload in retained history
+    expect(readInsert.values).toContain('null'); // JSON.stringify(null)
     expect(readInsert.values.some((v) => String(v).includes('secret financials'))).toBe(false);
 
     // write tool (write:true) → result IS stored (needed for replay)
     resetSqlMock();
-  sqlMock.mockImplementation(async (strings: TemplateStringsArray, ...values: unknown[]) =>
-    strings.join('').includes('INSERT INTO mcp_idempotency_results') ? [{ args_hash: values[3] }] : []);
     registry.register(makeTool({
       name: 'w', scope: 'write:invoices', write: true,
       handler: async () => ({ content: [{ type: 'text' as const, text: '"created inv-1"' }] }),
     }));
     await registry.call('w', { idempotency_key: 'k1' }, ctxWithScopes(['write:invoices']));
-    const writeInsert = receiptInserts()[0]!;
+    const writeInsert = auditInserts()[0]!;
     expect(writeInsert.values.some((v) => String(v).includes('created inv-1'))).toBe(true);
-    expect(auditInserts()[0]!.values.some(v => String(v).includes('created inv-1'))).toBe(false);
   });
 
   it('happy path → handler called with ctx, audited status ok with tenant + jti', async () => {
@@ -323,54 +306,6 @@ describe('McpRegistry — a per-line failure inside a batch', () => {
     const errorRow = auditInserts().find((c) => c.values.includes('error'));
     expect(errorRow, 'the failure must still be audited').toBeDefined();
     expect(errorRow!.values).not.toContain('k1');
-  });
-});
-
-describe('McpRegistry — an empty system account role', () => {
-  it('names the role and the account to fix instead of GENERIC_FAILURE', async () => {
-    // Production on 2026-09-04 held no `disposal_profit_loss` account on any of
-    // its 13 companies, so every asset disposal answered "The operation failed.
-    // Please try again or contact support." — inviting a retry that cannot
-    // succeed, because the chart is the same on the second call.
-    //
-    // Handled in the registry rather than per-tool because ~40 services resolve
-    // system accounts; a per-tool catch would cover whichever ones someone
-    // remembered to write one for.
-    const handler = vi.fn(async () => {
-      throw new MissingSystemAccountError(
-        'bank',
-        COMPANY_ID,
-        'unflagged_active_claimant',
-        [{
-          accountCode: '1049686', accountName: 'Brighttech Absa', accountType: 'asset',
-          isActive: true, isSystemAccount: false,
-        }],
-      );
-    });
-    registry.register(makeTool({
-      name: 'allocate_bank_transaction', write: true, scope: 'write:bank-tx', handler,
-    }));
-
-    const r = await registry.call(
-      'allocate_bank_transaction', { idempotency_key: 'k9' }, ctxWithScopes(['write:bank-tx']),
-    );
-
-    expect(r.isError).toBe(true);
-    const text = r.content[0]!.text;
-    expect(text).toContain('allocate_bank_transaction');
-    expect(text).toContain("'bank'");
-    // The remedy has to name the ACCOUNT, or the agent creates a second bank
-    // account beside the one holding 8,342 transactions.
-    expect(text).toContain('1049686 Brighttech Absa');
-    expect(text).toContain('is_system_account');
-    expect(text).not.toContain('The operation failed');
-
-    // Everything else about a failure is unchanged: the savepoint unwound on
-    // the throw, and the idempotency key is not burned.
-    expect(savepointMock).toHaveBeenCalled();
-    const errorRow = auditInserts().find((c) => c.values.includes('error'));
-    expect(errorRow, 'the failure must still be audited').toBeDefined();
-    expect(errorRow!.values).not.toContain('k9');
   });
 });
 

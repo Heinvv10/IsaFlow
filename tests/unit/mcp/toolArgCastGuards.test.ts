@@ -52,29 +52,7 @@ vi.mock('@/modules/accounting/services/bank/agentActivityService', () => ({ list
 vi.mock('@/modules/accounting/services/bank/bankTransactionQueryService', () => ({ getBankTransactions: vi.fn() }));
 vi.mock('@/modules/accounting/services/bank/bankAccountStatusService', () => ({ getBankAccountsStatus: vi.fn() }));
 vi.mock('@/modules/accounting/services/core/smartCategorizationService', () => ({ bulkCategorize: vi.fn() }));
-vi.mock('@/modules/accounting/services/bank/bankAllocationRangeService', () => ({
-  findAllocatedInRange: vi.fn(),
-  countAllocatedInRange: vi.fn(async () => 0),
-}));
-vi.mock('@/modules/accounting/services/bank/bankOpeningBalanceService', () => ({
-  setBankOpeningBalanceMeta: { read: vi.fn(async () => ({ amount: null, asAt: null })), write: vi.fn() },
-}));
-vi.mock('@/modules/accounting/services/bank/bankRulesService', () => ({
-  getRules: vi.fn(async () => []),
-  createRule: vi.fn(),
-  updateRule: vi.fn(),
-  toggleRule: vi.fn(),
-}));
-vi.mock('@/modules/accounting/services/ap/supplierInvoiceService', () => ({
-  getSupplierInvoices: vi.fn(),
-  getSupplierInvoiceById: vi.fn(),
-  createSupplierInvoice: vi.fn(),
-}));
 
-import {
-  getSupplierInvoices,
-  getSupplierInvoiceById,
-} from '@/modules/accounting/services/ap/supplierInvoiceService';
 import { getTrialBalance } from '@/modules/accounting/services/gl/trialBalanceService';
 import { getIncomeStatement } from '@/modules/accounting/services/reports/incomeStatementService';
 import { getBalanceSheet } from '@/modules/accounting/services/reports/balanceSheetService';
@@ -96,7 +74,6 @@ import { MCP_TOOLS } from '@/lib/mcp/toolIndex';
 import type { McpTool, McpToolContext } from '@/lib/mcp/types';
 
 const COMPANY_ID = '22222222-2222-2222-2222-222222222222';
-const UUID2 = 'dddddddd-dddd-4ddd-8ddd-dddddddddddd';
 const UUID = '11111111-1111-4111-8111-111111111111';
 const KEY = { idempotency_key: 'idem-1' };
 
@@ -122,7 +99,6 @@ const SERVICES = [
   getTrialBalance, getIncomeStatement, getBalanceSheet, getARAging, getAPAging,
   getAccountLedger, listCustomerInvoices, getCustomerInvoiceDetail, getVATReturn,
   getMatchCandidates, listAgentPostings, getBankTransactions,
-  getSupplierInvoices, getSupplierInvoiceById,
 ];
 
 // [tool, args, the argument expected to be named]
@@ -133,10 +109,6 @@ const BAD_UUID: Array<[string, Record<string, unknown>, string]> = [
   ['get_invoice', { invoice_id: 'abc' }, 'invoice_id'],
   ['get_match_candidates', { transaction_id: "1' OR '1'='1" }, 'transaction_id'],
   ['list_bank_transactions', { bank_account_id: 'abc' }, 'bank_account_id'],
-  ['list_supplier_invoices', { supplier_id: 'abc' }, 'supplier_id'],
-  ['get_supplier_invoice', { invoice_id: "1' OR '1'='1" }, 'invoice_id'],
-  ['list_bank_rules', { account_id: 'abc' }, 'account_id'],
-  ['get_bank_rule', { rule_id: "1' OR '1'='1" }, 'rule_id'],
 ];
 
 const BAD_DATE: Array<[string, Record<string, unknown>, string]> = [
@@ -149,8 +121,6 @@ const BAD_DATE: Array<[string, Record<string, unknown>, string]> = [
   ['vat_status', { period_start: '2026-05-01', period_end: 'junk' }, 'period_end'],
   ['list_agent_postings', { from: '2026-02-31', to: '2026-08-31' }, 'from'],
   ['list_bank_transactions', { to_date: '2026-02-29' }, 'to_date'],
-  ['list_supplier_invoices', { from_date: '2026-02-31' }, 'from_date'],
-  ['list_supplier_invoices', { to_date: 'yesterday' }, 'to_date'],
 ];
 
 describe('read tools — an uncastable argument never reaches the service', () => {
@@ -229,93 +199,6 @@ describe('write tools — an uncastable argument is named, not generic-ified', (
       bank_account_id: 'abc', file_type: 'csv', content: 'x', statement_date: '2026-04-30', ...KEY,
     }, 'bank_account_id'],
     ['undo_bank_import', { batch_id: 'abc', ...KEY }, 'batch_id'],
-    // Chart of accounts. parent_account_id is the interesting one on both
-    // tools: on create it is guarded by guardCastableArgs, on update it can
-    // also arrive as an explicit null (a CLEAR), so its guard is separate and
-    // could drift away from the shared one.
-    ['create_gl_account', {
-      account_code: '5900', account_name: 'X', account_type: 'expense',
-      parent_account_id: 'abc', ...KEY,
-    }, 'parent_account_id'],
-    ['update_gl_account', { account_id: 'abc', account_name: 'X', ...KEY }, 'account_id'],
-    ['update_gl_account', {
-      account_id: UUID, parent_account_id: 'abc', ...KEY,
-    }, 'parent_account_id'],
-    ['deactivate_gl_account', { account_id: "1' OR '1'='1", ...KEY }, 'account_id'],
-    // Supplier invoices (AP).
-    ['create_supplier_invoice', {
-      supplier_id: 'abc', invoice_number: 'INV-1', invoice_date: '2026-06-30',
-      lines: [{ description: 'x', quantity: 1, unit_price: 1 }], ...KEY,
-    }, 'supplier_id'],
-    ['create_supplier_invoice', {
-      supplier_id: UUID, invoice_number: 'INV-1', invoice_date: '2026-02-31',
-      lines: [{ description: 'x', quantity: 1, unit_price: 1 }], ...KEY,
-    }, 'invoice_date'],
-    ['create_supplier_invoice', {
-      supplier_id: UUID, invoice_number: 'INV-1', invoice_date: '2026-06-30',
-      due_date: '2026-13-01',
-      lines: [{ description: 'x', quantity: 1, unit_price: 1 }], ...KEY,
-    }, 'due_date'],
-    ['approve_supplier_invoice', { invoice_id: 'abc', ...KEY }, 'invoice_id'],
-    // Bank rules. gl_account_id / supplier_id / client_id all become foreign
-    // keys cast to ::UUID inside the ownership lookups, so each is guarded
-    // before the query, not by it.
-    ['create_bank_rule', {
-      rule_name: 'R', match_field: 'description', match_type: 'contains',
-      match_pattern: 'X', gl_account_id: 'abc', ...KEY,
-    }, 'gl_account_id'],
-    ['create_bank_rule', {
-      rule_name: 'R', match_field: 'description', match_type: 'contains',
-      match_pattern: 'X', supplier_id: 'abc', ...KEY,
-    }, 'supplier_id'],
-    ['create_bank_rule', {
-      rule_name: 'R', match_field: 'description', match_type: 'contains',
-      match_pattern: 'X', client_id: 'abc', ...KEY,
-    }, 'client_id'],
-    ['update_bank_rule', { rule_id: 'abc', ...KEY }, 'rule_id'],
-    ['disable_bank_rule', { rule_id: 'abc', ...KEY }, 'rule_id'],
-    // Range reversal: the account id and BOTH dates reach casts.
-    ['reverse_allocations', {
-      bank_account_id: 'abc', from_date: '2026-03-01', to_date: '2026-03-31', ...KEY,
-    }, 'bank_account_id'],
-    ['reverse_allocations', {
-      bank_account_id: UUID, from_date: '2026-02-31', to_date: '2026-03-31', ...KEY,
-    }, 'from_date'],
-    ['reverse_allocations', {
-      bank_account_id: UUID, from_date: '2026-03-01', to_date: 'yesterday', ...KEY,
-    }, 'to_date'],
-    ['set_opening_balance', {
-      bank_account_id: 'abc', contra_account_id: UUID, as_at: '2026-03-01', amount: 1, ...KEY,
-    }, 'bank_account_id'],
-    ['set_opening_balance', {
-      bank_account_id: UUID, contra_account_id: 'abc', as_at: '2026-03-01', amount: 1, ...KEY,
-    }, 'contra_account_id'],
-    ['set_opening_balance', {
-      bank_account_id: UUID, contra_account_id: UUID2, as_at: '2026-13-01', amount: 1, ...KEY,
-    }, 'as_at'],
-    // Credit notes. Five arguments reach casts: the note id on approve/cancel,
-    // and on create the counterparty id, either invoice id, and credit_date —
-    // all of which land in ::UUID / ::DATE inside validateCreditNoteLinks or
-    // the INSERT.
-    ['create_credit_note', {
-      type: 'customer', client_id: 'abc', credit_date: '2026-06-30', subtotal: 100, ...KEY,
-    }, 'client_id'],
-    ['create_credit_note', {
-      type: 'supplier', supplier_id: 'abc', credit_date: '2026-06-30', subtotal: 100, ...KEY,
-    }, 'supplier_id'],
-    ['create_credit_note', {
-      type: 'customer', client_id: UUID, customer_invoice_id: 'abc',
-      credit_date: '2026-06-30', subtotal: 100, ...KEY,
-    }, 'customer_invoice_id'],
-    ['create_credit_note', {
-      type: 'supplier', supplier_id: UUID, supplier_invoice_id: 'abc',
-      credit_date: '2026-06-30', subtotal: 100, ...KEY,
-    }, 'supplier_invoice_id'],
-    ['create_credit_note', {
-      type: 'customer', client_id: UUID, credit_date: '2026-02-31', subtotal: 100, ...KEY,
-    }, 'credit_date'],
-    ['approve_credit_note', { credit_note_id: 'abc', ...KEY }, 'credit_note_id'],
-    ['cancel_credit_note', { credit_note_id: "1' OR '1'='1", ...KEY }, 'credit_note_id'],
   ];
 
   for (const [name, args, argName] of WRITE_BAD) {

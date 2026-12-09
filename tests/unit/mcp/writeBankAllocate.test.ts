@@ -7,17 +7,6 @@ vi.mock('@/modules/accounting/services/bank/bankAllocationService', () => ({
 vi.mock('@/modules/accounting/services/gl/chartOfAccountsService', () => ({
   accountsBelongToCompany: vi.fn(),
 }));
-// The unattended VAT guard reads the contra account before posting (it refuses
-// a claim on an account where no supply can arise). Without this the tool
-// reaches a real pg pool with the fixture's fake company id. A plain expense
-// name, so the guard passes every documented code straight through — which is
-// what the pass-through cases below are asserting.
-vi.mock('@/lib/neon', () => ({
-  sql: vi.fn(async () => [
-    { vat_input_denied: false, account_code: '5410', account_name: 'Computer Expenses' },
-  ]),
-  getPoolForTests: vi.fn(),
-}));
 vi.mock('@/modules/accounting/services/core/contactDirectoryService', () => ({
   customersBelongToCompany: vi.fn(),
   suppliersBelongToCompany: vi.fn(),
@@ -39,7 +28,7 @@ import {
 import { getBankTransactionStatus } from '@/modules/accounting/services/bank/bankTransactionLookupService';
 import { allocateBankTransactionTool, reverseBankAllocationTool } from '@/lib/mcp/tools/writeBankAllocate';
 
-const ctx = { companyId: 'company-1', userId: 'user-1', tokenJti: 'jti', oauthAppId: null } as never;
+const ctx = { companyId: 'company-1', userId: 'user-1' } as never;
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -74,7 +63,7 @@ describe('allocate_bank_transaction', () => {
     const call = vi.mocked(allocateTransaction).mock.calls[0]!;
     expect(call[0]).toBe('company-1');           // tenant from ctx
     expect(call[3]).toBe('user-1');
-    expect(call[12]).toEqual({ postingAgent: 'mcp:allocate_bank_transaction:v1', actorType: 'agent', actorTokenJti: 'jti' });
+    expect(call[12]).toEqual({ postingAgent: 'mcp:allocate_bank_transaction:v1' });
   });
 
   it('rejects a missing transaction_id without touching the ledger', async () => {
@@ -144,8 +133,7 @@ describe('allocate_bank_transaction', () => {
   );
 
   it.each(['standard', 'zero_rated', 'exempt', 'none'])(
-    'accepts the documented vat_code %j and passes it through unchanged '
-    + '(the guard does not fire on an ordinary expense account)',
+    'accepts the documented vat_code %j and passes it through unchanged',
     async (code) => {
       vi.mocked(allocateTransaction).mockResolvedValue({
         journalEntryId: '97120700-9f09-4fe5-804e-34331ce49b97', bankTransaction: { id: '045ef594-d81d-4f21-84d6-1151ed71260d' },
@@ -455,8 +443,6 @@ describe('reverse_bank_allocation', () => {
 
     expect(vi.mocked(reverseReconciledTransaction).mock.calls[0]![3]).toEqual({
       postingAgent: 'mcp:reverse_bank_allocation:v1',
-      actorType: 'agent',
-      actorTokenJti: 'jti',
     });
   });
 

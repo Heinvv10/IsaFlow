@@ -17,13 +17,27 @@ type Row = DbRow;
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
-import type {
-  StatementTransaction,
-  StatementExclusion,
-  StatementPayload,
-} from './statementEmailTypes';
+interface StatementTransaction {
+  date: string;
+  type: 'invoice' | 'payment' | 'credit_note';
+  reference: string;
+  debit: number;
+  credit: number;
+  balance: number;
+}
 
-export type { StatementExclusion, StatementPayload };
+interface StatementPayload {
+  customer: { id: string; name: string; email: string | null };
+  fromDate: string;
+  toDate: string;
+  transactions: StatementTransaction[];
+  summary: {
+    totalInvoiced: number;
+    totalPaid: number;
+    totalCredits: number;
+    balance: number;
+  };
+}
 
 // ─── Date helper ─────────────────────────────────────────────────────────────
 
@@ -45,31 +59,14 @@ const fmtDate = (d: string): string => {
 
 // ─── Statement Fetcher ────────────────────────────────────────────────────────
 
-/**
- * What a live credit note actually took off the customer's account.
- *
- * Approving a note applies MIN(total_amount, outstanding) and records that
- * capped figure in `applied_amount`; the status only becomes 'applied' when
- * that figure is above zero. So:
- *   - 'applied'  → applied_amount is what was consumed, and total_amount may be
- *     larger. The remainder is stranded: a note at 'applied' cannot be applied
- *     again, so crediting the face value shows the customer more credit than
- *     they received and UNDERSTATES what they owe — on a document we email them.
- *   - 'approved' → applied_amount is 0 by construction, and the note is
- *     unallocated credit the customer holds at face value.
- * Same rule the aging already follows (agingRewind, apAgingService).
- */
-function creditNoteAmount(cn: { status?: unknown; total_amount?: unknown; applied_amount?: unknown }): number {
-  return String(cn.status ?? '') === 'applied'
-    ? Number(cn.applied_amount ?? 0)
-    : Number(cn.total_amount ?? 0);
-}
-
 export async function fetchStatementData(
   companyId: string,
   customerId: string,
   asAtDate: string
 ): Promise<StatementPayload | null> {
+  const oneYearAgo = new Date(Date.now() - 365 * 24 * 60 * 60 * 1000)
+    .toISOString().split('T')[0] as string;
+
   const customerRows = await sql`
     SELECT id, name, email
     FROM customers
@@ -90,28 +87,25 @@ export async function fetchStatementData(
       ORDER BY invoice_date
     ` as Promise<Row[]>,
 
-    // The receipt is credited at what the customer PAID, not at what has been
-    // matched to invoices. The old COALESCE(SUM(allocated), total) fell back to
-    // the receipt total only when there were no allocation rows at all, so a
-    // partly allocated receipt was credited at its allocated figure and the
-    // unapplied remainder vanished from a document we email the customer,
-    // overstating what they owe. Allocation is an internal matching detail; the
-    // statement is an account-level document.
     sql`
-      SELECT cp.id, cp.payment_number, cp.payment_date, cp.status,
-        cp.total_amount AS amount_received
+      SELECT cp.id, cp.payment_number, cp.payment_date,
+        COALESCE(SUM(cpa.amount_allocated), cp.total_amount) AS amount_allocated
       FROM customer_payments cp
+      LEFT JOIN customer_payment_allocations cpa ON cpa.payment_id = cp.id
       WHERE cp.client_id = ${customerId}::UUID
         AND cp.company_id = ${companyId}::UUID
+        AND cp.status IN ('confirmed', 'reconciled')
         AND cp.payment_date <= ${asAtDate}::DATE
+      GROUP BY cp.id, cp.payment_number, cp.payment_date, cp.total_amount
     ` as Promise<Row[]>,
 
     sql`
-      SELECT id, credit_note_number, credit_date, total_amount, applied_amount, status
+      SELECT id, credit_note_number, credit_date, total_amount
       FROM credit_notes
       WHERE client_id = ${customerId}::UUID
         AND company_id = ${companyId}::UUID
         AND type = 'customer'
+        AND status = 'approved'
         AND credit_date <= ${asAtDate}::DATE
     ` as Promise<Row[]>,
   ]);
@@ -128,65 +122,26 @@ export async function fetchStatementData(
       balance: 0,
     });
   }
-  // A receipt only settles anything once it is confirmed or reconciled, so a
-  // draft or cancelled one must not reduce the balance. Dropping it SILENTLY
-  // is the defect: it is named instead, with its amount, so a reader can see
-  // that the customer has paid money nobody has confirmed.
-  const SETTLING_PAYMENT_STATUSES = new Set(['confirmed', 'reconciled']);
-  // A credit note is 'approved' while it stands alone and 'applied' once it has
-  // been set against an invoice. Both are live credits the customer holds;
-  // filtering to 'approved' alone hid every applied note and overstated the
-  // balance by their full value.
-  const LIVE_CREDIT_NOTE_STATUSES = new Set(['approved', 'applied']);
-  const excluded: StatementExclusion[] = [];
-
   for (const pmt of payments) {
-    const status = String(pmt.status ?? '');
-    if (!SETTLING_PAYMENT_STATUSES.has(status)) {
-      excluded.push({
-        id: String(pmt.id),
-        reason: 'payment_not_confirmed',
-        detail: `Receipt is '${status}'; it settles nothing until it is confirmed or reconciled.`,
-        amount: Number(pmt.amount_received),
-        documentNumber: String(pmt.payment_number ?? ''),
-      });
-      continue;
-    }
     transactions.push({
       date: toISODate(pmt.payment_date),
       type: 'payment',
       reference: String(pmt.payment_number ?? ''),
       debit: 0,
-      credit: Number(pmt.amount_received),
+      credit: Number(pmt.amount_allocated),
       balance: 0,
     });
   }
   for (const cn of creditNotes) {
-    const status = String(cn.status ?? '');
-    if (!LIVE_CREDIT_NOTE_STATUSES.has(status)) {
-      excluded.push({
-        id: String(cn.id),
-        reason: 'credit_note_not_live',
-        detail: `Credit note is '${status}'; only approved and applied notes credit the customer.`,
-        amount: Number(cn.total_amount),
-        documentNumber: String(cn.credit_note_number ?? ''),
-      });
-      continue;
-    }
     transactions.push({
       date: toISODate(cn.credit_date),
       type: 'credit_note',
       reference: String(cn.credit_note_number ?? ''),
       debit: 0,
-      credit: creditNoteAmount(cn),
+      credit: Number(cn.total_amount),
       balance: 0,
     });
   }
-
-  // Counted from the SOURCE arrays, before classification: this is the
-  // candidate set the report drew from, independent of how the rows were then
-  // split between `transactions` and `excluded`.
-  const candidateRows = invoices.length + payments.length + creditNotes.length;
 
   const typeOrder: Record<string, number> = { invoice: 0, credit_note: 1, payment: 2 };
   transactions.sort((a, b) => {
@@ -213,15 +168,9 @@ export async function fetchStatementData(
       name: String(cust.name),
       email: cust.email ? String(cust.email) : null,
     },
-    fromDate: transactions[0]?.date ?? asAtDate,
+    fromDate: oneYearAgo,
     toDate: asAtDate,
     transactions,
-    excluded,
-    // The universe is every candidate row FETCHED, counted from the source
-    // arrays before anything was classified — not `transactions.length +
-    // excluded.length`, which is the arithmetic buildEnvelope then checks and
-    // so could not fail. A row dropped from BOTH buckets changes this number.
-    universeTotal: candidateRows,
     summary: { totalInvoiced, totalPaid, totalCredits, balance: running },
   };
 }

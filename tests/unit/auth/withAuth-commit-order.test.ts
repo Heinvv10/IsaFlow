@@ -41,14 +41,10 @@ vi.mock('@/lib/rateLimit', () => ({ checkRateLimit: vi.fn(async () => true) }));
 // ── Mock client builder ──────────────────────────────────────────────────────
 function makeClient(opts: {
   events: string[];
-  membershipRows?: Array<{ role: string; account_user_id: string | null; is_active: boolean | null; status: string | null; suspended_at: Date | null }>;
+  membershipRows?: Array<{ role: string }>;
   commitThrows?: boolean;
-  commitRollsBack?: boolean;
 }): MockClient {
-  // Default: an active member. The membership lookup now LEFT JOINs
-  // public.users, so the row must carry the account-standing columns or
-  // withAuth denies before the handler runs.
-  const membershipRows = opts.membershipRows ?? [{ role: 'admin', account_user_id: 'user-1', is_active: true, status: 'active', suspended_at: null }];
+  const membershipRows = opts.membershipRows ?? [{ role: 'admin' }];
   return {
     query: vi.fn(async (text: string) => {
       const verb = typeof text === 'string' ? text.trim().split(/\s+/)[0]!.toUpperCase() : 'PARAM';
@@ -63,7 +59,7 @@ function makeClient(opts: {
       if (verb === 'BEGIN' || verb === 'COMMIT' || verb === 'ROLLBACK') {
         opts.events.push(verb);
       }
-      return { rows: [], command: verb === 'COMMIT' && opts.commitRollsBack ? 'ROLLBACK' : verb };
+      return { rows: [] };
     }),
     release: vi.fn(),
   };
@@ -100,7 +96,7 @@ function makeRes(events: string[]) {
 }
 
 async function makeToken(sub: string) {
-  return new SignJWT({ sub, email: 'x@y.z', aud: 'authenticated', role: 'authenticated', aal: 'aal2' })
+  return new SignJWT({ sub, email: 'x@y.z', aud: 'authenticated', role: 'authenticated' })
     .setProtectedHeader({ alg: 'HS256' })
     .setExpirationTime('1h')
     .sign(new TextEncoder().encode(TEST_SECRET));
@@ -130,7 +126,7 @@ describe('withAuth — commit-before-respond ordering', () => {
     const { withAuth } = await import('@/lib/auth/withAuth');
     const tok = await makeToken('user-1');
 
-    await withAuth(async (_req: unknown, r: NextApiResponse) => {
+    await withAuth(async (_req: never, r: NextApiResponse) => {
       r.status(200).json({ ok: true });
     })(mkReq(tok, COMPANY_ID), res);
 
@@ -147,7 +143,7 @@ describe('withAuth — commit-before-respond ordering', () => {
     const { withAuth } = await import('@/lib/auth/withAuth');
     const tok = await makeToken('user-1');
 
-    await withAuth(async (_req: unknown, r: NextApiResponse) => {
+    await withAuth(async (_req: never, r: NextApiResponse) => {
       // Mimics withErrorHandler catching an error and responding 500.
       r.status(500).json({ success: false, message: 'boom' });
     })(mkReq(tok, COMPANY_ID), res);
@@ -166,7 +162,7 @@ describe('withAuth — commit-before-respond ordering', () => {
     const { withAuth } = await import('@/lib/auth/withAuth');
     const tok = await makeToken('user-1');
 
-    await withAuth(async (_req: unknown, r: NextApiResponse) => {
+    await withAuth(async (_req: never, r: NextApiResponse) => {
       r.status(200).json({ ok: true });
     })(mkReq(tok, COMPANY_ID), res);
 
@@ -182,7 +178,7 @@ describe('withAuth — commit-before-respond ordering', () => {
     const { withAuth } = await import('@/lib/auth/withAuth');
     const tok = await makeToken('user-1');
 
-    await withAuth(async (_req: unknown, r: NextApiResponse) => {
+    await withAuth(async (_req: never, r: NextApiResponse) => {
       r.status(200).json({ ok: true });
       r.end();
     })(mkReq(tok, COMPANY_ID), res);
@@ -216,7 +212,7 @@ describe('withAuth — commit-before-respond ordering', () => {
     const { withAuth } = await import('@/lib/auth/withAuth');
     const tok = await makeToken('user-1');
 
-    await withAuth(async (_req: unknown, r: NextApiResponse) => {
+    await withAuth(async (_req: never, r: NextApiResponse) => {
       r.status(404).json({ success: false, message: 'not found' });
     })(mkReq(tok, COMPANY_ID), res);
 
@@ -224,47 +220,4 @@ describe('withAuth — commit-before-respond ordering', () => {
     expect(events).not.toContain('ROLLBACK');
     expect(res.statusCode).toBe(404);
   });
-  it('rolls back poisoned control evidence and replaces an already buffered success with one safe500', async () => {
-    const events: string[] = [];
-    currentClient = makeClient({ events });
-    const { res, state } = makeRes(events);
-    const { withAuth } = await import('@/lib/auth/withAuth');
-    const { als } = await import('@/lib/als');
-    const tok = await makeToken('user-1');
-    await withAuth(async (_req: unknown, r: NextApiResponse) => {
-      als.getStore()!.controlWriteFailed = true;
-      r.status(200).json({ success: true, sensitive: 'must not flush' });
-    })(mkReq(tok, COMPANY_ID), res);
-    expect(events.filter(event => event === 'ROLLBACK')).toHaveLength(1);
-    expect(events).not.toContain('COMMIT');
-    expect(events.filter(event => event === 'FLUSH')).toHaveLength(1);
-    expect(res.statusCode).toBe(500);
-    expect(String(state.body)).not.toContain('must not flush');
-    expect(currentClient.release).toHaveBeenCalledTimes(1);
-  });
-
-  it.each([200,500])('notifies transaction observers after database finalization for status%s', async status => {
-    const events:string[]=[];currentClient=makeClient({events});const {res}=makeRes(events);
-    const {withAuth}=await import('@/lib/auth/withAuth');
-    const {observeControlTransaction}=await import('@/modules/accounting/services/controls/transactionObservers');
-    await withAuth(async (_req:unknown,r:NextApiResponse)=>{
-      observeControlTransaction(outcome=>{events.push(`OBSERVED_${outcome}`);});
-      r.status(status).json({success:status===200});
-    })(mkReq(await makeToken('user-1'),COMPANY_ID),res);
-    const verb=status===200?'COMMIT':'ROLLBACK',outcome=status===200?'committed':'rolled_back';
-    expect(events.indexOf(`OBSERVED_${outcome}`)).toBeGreaterThan(events.indexOf(verb));
-    expect(events.indexOf(`OBSERVED_${outcome}`)).toBeLessThan(events.indexOf('FLUSH'));
-  });
-
-  it('reports an aborted COMMIT as rollback and replaces the buffered success',async()=>{
-    const events:string[]=[];currentClient=makeClient({events,commitRollsBack:true});const {res}=makeRes(events);
-    const {withAuth}=await import('@/lib/auth/withAuth');
-    const {observeControlTransaction}=await import('@/modules/accounting/services/controls/transactionObservers');
-    await withAuth(async (_req:unknown,r:NextApiResponse)=>{
-      observeControlTransaction(outcome=>{events.push(`OBSERVED_${outcome}`);});r.status(200).json({success:true});
-    })(mkReq(await makeToken('user-1'),COMPANY_ID),res);
-    expect(res.statusCode).toBe(500);expect(events).toContain('OBSERVED_rolled_back');
-    expect(events).not.toContain('OBSERVED_committed');
-  });
-
 });

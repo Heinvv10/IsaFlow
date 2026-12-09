@@ -1,4 +1,3 @@
-import {parseArActionOptions} from '@/modules/accounting/services/ar/arActionOptions';
 /**
  * Customer Payment Actions API
  * POST /api/accounting/customer-payments-action
@@ -30,11 +29,11 @@ async function handler(req: AuthenticatedNextApiRequest, res: NextApiResponse) {
 
     switch (action) {
       case 'confirm': {
-        const payment = await confirmCustomerPayment(companyId, paymentId, userId, parseArActionOptions(req.body));
+        const payment = await confirmCustomerPayment(companyId, paymentId, userId);
         return apiResponse.success(res, payment);
       }
       case 'cancel': {
-        const cancelled = await cancelCustomerPayment(companyId, paymentId, userId, reason, parseArActionOptions(req.body));
+        const cancelled = await cancelCustomerPayment(companyId, paymentId, userId, reason);
         return apiResponse.success(res, cancelled);
       }
       default:

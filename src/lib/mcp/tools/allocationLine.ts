@@ -18,25 +18,9 @@ import {
   suppliersBelongToCompany,
 } from '@/modules/accounting/services/core/contactDirectoryService';
 import { allocateTransaction } from '@/modules/accounting/services/bank/bankAllocationService';
-import {
-  resolveLineVatCode, type AllocationVatFacts, type VatCoercion,
-} from './allocationVatGuard';
 import { pickTxSelector, resolveTxId, resolveTxSelectors, type TxSelector } from './txSelectorResolve';
-import { mcpPostingOpts } from '../mcpActor';
-import { applyRouteFor, postAndApplyLine } from './allocationApplyRoute';
-import type { McpToolContext } from '../types';
+import { mcpPostingAgent } from '../postingAgent';
 import { NOT_FOUND, guardCastableArgs } from './toolHelpers';
-
-/**
- * What one posted line reports back. `vatCoerced` is present only when a guard
- * actually changed the code — its absence means the caller's choice stood.
- */
-export interface PostedAllocationLine {
-  journalEntryId: string;
-  transactionId: string;
-  /** Present only when a guard changed the code — absence means it stood. */
-  vatCoerced?: VatCoercion;
-}
 
 // Selector parsing and reference resolution moved to txSelectorResolve.ts when
 // resolution became batched (a 500-line bulk call must not issue 500 queries
@@ -234,57 +218,26 @@ export async function checkLinesOwnership(
  * line: nothing else was written) or propagates to roll the batch back.
  */
 export async function postAllocationLine(
-  // The whole ctx, not companyId + userId: the posting must also record the
-  // TOKEN behind it (migration 530), and a helper that only receives the two
-  // ids cannot do that without the caller reassembling the actor by hand.
-  ctx: McpToolContext,
+  companyId: string,
+  userId: string,
   txId: string,
   line: AllocationLine,
   toolName: string,
-  /** Pre-resolved account facts from the bulk caller; absent = look up here. */
-  facts?: AllocationVatFacts,
-): Promise<PostedAllocationLine> {
-  // A line that names an invoice goes to the service that posts the journal
-  // AND applies it. `allocateTransaction` is left alone deliberately:
-  // `applyBankLineToSupplierInvoices` already calls it with an invoiceId, so
-  // teaching it to apply would double-apply. See allocationApplyRoute.ts.
-  //
-  // Deliberately NOT wrapped: once that service starts writing, a caught error
-  // would release the tool's savepoint and COMMIT a partial write under a
-  // success-shaped reply. Refusals belong before the first write — see the
-  // header of allocationApplyRoute.ts for which check owns which path.
-  const applyKind = applyRouteFor(line.allocType, line.invoiceId);
-  if (applyKind !== null) {
-    return postAndApplyLine({
-      ctx, txId, kind: applyKind, invoiceId: line.invoiceId!, toolName,
-    });
-  }
-
-  // The guard, and why this path has one, live in allocationVatGuard.ts.
-  // `facts` arrives pre-resolved from the bulk caller so a 500-line batch does
-  // not run two SELECTs per line; absent, the resolver looks them up itself.
-  const { effectiveVatCode, vatCoerced } = await resolveLineVatCode(
-    ctx.companyId, txId, line, toolName, facts,
-  );
-
+): Promise<{ journalEntryId: string; transactionId: string }> {
   const result = await allocateTransaction(
-    ctx.companyId,                                            // tenant from ctx ONLY
+    companyId,                                                // tenant from ctx ONLY
     txId,
     line.contraAccountId || null,  // null for supplier/customer — the service ignores it there
-    ctx.userId,
+    userId,
     line.description,
     line.allocType,
     line.entityId || undefined,
-    effectiveVatCode,
+    line.vatCode,
     undefined,
     undefined,
     undefined,
     line.invoiceId,
-    mcpPostingOpts(ctx, toolName),
+    { postingAgent: mcpPostingAgent(toolName) },
   );
-  return {
-    journalEntryId: result.journalEntryId,
-    transactionId: result.bankTransaction.id,
-    vatCoerced,
-  };
+  return { journalEntryId: result.journalEntryId, transactionId: result.bankTransaction.id };
 }

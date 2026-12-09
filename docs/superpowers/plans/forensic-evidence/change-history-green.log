@@ -1,9 +1,0 @@
-
- RUN  v4.1.2 /home/hein/Workspace/IsaFlow/.worktrees/mcp-forensic-integration-20260909
-
-
- Test Files  1 passed (1)
-      Tests  6 passed (6)
-   Start at  09:26:23
-   Duration  1.73s (transform 520ms, setup 0ms, import 734ms, tests 565ms, environment 0ms)
-

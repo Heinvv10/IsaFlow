@@ -4,8 +4,6 @@
  */
 
 import type { NextApiResponse } from 'next';
-import type { IncomeStatementReport } from '@/modules/accounting/types/gl.report.types';
-import { reasonLabel } from '@/modules/accounting/services/reports/incomeStatementDisclosure';
 import ExcelJS from 'exceljs';
 import { withErrorHandler } from '@/lib/api-error-handler';
 import { withAuth, type AuthenticatedNextApiRequest, type CompanyAuthedRequest } from '@/lib/auth';
@@ -89,158 +87,6 @@ function addTotalRow(ws: ExcelJS.Worksheet, label: string, amount: number, bgArg
   row.getCell(4).alignment = { horizontal: 'right' };
 }
 
-/**
- * Build the workbook from a report. Extracted from the handler so the RENDERED
- * output is testable: every band on this sheet could be deleted with the full
- * unit suite green, because nothing could reach the sheet without an HTTP
- * request. The AFS statement was missed the same way.
- */
-export async function buildIncomeStatementWorkbook(
-  report: IncomeStatementReport,
-  companyName: string,
-  today: string = new Date().toISOString().slice(0, 10),
-): Promise<ExcelJS.Workbook> {
-  const wb = new ExcelJS.Workbook();
-  wb.creator = 'ISAFlow';
-  wb.created = new Date();
-
-  const ws = wb.addWorksheet('Income Statement');
-
-  ws.getColumn(1).width = 20;
-  ws.getColumn(2).width = 12;
-  ws.getColumn(3).width = 35;
-  ws.getColumn(4).width = 16;
-
-  addTitleRows(
-    ws,
-    `${companyName} — Income Statement`,
-    `Period: ${report.periodStart} to ${report.periodEnd}`,
-    today,
-  );
-  addHeaderRow(ws);
-
-  // Revenue
-  addSectionHeader(ws, 'Turnover', TEAL_ARGB);
-  for (const item of report.revenue) {
-    addLineItem(ws, 'Turnover', item.accountCode, item.accountName, item.amount);
-  }
-  ws.addRow([]);
-  addTotalRow(ws, 'Total Turnover', report.totalRevenue);
-
-  // Cost of Sales
-  if (report.costOfSales.length > 0) {
-    ws.addRow([]);
-    addSectionHeader(ws, 'Cost of Sales', 'FFEA580C');
-    for (const item of report.costOfSales) {
-      addLineItem(ws, 'Cost of Sales', item.accountCode, item.accountName, item.amount);
-    }
-    ws.addRow([]);
-    addTotalRow(ws, 'Total Cost of Sales', report.totalCostOfSales);
-  }
-
-  // Gross Profit
-  ws.addRow([]);
-  addTotalRow(ws, 'Gross Profit', report.grossProfit, TEAL_ARGB);
-  const gpMarginRow = ws.addRow([
-    'Gross Margin %', '', '',
-    report.totalRevenue > 0 ? ((report.grossProfit / report.totalRevenue) * 100).toFixed(1) + '%' : 'N/A',
-  ]);
-  gpMarginRow.getCell(4).alignment = { horizontal: 'right' };
-
-  // An exported workbook leaves the app and carries the margin with no screen
-  // to qualify it, so the caveat travels WITH the figure — directly beneath the
-  // gross margin it applies to. See incomeStatementDisclosure.ts.
-  if (report.subtypeDisclosure) {
-    // Two rows, not their sum: summed they can exceed revenue itself, which is
-    // a true bound and worthless to a reader. See incomeStatementDisclosure.ts.
-    for (const [label, value] of [
-      ['Expense that could be cost of sales (at most)', report.subtypeDisclosure.costOfSalesExposureAtMost],
-      ['Revenue that could be other income (at most)', report.subtypeDisclosure.otherIncomeExposureAtMost],
-    ] as const) {
-      const r = ws.addRow(['Warning', '', label, value]);
-      r.font = { bold: true, color: { argb: 'FFB45309' } };
-      r.getCell(4).numFmt = '#,##0.00';
-    }
-    // Column A is the "Section" column and is inside `autoFilter` A5:D5, so it
-    // is a filter value. Leaving it BLANK does not protect these rows — blank
-    // is itself a value, and filtering Section to "Operating Expenses" hides
-    // every blank-A row, i.e. the whole warning. So each row carries its own
-    // "Warning" section label and filters under that, visibly. Text goes in
-    // column C, amounts in D, matching `addLineItem`'s layout.
-    for (const line of report.subtypeDisclosure.notices) {
-      const noteRow = ws.addRow(['Warning', '', line]);
-      noteRow.font = { italic: true, color: { argb: 'FFB45309' } };
-    }
-    for (const a of report.subtypeDisclosure.accounts) {
-      const r = ws.addRow(['Warning', a.accountCode, `${a.accountName} — ${reasonLabel(a.reason)}`, a.amount]);
-      r.font = { color: { argb: 'FFB45309' } };
-      r.getCell(4).numFmt = '#,##0.00';
-    }
-    if (report.subtypeDisclosure.unnamedAccounts > 0) {
-      ws.addRow(['Warning', '', `and ${report.subtypeDisclosure.unnamedAccounts} further affected account(s)`])
-        .font = { italic: true, color: { argb: 'FFB45309' } };
-    }
-    // Disclosed accounts appear again in their own sections — revenue above
-    // this block, expenses below it — so a column-D sum double-counts them.
-    ws.addRow(['Warning', '', 'The amounts above are repeated elsewhere in this sheet — do not add them again.'])
-      .font = { italic: true, color: { argb: 'FFB45309' } };
-  }
-
-  // Other Income — below gross profit, not inside turnover (B75)
-  if (report.otherIncome.length > 0) {
-    ws.addRow([]);
-    addSectionHeader(ws, 'Other Income', 'FF0D9488');
-    for (const item of report.otherIncome) {
-      addLineItem(ws, 'Other Income', item.accountCode, item.accountName, item.amount);
-    }
-    ws.addRow([]);
-    addTotalRow(ws, 'Total Other Income', report.totalOtherIncome);
-  }
-
-  // Operating Expenses
-  ws.addRow([]);
-  addSectionHeader(ws, 'Operating Expenses', 'FFDC2626');
-  for (const item of report.operatingExpenses) {
-    addLineItem(ws, 'Operating Expenses', item.accountCode, item.accountName, item.amount);
-  }
-  ws.addRow([]);
-  addTotalRow(ws, 'Total Operating Expenses', report.totalOperatingExpenses);
-
-  // Operating Profit
-  ws.addRow([]);
-  addTotalRow(ws, 'Operating Profit', report.operatingProfit, 'FF2563EB');
-
-  // Other Expenses — finance cost, tax, other
-  if (report.otherExpenses.length > 0) {
-    ws.addRow([]);
-    addSectionHeader(ws, 'Other Expenses', 'FFEA580C');
-    for (const item of report.otherExpenses) {
-      addLineItem(ws, 'Other Expenses', item.accountCode, item.accountName, item.amount);
-    }
-    ws.addRow([]);
-    addTotalRow(ws, 'Total Other Expenses', report.totalOtherExpenses);
-  }
-
-  // Net Profit
-  ws.addRow([]);
-  const npBg = report.netProfit >= 0 ? TEAL_ARGB : 'FFDC2626';
-  const npRow = ws.addRow(['Net Profit / (Loss)', '', '', report.netProfit]);
-  npRow.eachCell(cell => {
-    cell.font = { bold: true, size: 13, color: { argb: WHITE_ARGB } };
-    cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: npBg } };
-  });
-  npRow.getCell(4).numFmt = NUM_FMT;
-  npRow.getCell(4).alignment = { horizontal: 'right' };
-
-  const nmRow = ws.addRow([
-    'Net Margin %', '', '',
-    report.totalRevenue > 0 ? ((report.netProfit / report.totalRevenue) * 100).toFixed(1) + '%' : 'N/A',
-  ]);
-  nmRow.getCell(4).alignment = { horizontal: 'right' };
-
-  return wb;
-}
-
 async function handler(req: AuthenticatedNextApiRequest, res: NextApiResponse) {
   if (req.method !== 'GET') {
     res.setHeader('Allow', 'GET');
@@ -266,7 +112,73 @@ async function handler(req: AuthenticatedNextApiRequest, res: NextApiResponse) {
   const companyName = String(companyRows[0]?.name ?? 'Company');
   const today = new Date().toISOString().slice(0, 10);
 
-  const wb = await buildIncomeStatementWorkbook(report, companyName, today);
+  const wb = new ExcelJS.Workbook();
+  wb.creator = 'ISAFlow';
+  wb.created = new Date();
+
+  const ws = wb.addWorksheet('Income Statement');
+
+  ws.getColumn(1).width = 20;
+  ws.getColumn(2).width = 12;
+  ws.getColumn(3).width = 35;
+  ws.getColumn(4).width = 16;
+
+  addTitleRows(ws, `${companyName} — Income Statement`, `Period: ${start} to ${end}`, today);
+  addHeaderRow(ws);
+
+  // Revenue
+  addSectionHeader(ws, 'Revenue', TEAL_ARGB);
+  for (const item of report.revenue) {
+    addLineItem(ws, 'Revenue', item.accountCode, item.accountName, item.amount);
+  }
+  ws.addRow([]);
+  addTotalRow(ws, 'Total Revenue', report.totalRevenue);
+
+  // Cost of Sales
+  if (report.costOfSales.length > 0) {
+    ws.addRow([]);
+    addSectionHeader(ws, 'Cost of Sales', 'FFEA580C');
+    for (const item of report.costOfSales) {
+      addLineItem(ws, 'Cost of Sales', item.accountCode, item.accountName, item.amount);
+    }
+    ws.addRow([]);
+    addTotalRow(ws, 'Total Cost of Sales', report.totalCostOfSales);
+  }
+
+  // Gross Profit
+  ws.addRow([]);
+  addTotalRow(ws, 'Gross Profit', report.grossProfit, TEAL_ARGB);
+  const gpMarginRow = ws.addRow([
+    'Gross Margin %', '', '',
+    report.totalRevenue > 0 ? ((report.grossProfit / report.totalRevenue) * 100).toFixed(1) + '%' : 'N/A',
+  ]);
+  gpMarginRow.getCell(4).alignment = { horizontal: 'right' };
+
+  // Operating Expenses
+  ws.addRow([]);
+  addSectionHeader(ws, 'Operating Expenses', 'FFDC2626');
+  for (const item of report.operatingExpenses) {
+    addLineItem(ws, 'Operating Expenses', item.accountCode, item.accountName, item.amount);
+  }
+  ws.addRow([]);
+  addTotalRow(ws, 'Total Operating Expenses', report.totalOperatingExpenses);
+
+  // Net Profit
+  ws.addRow([]);
+  const npBg = report.netProfit >= 0 ? TEAL_ARGB : 'FFDC2626';
+  const npRow = ws.addRow(['Net Profit / (Loss)', '', '', report.netProfit]);
+  npRow.eachCell(cell => {
+    cell.font = { bold: true, size: 13, color: { argb: WHITE_ARGB } };
+    cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: npBg } };
+  });
+  npRow.getCell(4).numFmt = NUM_FMT;
+  npRow.getCell(4).alignment = { horizontal: 'right' };
+
+  const nmRow = ws.addRow([
+    'Net Margin %', '', '',
+    report.totalRevenue > 0 ? ((report.netProfit / report.totalRevenue) * 100).toFixed(1) + '%' : 'N/A',
+  ]);
+  nmRow.getCell(4).alignment = { horizontal: 'right' };
 
   const filename = `income-statement-${start}-to-${end}.xlsx`;
   res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');

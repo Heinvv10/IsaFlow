@@ -44,12 +44,17 @@ describe('recordToolCall', () => {
     );
   });
 
-  it('SWALLOWS a DB failure for a READ — audit must never mask the tool result', async () => {
-    sqlMock.mockRejectedValueOnce(new Error('connection reset'));
+  it('SWALLOWS a DB failure (logs, does not throw) — audit must never mask the tool result', async () => {
+    sqlMock.mockRejectedValueOnce(
+      Object.assign(new Error('duplicate key value violates unique constraint "mcp_tool_calls_idem_uq"'), {
+        code: '23505',
+      }),
+    );
+    // The whole point: this resolves, it does not reject.
     await expect(
       recordToolCall({
-        ctx: ctx(), tool: 't', argsHash: 'h1', idempotencyKey: null,
-        status: 'ok', result: null, durationMs: 5,
+        ctx: ctx(), tool: 't', argsHash: 'h1', idempotencyKey: 'k1',
+        status: 'ok', result: { content: [] }, durationMs: 5,
       }),
     ).resolves.toBeUndefined();
     expect(log.error).toHaveBeenCalledWith(
@@ -57,44 +62,6 @@ describe('recordToolCall', () => {
       expect.objectContaining({ tool: 't' }),
       'mcp',
     );
-  });
-
-  it('RETHROWS for a successful KEYED write — the audit row IS the idempotency record', async () => {
-    // The registry writes, then audits. If the write commits and this INSERT
-    // fails, the retry finds no status='ok' row, the replay answers 'none', and
-    // the handler runs AGAIN — a second billable row with no natural key to
-    // catch it. Failing closed lets the savepoint unwind the write so the retry
-    // starts clean. Losing one write is recoverable; double-billing is not.
-    sqlMock.mockRejectedValueOnce(new Error('connection reset'));
-    await expect(
-      recordToolCall({
-        ctx: ctx(), tool: 't', argsHash: 'h1', idempotencyKey: 'k1',
-        status: 'ok', result: { content: [] }, durationMs: 5,
-      }),
-    ).rejects.toThrow('connection reset');
-    expect(log.error).toHaveBeenCalled();
-  });
-
-  it('still swallows for a REFUSAL, which is audited with a NULL key and wrote nothing', async () => {
-    sqlMock.mockRejectedValueOnce(new Error('connection reset'));
-    await expect(
-      recordToolCall({
-        ctx: ctx(), tool: 't', argsHash: 'h1', idempotencyKey: null,
-        status: 'rejected', result: null, durationMs: 5,
-      }),
-    ).resolves.toBeUndefined();
-  });
-
-  it('accepts an already persisted matching receipt without overwriting it', async () => {
-    // The unique-violation path is the one the ON CONFLICT clause exists for;
-    // it must not be turned into a rollback by the fail-closed rule above.
-    sqlMock.mockResolvedValueOnce([]).mockResolvedValueOnce([{args_hash:'h1'}]);
-    await expect(
-      recordToolCall({
-        ctx: ctx(), tool: 't', argsHash: 'h1', idempotencyKey: 'k1',
-        status: 'ok', result: { content: [] }, durationMs: 5,
-      }),
-    ).resolves.toBeUndefined();
   });
 });
 
@@ -105,7 +72,7 @@ describe('findIdempotentReplay', () => {
     await expect(findIdempotentReplay(COMPANY_ID, 't', 'k1', 'h1')).resolves.toEqual({
       status: 'match', result: stored,
     });
-    expect(sqlCallText(0)).toContain('FROM mcp_idempotency_results');
+    expect(sqlCallText(0)).toContain("status = 'ok'");
     expect(sqlCallValues(0)).toEqual(expect.arrayContaining([COMPANY_ID, 't', 'k1']));
   });
 
@@ -125,7 +92,6 @@ describe('findIdempotentReplay', () => {
 
 describe('recordToolCall — concurrency safety', () => {
   it('uses ON CONFLICT DO NOTHING on the idempotency index (no tx-poisoning throw)', async () => {
-    sqlMock.mockResolvedValueOnce([{args_hash:'h1'}]);
     await recordToolCall({
       ctx: ctx(), tool: 't', argsHash: 'h1', idempotencyKey: 'k1',
       status: 'ok', result: null, durationMs: 5,

@@ -13,7 +13,6 @@ import { withCsrf } from '@/lib/auth/withCsrf';
 import { withFlowMeter } from '@/lib/billing/withFlowMeter';
 import { getFlowCost } from '@/modules/billing/services/flowOperationCatalog';
 import { log } from '@/lib/logger';
-import { UUID_RE } from '@/lib/validation';
 import { listFiscalYears, closeFiscalYear } from '@/modules/accounting/services/gl/yearEndService';
 
 /**
@@ -55,7 +54,7 @@ async function getHandler(req: NextApiRequest, res: NextApiResponse) {
 async function postHandler(req: NextApiRequest, res: NextApiResponse) {
   const { companyId } = req as CompanyAuthedRequest;
   const userId = (req as AuthenticatedNextApiRequest).user.id;
-  const { yearLabel, action, approvalId, dryRun } = req.body;
+  const { yearLabel, action } = req.body;
 
   if (action !== 'close') {
     return apiResponse.badRequest(res, 'Only "close" action is supported');
@@ -65,13 +64,8 @@ async function postHandler(req: NextApiRequest, res: NextApiResponse) {
     return apiResponse.validationError(res, { yearLabel: 'Fiscal year label required' });
   }
 
-  if ((approvalId !== undefined && (typeof approvalId !== 'string' || !UUID_RE.test(approvalId)))
-    || (dryRun !== undefined && typeof dryRun !== 'boolean')) return apiResponse.badRequest(res, 'Invalid year-close approval or preview option');
-
   try {
-    const result = await closeFiscalYear(companyId, String(yearLabel), userId, {
-      ...(approvalId === undefined ? {} : { approvalId }), ...(dryRun === undefined ? {} : { dryRun }),
-    });
+    const result = await closeFiscalYear(companyId, String(yearLabel), userId);
 
     if ('error' in result) {
       switch (result.error) {
@@ -85,16 +79,7 @@ async function postHandler(req: NextApiRequest, res: NextApiResponse) {
         case 'no_retained_earnings':
           return apiResponse.badRequest(
             res,
-            'No Retained Earnings system account is configured. Mark the equity ' +
-              "account as a system account with account_subtype 'retained_earnings', " +
-              'then run the year-end close again.'
-          );
-        case 'ambiguous_retained_earnings':
-          return apiResponse.badRequest(
-            res,
-            `More than one account is flagged as the Retained Earnings system account ` +
-              `(${result.accountCodes.join(', ')}). Year-end close posts the whole year's ` +
-              `result to one account, so it will not guess — un-flag all but one and try again.`
+            `Retained Earnings account not found (${result.accountCode}). Create the account or set 'retained_earnings_account' in app_settings.`
           );
       }
     }
@@ -110,7 +95,7 @@ const meteredPost = withFlowMeter('yearend.close', getFlowCost('yearend.close'))
 
 async function mux(req: NextApiRequest, res: NextApiResponse) {
   if (req.method === 'GET') return getHandler(req, res);
-  if (req.method === 'POST') return req.body?.dryRun === true ? postHandler(req, res) : meteredPost(req, res);
+  if (req.method === 'POST') return meteredPost(req, res);
   return apiResponse.methodNotAllowed(res, req.method || 'UNKNOWN', ['GET', 'POST']);
 }
 

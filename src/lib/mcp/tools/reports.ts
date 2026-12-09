@@ -5,52 +5,131 @@
  */
 import type { McpTool } from '../types';
 import { fmtDate } from '@/lib/fmtDate';
+import { getTrialBalance } from '@/modules/accounting/services/gl/trialBalanceService';
 import { getFiscalPeriodIdForDate } from '@/modules/accounting/services/gl/fiscalPeriodService';
+import { getIncomeStatement } from '@/modules/accounting/services/reports/incomeStatementService';
+import { getBalanceSheet } from '@/modules/accounting/services/reports/balanceSheetService';
+import { getARAging } from '@/modules/accounting/services/ar/arAgingService';
+import { getAPAging } from '@/modules/accounting/services/ap/apAgingService';
 import { getAccountLedger } from '@/modules/accounting/services/reports/accountLedgerService';
 import { getChartOfAccounts } from '@/modules/accounting/services/gl/chartOfAccountsService';
 import { GL_ACCOUNT_TYPES } from '@/modules/accounting/types/gl.types';
 import { clampLimit, guardCastableArgs, ok, strArg, toolError } from './toolHelpers';
-import {
-  compareGlAccountKeys,
-  decodeGlAccountCursor,
-  encodeGlAccountCursor,
-  startIndexAfter,
-} from './glAccountCursor';
 
-/**
- * `trial_balance` moved to `reportsTrialBalance.ts` when it became a WRAP of
- * `getTrialBalanceReport`. The version that lived here called `getTrialBalance`
- * with a single fiscal_period_id and returned bare rows — a period-MOVEMENT
- * listing wearing a trial balance's name, which is how 7 of 118 accounts came
- * to be stamped "Difference R0.00 · Balanced". It is not re-exported: nothing
- * should be able to reach it by accident.
- */
+export const trialBalanceTool: McpTool = {
+  name: 'trial_balance',
+  description:
+    'Trial balance for the connected company for a fiscal period (defaults to the period containing today). Amounts in the company base currency.',
+  scope: 'read:reports',
+  write: false,
+  inputSchema: {
+    type: 'object',
+    properties: {
+      fiscal_period_id: {
+        type: 'string',
+        description: 'Fiscal period UUID; defaults to the period containing today',
+      },
+    },
+    additionalProperties: false,
+  },
+  handler: async (args, ctx) => {
+    const bad = guardCastableArgs(args, { uuid: ['fiscal_period_id'] });
+    if (bad) return bad;
+    const periodId =
+      strArg(args, 'fiscal_period_id') ??
+      (await getFiscalPeriodIdForDate(ctx.companyId, new Date()));
+    if (!periodId) {
+      return toolError('No fiscal period covers today. Provide fiscal_period_id explicitly.');
+    }
+    const rows = await getTrialBalance(ctx.companyId, periodId);
+    return ok({ fiscal_period_id: periodId, rows });
+  },
+};
 
-/**
- * `profit_and_loss` moved to `reportsProfitAndLoss.ts` when it grew the layer
- * and the coverage exception. The version that lived here returned
- * `getIncomeStatement` verbatim. Since the B75 convergence that service bands
- * through the same `expenseBand`/`revenueBand` as `aggregateFigures`, so the
- * two no longer disagree about gross profit; what this older path still lacks
- * is the coverage disclosure and the comparative. It is not re-exported.
- */
+export const profitAndLossTool: McpTool = {
+  name: 'profit_and_loss',
+  description:
+    'Income statement (profit & loss) for a date range. Both dates required, YYYY-MM-DD.',
+  scope: 'read:reports',
+  write: false,
+  inputSchema: {
+    type: 'object',
+    properties: {
+      period_start: { type: 'string', format: 'date' },
+      period_end: { type: 'string', format: 'date' },
+    },
+    required: ['period_start', 'period_end'],
+    additionalProperties: false,
+  },
+  handler: async (args, ctx) => {
+    const start = strArg(args, 'period_start');
+    const end = strArg(args, 'period_end');
+    if (!start || !end) return toolError('period_start and period_end are required (YYYY-MM-DD)');
+    const bad = guardCastableArgs(args, { date: ['period_start', 'period_end'] });
+    if (bad) return bad;
+    return ok(await getIncomeStatement(ctx.companyId, start, end));
+  },
+};
 
-/**
- * `balance_sheet` moved to `reportsBalanceSheet.ts` when it grew the second
- * equity figure. The version that lived here passed only `as_at` — the
- * service's `compareDate` and `costCentreId` were unreachable, and it reported
- * `totalEquity` alone, which is the figure that always agrees. It is not
- * re-exported: nothing should be able to reach a one-equity balance sheet by
- * accident.
- */
+export const balanceSheetTool: McpTool = {
+  name: 'balance_sheet',
+  description: 'Balance sheet as at a date (YYYY-MM-DD; defaults to today).',
+  scope: 'read:reports',
+  write: false,
+  inputSchema: {
+    type: 'object',
+    properties: {
+      as_at: { type: 'string', format: 'date', description: 'YYYY-MM-DD; defaults to today' },
+    },
+    additionalProperties: false,
+  },
+  handler: async (args, ctx) => {
+    const bad = guardCastableArgs(args, { date: ['as_at'] });
+    if (bad) return bad;
+    const asAt = strArg(args, 'as_at') ?? fmtDate(new Date());
+    return ok(await getBalanceSheet(ctx.companyId, asAt));
+  },
+};
 
-/**
- * `aged_debtors` and `aged_creditors` moved to `reportsAging.ts` when they grew
- * the totals. The versions that lived here returned `getARAging` / `getAPAging`
- * verbatim: ten rows, no total, no rowsTotal, no truncated, no envelope. That
- * is the audit's finding, and answering "what are we owed" meant summing the
- * rows by hand. They are not re-exported.
- */
+export const agedDebtorsTool: McpTool = {
+  name: 'aged_debtors',
+  description:
+    'Accounts-receivable aging buckets per customer as at a date (defaults to today).',
+  scope: 'read:reports',
+  write: false,
+  inputSchema: {
+    type: 'object',
+    properties: {
+      as_at: { type: 'string', format: 'date', description: 'YYYY-MM-DD; defaults to today' },
+    },
+    additionalProperties: false,
+  },
+  handler: async (args, ctx) => {
+    const bad = guardCastableArgs(args, { date: ['as_at'] });
+    if (bad) return bad;
+    return ok(await getARAging(ctx.companyId, strArg(args, 'as_at')));
+  },
+};
+
+export const agedCreditorsTool: McpTool = {
+  name: 'aged_creditors',
+  description:
+    'Accounts-payable aging buckets per supplier as at a date (defaults to today).',
+  scope: 'read:reports',
+  write: false,
+  inputSchema: {
+    type: 'object',
+    properties: {
+      as_at: { type: 'string', format: 'date', description: 'YYYY-MM-DD; defaults to today' },
+    },
+    additionalProperties: false,
+  },
+  handler: async (args, ctx) => {
+    const bad = guardCastableArgs(args, { date: ['as_at'] });
+    if (bad) return bad;
+    return ok(await getAPAging(ctx.companyId, strArg(args, 'as_at')));
+  },
+};
 
 export const searchGlTool: McpTool = {
   name: 'search_gl',
@@ -115,8 +194,7 @@ export const listGlAccountsTool: McpTool = {
   description:
     "The company's chart of accounts — resolve account codes to UUIDs in one call before allocate/journal tools, instead of one search_gl per code. " +
     'Optionally filter by account_type or by a case-insensitive substring of the code or name. ' +
-    'Returns at most 500 rows per call (default 200), ordered by account_code. ' +
-    'Paging: the reply carries next_cursor whenever more rows match; call again with cursor set and every other argument unchanged until next_cursor is null. total is the full match count.',
+    'Returns at most 500 rows (default 200) with no pagination: a company with more accounts than that should narrow with search or account_type.',
   scope: searchGlTool.scope,
   write: false,
   inputSchema: {
@@ -136,7 +214,6 @@ export const listGlAccountsTool: McpTool = {
         description: 'Exclude deactivated accounts. Defaults to true.',
       },
       limit: { type: 'integer', minimum: 1, maximum: 500, description: 'Default 200, max 500' },
-      cursor: { type: 'string', description: 'next_cursor from the previous page.' },
     },
     additionalProperties: false,
   },
@@ -163,21 +240,7 @@ export const listGlAccountsTool: McpTool = {
       );
     });
 
-    // Total order (code, id) so paging is stable across identical codes.
-    matched.sort(compareGlAccountKeys);
-    const rawCursor = strArg(args, 'cursor');
-    let start = 0;
-    if (rawCursor !== undefined) {
-      const cursor = decodeGlAccountCursor(rawCursor);
-      if (!cursor) return toolError('invalid cursor');
-      start = startIndexAfter(matched, cursor);
-    }
-    const limit = clampLimit(args, 200, 500);
-    const page = matched.slice(start, start + limit);
-    const last = page[page.length - 1];
-    const nextCursor = last && start + limit < matched.length ? encodeGlAccountCursor(last) : null;
-
-    const rows: GlAccountRow[] = page.map((a) => ({
+    const rows: GlAccountRow[] = matched.slice(0, clampLimit(args, 200, 500)).map((a) => ({
       id: a.id,
       account_code: a.accountCode,
       account_name: a.accountName,
@@ -188,6 +251,6 @@ export const listGlAccountsTool: McpTool = {
     }));
     // `total` is the match count BEFORE the limit, so an agent can tell a
     // complete list from a truncated one and narrow instead of assuming.
-    return ok({ accounts: rows, total: matched.length, next_cursor: nextCursor });
+    return ok({ accounts: rows, total: matched.length });
   },
 };

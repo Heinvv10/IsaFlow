@@ -57,8 +57,6 @@ export const bulkAllocateBankTransactionsTool: McpTool = {
     + 'reason and the rest of the batch still posts, so you can re-send a list without checking it first. '
     + 'A transaction_id or bank_reference that matches no transaction — or matches several — is also SKIPPED '
     + 'with a reason, so one unrecognised reference never costs you the rest of the batch. '
-    + 'DIRECTION FOLLOWS THE SIGN: a money-out line against a supplier is a payment (DR Accounts Payable / CR Bank) and a money-IN line is a supplier refund (DR Bank / CR Accounts Payable); a money-in line against a customer is a receipt and a money-out line is a customer refund. A refund is NOT applied to an invoice — name no invoice_id for one. '
-    + 'A line whose invoice_id contradicts its direction is SKIPPED with that reason, never guessed. '
     + 'ALL OR NOTHING for real faults: if a line genuinely fails, the whole batch is rolled back, nothing is '
     + 'posted, and the error names the line. Every line is attributed to the agent, and the returned batch_id '
     + 'undoes the posted set through reverse_bank_allocation_batch. Use dry_run to see what would post and '
@@ -163,8 +161,8 @@ export const bulkAllocateBankTransactionsTool: McpTool = {
     // tx1. A total order over the locked rows makes that impossible: the batch
     // that gets there first simply blocks the other.
     const ordered = [...postable].sort((a, b) => (a.txId < b.txId ? -1 : a.txId > b.txId ? 1 : 0));
-    const { lines, raced, vatCoerced } = await postPreparedLines(
-      ctx, ordered, BULK_TOOL,
+    const { lines, raced } = await postPreparedLines(
+      ctx.companyId, ctx.userId, ordered, BULK_TOOL,
     );
     // Ordered by the agent's own line index: `skipped` is a list a human reads
     // against the batch they sent, and the pre-check and race entries arrive in
@@ -209,12 +207,6 @@ export const bulkAllocateBankTransactionsTool: McpTool = {
       journal_entry_ids: lines.map((l) => l.journal_entry_id),
       lines,
       skipped: allSkipped,
-      // Only when something was actually dropped. Surfaced at batch level as
-      // well as per line: a caller reading the summary of a 500-line run would
-      // otherwise never see that 40 of them posted gross.
-      ...(vatCoerced.length > 0
-        ? { vat_coerced_count: vatCoerced.length, vat_coerced: vatCoerced }
-        : {}),
     });
   },
 };

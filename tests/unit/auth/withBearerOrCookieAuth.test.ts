@@ -118,18 +118,17 @@ function makeRes(): FakeRes {
   return res as unknown as FakeRes;
 }
 
-// Rows now carry the account-standing columns joined in from public.users.
-let membershipRows: Array<{ role: string; account_user_id: string | null; is_active: boolean | null; status: string | null; suspended_at: Date | null }>;
+let membershipRows: Array<{ role: string }>;
 
 beforeEach(() => {
   vi.clearAllMocks();
   delete process.env.SENTRY_ENABLED;
-  membershipRows = [{ role: 'member', account_user_id: USER_ID, is_active: true, status: 'active', suspended_at: null }];
+  membershipRows = [{ role: 'member' }];
   h.clientQuery.mockImplementation(async (text: unknown) => {
     if (typeof text === 'string' && text.includes('company_users')) {
       return { rows: membershipRows };
     }
-    return { rows: [], command: String(text).trim().split(/\s+/)[0]!.toUpperCase() };
+    return { rows: [] };
   });
 });
 

@@ -7,17 +7,14 @@ import { useState, useEffect, useCallback, useRef } from 'react';
 import { useRouter } from 'next/router';
 import { AppLayout } from '@/components/layout/AppLayout';
 import Link from 'next/link';
-import { ArrowLeft, BarChart3, Loader2, AlertCircle, Download, FileSpreadsheet } from 'lucide-react';
-import type { IncomeStatementReport } from '@/modules/accounting/types/gl.types';
-import { IncomeStatementSections } from '@/components/accounting/IncomeStatementSections';
+import { ArrowLeft, BarChart3, Loader2, AlertCircle, ChevronDown, ChevronRight, Download, FileSpreadsheet } from 'lucide-react';
+import type { IncomeStatementReport, IncomeStatementLineItem } from '@/modules/accounting/types/gl.types';
+import { AccountDrillDown } from '@/components/accounting/AccountDrillDown';
 
+import { formatCurrency } from '@/utils/formatters';
 import { formatDisplayDate } from '@/utils/dateFormat';
 import { apiFetch } from '@/lib/apiFetch';
 import { EvidenceDrillModal } from '@/components/accounting/evidence/EvidenceDrillModal';
-import { ComparatorControls } from '@/components/accounting/reportControls/ComparatorControls';
-import { PresentLink } from '@/components/accounting/reportControls/PresentLink';
-import { useStatementComparatorState } from '@/components/accounting/reportControls/useStatementComparatorState';
-import { ComparatorNotices } from '@/components/accounting/reportControls/ComparatorNotices';
 
 interface CostCentre { id: string; code: string; name: string }
 
@@ -99,16 +96,8 @@ export default function IncomeStatementPage() {
   const [expandedAccount, setExpandedAccount] = useState<string | null>(null);
   const [costCentres, setCostCentres] = useState<CostCentre[]>([]);
   const [costCentreId, setCostCentreId] = useState('');
+  const [showComparative, setShowComparative] = useState(false);
   const [evidenceTarget, setEvidenceTarget] = useState<{ accountId: string; accountName: string } | null>(null);
-  // The Prior-period checkbox IS the comparative fetch: one control, so the
-  // column cannot be on with no comparative period behind it.
-  const { columns, setColumns, companyWideUnavailable, apply, budgetState, trendFailed } =
-    useStatementComparatorState({
-      costCentreSelected: costCentreId !== '',
-      asOf: periodEnd, basis: 'movement', periodStart, periodEnd,
-    });
-  const showComparative = columns.prior;
-  const anyColumn = columns.prior || columns.budget || columns.trend;
 
   useEffect(() => {
     apiFetch('/api/accounting/cost-centres?active_only=true', { credentials: 'include' })
@@ -178,7 +167,6 @@ export default function IncomeStatementPage() {
                 <h1 className="text-2xl font-bold text-[var(--ff-text-primary)]">Income Statement</h1>
               </div>
               <div className="flex items-center gap-2">
-                <PresentLink from={periodStart} to={periodEnd} />
                 <button onClick={handleXlsxExport} disabled={!report}
                   className="inline-flex items-center gap-2 px-4 py-2 bg-emerald-600 text-white rounded-lg hover:bg-emerald-700 text-sm font-medium disabled:opacity-50">
                   <FileSpreadsheet className="h-4 w-4" /> Export Excel
@@ -192,11 +180,7 @@ export default function IncomeStatementPage() {
           </div>
         </div>
 
-        {/* The statement is a narrow column until a comparator is on. With
-            prior, budget and trend all showing, eleven columns inside
-            max-w-4xl push the trend off the right edge of a container the
-            reader has no reason to suspect scrolls. */}
-        <div className={`p-6 space-y-6 ${anyColumn ? 'max-w-7xl' : 'max-w-4xl'}`}>
+        <div className="p-6 max-w-4xl space-y-6">
           {/* Date Range + Filters */}
           <div className="flex flex-wrap items-end gap-4">
             <div>
@@ -217,14 +201,12 @@ export default function IncomeStatementPage() {
                 ))}
               </select>
             </div>
-            <div className="pb-2">
-              <ComparatorControls value={columns} onChange={setColumns}
-                companyWideUnavailable={companyWideUnavailable} />
-            </div>
+            <label className="flex items-center gap-2 text-sm text-[var(--ff-text-secondary)] cursor-pointer select-none pb-1">
+              <input type="checkbox" name="showComparative" checked={showComparative} onChange={e => setShowComparative(e.target.checked)}
+                className="rounded border-[var(--ff-border-light)]" />
+              Compare prior period
+            </label>
           </div>
-
-          <ComparatorNotices budgetState={budgetState} trendFailed={trendFailed}
-            companyWideUnavailable={companyWideUnavailable} />
 
           {error && (
             <div className="flex items-center gap-2 p-3 rounded-lg bg-red-500/10 text-red-400 text-sm">
@@ -244,17 +226,71 @@ export default function IncomeStatementPage() {
                 </h2>
               </div>
 
-              <IncomeStatementSections
-                report={report}
-                periodStart={periodStart}
-                periodEnd={periodEnd}
-                expandedAccount={expandedAccount}
-                onToggleAccount={toggleAccount}
-                showComparative={showComparative}
-                columns={columns}
-                applyComparators={apply}
-                onEvidence={(id, name) => setEvidenceTarget({ accountId: id, accountName: name })}
-              />
+              <div className="divide-y divide-[var(--ff-border-light)]">
+                {/* Revenue */}
+                <Section label="Revenue" items={report.revenue} total={report.totalRevenue} color="teal"
+                  periodStart={periodStart} periodEnd={periodEnd} expandedAccount={expandedAccount}
+                  onToggleAccount={toggleAccount} showComparative={showComparative}
+                  onEvidence={(id, name) => setEvidenceTarget({ accountId: id, accountName: name })} />
+
+                {/* Cost of Sales */}
+                {report.costOfSales.length > 0 && (
+                  <Section label="Cost of Sales" items={report.costOfSales} total={report.totalCostOfSales} color="orange"
+                    periodStart={periodStart} periodEnd={periodEnd} expandedAccount={expandedAccount}
+                    onToggleAccount={toggleAccount} showComparative={showComparative}
+                    onEvidence={(id, name) => setEvidenceTarget({ accountId: id, accountName: name })} />
+                )}
+
+                {/* Gross Profit */}
+                <div className="px-6 py-3 flex justify-between bg-teal-500/5">
+                  <span className="font-semibold text-[var(--ff-text-primary)]">Gross Profit</span>
+                  <span className={`font-bold font-mono ${report.grossProfit >= 0 ? 'text-teal-400' : 'text-red-400'}`}>
+                    {formatCurrency(report.grossProfit)}
+                    {showComparative && report.priorGrossProfit !== undefined && (
+                      <span className="text-xs text-[var(--ff-text-tertiary)] ml-2">
+                        (prior: {formatCurrency(report.priorGrossProfit)})
+                      </span>
+                    )}
+                  </span>
+                </div>
+
+                {/* Operating Expenses */}
+                <Section label="Operating Expenses" items={report.operatingExpenses} total={report.totalOperatingExpenses} color="red"
+                  periodStart={periodStart} periodEnd={periodEnd} expandedAccount={expandedAccount}
+                  onToggleAccount={toggleAccount} showComparative={showComparative}
+                  onEvidence={(id, name) => setEvidenceTarget({ accountId: id, accountName: name })} />
+
+                {/* Net Profit */}
+                <div className="px-6 py-4 flex justify-between bg-[var(--ff-bg-primary)]">
+                  <span className="text-lg font-bold text-[var(--ff-text-primary)]">Net Profit / (Loss)</span>
+                  <span className={`text-xl font-bold font-mono ${report.netProfit >= 0 ? 'text-teal-400' : 'text-red-400'}`}>
+                    {formatCurrency(report.netProfit)}
+                    {showComparative && report.priorNetProfit !== undefined && (
+                      <span className="text-xs text-[var(--ff-text-tertiary)] ml-2">
+                        (prior: {formatCurrency(report.priorNetProfit)})
+                      </span>
+                    )}
+                  </span>
+                </div>
+
+                {/* Margin Stats */}
+                {report.totalRevenue > 0 && (
+                  <div className="px-6 py-2 flex gap-6 text-sm border-t border-[var(--ff-border-light)] bg-[var(--ff-bg-tertiary)]">
+                    <span className="text-[var(--ff-text-tertiary)]">
+                      Gross Margin:{' '}
+                      <span className="font-mono font-medium text-[var(--ff-text-primary)]">
+                        {((report.grossProfit / report.totalRevenue) * 100).toFixed(1)}%
+                      </span>
+                    </span>
+                    <span className="text-[var(--ff-text-tertiary)]">
+                      Net Margin:{' '}
+                      <span className="font-mono font-medium text-[var(--ff-text-primary)]">
+                        {((report.netProfit / report.totalRevenue) * 100).toFixed(1)}%
+                      </span>
+                    </span>
+                  </div>
+                )}
+              </div>
             </div>
           ) : null}
         </div>
@@ -272,3 +308,77 @@ export default function IncomeStatementPage() {
   );
 }
 
+function Section({ label, items, total, color, periodStart, periodEnd, expandedAccount, onToggleAccount, showComparative, onEvidence }: {
+  label: string;
+  items: IncomeStatementLineItem[];
+  total: number;
+  color: string;
+  periodStart: string;
+  periodEnd: string;
+  expandedAccount: string | null;
+  onToggleAccount: (code: string) => void;
+  showComparative: boolean;
+  onEvidence: (accountId: string, accountName: string) => void;
+}) {
+  return (
+    <div>
+      <div className={`px-6 py-2 bg-${color}-500/5 flex items-center`}>
+        <span className={`text-sm font-semibold text-${color}-400`}>{label}</span>
+        {showComparative ? (
+          <span className="flex items-center gap-4 text-xs text-[var(--ff-text-tertiary)] ml-auto">
+            <span className="w-28 text-right">Prior</span>
+            <span className="w-28 text-right">Current</span>
+            <span className="w-20 text-right">Variance</span>
+          </span>
+        ) : (
+          <span className="text-xs text-[var(--ff-text-tertiary)] ml-auto">Click account to expand</span>
+        )}
+      </div>
+      {items.map(item => {
+        const isExpanded = expandedAccount === item.accountCode;
+        return (
+          <div key={item.accountCode}>
+            <div className="w-full px-6 py-2 flex justify-between items-center text-sm hover:bg-[var(--ff-bg-tertiary)]">
+              <button
+                type="button"
+                onClick={() => onToggleAccount(item.accountCode)}
+                className="flex items-center gap-1 text-[var(--ff-text-secondary)] flex-1 text-left"
+              >
+                {isExpanded
+                  ? <ChevronDown className="h-3 w-3 shrink-0 text-[var(--ff-text-tertiary)]" />
+                  : <ChevronRight className="h-3 w-3 shrink-0 text-[var(--ff-text-tertiary)]" />}
+                <span className="font-mono text-xs mr-1">{item.accountCode}</span>
+                {item.accountName}
+              </button>
+              <span className="flex items-center gap-3">
+                {showComparative && item.priorAmount !== undefined ? (
+                  <>
+                    <span className="font-mono text-[var(--ff-text-tertiary)] w-28 text-right text-xs">{formatCurrency(item.priorAmount)}</span>
+                    <button onClick={() => onEvidence(item.accountCode, item.accountName)} className="font-mono text-[var(--ff-text-primary)] w-28 text-right hover:text-indigo-400 cursor-pointer">{formatCurrency(item.amount)}</button>
+                    <span className={`font-mono w-20 text-right text-xs ${(item.variance ?? 0) >= 0 ? 'text-teal-400' : 'text-red-400'}`}>
+                      {(item.variance ?? 0) >= 0 ? '+' : ''}{formatCurrency(item.variance ?? 0)}
+                    </span>
+                  </>
+                ) : (
+                  <button onClick={() => onEvidence(item.accountCode, item.accountName)} className="font-mono text-[var(--ff-text-primary)] hover:text-indigo-400 cursor-pointer">{formatCurrency(item.amount)}</button>
+                )}
+              </span>
+            </div>
+            {isExpanded && (
+              <div className="px-6 pb-3">
+                <AccountDrillDown accountCode={item.accountCode} periodStart={periodStart} periodEnd={periodEnd} />
+              </div>
+            )}
+          </div>
+        );
+      })}
+      {items.length === 0 && (
+        <div className="px-6 py-2 text-sm text-[var(--ff-text-tertiary)]">No entries</div>
+      )}
+      <div className="px-6 py-2 flex justify-between border-t border-[var(--ff-border-light)]">
+        <span className="text-sm font-medium text-[var(--ff-text-primary)]">Total {label}</span>
+        <span className="font-mono font-medium text-[var(--ff-text-primary)]">{formatCurrency(total)}</span>
+      </div>
+    </div>
+  );
+}

@@ -15,14 +15,7 @@ export type SupplierInvoiceStatus =
   | 'cancelled';
 
 export type InvoiceMatchStatus = 'unmatched' | 'po_matched' | 'grn_matched' | 'fully_matched';
-/**
- * `'contra'` (migration 540) records a settlement where NO CASH MOVED — the
- * debt was netted against a loan, intercompany or director's account. Without
- * it such a settlement is indistinguishable from an EFT that never happened,
- * which is the finding behind R371,470 of AP that could not be cleared
- * correctly. The other four all imply a real bank movement.
- */
-export type PaymentMethod = 'eft' | 'cheque' | 'cash' | 'card' | 'contra';
+export type PaymentMethod = 'eft' | 'cheque' | 'cash' | 'card';
 export type PaymentStatus = 'draft' | 'approved' | 'processed' | 'reconciled' | 'cancelled';
 
 // ── Supplier Invoices ────────────────────────────────────────────────────────
@@ -233,13 +226,6 @@ export interface AgingInvoice {
   balance: number;
   /** Open-dispute amount for this invoice (AR only). Subtracted from balance before bucketing. */
   disputedAmount?: number;
-  /**
-   * True when the invoice carries no due date and `dueDate` above is its
-   * invoice date instead. These rows used to be filtered out of the aging
-   * entirely; they are aged conservatively and flagged so a reader can see
-   * that the age is derived rather than recorded.
-   */
-  dueDateMissing?: boolean;
 }
 
 // ── Supplier Batch Payments ──────────────────────────────────────────────────

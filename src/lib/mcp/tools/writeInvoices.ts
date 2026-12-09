@@ -15,9 +15,8 @@ import {
 } from '@/modules/accounting/services/ar/customerInvoiceApprovalService';
 import { createQuote, LineValidationError } from '@/modules/accounting/services/ar/quoteService';
 import { customerBelongsToCompany } from '@/modules/accounting/services/core/contactDirectoryService';
-import { mcpPostingOpts } from '../mcpActor';
+import { mcpPostingAgent } from '../postingAgent';
 import { NOT_FOUND, guardCastableArgs, ok, strArg, toolError } from './toolHelpers';
-import { parseCustomerInvoiceInput } from './invoiceCreateArgs';
 
 interface LineIn {
   description: string;
@@ -77,21 +76,28 @@ export const createDraftInvoiceTool: McpTool = {
     additionalProperties: false,
   },
   handler: async (args, ctx) => {
-    const parsed = parseCustomerInvoiceInput(args);
-    if (typeof parsed === 'string') return toolError(parsed);
+    const badArg = guardCastableArgs(args, {
+      uuid: ['customer_id'],
+      date: ['invoice_date', 'due_date'],
+    });
+    if (badArg) return badArg;
+    const customerId = strArg(args, 'customer_id');
+    if (!customerId) return toolError('customer_id is required');
+    const items = parseLines(args.items);
+    if (!items) return toolError('items must be a non-empty array of {description, unit_price, quantity?}');
     // Ownership: the customer must belong to the token's company (a plain FK
     // would otherwise accept any company's customer id). Generic error — no
     // existence oracle for foreign ids.
-    if (!(await customerBelongsToCompany(ctx.companyId, parsed.customerId))) return toolError(NOT_FOUND);
+    if (!(await customerBelongsToCompany(ctx.companyId, customerId))) return toolError(NOT_FOUND);
     try {
       const result = await createDraftCustomerInvoice(ctx.companyId, ctx.userId, {
-        clientId: parsed.customerId,
-        items: parsed.items,
-        invoiceDate: parsed.invoiceDate,
-        dueDate: parsed.dueDate,
-        taxRate: parsed.taxRate,
-        notes: parsed.notes,
-      }, mcpPostingOpts(ctx, 'create_draft_invoice'));
+        clientId: customerId,
+        items,
+        invoiceDate: strArg(args, 'invoice_date'),
+        dueDate: strArg(args, 'due_date'),
+        taxRate: typeof args.tax_rate === 'number' ? args.tax_rate : undefined,
+        notes: strArg(args, 'notes'),
+      });
       return ok(result);
     } catch (err) {
       // Pre-write only. InvoiceLineValidationError is raised while validating
@@ -199,7 +205,7 @@ export const finalizeInvoiceTool: McpTool = {
         ctx.companyId,
         invoiceId,
         ctx.userId,
-        mcpPostingOpts(ctx, 'finalize_invoice'),
+        { postingAgent: mcpPostingAgent('finalize_invoice') },
       );
       return ok(result);
     } catch (err) {

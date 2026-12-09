@@ -16,18 +16,7 @@ export interface SeedLine {
   combineGroup?: string;
   isHeader?: boolean;
   isTotal?: boolean;
-  /**
-   * How this total is computed. Omitted means 'children' — sum the non-total
-   * lines sharing this line's parentCode, which is right for every subtotal
-   * that sits inside a section. The top-level totals need saying explicitly:
-   * see migration 533.
-   */
-  totalBasis?: TotalBasis;
-  /** Codes summed when `totalBasis` is 'components'. */
-  totalComponents?: string[];
 }
-
-export type TotalBasis = 'children' | 'components' | 'running';
 
 // ── Balance Sheet taxonomy (79 entries) ─────────────────────────────────────
 
@@ -67,8 +56,7 @@ export const BS_LINES: SeedLine[] = [
   { code: 'BS035', section: 'balance_sheet', label: 'Restricted cash - funds held in trust', parentCode: 'BS023' },
   { code: 'BS036', section: 'balance_sheet', label: 'Bank and cash balances', parentCode: 'BS023', noteNumber: 6 },
   { code: 'BS037', section: 'balance_sheet', label: 'Total current assets', parentCode: 'BS023', isTotal: true },
-  { code: 'BS038', section: 'balance_sheet', label: 'Total assets', isTotal: true,
-    totalBasis: 'components', totalComponents: ['BS021', 'BS037'] },
+  { code: 'BS038', section: 'balance_sheet', label: 'Total assets', isTotal: true },
 
   // Equity
   { code: 'BS040', section: 'balance_sheet', label: 'Equity and liabilities', isHeader: true },
@@ -108,8 +96,7 @@ export const BS_LINES: SeedLine[] = [
   { code: 'BS071', section: 'balance_sheet', label: 'Deposits held', parentCode: 'BS060' },
   { code: 'BS072', section: 'balance_sheet', label: 'Client funds payable - held in trust', parentCode: 'BS060' },
   { code: 'BS073', section: 'balance_sheet', label: 'Total current liabilities', parentCode: 'BS060', isTotal: true },
-  { code: 'BS082', section: 'balance_sheet', label: 'Total equity and liabilities', isTotal: true,
-    totalBasis: 'components', totalComponents: ['BS048', 'BS057', 'BS073'] },
+  { code: 'BS082', section: 'balance_sheet', label: 'Total equity and liabilities', isTotal: true },
 ];
 
 // ── Income Statement taxonomy (126 entries) ──────────────────────────────────
@@ -218,7 +205,7 @@ export const IS_LINES: SeedLine[] = [
   { code: 'IS443', section: 'income_statement', label: 'Water and electricity', parentCode: 'IS156' },
 
   // Below the line
-  { code: 'IS452', section: 'income_statement', label: 'Net income before interest and taxation', isTotal: true, totalBasis: 'running' },
+  { code: 'IS452', section: 'income_statement', label: 'Net income before interest and taxation', isTotal: true },
   { code: 'IS454', section: 'income_statement', label: 'Interest paid', noteNumber: 17, combineGroup: 'combine_interest' },
   { code: 'IS455', section: 'income_statement', label: 'Interest paid - senior debt', noteNumber: 17, combineGroup: 'combine_interest' },
   { code: 'IS456', section: 'income_statement', label: 'Interest paid - interest-bearing debt', noteNumber: 17, combineGroup: 'combine_interest' },
@@ -228,14 +215,14 @@ export const IS_LINES: SeedLine[] = [
   { code: 'IS463', section: 'income_statement', label: 'Dividends received', noteNumber: 18, combineGroup: 'combine_investment' },
   { code: 'IS464', section: 'income_statement', label: 'Foreign dividends', noteNumber: 18, combineGroup: 'combine_investment' },
   { code: 'IS467', section: 'income_statement', label: 'Other investment income', noteNumber: 18, combineGroup: 'combine_investment' },
-  { code: 'IS471', section: 'income_statement', label: 'Net income before taxation', isTotal: true, totalBasis: 'running' },
+  { code: 'IS471', section: 'income_statement', label: 'Net income before taxation', isTotal: true },
   { code: 'IS472', section: 'income_statement', label: 'Profit (loss) on sale of assets' },
   { code: 'IS475', section: 'income_statement', label: 'SARS penalties and interest', noteNumber: 19 },
   { code: 'IS476', section: 'income_statement', label: 'Taxation', noteNumber: 19 },
   { code: 'IS477', section: 'income_statement', label: 'Deferred taxation', noteNumber: 19 },
-  { code: 'IS480', section: 'income_statement', label: 'Net income after taxation', isTotal: true, totalBasis: 'running' },
+  { code: 'IS480', section: 'income_statement', label: 'Net income after taxation', isTotal: true },
   { code: 'IS484', section: 'income_statement', label: 'Dividends paid' },
-  { code: 'IS485', section: 'income_statement', label: 'Accumulated income (loss) end of year', isTotal: true, totalBasis: 'running' },
+  { code: 'IS485', section: 'income_statement', label: 'Accumulated income (loss) end of year', isTotal: true },
   { code: 'IS488', section: 'income_statement', label: 'Abnormal items' },
 ];
 
@@ -258,29 +245,10 @@ export const SUBTYPE_TO_AFS_CODE: Record<string, string> = {
   // Equity
   equity:                     'BS043',
   retained_earnings:          'BS045',
-  // Opening Balance Equity is a CLEARING account: it nets to zero once the
-  // opening trial balance is complete, and a residual is a signal that
-  // something is missing, not a reserve anyone intends to report. There is no
-  // exact line for it in this taxonomy. BS046 is the least wrong one available
-  // — it keeps the balance inside Capital and reserves (so the balance sheet
-  // still balances) and out of BS045 Accumulated profit, which is the whole
-  // reason a dedicated account exists: parking opening balances in retained
-  // earnings misstates prior-year profit, the first figure an auditor
-  // reconciles. Leaving it UNMAPPED was the alternative and it is worse —
-  // migrations 605/606 create this account for every tenant, and an unmapped
-  // equity account is equity missing from the balance sheet entirely.
-  // If it is non-zero at year end the mapping is not the problem; the close
-  // readiness check already says so.
-  opening_balance_equity:     'BS046',
   // Revenue
   default_revenue:            'IS002',
   revenue:                    'IS002',
   other_income:               'IS143',
-  // Profit or loss on disposal of a fixed asset. IS472 is an exact match and
-  // was already in the taxonomy with nothing mapped to it. The account itself
-  // is seeded on the revenue side (a loss is a debit against it), which is the
-  // usual SA presentation; IS472 sits in the income statement either way.
-  disposal_profit_loss:       'IS472',
   // Expenses
   cost_of_sales:              'IS042',
   default_expense:            'IS253',

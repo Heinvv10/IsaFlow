@@ -1,6 +1,3 @@
-import {requireArControl} from './arControlBoundary';
-import {assertEffectivePermission} from '@/lib/auth/effectivePermissions';
-import {resolveArAccounts} from '../controls/arControlAccounts';
 /**
  * Recurring Invoice Service
  * Phase 1 Sage Alignment: Auto-generate customer invoices on schedule
@@ -10,10 +7,6 @@ import { sql } from '@/lib/neon';
 import { fmtDate } from '@/lib/fmtDate';
 import type { DbRow } from '@/lib/neon';
 import { log } from '@/lib/logger';
-import {
-  RecurringInvoiceTemplateError,
-} from './recurringInvoiceTemplate';
-import { RecurringInvoiceLockTimeoutError } from './recurringInvoiceLock';
 import type {
   RecurringInvoice,
   RecurringInvoiceCreateInput,
@@ -70,9 +63,6 @@ export async function createRecurringInvoice(companyId: string,
   input: RecurringInvoiceCreateInput,
   userId: string
 ): Promise<RecurringInvoice> {
-  const ctx=requireArControl(companyId,userId);
-  await assertEffectivePermission(ctx,'write:invoices');
-  const {ledgerCurrency}=await resolveArAccounts(ctx,[]);
   const taxRate = input.taxRate ?? 15;
   // W1 family (P2.1): a template with negative lines re-mints a negative
   // approved invoice EVERY period.
@@ -94,13 +84,13 @@ export async function createRecurringInvoice(companyId: string,
     INSERT INTO recurring_invoices (
       company_id, template_name, client_id, project_id, frequency, next_run_date,
       end_date, description, line_items, subtotal, tax_rate, tax_amount,
-      total_amount, payment_terms, created_by, currency_code
+      total_amount, payment_terms, created_by
     ) VALUES (
       ${companyId}, ${input.templateName}, ${input.clientId}::UUID,
       ${input.projectId || null}, ${input.frequency}, ${input.nextRunDate},
       ${input.endDate || null}, ${input.description || null},
       ${JSON.stringify(input.lineItems)}::JSONB, ${subtotal}, ${taxRate},
-      ${taxAmount}, ${totalAmount}, ${input.paymentTerms || '30 days'}, ${userId}::UUID, ${ledgerCurrency}
+      ${taxAmount}, ${totalAmount}, ${input.paymentTerms || '30 days'}, ${userId}::UUID
     ) RETURNING *
   `) as Row[];
 
@@ -117,22 +107,64 @@ export async function updateRecurringStatus(companyId: string,
   log.info('Updated recurring invoice status', { id, status }, 'accounting');
 }
 
-export { RecurringInvoiceTemplateError, RecurringInvoiceLockTimeoutError };
+export async function generateInvoiceFromRecurring(companyId: string, 
+  id: string,
+  userId: string
+): Promise<string> {
+  const rows = (await sql`SELECT * FROM recurring_invoices WHERE id = ${id} AND company_id = ${companyId}`) as Row[];
+  if (!rows[0]) throw new Error('Recurring invoice not found');
+  const ri = rows[0];
+  if (ri.status !== 'active') throw new Error('Recurring invoice is not active');
 
-/** Raised when the template is not yet due; carries the date it next runs. */
-export class RecurringInvoiceNotDueError extends Error {
-  readonly code = 'RECURRING_INVOICE_NOT_DUE';
-  constructor(recurringId: string, nextRunDate: string) {
-    super(
-      `Recurring invoice ${recurringId} is not due until ${nextRunDate} — running it now would `
-      + 'post a second GL journal for a period already invoiced. To bill early, move the '
-      + 'template\'s next run date forward and run it again.',
-    );
-    this.name = 'RecurringInvoiceNotDueError';
-  }
+  const nextDate = advanceDate(String(ri.next_run_date), String(ri.frequency));
+  const endDate = ri.end_date ? String(ri.end_date) : null;
+  const newStatus = endDate && nextDate > endDate ? 'completed' : 'active';
+
+  // Generate next invoice number
+  const numRows = (await sql`
+    SELECT MAX(CAST(SUBSTRING(invoice_number FROM '[0-9]+$') AS INTEGER)) AS max_num
+    FROM customer_invoices WHERE company_id = ${companyId} AND invoice_number LIKE 'INV-%'
+  `) as Row[];
+  const nextNum = (Number(numRows[0]?.max_num) || 0) + 1;
+  const invoiceNumber = `INV-${String(nextNum).padStart(5, '0')}`;
+
+  const inv = (await sql`
+    INSERT INTO customer_invoices (
+      company_id, invoice_number, client_id, customer_id, project_id,
+      invoice_date, due_date, subtotal, tax_amount, total_amount,
+      status, notes, created_by
+    ) VALUES (
+      ${companyId}::UUID, ${invoiceNumber}, ${ri.client_id}::UUID, ${ri.client_id}::UUID,
+      ${ri.project_id || null},
+      CURRENT_DATE, CURRENT_DATE + INTERVAL '30 days',
+      ${Number(ri.subtotal)}, ${Number(ri.tax_amount)}, ${Number(ri.total_amount)},
+      'approved', ${ri.description || ri.template_name}, ${userId}::UUID
+    ) RETURNING id
+  `) as Row[];
+
+  await sql`
+    UPDATE recurring_invoices
+    SET last_run_date = CURRENT_DATE, next_run_date = ${nextDate}::DATE,
+        run_count = run_count + 1, status = ${newStatus}
+    WHERE id = ${id}
+  `;
+
+  const invoiceId = String(inv[0]!.id);
+
+  log.info('Generated invoice from recurring', { recurringId: id, invoiceId }, 'accounting');
+  return invoiceId;
 }
 
-export {generateInvoiceFromRecurring,prepareRecurringInvoiceRun} from './recurringInvoiceControl';
+function advanceDate(dateStr: string, frequency: string): string {
+  const d = new Date(dateStr);
+  switch (frequency) {
+    case 'weekly': d.setDate(d.getDate() + 7); break;
+    case 'monthly': d.setMonth(d.getMonth() + 1); break;
+    case 'quarterly': d.setMonth(d.getMonth() + 3); break;
+    case 'annually': d.setFullYear(d.getFullYear() + 1); break;
+  }
+  return d.toISOString().split('T')[0]!;
+}
 
 function mapRow(row: Row): RecurringInvoice {
   return {

@@ -8,98 +8,8 @@
  */
 import type { BankTxFilters } from './bankTxFilters';
 
-// The screen's VAT column rendered `rowSelections[tx.id]?.vatCode`, seeded only
-// from bt.suggested_vat_code — which the rule auto-post path NULLs the moment it
-// allocates. Every rule-allocated row therefore fell through to 'none' and read
-// "No VAT" while its journal had claimed input tax at 15%: R43,022.36 on one
-// company's Staff Welfare alone, invisible on the one screen a reviewer checks.
-// This derives the treatment from the posted journal, which is the truth.
-//
-// 'standard' is asserted from the PRESENCE OF A VAT-ACCOUNT LINE, not from
-// gl_journal_lines.vat_type: the tax line is what reaches VAT201, and a vat_type
-// left unset on the contra line would otherwise hide a real claim.
-// V-05 census: no auto_vat_submission exclusion is needed here. This is a
-// per-transaction lateral entered through bt.matched_journal_line_id, and the
-// clearing journal is not matched to any bank transaction, so it cannot reach
-// this aggregate at all.
-const POSTED_VAT_LATERAL = `
-  SELECT
-    CASE
-      -- The aggregate returns one row even over ZERO journal lines, so without
-      -- this arm an unallocated transaction reported 'none' — indistinguishable
-      -- from one that WAS allocated and genuinely claimed nothing.
-      WHEN COUNT(jl.id) = 0 THEN NULL
-      WHEN SUM(CASE WHEN va.account_subtype IN ('vat_input', 'vat_output')
-                    THEN ABS(COALESCE(jl.debit, 0)) + ABS(COALESCE(jl.credit, 0))
-                    ELSE 0 END) > 0 THEN 'standard'
-      ELSE COALESCE(
-        MAX(jl.vat_type) FILTER (WHERE jl.vat_type IN ('zero_rated', 'exempt')),
-        'none')
-    END AS posted_vat_code,
-    CASE WHEN COUNT(jl.id) = 0 THEN NULL ELSE
-      SUM(CASE WHEN va.account_subtype IN ('vat_input', 'vat_output')
-               THEN ABS(COALESCE(jl.debit, 0)) + ABS(COALESCE(jl.credit, 0))
-               ELSE 0 END)
-    END AS posted_vat_amount
-  FROM gl_journal_lines mjl
-  JOIN gl_journal_lines jl
-    ON jl.journal_entry_id = mjl.journal_entry_id
-   AND jl.company_id = mjl.company_id
-  LEFT JOIN gl_accounts va ON va.id = jl.gl_account_id AND va.company_id = bt.company_id
-  WHERE mjl.id = bt.matched_journal_line_id
-    AND mjl.company_id = bt.company_id
-`;
-
 // BL-11: Explicit column list replaces bt.* to reduce row width (~1,534→~640 bytes).
 // Every field read by mapTxRow must appear here. Keep in sync with mapTxRow.
-
-// Where the money actually went. bt.allocated_entity_name is NOT trustworthy for
-// this: the rule auto-post path wrote the RULE's name into it ("ROMANS PIZZA"),
-// so the Account column showed a string that is not an account. The journal is
-// the only authority, and matched_journal_line_id is one join away from it —
-// resolve through the bank line's siblings instead of trusting the cached label.
-//
-// `bl.gl_account_id = bt.bank_account_id` is the load-bearing guard, not a
-// tightening: "the sibling of the matched line" is only the destination when the
-// matched line is THIS transaction's own bank leg. The allocate / split /
-// rule-auto-post paths all write that leg, but `matchTransaction` (the
-// `journal_line` branch of bank-match-confirm) writes whatever line the user
-// picked from `fetchJournalLineCandidates`, which offers EVERY posted line in the
-// company ranked by amount — no account filter at all. Match a transaction against
-// the expense leg of a supplier invoice and the ungated sibling is Accounts
-// Payable, which this column would then present as where the money went. Those
-// rows resolve to nothing here and fall back to the honest "Allocated", exactly as
-// before. A user who picks the bank's OWN leg still resolves, and now names the
-// account.
-//
-// The bank line itself is excluded (al.id <> bl.id) but a sibling BANK account is
-// kept: that is exactly the contra account of a transfer allocation. VAT lines are
-// excluded because they are mechanics, not the destination. contra_line_count is a
-// COUNT(*) OVER () — window functions run before LIMIT, so it counts every
-// candidate, letting the mapper say "Split allocation" instead of naming one leg
-// of a split as if it were the whole posting.
-const ALLOCATED_ACCOUNT_LATERAL = `
-  LEFT JOIN LATERAL (
-    SELECT
-      aga.account_code,
-      aga.account_name,
-      COUNT(*) OVER () AS contra_line_count
-    FROM gl_journal_lines bl
-    JOIN gl_journal_lines al
-      ON al.journal_entry_id = bl.journal_entry_id
-     AND al.company_id       = bl.company_id
-     AND al.id <> bl.id
-    JOIN gl_accounts aga
-      ON aga.id = al.gl_account_id
-     AND aga.company_id = bl.company_id
-    WHERE bl.id = bt.matched_journal_line_id
-      AND bl.company_id = bt.company_id
-      AND bl.gl_account_id = bt.bank_account_id
-      AND COALESCE(aga.account_subtype, '') NOT IN ('vat_input', 'vat_output')
-    ORDER BY GREATEST(al.debit, al.credit) DESC, aga.account_code ASC
-    LIMIT 1
-  ) aa ON TRUE`;
-
 export const TX_SELECT = `
   SELECT
     bt.id, bt.company_id, bt.bank_account_id,
@@ -112,24 +22,17 @@ export const TX_SELECT = `
     bt.suggested_vat_code, bt.suggested_confidence, bt.suggested_strategy,
     bt.cc1_id, bt.cc2_id, bt.bu_id,
     bt.allocation_type, bt.allocated_entity_name,
-    bt.allocation_rule_id, bt.allocation_rule_name,
     bt.created_at, bt.updated_at,
-    aa.account_code AS allocated_account_code,
-    aa.account_name AS allocated_account_name,
-    aa.contra_line_count AS allocated_contra_line_count,
     ga.account_name AS bank_account_name,
     sga.account_name AS suggested_gl_account_name,
     sga.account_code AS suggested_gl_account_code,
     COALESCE(ss.company_name, ss.name) AS suggested_supplier_name,
-    sc.name AS suggested_client_name,
-    pv.posted_vat_code, pv.posted_vat_amount
+    sc.name AS suggested_client_name
   FROM bank_transactions bt
   LEFT JOIN gl_accounts ga ON ga.id = bt.bank_account_id
   LEFT JOIN gl_accounts sga ON sga.id = bt.suggested_gl_account_id
   LEFT JOIN suppliers ss ON ss.id = bt.suggested_supplier_id
   LEFT JOIN customers sc ON sc.id = bt.suggested_client_id
-  ${ALLOCATED_ACCOUNT_LATERAL}
-  LEFT JOIN LATERAL (${POSTED_VAT_LATERAL}) pv ON TRUE
 `;
 
 // allocationFilter — same definition as bankAccountStatusService counts (PRD-11 §2):
