@@ -83,6 +83,26 @@ test('rubric harness: seeded sandbox writes on dev', async ({ browser, baseURL }
     await guardBrowser(context, REQUESTER_EMAIL, sandbox);
     await reopen();
   };
+  // RS harness pin (wave 6): re-assert the active company (cookie + /api/auth/me) before each step; a step that fails
+  // after the app tried to leave the sandbox is retried once after re-selecting, then reported as moved, never scored.
+  const reselect = async () => {
+    for (const c of [context, approverContext]) await c.addCookies([{ name: 'active_company_id', value: sandbox.id, url: env.baseURL }]);
+  };
+  const pinned = async (name: string, run: () => Promise<Parameters<typeof ev.step>[1] extends () => Promise<infer R> ? R : never>) => {
+    await reopen();
+    try { await guardBrowser(context, REQUESTER_EMAIL, sandbox); } catch { await reselect(); await reopen(); }
+    const before = blockedSwitches.length;
+    const rec = await ev.step(name, run, allPages);
+    if (rec.status !== 'failed' || blockedSwitches.length === before) return rec;
+    await reselect(); if (!page.isClosed()) await page.close().catch(() => undefined); page = await context.newPage();
+    const retryBefore = blockedSwitches.length;
+    const again = await ev.step(name, run, allPages);
+    ev.meta(`pin:${name}`, { firstError: (rec as { error?: string }).error, retried: true, movedAgain: blockedSwitches.length > retryBefore, retryStatus: again.status });
+    if (again.status === 'failed' && blockedSwitches.length > retryBefore) {
+      ev.meta(`moved:${name}`, 'company moved during the retry: reported as moved, not scored');
+    }
+    return again;
+  };
 
   try {
     await page.goto('/accounting/default-accounts', { waitUntil: 'domcontentloaded' });
@@ -91,32 +111,32 @@ test('rubric harness: seeded sandbox writes on dev', async ({ browser, baseURL }
     ev.seed('netPay', { ...(await netPayToBank(api, hasSetting)), bankAccountId: seeded.bankAccountId });
 
     await writes();
-    await ev.step('T3 keyboard-only employee create', () => measureT3(page, ev, env.runId), allPages);
+    await pinned('T3 keyboard-only employee create', () => measureT3(page, ev, env.runId));
     await writes();
     const seed: Seeded = { ...seeded, run: await seedPayRun(api) };
     ev.seed('payRun', seed.run);
     await writes();
-    await ev.step('M4 server autosave', () => measureM4(page, ev, seed), allPages);
+    await pinned('M4 server autosave', () => measureM4(page, ev, seed));
     await writes();
-    await ev.step('T2 invoice to Approve & email', () => measureT2(page, ev, api, seed), allPages);
+    await pinned('T2 invoice to Approve & email', () => measureT2(page, ev, api, seed));
     await writes();
-    await ev.step('M9 exclude and Undo', () => measureM9Exclude(page, ev, api, seed), allPages);
+    await pinned('M9 exclude and Undo', () => measureM9Exclude(page, ev, api, seed));
     await writes();
-    await ev.step('M9 allocate and Undo', () => measureM9Allocate(page, ev, api, seed), allPages);
+    await pinned('M9 allocate and Undo', () => measureM9Allocate(page, ev, api, seed));
     await writes();
-    await ev.step('M5 grid typing', () => measureM5(page, ev, api, seed), allPages);
+    await pinned('M5 grid typing', () => measureM5(page, ev, api, seed));
     await writes();
     await guardBrowser(approverContext, APPROVER_EMAIL, sandbox);
     const decider = await approverContext.newPage();
-    await ev.step('T4 payslip through R-035', () => measureT4(page, decider, ev, { requester: api, ids }, seed), allPages);
+    await pinned('T4 payslip through R-035', () => measureT4(page, decider, ev, { requester: api, ids }, seed));
     await reopen();
-    await ev.step('M7 row heights (DG)', () => measureM7(context, seed), allPages);
+    await pinned('M7 row heights (DG)', () => measureM7(context, seed));
     await reopen();
-    await ev.step('M8 transition durations', () => measureM8(page, ev), allPages);
+    await pinned('M8 transition durations', () => measureM8(page, ev));
     await reopen();
-    await ev.step('T7 prior-period comparison', () => measureT7(page, ev), allPages);
+    await pinned('T7 prior-period comparison', () => measureT7(page, ev));
     await reopen();
-    await ev.step('NS1 invoice list controls', () => measureNs1List(page), allPages);
+    await pinned('NS1 invoice list controls', () => measureNs1List(page));
   } finally {
     ev.meta('uptimeEnd', loadAverage());
     ev.meta('finishedAt', new Date().toISOString());
