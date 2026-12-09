@@ -43,3 +43,16 @@ export function isBankAllocationRefusal(err: unknown): err is BankAllocationRefu
 export function isRetryableBankAllocationRefusal(err: unknown): boolean {
   return isBankAllocationRefusal(err) && (err as { retryable?: unknown }).retryable === true;
 }
+
+/**
+ * A R0.00 statement line (a waived fee, a memo line) has no journal to post: every line of it would carry no debit
+ * and no credit, and the journal validator refuses that (a 500 here, "Invalid journal entry: Line 1: ..."). Refused
+ * typed from the locked row, before the first write, so the route answers 400 with the remedy. The line stays
+ * `imported`; exclude it instead. Same stance as the MCP bulk allocate's `zero_amount` skip.
+ */
+export function assertNonZeroAmount(amount: unknown, bankTxId: string): void {
+  if (Number(amount) === 0) {
+    throw new BankAllocationRefusal(
+      `Transaction ${bankTxId} has a zero amount, so there is nothing to allocate — exclude it instead`);
+  }
+}

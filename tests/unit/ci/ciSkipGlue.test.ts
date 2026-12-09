@@ -129,6 +129,8 @@ describe('ci.yml golden-chunks: the merge-check step', () => {
         "${{ runner.environment == 'github-hosted' && steps.mq.outputs.skip != 'true' }}",
         // The red-chunk evidence upload: hosted, not skipped, and only when the run failed.
         "${{ failure() && runner.environment == 'github-hosted' && steps.mq.outputs.skip != 'true' }}",
+        // Naming the red specs for the golden-paths aggregate: every outcome, not skipped.
+        "${{ always() && steps.mq.outputs.skip != 'true' }}",
       ]).toContain(s.if);
     }
   });

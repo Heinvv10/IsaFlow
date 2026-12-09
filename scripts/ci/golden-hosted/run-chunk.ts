@@ -22,7 +22,7 @@ if (invocations.length === 0) {
 }
 let rc = 0;
 for (const [index, inv] of invocations.entries()) {
-  const r = spawnSync('bun', invocationArgs(inv, piece, index), { stdio: 'inherit' });
+  const r = spawnSync('bun', invocationArgs(inv, piece, index), { stdio: 'inherit', env: { ...process.env, PLAYWRIGHT_JSON_OUTPUT_NAME: `golden-results/p${piece}-i${index}.json` } });
   if (rc === 0 && r.status !== 0) rc = r.status ?? 1;
 }
 process.exit(rc);

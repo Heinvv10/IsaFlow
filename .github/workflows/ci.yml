@@ -430,6 +430,16 @@ jobs:
       contents: read
       actions: read
       pull-requests: read
+    # Each leg reports its own chunk number only (the step "Name the red specs"): an empty value never overwrites,
+    # so the aggregate sees one value per chunk. First line passed/failed/cancelled, then one red spec per line.
+    outputs:
+      c0: ${{ steps.names.outputs.c0 }}
+      c1: ${{ steps.names.outputs.c1 }}
+      c2: ${{ steps.names.outputs.c2 }}
+      c3: ${{ steps.names.outputs.c3 }}
+      c4: ${{ steps.names.outputs.c4 }}
+      c5: ${{ steps.names.outputs.c5 }}
+      c6: ${{ steps.names.outputs.c6 }}
 
     steps:
       # As in quality: full history, no token left in .git/config (the install
@@ -532,6 +542,8 @@ jobs:
           E2E_ADMIN_PASSWORD: ${{ vars.CI_HOSTED == 'off' && secrets.E2E_ADMIN_PASSWORD || '' }}
           ADMIN_ENV_FILE: ${{ runner.temp }}/golden-admin.env
           GOLDEN_CHUNK: ${{ matrix.chunk }}
+          # The JSON report the step "Name the red specs" reads. Velo's single run writes this one; run-chunk.ts sets its own per run.
+          PLAYWRIGHT_JSON_OUTPUT_NAME: golden-results/velo.json
           # Hosted only: traces and screenshots of red specs (playwright-golden.config.ts), uploaded below.
           GOLDEN_EVIDENCE: ${{ runner.environment == 'github-hosted' && '1' || '' }}
         run: |
@@ -679,6 +691,22 @@ jobs:
           fi
           exit "$rc"
 
+      # Reporting only: hands this chunk's red spec names to the golden-paths aggregate. Never fails the job.
+      - name: Name the red specs
+        id: names
+        if: ${{ always() && steps.mq.outputs.skip != 'true' }}
+        env:
+          JOB_STATUS: ${{ job.status }}
+          GOLDEN_CHUNK: ${{ matrix.chunk }}
+        run: |
+          case "$JOB_STATUS" in success) word=passed;; cancelled) word=cancelled;; *) word=failed;; esac
+          names=""
+          if [ "$word" = failed ]; then
+            names=$(bun scripts/ci/golden-hosted/failed-specs.ts golden-results 2>/dev/null || true)
+            [ -n "$names" ] || names="(no red spec in the Playwright reports: boot, seed or setup failure; see this chunk's log)"
+          fi
+          { echo "c${GOLDEN_CHUNK}<<GOLDEN_NAMES_EOF"; echo "$word"; [ -z "$names" ] || echo "$names"; echo "GOLDEN_NAMES_EOF"; } >> "$GITHUB_OUTPUT"
+
       # Hosted only, red only: what the next flake needs to be diagnosed. Traces and screenshots of the red specs
       # (test-results/, one directory per playwright run: run-chunk.ts), the dev server's log of every piece
       # (golden-dev.all.log; each piece starts it afresh, so the log of the piece that failed is otherwise gone) plus
@@ -714,8 +742,29 @@ jobs:
       - name: Every golden chunk passed?
         env:
           CHUNKS: ${{ needs.golden-chunks.result }}
+          EXPECTED: ${{ vars.CI_HOSTED == 'off' && '0' || '1 2 3 4 5 6' }}
+          C0: ${{ needs.golden-chunks.outputs.c0 }}
+          C1: ${{ needs.golden-chunks.outputs.c1 }}
+          C2: ${{ needs.golden-chunks.outputs.c2 }}
+          C3: ${{ needs.golden-chunks.outputs.c3 }}
+          C4: ${{ needs.golden-chunks.outputs.c4 }}
+          C5: ${{ needs.golden-chunks.outputs.c5 }}
+          C6: ${{ needs.golden-chunks.outputs.c6 }}
         run: |
           echo "golden-chunks=$CHUNKS"
+          if [ "$CHUNKS" != "success" ]; then
+            {
+              echo "## Golden Paths failed (golden-chunks=$CHUNKS)"
+              for n in $EXPECTED; do
+                v="C$n"; v="${!v}"
+                case "$v" in
+                  passed) ;;
+                  "") echo "- chunk $n: no report (cancelled, timed out or never ran)" ;;
+                  *) echo "- chunk $n: $(printf '%s\n' "$v" | head -n 1)"; printf '%s\n' "$v" | tail -n +2 | sed 's/^/    - /' ;;
+                esac
+              done
+            } | tee -a "$GITHUB_STEP_SUMMARY"
+          fi
           [ "$CHUNKS" = "success" ]
 
   # ADVISORY, not a gate: do this run's pending migrations apply on

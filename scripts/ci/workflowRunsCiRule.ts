@@ -152,8 +152,29 @@ const MIN_GOLDEN_HOSTED_TIMEOUT = 30;
 const GOLDEN_CHUNKS_NAME = "${{ matrix.chunk == 0 && 'Golden Paths (whole suite)' || format('Golden chunk {0} of 6', matrix.chunk) }}";
 const GOLDEN_STRATEGY = { 'fail-fast': false, matrix: { chunk: "${{ fromJSON(vars.CI_HOSTED == 'off' && '[0]' || '[1,2,3,4,5,6]') }}" } };
 /** The required check only aggregates the chunks; skipped, or passing on a red chunk, it would let a red suite merge. */
-const GOLDEN_AGG_ENV = { CHUNKS: '${{ needs.golden-chunks.result }}' };
-const GOLDEN_AGG_RUN = ['echo "golden-chunks=$CHUNKS"', '[ "$CHUNKS" = "success" ]'].join('\n');
+const GOLDEN_AGG_ENV = {
+  CHUNKS: '${{ needs.golden-chunks.result }}',
+  EXPECTED: "${{ vars.CI_HOSTED == 'off' && '0' || '1 2 3 4 5 6' }}",
+  ...Object.fromEntries([0, 1, 2, 3, 4, 5, 6].map((n) => [`C${n}`, `\${{ needs.golden-chunks.outputs.c${n} }}`])),
+};
+/** On a red suite the step names each chunk's red specs (log and step summary); it still ends on the verdict line. */
+const GOLDEN_AGG_RUN = [
+  'echo "golden-chunks=$CHUNKS"',
+  'if [ "$CHUNKS" != "success" ]; then',
+  '  {',
+  '    echo "## Golden Paths failed (golden-chunks=$CHUNKS)"',
+  '    for n in $EXPECTED; do',
+  '      v="C$n"; v="${!v}"',
+  '      case "$v" in',
+  '        passed) ;;',
+  '        "") echo "- chunk $n: no report (cancelled, timed out or never ran)" ;;',
+  "        *) echo \"- chunk $n: $(printf '%s\\n' \"$v\" | head -n 1)\"; printf '%s\\n' \"$v\" | tail -n +2 | sed 's/^/    - /' ;;",
+  '      esac',
+  '    done',
+  '  } | tee -a "$GITHUB_STEP_SUMMARY"',
+  'fi',
+  '[ "$CHUNKS" = "success" ]',
+].join('\n');
 /**
  * Every job's name, exactly. The merge queue and mq-merge-already-tested.ts
  * read the two required checks by NAME (a later run of the same name wins), and
@@ -186,7 +207,7 @@ function checkTrigger(on: Obj, event: string, errors: string[]): void {
 
 function checkGoldenChunks(gc: unknown, errors: string[]): void {
   const job = isObj(gc) ? gc : {};
-  const extra = extraKeys(job, ['name', 'needs', 'if', 'runs-on', 'strategy', 'timeout-minutes', 'concurrency', 'permissions', 'steps']);
+  const extra = extraKeys(job, ['name', 'needs', 'if', 'runs-on', 'strategy', 'timeout-minutes', 'concurrency', 'permissions', 'outputs', 'steps']);
   if (extra.length) errors.push(`jobs.golden-chunks sets ${extra.join(', ')}; continue-on-error/env/defaults can report a red chunk as a success`);
   const gpc = job.concurrency;
   if (!isObj(gpc) || extraKeys(gpc, Object.keys(GOLDEN_PATHS_CONCURRENCY)).length

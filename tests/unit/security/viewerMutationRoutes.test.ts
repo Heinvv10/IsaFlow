@@ -140,10 +140,11 @@ describe('company-documents: the named company\'s role must allow writing', () =
     expect(sql).toHaveBeenCalledTimes(2);
   });
 
-  // POST: 1) the caller's role in the named company, 2) the INSERT. A 1 KB PDF passes the magic-byte and size checks.
+  // POST: 1) the caller's role in the named company, then (the named company is not the active one)
+  // 2) scope the transaction to it, 3) the INSERT, 4) scope back. A 1 KB PDF passes the magic-byte and size checks.
   const pdf = `data:application/pdf;base64,${Buffer.from(`%PDF-1.4\n${'x'.repeat(1100)}`).toString('base64')}`;
   const upload = async (role: string) => {
-    vi.mocked(sql).mockResolvedValueOnce([{ role }] as never).mockResolvedValueOnce([{ id: ID }] as never);
+    vi.mocked(sql).mockResolvedValueOnce([{ role }] as never).mockResolvedValueOnce([] as never).mockResolvedValueOnce([{ id: ID }] as never);
     const res = makeRes();
     const body = { companyId: ID, documentType: 'cipc', documentName: 'cert.pdf', fileData: pdf, mimeType: 'application/pdf' };
     await (await load('company-documents'))({ ...makeReq('POST', 'owner'), body } as NextApiRequest, res as unknown as NextApiResponse);
@@ -156,10 +157,16 @@ describe('company-documents: the named company\'s role must allow writing', () =
     expect(sql).toHaveBeenCalledTimes(1);
   });
 
-  it('lets a manager of that company upload', async () => {
+  it('lets a manager of that company upload, inserting under that company and scoping back after', async () => {
     const res = await upload('manager');
     expect(res.statusCode).toBe(201);
-    expect(sql).toHaveBeenCalledTimes(2);
+    expect(sql).toHaveBeenCalledTimes(4);
+    const calls = vi.mocked(sql).mock.calls as unknown as [TemplateStringsArray, ...unknown[]][];
+    expect(calls[1]![0].join('?')).toMatch(/set_config\('app.current_company_id'/);
+    expect(calls[1]![1]).toBe(ID);
+    expect(calls[2]![0].join('?')).toMatch(/INSERT INTO company_documents/);
+    expect(calls[3]![0].join('?')).toMatch(/set_config\('app.current_company_id'/);
+    expect(calls[3]![1]).toBe('11111111-1111-4111-8111-111111111111');
   });
 
   it('lets a manager of that company delete', async () => {

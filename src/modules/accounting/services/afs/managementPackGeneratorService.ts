@@ -13,7 +13,7 @@ import { AI_COMMENTARY_UNAVAILABLE, AI_SUMMARY_UNAVAILABLE } from './managementP
 import {
   commentaryInput, hasCommentary, incomeAggregate, renderSection, renderSnapshot, type PackData, type Periodic,
 } from './managementPackSectionContent';
-import { generateExecutiveSummary, generateSectionCommentary } from './packAiSummaryService';
+import { errorDetail, generateExecutiveSummary, generateSectionCommentary } from './packAiSummaryService';
 import { deliverPack } from './packDeliveryService';
 import {
   comparisonPlan, isBudgetSection, loadPackBudget, narrativePrior, samePeriodLastYear,
@@ -259,7 +259,7 @@ export async function generateManagementPack(options: GeneratePackOptions): Prom
       }
       log.warn(
         'Section commentary failed, skipping',
-        { error: String(result.reason) },
+        errorDetail(result.reason),
         'managementPackGeneratorService',
       );
       return Promise.resolve();
