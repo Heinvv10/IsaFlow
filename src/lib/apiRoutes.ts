@@ -69,6 +69,7 @@ import type { getBankAccountsStatus } from '@/modules/accounting/services/bank/b
 import type { listImportBatches } from '@/modules/accounting/services/bank/bankImportBatchQueryService';
 import type { previewBulkAccept } from '@/modules/accounting/services/bank/bankBulkAcceptPreview';
 import type { confirmBulkAccept, undoBulkAcceptBatch } from '@/modules/accounting/services/bank/bankBulkAcceptService';
+import type { BulkChangeVatResult } from '@/modules/accounting/services/bank/bankBulkChangeVatService';
 import type { getBankAccountSummaries } from '@/modules/accounting/services/bank/bankAccountSummaryService';
 import type { getOrCreateEmailInbox } from '@/modules/accounting/services/capture/captureInboxService';
 import type { CapturedDocument } from '@/modules/accounting/types/documentCapture.types';
@@ -139,6 +140,8 @@ interface StaticRoutes extends BudgetStaticRoutes, IntercompanyStaticRoutes {
   // WP6: GET the preview, POST confirm the posted/refused result, POST undo the undo result - one resource, so a union
   // (narrowed in bulkAcceptApi by the field each one alone carries).
   '/api/accounting/bank-bulk-accept': Awaited<ReturnType<typeof previewBulkAccept>> | Awaited<ReturnType<typeof confirmBulkAccept>> | Awaited<ReturnType<typeof undoBulkAcceptBatch>>;
+  // POST only: the preview (dryRun) and the change answer the same shape.
+  '/api/accounting/bank-transactions-change-vat': BulkChangeVatResult;
   // GET and POST (regenerate) both return `{ inbox }`.
   '/api/accounting/capture/inbox-address': { inbox: Awaited<ReturnType<typeof getOrCreateEmailInbox>> | { id: string; address: string } };
   // W1-02. GET list = array, POST upload = `{ document }`: the row is saved as readState 'reading' and read after

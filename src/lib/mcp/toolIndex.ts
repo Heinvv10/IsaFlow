@@ -77,6 +77,7 @@ import { postReclassificationBatchTool } from './tools/writeReclassification';
 import { suggestBankAllocationTool } from './tools/writeBank';
 import { allocateBankTransactionTool, reverseBankAllocationTool } from './tools/writeBankAllocate';
 import { reallocateBankTransactionTool } from './tools/writeBankReallocate';
+import { bulkChangeBankVatTool } from './tools/writeBankChangeVat';
 import { updateCompanyProfileTool } from './tools/writeCompanyProfile';
 import { importBankStatementTool, undoBankImportTool } from './tools/writeBankImport';
 import {
@@ -315,6 +316,7 @@ export const MCP_TOOLS = [
   allocateBankTransactionTool,
   reverseBankAllocationTool,
   reallocateBankTransactionTool,
+  bulkChangeBankVatTool,
   updateCompanyProfileTool,
   bulkAllocateBankTransactionsTool,
   autoApplyUnappliedTool,

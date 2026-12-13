@@ -507,6 +507,8 @@ describe('write-tool manifest invariants', () => {
       'bulk_allocate_bank_transactions',
       'bulk_approve_credit_notes',
       'bulk_approve_supplier_invoices',
+      // Reverses posted bank lines' journals and reposts them with a new VAT code (same date).
+      'bulk_change_bank_vat',
       'bulk_finalize_invoices',
       'cancel_credit_note',
       // Reverses the bill's approval journal.
@@ -661,6 +663,8 @@ describe('write-tool manifest invariants', () => {
       book_eti_for_month: { ...KEY },
       // Refuses on the missing transaction_id before any lookup; behaviour in reallocateBankTransactionTool.test.ts.
       reallocate_bank_transaction: { ...KEY },
+      // Refuses on the missing transaction_ids before any lookup; behaviour in bulkChangeBankVatTool.test.ts.
+      bulk_change_bank_vat: { ...KEY },
       // Refused before reading anything: the scan's context holds no owner / admin role; behaviour in updateCompanyProfileTool.test.ts.
       update_company_profile: { ...KEY },
       // Refuses on the missing file_name before any lookup; behaviour in attachDocumentTool.test.ts.

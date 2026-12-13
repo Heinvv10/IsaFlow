@@ -219,7 +219,7 @@ export default function BankTransactionsPage() {
           onReconFilterChange={withReset(f.setReconFilter)}
           onToggleCC={toggleCC} onToggleBU={toggleBU} onClearSelection={() => setSelectedIds(new Set())}
           bulkAccept={<BulkAcceptButton bankAccountId={selectedBank || null} active={tab === 'new'} onChanged={afterBulkAccept} refreshKey={total}
-            hideTrigger={onScreenSelected.size > 0} />}
+            hideTrigger={onScreenSelected.size > 0} />} changeVatIds={[...onScreenSelected]}
         />
 
         <ActiveFiltersChip labels={f.activeLabels} onClear={f.clear} />

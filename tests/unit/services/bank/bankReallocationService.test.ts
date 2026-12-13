@@ -46,6 +46,7 @@ vi.mock('@/modules/accounting/services/gl/journalEntryPostingService', () => ({ 
 vi.mock('@/modules/accounting/services/bank/bankReallocationWrites', async (orig) => ({
   ...(await orig<typeof import('@/modules/accounting/services/bank/bankReallocationWrites')>()),
   assertOriginalDateKept: vi.fn(), readBankLeg: vi.fn(), restoreReconciled: vi.fn(), auditReallocation: vi.fn(),
+  clearReviewAfterReallocation: vi.fn(),
   assertBankLegKept: vi.fn(),
   newDocumentOf: vi.fn(async () => ({ kind: 'none', paymentId: null })),
 }));
@@ -65,7 +66,7 @@ import { lockPeekedReversalTarget } from '@/modules/accounting/services/bank/rev
 import { allocateTransaction } from '@/modules/accounting/services/bank/bankAllocationService';
 import { reverseJournalEntry } from '@/modules/accounting/services/gl/journalEntryPostingService';
 import {
-  assertBankLegKept, assertOriginalDateKept, auditReallocation, readBankLeg, restoreReconciled,
+  assertBankLegKept, assertOriginalDateKept, auditReallocation, clearReviewAfterReallocation, readBankLeg, restoreReconciled,
 } from '@/modules/accounting/services/bank/bankReallocationWrites';
 
 const LEG = { lineId: 'leg', glAccountId: 'bank', subtype: 'bank', debit: 0, credit: 100, vatType: null, cc1Id: null, cc2Id: null, buId: null };
@@ -159,5 +160,19 @@ describe('reallocateReconciledTransaction', () => {
   it('a dry run is passed to the audit (it logs as one)', async () => {
     await reallocateReconciledTransaction('co', 'tx', 'u', { kind: 'supplier', supplierId: 's' }, { ...OPTS, dryRun: true });
     expect(vi.mocked(auditReallocation).mock.calls[0]![0]).toMatchObject({ dryRun: true });
+  });
+
+  it("mode 'allocated' (no reconciliation): the stamp is cleared instead of restored; description reaches allocate", async () => {
+    h.plan = { ...h.plan, reconciliationId: null };
+    vi.mocked(clearReviewAfterReallocation).mockImplementation(step('clearReview') as never);
+    await reallocateReconciledTransaction('co', 'tx', 'u', { kind: 'account', glAccountId: 'rev' },
+      { ...OPTS, autoApply: 'none', mode: 'allocated', vatType: 'standard', description: 'Client deposit' });
+    expect(order.slice(-3)).toEqual(['bankLeg', 'clearReview', 'audit']);
+    expect(restoreReconciled).not.toHaveBeenCalled();
+    expect(vi.mocked(clearReviewAfterReallocation).mock.calls[0]).toEqual(['co', 'tx', 'new']);
+    const call = vi.mocked(allocateTransaction).mock.calls[0]!;
+    expect(call[4]).toBe('Client deposit');
+    expect(call[7]).toBe('standard');
+    expect(call[12]).toMatchObject({ reallocation: { reconciliationId: null } });
   });
 });
