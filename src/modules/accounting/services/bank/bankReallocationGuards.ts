@@ -241,7 +241,7 @@ export async function assertReallocatableRow(
 ): Promise<void> {
   if (kept.reconciliationId === null) {
     if (tx.status !== 'allocated' || tx.reconciliation_id != null || await reconciliationLockOf(companyId, tx) !== null) {
-      refuse('This bank line is no longer allocated outside a reconciliation — re-read it and retry.');
+      refuse('This bank line is no longer allocated outside a reconciliation: re-read it and retry.');
     }
     return;
   }
