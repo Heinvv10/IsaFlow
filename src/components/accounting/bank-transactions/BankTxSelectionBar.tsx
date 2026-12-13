@@ -59,10 +59,12 @@ export function BankTxSelectionBar({ count, showActions, busy, progress, onBulkA
           </button>
         </>
       )}
+      {/* Beside the New tab's actions it is the icon alone (aria-label keeps the name), so the bar keeps one row at 1366px. */}
       {onChangeVat && (
         <button type="button" onClick={onChangeVat} disabled={bulkBusy} data-testid="bank-tx-change-vat"
+          aria-label="Change VAT" title="Change VAT"
           className={`${BTN} text-teal-700 dark:text-teal-400 hover:bg-teal-500/15`}>
-          <Percent className="h-3.5 w-3.5" /> Change VAT
+          <Percent className="h-3.5 w-3.5" aria-hidden="true" />{!showActions && ' Change VAT'}
         </button>
       )}
       {/* "Clear" on screen (the bar shares its row with search and the filters at 1366px); the name says what it clears. */}

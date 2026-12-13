@@ -206,6 +206,7 @@ export function BankTxFilters(p: BankTxFiltersProps) {
         <ChangeVatModal open={changeVatOpen} ids={p.changeVatIds ?? []} onClose={() => setChangeVatOpen(false)} onChanged={onRefresh} />
 
         <div className="ml-auto flex flex-wrap items-center gap-2">
+          {/* Narrower while rows are ticked: the selection bar shares this row and needs the room (one row at 1366px). */}
           <div className="relative">
             <Search className="absolute left-2 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-[var(--ff-text-tertiary)]" />
             <input
@@ -214,7 +215,7 @@ export function BankTxFilters(p: BankTxFiltersProps) {
               aria-label="Search transactions"
               value={searchTerm}
               onChange={e => onSearchChange(e.target.value)}
-              className="pl-7 pr-3 py-1 rounded-lg bg-[var(--ff-bg-primary)] border border-[var(--ff-border-light)] text-xs text-[var(--ff-text-primary)] w-40"
+              className={`pl-7 pr-3 py-1 rounded-lg bg-[var(--ff-bg-primary)] border border-[var(--ff-border-light)] text-xs text-[var(--ff-text-primary)] ${selecting ? 'w-28' : 'w-40'}`}
             />
           </div>
           <BankTxStatusSelect tab={tab} allocationFilter={p.allocationFilter} reconFilter={p.reconFilter}
