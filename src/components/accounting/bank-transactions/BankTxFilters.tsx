@@ -16,6 +16,7 @@ import { DebouncedAmountInput } from './DebouncedAmountInput';
 import { BankTxFilterSelects, BankTxStatusSelect } from './BankTxFilterSelects';
 import { BankTxMoreMenu } from './BankTxMoreMenu';
 import { BankTxSelectionBar } from './BankTxSelectionBar';
+import { ChangeVatModal } from './changeVat/ChangeVatModal';
 import type { ReconFilter } from '@/modules/accounting/services/bank/bankTxTabCond';
 
 type Tab = import('./BankTxTabs').BankTxTab;
@@ -132,6 +133,8 @@ export interface BankTxFiltersProps {
    * never remounted; it hides its own trigger while rows are ticked (the bar needs the room), so ticking moves nothing.
    */
   bulkAccept?: ReactNode;
+  /** The ticked lines on screen, for bulk Change VAT (New and Reviewed tabs). After a change the list reloads (onRefresh). */
+  changeVatIds?: readonly string[];
 }
 
 export function BankTxFilters(p: BankTxFiltersProps) {
@@ -145,6 +148,8 @@ export function BankTxFilters(p: BankTxFiltersProps) {
   const folded = [fromDate, toDate, fromAmount, toAmount].filter(Boolean).length + [txType, allocType, hasSuggestion].filter(v => v !== 'all').length
     + (sortOrder !== 'desc' ? 1 : 0);
   const panel = useFoldedFilters(folded > 0);
+  const [changeVatOpen, setChangeVatOpen] = useState(false);
+  const canChangeVat = (tab === 'new' || tab === 'reviewed') && !!p.changeVatIds;
   const selecting = selectedCount > 0;
   const { refreshRef, barFocus } = useFocusAfterSelection(selecting);
   const applyDisabled = !selectedBank || smartRunning || !!busy?.has('apply-rules');
@@ -170,7 +175,8 @@ export function BankTxFilters(p: BankTxFiltersProps) {
             <div className="contents" {...barFocus}>
               <BankTxSelectionBar count={selectedCount} showActions={tab === 'new'} busy={busy} progress={progress}
                 onBulkAccept={p.onBulkAccept} onBatchAccept={p.onBatchAccept} onBatchDelete={p.onBatchDelete}
-                onToggleBatchEdit={p.onToggleBatchEdit} onClear={p.onClearSelection} />
+                onToggleBatchEdit={p.onToggleBatchEdit} onClear={p.onClearSelection}
+                onChangeVat={canChangeVat ? () => setChangeVatOpen(true) : undefined} />
             </div>
             {smartRunning && (
               <span data-testid="bank-tx-smart-running" className="flex items-center gap-1 text-xs text-yellow-700 dark:text-yellow-500">
@@ -196,6 +202,8 @@ export function BankTxFilters(p: BankTxFiltersProps) {
         <BankTxMoreMenu selectedBank={selectedBank} onExport={p.onExport} onExportAll={p.onExportAll} onDownloadReport={p.onDownloadReport}
           pageActions={selecting ? { onApplyRules, applyDisabled, smartRunning } : undefined} />
         {p.bulkAccept}
+        {/* Mounted outside the selection bar: the reload after a change can clear the selection under the open dialog. */}
+        <ChangeVatModal open={changeVatOpen} ids={p.changeVatIds ?? []} onClose={() => setChangeVatOpen(false)} onChanged={onRefresh} />
 
         <div className="ml-auto flex flex-wrap items-center gap-2">
           <div className="relative">

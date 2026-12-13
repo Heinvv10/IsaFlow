@@ -2,11 +2,11 @@
  * BankTxSelectionBar - the contextual selection bar (WP4b). The toolbar draws it only while rows are ticked, in its own
  * row in place of the page actions (so ticking a row moves nothing on screen), and carries everything that acts on the
  * selection: Mark as Reviewed (which replaced the floating "Mark Selected as Reviewed" that covered the last rows),
- * Batch Allocate, Batch Edit, Delete and Clear selection. "N selected" is announced by BankTxSelectionLive, which is
+ * Batch Allocate, Batch Edit, Delete and Clear selection. Change VAT (posted lines) shows on the New AND Reviewed tabs. "N selected" is announced by BankTxSelectionLive, which is
  * always mounted (WP3: the count reads 0 as soon as the list changes under the selection).
  */
 
-import { CheckCheck, Layers, Loader2, Trash2, X } from 'lucide-react';
+import { CheckCheck, Layers, Loader2, Percent, Trash2, X } from 'lucide-react';
 import { isBulkBusy } from './useBankTxBusy';
 
 interface Props {
@@ -20,6 +20,8 @@ interface Props {
   onBatchDelete: () => void;
   onToggleBatchEdit: () => void;
   onClear: () => void;
+  /** Bulk Change VAT on posted lines: given on the New and Reviewed tabs only (independent of showActions). */
+  onChangeVat?: () => void;
 }
 
 const BTN = 'flex min-h-7 items-center gap-1 rounded px-2 text-xs disabled:opacity-40';
@@ -29,7 +31,7 @@ export function BankTxSelectionLive({ count }: { count: number }) {
   return <span role="status" aria-live="polite" data-testid="bank-tx-selection-live" className="sr-only">{count} selected</span>;
 }
 
-export function BankTxSelectionBar({ count, showActions, busy, progress, onBulkAccept, onBatchAccept, onBatchDelete, onToggleBatchEdit, onClear }: Props) {
+export function BankTxSelectionBar({ count, showActions, busy, progress, onBulkAccept, onBatchAccept, onBatchDelete, onToggleBatchEdit, onClear, onChangeVat }: Props) {
   // The three bulk operations act on the same selected lines: while one runs, the others wait (the hook refuses them too).
   const bulkBusy = isBulkBusy(busy);
   return (
@@ -56,6 +58,12 @@ export function BankTxSelectionBar({ count, showActions, busy, progress, onBulkA
             {busy?.has('delete') ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Trash2 className="h-3.5 w-3.5" />} Delete
           </button>
         </>
+      )}
+      {onChangeVat && (
+        <button type="button" onClick={onChangeVat} disabled={bulkBusy} data-testid="bank-tx-change-vat"
+          className={`${BTN} text-teal-700 dark:text-teal-400 hover:bg-teal-500/15`}>
+          <Percent className="h-3.5 w-3.5" /> Change VAT
+        </button>
       )}
       {/* "Clear" on screen (the bar shares its row with search and the filters at 1366px); the name says what it clears. */}
       <button type="button" onClick={onClear} data-testid="bank-tx-selection-clear" aria-label="Clear selection" title="Clear selection"
