@@ -76,7 +76,7 @@ export async function allocateTransaction(
   // reallocation: bankReallocationService alone — the line's own completed reconciliation, re-checked on the locked row.
   opts?: PostingActorOpts & {
     autoApply?: AutoApplyMode; allowLateInputClaim?: boolean; unattended?: boolean;
-    reallocation?: { reconciliationId: string };
+    reallocation?: { reconciliationId: string | null };
   },
 ): Promise<{
   journalEntryId: string;

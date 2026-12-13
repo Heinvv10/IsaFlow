@@ -87,6 +87,23 @@ export async function restoreReconciled(
   }
 }
 
+/**
+ * Mode 'allocated' (bank bulk Change VAT): the line stays 'allocated', on the new bank leg, in no reconciliation, and
+ * its review stamp is cleared so it returns to the New tab for a person to re-check (Hein, 2026-12-13). Migration
+ * 981's trigger already cleared it when the link moved; this UPDATE states it and proves the row is what was posted.
+ */
+export async function clearReviewAfterReallocation(companyId: string, bankTxId: string, newLineId: string): Promise<void> {
+  const rows = (await sql`
+    UPDATE bank_transactions SET reviewed_at = NULL, reviewed_by = NULL, updated_at = NOW()
+    WHERE id = ${bankTxId}::UUID AND company_id = ${companyId}::UUID AND status = 'allocated'
+      AND reconciliation_id IS NULL AND matched_journal_line_id = ${newLineId}::UUID
+    RETURNING id`) as DbRow[];
+  if (rows.length !== 1) {
+    throw new BankReallocationRefusal('This bank line changed while its VAT was being changed; nothing was written. '
+      + 'Retry in a moment.');
+  }
+}
+
 export type NewDocumentKind = 'none' | 'supplier_payment' | 'supplier_refund' | 'customer_receipt' | 'customer_refund';
 
 /** The payment / receipt / refund the new allocation created on its journal (account targets create none). */
@@ -123,7 +140,8 @@ export async function auditReallocation(a: {
     changes: {
       fields: [{ field: 'matched_journal_line_id', old: a.plan.bankLeg.lineId, new: a.newLineId, label: 'Allocation journal line' }],
       metadata: {
-        operation: 'reallocate', reconciliationId: a.plan.reconciliationId, originalJournalEntryId: a.plan.journalId,
+        operation: 'reallocate', mode: a.plan.reconciliationId ? 'reconciled' : 'allocated',
+        reconciliationId: a.plan.reconciliationId ?? '', originalJournalEntryId: a.plan.journalId,
         reversalJournalEntryId: a.reversalJournalEntryId, newJournalEntryId: a.newJournalEntryId, targetKind: t.kind,
         targetId: t.kind === 'account' ? t.glAccountId : t.kind === 'supplier' ? t.supplierId : t.customerId,
         entryDate: a.plan.entryDate, postingAgent: a.postingAgent,

@@ -201,3 +201,50 @@ describe('assertReallocatableRow (allocateTransaction under opts.reallocation)',
     await expect(assertReallocatableRow('co', row, { reconciliationId: REC })).rejects.toBeInstanceOf(BankReallocationRefusal);
   });
 });
+
+describe("planReallocation mode 'allocated' (bank bulk Change VAT)", () => {
+  const allocated = (line: Partial<ReallocationFacts['line']> = {}, over: Partial<ReallocationFacts> = {}) =>
+    facts({ lock: null, ...over }, { status: 'allocated', reconciliationId: null, ...line });
+  const sameAccount: ReallocationTarget = { kind: 'account', glAccountId: EXPENSE };
+  const bulk = { expectedJournalEntryId: JE, mode: 'allocated' as const, vatType: 'standard' };
+
+  it('accepts an allocated line in no reconciliation; the plan keeps no reconciliation', () => {
+    const plan = planReallocation(allocated(), sameAccount, bulk);
+    expect(plan).toMatchObject({ kind: 'reallocate', reconciliationId: null, journalId: JE, entryDate: '2026-06-10' });
+  });
+
+  it('the same account with the same VAT code is nothing_changed', () => {
+    expect(planReallocation(allocated(), sameAccount, { ...bulk, vatType: 'none' }).kind).toBe('nothing_changed');
+  });
+
+  it('refuses a reconciled, a Sage, an in-session and a matched line', () => {
+    expect(refusal(() => planReallocation(facts(), sameAccount, bulk))).toMatch(/reconciled; only an allocated line/);
+    expect(refusal(() => planReallocation(allocated({ status: 'reconciled' }, { lock: { kind: 'sage' } }), sameAccount, bulk)))
+      .toMatch(/reconciled/);
+    expect(refusal(() => planReallocation(allocated({ reconciliationId: REC }), sameAccount, bulk))).toMatch(/reconciliation session/);
+    expect(refusal(() => planReallocation(allocated({ status: 'matched' }), sameAccount, bulk))).toMatch(/matched, not allocated/);
+  });
+
+  it('the default mode still refuses an allocated line (the MCP reallocate tool is unchanged)', () => {
+    expect(refusal(() => planReallocation(allocated(), sameAccount, req))).toMatch(/not reconciled/);
+  });
+
+  it('still refuses the v1 shapes (a split, a transfer) in allocated mode', () => {
+    expect(refusal(() => planReallocation(allocated({ allocatedEntityName: 'Split allocation' }), sameAccount, bulk))).toMatch(/split/);
+    expect(refusal(() => planReallocation(allocated({ allocationType: 'transfer' }), sameAccount, bulk))).toMatch(/transfer/);
+  });
+});
+
+describe('assertReallocatableRow with no reconciliation (mode allocated)', () => {
+  const row = { id: TX, status: 'allocated', reconciliation_id: null };
+  it('accepts an allocated row in no reconciliation; refuses one that moved', async () => {
+    vi.mocked(reconciliationLockOf).mockResolvedValue(null);
+    await expect(assertReallocatableRow('co', row, { reconciliationId: null })).resolves.toBeUndefined();
+    await expect(assertReallocatableRow('co', { ...row, status: 'imported' }, { reconciliationId: null }))
+      .rejects.toBeInstanceOf(BankReallocationRefusal);
+    await expect(assertReallocatableRow('co', { ...row, reconciliation_id: REC }, { reconciliationId: null }))
+      .rejects.toBeInstanceOf(BankReallocationRefusal);
+    vi.mocked(reconciliationLockOf).mockResolvedValue({ kind: 'session' });
+    await expect(assertReallocatableRow('co', row, { reconciliationId: null })).rejects.toBeInstanceOf(BankReallocationRefusal);
+  });
+});

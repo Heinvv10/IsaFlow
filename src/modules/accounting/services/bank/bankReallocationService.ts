@@ -9,6 +9,9 @@
  * any write (bankReallocationGuards); the date is never rolled. This is the ONE writer allowed to move a completed
  * reconciliation's line to another journal line (the D12 exception, reconciliationSessionLock.ts).
  *
+ * MODE 'allocated' (opts.mode; bank bulk Change VAT only, bankBulkChangeVatService): the same flow for an ALLOCATED
+ * line in no reconciliation or session. It stays 'allocated' and its review stamp is cleared instead of restored.
+ *
  * ORDER IS LOAD-BEARING. Old documents unwound (payment -> bills/invoices, before the journal, as every reversal
  * does) -> old journal head locked -> NEW journal posted and the line re-linked to it (allocateTransaction under
  * `reallocation`, which accepts this line's own completed reconciliation and nothing else) -> old journal reversed.
@@ -38,7 +41,9 @@ import { lockChainLines, peekLineChain, refuseStaleUndo } from './bankChainLineR
 import { lockBankTransactionForUpdate } from './bankTxLock';
 import { agentReversalRefusal, assertMayReverse, auditedReversal } from './bankReversalGate';
 import { lockPeekedReversalTarget } from './reversalDatePostable';
-import { BankReallocationRefusal, planReallocation, type ReallocationTarget } from './bankReallocationGuards';
+import {
+  BankReallocationRefusal, planReallocation, type ReallocationMode, type ReallocationTarget,
+} from './bankReallocationGuards';
 import { loadReallocationFacts } from './bankReallocationFacts';
 import { lockReallocationDocuments } from './bankReallocationLocks';
 import { assertReallocationKeepsCredit, assertReallocationLeftCredit } from './bankReallocationCredit';
@@ -47,8 +52,8 @@ import { customerCreditDays } from '../ar/customerRunningCredit';
 import { tryLockCustomerCredit } from '../ar/customerCreditLock';
 import { assertCustomerInCompany } from '../core/contactDirectoryService';
 import {
-  assertBankLegKept, assertOriginalDateKept, auditReallocation, newDocumentOf, readBankLeg, restoreReconciled,
-  type NewDocumentKind,
+  assertBankLegKept, assertOriginalDateKept, auditReallocation, clearReviewAfterReallocation, newDocumentOf, readBankLeg,
+  restoreReconciled, type NewDocumentKind,
 } from './bankReallocationWrites';
 
 export type ReallocationOpts = PostingActorOpts & {
@@ -60,12 +65,17 @@ export type ReallocationOpts = PostingActorOpts & {
   dims?: DimensionIds;
   /** The caller will roll this back (an MCP dry run): logged as such. */
   dryRun?: boolean;
+  /** 'reconciled' (default) or 'allocated' (bank bulk Change VAT): see bankReallocationGuards.ReallocationMode. */
+  mode?: ReallocationMode;
+  /** The new journal's description (bulk Change VAT keeps the old journal's); default: allocate's own. */
+  description?: string;
 };
 
 export interface ReallocationResult {
   outcome: 'reallocated' | 'nothing_changed';
   transactionId: string;
-  reconciliationId: string;
+  /** Null in mode 'allocated' (the line is in no reconciliation). */
+  reconciliationId: string | null;
   originalJournalEntryId: string;
   reversalJournalEntryId: string | null;
   newJournalEntryId: string | null;
@@ -142,7 +152,7 @@ async function reallocateInner(
     await lockPeekedReversalTarget(companyId, plan.journalId, plan.journalId);
     await refuseStaleUndo(companyId, bankTxId, chain, opts.expectedJournalEntryId);
     const posted = await allocateTransaction(
-      companyId, bankTxId, target.kind === 'account' ? target.glAccountId : null, userId, undefined, target.kind,
+      companyId, bankTxId, target.kind === 'account' ? target.glAccountId : null, userId, opts.description, target.kind,
       target.kind === 'supplier' ? target.supplierId : target.kind === 'customer' ? target.customerId : undefined,
       opts.vatType, opts.dims?.cc1Id, opts.dims?.cc2Id, opts.dims?.buId, undefined,
       { ...actor, autoApply: opts.autoApply, reallocation: { reconciliationId: plan.reconciliationId } },
@@ -154,7 +164,9 @@ async function reallocateInner(
     }
     if (sameCustomer && before) await assertReallocationLeftCredit(companyId, sameCustomer, before); // rolls back
     const leg = assertBankLegKept(plan.bankLeg, plan.entryDate, await readBankLeg(companyId, bankTxId), posted.journalEntryId);
-    await restoreReconciled(companyId, bankTxId, plan.reconciliationId, leg.lineId, reviewed);
+    // Reconciled: back on its reconciliation with its stamp. Allocated: stays allocated, stamp cleared (re-check on New).
+    if (plan.reconciliationId) await restoreReconciled(companyId, bankTxId, plan.reconciliationId, leg.lineId, reviewed);
+    else await clearReviewAfterReallocation(companyId, bankTxId, leg.lineId);
     return { unwound, posted, reversalId: reversal.id, newLineId: leg.lineId };
   }), { locked: true, deferredCustomerId: sameCustomer });
 

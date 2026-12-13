@@ -66,15 +66,22 @@ export interface ReallocationFacts {
   targetAccount: { subtype: string | null } | null;
 }
 
+/**
+ * 'reconciled' (default, MCP reallocate_bank_transaction): a line on a COMPLETED reconciliation, kept reconciled.
+ * 'allocated' (bank bulk Change VAT, bankBulkChangeVat): an allocated line in no reconciliation and no session; it
+ * stays allocated and its review stamp is cleared (Hein, 2026-12-13: the user re-checks it on the New tab).
+ */
+export type ReallocationMode = 'reconciled' | 'allocated';
+
 export interface ReallocationRequest {
-  expectedJournalEntryId: string; vatType?: string; dims?: DimensionIds;
+  expectedJournalEntryId: string; vatType?: string; dims?: DimensionIds; mode?: ReallocationMode;
   /** Supplier / customer targets: 'fifo' (default) applies the new document, 'none' leaves it on account. */
   autoApply?: AutoApplyMode;
 }
 
 export type ReallocationPlan =
-  | { kind: 'nothing_changed'; reconciliationId: string; journalId: string; entryDate: string; bankLeg: OldJournalLine }
-  | { kind: 'reallocate'; reconciliationId: string; journalId: string; entryDate: string; bankLeg: OldJournalLine };
+  | { kind: 'nothing_changed'; reconciliationId: string | null; journalId: string; entryDate: string; bankLeg: OldJournalLine }
+  | { kind: 'reallocate'; reconciliationId: string | null; journalId: string; entryDate: string; bankLeg: OldJournalLine };
 
 const refuse = (m: string): never => { throw new BankReallocationRefusal(m); };
 const UNRECONCILED = 'This bank line is not reconciled, so there is no completed reconciliation to keep: undo it with '
@@ -100,6 +107,19 @@ function refuseUnlessCompleted(f: ReallocationFacts): void {
     refuse(`This bank line is ${line.status}, not reconciled — there is nothing to reallocate. `
       + 'allocate_bank_transaction allocates an unallocated line.');
   }
+}
+
+/** Mode 'allocated': posted to its own journal, in no reconciliation (completed, in progress or the Sage import). */
+function refuseUnlessAllocated(f: ReallocationFacts): void {
+  const { lock, line } = f;
+  if (lock || line.status === 'reconciled') {
+    refuse('This bank line is reconciled; only an allocated line that is in no reconciliation can be changed here.');
+  }
+  if (line.reconciliationId) {
+    refuse('This bank line carries a bank reconciliation session. Unmatch it on the reconciliation screen (or cancel '
+      + 'the session) first.');
+  }
+  if (line.status !== 'allocated') refuse(`This bank line is ${line.status || 'not posted'}, not allocated.`);
 }
 
 function refuseV1Shapes(f: ReallocationFacts): void {
@@ -171,7 +191,9 @@ function sameTarget(f: ReallocationFacts, bankLegId: string, target: Reallocatio
 
 /** The plan, or the refusal. Pure: every fact was read under the line's lock. */
 export function planReallocation(f: ReallocationFacts, target: ReallocationTarget, req: ReallocationRequest): ReallocationPlan {
-  refuseUnlessCompleted(f);
+  const allocatedMode = req.mode === 'allocated';
+  if (allocatedMode) refuseUnlessAllocated(f);
+  else refuseUnlessCompleted(f);
   const { chain, journal } = f;
   if (!chain || !journal || !f.line.matchedLineId) {
     return refuse('This bank line has no journal behind it, so there is nothing to reallocate. Contact support.');
@@ -200,8 +222,8 @@ export function planReallocation(f: ReallocationFacts, target: ReallocationTarge
   if (!bankLeg || bankLeg.glAccountId !== f.line.bankAccountId) {
     return refuse('This bank line\'s journal line is not on its bank account; it cannot be reallocated. Contact support.');
   }
-  const reconciliationId = f.line.reconciliationId;
-  if (!reconciliationId) return refuse(UNRECONCILED); // refuseUnlessCompleted already demands one
+  const reconciliationId = allocatedMode ? null : f.line.reconciliationId;
+  if (!allocatedMode && !reconciliationId) return refuse(UNRECONCILED); // refuseUnlessCompleted already demands one
   const base = { reconciliationId, journalId: journal.id, entryDate: journal.entryDate, bankLeg };
   return sameTarget(f, bankLeg.lineId, target, req) ? { kind: 'nothing_changed', ...base } : { kind: 'reallocate', ...base };
 }
@@ -211,11 +233,18 @@ const str = (v: unknown): string | null => (v == null ? null : String(v));
 /**
  * allocateTransaction's `opts.reallocation` gate, on ITS locked row: the line must still be reconciled on exactly the
  * reconciliation the caller named, and that reconciliation completed. Only then may the D12 refusal and the
- * 'imported' requirement be set aside — for this line, by this caller.
+ * 'imported' requirement be set aside — for this line, by this caller. A null reconciliation (mode 'allocated'): the
+ * line must still be allocated and in no reconciliation or session, so there is no D12 cash to set aside.
  */
 export async function assertReallocatableRow(
-  companyId: string, tx: DbRow, kept: { reconciliationId: string },
+  companyId: string, tx: DbRow, kept: { reconciliationId: string | null },
 ): Promise<void> {
+  if (kept.reconciliationId === null) {
+    if (tx.status !== 'allocated' || tx.reconciliation_id != null || await reconciliationLockOf(companyId, tx) !== null) {
+      refuse('This bank line is no longer allocated outside a reconciliation — re-read it and retry.');
+    }
+    return;
+  }
   if (tx.status !== 'reconciled' || str(tx.reconciliation_id) !== kept.reconciliationId) {
     refuse('This bank line is no longer reconciled on the reconciliation being kept — re-read it and retry.');
   }

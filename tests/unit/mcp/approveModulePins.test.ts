@@ -32,6 +32,7 @@ const PINNED: Readonly<Record<string, string>> = {
   post_payroll_journal: 'payroll',
   post_reclassification_batch: 'accounts',
   reallocate_bank_transaction: 'banking',
+  bulk_change_bank_vat: 'banking',
   reopen_bank_reconciliation: 'banking',
   reopen_fiscal_period: 'accounts',
   reverse_allocations: 'banking',

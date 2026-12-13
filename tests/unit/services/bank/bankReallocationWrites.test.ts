@@ -10,7 +10,9 @@ vi.mock('@/lib/neon', () => ({ sql: sqlMock }));
 vi.mock('@/modules/accounting/services/core/auditTrailService', () => ({ logAuditOrThrow: vi.fn() }));
 vi.mock('@/lib/logger', () => ({ log: { info: vi.fn(), error: vi.fn(), warn: vi.fn(), debug: vi.fn() } }));
 
-import { assertBankLegKept, auditReallocation, restoreReconciled } from '@/modules/accounting/services/bank/bankReallocationWrites';
+import {
+  assertBankLegKept, auditReallocation, clearReviewAfterReallocation, restoreReconciled,
+} from '@/modules/accounting/services/bank/bankReallocationWrites';
 import { BankReallocationRefusal } from '@/modules/accounting/services/bank/bankReallocationGuards';
 import { logAuditOrThrow } from '@/modules/accounting/services/core/auditTrailService';
 import { log } from '@/lib/logger';
@@ -50,6 +52,22 @@ describe('restoreReconciled', () => {
   it('refuses when the line moved under it (no row updated): the savepoint takes everything back', async () => {
     sqlMock.mockResolvedValueOnce([]);
     await expect(restoreReconciled('co', 'tx', 'rec', 'new', { at: null, by: null })).rejects.toBeInstanceOf(BankReallocationRefusal);
+  });
+});
+
+describe('clearReviewAfterReallocation (mode allocated)', () => {
+  it('clears the review stamp of the line still allocated, in no reconciliation, on the new leg', async () => {
+    sqlMock.mockResolvedValueOnce([{ id: 'tx' }]);
+    await clearReviewAfterReallocation('co', 'tx', 'new');
+    const sqlText = text(0);
+    expect(sqlText).toMatch(/SET reviewed_at = NULL, reviewed_by = NULL/);
+    expect(sqlText).toMatch(/status = 'allocated'\s+AND reconciliation_id IS NULL AND matched_journal_line_id = \?::UUID/);
+    expect(sqlText).toMatch(/company_id = \?::UUID/);
+    expect(sqlMock.mock.calls[0]!.slice(1)).toEqual(['tx', 'co', 'new']);
+  });
+  it('refuses when the line moved under it (no row updated)', async () => {
+    sqlMock.mockResolvedValueOnce([]);
+    await expect(clearReviewAfterReallocation('co', 'tx', 'new')).rejects.toBeInstanceOf(BankReallocationRefusal);
   });
 });
 
