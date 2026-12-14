@@ -82,9 +82,9 @@ const WRITERS = [
  */
 const PINNED: Record<string, { md5: string; result: string }> = {
   'approval_request_raise(uuid,text,uuid,uuid,text)': { md5: '455d685da8a24d1be481f9082e52845f', result: 'SETOF approval_requests' },
-  'approval_request_rebind(uuid,uuid,uuid,text)': { md5: 'db1286b9697c0a3d4c01825c305ec9b9', result: 'SETOF approval_requests' },
+  'approval_request_rebind(uuid,uuid,uuid,text)': { md5: '639deca3b9ba14f4be24964ce469ef78', result: 'SETOF approval_requests' },
   'approval_request_lock(uuid,uuid)': { md5: 'ff39a730494c0a39e14e456653f627b3', result: 'void' },
-  'approval_request_decide(uuid,uuid,text,text,text,text)': { md5: '474a0728bf5c2f5a331d542558659c46', result: 'SETOF approval_requests' },
+  'approval_request_decide(uuid,uuid,text,text,text,text)': { md5: 'd4b1b02bc054c6449ca1adce80cc25a0', result: 'SETOF approval_requests' },
 };
 
 /** A static write naming the table: INSERT/UPDATE/DELETE/TRUNCATE/MERGE, ONLY, schema-qualified or quoted. */
@@ -127,7 +127,7 @@ const HELPERS: Record<string, HelperPin> = {
     result: 'TABLE(amount numeric, reference text, digest text)', definer: false, volatility: 's' },
   'public.approval_request_document_facts_pre_payroll_951(uuid,text,uuid)': { md5: '61befd6901fc2480193afc20c7ac9826',
     result: 'TABLE(amount numeric, reference text, digest text)', definer: false, volatility: 's' },
-  'public.approval_request_insert_guard()': { md5: '3a4d33527dd42bafc90cbfba14acb0a4', result: 'trigger', definer: false, volatility: 'v' },
+  'public.approval_request_insert_guard()': { md5: 'c09cd75a6ec1f74bf4c5cd98458e4f91', result: 'trigger', definer: false, volatility: 'v' },
   'public.approval_request_may_write(text)': { md5: 'a2f0f6a08921d88d29a6747d533e4ac5', result: 'boolean', definer: false, volatility: 'i' },
   'public.approval_request_session_actor()': { md5: '3e0c2b78d80e2f1d15cfd6bc0127b369', result: 'text', definer: false, volatility: 's' },
   'public.approval_request_subject()': { md5: '53896f0197122cf11e87851de0078f6e', result: 'uuid', definer: false, volatility: 's' },

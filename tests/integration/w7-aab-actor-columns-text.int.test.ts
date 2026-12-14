@@ -10,13 +10,16 @@
  *  3. An upper-case spelling of a UUID maker is the maker: refused as an approver (RA001 in SQL, the route's
  *     contentAuthorRefusal in TypeScript), though the column stores the spelling it was given.
  *  4. The old colour (AAb part 1) runs on this schema: its exact author-array statements and the uuid[] overload.
+ *  5. A stored requester is canonical (lower-case): rebind lowers a mixed-case requester, refuses an id the company
+ *     holds under two spellings (RA009, as raise does), and the insert guard refuses a requester that is not exactly
+ *     lower(subject).
  */
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { Pool } from 'pg';
 import { assertDisposable } from './mfa-impersonation-postgres.helpers';
 import { createUser, plantBill, plantRule, sign } from './r035-approval.helpers';
 import { cleanupPr2, dataOf, enforce, messageOf, postableCompany, routes } from './r035-pr2.helpers';
-import { asRole, decideFn, outcome, requestRow } from './r035-n1.helpers';
+import { asRole, decideFn, outcome, rebindFn, requestRow } from './r035-n1.helpers';
 
 assertDisposable();
 const pool = new Pool({ connectionString: process.env.DATABASE_URL });
@@ -184,6 +187,62 @@ describe('the old colour (AAb part 1) runs on this schema', () => {
       const read = await client.query(`SELECT lower(x) AS author FROM suppliers s, unnest(s.bank_details_setters::TEXT[] || ARRAY[NULL::text]) x
         WHERE s.id = $1 AND x ~* '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'`, [supplier]);
       expect(read.rows.map((x) => x.author).sort()).toEqual([a, m].sort());
+    } finally {
+      await client.query('ROLLBACK');
+      client.release();
+    }
+  });
+});
+
+describe('a stored requester is canonical (1065: case-twin actor confusion)', () => {
+  it('rebind stores a mixed-case requester lowered, and the one it replaces as a past requester', async () => {
+    const c = await company([[a, 'owner'], [b, 'owner'], [m, 'owner']]);
+    const f = await pendingFor(c, a, b);
+    await pool.query("UPDATE supplier_invoices SET invoice_date = DATE '2026-09-08' WHERE id = $1", [f.bill.id]);
+    const [row] = await asRole(pool, 'app_user', c, { sub: m },
+      async (cl) => (await rebindFn(cl, c, f.requestId, null, m.toUpperCase())).rows, true);
+    expect(row).toMatchObject({ requested_by: m, past_requesters: [b] });
+  });
+
+  it('rebind refuses an id the company holds under two spellings (RA009), as raise does', async () => {
+    const c = await company([[a, 'owner'], [b, 'owner'], [m, 'owner']]);
+    const f = await pendingFor(c, a, b);
+    const twin = m.toUpperCase();
+    users.push(twin);
+    await pool.query("INSERT INTO users(id,email,role,is_active) VALUES($1,$2,'admin',true)", [twin, `twin-${m}@example.invalid`]);
+    await pool.query("INSERT INTO company_users(company_id,user_id,role) VALUES($1,$2,'viewer')", [c, twin]);
+    await pool.query("UPDATE supplier_invoices SET invoice_date = DATE '2026-09-08' WHERE id = $1", [f.bill.id]);
+    expect(await outcome(asRole(pool, 'app_user', c, { sub: m },
+      async (cl) => (await rebindFn(cl, c, f.requestId, null, m)).rows, true))).toBe('RA009');
+    expect(await requestRow(pool, f.requestId)).toMatchObject({ status: 'pending', requested_by: b });
+  });
+
+  it('the insert guard refuses a requester that is not exactly lower(subject)', async () => {
+    const c = await company([[a, 'owner']]);
+    const role = `w7aab_guard_${Date.now()}`;
+    const client = await pool.connect();
+    const attempt = async (requester: string): Promise<string> => {
+      await client.query('SAVEPOINT g');
+      try {
+        await client.query(`INSERT INTO approval_requests(company_id, document_type, document_id, requested_by, required_role)
+          VALUES($1, 'customer_invoice', $2, $3, 'owner')`, [c, crypto.randomUUID(), requester]);
+        return 'ok';
+      } catch (error) {
+        return (error as Error).message;
+      } finally {
+        await client.query('ROLLBACK TO SAVEPOINT g');
+      }
+    };
+    try {
+      await client.query('BEGIN');
+      // A role that reaches the trigger: app_user's privileges plus INSERT (872 revoked app_user's), no bypass.
+      await client.query(`CREATE ROLE ${role} NOLOGIN IN ROLE app_user`);
+      await client.query(`GRANT INSERT ON approval_requests TO ${role}`);
+      await client.query(`SET LOCAL ROLE ${role}`);
+      await client.query("SELECT set_config('request.jwt.claims', $1, true), set_config('app.current_company_id', $2, true)",
+        [JSON.stringify({ sub: a, role: 'authenticated' }), c]);
+      expect(await attempt(a.toUpperCase())).toMatch(/R035_APPROVAL_REQUEST_FORGED/);
+      expect(await attempt(a)).not.toMatch(/R035_APPROVAL_REQUEST_FORGED/);
     } finally {
       await client.query('ROLLBACK');
       client.release();
