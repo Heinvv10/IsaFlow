@@ -13,8 +13,8 @@
  *   - recurring_invoices: created_by and content_authors (every editor whose
  *     change moved what it bills, and a merging user);
  *   - recurring_transaction_templates: the same.
- * Each created_by is cast to uuid only when it is a canonical uuid, compared as
- * text, so the same SQL runs whether the column is uuid, VARCHAR or TEXT (AAb).
+ * Every author is read as lower-case text and kept only when it is a canonical uuid, so the
+ * same SQL runs whether the columns are uuid/uuid[], VARCHAR or TEXT/text[] (AAb).
  * Append-only and de-duplicated; a NULL or non-uuid author adds nobody.
  *
  * Conversions (quote, sales order, time entries) are NOT stamped here: their
@@ -36,18 +36,16 @@ async function authorsOf(companyId: string, source: UpstreamSource): Promise<str
   switch (source.kind) {
     case 'recurring_invoice':
       rows = (await sql`
-        SELECT a::TEXT AS author FROM recurring_invoices ri,
-          unnest(ri.content_authors || ARRAY[CASE WHEN ri.created_by::TEXT
-            ~* '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' THEN ri.created_by::TEXT::UUID END]) a
+        SELECT lower(a) AS author FROM recurring_invoices ri, unnest(ri.content_authors::TEXT[] || ARRAY[ri.created_by::TEXT]) a
         WHERE ri.id = ${source.id}::UUID AND ri.company_id = ${companyId}::UUID
+          AND a ~* '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
       `) as Row[];
       break;
     case 'recurring_transaction_template':
       rows = (await sql`
-        SELECT a::TEXT AS author FROM recurring_transaction_templates t,
-          unnest(t.content_authors || ARRAY[CASE WHEN t.created_by
-            ~* '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' THEN t.created_by::UUID END]) a
+        SELECT lower(a) AS author FROM recurring_transaction_templates t, unnest(t.content_authors::TEXT[] || ARRAY[t.created_by::TEXT]) a
         WHERE t.id = ${source.id}::UUID AND t.company_id = ${companyId}::UUID
+          AND a ~* '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
       `) as Row[];
       break;
   }
@@ -56,12 +54,12 @@ async function authorsOf(companyId: string, source: UpstreamSource): Promise<str
 
 /** Union the source's authors into the minted invoice's content_authors. */
 export async function stampUpstreamAuthors(companyId: string, invoiceId: string, source: UpstreamSource): Promise<void> {
-  const authors = [...new Set(await authorsOf(companyId, source))];
-  if (authors.length === 0) return;
-  await sql`
-    UPDATE customer_invoices
-    SET content_authors = content_authors || ARRAY(
-      SELECT DISTINCT a FROM unnest(${authors}::UUID[]) a WHERE a <> ALL(content_authors) ORDER BY a)
-    WHERE id = ${invoiceId}::UUID AND company_id = ${companyId}::UUID
-  `;
+  // One approval_add_author per author, in sorted order (appends only the missing ones, as the old array union did): the
+  // same SQL runs whether content_authors is uuid[] or, after AAb's migration 1064, text[] (an array union cannot).
+  for (const author of [...new Set(await authorsOf(companyId, source))].sort()) {
+    await sql`
+      UPDATE customer_invoices SET content_authors = approval_add_author(content_authors, ${author}::UUID)
+      WHERE id = ${invoiceId}::UUID AND company_id = ${companyId}::UUID
+    `;
+  }
 }
