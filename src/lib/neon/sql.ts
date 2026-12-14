@@ -155,7 +155,7 @@ function createSql(client?: pg.PoolClient): SqlFunction {
       unusable = await rollbackFailed(txClient, 'sql.transaction');
       log.error(
         unusable ? 'sql.transaction failed; its ROLLBACK failed too, connection destroyed' : 'sql.transaction rolled back',
-        err instanceof Error ? { message: err.message } : { error: err },
+        { message: told(err) }, // never throws, so the caller still gets err (#1967)
         'DB'
       );
       throw err;

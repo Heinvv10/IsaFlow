@@ -1,0 +1,106 @@
+/**
+ * #1967, the neighbours of the RELEASE fix: reading an unreadable thrown value on a
+ * rollback path must never throw.
+ *
+ * - withTransaction (request and pool paths) and sql.transaction (pool path) log the
+ *   error before rethrowing it. A throwing read there replaced the caller's error
+ *   with the formatting error.
+ * - markTxUnusable formats the original error. A throwing read there was swallowed
+ *   before the context was marked, so a really failed ROLLBACK TO SAVEPOINT left the
+ *   transaction looking usable, and the next query got a bare 25P02.
+ *
+ * Found by the #1967 review and breaker rounds.
+ */
+import { describe, it, expect, vi, beforeEach } from 'vitest';
+
+const poolClient = { query: vi.fn(), release: vi.fn() };
+vi.mock('@/lib/neon/pool', () => ({ getPool: () => ({ connect: async () => poolClient }) }));
+vi.mock('@/lib/logger', () => ({ log: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() } }));
+
+import { withTransaction, withSavepoint, sql } from '@/lib/neon';
+import { als, assertTxUsable } from '@/lib/als';
+import { TransactionRefusal } from '@/lib/transactionRefusal';
+import { log } from '@/lib/logger';
+
+const unreadable: Array<[string, () => unknown]> = [
+  ['an Error whose message getter throws', () => {
+    const e = new Error('ORIGINAL');
+    Object.defineProperty(e, 'message', { get() { throw new Error('GETTER'); } });
+    return e;
+  }],
+  ['an object whose toString throws', () => ({ toString() { throw new Error('toString'); } })],
+  ['a null-prototype object', () => Object.create(null)],
+  ['a revoked Proxy', () => { const p = Proxy.revocable({}, {}); p.revoke(); return p.proxy; }],
+];
+
+const enterRequest = (query: (t: string) => Promise<unknown>) => {
+  const ctx: { client: { query: ReturnType<typeof vi.fn> }; userId: string; claims: object; txUnusable?: string } = {
+    client: { query: vi.fn(query) }, userId: 'u1', claims: {},
+  };
+  als.enterWith(ctx as never);
+  return ctx;
+};
+
+/** What a call rejected with, by identity: boxed, because resolving a promise with a revoked Proxy reads its `then` and throws. */
+const rejection = async (p: Promise<unknown>): Promise<[unknown]> => {
+  try { await p; } catch (e) { return [e]; }
+  throw new Error('expected a rejection');
+};
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  poolClient.query.mockImplementation(async () => ({ rows: [] }));
+});
+
+describe('the caller gets its own error back, however unreadable', () => {
+  it.each(unreadable)('withTransaction, request path: %s', async (_l, make) => {
+    enterRequest(async () => ({ rows: [] }));
+    const orig = make();
+    expect((await rejection(withTransaction(async () => { throw orig; })))[0] === orig).toBe(true);
+    expect(log.error).toHaveBeenCalledWith(expect.any(String), { message: expect.any(String) }, 'DB');
+  });
+
+  it.each(unreadable)('withTransaction, pool path: %s', async (_l, make) => {
+    als.enterWith(undefined as never);
+    const orig = make();
+    expect((await rejection(withTransaction(async () => { throw orig; })))[0] === orig).toBe(true);
+    expect(poolClient.release).toHaveBeenCalledWith(false);
+  });
+
+  it.each(unreadable)('sql.transaction, pool path: %s', async (_l, make) => {
+    als.enterWith(undefined as never);
+    const orig = make();
+    poolClient.query.mockImplementation(async (t: string) => { if (t === 'boom') throw orig; return { rows: [] }; });
+    expect((await rejection(sql.transaction([{ text: 'boom', values: [] }] as never)))[0] === orig).toBe(true);
+    expect(log.error).toHaveBeenCalledWith(expect.any(String), { message: expect.any(String) }, 'DB');
+  });
+
+  it('a TransactionRefusal still logs at info with its message', async () => {
+    als.enterWith(undefined as never);
+    const refusal = new TransactionRefusal('not allowed');
+    expect((await rejection(withTransaction(async () => { throw refusal; })))[0] === refusal).toBe(true);
+    expect(log.info).toHaveBeenCalledWith(expect.any(String), { refusal: 'not allowed' }, 'DB');
+    expect(log.error).not.toHaveBeenCalled();
+  });
+});
+
+describe('a failed ROLLBACK TO SAVEPOINT still marks the tx, however unreadable the original', () => {
+  it.each(unreadable)('withSavepoint: %s', async (_l, make) => {
+    const ctx = enterRequest(async (t) => { if (t.startsWith('ROLLBACK TO')) throw new Error('rb failed'); return { rows: [] }; });
+    const orig = make();
+    expect((await rejection(withSavepoint('sp', async () => { throw orig; })))[0] === orig).toBe(true);
+    expect(ctx.txUnusable).toContain('rb failed');
+    expect(() => assertTxUsable()).toThrow(/unusable/i);
+  });
+
+  it.each(unreadable)('sql.transaction batch: %s', async (_l, make) => {
+    const orig = make();
+    const ctx = enterRequest(async (t) => {
+      if (t.startsWith('ROLLBACK TO')) throw new Error('rb failed');
+      if (t === 'boom') throw orig;
+      return { rows: [] };
+    });
+    expect((await rejection(sql.transaction([{ text: 'boom', values: [] }] as never)))[0] === orig).toBe(true);
+    expect(ctx.txUnusable).toContain('rb failed');
+  });
+});
