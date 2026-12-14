@@ -166,10 +166,13 @@ describe('S-07c: migration 930', () => {
 
   // CI's fixture applies every migration on the branch: a definer added
   // without its reviewed row fails here, before it can stop a deploy.
-  it('on the fixture as migrated, no violation; no reviewed row outlives its definer (renamed or dropped)', async () => {
+  // 1063 registers the SECURITY INVOKER helpers its definers trust as well: a row's function need only exist. A definer
+  // turned invoker changes its hash, which 1063's "reviewed helper" arm of app_pool_reach_violations() reports ("%s is a
+  // reviewed helper changed since its row in app_definer_reviews").
+  it('on the fixture as migrated, no violation; no reviewed row outlives its function (renamed or dropped)', async () => {
     expect((await fixture.query('SELECT * FROM public.app_pool_reach_violations()')).rows).toEqual([]);
     expect((await fixture.query(`SELECT signature FROM public.app_definer_reviews r
-      WHERE NOT EXISTS (SELECT 1 FROM pg_proc p WHERE p.prosecdef AND p.oid = to_regprocedure(r.signature))`)).rows).toEqual([]);
+      WHERE NOT EXISTS (SELECT 1 FROM pg_proc p WHERE p.oid = to_regprocedure(r.signature))`)).rows).toEqual([]);
   });
 
   it('the deploy\'s check runs 930\'s rules', async () => {

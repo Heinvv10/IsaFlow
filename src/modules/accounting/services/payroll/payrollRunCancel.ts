@@ -30,6 +30,7 @@ import { decideRequest } from '../gl/approvalService';
 import { lockApprovalRequestForUpdate } from '../gl/approvalRequestLock';
 import { GRANDFATHERED_PLAN_HASH, recordPayRunApprovalAudit } from './payRunApprovalAudit';
 import { releaseCancelledRunGarnishees } from './payrollGarnisheeRun';
+import { writeOffCycleCancelled } from './payrollRunStatusWrites';
 
 const refused = (m: string) => new OffCycleRunRefusedError(m, 409);
 const WITHDRAWN = 'Withdrawn: the off-cycle run was cancelled.';
@@ -61,16 +62,10 @@ export async function cancelOffCycleRun(companyId: string, runId: string, userId
     // Wave 7 GT (F12): a termination run's garnishee deductions go with its lines; no balance moved (never approved).
     const garnishees = await releaseCancelledRunGarnishees(tx, companyId, runId);
     await tx`DELETE FROM payroll_run_lines WHERE run_id = ${runId}::uuid`;
-    const rows = (await tx`
-      UPDATE payroll_run_headers
-         SET status = 'cancelled', total_gross = 0, total_taxable = 0, total_paye = 0, total_uif = 0, total_sdl = 0,
-             total_eti = 0, total_net = 0, employee_count = 0, approval_plan_hash = NULL,
-             cancelled_by = ${userId}, cancelled_at = now()
-       WHERE id = ${runId}::uuid AND company_id = ${companyId}::uuid
-       RETURNING *
-    `) as DbRow[];
+    // Wave 7 AD1: through payroll_run_cancel_off_cycle (1063), which re-checks the caller and every rule above in SQL.
+    const cancelled = await writeOffCycleCancelled(tx, companyId, runId, userId);
     log.info('Off-cycle payroll run cancelled', { companyId, runId, previousStatus: String(run.status), userId, garnishees }, 'payrollRunCancel');
-    return mapRunRow(rows[0]!);
+    return mapRunRow(cancelled);
   });
 }
 
