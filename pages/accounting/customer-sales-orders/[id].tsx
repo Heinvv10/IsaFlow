@@ -133,8 +133,9 @@ export default function SalesOrderDetailPage() {
       <div className="min-h-screen bg-[var(--ff-bg-primary)]">
         {/* Header */}
         <div className="border-b border-[var(--ff-border-light)] bg-[var(--ff-bg-secondary)] px-6 py-4">
-          <div className="flex items-center justify-between">
-            <div className="flex items-center gap-3">
+          {/* Wraps at phone width: the actions drop under the title instead of pushing past the screen. */}
+          <div data-testid="order-header" className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex flex-wrap items-center gap-3 min-w-0">
               <button
                 onClick={() => router.push('/accounting/customer-sales-orders')}
                 className="p-1.5 rounded hover:bg-[var(--ff-bg-tertiary)] text-[var(--ff-text-secondary)]"
@@ -161,7 +162,7 @@ export default function SalesOrderDetailPage() {
                 {STATUS_LABEL[order.status] || order.status}
               </span>
             </div>
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
               {order.status === 'draft' && (
                 <button onClick={() => setEditing(true)} disabled={actionBusy}
                   className="flex items-center gap-1.5 px-4 py-2 border border-[var(--ff-border-light)] text-[var(--ff-text-primary)] rounded-lg text-sm disabled:opacity-50">

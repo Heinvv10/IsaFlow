@@ -8,13 +8,13 @@
  * line's id and type; a legacy line left at the type its rate reads as is sent with no type (kept as stored).
  */
 import { describe, expect, it } from 'vitest';
-import { orderBody, orderFormLines, type OrderFormLine } from '@/components/accounting/customer-sales-orders/salesOrderFormVat';
+import { keptFiguresNotice, orderBody, orderFormLines, type OrderFormLine } from '@/components/accounting/customer-sales-orders/salesOrderFormVat';
 import { formTotals, lineVatTypes, type LineVatTypeOrNone } from '@/components/accounting/customer-invoices/formVat';
 import type { TaxMode } from '@/components/accounting/customer-invoices/taxMode';
 import { previewInvoiceVat } from '@/modules/accounting/services/ar/invoiceLineVatPricing';
 
 const DATE = '2026-11-11';
-const form = { customer_id: 'c1', order_date: DATE, delivery_date: '', reference: '', notes: '' };
+const form = { customer_id: 'c1', order_date: DATE, delivery_date: '', reference: '', notes: '', internal_notes: '' };
 const mk = (quantity: number, unitPrice: number, i = 0): OrderFormLine => ({ key: `k${i}`, description: `L${i}`, quantity, unitPrice });
 
 const sentBody = (lines: OrderFormLine[], types: LineVatTypeOrNone[], mode: TaxMode) => {
@@ -91,5 +91,30 @@ describe('an edit', () => {
     expect(sentBody(lines, lineVatTypes(lines, null), 'exclusive').items[0]).toEqual({ id: 'it-9', description: 'Old', quantity: 1, unit_price: 100, lineNo: 1 });
     const picked = [{ ...lines[0]!, vatType: 'exempt' }];
     expect(sentBody(picked, lineVatTypes(picked, null), 'exclusive').items[0]!.vat_type).toBe('exempt');
+  });
+});
+
+describe('review round 2', () => {
+  it('M1: the body carries internal_notes (not shown in the modal) as loaded', () => {
+    const built = orderBody({ ...form, internal_notes: 'Call first' }, [mk(1, 10)], 'exclusive', ['standard']);
+    if ('problem' in built) throw new Error(built.problem);
+    expect(built.body.internal_notes).toBe('Call first');
+  });
+
+  it('M2: the customer default unknown: a line following it is sent with no type; an own or stored type still is', () => {
+    const stored = orderFormLines([{ id: 'it-1', description: 'Rent', quantity: 1, unitPrice: 30, taxRate: 0, vatType: 'exempt' }]);
+    const lines = [...stored, mk(1, 10, 1), { ...mk(1, 5, 2), vatType: 'zero_rated' }];
+    const built = orderBody(form, lines, 'exclusive', lineVatTypes(lines, null), { defaultUnknown: true });
+    if ('problem' in built) throw new Error(built.problem);
+    expect(built.body.items.map((l) => l.vat_type)).toEqual(['exempt', undefined, 'zero_rated']);
+  });
+
+  it('L1: an unchanged edit whose date moves across a rate change says the stored figures are kept; any line change does not', () => {
+    const loaded = orderFormLines([{ id: 'it-1', description: 'Old', quantity: 1, unitPrice: 100, taxRate: 14, vatType: 'standard' }]);
+    const args = { storedDate: '2018-03-31', date: '2026-11-11', loaded, lines: loaded, loadedMode: 'exclusive' as const, mode: 'exclusive' as const };
+    expect(keptFiguresNotice(args)).toMatch(/keeps its stored figures at 14% VAT/);
+    expect(keptFiguresNotice({ ...args, date: '2018-01-31' })).toBeNull(); // same rate
+    expect(keptFiguresNotice({ ...args, lines: [{ ...loaded[0]!, unitPrice: 101 }] })).toBeNull();
+    expect(keptFiguresNotice({ ...args, mode: 'inclusive' })).toBeNull();
   });
 });

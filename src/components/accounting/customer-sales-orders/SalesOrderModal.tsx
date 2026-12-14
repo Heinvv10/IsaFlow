@@ -5,6 +5,7 @@
  * what the modal shows is what the server stores. Edit = a draft order: PUT with its id and its lines' ids.
  */
 import { useState } from 'react';
+import { useCustomerLookup } from '@/components/accounting/customer-invoices/useCustomerLookup';
 import { FileText, Loader2 } from 'lucide-react';
 import { Modal } from '@/components/ui/Modal';
 import { DateField } from '@/components/ui';
@@ -13,14 +14,15 @@ import { localISODate } from '@/lib/dateUtils';
 import { useDateGate } from '@/hooks/useDateGate';
 import { lineVatTypes } from '@/components/accounting/customer-invoices/formVat';
 import { useTaxModeSwitch } from '@/components/accounting/customer-invoices/useTaxModeSwitch';
-import { normaliseVatType, type TaxMode } from '@/components/accounting/customer-invoices/taxMode';
+import type { TaxMode } from '@/components/accounting/customer-invoices/taxMode';
 import { VatLineGrid } from '@/components/accounting/vat-lines/VatLineGrid';
-import { blankOrderLine, orderBody, orderFormLines, type OrderFormHeader, type OrderFormLine, type StoredOrderItem } from './salesOrderFormVat';
+import { blankOrderLine, keptFiguresNotice, orderBody, orderFormLines, type OrderFormHeader, type OrderFormLine, type StoredOrderItem } from './salesOrderFormVat';
 import { useCustomerOptions } from './useCustomerOptions';
 
 /** The draft order an edit starts from (getSalesOrder's shape). */
 export interface EditableOrder {
-  id: string; customerId: string | null; orderDate: string; deliveryDate: string | null; reference: string | null; notes: string | null;
+  id: string; customerId: string | null; customerName: string; orderDate: string; deliveryDate: string | null; reference: string | null; notes: string | null;
+  internalNotes: string | null;
   amountsAre: 'exclusive' | 'inclusive' | null; items?: StoredOrderItem[];
 }
 interface Props { order?: EditableOrder; onClose: () => void; onSaved: () => void }
@@ -32,21 +34,31 @@ export function SalesOrderModal({ order, onClose, onSaved }: Props) {
   const { customers, error: customersError } = useCustomerOptions();
   const [form, setForm] = useState<OrderFormHeader>(() => ({
     customer_id: order?.customerId ?? '', order_date: order?.orderDate || localISODate(), delivery_date: order?.deliveryDate ?? '',
-    reference: order?.reference ?? '', notes: order?.notes ?? '',
+    reference: order?.reference ?? '', notes: order?.notes ?? '', internal_notes: order?.internalNotes ?? '',
   }));
-  const [lines, setLines] = useState<OrderFormLine[]>(() => (order ? orderFormLines(order.items ?? []) : [blankOrderLine()]));
-  const [taxMode, setTaxMode] = useState<TaxMode>(order?.amountsAre === 'inclusive' ? 'inclusive' : 'exclusive');
+  const [loaded] = useState<OrderFormLine[]>(() => (order ? orderFormLines(order.items ?? []) : [blankOrderLine()]));
+  const [lines, setLines] = useState<OrderFormLine[]>(loaded);
+  const loadedMode: TaxMode = order?.amountsAre === 'inclusive' ? 'inclusive' : 'exclusive';
+  const [taxMode, setTaxMode] = useState<TaxMode>(loadedMode);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
   // Set once Save is pressed on a held form: from then on its problem is shown live (the quote modal's rule).
   const [held, setHeld] = useState(false);
   const dates = useDateGate();
-  const customerVat = normaliseVatType(customers.find((c) => c.id === form.customer_id)?.default_vat_type) || null;
+  // The picked customer's VAT default from its OWN record (the single-customer GET), not the list, which holds only the
+  // first 200 customers and may fail. Save waits while it is read; read as unknown (failed), a line that follows the
+  // default is sent with no type, so the server applies the customer's default (review round 2, M2).
+  const lookup = useCustomerLookup(form.customer_id, 'Could not read the customer\'s VAT default');
+  const defaultUnknown = Boolean(form.customer_id) && !lookup.pending && lookup.defaults?.known !== true;
+  const customerVat = lookup.defaults?.known ? lookup.defaults.vatType : null;
+  const options = order?.customerId && !customers.some((c) => c.id === order.customerId)
+    ? [{ id: order.customerId, name: order.customerName }, ...customers] : customers;
   const types = lineVatTypes(lines, customerVat);
   const modeSwitch = useTaxModeSwitch({ lines, setLines, taxMode, setTaxMode, types, date: form.order_date });
   const mode = modeSwitch.vatMode; // 'none' for a company not registered for VAT
-  const built = orderBody(form, lines, mode, types);
-  const busy = saving || dates.blocked;
+  const built = orderBody(form, lines, mode, types, { defaultUnknown });
+  const kept = order ? keptFiguresNotice({ storedDate: order.orderDate, date: form.order_date, loaded, lines, loadedMode, mode }) : null;
+  const busy = saving || dates.blocked || lookup.pending;
   const verb = order ? 'save' : 'create';
 
   const handleSave = async () => {
@@ -79,7 +91,7 @@ export function SalesOrderModal({ order, onClose, onSaved }: Props) {
             <label htmlFor="order-customer" className={lbl}>Customer *</label>
             <select id="order-customer" value={form.customer_id} onChange={e => setForm(p => ({ ...p, customer_id: e.target.value }))} className={inp}>
               <option value="">Select a customer…</option>
-              {customers.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}
+              {options.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}
             </select>
             {customersError && <p className="text-xs text-red-500 mt-1">{customersError}</p>}
           </div>
@@ -90,6 +102,8 @@ export function SalesOrderModal({ order, onClose, onSaved }: Props) {
         </div>
         <VatLineGrid lines={lines} setLines={setLines} blank={blankOrderLine} types={types} mode={mode} modeSwitch={modeSwitch} date={form.order_date}
           customerVat={customerVat} label="Sales order line items" />
+        {defaultUnknown && mode !== 'none' && <p role="status" className="text-xs text-amber-700 dark:text-amber-300">The customer&apos;s VAT default could not be read: a line without a VAT type of its own is saved with the customer&apos;s default, which may differ from the type shown.</p>}
+        {kept && <p role="status" className="text-xs text-amber-700 dark:text-amber-300">{kept}</p>}
         {shown && <p role="alert" className="text-sm text-red-600 dark:text-red-400">{shown}</p>}
       </Modal.Body>
       <Modal.Footer>

@@ -271,6 +271,8 @@ describe('customer sales orders', () => {
     await screen.findByRole('option', { name: 'D2 Customer' });
     fireEvent.change(screen.getAllByRole('combobox').find((s) => s.querySelector('option[value="c1"]'))!, { target: { value: 'c1' } });
     fireEvent.change(screen.getByPlaceholderText('Item description'), { target: { value: 'D2 item' } });
+    // Save waits while the picked customer's VAT default is read (SalesOrderModal: useCustomerLookup).
+    await waitFor(() => expect((screen.getByRole('button', { name: /Create Sales Order/ }) as HTMLButtonElement).disabled).toBe(false));
   };
 
   it('create modal: a refused create shows the server message and stays open', async () => {

@@ -3,6 +3,8 @@
  * "Zero-rated (0%)", "Standard (15%)"; a legacy untyped line its own rate), the VAT it charges and its NET amount, and
  * the order's "Amounts are". On an inclusive order the unit price is the gross as entered and is labelled so, the
  * amount column the net: the nets sum to the subtotal and the VAT column to the VAT, so the figures foot.
+ * Below lg the table is labelled cards (`table-cards`, every cell but the description has a `data-label`: the #1968
+ * statement-table convention), not a six-column horizontal scroll.
  */
 import { formatMoney as fmt } from '@/lib/money/formatMoney';
 
@@ -37,8 +39,7 @@ export function SalesOrderLinesTable({ items, amountsAre, subtotal, taxAmount, t
       <p className="px-4 pt-3 text-xs text-[var(--ff-text-tertiary)]">
         Amounts are: <span className="font-medium text-[var(--ff-text-primary)]">{inclusive ? 'Including VAT' : 'Excluding VAT'}</span>
       </p>
-      <div className="overflow-x-auto">
-      <table className="w-full" aria-label="Sales order lines">
+      <table className="table-cards w-full" aria-label="Sales order lines">
         <thead>
           <tr className="border-b border-[var(--ff-border-light)] bg-[var(--ff-bg-tertiary)]">
             <th className={`${th} text-left`}>Description</th>
@@ -55,16 +56,15 @@ export function SalesOrderLinesTable({ items, amountsAre, subtotal, taxAmount, t
           ) : items.map((item) => (
             <tr key={item.id} className="hover:bg-[var(--ff-bg-tertiary)]">
               <td className={`${td} text-[var(--ff-text-primary)]`}>{item.description}</td>
-              <td className={`${td} text-right text-[var(--ff-text-secondary)] tabular-nums`}>{item.quantity}</td>
-              <td className={`${td} text-right tabular-nums text-[var(--ff-text-primary)]`}>{fmt(item.unitPrice)}</td>
-              <td className={`${td} text-[var(--ff-text-secondary)]`}>{storedVatLabel(item)}</td>
-              <td className={`${td} text-right tabular-nums text-[var(--ff-text-secondary)]`}>{item.taxAmount == null ? '—' : fmt(item.taxAmount)}</td>
-              <td className={`${td} text-right tabular-nums text-[var(--ff-text-primary)]`}>{fmt(item.lineTotal)}</td>
+              <td data-label="Qty" className={`${td} text-right text-[var(--ff-text-secondary)] tabular-nums`}>{item.quantity}</td>
+              <td data-label={`Unit price (${inclusive ? 'incl.' : 'excl.'} VAT)`} className={`${td} text-right tabular-nums text-[var(--ff-text-primary)]`}>{fmt(item.unitPrice)}</td>
+              <td data-label="VAT type" className={`${td} text-[var(--ff-text-secondary)]`}>{storedVatLabel(item)}</td>
+              <td data-label="VAT" className={`${td} text-right tabular-nums text-[var(--ff-text-secondary)]`}>{item.taxAmount == null ? '—' : fmt(item.taxAmount)}</td>
+              <td data-label="Amount (excl. VAT)" className={`${td} text-right tabular-nums text-[var(--ff-text-primary)]`}>{fmt(item.lineTotal)}</td>
             </tr>
           ))}
         </tbody>
       </table>
-      </div>
       <div className="border-t border-[var(--ff-border-light)] p-4">
         <div role="region" aria-label="Order totals" className="flex flex-col items-end gap-1 text-sm">
           <div className="flex justify-between w-56"><span className="text-[var(--ff-text-secondary)]">Subtotal (excl. VAT)</span><span className="tabular-nums text-[var(--ff-text-primary)]">{fmt(subtotal)}</span></div>

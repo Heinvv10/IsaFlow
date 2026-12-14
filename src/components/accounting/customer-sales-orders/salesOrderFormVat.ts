@@ -17,6 +17,7 @@
  */
 import { heldVatLines, type VatFormLine } from '@/components/accounting/vat-lines/vatLinesForm';
 import { asLineVatType, type LineVatType, type LineVatTypeOrNone } from '@/components/accounting/customer-invoices/formVat';
+import { isRatedDate, standardVatRatePctOn } from '@/lib/vat/standardRate';
 import type { TaxMode } from '@/components/accounting/customer-invoices/taxMode';
 import type { AmountsAre } from '@/modules/accounting/services/ar/invoiceLineVatPricing';
 
@@ -27,8 +28,11 @@ export interface OrderFormLine extends VatFormLine {
   legacyType?: LineVatType;
 }
 
+/** Every header field an edit writes, shown or not: a field left out of the form would be sent empty and cleared. */
 export interface OrderFormHeader {
   customer_id: string; order_date: string; delivery_date: string; reference: string; notes: string;
+  /** Not shown in the modal; carried so an edit sends the stored value back unchanged (review round 2, M1). */
+  internal_notes: string;
 }
 
 export interface OrderItemPayload {
@@ -53,9 +57,13 @@ export function orderFormLines(items: readonly StoredOrderItem[]): OrderFormLine
   });
 }
 
-/** The body Create / Save sends, or the sentence saying why there is none yet (the modal shows it; nothing is sent). */
-export function orderBody(form: OrderFormHeader, lines: readonly OrderFormLine[], mode: TaxMode, types: readonly LineVatTypeOrNone[]):
-  { body: OrderBody } | { problem: string } {
+/**
+ * The body Create / Save sends, or the sentence saying why there is none yet (the modal shows it; nothing is sent).
+ * `defaultUnknown`: the customer's VAT default could not be read, so a line that follows it (no type of its own, not a
+ * stored line) is sent with NO type and the server applies the customer's default, never a guessed standard.
+ */
+export function orderBody(form: OrderFormHeader, lines: readonly OrderFormLine[], mode: TaxMode, types: readonly LineVatTypeOrNone[],
+  opts: { defaultUnknown?: boolean } = {}): { body: OrderBody } | { problem: string } {
   if (!form.customer_id) return { problem: 'Select a customer' };
   const held = heldVatLines(lines, mode, types, form.order_date, 'order');
   if ('problem' in held) return held;
@@ -65,8 +73,27 @@ export function orderBody(form: OrderFormHeader, lines: readonly OrderFormLine[]
       items: held.kept.map(({ l, type, lineNo }) => ({
         ...(l.id ? { id: l.id } : {}),
         description: l.description, quantity: l.quantity, unit_price: l.unitPrice, lineNo,
-        ...(mode === 'none' ? { tax_rate: 0 as const } : type && !(l.legacyType && type === l.legacyType) ? { vat_type: type } : {}),
+        ...(mode === 'none' ? { tax_rate: 0 as const } : type && !(l.legacyType && type === l.legacyType) && !(opts.defaultUnknown && l.vatType === undefined) ? { vat_type: type } : {}),
       })),
     },
   };
+}
+
+const rateOn = (date: string): number | null => (isRatedDate(date) ? standardVatRatePctOn(date) : null);
+const sameLine = (a: OrderFormLine, b: OrderFormLine): boolean =>
+  a.id === b.id && a.description === b.description && a.quantity === b.quantity && a.unitPrice === b.unitPrice && a.vatType === b.vatType;
+
+/**
+ * Said when an edit moves the order date across a change of the VAT rate but leaves every line and the mode as loaded:
+ * the server keeps the stored figures (salesOrderLineVat: an unchanged edit is never re-priced), while the grid prices at
+ * the new date's rate. Null otherwise.
+ */
+export function keptFiguresNotice(a: {
+  storedDate: string; date: string; loaded: readonly OrderFormLine[]; lines: readonly OrderFormLine[]; loadedMode: TaxMode; mode: TaxMode;
+}): string | null {
+  const [was, now] = [rateOn(a.storedDate), rateOn(a.date)];
+  if (was === null || now === null || was === now || a.mode !== a.loadedMode) return null;
+  if (a.lines.length !== a.loaded.length || a.lines.some((l, i) => !sameLine(l, a.loaded[i]!))) return null;
+  return `The lines are unchanged, so the order keeps its stored figures at ${was}% VAT when saved; the totals shown use `
+    + `the ${now}% rate on ${a.date}. Edit a line to re-price the order at ${now}%.`;
 }

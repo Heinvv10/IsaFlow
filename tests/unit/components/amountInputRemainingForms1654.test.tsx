@@ -91,6 +91,8 @@ describe.each([
     type(screen.getByLabelText(qty), '2.5');
     type(screen.getByLabelText(price), '5000.75');
     const btns = screen.getAllByRole('button', { name: create });
+    // The order modal's Save waits while the picked customer's VAT default is read.
+    await waitFor(() => expect((btns[btns.length - 1] as HTMLButtonElement).disabled).toBe(false));
     fireEvent.click(btns[btns.length - 1]!);
     await waitFor(() => expect(posted.length).toBe(1));
     const body = JSON.parse(posted[0]!) as { lines?: Array<Record<string, unknown>>; items?: Array<Record<string, unknown>> };

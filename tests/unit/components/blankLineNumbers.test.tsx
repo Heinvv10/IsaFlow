@@ -57,7 +57,9 @@ it('quote: lines sent are numbered by their place on the form, not among the sur
 it('sales order: lines sent are numbered by their place on the form, not among the survivors', async () => {
   render(<SalesOrdersPage />);
   await openAndFill(/New Sales Order/i, () => screen.getAllByRole('combobox')[0]!);
-  fireEvent.click(screen.getAllByRole('button', { name: /^Create/i }).at(-1)!); // the modal's, last in the DOM
+  const create = screen.getAllByRole('button', { name: /^Create/i }).at(-1)! as HTMLButtonElement; // the modal's, last in the DOM
+  await waitFor(() => expect(create.disabled).toBe(false)); // Save waits while the customer's VAT default is read
+  fireEvent.click(create);
   await waitFor(() => expect(posted().items).toBeDefined());
   expect(posted().items.map((l) => [l.description, l.lineNo])).toEqual([['Bravo', 2], ['Delta', 4]]);
 });

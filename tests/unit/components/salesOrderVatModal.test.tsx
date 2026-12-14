@@ -24,6 +24,8 @@ const CUSTOMERS = [{ id: 'c1', name: 'Acme', default_vat_type: null }, { id: 'c2
 beforeEach(() => {
   vi.mocked(apiFetch).mockReset().mockImplementation(async (url, init) => {
     if (init?.method === 'POST') return json({ success: true, data: {} });
+    const one = /customers\?id=([^&]+)/.exec(String(url));
+    if (one) return json({ success: true, data: CUSTOMERS.find((c) => c.id === decodeURIComponent(one[1]!)) ?? null });
     if (String(url).startsWith('/api/accounting/customers')) return json({ success: true, data: CUSTOMERS });
     return json({ success: true, data: { orders: [], total: 0 } });
   });
@@ -48,7 +50,9 @@ async function openAndFill(qty: string, price: string, customer = 'c1') {
   fireEvent.change(screen.getByLabelText('Quantity, line 1'), { target: { value: qty } });
   fireEvent.change(screen.getByLabelText('Unit price, line 1'), { target: { value: price } });
 }
-const create = () => fireEvent.click(screen.getAllByRole('button', { name: /Create Sales Order/i }).at(-1)!);
+const createButton = () => screen.getAllByRole('button', { name: /Create Sales Order/i }).at(-1)! as HTMLButtonElement;
+/** Save waits while the picked customer's VAT default is read (useCustomerLookup). */
+const create = async () => { await waitFor(() => expect(createButton().disabled).toBe(false)); fireEvent.click(createButton()); };
 const dialog = () => screen.getByRole('dialog');
 const figure = (label: string) => {
   const rows = Array.from(within(dialog()).getByRole('region', { name: 'Invoice totals' }).querySelectorAll('div'));
@@ -62,7 +66,7 @@ it('Excluding VAT: 1 x R10 shows VAT 1.50 / total 11.50 and sends exclusive with
   await openAndFill('1', '10');
   expect([figure('VAT (15%)'), figure('Total')]).toEqual(['1.50', '11.50']);
   expect(within(dialog()).queryByText(/VAT 15%/)).toBeNull(); // the old hard-coded rate line is gone
-  create();
+  await create();
   const body = await sent();
   expect(body.amounts_are).toBe('exclusive');
   expect(body.items).toEqual([expect.objectContaining({ description: 'Widget', quantity: 1, unit_price: 10, vat_type: 'standard' })]);
@@ -75,7 +79,7 @@ it('Including VAT: 3 x R10 totals R30.00 and sends the gross price unchanged, in
   await pickOption('Amounts are', /Including VAT/);
   fireEvent.change(screen.getByLabelText('Unit price, line 1'), { target: { value: '10' } });
   expect([figure('Subtotal'), figure('Total')]).toEqual(['26.09', '30.00']);
-  create();
+  await create();
   const body = await sent();
   expect([body.amounts_are, body.items[0]!.unit_price, body.items[0]!.vat_type]).toEqual(['inclusive', 10, 'standard']);
   noRate15(body);
@@ -84,8 +88,8 @@ it('Including VAT: 3 x R10 totals R30.00 and sends the gross price unchanged, in
 it('an exempt customer\'s line is sent exempt (its default), not forced standard', async () => {
   renderPage('bi-monthly');
   await openAndFill('1', '100', 'c2');
-  expect(screen.getByRole('combobox', { name: 'VAT type, line 1' }).textContent).toMatch(/^Exempt/);
-  create();
+  await waitFor(() => expect(screen.getByRole('combobox', { name: 'VAT type, line 1' }).textContent).toMatch(/^Exempt/));
+  await create();
   const body = await sent();
   expect(body.items[0]!.vat_type).toBe('exempt');
   noRate15(body);
@@ -97,7 +101,7 @@ it('No VAT (a company not registered): no VAT column, untyped lines with tax_rat
   expect(screen.queryByRole('combobox', { name: /^VAT type/ })).toBeNull();
   expect(within(dialog()).queryByText(/VAT \(15%\)/)).toBeNull();
   expect(figure('Total')).toBe('30.00');
-  create();
+  await create();
   const body = await sent();
   expect(body.amounts_are).toBe('exclusive');
   expect(body.items.map((l) => [l.tax_rate, 'vat_type' in l])).toEqual([[0, false]]);
