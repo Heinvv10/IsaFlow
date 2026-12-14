@@ -23,6 +23,7 @@ import { clearPayslipDetails } from './payslipSnapshot';
 import { restoreRunGarnishees } from './payrollGarnisheeRun';
 import { Emp201FiledReopenError, regularReopenFiledRefusal } from './payrollReopenFiledMonth';
 import { PAYROLL_REFUSAL } from './payrollRefusalCodes';
+import { isRunStateRefusal, writeRunReopened } from './payrollRunStatusWrites';
 
 /**
  * A refusal raised before reopenPayrollRun writes anything. The route answers
@@ -124,45 +125,33 @@ export async function reopenPayrollRun(opts: {
   `) as DbRow[];
   if (unsettled.length > 0) throw new PayrollRunCreditorFileReopenError(unsettled.map((r) => String(r.id)));
 
-  // Predicated on the status just judged: a run that left 'approved' between
-  // the read above and this write (paid, say) must not be reopened by it.
-  // The approval it ends is kept as [approved_at, reopened_at) in
-  // approval_history (migration 925), one clock reading for both, for the stale
-  // year-to-date gate (payrollYearToDateGate#judgeYearToDate). If the clock
-  // has stepped back past approved_at, the range would be inverted (an error):
-  // it is empty instead, so that approval is not kept and the gate refuses a
-  // month calculated during it conservatively (a recalculation clears it). Not
-  // LEAST(): it skips a NULL approved_at (pre-718), whose range is unbounded below.
-  const reopened = (await sql`
+  // Two statements, both predicated on the status just judged (a run that left 'approved' between the read above and
+  // these writes, paid say, must not be reopened by them). First, whom the approval it ends taxed from the tables,
+  // added to every earlier one's (migration 925), read against the approval_history it has NOW; unknown stays unknown:
+  // a history with no set was reopened before the column existed. AD2 leaves this column with app_user.
+  await sql`
     UPDATE payroll_run_headers h
-       SET status = 'calculated',
-           approved_by = NULL,          -- no longer approved; lines_confirmed_at stays (migration 718)
-           approved_at = NULL,
-           approval_grandfathered_at = NULL,
-           approval_plan_hash = NULL,
-           approval_revision = gen_random_uuid(),
-           reopened_at = c.now,
-           -- A run with neither stamp was never final (payRunFinalSql, wave 6 EF): no approval is kept, so the gate never
-           -- believes a later month read it. A grandfathered run (no approved_at) keeps the range unbounded below.
-           approval_history = COALESCE(h.approval_history, '{}'::tstzmultirange)
-             + CASE WHEN h.approved_at IS NULL AND h.approval_grandfathered_at IS NULL THEN '{}'::tstzmultirange
-                    ELSE tstzmultirange(tstzrange(CASE WHEN h.approved_at > c.now THEN c.now ELSE h.approved_at END, c.now, '[)')) END,
-           -- Whom the approval it ends taxed from the tables, added to every earlier one's (migration 925).
-           -- Unknown stays unknown: a history with no set was reopened before the column existed.
-           approved_taxed_employees = CASE WHEN h.approval_history IS NOT NULL AND h.approved_taxed_employees IS NULL THEN NULL
+       SET approved_taxed_employees = CASE WHEN h.approval_history IS NOT NULL AND h.approved_taxed_employees IS NULL THEN NULL
              ELSE ARRAY(SELECT DISTINCT u FROM unnest(COALESCE(h.approved_taxed_employees, '{}'::uuid[]) || ARRAY(
                SELECT l.employee_id
                FROM payroll_run_lines l
                CROSS JOIN LATERAL (${lineRemunerationBeforeDeductionsSql()}) r
                WHERE l.run_id = h.id
-                 AND r.had_table_remuneration)) u ORDER BY u) END,
-           updated_at = NOW()
-      FROM (SELECT clock_timestamp() AS now) c
+                 AND r.had_table_remuneration)) u ORDER BY u) END
      WHERE h.id = ${opts.runId}::uuid AND h.company_id = ${opts.companyId}::uuid
        AND h.status = 'approved'
-     RETURNING h.id
-  `) as DbRow[];
-  if (!reopened[0]) throw new PayrollRunReopenRefusedError('Payroll run changed while it was being reopened — it is no longer approved.');
+  `;
+  // Then the reopen itself, through payroll_run_reopen (wave 7 AD1, 1063), which re-checks the caller and the state
+  // rule (approved) in SQL: status 'calculated', approval stamps cleared, and the approval it ends kept as
+  // [approved_at, reopened_at) in approval_history (migration 925), one clock reading for both, for the stale
+  // year-to-date gate (payrollYearToDateGate#judgeYearToDate). A run with neither stamp was never final, so no approval
+  // is kept; a grandfathered run keeps the range unbounded below; a clock stepped back gives an empty range.
+  try {
+    await writeRunReopened(opts.companyId, opts.runId);
+  } catch (err) {
+    if (isRunStateRefusal(err)) throw new PayrollRunReopenRefusedError('Payroll run changed while it was being reopened — it is no longer approved.');
+    throw err;
+  }
   await clearPayslipDetails(opts.companyId, opts.runId); // wave 6 PS3
   await restoreRunGarnishees(opts.companyId, opts.runId); // wave 6 GA: the approval's garnishee balance moves are undone
 

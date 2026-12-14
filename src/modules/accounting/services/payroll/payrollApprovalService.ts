@@ -25,6 +25,7 @@ import { assertRunKindSupported } from './payrollRunKindGuard';
 import { offCycleApprovalRefusal } from './payrollOffCycleOrder';
 import { freezePayslipDetails } from './payslipSnapshot';
 import { applyRunGarnishees, judgeGarnisheeBalances } from './payrollGarnisheeRun';
+import { isRunStateRefusal, writeRunApproved } from './payrollRunStatusWrites';
 
 
 type Row = DbRow;
@@ -156,19 +157,15 @@ export async function approvePayrollRun(
   // calculation that finished before this approval wrote — even one this
   // approval waited behind. runRecalculatedSince compares lines against it. A
   // reopen clears approved_by/approved_at but keeps it (migration 718).
-  const updatedRows = (await sql`
-    UPDATE payroll_run_headers
-    SET status      = 'approved',
-        approved_by = ${approvedBy},
-        approved_at = CASE WHEN status = 'approved' AND approved_at IS NOT NULL THEN approved_at ELSE clock_timestamp() END,
-        lines_confirmed_at = clock_timestamp(),
-        approved_plan_hash = ${gate.planHash},
-        approval_plan_hash = ${gate.planHash},
-        updated_at  = NOW()
-    WHERE id = ${runId}::uuid AND company_id = ${companyId}::uuid
-    RETURNING *
-  `) as Row[];
-  if (!updatedRows[0]) throw new Error('Status update returned no row');
+  // Wave 7 AD1: through payroll_run_approve (1063): the same write, with the caller, the approver (the caller or this
+  // plan's decider) and the state rule re-checked in SQL. A PR003 under the locks above is a fault (500).
+  let approvedRow: Row;
+  try {
+    approvedRow = await writeRunApproved(companyId, runId, approvedBy, gate.planHash);
+  } catch (err) {
+    if (isRunStateRefusal(err)) throw new Error('Status update returned no row');
+    throw err;
+  }
   // Wave 6 PS3: the slip's details at this approval (not in the plan hash). A run already approved (re-approved to post
   // its journal) keeps its approval time above and its snapshot, or reads live without one (review B3).
   if (String(locked.status) !== 'approved') await freezePayslipDetails(companyId, runId);
@@ -210,7 +207,7 @@ export async function approvePayrollRun(
   log.info('Payroll run approved and journal posted', { companyId, runId, journalEntryId }, 'payrollApproval');
 
   return {
-    ...mapRunRow(updatedRows[0]),
+    ...mapRunRow(approvedRow),
     status: 'approved',
     journalEntryId,
     advisories: plan.advisories,

@@ -52,7 +52,7 @@
  * justify a second, per-year lock.
  */
 
-import { sql, withTransaction } from '@/lib/neon';
+import { withTransaction } from '@/lib/neon';
 import type { DbRow, TxSql } from '@/lib/neon';
 import {
   PayrollLoanLockTimeoutError,
@@ -61,6 +61,7 @@ import {
 } from './payrollLoanLock';
 import { lockJournalChain } from './payrollJournalChain';
 import { PAYROLL_CALCULATION_VERSION } from './payrollCalculationVersion';
+import { isRunStateRefusal, writeRunCalculated } from './payrollRunStatusWrites';
 
 export type PayrollRunStatus = 'draft' | 'calculated' | 'approved' | 'paid' | 'cancelled';
 
@@ -225,29 +226,12 @@ export async function saveCalculatedRunTotals(
   t: CalculatedRunTotals,
   preparedBy: string | null,
 ): Promise<DbRow> {
-  const updated = (await sql`
-    UPDATE payroll_run_headers SET
-      status         = 'calculated',
-      total_gross    = ${t.gross},
-      total_taxable  = ${t.gross},
-      total_paye     = ${t.paye},
-      total_uif      = ${t.uif},
-      total_sdl      = ${t.sdl},
-      total_eti      = ${t.eti},
-      total_net      = ${t.net},
-      employee_count = ${t.employeeCount},
-      prepared_by     = ${preparedBy},
-      approval_plan_hash = NULL,
-      approval_revision = gen_random_uuid(),
-      updated_at     = NOW(),
-      -- clock_timestamp(), not the transaction's start: taken under the company lock the calculation holds, so a
-      -- component change after it (which waits for that lock) is stamped later (payrollRunRecalcGate).
-      calculated_at  = clock_timestamp(),
-      calculation_version = ${PAYROLL_CALCULATION_VERSION}
-    WHERE id = ${runId}::uuid AND company_id = ${companyId}::uuid
-      AND status NOT IN ('approved', 'paid', 'cancelled')
-    RETURNING *
-  `) as DbRow[];
-  if (!updated[0]) throw new Error('Payroll run was locked while it was being calculated — its totals were not saved');
-  return updated[0];
+  // Wave 7 AD1: through payroll_run_set_calculated (1063), which re-checks the caller and the state rule in SQL: a run
+  // that is approved, paid or cancelled by now is refused there (PR003) — the predicate this UPDATE used to carry.
+  try {
+    return await writeRunCalculated(companyId, runId, t, preparedBy, PAYROLL_CALCULATION_VERSION);
+  } catch (err) {
+    if (isRunStateRefusal(err)) throw new Error('Payroll run was locked while it was being calculated — its totals were not saved');
+    throw err;
+  }
 }

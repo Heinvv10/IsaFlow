@@ -14,6 +14,7 @@ import { logAuditOrThrow } from '@/modules/accounting/services/core/auditTrailSe
 import { lockCompanyPayrollApprovals, lockPayrollRunHeader } from './payrollRunLock';
 import { dateColumnOf } from './payrollFrequency';
 import type { EmployeeEmailActor } from './payrollEmployeeEmail';
+import { deleteDraftRunHeader } from './payrollRunStatusWrites';
 
 export class RunNotDeletableError extends Error {
   readonly code = 'RUN_NOT_DELETABLE';
@@ -44,9 +45,8 @@ export async function deleteDraftPayrollRun(companyId: string, runId: string, ac
   // draft, and what its calculation wrote stays keyed to it.
   if (used[0]?.lines === true || run.calculated_at != null) throw new RunNotDeletableError('it has been calculated');
   if (used[0]?.approval === true) throw new RunNotDeletableError('approval has been requested for it');
-  await sql`
-    DELETE FROM payroll_run_headers WHERE id = ${runId}::uuid AND company_id = ${companyId}::uuid AND status = 'draft'
-  `;
+  // Wave 7 AD1: through payroll_run_delete_draft (1063), which re-checks the caller and every rule above in SQL.
+  await deleteDraftRunHeader(companyId, runId);
   await logAuditOrThrow({
     companyId, userId: actor.userId, userEmail: actor.userEmail, action: 'delete', entityType: 'payroll_run', entityId: runId,
     changes: { fields: [

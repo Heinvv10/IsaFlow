@@ -26,7 +26,8 @@ const CO = '11111111-1111-4111-8111-111111111111';
 const RUN = '22222222-2222-4222-8222-222222222222';
 const actor = { userId: '33333333-3333-4333-8333-333333333333', userEmail: 'a@example.test', ip: null, userAgent: null, sessionId: null };
 const draft = { status: 'draft', approved_at: null, pay_frequency: 'monthly', period_start: '2026-11-01' };
-const deleted = () => h.calls.some((t) => t.includes('DELETE FROM payroll_run_headers'));
+// Wave 7 AD1: the delete goes through payroll_run_delete_draft (1063).
+const deleted = () => h.calls.some((t) => t.includes('payroll_run_delete_draft('));
 
 beforeEach(() => { h.calls.length = 0; });
 
