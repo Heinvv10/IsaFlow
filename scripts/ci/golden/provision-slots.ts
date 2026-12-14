@@ -20,7 +20,7 @@
  * which the golden-paths job reads the keys from). Passwords are never printed.
  *
  * Refuses any database but isaflow_dev (production is `isaflow` on the same host and port) and any GoTrue but the
- * one pinned in slotConfig.ts (it is shared with production).
+ * one pinned in slotConfig.ts (dev's own GoTrue, never production's).
  */
 import { randomBytes, randomUUID } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
@@ -28,8 +28,7 @@ import pg from 'pg';
 import { rollbackFailed } from '../../../src/lib/rollbackFailed';
 import {
   GOLDEN_SLOTS, SOURCE_COMPANY_ID, assertConnectedToDev, assertDevDatabaseUrl, assertFreshSlotSeeds, assertResetSeeds, assertGoTrueUrl, generationOf, parseEnvFile,
-  slotEmail, slotEnvKeys, upsertEnvKeys,
-} from './slotConfig';
+  slotEmail, slotEnvKeys, upsertEnvKeys, missingGoTrueSetting } from './slotConfig';
 import { seedSlotViaApp } from './seedSlotClient';
 import { writeEnvFileAtomic } from './slotEnvFile';
 import { ensureCompany, ensureGoTrueUser, ensureUser, publishSlotLogin, resolveSlotCompanyId, retireSlotCompany } from './slotProvision';
@@ -63,9 +62,10 @@ async function main(): Promise<void> {
   assertDevDatabaseUrl(dbUrl);
   // GoTrue helpers read process.env.
   if (!verifyOnly && !dryRun) assertGoTrueUrl(get('GOTRUE_URL'));
-  for (const k of ['GOTRUE_URL', 'SUPABASE_SERVICE_ROLE_KEY']) {
+  const missing = missingGoTrueSetting(get);
+  if (missing && !verifyOnly && !dryRun) throw new Error(`${missing} is not set`);
+  for (const k of ['GOTRUE_URL', 'SUPABASE_SERVICE_ROLE_KEY', 'GOTRUE_SERVICE_ROLE_KEY']) {
     const v = get(k);
-    if (!v && !verifyOnly && !dryRun) throw new Error(`${k} is not set`);
     if (v) process.env[k] = v;
   }
   const db = new pg.Client({ connectionString: dbUrl });

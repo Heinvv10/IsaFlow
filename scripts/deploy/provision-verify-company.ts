@@ -27,7 +27,7 @@
  * also ends the login's sessions (it needs JWT_SECRET and SUPABASE_ANON_KEY, the app's own, to do so).
  *
  * A login whose password the env file does not hold (a run that failed before it finished and a pre-pending-key file, or a
- * hand-deleted key) needs --reset-password. GoTrue is ONE instance for dev and production: never pass it against dev's.
+ * hand-deleted key) needs --reset-password. Run it against production's GoTrue (dev has its own, on :7791).
  */
 import pg from 'pg';
 import { assertConnectedToDatabase } from '../ci/golden/slotConfig';
@@ -54,6 +54,9 @@ async function main(): Promise<void> {
 }
 
 if ((import.meta as { main?: boolean }).main) {
+  // These scripts take SUPABASE_SERVICE_ROLE_KEY for the GoTrue they name; a dev GOTRUE_SERVICE_ROLE_KEY in the shell or a cwd
+  // .env.local (bun refills an unset variable) must not be sent to it. Set but empty, gotrueServiceKey falls back.
+  process.env.GOTRUE_SERVICE_ROLE_KEY = '';
   main().then(() => process.exit(0), (err: unknown) => {
     process.stderr.write(`provision-verify-company failed: ${(err as Error).message}\n`);
     process.exit(1);

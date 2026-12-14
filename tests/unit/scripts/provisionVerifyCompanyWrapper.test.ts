@@ -12,7 +12,7 @@ function run(prodEnv: string, ownerEnv: string | null, args: string[] = [], depl
   const dir = mkdtempSync(path.join(tmpdir(), 'prov-wrapper-'));
   const seen = path.join(dir, 'seen.txt');
   const bun = path.join(dir, 'bun');
-  writeFileSync(bun, `#!/bin/bash\n{ printf 'ARGS=%s\\n' "$*"; printf 'DB=%s\\nGOTRUE=%s\\nKEY=%s\\nJWT=%s\\nANON=%s\\n' "$VERIFY_COMPANY_DATABASE_URL" "$GOTRUE_URL" "$SUPABASE_SERVICE_ROLE_KEY" "$JWT_SECRET" "$SUPABASE_ANON_KEY"; } > "${seen}"\nexit 7\n`);
+  writeFileSync(bun, `#!/bin/bash\n{ printf 'ARGS=%s\\n' "$*"; printf 'GKEY=%s\\n' "$GOTRUE_SERVICE_ROLE_KEY"; printf 'DB=%s\\nGOTRUE=%s\\nKEY=%s\\nJWT=%s\\nANON=%s\\n' "$VERIFY_COMPANY_DATABASE_URL" "$GOTRUE_URL" "$SUPABASE_SERVICE_ROLE_KEY" "$JWT_SECRET" "$SUPABASE_ANON_KEY"; } > "${seen}"\nexit 7\n`);
   chmodSync(bun, 0o755);
   const prod = path.join(dir, 'prod.env.local');
   writeFileSync(prod, prodEnv);
@@ -21,7 +21,7 @@ function run(prodEnv: string, ownerEnv: string | null, args: string[] = [], depl
   const owner = path.join(dir, 'owner.env');
   if (ownerEnv !== null) writeFileSync(owner, ownerEnv);
   const r = spawnSync('bash', ['scripts/deploy/provision-verify-company.sh', ...args], {
-    encoding: 'utf8', env: { ...process.env, BUN: bun, SUDO: '', PROVISION_PROD_ENV: prod, OWNER_ENV_FILE: owner, PROVISION_ENV_FILE: deployEnv === null ? '/x/deploy.env' : deploy },
+    encoding: 'utf8', env: { ...process.env, GOTRUE_SERVICE_ROLE_KEY: 'ambient-dev-key', BUN: bun, SUDO: '', PROVISION_PROD_ENV: prod, OWNER_ENV_FILE: owner, PROVISION_ENV_FILE: deployEnv === null ? '/x/deploy.env' : deploy },
   });
   let got: Record<string, string> = {};
   try { got = Object.fromEntries(readFileSync(seen, 'utf8').split('\n').filter(Boolean).map((l) => [l.slice(0, l.indexOf('=')), l.slice(l.indexOf('=') + 1)])); } catch { /* the provisioner never ran */ }
@@ -42,6 +42,7 @@ describe('provision-verify-company.sh', () => {
     expect(r.got.DB).toBe(OWNER_DB);
     expect(r.got.GOTRUE).toBe('http://g:7770/auth/v1');
     expect(r.got.KEY).toBe('svc.key.value');
+    expect(r.got.GKEY).toBe(''); // a dev GOTRUE_SERVICE_ROLE_KEY in the caller's shell must not override production's key
     expect(r.got.ARGS).toContain('--expect-database isaflow --base-url http://localhost:3101 --env-file /x/deploy.env --dry-run');
     for (const secret of ['owner:o', 'svc.key.value']) expect(r.got.ARGS).not.toContain(secret);
   });

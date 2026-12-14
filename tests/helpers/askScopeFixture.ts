@@ -6,6 +6,7 @@
 // Tenant B's amounts are ten times A's, so any cross-tenant read shows up as a different figure.
 import { randomUUID } from 'crypto';
 import type { Pool } from 'pg';
+import { withUserTriggersOff } from '../integration/helpers/triggerModes';
 
 export interface AskScope { A: string; B: string; USER: string; TAG: string }
 export const ASK_AMOUNTS = {
@@ -110,10 +111,11 @@ export async function dropAskScope(pool: Pool, s: AskScope): Promise<void> {
     await pool.query('DELETE FROM suppliers WHERE company_id = $1', [co]);
     await pool.query('DELETE FROM payroll_run_headers WHERE company_id = $1', [co]);
     await pool.query('DELETE FROM payroll_employees WHERE company_id = $1', [co]);
-    await pool.query('ALTER TABLE gl_journal_entries DISABLE TRIGGER USER');
-    await pool.query('DELETE FROM gl_journal_lines WHERE company_id = $1', [co]);
-    await pool.query('DELETE FROM gl_journal_entries WHERE company_id = $1', [co]);
-    await pool.query('ALTER TABLE gl_journal_entries ENABLE TRIGGER USER');
+    // Back as found: most gl_journal_entries guards are ENABLE ALWAYS, which ENABLE TRIGGER USER would leave ENABLE.
+    await withUserTriggersOff(pool, 'gl_journal_entries', async () => {
+      await pool.query('DELETE FROM gl_journal_lines WHERE company_id = $1', [co]);
+      await pool.query('DELETE FROM gl_journal_entries WHERE company_id = $1', [co]);
+    });
     await pool.query('DELETE FROM gl_accounts WHERE company_id = $1', [co]);
     await pool.query('DELETE FROM companies WHERE id = $1', [co]);
   }
