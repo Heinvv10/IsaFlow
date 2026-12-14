@@ -52,6 +52,19 @@ describe.each([
 describe('send table preview link', () => {
   it('is a 44px target below lg', () => {
     render(<SendTable rows={sendRows} selected={new Set()} onToggle={vi.fn()} onToggleAll={vi.fn()} />);
-    expect(cls(screen.getAllByRole('link', { name: /preview/i })[0])).toContain('max-lg:min-h-11');
+    expect(cls(screen.getByRole('link', { name: 'Preview statement for Acme' }))).toContain('max-lg:min-h-11');
+    expect(screen.getByText('No email address', { selector: '.sr-only' })).toBeTruthy();
+  });
+});
+
+describe('state and alignment', () => {
+  it('select buttons expose pressed state', () => {
+    render(<RunTable customers={runRows} selected={new Set(['a'])} onToggle={vi.fn()} onToggleAll={vi.fn()} />);
+    expect(screen.getByRole('button', { name: 'Select Acme' }).getAttribute('aria-pressed')).toBe('true');
+    expect(screen.getByRole('button', { name: /^select all/i }).getAttribute('aria-pressed')).toBe('true');
+  });
+  it('the email icon is not auto-margin centred in card mode', () => {
+    const { container } = render(<RunTable customers={runRows} selected={new Set()} onToggle={vi.fn()} onToggleAll={vi.fn()} />);
+    expect(cls(container.querySelector('td[data-label="Email"] svg') as Element)).toContain('max-lg:mx-0');
   });
 });

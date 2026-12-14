@@ -38,6 +38,7 @@ export function CustomerStatementTable({
       <div className="lg:hidden px-4 py-2 border-b border-[var(--ff-border-light)]">
         <button
           type="button"
+          aria-pressed={allSelected}
           onClick={onToggleAll}
           className="max-lg:min-h-11 inline-flex items-center gap-2 text-sm text-[var(--ff-text-primary)]"
         >
@@ -94,6 +95,7 @@ export function CustomerStatementTable({
               <td data-label="Select" className="text-center px-4 py-3">
                 <button
                   onClick={() => onToggle(c.client_id)}
+                  aria-pressed={selected.has(c.client_id)}
                   aria-label={`Select ${c.client_name}`}
                   className="text-[var(--ff-text-tertiary)] hover:text-[var(--ff-text-primary)] max-lg:min-h-11 max-lg:min-w-11 max-lg:justify-center max-lg:inline-flex max-lg:items-center"
                 >
@@ -124,7 +126,7 @@ export function CustomerStatementTable({
               </td>
               <td data-label="Email" className="px-4 py-3 text-center">
                 {c.email ? (
-                  <Mail className="h-4 w-4 text-teal-400 mx-auto" />
+                  <Mail className="h-4 w-4 text-teal-400 mx-auto max-lg:mx-0" />
                 ) : (
                   <span className="text-[var(--ff-text-tertiary)]">—</span>
                 )}

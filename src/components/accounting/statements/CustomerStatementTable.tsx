@@ -39,6 +39,7 @@ export function CustomerStatementTable({ rows, selected, onToggle, onToggleAll }
       <div className="lg:hidden px-4 py-2 border-b border-[var(--ff-border-light)]">
         <button
           type="button"
+          aria-pressed={allSelected}
           onClick={onToggleAll}
           className="max-lg:min-h-11 inline-flex items-center gap-2 text-sm text-[var(--ff-text-primary)]"
         >
@@ -79,6 +80,7 @@ export function CustomerStatementTable({ rows, selected, onToggle, onToggleAll }
                 {c.email ? (
                   <button
                     onClick={() => onToggle(c.client_id)}
+                    aria-pressed={selected.has(c.client_id)}
                     aria-label={`Select ${c.client_name}`}
                     className="text-[var(--ff-text-tertiary)] hover:text-[var(--ff-text-primary)] max-lg:min-h-11 max-lg:min-w-11 max-lg:justify-center max-lg:inline-flex max-lg:items-center"
                   >
@@ -87,7 +89,7 @@ export function CustomerStatementTable({ rows, selected, onToggle, onToggleAll }
                       : <Square className="h-4 w-4" />}
                   </button>
                 ) : (
-                  <span className="text-[var(--ff-text-tertiary)] text-xs" title="No email address">—</span>
+                  <span className="text-[var(--ff-text-tertiary)] text-xs" title="No email address"><span aria-hidden="true">—</span><span className="sr-only">No email address</span></span>
                 )}
               </td>
               <td className="px-4 py-3 text-[var(--ff-text-primary)] font-medium">{c.client_name}</td>
@@ -107,6 +109,7 @@ export function CustomerStatementTable({ rows, selected, onToggle, onToggleAll }
                   href={`/api/accounting/customer-statement?customerId=${c.client_id}&format=pdf`}
                   target="_blank"
                   rel="noreferrer"
+                  aria-label={`Preview statement for ${c.client_name}`}
                   title={`Preview statement for ${c.client_name}`}
                   className="inline-flex items-center gap-1 px-3 py-1.5 max-lg:min-h-11 rounded text-xs text-blue-400 hover:bg-blue-500/10 transition-colors"
                 >
