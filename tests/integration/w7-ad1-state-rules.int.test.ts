@@ -37,9 +37,9 @@ beforeAll(async () => {
   await forge(a, [[`INSERT INTO payroll_garnishee_orders (id, company_id, employee_id, kind, reference, creditor_name, instalment, start_date,
                       payable_account_id, created_by)
                     SELECT $1, $2, $3, 'maintenance', 'AD1', 'AD1 creditor', 1, '2040-01-01', g.id, $4
-                      FROM gl_accounts g WHERE g.company_id = $2 AND g.account_type = 'liability' LIMIT 1`, [order, a.company, employee, a.admin]],
-                  // A payslip delivery is recorded to the employee's address (its guard).
-                  ["UPDATE payroll_employees SET email = 'ad1@example.invalid' WHERE id = $1", [employee]]]);
+                      FROM gl_accounts g WHERE g.company_id = $2 AND g.account_type = 'liability' LIMIT 1`, [order, a.company, employee, a.admin]]]);
+  const modes = (await a.pool.query("SELECT tgname, tgenabled FROM pg_trigger WHERE tgname = ANY($1)", [Object.values(GUARDS)])).rows;
+  expect(modes.map((m) => m.tgenabled)).toEqual(['A', 'A']); // what unguarded() restores
 }, 240_000);
 afterAll(async () => {
   if (a) await unforge(a, forged);
@@ -69,21 +69,20 @@ const loanPayment = insert(`INSERT INTO payroll_loan_payments (run_id, loan_id, 
 const deduction = insert(`INSERT INTO payroll_garnishee_deductions (run_id, company_id, order_id, employee_id, amount, requested)
   VALUES ($1, $2, $3, $4, 1, 1)`, () => [a.company, order, employee]);
 /**
- * A bank file and a payslip delivery are recorded only for an approved run at its approval (their ENABLE ALWAYS guards):
- * the base is approved for the one INSERT (with a line for the delivery) and put back exactly as it was.
+ * A bank file and a payslip delivery are recorded only for an approved run at its approval (their guards fire even under
+ * replica), and approving the base for a moment would stamp approval_evidence_at for good (1054). So the one guard is
+ * switched off for the one INSERT and back on (ENABLE ALWAYS, as beforeAll found it) in the same transaction.
  */
-const whileApproved = (text: string, extra: () => unknown[]) => (run: string) => forge(a, [
-  ["UPDATE payroll_run_headers SET status = 'approved', approved_at = '2031-01-31T10:00:00Z' WHERE id = $1", [run]],
-  ['INSERT INTO payroll_run_lines (run_id, employee_id) VALUES ($1, $2)', [run, employee]],
+const GUARDS = { payroll_bank_files: 'payroll_bank_files_guard', payslip_deliveries: 'payslip_deliveries_guard' } as const;
+const unguarded = (table: keyof typeof GUARDS, text: string, extra: () => unknown[]) => (run: string) => forge(a, [
+  [`ALTER TABLE ${table} DISABLE TRIGGER ${GUARDS[table]}`, []],
   [text, [run, ...extra()]],
-  ['DELETE FROM payroll_run_lines WHERE run_id = $1', [run]],
-  ["UPDATE payroll_run_headers SET status = 'calculated', approved_at = NULL WHERE id = $1", [run]],
+  [`ALTER TABLE ${table} ENABLE ALWAYS TRIGGER ${GUARDS[table]}`, []],
 ]);
-const bankFile = whileApproved(`INSERT INTO payroll_bank_files (run_id, company_id, sha256, line_count, total_cents, action_date, layout, created_by, run_approved_at)
-  VALUES ($1, $2, $3, 1, 100, CURRENT_DATE, 'fnb_obe_2023_02', $4, '2031-01-31T10:00:00Z')`, () => [a.company, SHA, a.admin]);
-const delivery = whileApproved(`INSERT INTO payslip_deliveries (run_id, company_id, employee_id, sent_by, run_approved_at, recipient_email, pdf_sha256, status)
-  SELECT $1, $2, e.id, $3, '2031-01-31T10:00:00Z', e.email, $4, 'sent' FROM payroll_employees e WHERE e.id = $5`,
-() => [a.company, a.admin, SHA, employee]);
+const bankFile = unguarded('payroll_bank_files', `INSERT INTO payroll_bank_files (run_id, company_id, sha256, line_count, total_cents, action_date, layout, created_by, run_approved_at)
+  VALUES ($1, $2, $3, 1, 100, CURRENT_DATE, 'fnb_obe_2023_02', $4, now())`, () => [a.company, SHA, a.admin]);
+const delivery = unguarded('payslip_deliveries', `INSERT INTO payslip_deliveries (run_id, company_id, employee_id, sent_by, run_approved_at, recipient_email, pdf_sha256, status)
+  VALUES ($1, $2, $3, $4, now(), 'ad1@example.invalid', $5, 'sent')`, () => [a.company, employee, a.admin, SHA]);
 
 type Kind = 'draft' | 'calculated' | 'offcycle';
 const DEFINERS: Record<string, { kind: Kind; call: string; params: (run: string) => unknown[] }> = {
