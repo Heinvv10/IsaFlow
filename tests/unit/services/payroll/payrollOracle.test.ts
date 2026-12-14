@@ -45,6 +45,15 @@ const EXPECTED_CASE_IDS = [
   'fixed-rate-directive-20pct',
   'fixed-rate-directive-20pct-with-ra',
   'fortnightly-2500-below-threshold',
+  // FW1 (wave 7): a weekly and a fortnightly case per fringe kind, hand-computed (oracle-w7-fw1-diff.md).
+  'fw1-fortnightly-medical-3810-employer-contribution',
+  'fw1-fortnightly-rf-employer-10pct-rfi',
+  'fw1-fortnightly-travel-3701-20pct-taxed',
+  'fw1-fortnightly-vehicle-3802-325pct-20pct-taxed',
+  'fw1-weekly-medical-3810-employer-contribution',
+  'fw1-weekly-rf-employer-15pct-rfi',
+  'fw1-weekly-travel-3701-80pct-taxed',
+  'fw1-weekly-vehicle-3802-35pct-80pct-taxed',
   'g21-annual-bonus-statutory-table',
   'ga-emolument-attachment-capped-25pct',
   'ga-maintenance-outside-cap',
@@ -134,6 +143,8 @@ describe('payroll oracle fixtures', () => {
     expect(unverified.map(u => u.case).sort()).toEqual([
       // DBF: the s11F cap case now matches its hand figure; UNVERIFIED for the para 12D(3) formula's form only (adversarial payroll sign-off).
       'db-fund-12d-category-factor', 'db-fund-12d-s11f-cap-binds', 'director-uif-on-remuneration',
+      // FW1: the weekly / fortnightly vehicle value (monthly x 12 / P) is stated by no SARS text; the engine equals the hand figure.
+      'fw1-fortnightly-vehicle-3802-325pct-20pct-taxed', 'fw1-weekly-vehicle-3802-35pct-80pct-taxed',
       // GA (wave 6): the s65J(1A)(a) limit and maintenance outside it; statutes read, no SARS guide or vendor figure.
       'ga-emolument-attachment-capped-25pct', 'ga-maintenance-outside-cap',
       'psp-company-27pct', 'psp-trust-45pct',

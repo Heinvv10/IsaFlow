@@ -7,14 +7,13 @@
  * (entity payroll_fringe_benefit) that the approval gate reads, so a run calculated before the change is told to
  * recalculate (payrollRunRecalcGate). Refusals are thrown before the first write (a 4xx commits).
  */
-import { assertFrequencyTermsAssignable } from './payrollFrequencyGuard';
 import { sql, withTransaction } from '@/lib/neon';
 import type { DbRow, TxSql } from '@/lib/neon';
 import { fmtDate } from '@/lib/fmtDate';
 import { log } from '@/lib/logger';
 import { logAuditOrThrow } from '@/modules/accounting/services/core/auditTrailService';
 import { benefitActiveInPeriod, isRealIsoDay, type FringeBenefit, type FringeKind } from './fringeBenefits';
-import { lockCompanyPayrollForComponentChange, paidPeriodsOf, periodLabel } from './payrollComponentPaidMonths';
+import { lockCompanyPayrollForComponentChange, paidPeriodsOf, periodLabel, type PaidPeriod } from './payrollComponentPaidMonths';
 import type { ComponentChangeActor } from './payrollComponentAudit';
 import type { PayrollComponent, PayrollPeriod } from './payrollTypes';
 
@@ -111,13 +110,21 @@ function checkInput(i: FringeBenefitInput): void {
 const overlaps = (a: { from: string; to: string | null }, b: { from: string; to: string | null }): boolean =>
   a.from <= (b.to ?? '9999-12-31') && b.from <= (a.to ?? '9999-12-31');
 
-/** A paid month inside [from, to]: the paid run read this employee's benefit state there, so it cannot change. */
+/**
+ * A paid period inside [from, to]: the paid run read this employee's benefit state there, so it cannot change. A weekly
+ * or fortnightly run is judged on its own dates, as it reads them (FW1): not its EMP201 month, whose other days it never read
+ * (and a week paid in April that began in March read those March days).
+ */
 async function refusePaidMonth(tx: Parameters<typeof paidPeriodsOf>[0], companyId: string, employeeId: string, from: string, to: string | null): Promise<void> {
-  const hit = (await paidPeriodsOf(tx, companyId, employeeId)).find((p: PayrollPeriod) => benefitActiveInPeriod({ effectiveFrom: from, effectiveTo: to }, p));
+  const hit = (await paidPeriodsOf(tx, companyId, employeeId)).find((p) => benefitActiveInPeriod({ effectiveFrom: from, effectiveTo: to }, runPeriod(p)));
   if (hit) {
-    throw new FringeBenefitRefused(`${periodLabel(hit)} is already paid. A fringe benefit cannot change a paid month: reopen that run and reverse its journal first.`);
+    const what = hit.runStart && hit.runEnd ? `The ${hit.frequency ?? ''} run for ${hit.runStart} to ${hit.runEnd}` : periodLabel(hit);
+    throw new FringeBenefitRefused(`${what} is already paid. A fringe benefit cannot change a paid period: reopen that run and reverse its journal first.`);
   }
 }
+
+/** The days a paid run read: a weekly or fortnightly run's own dates, else its month. */
+const runPeriod = (p: PaidPeriod): PayrollPeriod => (p.runStart && p.runEnd ? { year: p.year, month: p.month, start: p.runStart, end: p.runEnd } : { year: p.year, month: p.month });
 
 async function lockEmployee(tx: Parameters<typeof paidPeriodsOf>[0], companyId: string, employeeId: string): Promise<void> {
   await lockCompanyPayrollForComponentChange(tx, companyId);
@@ -129,7 +136,6 @@ export async function createFringeBenefit(
   companyId: string, employeeId: string, input: FringeBenefitInput, actor: ComponentChangeActor,
 ): Promise<FringeBenefit> {
   checkInput(input);
-  await assertFrequencyTermsAssignable(companyId, employeeId, 'a fringe benefit'); // wave 6 FQc, §0a.11
   return withTransaction(async (tx) => {
     await lockEmployee(tx, companyId, employeeId);
     if (input.kind === 'company_vehicle' && !(await loadVehicleBenefitComponent(companyId, tx))) {

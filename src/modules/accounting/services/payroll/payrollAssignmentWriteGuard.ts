@@ -5,8 +5,8 @@
  * would be paid; a once-off is additive and never clashes), as Edit dates refuses it. The siblings are read FOR UPDATE. Batch post reads the paid months once
  * and passes them in (`paid`), and names the employee in a refusal (`named`: a batch holds many).
  * Package apply cuts the overlapping rows first (payPackageSupersede), so it skips the overlap (`overlap: false`).
- * Wave 6 FQc (review #1575 M5): first, a 38xx, 3701 or percent-of-RFI row for a weekly or fortnightly employee
- * (payrollFrequencyGuard.refuseComponentAtFrequency), so every writer through here refuses it, before any write.
+ * Wave 6 FQc (review #1575 M5): first, a 3801 loan benefit row for a weekly or fortnightly employee (wave 7 FW1 lifted
+ * the other 38xx, 3701 and percent-of-RFI rows; payrollFrequencyGuard.refuseComponentAtFrequency), before any write.
  */
 import type { DbRow, TxSql } from '@/lib/neon';
 import { fmtDate } from '@/lib/fmtDate';
@@ -19,7 +19,7 @@ import { refuseComponentAtFrequency } from './payrollFrequencyGuard';
 
 /** `dbFactor`: the row carries a defined-benefit factor (DBF); a defined_benefit component without one is refused on every path. */
 export interface AssignmentWrite {
-  employeeId: string; componentId: string; from: string; to: string | null; recurring: boolean; percentOfRfi?: number | null; dbFactor?: boolean;
+  employeeId: string; componentId: string; from: string; to: string | null; recurring: boolean; dbFactor?: boolean;
 }
 export interface WriteGuardOptions { paid?: PaidPeriod[]; named?: boolean; overlap?: boolean }
 
@@ -49,7 +49,7 @@ export async function refuseAssignmentWrite(
   await refusePspAssignment(tx, companyId, a.employeeId, a.componentId);
   try {
     await refuseDbComponentWithoutFactor(tx, companyId, a.componentId, a.dbFactor === true);
-    await refuseComponentAtFrequency(tx, companyId, a.employeeId, a.componentId, a.percentOfRfi ?? null);
+    await refuseComponentAtFrequency(tx, companyId, a.employeeId, a.componentId);
     if (!a.recurring) {
       refuseOnceOffSpan(a.from, a.to);
       await refuseOnceOffInPaidMonth(tx, companyId, a.from, a.to, null, opts.paid);

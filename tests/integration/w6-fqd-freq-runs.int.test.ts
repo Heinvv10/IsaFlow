@@ -196,7 +196,7 @@ describe('the employee\'s pay frequency', () => {
     expect(await audits(a, 'payroll_employee')).toBe(audited + 1);
   });
 
-  it('refuses what calculate refuses for weekly pay: a loan, a regular-pay directive, a 3810 and a percent-of-RFI row', async () => {
+  it('refuses what calculate refuses for weekly pay: a loan, a regular-pay directive and a 3801; since FW1 a 3810 and a percent-of-RFI row move', async () => {
     const refusedTerms = async (employee: string, frequency: string, says: string) => {
       const res = await putFreq(a, employee, { payFrequency: frequency });
       expect([res.statusCode, res.body.error?.details?.code], says).toEqual([400, 'PAY_FREQUENCY_REFUSED']);
@@ -220,14 +220,19 @@ describe('the employee\'s pay frequency', () => {
     const component = async (code: string) => (await a.pool.query(
       `INSERT INTO payroll_components (company_id, name, sars_source_code, component_type) VALUES ($1, $2, $3, 'earning') RETURNING id`,
       [a.company, `FQd ${code} ${crypto.randomUUID().slice(0, 6)}`, code])).rows[0]!.id;
+    const { employee: loanBenefit } = await a.employee(20000);
+    await a.pool.query(`INSERT INTO payroll_employee_components (employee_id, component_id, amount, effective_from)
+      VALUES ($1, $2, 500, '2020-01-01')`, [loanBenefit, await component('3801')]);
+    await refusedTerms(loanBenefit, 'weekly', 'a 3801 loan benefit');
+    // Wave 7 FW1 (W22 part 1): a 3810 and a percent-of-RFI row are costed per period, so the move is allowed.
     const { employee: fringe } = await a.employee(20000);
     await a.pool.query(`INSERT INTO payroll_employee_components (employee_id, component_id, amount, effective_from)
       VALUES ($1, $2, 500, '2020-01-01')`, [fringe, await component('3810')]);
-    await refusedTerms(fringe, 'weekly', 'a fringe benefit');
+    expect((await putFreq(a, fringe, { payFrequency: 'weekly' })).statusCode).toBe(200);
     const { employee: rfi } = await a.employee(20000);
     await a.pool.query(`INSERT INTO payroll_employee_components (employee_id, component_id, amount, effective_from, percent_of_rfi)
       VALUES ($1, $2, 0, '2020-01-01', 0.075)`, [rfi, await component('4001')]);
-    await refusedTerms(rfi, 'weekly', 'a fringe benefit');
+    expect((await putFreq(a, rfi, { payFrequency: 'weekly' })).statusCode).toBe(200);
   });
 
   it('mid-year: back to the frequency of this year\'s final lines is allowed; another one is refused (409)', async () => {

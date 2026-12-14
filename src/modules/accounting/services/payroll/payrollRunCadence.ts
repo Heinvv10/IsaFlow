@@ -3,8 +3,8 @@
  * same frequency already paid (same EMP201 month, before this run in pay order, payrollRunOrder), for
  *  - UIF: the remuneration they levied it on, so this run levies only the room left under the month's ceiling
  *    (uifEngine; UIC Act s6(1)(a)). Rebuilt from each line's breakdown as the calculator built it: the earnings flagged
- *    UIF-applicable, at their PAYE share where they carry one (payeIncludedAmount). A weekly or fortnightly line has no
- *    fringe benefit (refused, §0a.11), so every such share is stored;
+ *    UIF-applicable, at their PAYE share where they carry one (payeIncludedAmount, stored on every taxable 3701 / 3802
+ *    item, weekly and fortnightly fringe benefits included since FW1);
  *  - ETI: their ETI parts (ETI_MONTH_PENDING), when this run closes the month for the employee (payrollLineEtiMonth):
  *    a REGULAR run whose next pay date falls in a later month, or the regular run whose period holds the employee's end
  *    date (their last run of the month; review #1575 M3). An off-cycle run never closes the month: its line records

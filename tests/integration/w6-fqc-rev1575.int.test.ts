@@ -161,9 +161,11 @@ describe('M3: a leaver\'s last run of the month closes ETI for them', () => {
   });
 });
 
-describe('M5: every assignment writer refuses a 38xx or 3701 row for a weekly employee', () => {
+// Wave 7 FW1 narrowed this to a 3801 (the loan benefit, FW2): every other 38xx, a 3701 and a percent-of-RFI row are costed
+// per period now (w7-fw1-fringe-frequency.int.test.ts).
+describe('M5: every assignment writer refuses a 3801 row for a weekly employee', () => {
   const fringe = (t: Tenant) => c.query(
-    `INSERT INTO payroll_components (company_id, name, sars_source_code, component_type) VALUES ($1, 'Medical (employer)', '3810', 'earning') RETURNING id`,
+    `INSERT INTO payroll_components (company_id, name, sars_source_code, component_type) VALUES ($1, 'Loan benefit', '3801', 'earning') RETURNING id`,
     [t.company]).then((r) => String(r.rows[0].id));
   const refusedWith = (p: Promise<unknown>) => p.then(() => 'written', (e: unknown) => (e as Error).constructor.name + ': ' + (e as Error).message);
 

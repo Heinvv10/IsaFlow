@@ -42,8 +42,13 @@
  *    leaver's own rows keep full pay; the breakdown item carries `share`, the payslip prints it (W29, wave 7 PRA; rulings 7, 13, 19).
  * 22: a weekly line that is the tax year's 53rd pay day (fortnightly: 27th; n > P) carries WEEK_53_PAY_DAY, a warning: PAYE
  *    stays x 52 / x 26 per period because SARS is silent (PAYE-GEN-01-G21 (2027) Rev 1 p. 9; ruling 9) (W1, wave 7 W53).
+ * 23: weekly and fortnightly lines cost fringe benefits (FW1 lifts the run's fringe clause; a 3801 stays refused for FW2): each
+ *    fringe record is judged on the run's own days; a company vehicle is its monthly value (Seventh Schedule para 7(4)(a))
+ *    x 12 / 52 or x 12 / 26, the breakdown item keeps the monthly value and the line warns FRINGE_PERIOD_VALUE_UNVERIFIED
+ *    (SARS PAYE-GEN-01-G02 Rev 16 p. 9: the vehicle "accrues monthly"; no per-period figure is stated); a 3701 / 38xx row
+ *    and a percent-of-RFI row are already the period's amount (G02 p. 5-6: accrued at the intervals cash pay is) (W22, wave 7 FW1).
  */
-export const PAYROLL_CALCULATION_VERSION = 22;
+export const PAYROLL_CALCULATION_VERSION = 23;
 
 /** The version whose lines first carry the breakdown's onceOff marker (the 20 entry above); older lines do not. */
 export const ONCE_OFF_MARKER_VERSION = 20;

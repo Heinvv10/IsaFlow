@@ -1,0 +1,59 @@
+{
+  "id": "fw1-weekly-rf-employer-15pct-rfi",
+  "source": "sars-guide:PAYE-GEN-01-G21 (2027) Rev 1 p. 10 (employer contribution, s11F), p. 4, p. 11-13; PAYE-GEN-01-G01-A01 Weekly Tax Deduction Tables 2027",
+  "sourceRef": "https://www.sars.gov.za/wp-content/uploads/Ops/Guides/PAYE-GEN-01-G21-Guide-for-Employers-iro-Employees-Tax-for-2027-External-Guide.pdf ; https://www.sars.gov.za/wp-content/uploads/Docs/PAYE/Tables/tables2026/PAYE-GEN-01-G01-A01-Weekly-Tax-Deduction-Tables-2027-External-Annexure.pdf",
+  "notes": "FW1 (wave 7, W22 part 1). Weekly R5,000 salary (the fund's RFI base), employee pension contribution (4001) R1,000, employer contribution (3817) assigned as 15% of RFI = R750.00 for the period: a percentage of the period's RFI is the period's amount (x 12 / 52 of the month's when the pay is), nothing is converted. G21 (2027) Rev 1 p. 10: the employer's contribution is a taxable fringe benefit (non-cash) and deemed paid by the employee into s11F. Remuneration 5,750.00; the s11F allowance is the lesser of 27.5% x 5,750.00 = 1,581.2500 and R430 000 x 1 / 52 = 8,269.2308 (the cap to date, n = 1); contributions 1,000 + 750.00 = 1,750.00, so 1,581.25 is allowed. Taxable 5,750.00 - 1,581.25 = 4,168.75; x 52 = 216,775.00; tax (G21 p. 4) = 39,019.5000; less R17 820 = 21,199.5000; / 52 = 407.6827 -> 407.68. UIF 1% of the salary and the UIF-flagged 3817 (UI Contributions Act s1; G21 p. 11) = 1% x 5,750.00 = 57.50 each side. SDL: SDL-applicable 5,750.00 less the allowed deduction 1,581.25 (G21 p. 12) = 4,168.75; 1% = 41.69. Net = R5,000 cash - 4001 1,000 - PAYE 407.68 - UIF 57.50 = 3,534.82 (the 3817 is non-cash). Hand-computed, not read from the engine.",
+  "input": {
+    "period": {
+      "year": 2026,
+      "month": 3,
+      "frequency": "weekly",
+      "periodStart": "2026-03-02",
+      "periodEnd": "2026-03-08",
+      "runKind": "regular"
+    },
+    "taxYear": 2027,
+    "employee": {
+      "dateOfBirth": "1986-01-01",
+      "startDate": "2020-03-01",
+      "taxStatus": "statutory",
+      "uifExcluded": false,
+      "medicalAidMainMember": false,
+      "medicalAidDependantsCount": 0,
+      "s18aReceiptHeld": false
+    },
+    "employerAnnualRemuneration": 10000000,
+    "components": [
+      {
+        "code": "3601",
+        "name": "Basic salary",
+        "type": "earning",
+        "amount": 5000,
+        "taxable": true,
+        "uif": true,
+        "sdl": true
+      },
+      {
+        "code": "4001",
+        "name": "Employee pension contribution",
+        "type": "deduction",
+        "amount": 1000,
+        "taxable": true,
+        "uif": false,
+        "sdl": false
+      }
+    ],
+    "unmodelled": {
+      "erRetirementPctOfRfi": 15,
+      "rfiBase": 5000
+    }
+  },
+  "expected": {
+    "paye": 407.68,
+    "uifEmployee": 57.5,
+    "uifEmployer": 57.5,
+    "sdl": 41.69,
+    "net": 3534.82
+  },
+  "expectedWarnings": []
+}

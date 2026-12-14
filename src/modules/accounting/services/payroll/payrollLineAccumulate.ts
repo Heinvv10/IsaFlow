@@ -1,7 +1,7 @@
 import { formatMoney } from '@/lib/money/formatMoney';
 import { normaliseSarsCode, payeTreatment } from './payeAnnualPayment';
 import { deemedMedicalFees, deemedRetirementContributions, isEmployerMedicalFringeCode, mixedFundTreatmentResult } from './employerContributions';
-import { effectiveInclusionRate, includedInPaye, VEHICLE_CODE } from './fringeBenefits';
+import { effectiveInclusionRate, FRINGE_PERIOD_VALUE_UNVERIFIED, includedInPaye, VEHICLE_CODE } from './fringeBenefits';
 import { notPayeDeductibleWarning } from './payrollLinePaye';
 import { employerContributionWarning, employerFundBenefitWarning, isEmployerFundBenefitCode, isRetirementContributionCode, employerFundKeptAsCashWarning, retirementBenefitNotTaxableWarning } from './retirementFund';
 import type { ComponentBreakdownItem, EmployeeComponent, RecurringShare, ValidationResult } from './payrollTypes';
@@ -82,7 +82,7 @@ export function accumulateComponents(components: EmployeeComponent[]): Component
   const employeeMedical4005 = components.filter((c) => c.component.componentType === 'deduction' && normaliseSarsCode(c.component.sarsSourceCode) === '4005').reduce((n, c) => n + c.amount, 0);
   medicalSchemeFees += employerMedicalFees;
 
-  for (const { component, amount, isRecurring, isNonCash, directive, quantity, quantityUnit, rateMultiplier, reimbursiveTravel, medicalGrossUp, payeInclusionRate: given, percentOfRfi, rfiBase, employerFundAsCash, dbMemberCategoryFactor, dbEmployeeContribution, dbEmployerContribution, dbMemberRetired, share } of components) {
+  for (const { component, amount, isRecurring, isNonCash, directive, quantity, quantityUnit, rateMultiplier, reimbursiveTravel, medicalGrossUp, payeInclusionRate: given, percentOfRfi, rfiBase, employerFundAsCash, dbMemberCategoryFactor, dbEmployeeContribution, dbEmployerContribution, dbMemberRetired, share, periodValue } of components) {
     // 3701 is 80% remuneration unless a record says business use is at least 80%; one default (fringeBenefits.ts, G21 p. 5).
     const payeInclusionRate = component.componentType === 'earning' && component.isTaxable ? effectiveInclusionRate(component.sarsSourceCode, given) : undefined;
     const included = payeInclusionRate === undefined ? amount : includedInPaye(amount, payeInclusionRate);
@@ -118,7 +118,15 @@ export function accumulateComponents(components: EmployeeComponent[]): Component
       ...(dbMemberRetired === true && dbMemberCategoryFactor != null ? { dbMemberRetired: true as const, dbMemberCategoryFactor } : {}),
       // W29: the share of the period the row paid (payrollRecurringShare); the payslip line prints it.
       ...(share ? { share } : {}),
+      // FW1: a weekly / fortnightly vehicle value, monthly x 12 / P (fringeBenefits.vehiclePeriodBenefit).
+      ...(periodValue ? { monthlyValue: periodValue.monthly, periodsInYear: periodValue.periodsInYear } : {}),
     });
+    if (periodValue && !warnings.some((w) => w.code === FRINGE_PERIOD_VALUE_UNVERIFIED)) {
+      warnings.push({ code: FRINGE_PERIOD_VALUE_UNVERIFIED, severity: 'warning',
+        message: `${component.name} is ${formatMoney(periodValue.monthly)} a month x 12 / ${periodValue.periodsInYear} = ${formatMoney(amount)} for this pay period. `
+          + 'The Seventh Schedule (para 7(4)) values a company vehicle per month and SARS states no weekly or fortnightly figure, so this '
+          + 'conversion is unverified: check it with your tax practitioner.' });
+    }
 
     if (component.componentType === 'earning') {
       allEarnings += amount;

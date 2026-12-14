@@ -104,17 +104,16 @@ export async function changeAssignmentDates(
   return withTransaction(async (tx) => {
     await lockCompanyPayrollForComponentChange(tx, companyId);
     const target = ((await tx`
-      SELECT pec.id, pec.employee_id, pec.component_id, pec.percent_of_rfi
+      SELECT pec.id, pec.employee_id, pec.component_id
       FROM payroll_employee_components pec
       JOIN payroll_employees e ON e.id = pec.employee_id AND e.company_id = ${companyId}::uuid
       WHERE pec.id = ${assignmentId}::uuid
     `) as DbRow[])[0];
     if (!target) return false;
-    // Wave 6 FQc (review #1575 M5): new dates on a row a weekly or fortnightly run cannot cost are refused too. Ending or
+    // Wave 6 FQc (review #1575 M5): new dates on a row a weekly or fortnightly run cannot cost (since FW1, a 3801) are refused too. Ending or
     // cancelling one is not: that is how such a row is taken off the employee.
     if (change.kind === 'edit') {
-      await refuseComponentAtFrequency(tx, companyId, String(target.employee_id), String(target.component_id),
-        target.percent_of_rfi == null ? null : Number(target.percent_of_rfi));
+      await refuseComponentAtFrequency(tx, companyId, String(target.employee_id), String(target.component_id));
     }
     const rows = (await tx`
       SELECT id, effective_from, effective_to, is_recurring, superseded_at, supersede_inferred,

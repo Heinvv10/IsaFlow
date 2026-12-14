@@ -11,7 +11,7 @@ import { appendTerminationIfEndingThisPeriod, severanceOnlyComponents } from './
 import { loadRegularPayDirectives } from './payrollRunRegularDirective';
 import { assertRunKeepsItsDirectives } from './payrollRunDirectiveUses';
 import type { RegularPayDirectiveState } from './directiveRegularPay';
-import type { EmployeeComponent, PayrollEmployee, PayrollPeriod, ValidationResult } from './payrollTypes';
+import type { EmployeeComponent, PayFrequency, PayrollEmployee, PayrollPeriod, ValidationResult } from './payrollTypes';
 
 export type PreparedRunEmployee = {
   employee: PayrollEmployee;
@@ -53,23 +53,31 @@ export async function prepareRunComponents(args: {
     prepared.push({
       employee, severanceOnly: onlySeverance, terminationWarnings,
       components: onlySeverance ? components
-        : withRfiCosted(withFringe(components, benefits.get(employee.id) ?? [], vehicleComponent, period, terminationWarnings), terminationWarnings),
+        : withRfiCosted(withFringe(components, benefits.get(employee.id) ?? [], vehicleComponent, period, terminationWarnings,
+          lineFrequency(employee, period)), terminationWarnings),
       regularPayDirective: directives.get(employee.id) ?? { current: null, ended: null },
     });
   }
   return prepared;
 }
 
+/** A line's frequency for its fringe benefits (FW1): a run with its own dates pays its employees' frequency; else monthly. */
+function lineFrequency(employee: PayrollEmployee, period: PayrollPeriod): PayFrequency {
+  return period.start && (employee.payFrequency === 'weekly' || employee.payFrequency === 'fortnightly') ? employee.payFrequency : 'monthly';
+}
+
 /**
  * The employee's components with their fringe benefits applied (vehicle 3802, travel 3701 inclusion) and a 3810
  * earning marked non-cash. A benefit that cannot be shown is an error on the line (blocks approval), not a silent drop.
+ * `frequency`: a weekly or fortnightly line's vehicle is monthly x 12 / P (FW1, fringeBenefits.vehiclePeriodBenefit).
  */
 export function withFringe(
   components: EmployeeComponent[], benefits: Parameters<typeof applyFringeBenefits>[1],
   vehicleComponent: Parameters<typeof applyFringeBenefits>[2], period: PayrollPeriod, warnings: ValidationResult[],
+  frequency: PayFrequency = 'monthly',
 ): EmployeeComponent[] {
   try {
-    return applyFringeBenefits(components, benefits, vehicleComponent, period);
+    return applyFringeBenefits(components, benefits, vehicleComponent, period, frequency);
   } catch (err) {
     if (!(err instanceof FringeBenefitConfigError)) throw err;
     warnings.push({ code: 'FRINGE_BENEFIT_NOT_APPLIED', severity: 'error', message: `${err.message}. The benefit was left off this line: fix it and recalculate.` });
