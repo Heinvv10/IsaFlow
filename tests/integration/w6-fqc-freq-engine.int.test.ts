@@ -7,7 +7,8 @@
  *  - UIF on the month to date (UIC Act s6(1)(a); ceiling R17 712): R6 000 a week levies 60, 60, 57.12, 0;
  *  - ETI on the month's last run (SARS PAYE-GEN-01-G05 Rev 17 s9): weeks 1-3 nil with ETI_MONTH_PENDING, week 4 on June's pay;
  *  - EMP201 for June sums the four runs; the other tenant's runs, interleaved, are never in it;
- *  - the refusals: a loan on a weekly employee, a run outside its pay date's month, a mid-year frequency change;
+ *  - the refusals: a run outside its pay date's month, a mid-year frequency change (a loan and a 3801 on a weekly
+ *    employee were refused too until wave 7 FW2, which costs them; the case below now proves they are not);
  *  - PAYE_LATER_PERIODS_APPROVED names the later RUN, and the gate clears on it (review #1507 B2b);
  *  - the reversal guard finds an unlinked weekly or off-cycle journal's run by its run-keyed description.
  *
@@ -108,32 +109,26 @@ describe('four weekly runs in June, two tenants interleaved', () => {
 });
 
 describe('what a weekly run refuses this wave (payrollFrequencyGuard)', () => {
-  it('a loan on a weekly employee: refused where it is created, and at calculate, before any line is written', async () => {
+  it('since wave 7 FW2, a loan and a 3801 on a weekly employee are written where they are created, and calculate costs them', async () => {
     const got = await twoRunsInMonth(pool, A, async (cl) => { c = cl; }, async () => {
       const a = await seedWeekly(c, A);
+      await c.query(`INSERT INTO payroll_components (company_id, name, sars_source_code, component_type, is_taxable)
+                     VALUES ($1, 'Loan repayment', 'LOAN', 'deduction', false)`, [A.company]);
       const created = await createLoan({
-        companyId: A.company, employeeId: a.big, description: 'Advance', principal: 1000, annualInterestRate: 0, termMonths: 2,
-        method: 'interest_free', startDate: '2026-06-01', firstDeductionPeriod: { year: 2026, month: 6 }, createdBy: A.user,
-      } as never).then(() => null, (e: unknown) => e as { code?: string; status?: number });
-      await c.query(`INSERT INTO payroll_loans (company_id, employee_id, loan_number, description, principal, term_months, method, start_date,
-                       first_deduction_period_year, first_deduction_period_month, outstanding_balance)
-                     VALUES ($1, $2, 'L1', 'Advance', 1000, 2, 'interest_free', '2026-06-01', 2026, 6, 1000)`, [A.company, a.big]);
-      const run = await weeklyRun(c, A, WEEKS[0]);
-      const calc = await calculatePayrollRun(run, A.company).then(() => null, (e: unknown) => e as { code?: string; status?: number; message: string });
-      const lines = Number((await c.query('SELECT COUNT(*) FROM payroll_run_lines WHERE run_id = $1', [run])).rows[0].count);
-      // Wave 7 FW1: a 3801 (the loan benefit) is the one fringe code a weekly employee still cannot be given (FW2).
-      const medical = String((await c.query(
+        companyId: A.company, employeeId: a.big, loanNumber: 'L1', description: 'Advance', principal: 1000, annualInterestRate: 0, termMonths: 2,
+        method: 'interest_free', startDate: new Date('2026-06-01T00:00:00Z'), firstPeriodYear: 2026, firstPeriodMonth: 6, userId: A.user,
+      }).then(() => 'written', (e: unknown) => (e as Error).message);
+      const benefit = String((await c.query(
         `INSERT INTO payroll_components (company_id, name, sars_source_code, component_type) VALUES ($1, 'Loan benefit', '3801', 'earning') RETURNING id`,
         [A.company])).rows[0].id);
-      const assigned = await assignComponentToEmployee(A.company, a.young, medical, 500, '2026-06-01', undefined, true,
-        { userId: A.user, userEmail: null, channel: 'rest' } as never).then(() => null, (e: unknown) => e as { code?: string; status?: number });
-      return { created, calc, lines, assigned };
+      const assigned = await assignComponentToEmployee(A.company, a.young, benefit, 500, '2026-06-01', undefined, true,
+        { userId: A.user, userEmail: null, channel: 'rest' } as never).then(() => 'written', (e: unknown) => (e as Error).message);
+      const run = await weeklyRun(c, A, WEEKS[0]);
+      const calc = await calculatePayrollRun(run, A.company).then(() => 'calculated', (e: unknown) => (e as Error).message);
+      const lines = Number((await c.query('SELECT COUNT(*) FROM payroll_run_lines WHERE run_id = $1', [run])).rows[0].count);
+      return { created, assigned, calc, lines };
     });
-    expect(got.assigned).toMatchObject({ code: 'PAY_FREQUENCY_REFUSED', status: 400 });
-    expect(got.created).toMatchObject({ code: 'PAY_FREQUENCY_REFUSED', status: 400 });
-    expect(got.calc).toMatchObject({ code: 'PAY_FREQUENCY_REFUSED', status: 400 });
-    expect(got.calc?.message).toContain('FQC-BIG');
-    expect(got.lines).toBe(0);
+    expect(got).toEqual({ created: 'written', assigned: 'written', calc: 'calculated', lines: 2 });
   });
 
   it('a run whose pay date is not in its EMP201 month is refused (409)', async () => {

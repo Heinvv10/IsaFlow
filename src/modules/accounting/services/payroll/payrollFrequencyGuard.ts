@@ -1,10 +1,11 @@
 /**
  * What a weekly or fortnightly run refuses this wave (wave 6 FQc), judged at calculate before any write (and, for the
  * terms, where they are assigned: assertFrequencyTermsAssignable).
- *  - Loans (an active loan, or a 3801 low-interest loan benefit component) and regular-pay directives (IRP3(b)/(c), in
- *    force in the run's window) on a weekly or fortnightly employee: §0a.11 (Hein 2026-11-16), support in wave 7 FW2.
- *    400, naming the employees. Fringe benefits (a vehicle or travel record, a 38xx other than 3801, a 3701, a
- *    percent-of-RFI fund row) are costed per period since wave 7 FW1 (W22 part 1; engine 23; fringeBenefits.ts).
+ *  - An IRP3(c) fixed-amount directive (in force in the run's window) on a weekly or fortnightly employee: §0a.11 (Hein
+ *    2026-11-16). 400, naming the employees. Fringe benefits (a vehicle or travel record, a 38xx, a 3701, a
+ *    percent-of-RFI fund row) are costed per period since wave 7 FW1 (W22 part 1; engine 23; fringeBenefits.ts); loans
+ *    (monthly schedule, the month's first run to calculate takes the instalment), a 3801 component and an IRP3(b)
+ *    percentage since FW2.
  *  - An off-cycle run at a weekly or fortnightly frequency: off-cycle runs are monthly only (coordinator ruling, review
  *    #1575 M1; OC). 400. payrollRunOrder's key relies on it: a monthly off-cycle run never sits among a month's weeks.
  *  - A run whose EMP201 month is not its pay date's month: employees' tax is declared for the month it is deducted in
@@ -208,7 +209,7 @@ export async function refuseMixedFrequencyYear(companyId: string, frequency: Pay
 }
 
 /**
- * Where a weekly or fortnightly employee's terms are written (a loan, a 3801 component, a directive; FW1 lifted fringe benefits):
+ * Where a weekly or fortnightly employee's terms are written (an IRP3(c) directive; FW1 and FW2 lifted the rest):
  * refused before the write when the employee is not monthly. No-op for a monthly employee.
  */
 export async function assertFrequencyTermsAssignable(companyId: string, employeeId: string, what: string, db: TxSql = sql): Promise<void> {

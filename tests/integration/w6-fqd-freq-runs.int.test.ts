@@ -8,8 +8,8 @@
  *    pay date as run_date and the pay date's month; the same period again and an overlapping one are 409 with no row;
  *    a fortnight needs the fortnight start (400);
  *  - the employee's frequency: only an owner or admin changes it; the writer refuses exactly what calculate refuses
- *    (FQc's payrollFrequencyGuard, coordinator ruling): a loan, a regular-pay directive, a 3810 or a percent-of-RFI
- *    row refuses weekly (400); a final line this tax year at another frequency refuses the change (409) but going back
+ *    (FQc's payrollFrequencyGuard, coordinator ruling): an IRP3(c) fixed-amount directive refuses weekly (400; a loan,
+ *    a 3801, an IRP3(b) percentage, a 3810 and a percent-of-RFI row no longer do since wave 7 FW1 / FW2); a final line this tax year at another frequency refuses the change (409) but going back
  *    to that frequency is allowed; a draft of another frequency paying the employee this month refuses it (409
  *    PAY_PERIOD_OVERLAP); another tenant's employee is 404; every refusal leaves the row as it was;
  *  - tenant B sees none of A's settings or runs.
@@ -211,7 +211,7 @@ describe('the employee\'s pay frequency', () => {
     expect(await audits(a, 'payroll_employee')).toBe(audited + 1);
   });
 
-  it('refuses what calculate refuses for weekly pay: a loan, a regular-pay directive and a 3801; since FW1 a 3810 and a percent-of-RFI row move', async () => {
+  it('refuses what calculate refuses for weekly pay: an IRP3(c) directive; a loan, a 3801 and an IRP3(b) (FW2), a 3810 and a percent-of-RFI row (FW1) move', async () => {
     const refusedTerms = async (employee: string, frequency: string, says: string) => {
       const res = await putFreq(a, employee, { payFrequency: frequency });
       expect([res.statusCode, res.body.error?.details?.code], says).toEqual([400, 'PAY_FREQUENCY_REFUSED']);
@@ -223,22 +223,28 @@ describe('the employee\'s pay frequency', () => {
       `INSERT INTO payroll_loans (company_id, employee_id, loan_number, description, principal, outstanding_balance, term_months,
          method, start_date, first_deduction_period_year, first_deduction_period_month)
        VALUES ($1, $2, 'L-1', 'Loan', 1000, 1000, 10, 'interest_free', '2026-01-01', 2026, 1)`, [a.company, loaned]);
-    await refusedTerms(loaned, 'fortnightly', 'an active loan');
-    const loanName = (await a.pool.query("SELECT first_name || ' ' || last_name AS n FROM payroll_employees WHERE id = $1", [loaned])).rows[0]!.n;
-    expect((await putFreq(a, loaned, { payFrequency: 'fortnightly' })).body.error?.message)
-      .toBe(`${loanName} has an active loan, which fortnightly pay can't cover yet. End it first, or keep ${loanName} monthly.`);
+    // FW2: a loan's monthly instalment is taken by the month's first run to calculate, so the move is allowed.
+    expect((await putFreq(a, loaned, { payFrequency: 'fortnightly' })).statusCode).toBe(200);
     const { employee: directed } = await a.employee(20000);
     await a.pool.query(
       `INSERT INTO tax_directives (company_id, employee_id, employee_name, directive_type, amount, tax_rate, effective_date, status)
        VALUES ($1, $2, 'Brk', 'fixed_percentage', 0, 0.25, '2026-01-01', 'approved')`, [a.company, directed]);
-    await refusedTerms(directed, 'weekly', 'a regular-pay tax directive');
+    expect((await putFreq(a, directed, { payFrequency: 'weekly' })).statusCode).toBe(200);
+    const { employee: fixed } = await a.employee(20000);
+    await a.pool.query(
+      `INSERT INTO tax_directives (company_id, employee_id, employee_name, directive_type, amount, tax_amount, effective_date, status)
+       VALUES ($1, $2, 'Brk', 'fixed_amount', 0, 2500, '2026-01-01', 'approved')`, [a.company, fixed]);
+    await refusedTerms(fixed, 'weekly', 'a fixed-amount tax directive (IRP3(c))');
+    const fixedName = (await a.pool.query("SELECT first_name || ' ' || last_name AS n FROM payroll_employees WHERE id = $1", [fixed])).rows[0]!.n;
+    expect((await putFreq(a, fixed, { payFrequency: 'fortnightly' })).body.error?.message)
+      .toBe(`${fixedName} has a fixed-amount tax directive (IRP3(c)), which fortnightly pay can't cover yet. End it first, or keep ${fixedName} monthly.`);
     const component = async (code: string) => (await a.pool.query(
       `INSERT INTO payroll_components (company_id, name, sars_source_code, component_type) VALUES ($1, $2, $3, 'earning') RETURNING id`,
       [a.company, `FQd ${code} ${crypto.randomUUID().slice(0, 6)}`, code])).rows[0]!.id;
     const { employee: loanBenefit } = await a.employee(20000);
     await a.pool.query(`INSERT INTO payroll_employee_components (employee_id, component_id, amount, effective_from)
       VALUES ($1, $2, 500, '2020-01-01')`, [loanBenefit, await component('3801')]);
-    await refusedTerms(loanBenefit, 'weekly', 'a 3801 loan benefit');
+    expect((await putFreq(a, loanBenefit, { payFrequency: 'weekly' })).statusCode).toBe(200);
     // Wave 7 FW1 (W22 part 1): a 3810 and a percent-of-RFI row are costed per period, so the move is allowed.
     const { employee: fringe } = await a.employee(20000);
     await a.pool.query(`INSERT INTO payroll_employee_components (employee_id, component_id, amount, effective_from)
