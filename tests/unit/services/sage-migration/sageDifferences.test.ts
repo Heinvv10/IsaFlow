@@ -65,7 +65,7 @@ describe('differencesFrom', () => {
 describe('exit code and summary with differences', () => {
   const phase = { batches: [], failed: 0 };
   const base = (): MigrationReport => ({
-    companyId: 'c', status: 'completed', refused: [], budgetWouldHaveFailed: [], live: null,
+    companyId: 'c', status: 'completed', refused: [], notRecreated: [], budgetWouldHaveFailed: [], live: null,
     dryRun: { categories: phase, items: phase, purchaseOrders: phase, clean: true },
     differences: { purchaseOrders: [], items: [], categories: [] }, liveBlockedBy: [], lineLinks: { linked: 0, basis: 'booked', alreadyThere: [], notLinked: [] },
     reconciliation: {

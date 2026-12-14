@@ -24,7 +24,7 @@ const NOT_RUN: PhaseReport = { batches: [], failed: 0, skipped: true };
 
 /** The dry run named FIB-1 (item batch 1), FIB-2 (item batch 2) and Optics (category batch 1) as owned rows Sage's values would change. */
 const report = (live: MigrationReport['live']): MigrationReport => ({
-  companyId: 'c', status: 'completed', refused: [], budgetWouldHaveFailed: [], liveBlockedBy: [],
+  companyId: 'c', status: 'completed', refused: [], notRecreated: [], budgetWouldHaveFailed: [], liveBlockedBy: [],
   dryRun: { categories: phase([categoryBatch(1, 'Optics')]), items: phase([itemBatch(1, ['FIB-1']), itemBatch(2, ['FIB-2'])]), purchaseOrders: phase([]), clean: true },
   live,
   differences: { purchaseOrders: [], items: [{ code: 'FIB-1', changed: ['description'] }, { code: 'FIB-2', changed: ['description'] }], categories: [{ name: 'Optics', changed: ['name'] }] },
@@ -99,5 +99,16 @@ describe('a PO deleted in IsaFlow and closed in Sage (notRecreated)', () => {
     const lines = summaryLines(r);
     expect(lines.find((l) => l.startsWith('purchase orders:'))).toMatch(/ refused, 1 not re-created, /);
     expect(lines).toContain('  skipped PO0000205 (Sage id 900205): deleted in IsaFlow, Cancelled in Sage: not re-created');
+  });
+});
+
+describe('the "every row was refused" warning', () => {
+  const rec = (r: MigrationReport) => ({ ...r, reconciliation: { ...r.reconciliation, nothingRefused: false, items: { ...r.reconciliation.items, sent: 0 }, purchaseOrders: { ...r.reconciliation.purchaseOrders, sent: 0 } } });
+  const skip = [{ sageId: '900205', poNumber: 'PO0000205', sageStatus: 'Cancelled', reason: 'deleted in IsaFlow, Cancelled in Sage: not re-created' }];
+  it('says refused when only refusals kept everything out; names skipped POs when some were skipped', () => {
+    expect(summaryLines(rec(report(null)))).toContain('WARNING: every row was refused: nothing is imported');
+    const lines = summaryLines({ ...rec(report(null)), notRecreated: skip });
+    expect(lines).toContain('WARNING: every row was refused or skipped (not re-created): nothing is imported');
+    expect(lines).not.toContain('WARNING: every row was refused: nothing is imported');
   });
 });

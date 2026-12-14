@@ -49,7 +49,7 @@ describe('L3: a failed sibling does not skip the rows-present check of the other
     // closed (Invoiced, Cancelled) are skipped as not re-created.
     const r = await run({ expect: { items: 20, purchaseOrders: 0 } }, failingBatchPool(pool, 'sage-mig-category-0001-')); // category batch 1 fails; 2-4 answer from their stored answers
     expect(r.refused.map((x) => [x.label, x.code])).toEqual(['197', '198', '199', '200', '201'].map((n) => [`PO0000${n}`, 'deleted_in_books']));
-    expect(r.notRecreated!.map((x) => [x.poNumber, x.sageStatus])).toEqual([['PO0000202', 'Invoiced'], ['PO0000203', 'Invoiced'], ['PO0000204', 'Invoiced'], ['PO0000205', 'Cancelled'], ['PO0000206', 'Cancelled']]);
+    expect(r.notRecreated.map((x) => [x.poNumber, x.sageStatus])).toEqual([['PO0000202', 'Invoiced'], ['PO0000203', 'Invoiced'], ['PO0000204', 'Invoiced'], ['PO0000205', 'Cancelled'], ['PO0000206', 'Cancelled']]);
     const cats = r.live!.categories.batches;
     expect(cats[0]!.error).toMatch(/injected: batch sage-mig-category-0001- failed/);
     expect(cats.slice(1).map((b) => [b.status, b.rowsAbsent])).toEqual([['failed', 1], ['failed', 1], ['failed', 1]]);
@@ -61,7 +61,7 @@ describe('L3: a failed sibling does not skip the rows-present check of the other
     await pool.query('DELETE FROM po_items WHERE purchase_order_id IN (SELECT id FROM purchase_orders WHERE company_id = $1)', [s.companyId]);
     await pool.query('DELETE FROM purchase_orders WHERE company_id = $1', [s.companyId]);
     const r = await run({ runTag: 'r11po' }); // --run-tag is exempt from deleted_in_books, so all 10 are sent, under the first run's key
-    expect([r.refused, r.notRecreated]).toEqual([[], undefined]);
+    expect([r.refused, r.notRecreated]).toEqual([[], []]);
     expect(r.status).toBe('failed');
     const pos = r.live!.purchaseOrders.batches;
     expect(pos.map((b) => [b.status, b.rowsAbsent, b.replayed])).toEqual([['failed', 10, true]]);

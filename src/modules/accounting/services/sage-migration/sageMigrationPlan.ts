@@ -176,9 +176,10 @@ export function planMigration(parsed: ParsedExport, suppliers: ReadonlyMap<strin
     // decision without a word. Only a deliberate fresh import (--run-tag, the documented route after rows were deleted) sends it again.
     if (!alreadyBooked && opts.runTag === undefined && existing.deletedPoRefs?.has(po.id)) {
       // Closed in Sage since (Cancelled, Invoiced): settled in both systems, nothing to decide. Left out and listed, not refused.
-      const importsAs = importStatusFor(po.status);
+      const sageStatus = po.status.trim();
+      const importsAs = importStatusFor(sageStatus);
       if (importsAs === 'cancelled' || importsAs === 'billed') {
-        notRecreated.push({ sageId: po.id, poNumber: po.documentNumber, sageStatus: po.status, reason: `deleted in IsaFlow, ${po.status} in Sage: not re-created` });
+        notRecreated.push({ sageId: po.id, poNumber: po.documentNumber, sageStatus, reason: `deleted in IsaFlow, ${sageStatus} in Sage: not re-created` });
         continue;
       }
       refuse('deleted_in_books', `Sage purchase order ${po.id} (${po.status}) was imported into this company before and has since been deleted in IsaFlow, while Sage still has it open: it is not re-created. To keep it out, cancel it in Sage (a PO deleted in IsaFlow and Cancelled or Invoiced in Sage is then skipped, not refused) or remove it from the export; to import it again on purpose, run with --run-tag. In IsaFlow, cancel a stale imported draft instead of deleting it`);
