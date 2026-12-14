@@ -13,6 +13,7 @@ import { log } from '@/lib/logger';
 import { rollbackFailed } from '@/lib/rollbackFailed';
 // See ./query.ts for why als is imported statically.
 import { als, assertTxUsable, markTxUnusable } from '@/lib/als';
+import { told } from '@/lib/thrownValue';
 import { getPool } from './pool';
 import { LazyQuery, buildQuery, type DbRow } from './query';
 import { noteActivity, queuedSavepoint } from './savepointQueue';
@@ -115,7 +116,7 @@ function createSql(client?: pg.PoolClient): SqlFunction {
               await settled(ctxClient.query(`RELEASE SAVEPOINT ${sp}`));
             } catch (releaseErr) {
               log.warn('RELEASE SAVEPOINT failed after a successful batch rollback; transaction left usable',
-                { savepoint: sp, error: releaseErr instanceof Error ? releaseErr.message : String(releaseErr) }, 'DB');
+                { savepoint: sp, error: told(releaseErr) }, 'DB');
             }
           } catch (rollbackErr) {
             // Same reasoning as withSavepoint: the connection is aborted now, so
