@@ -807,10 +807,16 @@ BEGIN
   END IF;
 END $$;
 
+-- Scoped to this file's functions, like 1010d and 1058: the advisory run on production's schema holds no
+-- app_definer_reviews rows, so an unscoped 'payroll_run' match reports 999n's payroll_run_final_state(uuid) (and 1054's and
+-- 999x's definers), none of which this file creates or changes. The integration gate and the deploy's
+-- scripts/check-app-login-roles.ts check every definer.
 DO $$
 DECLARE v text;
 BEGIN
-  FOR v IN SELECT x FROM public.app_pool_reach_violations() AS x WHERE x ~ 'payroll_run' OR x LIKE '%reviewed helper%' ORDER BY 1 LOOP
+  FOR v IN SELECT x FROM public.app_pool_reach_violations() AS x
+            WHERE x ~ '^(public\.)?(payroll_run_(set_calculated|approve|reopen|mark_paid|cancel_off_cycle|reset_off_cycle_draft|delete_draft|cancel_regular|status_caller_bypasses|status_assert_caller|status_definer_enter|trusted_restore)|app\.current_company_id)\('
+               OR x LIKE '%reviewed helper%' ORDER BY 1 LOOP
     RAISE EXCEPTION '1063: %', v;
   END LOOP;
 END $$;
