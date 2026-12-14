@@ -24,6 +24,17 @@ const S = newAskScope();
 const TODAY = '2026-11-13';
 const ask = (co: string, q: string) => answerQuestion(co, q, TODAY, { payrollRead: true });
 
+/**
+ * Whether `json` shows `figure` as a number. UUIDs and ISO timestamps are blanked first: a short figure such as 400 is a
+ * hex run of a random uuid (`a9bab03f-f8f0-400a-...`) now and then, and the lookbehind alone lets `-` through.
+ */
+function showsFigure(json: string, figure: number): boolean {
+  const text = json
+    .replace(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/gi, '')
+    .replace(/\d{4}-\d{2}-\d{2}T[\d:.]+Z?/g, '');
+  return new RegExp(`(?<![\\d.])${String(figure).replace('.', '\\.')}(?![\\d])`).test(text);
+}
+
 describeIfDb('Ask IsaFlow answers equal the services behind the pages, per tenant', () => {
   let admin: Pool;
   beforeAll(async () => {
@@ -122,6 +133,13 @@ describeIfDb('Ask IsaFlow answers equal the services behind the pages, per tenan
     expect((await ask(S.A, 'how many bank transactions need allocating')).figure).toBe(active.reduce((t, x) => t + x.unallocatedCount, 0));
   });
 
+  it('showsFigure ignores a figure inside an id or timestamp but sees one in a value', () => {
+    expect(showsFigure('{"link":"/pay-runs/a9bab03f-f8f0-400a-8b1c-0123456789ab","at":"2026-12-14T10:00:00.400Z"}', 400)).toBe(false);
+    expect(showsFigure('{"figure":400,"id":"a9bab03f-f8f0-400a-8b1c-0123456789ab"}', 400)).toBe(true);
+    expect(showsFigure('{"figure":4321.97}', 4321.97)).toBe(true);
+    expect(showsFigure('{"figure":14321.97}', 4321.97)).toBe(false);
+  });
+
   it('tenant B\'s answers are B\'s own, and none of B\'s figures appear in A\'s', async () => {
     const questions = ['what is my profit last month', 'what are my total assets last month', 'what vat do I owe for october',
       'what do I owe sars for payroll in october', 'what did the last pay run cost', 'who owes me money', 'who do I owe',
@@ -131,7 +149,7 @@ describeIfDb('Ask IsaFlow answers equal the services behind the pages, per tenan
       const a = await ask(S.A, q);
       const b = await ask(S.B, q);
       if (q !== 'how many bank transactions need allocating') expect(b.figure, q).not.toBe(a.figure);
-      for (const leak of leaks) expect(JSON.stringify(a), `${q}: B's ${leak} in A's answer`).not.toMatch(new RegExp(`(?<![\\d.])${String(leak).replace('.', '\\.')}(?![\\d])`));
+      for (const leak of leaks) expect(showsFigure(JSON.stringify(a), leak), `${q}: B's ${leak} in A's answer`).toBe(false);
     }
     expect((await ask(S.B, 'what did the last pay run cost')).figure).toBe(B.gross);
     expect((await ask(S.B, 'how much cash is in the bank')).figure).toBe(B.bankA + B.bankB);
