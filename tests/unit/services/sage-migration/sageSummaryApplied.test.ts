@@ -111,4 +111,14 @@ describe('the "every row was refused" warning', () => {
     expect(lines).toContain('WARNING: every row was refused or skipped (not re-created): nothing is imported');
     expect(lines).not.toContain('WARNING: every row was refused: nothing is imported');
   });
+  it('warns when every PO was skipped and nothing was refused or sent', () => {
+    const allSkipped = { ...rec(report(null)), notRecreated: skip };
+    allSkipped.reconciliation = { ...allSkipped.reconciliation, nothingRefused: true };
+    expect(summaryLines(allSkipped)).toContain('WARNING: every row was skipped (not re-created): nothing is imported');
+  });
+  it('no warning when nothing was refused or skipped', () => {
+    const none = rec(report(null));
+    none.reconciliation = { ...none.reconciliation, nothingRefused: true };
+    expect(summaryLines(none).some((l) => l.startsWith('WARNING: every row'))).toBe(false);
+  });
 });

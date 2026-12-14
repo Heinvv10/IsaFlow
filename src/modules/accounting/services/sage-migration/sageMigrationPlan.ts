@@ -176,7 +176,7 @@ export function planMigration(parsed: ParsedExport, suppliers: ReadonlyMap<strin
     // decision without a word. Only a deliberate fresh import (--run-tag, the documented route after rows were deleted) sends it again.
     if (!alreadyBooked && opts.runTag === undefined && existing.deletedPoRefs?.has(po.id)) {
       // Closed in Sage since (Cancelled, Invoiced): settled in both systems, nothing to decide. Left out and listed, not refused.
-      const sageStatus = po.status.trim();
+      const sageStatus = po.status; // the parser has already trimmed it (readText)
       const importsAs = importStatusFor(sageStatus);
       if (importsAs === 'cancelled' || importsAs === 'billed') {
         notRecreated.push({ sageId: po.id, poNumber: po.documentNumber, sageStatus, reason: `deleted in IsaFlow, ${sageStatus} in Sage: not re-created` });

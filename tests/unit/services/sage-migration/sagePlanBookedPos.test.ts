@@ -179,10 +179,6 @@ describe('a deleted imported PO: refused only while Sage still has it open; clos
       expect(sent(plan)).toContain('PO0000197');
     }
   });
-  it('a padded status prints trimmed in the skipped entry', () => {
-    const plan = planFor(' cancelled ');
-    expect(plan.notRecreated).toEqual([{ sageId: '900197', poNumber: 'PO0000197', sageStatus: 'cancelled', reason: 'deleted in IsaFlow, cancelled in Sage: not re-created' }]);
-  });
   it('already booked AND deleted AND closed in Sage: replayed (sent), not skipped', () => {
     const raw = JSON.parse(readFileSync('tests/fixtures/sage-export/sage-export.json', 'utf8'));
     raw.PurchaseOrders[0].Status = 'Cancelled';

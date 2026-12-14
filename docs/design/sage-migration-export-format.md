@@ -163,7 +163,7 @@ to one IsaFlow supplier are both refused).
   a deleted one is refused on every later run while Sage still has it open (once Sage cancels or invoices it, it is skipped and listed, not
   refused), or until the export drops it. A draft created earlier in the company with `external_system` sage by any other MCP caller
   and then deleted is refused on the first plain migration run while Sage has it open (the audit row does not say which caller); once Sage
-  has it Cancelled or Invoiced it is skipped (listed as not re-created, exit 0) and never reaches IsaFlow without `--run-tag`. The read scans
+  has it Cancelled or Invoiced it is skipped (listed as not re-created, exit 0) and never reaches IsaFlow unless a `--run-tag` run sends it or it is booked again by reference. The read scans
   the company's purchase-order `create` audit history once per snapshot, so its cost grows with that history. A PO deleted after the run's snapshot is
   still re-created by that run (the snapshot is read once), `--run-tag` re-creates it on purpose, and a forged extra audit row (possible
   for a role that may insert, an accepted limit of migration 880) refuses a PO that was never booked (fails closed).
