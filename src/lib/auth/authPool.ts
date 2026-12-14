@@ -9,6 +9,7 @@ import pg from 'pg';
 // src/lib/neon.ts having been imported first. See src/lib/pgTypes.ts.
 import '@/lib/pgTypes';
 import { log } from '@/lib/logger';
+import { messageOf } from '@/lib/thrownValue';
 // The pool's numbers live in poolLimits.ts, a pure module, because
 // src/lib/pdf/renderSemaphore.ts derives its own ceilings from them and must
 // not pull `pg` into its graph to read two constants. See that file's header
@@ -46,6 +47,6 @@ export function getAuthPool(): pg.Pool {
     connectionTimeoutMillis: AUTH_POOL_CONNECTION_TIMEOUT_MS,
     idleTimeoutMillis: AUTH_POOL_IDLE_TIMEOUT_MS,
   });
-  _pool.on('error', (err) => log.warn('withAuth pool background error', { message: err.message }, 'Auth'));
+  _pool.on('error', (err) => log.warn('withAuth pool background error', { message: messageOf(err) }, 'Auth'));
   return _pool;
 }

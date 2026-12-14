@@ -7,7 +7,11 @@
  * So a foreign value is SNAPSHOTTED where it enters (`snapshot`): read once, each field in its own try, into our own frozen Error (its
  * message, name and stack as strings, its code and severity as primitives), and never handed on. Our own errors (OwnError) pass as they
  * are: they are told apart by identity (a WeakSet), which no Proxy trap can answer. `told`, `codeOf`, `commandOf`, `severityOf` and
- * `causeOf` read a value without a throw. Generic: no driver is imported here; the Sage migration adds pg's DatabaseError marker
+ * `causeOf` read a value without a throw.
+ *
+ * Named limit (#1967 round 5): these guard against a value whose READS throw or answer differently. A value whose getters deliberately
+ * change our own process (rebind the logger's methods, freeze the request store) is code running in the process, not an unreadable
+ * error; no reader can contain it, and no driver throws one. Generic: no driver is imported here; the Sage migration adds pg's DatabaseError marker
  * (sageTold.ts). A census test refuses a bare read of a thrown value in the files that use these (sageToldCensus.test.ts).
  */
 
@@ -40,10 +44,19 @@ export const told = (err: unknown): string => {
  * value itself, as before. Only the reads here could throw; the logger serialises inside its own try (src/lib/logger.ts) and keeps a
  * nested Error's message and stack, and its Bugsink forward is guarded too, so the raw value is safe to hand on.
  */
-export const loggable = (err: unknown): { message: unknown } | { error: unknown } => {
-  if (once(() => err instanceof Error) !== true) return { error: err };
-  const read = once(() => ({ message: (err as Error).message })); // as it is, a string or not, when it reads; else its told() form
-  return read ?? { message: told(err) };
+export const loggable = (err: unknown): { message: unknown } | { error: unknown } =>
+  once(() => err instanceof Error) === true ? { message: messageOf(err) } : { error: err };
+
+/**
+ * An error's message as log data, never throwing (#1967): an Error's message as it reads (a string or not, as `err.message` logged it),
+ * anything else as its string form (as `String(err)` did); `told()`'s form only when the read throws.
+ */
+export const messageOf = (err: unknown): unknown => {
+  if (once(() => err instanceof Error) === true) {
+    const read = once(() => ({ message: (err as Error).message }));
+    if (read !== undefined) return read.message;
+  }
+  return told(err);
 };
 
 /** A thrown value's `code` (an errno, a SQLSTATE), read inside a try: undefined when it has none or it cannot be read. */

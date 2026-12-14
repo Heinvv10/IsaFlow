@@ -25,7 +25,11 @@ import { describe, expect, it } from 'vitest';
 const ROOT = join(__dirname, '../../../..');
 const DIRS = ['src/modules/accounting/services/sage-migration', 'scripts/sage-migration'];
 // registry.ts and afterCommit.ts get the driver's rejection (B38 (c)); thrownValue.ts is the generic reader (R39r-5)
-const FILES = ['src/lib/rollbackFailed.ts', 'src/lib/mcp/registry.ts', 'src/lib/afterCommit.ts', 'src/lib/thrownValue.ts'];
+const FILES = ['src/lib/rollbackFailed.ts', 'src/lib/mcp/registry.ts', 'src/lib/afterCommit.ts', 'src/lib/thrownValue.ts',
+  // #1967: the transaction and rollback paths, and the pool/client 'error' listeners, read what a driver throws.
+  'src/lib/neon/transaction.ts', 'src/lib/neon/sql.ts', 'src/lib/neon/pool.ts', 'src/lib/als.ts', 'src/lib/transactionRefusal.ts',
+  'src/lib/rateLimitPool.ts', 'src/lib/auth/authPool.ts', 'src/lib/auth/bearerPipeline.ts', 'src/lib/auth/companyOwnTx.ts',
+  'src/lib/auth/impersonationSessions.ts', 'src/lib/auth/migrationAdminPool.ts'];
 const FIXED = ['err', 'e', 'error', 'reason', 'cause', 'raw', 'lost', 'failure', 'waited', 'lookupFailure', 'unlockFailure', 'rollback'];
 /** Where a census is allowed to read a thrown value bare: the readers themselves. */
 const READERS = new Set(['src/lib/thrownValue.ts', 'src/modules/accounting/services/sage-migration/sageTold.ts']);

@@ -9,6 +9,7 @@
  * asks `currentSessionActor()`.
  */
 import { log } from '@/lib/logger';
+import { messageOf } from '@/lib/thrownValue';
 import { sql } from '@/lib/neon';
 import { getPlatformAdminPool, newPlatformAdminClient } from './withPlatformAdmin.pools';
 import { verifyTokenSignature } from './gotrue';
@@ -31,7 +32,7 @@ export async function registerImpersonationSession(input: {
 }): Promise<void> {
   const client = newPlatformAdminClient();
   // A socket error on an idle one-off client is an 'error' event: unhandled, it would crash the process.
-  client.on('error', (err: Error) => log.error('registerImpersonationSession: connection error', { message: err.message }, 'Auth'));
+  client.on('error', (err: Error) => log.error('registerImpersonationSession: connection error', { message: messageOf(err) }, 'Auth'));
   try {
     await client.connect();
     await client.query(

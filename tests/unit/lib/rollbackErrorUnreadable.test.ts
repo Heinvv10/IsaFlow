@@ -15,7 +15,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 
 vi.mock('@/lib/logger', () => ({ log: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() } }));
 
-import { withTransaction, withSavepoint, sql } from '@/lib/neon';
+import { withTransaction, withSavepoint, sql, getPoolForTests } from '@/lib/neon';
 import { als, assertTxUsable } from '@/lib/als';
 import { TransactionRefusal } from '@/lib/transactionRefusal';
 import { log } from '@/lib/logger';
@@ -156,5 +156,28 @@ describe('a failed ROLLBACK TO SAVEPOINT still marks the tx, however unreadable 
     });
     expect((await rejection(sql.transaction([{ text: 'boom', values: [] }] as never)))[0] === orig).toBe(true);
     expect(ctx.txUnusable).toContain('rb failed');
+  });
+});
+
+describe('the pool error listener (#1967 round 5)', () => {
+  it.each(unreadable)('does not throw on %s', (_l, make) => {
+    expect(() => getPoolForTests().emit('error', make())).not.toThrow();
+    expect(log.warn).toHaveBeenCalledWith('pg pool background error', { message: expect.anything() }, 'DB');
+  });
+
+  it('logs a readable message as it is', () => {
+    getPoolForTests().emit('error', new Error('socket hang up'));
+    expect(log.warn).toHaveBeenCalledWith('pg pool background error', { message: 'socket hang up' }, 'DB');
+  });
+});
+
+describe('markTxUnusable logs the original and rollback messages as they read (#1967 round 5)', () => {
+  it('a non-string message is kept as it is', async () => {
+    const message = { sqlstate: '23505' };
+    const orig = new Error('x');
+    Object.defineProperty(orig, 'message', { value: message });
+    enterRequest(async (t) => { if (t.startsWith('ROLLBACK TO')) throw new Error('rb failed'); return { rows: [] }; });
+    await withSavepoint('sp', async () => { throw orig; }).catch(() => undefined);
+    expect(log.error).toHaveBeenCalledWith(expect.stringContaining('ROLLBACK TO SAVEPOINT failed'), { cause: message, rollbackError: 'rb failed' }, 'DB');
   });
 });

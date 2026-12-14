@@ -97,3 +97,16 @@ describe('sql.transaction: an unreadable RELEASE error after a good batch rollba
     );
   });
 });
+
+describe('a readable RELEASE error is logged as it reads, as before (#1967 round 5)', () => {
+  it('a non-string message is kept as it is: withSavepoint and sql.transaction', async () => {
+    const message = { sqlstate: '08006', detail: 'kept' };
+    const make = () => { const e = new Error('x'); Object.defineProperty(e, 'message', { value: message }); return e; };
+    enter(make);
+    await withSavepoint('sp_raw', async () => { throw new Error(ORIGINAL); }).catch(() => undefined);
+    enter(make, 'boom');
+    await sql.transaction([{ text: 'boom', values: [] }] as never).catch(() => undefined);
+    const errors = vi.mocked(log.warn).mock.calls.map((c) => (c[1] as { error: unknown }).error);
+    expect(errors).toEqual([message, message]);
+  });
+});
