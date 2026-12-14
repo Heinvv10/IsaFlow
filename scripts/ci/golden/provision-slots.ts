@@ -65,7 +65,9 @@ async function main(): Promise<void> {
   if (!verifyOnly && !dryRun) assertGoTrueUrl(get('GOTRUE_URL'));
   for (const k of ['GOTRUE_URL', 'SUPABASE_SERVICE_ROLE_KEY', 'GOTRUE_SERVICE_ROLE_KEY']) {
     const v = get(k);
-    if (!v && !verifyOnly && !dryRun) throw new Error(`${k} is not set`);
+    // The GoTrue admin key may be given as either variable (gotrueServiceKey prefers GOTRUE_SERVICE_ROLE_KEY).
+    const alt = k === 'SUPABASE_SERVICE_ROLE_KEY' && Boolean(get('GOTRUE_SERVICE_ROLE_KEY'));
+    if (!v && !alt && !verifyOnly && !dryRun) throw new Error(`${k} is not set`);
     if (v) process.env[k] = v;
   }
   const db = new pg.Client({ connectionString: dbUrl });

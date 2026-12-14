@@ -63,7 +63,8 @@ const nextConfig = {
     return [
       {
         source: '/auth/v1/:path*',
-        destination: `${process.env.GOTRUE_PROXY_ORIGIN || 'http://localhost:7770'}/auth/v1/:path*`,
+        // Dev only: a production build ignores GOTRUE_PROXY_ORIGIN, so a dev .env.local in the build tree cannot redirect it.
+        destination: `${(process.env.NODE_ENV !== 'production' && process.env.GOTRUE_PROXY_ORIGIN) || 'http://localhost:7770'}/auth/v1/:path*`,
       },
       // OAuth discovery (RFC 8414 / 9728) for the MCP connector — clients
       // resolve these before starting the browser OAuth flow.

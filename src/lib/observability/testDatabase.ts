@@ -14,7 +14,7 @@ const SHARED_STACK = { host: '100.96.203.105', port: '7770' };
 const DEV_AUTH_STACK = { host: '100.96.203.105', port: '7791' };
 const LOOPBACK = ['localhost', '127.0.0.1', '[::1]'];
 /** Auth: only the dev stack's (production's GoTrue is refused). Storage still lives on the shared stack, which stays allowed until dev has its own. */
-const AUTH_URL_KEYS: readonly string[] = ['GOTRUE_URL'];
+const AUTH_URL_KEYS: readonly string[] = ['GOTRUE_URL', 'GOTRUE_PROXY_ORIGIN'];
 const STORAGE_URL_KEYS: readonly string[] = ['SUPABASE_URL', 'NEXT_PUBLIC_SUPABASE_URL'];
 
 type Env = Record<string, string | undefined>;
@@ -39,7 +39,8 @@ function authUrlAllowed(raw: string, connected: string, stacks: readonly { host:
     const url = new URL(raw);
     if (url.protocol !== 'http:' || url.username || url.password) return false;
     if (stacks.some((s) => url.hostname === s.host && url.port === s.port)) return true;
-    return connected === CI_DATABASE && LOOPBACK.includes(url.hostname);
+    // Never the shared stack's own port, which is production's GoTrue as seen from this machine.
+    return connected === CI_DATABASE && LOOPBACK.includes(url.hostname) && url.port !== SHARED_STACK.port;
   } catch {
     return false;
   }
@@ -58,6 +59,12 @@ export function isTestDatabaseServer(connected: unknown, env: Env): boolean {
   const authOk = AUTH_URL_KEYS.every((key) => !env[key] || authUrlAllowed(env[key] as string, connected, [DEV_AUTH_STACK]))
     && STORAGE_URL_KEYS.every((key) => !env[key] || authUrlAllowed(env[key] as string, connected, [DEV_AUTH_STACK, SHARED_STACK]));
   return databasesOk && authOk;
+}
+
+/** True when this server's env holds a database URL and every one names a dev or CI database (no query: env only). */
+export function envNamesOnlyTestDatabases(env: Env): boolean {
+  const urls = databaseUrls(env);
+  return urls.length > 0 && urls.every((v) => { const n = databaseName(v); return n !== null && TEST_DATABASES.includes(n); });
 }
 
 /** True when every `*DATABASE_URL` the server holds names `connected`: one database behind all of its pools. */

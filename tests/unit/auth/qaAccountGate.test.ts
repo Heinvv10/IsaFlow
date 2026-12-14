@@ -1,10 +1,8 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { describe, expect, it } from 'vitest';
+import { isQaLoginEmail, qaLoginRefused } from '@/lib/auth/qaAccountGate';
 
-const m = vi.hoisted(() => ({ rows: [] as { isDemo: boolean }[] }));
-vi.mock('@/lib/auth/liveCompanies', () => ({ listLiveCompanyMemberships: async () => m.rows }));
-const { isQaLoginEmail, qaLoginHasRealMembership } = await import('@/lib/auth/qaAccountGate');
-
-beforeEach(() => { m.rows = []; });
+const DEV = { DATABASE_URL: 'postgresql://p@127.0.0.1:5999/isaflow_dev' };
+const PROD = { DATABASE_URL: 'postgresql://p@127.0.0.1:5999/isaflow' };
 
 describe('isQaLoginEmail', () => {
   it.each(['golden-slot-3@isaflow.co.za', 'GOLDEN-SLOT-12@isaflow.co.za', 'golden-qa-w6@isaflow.co.za', 'reporting-qa@isaflow.co.za',
@@ -13,17 +11,18 @@ describe('isQaLoginEmail', () => {
     '%s is not', (e) => expect(isQaLoginEmail(e)).toBe(false));
 });
 
-describe('qaLoginHasRealMembership', () => {
-  it('refuses a QA login with any non-demo company', async () => {
-    m.rows = [{ isDemo: true }, { isDemo: false }];
-    expect(await qaLoginHasRealMembership('u', 'golden-slot-3@isaflow.co.za')).toBe(true);
+describe('qaLoginRefused', () => {
+  it('refuses a QA login on a server that is not dev/CI, whatever it holds', () => {
+    expect(qaLoginRefused('golden-slot-3@isaflow.co.za', PROD)).toBe(true);
+    expect(qaLoginRefused('golden-slot-3@isaflow.co.za', {})).toBe(true);
+    expect(qaLoginRefused('golden-slot-3@isaflow.co.za', { ...DEV, APP_DATABASE_URL: PROD.DATABASE_URL })).toBe(true);
   });
-  it('admits a QA login whose companies are all demo', async () => {
-    m.rows = [{ isDemo: true }];
-    expect(await qaLoginHasRealMembership('u', 'golden-slot-3@isaflow.co.za')).toBe(false);
+  it('admits a QA login on a dev or CI server (it owns non-demo sandbox companies there)', () => {
+    expect(qaLoginRefused('golden-slot-3@isaflow.co.za', DEV)).toBe(false);
+    expect(qaLoginRefused('reporting-qa@isaflow.co.za', { DATABASE_URL: 'postgresql://p@127.0.0.1:5999/isaflow_golden' })).toBe(false);
   });
-  it('never looks at a normal user, whatever their companies', async () => {
-    m.rows = [{ isDemo: false }];
-    expect(await qaLoginHasRealMembership('u', 'hein@isaflow.co.za')).toBe(false);
+  it('never touches a normal user or the Deploy Verification login', () => {
+    expect(qaLoginRefused('hein@isaflow.co.za', PROD)).toBe(false);
+    expect(qaLoginRefused('deploy-verify@isaflow.co.za', PROD)).toBe(false);
   });
 });

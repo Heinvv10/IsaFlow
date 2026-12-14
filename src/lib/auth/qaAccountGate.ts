@@ -1,19 +1,20 @@
 /**
- * Test and QA logins must never reach a real tenant. Until dev had its own GoTrue they were created in the auth service
- * production signs in against, so a test login worked on prod; it saw nothing only while it held no membership. This is
- * the standing rule behind that: a login that carries a QA address and is a member of any company that is not a demo
- * company is refused. (Slot, Deploy Verification and sandbox companies are all `is_demo`.)
+ * Test and QA logins belong to dev and CI. Until dev had its own GoTrue they were created in the auth service production
+ * signs in against, so a test login worked on prod. The rule: a server whose databases are not all dev/CI databases
+ * refuses these logins outright, whatever companies they hold. (Slot, W6 and rubric accounts own non-demo sandbox
+ * companies, so a membership test would lock them out of dev; the Deploy Verification login is not one of these
+ * addresses and is unaffected.) This is defence in depth on the app's own login route: the tenant boundary is still
+ * membership in withAuth, and GoTrue's public /auth/v1 token endpoint does not pass through here.
  */
-import { listLiveCompanyMemberships } from './liveCompanies';
+import { envNamesOnlyTestDatabases } from '@/lib/observability/testDatabase';
 
 const QA_LOGIN = /^(golden-slot-\d+|golden-qa-w6|reporting-qa|reporting-qa-approver)@isaflow\.(co\.za|dev)$/i;
 
 export const isQaLoginEmail = (email: string): boolean => QA_LOGIN.test(email.trim());
 
-/** True when `email` is a QA login that is a member of a real (non-demo) company: it must not sign in. */
-export async function qaLoginHasRealMembership(userId: string, email: string): Promise<boolean> {
-  if (!isQaLoginEmail(email)) return false;
-  return (await listLiveCompanyMemberships(userId)).some((m) => !m.isDemo);
+/** True when `email` is a QA login and this server is not a dev/CI one: it must not sign in. */
+export function qaLoginRefused(email: string, env: Record<string, string | undefined> = process.env): boolean {
+  return isQaLoginEmail(email) && !envNamesOnlyTestDatabases(env);
 }
 
 export const QA_LOGIN_REFUSED = { code: 'INVALID_CREDENTIALS', message: 'Invalid email or password' } as const;

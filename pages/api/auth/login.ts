@@ -11,7 +11,7 @@ import { isActiveUserAccount, SUSPENDED_ACCOUNT_ERROR, type UserAccountRow } fro
 import { pickInitialCompanyId } from '@/lib/auth/liveCompanies';
 import { recordSignInSafely } from '@/lib/auth/recordSignIn';
 import { log } from '@/lib/logger';
-import { qaLoginHasRealMembership, QA_LOGIN_REFUSED } from '@/lib/auth/qaAccountGate';
+import { qaLoginRefused, QA_LOGIN_REFUSED } from '@/lib/auth/qaAccountGate';
 
 const handler: NextApiHandler = async (req, res) => {
   if (req.method !== 'POST') {
@@ -88,9 +88,10 @@ const handler: NextApiHandler = async (req, res) => {
     return res.status(403).json({ success: false, error: { ...SUSPENDED_ACCOUNT_ERROR } });
   }
 
-  // A QA/test login that holds a real company is refused as a wrong password (no standing is revealed).
-  if (await qaLoginHasRealMembership(token.user.id, cleanEmail)) {
-    log.warn('login refused: QA account has a real company membership', { userId: token.user.id, ip }, 'Auth');
+  // A QA/test login on a server that is not dev/CI is refused as a wrong password (no standing is revealed), and counts as one.
+  if (qaLoginRefused(cleanEmail) || qaLoginRefused(token.user.email ?? '')) {
+    await recordFailure(cleanEmail, ip);
+    log.warn('login refused: QA account on a non-test server', { userId: token.user.id, ip }, 'Auth');
     return res.status(401).json({ success: false, error: { ...QA_LOGIN_REFUSED } });
   }
 

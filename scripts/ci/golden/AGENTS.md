@@ -140,7 +140,7 @@ approver's); a refusal there fails and says the approver vars cannot help.
   `busy`, and the job's `runner_name` from `gh api .../actions/runs/<id>/jobs`), and abort if one
   lands mid-run. Runners busy with a pre-slots workflow use Demo and do not matter.
 - Test/QA logins live on `@isaflow.co.za` (`QA_EMAIL_DOMAIN`, `slotEmail`, `W6_EMAIL`, `REPORTING_QA_*` in `slotConfig.ts`),
-  never `@isaflow.dev`: that domain has no DNS records, and these accounts live on the GoTrue shared with production, so
+  never `@isaflow.dev`: that domain has no DNS records, and these accounts live on dev's own GoTrue, so
   whoever registered it could receive their password-reset mail. Accounts created before 2026-11-18 carry the old address;
   `bun scripts/ci/golden/migrate-slot-emails.ts` moves them IN PLACE (same GoTrue id; GoTrue email, `users` row (exactly one),
   slot companies' contact email) and is a DRY RUN unless `--apply` is given; any unknown or misspelt argument is refused.

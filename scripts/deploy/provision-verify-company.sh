@@ -67,6 +67,8 @@ for pair in "OWNER_DATABASE_URL/DATABASE_URL:$DB_URL" "GOTRUE_URL:$GOTRUE" "SUPA
   [ -n "${pair#*:}" ] || { echo "ERROR: ${pair%%:*} not found in ${OWNER_ENV_FILE:-/etc/isaflow/owner.env} or $PROD_ENV" >&2; exit 1; }
 done
 
+# Production's GoTrue takes production's key: a dev GOTRUE_SERVICE_ROLE_KEY in the caller's shell must not override it.
+unset GOTRUE_SERVICE_ROLE_KEY
 VERIFY_COMPANY_DATABASE_URL="$DB_URL" GOTRUE_URL="$GOTRUE" SUPABASE_SERVICE_ROLE_KEY="$KEY" JWT_SECRET="$JWT" SUPABASE_ANON_KEY="$ANON" \
   exec "$BUN" "$REPO_DIR/scripts/deploy/provision-verify-company.ts" \
     --expect-database "${PROVISION_EXPECT_DB:-isaflow}" \

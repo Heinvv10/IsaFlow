@@ -130,7 +130,7 @@ export function assertConnectedToDev(
 /** Throws unless `url` is the GoTrue instance slot users are created in (EXPECTED_GOTRUE_URL), trailing slash aside. */
 export function assertGoTrueUrl(url: string | undefined, expected: string = EXPECTED_GOTRUE_URL): void {
   if ((url ?? '').replace(/\/+$/, '') !== expected) {
-    throw new Error(`refusing to create users: GOTRUE_URL is not the expected instance ${expected} (slot users live in the GoTrue shared with production)`);
+    throw new Error(`refusing to create users: GOTRUE_URL is not the expected instance ${expected} (slot users live in the dev stack's own GoTrue, never production's)`);
   }
 }
 

@@ -63,6 +63,14 @@ describe('the auth and storage services', () => {
     }
   });
 
+  it('GOTRUE_PROXY_ORIGIN is checked like GOTRUE_URL, and loopback never reaches the shared stack\'s port', () => {
+    expect(isTestDatabaseServer('isaflow_dev', { ...dev, GOTRUE_PROXY_ORIGIN: SHARED })).toBe(false);
+    expect(isTestDatabaseServer('isaflow_dev', { ...dev, GOTRUE_PROXY_ORIGIN: STACK })).toBe(true);
+    const ci = { DATABASE_URL: url('isaflow_golden') };
+    expect(isTestDatabaseServer('isaflow_golden', { ...ci, GOTRUE_URL: 'http://localhost:7770/auth/v1' })).toBe(false);
+    expect(isTestDatabaseServer('isaflow_golden', { ...ci, GOTRUE_PROXY_ORIGIN: 'http://127.0.0.1:7770' })).toBe(false);
+  });
+
   it('a loopback service passes only on the CI database', () => {
     const loop = { DATABASE_URL: url('isaflow_golden'), GOTRUE_URL: 'http://127.0.0.1:41999/auth/v1', SUPABASE_URL: 'http://localhost:41998' };
     expect(isTestDatabaseServer('isaflow_golden', loop)).toBe(true);
