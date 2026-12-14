@@ -5,7 +5,7 @@
  */
 import { describe, it, expect } from 'vitest';
 import vm from 'node:vm';
-import { messageOf, messageProp, loggable, told, codeOf } from '@/lib/thrownValue';
+import { messageOf, messageProp, loggable, told, codeOf, UNREADABLE } from '@/lib/thrownValue';
 
 const withMessage = (m: unknown) => { const e = new Error('x'); (e as { message: unknown }).message = m; return e; };
 const xr = vm.runInNewContext('new Error("cross")');
@@ -29,4 +29,14 @@ describe('parity with master expressions', () => {
       if (master !== undefined) expect(told(v)).toBe(master);
     });
   }
+});
+
+describe('messageOf reads an Error\'s message once', () => {
+  it('a getter that throws first and then answers is UNREADABLE, not its second answer', () => {
+    let reads = 0;
+    const e = new Error('x');
+    Object.defineProperty(e, 'message', { get() { reads += 1; if (reads === 1) throw new Error('first'); return 'second'; } });
+    expect(messageOf(e)).toBe(UNREADABLE);
+    expect(reads).toBe(1);
+  });
 });

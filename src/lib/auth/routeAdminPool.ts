@@ -74,8 +74,9 @@ export class RouteAdminPoolTimeoutError extends Error {
 /** pg-pool's own messages for a connect that ran past connectionTimeoutMillis (waiting for a slot, or opening one). */
 const isConnectTimeout = (err: unknown): boolean => {
   if (once(() => err instanceof Error) !== true) return false;
-  // Read and stringified once, never throwing (#1967); String() is what RegExp.test did to a non-string message.
-  const text = once(() => String(messageProp(err)));
+  // Read and stringified once, never throwing (#1967). A template literal is RegExp.test's own ToString: a non-string message
+  // reads as master read it, and a Symbol (which RegExp.test threw on) is no timeout.
+  const text = once(() => `${messageProp(err) as string}`);
   return text !== undefined && /timeout exceeded when trying to connect|connection timeout/i.test(text);
 };
 

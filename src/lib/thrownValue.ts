@@ -66,7 +66,7 @@ export const messageProp = (err: unknown): unknown => {
 export const messageOf = (err: unknown): unknown => {
   if (once(() => err instanceof Error) === true) {
     const read = once(() => ({ message: (err as Error).message }));
-    if (read !== undefined) return read.message;
+    return read !== undefined ? read.message : UNREADABLE; // never read a second time
   }
   return told(err);
 };

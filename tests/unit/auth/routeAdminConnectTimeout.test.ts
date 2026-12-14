@@ -34,6 +34,16 @@ describe('isConnectTimeout on readable Errors, including non-string messages', (
   }
 });
 
+describe('isConnectTimeout on a Symbol message', () => {
+  it('is no timeout (master\'s RegExp.test threw on it); the caller gets its own error back', async () => {
+    const e = new Error('x');
+    Object.defineProperty(e, 'message', { value: Symbol('connection timeout') });
+    h.reject = e;
+    const got = await routeAdminTx('L', async () => 1).catch((x: unknown) => x);
+    expect(got === e).toBe(true);
+  });
+});
+
 describe('isConnectTimeout reads the message once', () => {
   it('a getter that throws first and then says "connection timeout" is not a timeout; the caller gets it back', async () => {
     let reads = 0;
