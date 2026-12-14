@@ -7,10 +7,10 @@
 import { spawn } from 'node:child_process';
 import { chmodSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { createServer, type Server } from 'node:http';
-import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
+import { listenOnDevPort } from '../../helpers/devPortServer';
 
 let server: Server | null = null;
 afterEach(() => new Promise<void>((resolve) => (server ? server.close(() => resolve()) : resolve())));
@@ -26,8 +26,7 @@ async function run(file: string | null, env: Record<string, string>, goldenOut =
     if (req.url !== '/api/health' && !req.headers.cookie) { res.statusCode = 307; res.setHeader('Location', '/login'); } else res.statusCode = 200;
     res.end('ok');
   });
-  await new Promise<void>((r) => server!.listen(0, '127.0.0.1', r));
-  const port = (server.address() as AddressInfo).port;
+  const port = await listenOnDevPort(server);
   const dir = mkdtempSync(path.join(tmpdir(), 'verify-creds-'));
   const seen = path.join(dir, 'golden.txt');
   const bun = path.join(dir, 'bun');
@@ -38,7 +37,7 @@ async function run(file: string | null, env: Record<string, string>, goldenOut =
   if (file !== null) writeFileSync(creds, file, { mode: 0o600 });
   const base = { ...process.env, BUN: bun, VERIFY_SKIP_INTEGRITY: '1', VERIFY_CREDS_FILE: creds, STUB_GOLDEN_OUT: goldenOut } as Record<string, string | undefined>;
   for (const k of [...KEYS, 'VERIFY_ALLOW_BUDGET_SKIP']) delete base[k];
-  const child = spawn('bash', ['scripts/verify-deploy.sh', `http://127.0.0.1:${port}`], { env: { ...base, ...env } });
+  const child = spawn('bash', ['scripts/verify-deploy.sh', `http://localhost:${port}`], { env: { ...base, ...env } });
   let out = '';
   child.stdout.on('data', (d) => { out += d; });
   child.stderr.on('data', (d) => { out += d; });
