@@ -1,5 +1,6 @@
 /** Sessions for the intercompany (1000 + 1002) suites: app_user as withAuth opens one, the table owner, and the exact refusal of a statement. */
 import type { Pool, PoolClient } from 'pg';
+import { restoreTriggerModes } from '../helpers/triggerModes';
 
 async function open(pool: Pool, user: string | null, company: string, role: 'app_user' | 'migration_admin' | null): Promise<PoolClient> {
   const client = await pool.connect();
@@ -65,14 +66,20 @@ export const count = async (q: Pool | PoolClient, text: string, params: unknown[
 export const pairOf = (x: string, y: string) => (x.toLowerCase() < y.toLowerCase() ? [x, y] : [y, x]) as [string, string];
 
 
-/** Run `fn` with one trigger of `table` disabled for the transaction (a superuser's DDL; it is back on at COMMIT). */
+/**
+ * Run `fn` with one trigger of `table` disabled for the transaction (a superuser's DDL), and put back in the mode it was
+ * found in before COMMIT (trg_intercompany_transaction_parties_immutable is ENABLE as migrated: putting it back as
+ * ENABLE ALWAYS changed it for every later suite; triggerModeGuard.ts fails a suite that does).
+ */
 export async function withoutTrigger<T>(pool: Pool, table: string, trigger: string, fn: (q: PoolClient) => Promise<T>): Promise<T> {
   const client = await pool.connect();
   try {
     await client.query('BEGIN');
+    const mode = String((await client.query('SELECT tgenabled::text AS m FROM pg_trigger WHERE tgrelid = $1::regclass AND tgname = $2',
+      [table, trigger])).rows[0]?.m);
     await client.query(`ALTER TABLE ${table} DISABLE TRIGGER ${trigger}`);
     const out = await fn(client);
-    await client.query(`ALTER TABLE ${table} ENABLE ALWAYS TRIGGER ${trigger}`);
+    await restoreTriggerModes(client, [{ rel: table, name: trigger, mode }]);
     await client.query('COMMIT');
     return out;
   } catch (err) {
