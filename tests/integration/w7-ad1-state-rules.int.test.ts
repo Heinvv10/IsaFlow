@@ -218,11 +218,13 @@ describe('the caller\'s role, as the app reads it (M3)', () => {
     await refused(a, run, 'SELECT * FROM payroll_run_reset_off_cycle_draft($1, $2)', [a.company, run], 'PR002', { user });
   });
 
+  // A stored legacy accountant / bookkeeper reads as a manager (normalizeCompanyRole), so it is refused too.
   it.each([
-    ['payroll_run_cancel_regular', 'calculated'],
-    ['payroll_run_cancel_off_cycle', 'offcycle'],
-  ] as const)('%s: a manager is refused (PR002; the cancel route is owner or admin only)', async (definer, kind) => {
-    const user = await asRole('manager');
+    ['payroll_run_cancel_regular', 'calculated', 'manager'], ['payroll_run_cancel_regular', 'calculated', 'accountant'],
+    ['payroll_run_cancel_regular', 'calculated', 'bookkeeper'], ['payroll_run_cancel_off_cycle', 'offcycle', 'manager'],
+    ['payroll_run_cancel_off_cycle', 'offcycle', 'accountant'], ['payroll_run_cancel_off_cycle', 'offcycle', 'bookkeeper'],
+  ] as const)('%s (%s run): a stored %s is refused (PR002; the cancel route is owner or admin only)', async (definer, kind, role) => {
+    const user = await asRole(role);
     const run = await base(kind);
     await refused(a, run, DEFINERS[definer]!.call, kind === 'offcycle' ? [a.company, run, user] : [a.company, run], 'PR002', { user });
   });
