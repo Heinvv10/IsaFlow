@@ -79,11 +79,11 @@ approver's); a refusal there fails and says the approver vars cannot help.
 - Refuses any database but `isaflow_dev` (prod is `isaflow` on the same host:port), by URL
   (path only, no `database`/`dbname` query) and again by `current_database()`, which is the
   real guard.
-- GoTrue is ONE instance for dev and prod (port 7770), pinned as `EXPECTED_GOTRUE_URL`; the
-  provisioner refuses any other. Slot users therefore exist in prod auth with a working
-  password (in `/home/hein/isaflow-ci.env`) and no prod company: they can sign in there and see
-  nothing. That holds only while prod never creates a company for an authenticated user it has no
-  membership for; revisit it if prod ever gains such a path.
+- GoTrue for dev is the dev stack's OWN (`/home/hein/isaflow-dev-supabase`, Kong :7791, its own
+  auth DB and JWT secret), pinned as `EXPECTED_GOTRUE_URL`; the provisioner refuses any other,
+  production's shared one (:7770) included. New slot users are created only in the dev stack; older ones may still sit in production's GoTrue (no production membership) until someone deletes them. The dev
+  app holds `GOTRUE_SERVICE_ROLE_KEY` for it; `SUPABASE_SERVICE_ROLE_KEY` stays the shared
+  stack's, for storage (not yet separated).
 - Setup data only, never transactions: the payroll spec needs 2027-02 empty.
 - Not copied on purpose: `bank_categorisation_rules`, `bank_auto_post_settings`
   (forensic controls). A key into a table that is not copied is nulled or refused,
@@ -140,7 +140,7 @@ approver's); a refusal there fails and says the approver vars cannot help.
   `busy`, and the job's `runner_name` from `gh api .../actions/runs/<id>/jobs`), and abort if one
   lands mid-run. Runners busy with a pre-slots workflow use Demo and do not matter.
 - Test/QA logins live on `@isaflow.co.za` (`QA_EMAIL_DOMAIN`, `slotEmail`, `W6_EMAIL`, `REPORTING_QA_*` in `slotConfig.ts`),
-  never `@isaflow.dev`: that domain has no DNS records, and these accounts live on the GoTrue shared with production, so
+  never `@isaflow.dev`: that domain has no DNS records, and these accounts live on dev's own GoTrue, so
   whoever registered it could receive their password-reset mail. Accounts created before 2026-11-18 carry the old address;
   `bun scripts/ci/golden/migrate-slot-emails.ts` moves them IN PLACE (same GoTrue id; GoTrue email, `users` row (exactly one),
   slot companies' contact email) and is a DRY RUN unless `--apply` is given; any unknown or misspelt argument is refused.

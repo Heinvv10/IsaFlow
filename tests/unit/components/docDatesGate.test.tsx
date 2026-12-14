@@ -88,12 +88,14 @@ const cases: GateCase[] = [
     },
     submit: () => { fireEvent.click(screen.getAllByRole('button', { name: /create quote/i }).at(-1)!); } },
   { page: 'customer-sales-orders (new order)', element: <SalesOrdersIndex />, field: 'Order Date',
-    data: (u) => (u.includes('/customers') ? customers : undefined),
+    // The order modal reads the picked customer's own record (?id=) for its VAT default; Save waits for it.
+    data: (u) => (u.includes('/customers?id=') ? customers[0] : u.includes('/customers') ? customers : undefined),
     ready: async () => {
       await click(/new (sales )?order/i);
       await screen.findByRole('option', { name: 'Acme' });
       change(screen.getAllByRole('combobox')[0]!, 'c1');
       change(await screen.findByPlaceholderText('Item description'), 'Widget');
+      await waitFor(() => expect((screen.getAllByRole('button', { name: /create sales order/i }).at(-1) as HTMLButtonElement).disabled).toBe(false));
     },
     submit: () => click(/create sales order/i) },
   { page: 'delivery-notes/new', required: true, element: <DeliveryNoteNew />, field: 'Delivery Date',

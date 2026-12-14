@@ -29,7 +29,7 @@ keep their numbers, then each gets its Sage PDF attached.
 | Which table | `purchase_orders` / `po_items`: what the PO pages, budgets (committed), the bill-to-PO link and the documents read. `supplier_purchase_orders` is a separate legacy pair that none of them read. |
 | Number | Taken as sent. In-batch repeats are refused. A number already on another PO of the company refuses the batch, so a number is never reissued. |
 | Re-run | Idempotent on (external_system, external_ref), **in any status**: a cancelled Sage PO sent again is the same PO, not a duplicate. A match comes back `already_existed`, with `payload_differs` when its number, date or total differ. Nothing is changed. |
-| Status | `draft`; `open` = `approved`; `billed` = **`closed`** (new); `cancelled`. Sage mapping: Pending/Overdue → open, Invoiced → billed, Cancelled → cancelled. `partially_received` / `received` are refused: they come from goods receipts, and none exist for imported POs. |
+| Status | `draft`; `open` = `approved`; `billed` = **`closed`** (new); `cancelled`. Sage mapping (the Sage migration): Pending/Overdue → draft (unapproved; a person approves it in IsaFlow), Invoiced → billed, Cancelled → cancelled. `open` remains available to other callers. `partially_received` / `received` are refused: they come from goods receipts, and none exist for imported POs. |
 | Invoiced POs must not be committed | A new status, `closed`. Committed spend (`COMMITTING_PO_STATUSES`), the bill-line link list, the bank-match payable list and the unmatched list are all allowlists without it. Edit, cancel and delete accept only other statuses, so a closed PO is read-only. Mapping Invoiced to `received` would have counted every Invoiced PO as open commitment, because the Sage bills are not linked by `po_item_id`. |
 | Open POs and the budget | An open PO is approved through the same check the Approve action runs (channel `mcp`, company budget lock held once). Under block, an over-budget PO refuses the batch, so the import is no way around the control. Under warn, `budget_warnings` are returned. No `refused` event is recorded: the PO it would name was rolled back (954's FK trigger). |
 | Amounts | Lines may send the source's own `line_total` / `tax_amount` (Sage Exclusive/Tax), stored as sent. A line amount may be below quantity × unit price (a discount) and above it by at most 0.5% (or a cent): a source price truncated on an inclusive document fits, while Sage's VAT-inclusive Total sent as Exclusive (15% over) is refused. VAT must agree with the line within 2 c. Otherwise amounts are computed: exclusive, or `inclusive: true` rounding as an inclusive document does. `expected_totals` must equal the lines' sums to the cent. Quantity has at most 2 decimals; a line and a PO total stay within NUMERIC(15,2). |
@@ -43,8 +43,9 @@ keep their numbers, then each gets its Sage PDF attached.
 
 - **Linking POs to bills:** nothing links imported POs to the Sage bills. Closed POs are kept out of committed spend
   by their status. `quantity_received` / `quantity_invoiced` stay 0.
-- **Partly invoiced POs:** a Sage PO partly invoiced and imported as open counts in full as committed, while its Sage
-  bills also count as actual, until a person closes or cancels it.
+- **Partly invoiced POs:** a Sage PO partly invoiced is imported as a draft by the Sage migration (it commits nothing); once a
+  person approves it, it counts in full as committed while its Sage bills also count as actual, until a person closes or cancels it.
+  A caller that sends it as open gets that from the start.
 - **Re-runs never update:** a stored PO is never changed by a re-run. A changed number, date, total or status shows in
   `differences` (`payload_differs: true`) and must be fixed in the app. Closing an approved PO has no tool and no app
   action (Cancel makes it cancelled); that is a follow-up if Sage POs move from Pending to Invoiced after the load.

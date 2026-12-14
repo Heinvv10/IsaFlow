@@ -1,0 +1,58 @@
+{
+  "id": "fw1-weekly-travel-3701-80pct-taxed",
+  "source": "sars-guide:PAYE-GEN-01-G21 (2027) Rev 1 p. 4 (80/20 travel allowance) and p. 13 (UIF); PAYE-GEN-01-G01-A01 Weekly Tax Deduction Tables 2027; PAYE-GEN-01-G02 Rev 16 p. 5-6",
+  "sourceRef": "https://www.sars.gov.za/wp-content/uploads/Ops/Guides/PAYE-GEN-01-G21-Guide-for-Employers-iro-Employees-Tax-for-2027-External-Guide.pdf ; https://www.sars.gov.za/wp-content/uploads/Docs/PAYE/Tables/tables2026/PAYE-GEN-01-G01-A01-Weekly-Tax-Deduction-Tables-2027-External-Annexure.pdf ; https://www.sars.gov.za/paye-gen-01-g02-guide-for-employers-in-respect-of-fringe-benefits-external-guide (Rev 16, 08-04-2026, sha256 228481ad...1888d)",
+  "notes": "FW1 (wave 7, W22 part 1). Weekly R7,000 salary plus a R1,500 weekly fixed travel allowance (3701), under 65, the tax year's first weekly period (no priors: n = 1). The allowance row is the period's amount (an amount entered for a weekly employee is the period's; SARS PAYE-GEN-01-G02 Rev 16 p. 5-6: accrued at the same intervals as cash pay): nothing is converted. Business use below 80% (or not certified): 80% of it is remuneration for PAYE (G21 (2027) Rev 1 p. 4 'Travelling allowance'): R1,200.00. Taxable 7,000 + 1,200.00 = 8,200.00; x 52 = 426,400.00; tax (G21 p. 4 brackets) = 93,421.0000; less R17 820 = 75,601.0000; / 52 = 1,453.8654 -> 1,453.87. UIF 1% of the salary (the allowance is not UIF-flagged) = 70.00 each side (G21 p. 13). SDL: the SDL-flagged 3701 counts at its PAYE share: 1% x 8,200.00 = 82.00. Net = R8,500 cash - PAYE 1,453.87 - UIF 70.00 = 6,976.13. Hand-computed, not read from the engine.",
+  "input": {
+    "period": {
+      "year": 2026,
+      "month": 3,
+      "frequency": "weekly",
+      "periodStart": "2026-03-02",
+      "periodEnd": "2026-03-08",
+      "runKind": "regular"
+    },
+    "taxYear": 2027,
+    "employee": {
+      "dateOfBirth": "1986-01-01",
+      "startDate": "2020-03-01",
+      "taxStatus": "statutory",
+      "uifExcluded": false,
+      "medicalAidMainMember": false,
+      "medicalAidDependantsCount": 0,
+      "s18aReceiptHeld": false
+    },
+    "employerAnnualRemuneration": 10000000,
+    "components": [
+      {
+        "code": "3601",
+        "name": "Basic salary",
+        "type": "earning",
+        "amount": 7000,
+        "taxable": true,
+        "uif": true,
+        "sdl": true
+      },
+      {
+        "code": "3701",
+        "name": "Travel allowance",
+        "type": "earning",
+        "amount": 1500,
+        "taxable": true,
+        "uif": false,
+        "sdl": true
+      }
+    ],
+    "unmodelled": {
+      "travelBusinessUseAtLeast80Pct": false
+    }
+  },
+  "expected": {
+    "paye": 1453.87,
+    "uifEmployee": 70.0,
+    "uifEmployer": 70.0,
+    "sdl": 82.0,
+    "net": 6976.13
+  },
+  "expectedWarnings": []
+}

@@ -95,8 +95,8 @@ export async function main(args: ResolvedArgs, io: Io): Promise<number> {
   assertDevDatabaseUrl(dbUrl);
   const gotrueUrl = get('GOTRUE_URL');
   assertGoTrueUrl(gotrueUrl);
-  const serviceKey = get('SUPABASE_SERVICE_ROLE_KEY');
-  if (!serviceKey) throw new Error('SUPABASE_SERVICE_ROLE_KEY is not set');
+  const serviceKey = get('GOTRUE_SERVICE_ROLE_KEY') ?? get('SUPABASE_SERVICE_ROLE_KEY');
+  if (!serviceKey) throw new Error('GOTRUE_SERVICE_ROLE_KEY (or SUPABASE_SERVICE_ROLE_KEY) is not set');
   const gt = io.useGoTrue(gotrueUrl!, serviceKey);
 
   const db = await io.connect(dbUrl);
@@ -183,7 +183,7 @@ if (process.argv[1]?.endsWith('migrate-slot-emails.ts')) {
   const io: Io = {
     processEnv: process.env,
     connect: async (url) => { const c = new pg.Client({ connectionString: url }); await c.connect(); return c as unknown as Db & { end(): Promise<void> }; },
-    useGoTrue: (url, key) => { process.env.GOTRUE_URL = url; process.env.SUPABASE_SERVICE_ROLE_KEY = key; return realGoTrueOps(); },
+    useGoTrue: (url, key) => { process.env.GOTRUE_URL = url; process.env.GOTRUE_SERVICE_ROLE_KEY = key; return realGoTrueOps(); },
     say: (line) => { process.stdout.write(`${line}\n`); },
     error: (line) => { process.stderr.write(`${line}\n`); },
   };

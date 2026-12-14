@@ -66,4 +66,13 @@ export interface ComponentBreakdownItem {
   dbMemberRetired?: true;
   /** W29: the row paid this share of its period (payrollRecurringShare); the payslip line prints it. */
   share?: RecurringShare;
+  /**
+   * FW1: a weekly / fortnightly vehicle benefit, as costed (UNVERIFIED): pay-day slot k of periodsInYear carries
+   * C(min(k, P)) - C(min(k - 1, P)), C(x) = round2(monthlyValue x 12 x x / P); nil past P (fringeBenefits.vehiclePeriodBenefit).
+   */
+  monthlyValue?: number;
+  periodsInYear?: number;
+  payDaySlot?: number;
+  /** FW1 round 3: the run that already carries payDaySlot for the employee, so this item is nil (vehicleSlotHeld). */
+  payDaySlotHeldBy?: string;
 }

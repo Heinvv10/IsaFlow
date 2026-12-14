@@ -5,9 +5,9 @@
  *   DocumentNumber                         po_number (honoured exactly) and external_document_number
  *   ID                                     external_ref (external_system "sage"): the idempotency key of the row
  *   Date / DeliveryDate                    order_date / delivery_date
- *   Status                                 status (sagePoStatus: Pending, Overdue -> open; Invoiced -> billed; Cancelled -> cancelled)
+ *   Status                                 status (sagePoStatus: Pending, Overdue -> draft by OPEN_SAGE_PO_IMPORTED_AS; Invoiced -> billed; Cancelled -> cancelled)
  *   Reference                              reference
- *   "Sage status: <Status>" + Comments     notes (the Sage status is not otherwise kept: Overdue and Pending are both open)
+ *   "Sage status: <Status>" + Comments     notes (the Sage status is not otherwise kept: Overdue and Pending go in alike)
  *   Exclusive / Tax / Total                expected_totals subtotal / tax_amount / total (checked to the cent by the tool)
  *   SupplierId / SupplierName              supplier_id (resolved by the runner: external ref, else exact name)
  *   Lines[].Description                    description; when the line names an item that is imported and active (or present, owned and
@@ -19,7 +19,8 @@
  *   Lines[].TaxPercentage or TaxTypeId     tax_rate
  *   Lines[].Exclusive / Tax                line_total / tax_amount (the source's own figures)
  *   (option --po-gl-account)               gl_account_id on every line: the expense account the budget check judges them on; with none a
- *                                          line is "No budget" (not judged; under the block policy the plan refuses an approved PO with none)
+ *                                          line is "No budget" (not judged; under the block policy the plan refuses an approved PO with none,
+ *                                          which happens only when OPEN_SAGE_PO_IMPORTED_AS is 'open': a draft is never refused for it)
  *
  */
 import type { SagePurchaseOrder } from './sageExportTypes';
