@@ -150,7 +150,9 @@ describe('the customer invoice digest', () => {
 });
 
 describe('the customer invoice authors', () => {
-  it('are the creator (a uuid created_by) plus every stamped editor; a non-uuid creator adds nobody', async () => {
+  // Since 1064 (wave 7 AAb) the authors are text[]: any creator is named as stored (865 named a uuid-shaped one only, lower
+  // case); the decide compares them lowered (w7-aab-actor-columns-text).
+  it('are the creator, as stored, plus every stamped editor; a non-uuid creator is an author too', async () => {
     const c = await company();
     const inv = await plantInvoice(pool, c, user);
     await pool.query('UPDATE customer_invoices SET content_authors = ARRAY[$2::UUID] WHERE id = $1', [inv.id, other]);
@@ -158,9 +160,9 @@ describe('the customer invoice authors', () => {
       "SELECT approval_document_authors($1,'customer_invoice',$2)::TEXT[] AS a", [c, inv.id])).rows[0].a as string[] | null;
     expect((await authors())?.sort()).toEqual([user, other].sort());
     await pool.query("UPDATE customer_invoices SET created_by = 'system' WHERE id = $1", [inv.id]);
-    expect(await authors()).toEqual([other]);
+    expect((await authors())?.sort()).toEqual([other, 'system'].sort());
     await pool.query('UPDATE customer_invoices SET created_by = upper($2) WHERE id = $1', [inv.id, user]);
-    expect((await authors())?.sort()).toEqual([user, other].sort());
+    expect((await authors())?.sort()).toEqual([user.toUpperCase(), other].sort());
   });
 });
 
@@ -188,7 +190,8 @@ describe('the earlier branches are unchanged', () => {
     try {
       await client.query(asDefinedIn862('approval_document_digest', 'r035_digest_862'));
       await client.query(asDefinedIn862('approval_document_digest', 'r035_digest_865', '865_customer_invoice_approval_enforcement.sql'));
-      await client.query(asDefinedIn862('approval_document_authors', 'r035_authors_862'));
+      // 862's body verbatim; only its result type follows the columns 1064 turned to text[].
+      await client.query(asDefinedIn862('approval_document_authors', 'r035_authors_862').replace(') RETURNS pg_catalog.uuid[]', ') RETURNS pg_catalog.text[]'));
       for (const [type, id] of [['supplier_invoice', bill.id], ['customer_credit_note', customerNote.id],
         ['supplier_credit_note', supplierNote.id]] as const) {
         const { rows: [r] } = await client.query(

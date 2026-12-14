@@ -11,7 +11,7 @@
 --   approval_requests.requested_by, decided_by, past_requesters (uuid[] -> text[]) and content_authors;
 --   every content_authors uuid[] (customer_invoices, customer_quotes, customer_sales_orders, gl_journal_entries,
 --     recurring_transaction_templates, time_entries besides the tables above) and suppliers / gl_accounts
---     .bank_details_setters, each '{}' default re-typed (a type change would keep '{}'::uuid[]). An author array
+--     .bank_details_setters, each existing '{}' default re-typed (a type change would keep '{}'::uuid[]). An author array
 --     cannot stay uuid[] once a creator column is TEXT: approval_add_author(content_authors, created_by) would drop or
 --     refuse a non-UUID maker.
 -- Functions: approval_add_author gains (text[], text) and (text[], uuid); the (uuid[], uuid) original stays for the old
@@ -128,10 +128,9 @@ ALTER TABLE public.suppliers
   ALTER COLUMN bank_details_setters DROP DEFAULT,
   ALTER COLUMN bank_details_setters TYPE TEXT[] USING bank_details_setters::text[],
   ALTER COLUMN bank_details_setters SET DEFAULT '{}'::text[];
+-- gl_accounts.bank_details_setters has no default (922b: nullable, NULL until a paying-account edit), so none is added.
 ALTER TABLE public.gl_accounts
-  ALTER COLUMN bank_details_setters DROP DEFAULT,
-  ALTER COLUMN bank_details_setters TYPE TEXT[] USING bank_details_setters::text[],
-  ALTER COLUMN bank_details_setters SET DEFAULT '{}'::text[];
+  ALTER COLUMN bank_details_setters TYPE TEXT[] USING bank_details_setters::text[];
 
 -- The author set on text. The (uuid[], uuid) original (712) stays: the old colour's practice copy still passes a uuid[].
 CREATE OR REPLACE FUNCTION public.approval_add_author(p_authors pg_catalog.text[], p_user pg_catalog.text)

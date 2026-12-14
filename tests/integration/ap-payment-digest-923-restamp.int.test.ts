@@ -31,27 +31,37 @@ const u = { a: '', b: '' };
 const { r, eft, fixture, approve, changeBank, storedDigest } = digestKit(pool, u, tokens, companies);
 
 const SQL_DIR = 'scripts/migrations/sql';
-const MIGRATION = readFileSync(`${SQL_DIR}/923_payment_digest_payee_name_originator.sql`, 'utf8');
-/** One CREATE OR REPLACE FUNCTION statement, as a migration file defines it. */
+/**
+ * 1064 (wave 7 AAb) turned the author arrays to text[], so an authors function declared uuid[] (867's, 923's) no longer
+ * replaces the live one (42P13) nor compiles against the columns. Their bodies run verbatim; only the result type
+ * follows the columns.
+ */
+const onText = (statement: string) => {
+  if (statement.split(') RETURNS pg_catalog.uuid[]').length !== 2) throw new Error('expected one uuid[] authors function');
+  return statement.replace(') RETURNS pg_catalog.uuid[]', ') RETURNS pg_catalog.text[]');
+};
+const MIGRATION = onText(readFileSync(`${SQL_DIR}/923_payment_digest_payee_name_originator.sql`, 'utf8'));
+/** One function statement, as a migration file defines it, as a CREATE OR REPLACE (1064 DROPs and CREATEs some). */
 function definition(file: string, fn: string): string {
   const text = readFileSync(`${SQL_DIR}/${file}`, 'utf8');
-  const from = text.indexOf(`CREATE OR REPLACE FUNCTION public.${fn}(`);
+  const replace = text.indexOf(`CREATE OR REPLACE FUNCTION public.${fn}(`);
+  const from = replace >= 0 ? replace : text.indexOf(`CREATE FUNCTION public.${fn}(`);
   const to = text.indexOf('\n$$;', from);
   if (from < 0 || to < 0) throw new Error(`${fn} not found in ${file}`);
-  return text.slice(from, to + 4);
+  return text.slice(from, to + 4).replace(/^CREATE FUNCTION /, 'CREATE OR REPLACE FUNCTION ');
 }
 const OLD_CONTENT = definition('867_supplier_payment_approval_enforcement.sql', 'approval_supplier_payment_content');
 const OLD_DIGEST = definition('874_customer_invoice_line_revenue_coding.sql', 'approval_document_digest');
-const OLD_AUTHORS = definition('867_supplier_payment_approval_enforcement.sql', 'approval_supplier_payment_authors');
+const OLD_AUTHORS = onText(definition('867_supplier_payment_approval_enforcement.sql', 'approval_supplier_payment_authors'));
 /**
  * The pay_run wrappers as they stand today: only these three functions, never the rest of their migrations (951 stamps
- * payroll rows database-wide). approval_document_authors was last re-created by 999w (prepared_by is TEXT there, and
- * 951's body no longer compiles against it); approval_request_document_facts by 999x (an off-cycle run's reference
- * names its kind and pay date, wave 6 OC).
+ * payroll rows database-wide). approval_document_authors was last re-created by 1064 (text[]; 999w before it, as
+ * prepared_by is TEXT, and 951's body no longer compiles against it); approval_request_document_facts by 999x (an
+ * off-cycle run's reference names its kind and pay date, wave 6 OC).
  */
 const CURRENT_APPROVAL_WRAPPERS = ([
   ['951_pay_run_approval.sql', 'approval_document_digest'],
-  ['999w_actor_ids_text.sql', 'approval_document_authors'],
+  ['1064_ap_ar_actor_columns_text.sql', 'approval_document_authors'],
   ['999x_payroll_off_cycle_runs.sql', 'approval_request_document_facts'],
 ] as const).map(([file, fn]) => definition(file, fn));
 
