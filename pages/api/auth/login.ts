@@ -1,6 +1,6 @@
 // pages/api/auth/login.ts
 import type { NextApiHandler } from 'next';
-import { signIn } from '@/lib/auth/gotrue';
+import { signIn, logout } from '@/lib/auth/gotrue';
 import { respondToAuthOutage } from '@/lib/auth/authUpstream';
 import { listFactors, GotrueMfaError } from '@/lib/auth/gotrue-mfa';
 import { setAuthCookies, setActiveCompanyCookie, setOnboardingDoneCookie, setPendingMfaCookie, setPendingRememberCookie } from '@/lib/auth/cookies';
@@ -11,6 +11,7 @@ import { isActiveUserAccount, SUSPENDED_ACCOUNT_ERROR, type UserAccountRow } fro
 import { pickInitialCompanyId } from '@/lib/auth/liveCompanies';
 import { recordSignInSafely } from '@/lib/auth/recordSignIn';
 import { log } from '@/lib/logger';
+import { qaLoginRefused, QA_LOGIN_REFUSED } from '@/lib/auth/qaAccountGate';
 
 const handler: NextApiHandler = async (req, res) => {
   if (req.method !== 'POST') {
@@ -60,6 +61,15 @@ const handler: NextApiHandler = async (req, res) => {
       });
     }
     return res.status(401).json({ success: false, error: { code: 'INVALID_CREDENTIALS', message: 'Invalid email or password' } });
+  }
+
+  // A QA/test login on a server that is not dev/CI is refused as a wrong password (no standing is revealed), and counts as one.
+  if (qaLoginRefused(cleanEmail) || qaLoginRefused(token.user.email ?? '')) {
+    // The password was right, so GoTrue issued a session: end it first, whatever else fails, then count the failure.
+    await logout(token.access_token, 'local').catch(() => undefined);
+    await recordFailure(cleanEmail, ip);
+    log.warn('login refused: QA account, and not every *DATABASE_URL of this server names isaflow_dev or isaflow_golden', { userId: token.user.id, ip }, 'Auth');
+    return res.status(401).json({ success: false, error: { ...QA_LOGIN_REFUSED } });
   }
 
   // Account-standing gate. Placed AFTER signIn (so we only ever reveal
