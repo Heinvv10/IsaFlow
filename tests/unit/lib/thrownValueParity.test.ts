@@ -40,3 +40,35 @@ describe('messageOf reads an Error\'s message once', () => {
     expect(reads).toBe(1);
   });
 });
+
+
+/** A Proxy over an Error that counts prototype reads; `protos` scripts each getPrototypeOf answer ('throw' or a prototype). */
+function flipping(protos: Array<object | null | 'throw'>, message = 'm') {
+  const reads = { proto: 0, message: 0 };
+  const p = new Proxy(new Error(message), {
+    getPrototypeOf() { const a = protos[Math.min(reads.proto, protos.length - 1)]; reads.proto += 1; if (a === 'throw') throw new Error('proto'); return a; },
+    get(t, k, r) { if (k === 'message') reads.message += 1; return Reflect.get(t, k, r); },
+  });
+  return { p, reads };
+}
+
+describe('#1967: messageOf and loggable ask instanceof once per call (round-10 breaker): each helper reads a value at most once per call', () => {
+  it('messageOf reads the prototype once when the first read throws', () => {
+    const { p, reads } = flipping(['throw', Error.prototype], 'second answer');
+    const got = messageOf(p);
+    expect(got).not.toBe('second answer');
+    expect(reads.proto).toBe(1);
+  });
+  it('messageOf reads the prototype once for a non-Error answer', () => {
+    const { p, reads } = flipping([Object.prototype, Error.prototype], 'second answer');
+    const got = messageOf(p);
+    expect(got).not.toBe('second answer');
+    expect(reads.proto).toBe(1);
+  });
+  it('loggable reads the prototype once', () => {
+    const { p, reads } = flipping([Error.prototype, Object.prototype, Error.prototype], 'm');
+    const got = loggable(p);
+    expect(got).toEqual({ message: 'm' });
+    expect(reads.proto).toBe(1);
+  });
+});

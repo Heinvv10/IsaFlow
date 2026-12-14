@@ -188,3 +188,18 @@ describe('markTxUnusable logs the original and rollback messages as they read (#
     expect(log.error).toHaveBeenCalledWith(expect.stringContaining('ROLLBACK TO SAVEPOINT failed'), { cause: message, rollbackError: 'rb failed' }, 'DB');
   });
 });
+
+describe('markTxUnusable reads each error once (#1967 round 10)', () => {
+  it('an unreadable original is marked and logged, and the text and the log agree', async () => {
+    let reads = 0;
+    const orig = new Error('x');
+    Object.defineProperty(orig, 'message', { get() { reads += 1; if (reads === 1) throw new Error('first'); return 'SECOND'; } });
+    const ctx = enterRequest(async (t) => { if (t.startsWith('ROLLBACK TO')) throw new Error('rb failed'); return { rows: [] }; });
+    await withSavepoint('sp', async () => { throw orig; }).catch(() => undefined);
+    expect(reads).toBe(1);
+    expect(ctx.txUnusable).not.toContain('SECOND');
+    const call = vi.mocked(log.error).mock.calls.find((c) => String(c[0]).includes('marked unusable'));
+    expect(call?.[1]).toEqual({ cause: expect.any(String), rollbackError: 'rb failed' });
+    expect(ctx.txUnusable).toContain(String((call?.[1] as { cause: string }).cause));
+  });
+});

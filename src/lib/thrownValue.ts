@@ -45,8 +45,10 @@ export const told = (err: unknown): string => {
  * value itself, as before. Only the reads here could throw; the logger serialises inside its own try (src/lib/logger.ts) and keeps a
  * nested Error's message and stack, and its Bugsink forward is guarded too, so the raw value is safe to hand on.
  */
-export const loggable = (err: unknown): { message: unknown } | { error: unknown } =>
-  once(() => err instanceof Error) === true ? { message: messageOf(err) } : { error: err };
+export const loggable = (err: unknown): { message: unknown } | { error: unknown } => {
+  const isError = once(() => err instanceof Error); // asked once; messageText reuses the answer
+  return isError === true ? { message: messageText(err, isError) } : { error: err };
+};
 
 /**
  * A value's `message` property as log data, never throwing (#1967): what a bare `err.message` read gave (undefined for a string, the
@@ -63,12 +65,15 @@ export const messageProp = (err: unknown): unknown => {
  * An error's message as log data, never throwing (#1967): an Error's message as it reads (a string or not, as `err.message` logged it),
  * anything else as its string form (as `String(err)` did); `told()`'s form only when the read throws.
  */
-export const messageOf = (err: unknown): unknown => {
-  if (once(() => err instanceof Error) === true) {
-    const read = once(() => ({ message: (err as Error).message }));
-    return read !== undefined ? read.message : UNREADABLE; // never read a second time
-  }
-  return told(err);
+export const messageOf = (err: unknown): unknown => messageText(err, once(() => err instanceof Error));
+
+/** messageOf given the one `instanceof Error` answer (undefined when asking threw): each part of the value is read at most once. */
+const messageText = (err: unknown, isError: boolean | undefined): unknown => {
+  if (isError === undefined) return UNREADABLE;
+  const read = isError
+    ? once(() => ({ message: (err as Error).message }))
+    : once(() => ({ message: String(err) }));
+  return read !== undefined ? read.message : UNREADABLE;
 };
 
 /** A thrown value's `code` (an errno, a SQLSTATE), read inside a try: undefined when it has none or it cannot be read. */

@@ -1,7 +1,7 @@
 // src/lib/als.ts
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { log } from '@/lib/logger';
-import { messageOf, told } from '@/lib/thrownValue';
+import { messageOf, once, UNREADABLE } from '@/lib/thrownValue';
 import type { PoolClient } from 'pg';
 
 /** The usage quotas a request can be given back: AI calls and emails. */
@@ -103,13 +103,14 @@ export function markTxUnusable(original: unknown, rollbackErr: unknown): void {
   try {
     const store = als.getStore();
     if (!store) return;
-    // told() never throws: an unreadable error must still mark the tx, not skip it (#1967).
-    const causeText = told(original);
-    const why = told(rollbackErr);
-    store.txUnusable = `${causeText} (and ROLLBACK TO SAVEPOINT then failed: ${why})`;
+    // Each error read once, never throwing (#1967): an unreadable one still marks the tx, and the text and the log agree.
+    const cause = messageOf(original);
+    const why = messageOf(rollbackErr);
+    const text = (v: unknown): string => once(() => String(v)) ?? UNREADABLE;
+    store.txUnusable = `${text(cause)} (and ROLLBACK TO SAVEPOINT then failed: ${text(why)})`;
     log.error(
       'ROLLBACK TO SAVEPOINT failed — request transaction marked unusable',
-      { cause: messageOf(original), rollbackError: messageOf(rollbackErr) },
+      { cause, rollbackError: why },
       'DB',
     );
   } catch {
