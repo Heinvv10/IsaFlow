@@ -120,37 +120,13 @@ it('Including VAT sends the price as entered with amountsAre inclusive; the tota
   expect([body.amountsAre, body.lines[0]!.unitPrice, body.lines[0]!.vatType]).toEqual(['inclusive', 230, 'standard']);
 });
 
-it('Including VAT warns BEFORE Create that the quote converts to an invoice, not a sales order; Excluding does not', async () => {
+it('no pricing mode or exempt line warns that the quote cannot become a sales order (migration 1064 lifted both refusals)', async () => {
   renderPage('bi-monthly');
-  await openAndFill('100');
-  const notice = /converts to an invoice, not a sales order/;
-  expect(within(dialog()).queryByText(notice)).toBeNull();
-  await pickOption('Amounts are', /Including VAT/);
-  const shown = within(dialog()).getByText(notice);
-  expect(shown.closest('[role="status"]')).toBeTruthy(); // announced as it appears
-  expect(shown.textContent).toMatch(/no exempt lines/); // the server also refuses an exempt line
-  expect(posts()).toHaveLength(0); // before Create is pressed
-  await pickOption('Amounts are', /Excluding VAT/);
-  expect(within(dialog()).queryByText(notice)).toBeNull();
-});
-
-it('Excluding VAT with an exempt customer: warns BEFORE Create that the exempt line converts to an invoice, not a sales order', async () => {
-  renderPage('bi-monthly');
-  await openAndFill('100', 'c2'); // the customer's default makes line 1 exempt; the mode stays Excluding VAT
-  const notice = /Line 1 is exempt from VAT, so this quote converts to an invoice, not a sales order/;
-  const shown = within(dialog()).getByText(notice);
-  expect(shown.closest('[role="status"]')).toBeTruthy();
-  expect(posts()).toHaveLength(0);
-  await pickType(1, /^Standard/); // its own type now: no exempt line is sent, so no warning
-  expect(within(dialog()).queryByText(notice)).toBeNull();
-  addLine('Rent', '50', 2); // a new line follows the exempt default again
-  expect(within(dialog()).getByText(/Line 2 is exempt from VAT/)).toBeTruthy();
-});
-
-it('a standard customer in Excluding VAT: no sales-order warning at all', async () => {
-  renderPage('bi-monthly');
-  await openAndFill('100');
+  await openAndFill('100', 'c2'); // the customer's default makes line 1 exempt
   expect(within(dialog()).queryByText(/not a sales order/)).toBeNull();
+  await pickOption('Amounts are', /Including VAT/);
+  expect(within(dialog()).queryByText(/not a sales order/)).toBeNull();
+  expect(within(dialog()).queryByText(/sales order/i)).toBeNull();
 });
 
 it('a company not registered for VAT: no VAT column or "Amounts are", untyped lines, exclusive', async () => {

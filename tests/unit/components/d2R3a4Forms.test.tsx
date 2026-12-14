@@ -234,6 +234,8 @@ describe('customer sales orders', () => {
     let written = false;
     vi.mocked(apiFetch).mockImplementation(async (url, init) => {
       if (isWrite(init)) { written = true; return write(); }
+      // The order modal reads the picked customer's own record (?id=) for its VAT default.
+      if (String(url).includes('/customers?id=')) return ok(CUSTOMER);
       if (String(url).includes('/customers')) return ok([CUSTOMER]);
       return written ? list() : ok({ orders: [ORDER], total: 1 });
     });
@@ -271,6 +273,8 @@ describe('customer sales orders', () => {
     await screen.findByRole('option', { name: 'D2 Customer' });
     fireEvent.change(screen.getAllByRole('combobox').find((s) => s.querySelector('option[value="c1"]'))!, { target: { value: 'c1' } });
     fireEvent.change(screen.getByPlaceholderText('Item description'), { target: { value: 'D2 item' } });
+    // Save waits while the picked customer's VAT default is read (SalesOrderModal: useCustomerLookup).
+    await waitFor(() => expect((screen.getByRole('button', { name: /Create Sales Order/ }) as HTMLButtonElement).disabled).toBe(false));
   };
 
   it('create modal: a refused create shows the server message and stays open', async () => {
