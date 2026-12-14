@@ -20,6 +20,7 @@ import { assertDisposable } from './mfa-impersonation-postgres.helpers';
 import { createUser, plantBill, plantRule, sign } from './r035-approval.helpers';
 import { cleanupPr2, dataOf, enforce, messageOf, postableCompany, routes } from './r035-pr2.helpers';
 import { asRole, decideFn, outcome, rebindFn, requestRow } from './r035-n1.helpers';
+import { suspendCaseTwinIndex } from './caseTwinIndex.helpers';
 
 assertDisposable();
 const pool = new Pool({ connectionString: process.env.DATABASE_URL });
@@ -208,17 +209,24 @@ describe('a stored requester is canonical (1065: case-twin actor confusion)', ()
     expect(row).toMatchObject({ requested_by: m, past_requesters: [b] });
   });
 
+  // Behind 1065's unique lower index (a twin membership cannot exist), so the index is suspended for this case only.
   it('rebind refuses an id the company holds under two spellings (RA009), as raise does', async () => {
     const c = await company([[a, 'owner'], [b, 'owner'], [m, 'owner']]);
     const f = await pendingFor(c, a, b);
     const twin = m.toUpperCase();
     users.push(twin);
     await pool.query("INSERT INTO users(id,email,role,is_active) VALUES($1,$2,'admin',true)", [twin, `twin-${m}@example.invalid`]);
-    await pool.query("INSERT INTO company_users(company_id,user_id,role) VALUES($1,$2,'viewer')", [c, twin]);
-    await pool.query("UPDATE supplier_invoices SET invoice_date = DATE '2026-09-08' WHERE id = $1", [f.bill.id]);
-    expect(await outcome(asRole(pool, 'app_user', c, { sub: m },
-      async (cl) => (await rebindFn(cl, c, f.requestId, null, m)).rows, true))).toBe('RA009');
-    expect(await requestRow(pool, f.requestId)).toMatchObject({ status: 'pending', requested_by: b });
+    const restoreIndex = await suspendCaseTwinIndex(pool);
+    try {
+      await pool.query("INSERT INTO company_users(company_id,user_id,role) VALUES($1,$2,'viewer')", [c, twin]);
+      await pool.query("UPDATE supplier_invoices SET invoice_date = DATE '2026-09-08' WHERE id = $1", [f.bill.id]);
+      expect(await outcome(asRole(pool, 'app_user', c, { sub: m },
+        async (cl) => (await rebindFn(cl, c, f.requestId, null, m)).rows, true))).toBe('RA009');
+      expect(await requestRow(pool, f.requestId)).toMatchObject({ status: 'pending', requested_by: b });
+    } finally {
+      await pool.query('DELETE FROM company_users WHERE company_id = $1 AND user_id = $2', [c, twin]);
+      await restoreIndex();
+    }
   });
 
   it('a sole member stored with upper-case letters (no twin) raises, rebinds and decides; the roster leaves them out', async () => {

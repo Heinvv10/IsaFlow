@@ -101,8 +101,8 @@ const HELPERS: Record<string, HelperPin> = {
   'auth.uid()': { md5: 'b990bc367fb57ea28ad65cf7472f9f9c', result: 'text', definer: false, volatility: 's' },
   'public.approval_actor_rank(text)': { md5: '6494ea06c769c6dcb1aab6c39defa9d0', result: 'integer', definer: false, volatility: 'i' },
   'public.approval_add_author(uuid[],uuid)': { md5: '2341bd157a56094ecfc93838b4913fce', result: 'uuid[]', definer: false, volatility: 'i' },
-  // 1065 (AAb): the author arrays are text[]; (text[], text) is 712's body on text, (text[], uuid) the old colour's call.
-  'public.approval_add_author(text[],text)': { md5: '2341bd157a56094ecfc93838b4913fce', result: 'text[]', definer: false, volatility: 'i' },
+  // 1065 (AAb): author arrays are text[]; (text[], text) appends ids lowered (breaker R1), (text[], uuid) the old colour's.
+  'public.approval_add_author(text[],text)': { md5: '511072c4bcb36e834b046d0270cdfb0a', result: 'text[]', definer: false, volatility: 'i' },
   'public.approval_add_author(text[],uuid)': { md5: '509257fd3c77a149a6ac04570205d2a6', result: 'text[]', definer: false, volatility: 'i' },
   'public.approval_company_other_members(uuid,text)': { md5: 'f25ba5f4d7572717b28b99743884cca2',
     result: 'TABLE(user_id text, role text, is_active boolean, status text, suspended_at timestamp with time zone)', definer: true, volatility: 's' },
@@ -117,7 +117,7 @@ const HELPERS: Record<string, HelperPin> = {
   'public.approval_payment_batch_gate_amount(uuid,uuid)': { md5: '005d7606d5694d15c8606d0ded8b3eaa', result: 'numeric', definer: false, volatility: 's' },
   'public.approval_payment_batch_strictest_rank(uuid,uuid)': { md5: 'e29c6e85c5418e5f0d200dd799078e9b', result: 'integer', definer: false, volatility: 's' },
   'public.approval_request_assert_caller(uuid,text,boolean)': { md5: '30a46c2b15d92d3aee136a854f887646', result: 'void', definer: false, volatility: 's' },
-  'public.approval_request_assert_write_role(uuid,text,boolean)': { md5: '83df76601a7851165285d62ad080d7cf', result: 'void', definer: false, volatility: 's' },
+  'public.approval_request_assert_write_role(uuid,text,boolean)': { md5: 'df9227634a7fc17f6babb9d921072f6a', result: 'void', definer: false, volatility: 's' },
   'public.approval_request_bindable_rule(uuid,text,uuid,numeric,uuid)': { md5: 'abddb5e6c6ece5fa11fb10c1f9398af5', result: 'approval_rules', definer: false, volatility: 's' },
   'public.approval_request_caller_bypasses()': { md5: '6cd0733f7baaa32803c10537f2398b4f', result: 'boolean', definer: false, volatility: 's' },
   'public.approval_request_caller_sees(uuid)': { md5: 'beb6f8e6bdd2e48e1ea318e2e438efb0', result: 'boolean', definer: false, volatility: 's' },

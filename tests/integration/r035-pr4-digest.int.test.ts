@@ -150,9 +150,9 @@ describe('the customer invoice digest', () => {
 });
 
 describe('the customer invoice authors', () => {
-  // Since 1065 (wave 7 AAb) the authors are text[]: any creator is named as stored (865 named a uuid-shaped one only, lower
-  // case); the decide compares them lowered (w7-aab-actor-columns-text).
-  it('are the creator, as stored, plus every stamped editor; a non-uuid creator is an author too', async () => {
+  // Since 1065 (wave 7 AAb) the authors are text[]: any creator is named (865 named a uuid-shaped one only), lowered, as
+  // approval_add_author appends every id (breaker R1); the decide compares them lowered (w7-aab-actor-columns-text).
+  it('are the creator, lowered, plus every stamped editor; a non-uuid creator is an author too', async () => {
     const c = await company();
     const inv = await plantInvoice(pool, c, user);
     await pool.query('UPDATE customer_invoices SET content_authors = ARRAY[$2::UUID] WHERE id = $1', [inv.id, other]);
@@ -162,7 +162,7 @@ describe('the customer invoice authors', () => {
     await pool.query("UPDATE customer_invoices SET created_by = 'system' WHERE id = $1", [inv.id]);
     expect((await authors())?.sort()).toEqual([other, 'system'].sort());
     await pool.query('UPDATE customer_invoices SET created_by = upper($2) WHERE id = $1', [inv.id, user]);
-    expect((await authors())?.sort()).toEqual([user.toUpperCase(), other].sort());
+    expect((await authors())?.sort()).toEqual([user.toLowerCase(), other].sort());
   });
 });
 

@@ -10,16 +10,28 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import companyUsers from '../../pages/api/accounting/company-users';
 import approvalRequests from '../../pages/api/accounting/approval-requests';
 import { rig, type Route } from './brkr.helpers';
+import { suspendCaseTwinIndex } from './caseTwinIndex.helpers';
 
 let r: Awaited<ReturnType<typeof rig>>;
 let month = 0;
+let restoreIndex: () => Promise<void>;
+// 1065's unique lower index makes a case-twin membership impossible; this suite plants one to test the defence behind it.
 beforeAll(async () => {
   r = await rig('approverelig');
+  restoreIndex = await suspendCaseTwinIndex(r.pool);
   await r.setup();
   await r.employee(20000);
   await r.pool.query("UPDATE company_users SET role = 'viewer' WHERE company_id = $1 AND user_id = $2", [r.company, r.approver]);
 }, 90000);
-afterAll(async () => { await r.teardown(); });
+afterAll(async () => {
+  try {
+    // A twin a failed case left behind (the case deletes its own) would stop the index coming back.
+    await r.pool.query('DELETE FROM company_users WHERE company_id = $1 AND user_id <> lower(user_id)', [r.company]);
+  } finally {
+    await restoreIndex(); // before teardown, which ends the pool
+  }
+  await r.teardown();
+});
 
 const put = (user: string, role: string) => r.call(companyUsers as Route, 'PUT', '/api/accounting/company-users', undefined, { body: { userId: user, role } });
 const roleOf = async (u: string) => (await r.pool.query('SELECT role FROM company_users WHERE company_id = $1 AND user_id = $2', [r.company, u])).rows[0]?.role as string;

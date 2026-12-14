@@ -104,7 +104,7 @@ export async function createRecurringTemplate(
       ${companyId}, ${input.name}, ${input.entityType},
       ${JSON.stringify(input.templateData)}::JSONB,
       ${input.frequency}, ${input.nextRunDate ?? null},
-      ${input.isActive ?? true}, ${input.autoPost ?? false}, ${userId}, ARRAY[${userId}]::TEXT[]
+      ${input.isActive ?? true}, ${input.autoPost ?? false}, ${userId}, ARRAY[lower(${userId})]::TEXT[]
     )
     RETURNING *
   `) as DbRow[];

@@ -74,7 +74,7 @@ const PINNED: Record<string, string> = {
   'public.approval_enforcement_bank_verifier_role(uuid)': '9ba996ca3a9a60bf035a3ac9c523175f',
   'public.approval_enforcement_set(uuid,text,boolean,text)': '816cf0c6e71f862b4c617003939ff5c7', // 885: + the bank_rule branch
   'public.approval_enforcement_strictest_role(uuid,text)': 'cd21513f46566972f73e50acbf4e8d11',
-  'public.approval_request_assert_write_role(uuid,text,boolean)': '83df76601a7851165285d62ad080d7cf',
+  'public.approval_request_assert_write_role(uuid,text,boolean)': 'df9227634a7fc17f6babb9d921072f6a', // 1065: lower(), INTO STRICT
   'public.approval_request_caller_bypasses()': '6cd0733f7baaa32803c10537f2398b4f',
   'public.approval_request_may_write(text)': 'a2f0f6a08921d88d29a6747d533e4ac5',
   'public.approval_request_session_actor()': '3e0c2b78d80e2f1d15cfd6bc0127b369',

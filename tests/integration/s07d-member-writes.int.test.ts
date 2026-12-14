@@ -14,21 +14,29 @@ import { updateCompanyUserRole, removeCompanyUser } from '@/modules/accounting/s
 import { OwnerProtectedError, ownerLockKey } from '@/modules/accounting/services/core/ownerLock';
 import { fixture, newIds, setup, teardown } from './s07b-app-pool-login-role.helpers';
 import { fixtureEmail } from './helpers/fixtureEmail';
+import { suspendCaseTwinIndex } from './caseTwinIndex.helpers';
 
 const ids = newIds();
 const companies: string[] = [];
 const users = Array.from({ length: 4 }, () => crypto.randomUUID());
 const [o, o2, a, m] = users as [string, string, string, string];
 
+let restoreIndex: () => Promise<void>;
+// 1065's unique lower index makes a case-twin membership impossible; this suite plants one to test the defence behind it.
 beforeAll(async () => {
   await setup(ids);
+  restoreIndex = await suspendCaseTwinIndex(fixture);
   for (const u of users) {
     await fixture.query(`INSERT INTO users (id, email, first_name, last_name, is_active, status)
       VALUES ($1, $2, 'S07d', 'S07d', true, 'active')`, [u, fixtureEmail(u)]);
   }
 }, 60000);
 afterAll(async () => {
-  await fixture.query('DELETE FROM company_users WHERE company_id = ANY($1::uuid[])', [companies]);
+  try {
+    await fixture.query('DELETE FROM company_users WHERE company_id = ANY($1::uuid[])', [companies]);
+  } finally {
+    await restoreIndex();
+  }
   await fixture.query('DELETE FROM companies WHERE id = ANY($1::uuid[])', [companies]);
   await fixture.query('DELETE FROM users WHERE id = ANY($1)', [users]);
   await teardown(ids, [migrationAdminPool()]);

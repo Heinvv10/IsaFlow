@@ -26,6 +26,8 @@
 -- refusal counts memberships lowering to the id (two or more), so a sole member stored with an upper-case letter acts;
 -- assert_write_role, approval_company_other_members (a definer, re-registered) and approval_roster_snapshot find the
 -- member by lower() on both sides. 876's verification guard and 881's switch-on baseline match a setter by lower().
+-- company_users gains a unique index on (company_id, lower(user_id)) (the migration halts first if twins exist), and
+-- approval_add_author(text[], text) appends an id lowered, so author and setter arrays hold one spelling per person.
 --
 -- CENSUS (dev, pasted in the PR body): no view, policy, constraint, index or trigger column list depends on any of
 -- these columns (pg_depend: only the array defaults, re-typed here). Function bodies that
@@ -52,6 +54,32 @@ LOCK TABLE public.accounting_adjustments, public.approval_requests, public.credi
   public.recurring_transaction_templates, public.supplier_invoices, public.supplier_payment_batches,
   public.supplier_payments, public.suppliers, public.time_entries
   IN ACCESS EXCLUSIVE MODE;
+
+-- BEGIN case-twin index (read by w7-aab-case-twin-index.int.test.ts)
+-- One membership per person and company, whatever the case of the id: every approval lookup (role, roster, other
+-- members, the twin refusal) matches company_users by lower(user_id), so two rows differing only in case would be
+-- ambiguous. SHARE lock first, so the check and the build see the same rows; a twin halts the migration (and the
+-- deploy) with the rows named, before the index is attempted. Not CONCURRENTLY: a migration runs in one transaction,
+-- and the build holds only a SHARE lock (reads go on; membership writes wait) on a table of a few rows per company.
+LOCK TABLE public.company_users IN SHARE MODE;
+DO $$
+DECLARE
+  v_twins pg_catalog.text;
+BEGIN
+  SELECT pg_catalog.string_agg(pg_catalog.format('company %s: %s', t.company_id, t.ids), '; ' ORDER BY t.company_id::pg_catalog.text, t.ids)
+    INTO v_twins
+    FROM (SELECT cu.company_id, pg_catalog.string_agg(cu.user_id, ', ' ORDER BY cu.user_id) AS ids
+            FROM public.company_users cu
+           GROUP BY cu.company_id, pg_catalog.lower(cu.user_id)
+          HAVING pg_catalog.count(*) > 1) t;
+  IF v_twins IS NOT NULL THEN
+    RAISE EXCEPTION '1065: company_users holds memberships whose user ids differ only in case (resolve them, then deploy again): %', v_twins
+      USING ERRCODE = '23505';
+  END IF;
+END $$;
+CREATE UNIQUE INDEX IF NOT EXISTS company_users_company_id_lower_user_id_key
+  ON public.company_users (company_id, pg_catalog.lower(user_id));
+-- END case-twin index
 
 ALTER TABLE public.supplier_invoices
   ALTER COLUMN created_by TYPE TEXT USING created_by::text,
@@ -136,15 +164,19 @@ ALTER TABLE public.suppliers
 ALTER TABLE public.gl_accounts
   ALTER COLUMN bank_details_setters TYPE TEXT[] USING bank_details_setters::text[];
 
--- The author set on text. The (uuid[], uuid) original (712) stays: the old colour's practice copy still passes a uuid[].
+-- The author set on text, canonical: an id is appended lowered (a uuid's canonical spelling, what the uuid[] cast
+-- stored) and found in any case, so every writer through it stores one spelling per person (breaker R1). The
+-- (uuid[], uuid) original (712) stays: the old colour's practice copy still passes a uuid[].
 CREATE OR REPLACE FUNCTION public.approval_add_author(p_authors pg_catalog.text[], p_user pg_catalog.text)
  RETURNS pg_catalog.text[]
  LANGUAGE sql
  IMMUTABLE
  SET search_path TO 'pg_catalog', 'public', 'pg_temp'
 AS $$
-  SELECT CASE WHEN p_user IS NULL OR p_user = ANY (COALESCE(p_authors, '{}')) THEN COALESCE(p_authors, '{}')
-              ELSE pg_catalog.array_append(COALESCE(p_authors, '{}'), p_user) END
+  SELECT CASE WHEN p_user IS NULL
+                OR EXISTS (SELECT 1 FROM pg_catalog.unnest(p_authors) x WHERE pg_catalog.lower(x) = pg_catalog.lower(p_user))
+              THEN COALESCE(p_authors, '{}')
+              ELSE pg_catalog.array_append(COALESCE(p_authors, '{}'), pg_catalog.lower(p_user)) END
 $$;
 -- The old colour's approval_add_author(col, $1::UUID) on a text[] column.
 CREATE OR REPLACE FUNCTION public.approval_add_author(p_authors pg_catalog.text[], p_user pg_catalog.uuid)
@@ -350,8 +382,14 @@ BEGIN
   IF p_allow_bypass AND public.approval_request_caller_bypasses() THEN
     RETURN;
   END IF;
-  SELECT cu.role::pg_catalog.text INTO v_role FROM public.company_users cu
-  WHERE cu.company_id = p_company_id AND pg_catalog.lower(cu.user_id) = pg_catalog.lower(p_actor);
+  -- STRICT (defence in depth beside the unique lower index above): two matching rows raise TOO_MANY_ROWS rather than
+  -- read an arbitrary row's role; no row is no role, refused below.
+  BEGIN
+    SELECT cu.role::pg_catalog.text INTO STRICT v_role FROM public.company_users cu
+    WHERE cu.company_id = p_company_id AND pg_catalog.lower(cu.user_id) = pg_catalog.lower(p_actor);
+  EXCEPTION WHEN no_data_found THEN
+    v_role := NULL;
+  END;
   IF NOT public.approval_request_may_write(v_role) THEN
     RAISE EXCEPTION 'Your role (%) does not allow this action.', COALESCE(v_role, 'none') USING ERRCODE = 'RA008';
   END IF;

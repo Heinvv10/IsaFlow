@@ -13,6 +13,7 @@ import { Pool } from 'pg';
 import { assertDisposable } from './mfa-impersonation-postgres.helpers';
 import { cleanupPr2 } from './r035-pr2.helpers';
 import { asRole, decideFn, n1Users, outcome, pendingBill, raiseFn, requestRow } from './r035-n1.helpers';
+import { suspendCaseTwinIndex } from './caseTwinIndex.helpers';
 
 assertDisposable();
 const pool = new Pool({ connectionString: process.env.DATABASE_URL });
@@ -22,9 +23,16 @@ const twins: string[] = [];
 let u: Awaited<ReturnType<typeof n1Users>>;
 const up = (id: string) => id.toUpperCase();
 
-beforeAll(async () => { u = await n1Users(pool, tokens); });
+let restoreIndex: () => Promise<void>;
+
+// 1065's unique lower index makes a case-twin membership impossible; this suite plants one to test the defence behind it.
+beforeAll(async () => { u = await n1Users(pool, tokens); restoreIndex = await suspendCaseTwinIndex(pool); });
 afterAll(async () => {
-  await pool.query('DELETE FROM company_users WHERE user_id = ANY($1::text[])', [twins]);
+  try {
+    await pool.query('DELETE FROM company_users WHERE user_id = ANY($1::text[])', [twins]);
+  } finally {
+    await restoreIndex(); // before cleanupPr2, which ends the pool
+  }
   await cleanupPr2(pool, companies, [...Object.values(u), ...twins]);
 });
 
@@ -159,7 +167,8 @@ describe('a case-twin membership row never lends its role (breaker round 1, Code
   it("decide: a manager beside an OWNER row under the upper-cased spelling of their id is refused as ambiguous (RA009)", async () => {
     const f = await pendingBill(pool, tokens, u, companies, { creator: u.v });
     await plantTwin(f.c, u.m, 'owner');
-    expect(await outcomeUnder872(f.c, f.requestId, u.m, 'approved')).toBe('RA002');
+    // 872's body calls 1065's assert_write_role, whose INTO STRICT refuses the two matching rows (too_many_rows).
+    expect(await outcomeUnder872(f.c, f.requestId, u.m, 'approved')).toBe('P0003');
     expect(await outcome(decide(f.c, f.requestId, u.m))).toBe('RA009');
     expect(await outcome(decide(f.c, f.requestId, up(u.m)))).toBe('RA009');
     expect((await requestRow(pool, f.requestId))?.status).toBe('pending');

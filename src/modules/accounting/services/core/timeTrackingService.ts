@@ -161,7 +161,7 @@ export async function createTimeEntry(
       ${input.hours}, ${input.rate ?? null},
       ${input.billable !== false}, ${input.customerId || null}::UUID,
       ${input.notes || null},
-      CASE WHEN ${input.rate ?? null}::NUMERIC IS NOT NULL THEN ARRAY[${userId}]::TEXT[] ELSE '{}'::TEXT[] END
+      CASE WHEN ${input.rate ?? null}::NUMERIC IS NOT NULL THEN ARRAY[lower(${userId})]::TEXT[] ELSE '{}'::TEXT[] END
     ) RETURNING *
   `) as DbRow[];
 
