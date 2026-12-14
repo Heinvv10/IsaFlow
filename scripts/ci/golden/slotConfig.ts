@@ -16,10 +16,11 @@ export const SOURCE_COMPANY_ID = '00000000-0000-0000-0000-000000000001';
 export const DEV_DATABASE = 'isaflow_dev';
 
 /**
- * The only GoTrue the provisioner writes users to. It is ONE instance for dev and production (port 7770): a slot user
- * created here exists for production's login too, with no company there, so it can sign in to prod and see nothing.
+ * The only GoTrue the provisioner writes users to: the DEV stack's own (isaflow-dev-supabase, Kong on 7791, its own
+ * auth DB and JWT secret). Until 2026-12 dev and production shared one GoTrue (7770), so a slot user also existed for
+ * production's login; production's GoTrue is now refused here and by the e2e guard.
  */
-export const EXPECTED_GOTRUE_URL = 'http://100.96.203.105:7770/auth/v1';
+export const EXPECTED_GOTRUE_URL = 'http://100.96.203.105:7791/auth/v1';
 
 /**
  * Version-4 ids ("601d" for golden), so zod's strict uuid() accepts them, unlike the seeded Demo id. Generation 0 is the
@@ -48,7 +49,7 @@ export function assertSlotCompanyId(n: number, id: string): void {
 /** 0 for a slot's first company, the generation a `--reset-slot` replacement carries; 0 for an id that is not a slot's. */
 export const generationOf = (companyId: string): number => Number(/^601d000(\d)-0000-4000-8000-00000000000\d$/.exec(companyId)?.[1] ?? 0);
 /**
- * The domain of every test and QA login on the GoTrue shared with production. It is isaflow.co.za, whose mail reaches us:
+ * The domain of every test and QA login (dev's own GoTrue; production's has none of them). It is isaflow.co.za, whose mail reaches us:
  * a password reset for one of these logins must never go to a domain anyone else could register. (isaflow.dev has no DNS
  * records and was used until 2026-11; migrate-slot-emails.ts moves the accounts that still carry it.)
  */

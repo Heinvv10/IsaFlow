@@ -63,7 +63,7 @@ async function main(): Promise<void> {
   assertDevDatabaseUrl(dbUrl);
   // GoTrue helpers read process.env.
   if (!verifyOnly && !dryRun) assertGoTrueUrl(get('GOTRUE_URL'));
-  for (const k of ['GOTRUE_URL', 'SUPABASE_SERVICE_ROLE_KEY']) {
+  for (const k of ['GOTRUE_URL', 'SUPABASE_SERVICE_ROLE_KEY', 'GOTRUE_SERVICE_ROLE_KEY']) {
     const v = get(k);
     if (!v && !verifyOnly && !dryRun) throw new Error(`${k} is not set`);
     if (v) process.env[k] = v;

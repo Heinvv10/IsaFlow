@@ -3,6 +3,7 @@ import { validateImpersonationProof } from './impersonationAssurance';
 import { callAuthUpstream, readAuthUpstreamJson } from './authUpstream';
 import { GoTrueLogoutError, GoTrueSignInError } from './gotrueErrors';
 import { jwtVerify, SignJWT, type JWTPayload } from 'jose';
+import { gotrueServiceKey } from './gotrueServiceKey';
 
 export interface GoTrueUser {
   id: string;
@@ -106,7 +107,7 @@ export async function gotrueFetch(
 }
 
 export function adminHeaders(): Record<string, string> {
-  const key = getEnv('SUPABASE_SERVICE_ROLE_KEY');
+  const key = gotrueServiceKey();
   return { Authorization: `Bearer ${key}`, apikey: key };
 }
 

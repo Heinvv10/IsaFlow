@@ -11,6 +11,7 @@ import { isActiveUserAccount, SUSPENDED_ACCOUNT_ERROR, type UserAccountRow } fro
 import { pickInitialCompanyId } from '@/lib/auth/liveCompanies';
 import { recordSignInSafely } from '@/lib/auth/recordSignIn';
 import { log } from '@/lib/logger';
+import { qaLoginHasRealMembership, QA_LOGIN_REFUSED } from '@/lib/auth/qaAccountGate';
 
 const handler: NextApiHandler = async (req, res) => {
   if (req.method !== 'POST') {
@@ -85,6 +86,12 @@ const handler: NextApiHandler = async (req, res) => {
   if (account && !isActiveUserAccount(account)) {
     log.warn('login refused — account not in good standing', { userId: token.user.id, email: cleanEmail, ip }, 'Auth');
     return res.status(403).json({ success: false, error: { ...SUSPENDED_ACCOUNT_ERROR } });
+  }
+
+  // A QA/test login that holds a real company is refused as a wrong password (no standing is revealed).
+  if (await qaLoginHasRealMembership(token.user.id, cleanEmail)) {
+    log.warn('login refused: QA account has a real company membership', { userId: token.user.id, ip }, 'Auth');
+    return res.status(401).json({ success: false, error: { ...QA_LOGIN_REFUSED } });
   }
 
   // MFA gate: if the user has any verified factor, withhold cookies and ask for a code.
