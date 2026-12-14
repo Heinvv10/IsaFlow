@@ -13,6 +13,7 @@ import { claimUnderLockTimeout } from '../core/documentClaimLock';
 import { revenueLineDefaults } from '../gl/dimensions/dimensionDerivation';
 import { dueDateForContact } from '../core/paymentTermsResolver';
 import { todayInSast } from '@/lib/saDateParser';
+import { salesOrderInvoiceVat, type SalesOrderConvertWarning } from './salesOrderLineVat';
 
 type Row = DbRow;
 
@@ -55,9 +56,15 @@ export async function convertSalesOrderToInvoice(
   companyId: string,
   salesOrderId: string,
   userId: string
-): Promise<{ invoiceId: string }> {
+): Promise<{ invoiceId: string; warnings: SalesOrderConvertWarning[] }> {
   const order = await getSalesOrder(companyId, salesOrderId);
   if (!order) throw new Error('Sales order not found');
+  // The invoice is dated the day it is raised, editable while it is a draft; the order keeps the date it was taken (Hein, 2026-11-06).
+  const invoiceDate = todayInSast();
+  // Migration 1063: a typed order's lines keep their type, price and mode, priced at the invoice date as the invoice's
+  // own (salesOrderInvoiceVat); a legacy order is copied as stored. Refused (a partly typed order, VAT the company can no
+  // longer charge) before the claim below writes anything.
+  const vat = await salesOrderInvoiceVat(companyId, order, invoiceDate);
 
   // CLAIM THE ORDER BEFORE ANYTHING IS MINTED. Reading the status and then
   // minting is a check-then-act — the same defect quoteConvertService carried
@@ -97,8 +104,6 @@ export async function convertSalesOrderToInvoice(
   // 23505 retry as quoteConvertService.convertToInvoice, so a clash with a
   // legacy number costs one more number instead of poisoning the request
   // transaction.
-  // The invoice is dated the day it is raised, editable while it is a draft; the order keeps the date it was taken (Hein, 2026-11-06).
-  const invoiceDate = todayInSast();
   // The customer's terms, else the company default (migration 960): not the delivery date.
   const dueDate = (await dueDateForContact(companyId, 'customer', order.customerId || null, invoiceDate)) ?? invoiceDate;
   const invoiceId = await insertWithReservedNumber(
@@ -107,13 +112,13 @@ export async function convertSalesOrderToInvoice(
         INSERT INTO customer_invoices (
           company_id, invoice_number, customer_id, client_id,
           invoice_date, due_date, due_date_source,
-          subtotal, tax_amount, total_amount,
+          subtotal, tax_amount, total_amount, tax_rate, amounts_are,
           notes, status, created_by
         ) VALUES (
           ${companyId}, ${invoiceNumber},
           ${order.customerId || null}, ${order.customerId || null},
           ${invoiceDate}, ${dueDate}, 'terms',
-          ${order.subtotal}, ${order.taxAmount}, ${order.totalAmount},
+          ${vat.subtotal}, ${vat.tax}, ${vat.total}, ${vat.taxRate}, ${vat.amountsAre},
           ${'Converted from ' + order.orderNumber}, 'draft', ${userId}
         ) RETURNING id
       `) as Row[];
@@ -122,13 +127,15 @@ export async function convertSalesOrderToInvoice(
 
   // The customer's FNO is stored on each line, so it is what posts and what an approval covers (dimensionStoredPosting).
   const dims = await revenueLineDefaults(companyId, order.customerId || null);
-  for (const item of order.items || []) {
+  for (const [i, item] of (order.items || []).entries()) {
+    const v = vat.lines[i]!;
+    // 1063: the order line's type and VAT; line_position = the order's line order (956, 0-based).
     await sql`
       INSERT INTO customer_invoice_items (
-        invoice_id, description, quantity, unit_price, tax_rate, amount, currency_code, cc1_id
+        invoice_id, description, quantity, unit_price, tax_rate, amount, currency_code, cc1_id, tax_amount, vat_type, line_position
       ) VALUES (
-        ${invoiceId}::UUID, ${item.description}, ${item.quantity},
-        ${item.unitPrice}, ${item.taxRate}, ${item.lineTotal}, 'ZAR', ${dims.cc1Id ?? null}::UUID
+        ${invoiceId}::UUID, ${item.description}, ${v.qty},
+        ${v.price}, ${v.taxRate}, ${v.amount}, 'ZAR', ${dims.cc1Id ?? null}::UUID, ${v.taxAmount}, ${v.vatType}, ${i}
       )
     `;
   }
@@ -141,5 +148,6 @@ export async function convertSalesOrderToInvoice(
   `;
 
   log.info('Sales order converted to invoice', { salesOrderId, invoiceId });
-  return { invoiceId };
+  // The invoice's total when it is not the order's (the VAT rate moved): in the response, for the caller to see.
+  return { invoiceId, warnings: vat.warnings };
 }

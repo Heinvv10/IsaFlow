@@ -12,6 +12,7 @@ import { withAuth, type CompanyAuthedRequest, type AuthenticatedNextApiRequest, 
 import { withCsrf } from '@/lib/auth/withCsrf';
 import { confirmSalesOrder, convertSalesOrderToInvoice } from '@/modules/accounting/services/ar/salesOrderService';
 import { SalesOrderNotInvoiceableError } from '@/modules/accounting/services/ar/salesOrderWorkflowService';
+import { InvoiceLineVatRefusal, InvoiceVatNotRegisteredRefusal } from '@/modules/accounting/services/ar/invoiceLineVatTypes';
 
 async function handler(req: AuthenticatedNextApiRequest, res: NextApiResponse) {
   if (req.method !== 'POST') {
@@ -44,6 +45,8 @@ async function handler(req: AuthenticatedNextApiRequest, res: NextApiResponse) {
         // so the old blanket `badRequestFromError` committed whatever a
         // half-finished conversion had already written. 409 rather than 400 for
         // the status refusal, handing back the winner's invoice id.
+        // Migration 1063: the invoice's VAT refused as priced (salesOrderInvoiceVat), before the claim.
+        if (err instanceof InvoiceLineVatRefusal || err instanceof InvoiceVatNotRegisteredRefusal) return apiResponse.badRequest(res, err.message, { code: err.code });
         if (err instanceof SalesOrderNotInvoiceableError) {
           return apiResponse.conflict(res, err.message, {
             orderStatus: err.orderStatus,
