@@ -52,3 +52,16 @@ describe('connectObserved (R-188)', () => {
     expect(error.mock.calls[0]![1]).toMatchObject({ pool: 'bearerPipeline', waitingCount: 0, max: 10, message: boom.message });
   });
 });
+
+describe('an unreadable connect rejection (#1967)', () => {
+  it.each<[string, () => unknown]>([
+    ['a message getter that throws', () => { const e = new Error('x'); Object.defineProperty(e, 'message', { get() { throw new Error('g'); } }); return e; }],
+    ['a revoked Proxy', () => { const p = Proxy.revocable({}, {}); p.revoke(); return p.proxy; }],
+  ])('%s: the caller still gets its own error, and the failure is logged', async (_l, make) => {
+    const boom = make();
+    const p = fakePool({ connect: async () => { throw boom; } });
+    const got = await connectObserved(p as never, 'bearerPipeline').then(() => [null], (e: unknown) => [e]);
+    expect(got[0] === boom).toBe(true);
+    expect(error.mock.calls[0]![0]).toBe(POOL_ACQUIRE_FAILED_MESSAGE);
+  });
+});

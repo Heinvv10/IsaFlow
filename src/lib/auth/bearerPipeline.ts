@@ -17,6 +17,7 @@ import '@/lib/pgTypes';
 import type { RequestContext } from '@/lib/als';
 import { runOwnedContext, drainAfterCommit, settleAfterRollback } from '@/lib/afterCommit';
 import { log } from '@/lib/logger';
+import { codeOf, messageProp } from '@/lib/thrownValue';
 import { authPoolMax } from '@/lib/limits/poolLimits';
 import { rollbackError, rollbackFailed } from '@/lib/rollbackFailed';
 import { setTenantTags, sanitizeRoute } from '@/lib/sentry/tags';
@@ -63,7 +64,7 @@ function getAuthPool(): pg.Pool {
           : { rejectUnauthorized: false },
   });
   _pool.on('error', (err) =>
-    log.warn('bearerPipeline pool error', { message: err.message }, 'Auth'),
+    log.warn('bearerPipeline pool error', { message: messageProp(err) }, 'Auth'),
   );
   return _pool;
 }
@@ -160,7 +161,7 @@ export async function runBearerRequest(
       // Only treat invalid-UUID casts as 403 (forged or stale token pointing
       // at a non-UUID company). Real DB errors (timeout, pool exhaustion)
       // must propagate so they surface as 500, not a misleading FORBIDDEN.
-      const code = (err as { code?: string } | null)?.code;
+      const code = codeOf(err); // never throws on what the driver rejected with (#1967)
       if (code === PG_INVALID_TEXT_REPRESENTATION) {
         unusable = await rollbackFailed(client, 'bearerPipeline');
         res

@@ -6,6 +6,7 @@
 // digits; `20.0` gives 10) in the environment and restart.
 import type pg from 'pg';
 import { log } from '@/lib/logger';
+import { messageOf } from '@/lib/thrownValue';
 
 export const POOL_SATURATED_MESSAGE = 'auth pool saturated: an acquire had to queue';
 export const POOL_ACQUIRE_FAILED_MESSAGE = 'auth pool acquire failed';
@@ -51,7 +52,7 @@ export async function connectObserved(pool: pg.Pool, name: string): Promise<pg.P
     }
     return await pending;
   } catch (err) {
-    log.error(POOL_ACQUIRE_FAILED_MESSAGE, { ...(snapshot ?? counts(pool, name)), message: err instanceof Error ? err.message : String(err) }, 'pool');
+    log.error(POOL_ACQUIRE_FAILED_MESSAGE, { ...(snapshot ?? counts(pool, name)), message: messageOf(err) }, 'pool');
     throw err;
   }
 }
