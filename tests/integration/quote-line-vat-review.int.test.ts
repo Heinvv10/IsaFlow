@@ -6,7 +6,7 @@
  * - a legacy taxRate 0 keeps a stored exempt line exempt (price changed), and the exempt twin of a deleted standard line;
  * - a quote backdated across the 2018 rate change converts with a QUOTE_TOTAL_CHANGED warning in the response;
  * - an already-converted, partly typed quote answers 409 with the existing invoice id (not a VAT 400);
- * - a typed quote with an exempt line converts to a sales order whose line stays exempt (migration 1063);
+ * - a typed quote with an exempt line converts to a sales order whose line stays exempt (migration 1064);
  * - a quantity that stores as 0 (0.004) is a 400.
  *
  * Disposable databases only.
@@ -144,7 +144,7 @@ describeIfDisposable('per-line VAT on quotes, review round 1', () => {
     expect((again.state.body as { error?: { details?: { invoiceId?: string } } }).error?.details?.invoiceId).toBe(data<{ invoiceId: string }>(first).invoiceId);
   });
 
-  it('a typed quote with an exempt line converts to a sales order whose line stays exempt (migration 1063)', async () => {
+  it('a typed quote with an exempt line converts to a sales order whose line stays exempt (migration 1064)', async () => {
     const id = await create([{ description: 'Rent', quantity: 1, unitPrice: 100, vatType: 'exempt' }]);
     expect((await action(id, 'accept')).state.statusCode).toBe(200);
     const r = await action(id, 'convert-to-order');

@@ -1,5 +1,5 @@
 /**
- * Per-line VAT on sales orders (migration 1063) against real PostgreSQL:
+ * Per-line VAT on sales orders (migration 1064) against real PostgreSQL:
  * - the migration: a legacy-shaped INSERT (no tax_amount, no vat_type) stores NULL, and a half-typed line is refused;
  * - an INCLUSIVE quote and a quote with an EXEMPT line convert to an order with the quote's types, unit prices, mode
  *   and totals unchanged, and the order converts to an invoice of the same figures that posts one leg per type;
@@ -87,7 +87,7 @@ describeIfDisposable('per-line VAT on sales orders', () => {
     await dropLineRevenue(f);
   });
 
-  it('migration 1063: a legacy-shaped line stores NULL tax_amount; a half-typed line is refused', async () => {
+  it('migration 1064: a legacy-shaped line stores NULL tax_amount; a half-typed line is refused', async () => {
     const order = await inTx(f.fx, () => createSalesOrder(f.fx.companyId, { customer_id: f.fx.customerId, order_date: '2026-11-11', items: [] }, f.fx.userId));
     await pool.query('INSERT INTO customer_sales_order_items(sales_order_id, description, quantity, unit_price, tax_rate, line_total) VALUES($1, $2, 1, 10, 15, 10)', [order.id, 'old code']);
     expect(pick(await orderLines(order.id))).toEqual([[null, 10, 10, null, 15]]);

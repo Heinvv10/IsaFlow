@@ -1,5 +1,5 @@
 /**
- * convertSalesOrderToInvoice and per-line VAT (migration 1063): a TYPED order converts to a typed invoice priced at the
+ * convertSalesOrderToInvoice and per-line VAT (migration 1064): a TYPED order converts to a typed invoice priced at the
  * invoice date by the invoice's own pricing (quoteInvoiceVat.sourceInvoiceVat), each line keeping its type, unit price
  * and the order's mode; on the same rate that is the order's stored figures exactly, across a rate change the conversion
  * warns (SALES_ORDER_TOTAL_CHANGED). A LEGACY order is copied as before, untyped. A partly typed order, and a typed one

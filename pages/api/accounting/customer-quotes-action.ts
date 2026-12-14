@@ -80,7 +80,7 @@ async function handler(req: AuthenticatedNextApiRequest, res: NextApiResponse) {
         // order id is handed back so the client can open it instead of being
         // told its quote does not exist. Nothing is written before the guard
         // refuses, so answering 4xx here commits no partial work.
-        // A partly typed quote (assertOrderableVat, migration 1063) is refused before the claim.
+        // A partly typed quote (assertOrderableVat, migration 1064) is refused before the claim.
         if (err instanceof InvoiceLineVatRefusal) return apiResponse.badRequest(res, err.message, { code: err.code });
         if (err instanceof QuoteNotConvertibleError) {
           return apiResponse.conflict(res, err.message, {

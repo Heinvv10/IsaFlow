@@ -104,7 +104,7 @@ export async function convertToSalesOrder(
   if (!quote) return null;
   // A quote its status already refuses answers that (409, the winner's order id) before any VAT refusal.
   if (!CONVERTIBLE_TO_ORDER.includes(quote.status) || quote.convertedInvoiceId || quote.convertedOrderId) await refuseOrder(companyId, id, quote.status);
-  // Migration 1063: the order carries each line's type, price and VAT and the quote's mode unchanged (no re-pricing); a
+  // Migration 1064: the order carries each line's type, price and VAT and the quote's mode unchanged (no re-pricing); a
   // partly typed quote, which no order can carry, is refused before the claim.
   assertOrderableVat(quote);
 

@@ -1,5 +1,5 @@
 /**
- * The sales-order detail page and per-line VAT (migration 1063): each line's stored VAT type ("Exempt", not 0%), the
+ * The sales-order detail page and per-line VAT (migration 1064): each line's stored VAT type ("Exempt", not 0%), the
  * order's "Amounts are", an inclusive order's gross price and net amount labelled so the figures foot; the draft edit
  * sends each stored line's id and type (an unchanged edit keeps the stored figures); and Create Invoice shows the
  * conversion's warning (SALES_ORDER_TOTAL_CHANGED) instead of navigating past it. Real page; only the network is scripted.

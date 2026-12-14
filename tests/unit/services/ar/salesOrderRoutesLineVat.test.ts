@@ -1,5 +1,5 @@
 /**
- * The sales-order routes and per-line VAT (migration 1063): create / edit answer a VAT refusal 400 with its code
+ * The sales-order routes and per-line VAT (migration 1064): create / edit answer a VAT refusal 400 with its code
  * (INVOICE_LINE_VAT_REFUSED / INVOICE_VAT_NOT_REGISTERED), as the quote routes do; the invoice action answers the
  * invoice's VAT refused as priced the same way and hands back the conversion's warnings. Every one is raised before the
  * first write (withAuth commits a 4xx).

@@ -1,5 +1,5 @@
 /**
- * The New Sales Order modal and per-line VAT (migration 1063): the quote modal's line grid (a VAT type per line, "Amounts
+ * The New Sales Order modal and per-line VAT (migration 1064): the quote modal's line grid (a VAT type per line, "Amounts
  * are", one VAT row per type), and a body per mode: Excluding -> amounts_are exclusive + each line's vat_type; Including
  * -> the gross price unchanged, inclusive; No VAT (a company not registered) -> untyped lines, tax_rate 0. Never a
  * tax_rate of 15, no hard-coded "VAT 15%", and a zero-rated / exempt customer's default is sent, not forced standard.

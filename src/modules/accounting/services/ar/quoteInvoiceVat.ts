@@ -53,7 +53,7 @@ export interface QuoteInvoiceVat {
 /**
  * What a quote's sales order cannot carry, refused (InvoiceLineVatRefusal, a 400) before its claim: a quote with some
  * lines typed and some not (neither shape of order line can carry it, and the order could never be invoiced). Since
- * migration 1063 an order line carries the quote line's VAT type, price and the quote's mode, so an inclusive quote and
+ * migration 1064 an order line carries the quote line's VAT type, price and the quote's mode, so an inclusive quote and
  * an exempt line convert unchanged.
  */
 export function assertOrderableVat(quote: Quote): void {

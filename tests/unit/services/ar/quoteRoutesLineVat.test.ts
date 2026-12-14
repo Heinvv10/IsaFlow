@@ -65,7 +65,7 @@ describe('customer-quotes-action', () => {
     expect(await run(quoteActionHandler, 'POST', { id: 'q1', action: 'convert' })).toEqual({ kind: 'success', data: { quote: { id: 'q1' }, invoiceId: 'inv-1', warnings } });
   });
 
-  it('convert-to-order answers a partly typed quote\'s refusal 400 with its code (migration 1063 lifted the inclusive / exempt ones)', async () => {
+  it('convert-to-order answers a partly typed quote\'s refusal 400 with its code (migration 1064 lifted the inclusive / exempt ones)', async () => {
     const err = new InvoiceLineVatRefusal('Quote QUO1: some of its lines carry a VAT type and some do not.');
     m.toOrder.mockRejectedValueOnce(err);
     expect(await run(quoteActionHandler, 'POST', { id: 'q1', action: 'convert-to-order' }))

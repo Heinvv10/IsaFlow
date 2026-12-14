@@ -75,7 +75,7 @@ export async function convertSalesOrderToInvoice(
   if (order.status !== 'confirmed') await refuseInvoice(companyId, salesOrderId, order.status);
   // The invoice is dated the day it is raised, editable while it is a draft; the order keeps the date it was taken (Hein, 2026-11-06).
   const invoiceDate = todayInSast();
-  // Migration 1063: a typed order's lines keep their type, price and mode, priced at the invoice date as the invoice's
+  // Migration 1064: a typed order's lines keep their type, price and mode, priced at the invoice date as the invoice's
   // own (salesOrderInvoiceVat); a legacy order is copied as stored. Refused (a partly typed order, VAT the company can no
   // longer charge) before the claim below writes anything.
   const vat = await salesOrderInvoiceVat(companyId, order, invoiceDate);
@@ -132,7 +132,7 @@ export async function convertSalesOrderToInvoice(
   const dims = await revenueLineDefaults(companyId, order.customerId || null);
   for (const [i, item] of (order.items || []).entries()) {
     const v = vat.lines[i]!;
-    // 1063: the order line's type and VAT; line_position = the order's line order (956, 0-based).
+    // 1064: the order line's type and VAT; line_position = the order's line order (956, 0-based).
     await sql`
       INSERT INTO customer_invoice_items (
         invoice_id, description, quantity, unit_price, tax_rate, amount, currency_code, cc1_id, tax_amount, vat_type, line_position

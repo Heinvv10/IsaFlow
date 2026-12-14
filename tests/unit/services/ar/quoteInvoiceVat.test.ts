@@ -111,7 +111,7 @@ describe('quoteInvoiceVat, a legacy quote', () => {
   });
 });
 
-describe('assertOrderableVat (migration 1063: an order line carries the quote line\'s type, price and the quote\'s mode)', () => {
+describe('assertOrderableVat (migration 1064: an order line carries the quote line\'s type, price and the quote\'s mode)', () => {
   it('an inclusive quote and a typed quote with an exempt line convert; standard / zero-rated and legacy pass', () => {
     expect(() => assertOrderableVat(quote([line({ vatType: 'standard', taxAmount: 15 })], { amountsAre: 'inclusive' }))).not.toThrow();
     expect(() => assertOrderableVat(quote([line({ vatType: 'standard', taxAmount: 15 }), line({ vatType: 'exempt', taxAmount: 0, taxRate: 0 })]))).not.toThrow();

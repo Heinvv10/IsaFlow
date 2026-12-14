@@ -1,5 +1,5 @@
 /**
- * Per-line VAT on sales orders (migration 1063): createSalesOrder / updateSalesOrder write each line to the quote's
+ * Per-line VAT on sales orders (migration 1064): createSalesOrder / updateSalesOrder write each line to the quote's
  * contract (quoteLineTax): a line `vat_type`, else the legacy per-line `tax_rate` (the standard rate -> standard, 0 ->
  * zero_rated, anything else refused), else the default chain; priced by priceInvoiceVat in the order's `amounts_are`. A
  * company not registered for VAT writes untyped lines with no VAT. Every refusal lands before the first write (the

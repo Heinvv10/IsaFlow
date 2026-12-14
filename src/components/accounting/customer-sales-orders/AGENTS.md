@@ -4,7 +4,7 @@
 # customer-sales-orders/ (the sales-order modal and detail lines)
 
 ## Purpose
-The New / Edit Sales Order modal and the detail page's line table for `pages/accounting/customer-sales-orders/` (list and `[id]`), with per-line VAT (migration 1063). The line grid is the quote modal's (`../vat-lines/VatLineGrid`, holds in `../vat-lines/vatLinesForm`), so quote and order price the same way the invoice form does (`../customer-invoices/formVat`, `useTaxModeSwitch`).
+The New / Edit Sales Order modal and the detail page's line table for `pages/accounting/customer-sales-orders/` (list and `[id]`), with per-line VAT (migration 1064). The line grid is the quote modal's (`../vat-lines/VatLineGrid`, holds in `../vat-lines/vatLinesForm`), so quote and order price the same way the invoice form does (`../customer-invoices/formVat`, `useTaxModeSwitch`).
 
 ## Caller contract
 - `SalesOrderModal({ order?, onClose, onSaved })`: no `order` = create (POST); a draft `order` (getSalesOrder's shape) = edit (PUT with its id). It loads the customers itself (`useCustomerOptions`, with `default_vat_type`).

@@ -120,7 +120,7 @@ it('Including VAT sends the price as entered with amountsAre inclusive; the tota
   expect([body.amountsAre, body.lines[0]!.unitPrice, body.lines[0]!.vatType]).toEqual(['inclusive', 230, 'standard']);
 });
 
-it('no pricing mode or exempt line warns that the quote cannot become a sales order (migration 1063 lifted both refusals)', async () => {
+it('no pricing mode or exempt line warns that the quote cannot become a sales order (migration 1064 lifted both refusals)', async () => {
   renderPage('bi-monthly');
   await openAndFill('100', 'c2'); // the customer's default makes line 1 exempt
   expect(within(dialog()).queryByText(/not a sales order/)).toBeNull();

@@ -2,7 +2,7 @@
  * quoteConvertService and per-line VAT (migration 1024; split from quoteConvertService.test.ts at the 300-line cap): a
  * typed quote's invoice carries each line's type, net and VAT; a VAT refusal lands before the claim; a quote its status
  * or either conversion link refuses answers the 409 first, naming both links; a sales order carries the quote's VAT
- * types, unit prices, mode and totals unchanged (migration 1063).
+ * types, unit prices, mode and totals unchanged (migration 1064).
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 
@@ -151,7 +151,7 @@ describe('a 409 names both links (review round 3)', () => {
   });
 });
 
-describe('convertToSalesOrder carries the quote\'s VAT unchanged (migration 1063)', () => {
+describe('convertToSalesOrder carries the quote\'s VAT unchanged (migration 1064)', () => {
   const insertedRows = (table: string) => mockSql.mock.calls.filter((c) => new RegExp(`INSERT INTO ${table}\\s*\\(`).test(sqlTextOf(c))).map((c) => {
     const cols = sqlTextOf(c).match(new RegExp(`INSERT INTO ${table}\\s*\\(([^)]+)\\)`))![1]!.split(',').map((x) => x.trim());
     return Object.fromEntries(cols.map((col, k) => [col, c[k + 1]]));

@@ -27,7 +27,7 @@ export interface SalesOrderItem {
   taxRate: number;
   /** The line's NET. */
   lineTotal: number;
-  /** Migration 1063: the line's VAT type and the VAT it charges; both null on a legacy (or no-VAT) line. */
+  /** Migration 1064: the line's VAT type and the VAT it charges; both null on a legacy (or no-VAT) line. */
   vatType: string | null;
   taxAmount: number | null;
 }
@@ -46,7 +46,7 @@ export interface SalesOrder {
   totalAmount: number;
   /** The highest line rate (a legacy order: the column default 15). */
   taxRate: number;
-  /** Migration 1063: how the unit prices were entered; null on a legacy order (reads exclusive). */
+  /** Migration 1064: how the unit prices were entered; null on a legacy order (reads exclusive). */
   amountsAre: 'exclusive' | 'inclusive' | null;
   notes: string | null;
   internalNotes: string | null;
@@ -134,7 +134,7 @@ async function nextOrderNumber(companyId: string): Promise<string> {
 }
 
 /**
- * The priced lines, in order (migration 1063: vat_type and tax_amount both, or neither on an untyped line). The caller
+ * The priced lines, in order (migration 1064: vat_type and tax_amount both, or neither on an untyped line). The caller
  * has verified `orderId` is this company's order (create: just inserted; edit: getSalesOrder + the draft claim).
  */
 export async function insertOrderItems(orderId: string, items: SalesOrderInput['items'], priced: PricedSalesOrder): Promise<void> {

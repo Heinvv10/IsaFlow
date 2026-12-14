@@ -1,5 +1,5 @@
 /**
- * Migration 1063 gives customer sales orders the per-line VAT columns 1024 gave quotes: the vat_type CHECK is the
+ * Migration 1064 gives customer sales orders the per-line VAT columns 1024 gave quotes: the vat_type CHECK is the
  * ledger's VatType list both ways (a converted order line's type must be one the invoice column admits), vat_type pairs
  * with tax_amount, and amounts_are is bounded. customer_sales_order_items.tax_amount already existed (migration 247,
  * DEFAULT 0, never written by any code): its default is dropped and its legacy zeros cleared to NULL BEFORE the pair
@@ -10,16 +10,16 @@ import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { VAT_TYPES } from '@/modules/accounting/services/shared/vatTypes';
 
-const migration = readFileSync(path.join(process.cwd(), 'scripts/migrations/sql/1063_customer_sales_order_line_vat.sql'), 'utf8');
+const migration = readFileSync(path.join(process.cwd(), 'scripts/migrations/sql/1064_customer_sales_order_line_vat.sql'), 'utf8');
 
 function checkList(): string[] {
   const m = /ADD CONSTRAINT customer_sales_order_items_vat_type_check\s+CHECK \(vat_type IS NULL OR vat_type IN \(([^)]*)\)\)/
     .exec(migration);
-  expect(m, 'the vat_type CHECK was not found in 1063').not.toBeNull();
+  expect(m, 'the vat_type CHECK was not found in 1064').not.toBeNull();
   return [...m![1]!.matchAll(/'([^']+)'/g)].map((x) => x[1]!);
 }
 
-describe('migration 1063: per-line VAT on customer sales orders', () => {
+describe('migration 1064: per-line VAT on customer sales orders', () => {
   it('the vat_type CHECK lists exactly the VatType union, each once', () => {
     expect([...checkList()].sort()).toEqual([...VAT_TYPES].sort());
     expect(new Set(checkList()).size).toBe(checkList().length);

@@ -1,5 +1,5 @@
 /**
- * The sales-order modal's three modes (migration 1063, the quote modal's rules mapped to the order route):
+ * The sales-order modal's three modes (migration 1064, the quote modal's rules mapped to the order route):
  *   Excluding VAT  the typed price, amounts_are exclusive, a vat_type per line, never a tax_rate;
  *   Including VAT  the typed (gross) price UNCHANGED, amounts_are inclusive; the stored total is the gross typed;
  *   No VAT         untyped lines, exclusive, tax_rate 0 on every line.

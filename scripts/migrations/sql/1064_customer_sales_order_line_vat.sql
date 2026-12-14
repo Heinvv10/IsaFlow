@@ -1,4 +1,4 @@
--- 1063_customer_sales_order_line_vat.sql
+-- 1064_customer_sales_order_line_vat.sql
 -- Per-line VAT on customer sales orders (per-line VAT programme), the columns migrations 1008 and 1024 gave customer
 -- invoices and quotes: an order line carries its own VAT TYPE and the VAT it charges, so a quote converts to an order
 -- with its types, mode and prices unchanged, and the order converts to an invoice whose lines carry the same types.
@@ -72,8 +72,8 @@ ALTER TABLE public.customer_sales_order_items VALIDATE CONSTRAINT customer_sales
 ALTER TABLE public.customer_sales_orders VALIDATE CONSTRAINT customer_sales_orders_amounts_are_check;
 
 COMMENT ON COLUMN public.customer_sales_order_items.vat_type IS
-  'The line''s VAT type (ledger spelling, gl.types VatType). Set with tax_amount or not at all. NULL: a legacy document-rate line (migration 1063).';
+  'The line''s VAT type (ledger spelling, gl.types VatType). Set with tax_amount or not at all. NULL: a legacy document-rate line (migration 1064).';
 COMMENT ON COLUMN public.customer_sales_order_items.tax_amount IS
-  'The VAT the line charges, rounded on the line (shared/vatLineAmounts). Set with vat_type or not at all (migration 1063).';
+  'The VAT the line charges, rounded on the line (shared/vatLineAmounts). Set with vat_type or not at all (migration 1064).';
 COMMENT ON COLUMN public.customer_sales_orders.amounts_are IS
-  'exclusive | inclusive: how the lines'' unit prices were entered; a line''s line_total is its net either way. NULL reads as exclusive (migration 1063).';
+  'exclusive | inclusive: how the lines'' unit prices were entered; a line''s line_total is its net either way. NULL reads as exclusive (migration 1064).';

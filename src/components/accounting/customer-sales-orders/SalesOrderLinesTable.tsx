@@ -1,5 +1,5 @@
 /**
- * A sales order's lines and totals on its detail page (migration 1063): each line's VAT type as stored ("Exempt",
+ * A sales order's lines and totals on its detail page (migration 1064): each line's VAT type as stored ("Exempt",
  * "Zero-rated (0%)", "Standard (15%)"; a legacy untyped line its own rate), the VAT it charges and its NET amount, and
  * the order's "Amounts are". On an inclusive order the unit price is the gross as entered and is labelled so, the
  * amount column the net: the nets sum to the subtotal and the VAT column to the VAT, so the figures foot.

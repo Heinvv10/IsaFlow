@@ -1,5 +1,5 @@
 /**
- * The VAT on a sales order's lines (per-line VAT programme, migration 1063): written to the QUOTE's contract
+ * The VAT on a sales order's lines (per-line VAT programme, migration 1064): written to the QUOTE's contract
  * (quoteLineTax.priceQuoteLines, its refusals worded for a sales order), so a quote, its order and the order's invoice
  * carry the same types and figures.
  *

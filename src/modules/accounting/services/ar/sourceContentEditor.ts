@@ -9,7 +9,7 @@
  * the edit itself and ONLY when it changed what the document bills: the
  * customer, the date the invoice will carry, the totals and every line's
  * description, quantity, price, VAT rate, amount and account (and on a quote,
- * migration 1024; on an order, migration 1063: each line's VAT type and VAT,
+ * migration 1024; on an order, migration 1064: each line's VAT type and VAT,
  * and amounts_are, which the converted invoice carries as approval content,
  * 1009). A notes-only
  * edit stamps nobody. Nothing is written at creation, so creating and

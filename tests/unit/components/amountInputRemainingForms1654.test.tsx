@@ -62,7 +62,7 @@ describe.each([
     fireEvent.change(screen.getByPlaceholderText('Item description'), { target: { value: 'Widget' } });
   };
 
-  // Migration 1063: an order line is priced as an invoice line is (priceInvoiceVat stores the quantity to two places), so
+  // Migration 1064: an order line is priced as an invoice line is (priceInvoiceVat stores the quantity to two places), so
   // the order modal takes two decimals, as the quote's (numeric(10,2)) does.
   it('quantity decimals are the priced scale (two places, quote and order alike); 0.5 is accepted', async () => {
     await openModal();

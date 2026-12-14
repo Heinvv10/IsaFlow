@@ -25,7 +25,7 @@ export async function updateSalesOrder(
   const existing = await getSalesOrder(companyId, id);
   if (!existing || existing.status !== 'draft') return null;
   await assertCustomerInCompany(companyId, input.customer_id);
-  // Migration 1063 (salesOrderLineVat): every line priced at the order's date, a line sent without a type keeping its
+  // Migration 1064 (salesOrderLineVat): every line priced at the order's date, a line sent without a type keeping its
   // stored match's; an edit that leaves the lines as stored keeps them and their figures. Refused before any write.
   const orderDate = input.order_date || existing.orderDate;
   const priced = await priceSalesOrderItems(companyId, {
