@@ -119,20 +119,16 @@ describe('a category name an IsaFlow category the migration does not own holds',
   });
 });
 
-describe('M1: an approved PO with no GL account under the block policy is refused per row', () => {
+describe('M1: a draft PO with no GL account under the block policy is not refused (the default import status)', () => {
   const under = (policy: string) => ({ items: [], categories: [], poNumbers: new Map(), budgetPolicy: policy, inactiveSuppliers: new Set<string>() });
   const open = () => parsed().purchaseOrders.filter((p) => p.status === 'Pending' || p.status === 'Overdue').map((p) => p.documentNumber);
   const refused = (policy: string, opts = {}) => planMigration(parsed(), allResolved(), under(policy), opts).refusals.filter((r) => r.code === 'accountless_under_block_policy');
 
-  it('block: every open (approved) PO is refused, naming the three remedies; closed and cancelled POs are not', () => {
-    const r = refused('block');
-    expect(r.map((x) => x.label).sort()).toEqual(open().sort());
-    expect(r[0]).toMatchObject({ entity: 'purchase_order' });
-    expect(r[0]!.reasons[0]).toMatch(/--skip-budget-check/);
-    expect(r[0]!.reasons[0]).toMatch(/--po-gl-account/);
-    expect(r[0]!.reasons[0]).toMatch(/OPEN_SAGE_PO_IMPORTED_AS|draft/);
+  it('block: Pending and Overdue POs go in as drafts, so none is refused; closed and cancelled POs are not either', () => {
+    expect(refused('block')).toEqual([]);
     const plan = planMigration(parsed(), allResolved(), under('block'));
-    expect(plan.purchaseOrders.map((p) => p.element.status).sort()).toEqual(['billed', 'billed', 'billed', 'cancelled', 'cancelled']);
+    expect(plan.purchaseOrders.filter((p) => open().includes(p.documentNumber)).map((p) => p.element.status)).toEqual(['draft', 'draft', 'draft', 'draft', 'draft']);
+    expect(plan.purchaseOrders.map((p) => p.element.status).sort()).toEqual(['billed', 'billed', 'billed', 'cancelled', 'cancelled', 'draft', 'draft', 'draft', 'draft', 'draft']);
   });
   it('warn and off (and no policy read): nothing is refused', () => {
     expect(refused('warn')).toEqual([]);

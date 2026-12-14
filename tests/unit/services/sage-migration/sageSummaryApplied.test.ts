@@ -24,7 +24,7 @@ const NOT_RUN: PhaseReport = { batches: [], failed: 0, skipped: true };
 
 /** The dry run named FIB-1 (item batch 1), FIB-2 (item batch 2) and Optics (category batch 1) as owned rows Sage's values would change. */
 const report = (live: MigrationReport['live']): MigrationReport => ({
-  companyId: 'c', status: 'completed', refused: [], budgetWouldHaveFailed: [], liveBlockedBy: [],
+  companyId: 'c', status: 'completed', refused: [], notRecreated: [], budgetWouldHaveFailed: [], liveBlockedBy: [],
   dryRun: { categories: phase([categoryBatch(1, 'Optics')]), items: phase([itemBatch(1, ['FIB-1']), itemBatch(2, ['FIB-2'])]), purchaseOrders: phase([]), clean: true },
   live,
   differences: { purchaseOrders: [], items: [{ code: 'FIB-1', changed: ['description'] }, { code: 'FIB-2', changed: ['description'] }], categories: [{ name: 'Optics', changed: ['name'] }] },
@@ -88,5 +88,37 @@ describe('the wording of an owned row Sage\'s values change, after a live run', 
   it('a dry run: "would be updated", as before', () => {
     expect(line(report(null), 'item FIB-1')).toBe("DIFFERS: item FIB-1 would be updated to Sage's values: description");
     expect(line(report(null), 'category Optics')).toBe("DIFFERS: category Optics would be updated to Sage's values: name");
+  });
+});
+
+describe('a PO deleted in IsaFlow and closed in Sage (notRecreated)', () => {
+  it('is counted on the purchase orders line and listed as skipped; none: the line is as before', () => {
+    const none = summaryLines(report(null));
+    expect(none.join('\n')).not.toMatch(/not re-created|skipped/);
+    const r = { ...report(null), notRecreated: [{ sageId: '900205', poNumber: 'PO0000205', sageStatus: 'Cancelled', reason: 'deleted in IsaFlow, Cancelled in Sage: not re-created' }] };
+    const lines = summaryLines(r);
+    expect(lines.find((l) => l.startsWith('purchase orders:'))).toMatch(/ refused, 1 not re-created, /);
+    expect(lines).toContain('  skipped PO0000205 (Sage id 900205): deleted in IsaFlow, Cancelled in Sage: not re-created');
+  });
+});
+
+describe('the "every row was refused" warning', () => {
+  const rec = (r: MigrationReport) => ({ ...r, reconciliation: { ...r.reconciliation, nothingRefused: false, items: { ...r.reconciliation.items, sent: 0 }, purchaseOrders: { ...r.reconciliation.purchaseOrders, sent: 0 } } });
+  const skip = [{ sageId: '900205', poNumber: 'PO0000205', sageStatus: 'Cancelled', reason: 'deleted in IsaFlow, Cancelled in Sage: not re-created' }];
+  it('says refused when only refusals kept everything out; names skipped POs when some were skipped', () => {
+    expect(summaryLines(rec(report(null)))).toContain('WARNING: every row was refused: nothing is imported');
+    const lines = summaryLines({ ...rec(report(null)), notRecreated: skip });
+    expect(lines).toContain('WARNING: every row was refused or skipped (not re-created): nothing is imported');
+    expect(lines).not.toContain('WARNING: every row was refused: nothing is imported');
+  });
+  it('warns when every PO was skipped and nothing was refused or sent', () => {
+    const allSkipped = { ...rec(report(null)), notRecreated: skip };
+    allSkipped.reconciliation = { ...allSkipped.reconciliation, nothingRefused: true };
+    expect(summaryLines(allSkipped)).toContain('WARNING: every row was skipped (not re-created): nothing is imported');
+  });
+  it('no warning when nothing was refused or skipped', () => {
+    const none = rec(report(null));
+    none.reconciliation = { ...none.reconciliation, nothingRefused: true };
+    expect(summaryLines(none).some((l) => l.startsWith('WARNING: every row'))).toBe(false);
   });
 });

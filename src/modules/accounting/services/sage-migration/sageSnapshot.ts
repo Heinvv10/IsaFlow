@@ -48,6 +48,13 @@ export interface Snapshot {
   poLinkedLines: Map<string, number>;
   /** external_ref -> the supplier, delivery date, reference and lines of that Sage PO (compared by sagePoContent on a re-run). */
   poContent: Map<string, PoContent>;
+  /**
+   * Sage PO references the PO tool booked in this company whose PO row is gone (a person deleted it: only a draft can be deleted). The
+   * record is the import's own `create` audit row (audit_log is append-only, and the row is written in the PO's own transaction, so a
+   * rolled-back or dry-run batch leaves none). The plan never re-creates such a PO on a plain run: refused (`deleted_in_books`)
+   * while Sage has it open, skipped and listed (`notRecreated`) once Sage has it Cancelled or Invoiced.
+   */
+  deletedPoRefs: Set<string>;
   /** Sage PO reference -> the po_numbers of the IsaFlow POs carrying it, for a reference more than one PO carries (nothing makes it unique). */
   duplicatePoRefs: Map<string, string[]>;
   stockMovements: number;
@@ -115,6 +122,13 @@ export async function readSnapshot(companyId: string): Promise<Snapshot> {
       FROM purchase_orders o
      WHERE o.company_id = ${companyId}::UUID AND lower(o.external_system) = 'sage' AND o.external_ref IS NOT NULL
   `) as Array<{ external_ref: string; header: Record<string, unknown>; supplier_name: string | null; supplier_deleted: boolean | null; lines: Array<Record<string, unknown>> }>;
+  const gone = (await sql`
+    SELECT DISTINCT a.changes->'metadata'->>'externalRef' AS external_ref
+      FROM audit_log a
+     WHERE a.company_id = ${companyId}::UUID AND a.entity_type = 'purchase_order' AND a.action = 'create'
+       AND lower(a.changes->'metadata'->>'externalSystem') = 'sage' AND a.changes->'metadata'->>'externalRef' IS NOT NULL
+       AND NOT EXISTS (SELECT 1 FROM purchase_orders o WHERE o.id = a.entity_id AND o.company_id = a.company_id)
+  `) as Array<{ external_ref: string }>;
   const stock = (await sql`SELECT count(*)::INT AS n FROM stock_movements WHERE company_id = ${companyId}::UUID`) as Array<{ n: number }>;
   const existing = items.map((r): ExistingItem => ({
     // The item and category tools compare external_system EXACTLY (case-sensitive 'sage'): a row stored as 'Sage' is not theirs, nor ours.
@@ -130,6 +144,7 @@ export async function readSnapshot(companyId: string): Promise<Snapshot> {
     poContent: new Map(contents.map((r) => [String(r.external_ref), {
       header: r.header, lines: r.lines, supplierName: r.supplier_name, supplierDeleted: r.supplier_deleted === true,
     }])),
+    deletedPoRefs: new Set(gone.map((r) => String(r.external_ref))),
     duplicatePoRefs: duplicateRefs(pos),
     stockMovements: Number(stock[0]?.n ?? 0),
     items: existing,

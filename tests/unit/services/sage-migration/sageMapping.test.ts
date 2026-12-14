@@ -71,16 +71,15 @@ describe('item mapping', () => {
 });
 
 describe('purchase order status', () => {
-  it('Pending and Overdue are open, Invoiced is billed (closed), Cancelled is cancelled; case does not matter; others are null', () => {
-    expect([importStatusFor('Pending'), importStatusFor('overdue'), importStatusFor('INVOICED'), importStatusFor('Cancelled')]).toEqual(['open', 'open', 'billed', 'cancelled']);
+  it('Pending and Overdue are draft, Invoiced is billed (closed), Cancelled is cancelled; case does not matter; others are null', () => {
+    expect([importStatusFor('Pending'), importStatusFor('overdue'), importStatusFor('INVOICED'), importStatusFor('Cancelled')]).toEqual(['draft', 'draft', 'billed', 'cancelled']);
     expect([importStatusFor('Draft'), importStatusFor(''), importStatusFor('toString')]).toEqual([null, null, null]);
   });
 });
 
 describe('F7e: how a Pending or Overdue Sage PO is imported is one decision', () => {
-  it('Pending and Overdue both take the one constant (open today); Invoiced and Cancelled do not', () => {
-    expect(OPEN_SAGE_PO_IMPORTED_AS).toBe('open');
-    expect(['draft', 'open']).toContain(OPEN_SAGE_PO_IMPORTED_AS);
+  it('Pending and Overdue both take the one constant (draft, by the product owner ruling); Invoiced and Cancelled do not', () => {
+    expect(OPEN_SAGE_PO_IMPORTED_AS).toBe('draft');
     expect(importStatusFor('Pending')).toBe(OPEN_SAGE_PO_IMPORTED_AS);
     expect(importStatusFor('Overdue')).toBe(OPEN_SAGE_PO_IMPORTED_AS);
     expect(importStatusFor('Invoiced')).toBe('billed');
@@ -111,14 +110,14 @@ describe('purchase order mapping', () => {
   it('keeps the number, the Sage id as the reference, the dates, the reference and the supplier', () => {
     expect(map(0)).toMatchObject({
       po_number: 'PO0000197', external_system: 'sage', external_ref: '900197', external_document_number: 'PO0000197',
-      supplier_id: SUPPLIER, order_date: '2026-01-10', delivery_date: '2026-01-25', reference: 'JOB-400', status: 'open',
+      supplier_id: SUPPLIER, order_date: '2026-01-10', delivery_date: '2026-01-25', reference: 'JOB-400', status: 'draft',
     });
     expect(map(1)).not.toHaveProperty('delivery_date');
   });
 
-  it('maps every status across the fixture: Pending/Overdue open, Invoiced billed, Cancelled cancelled', () => {
+  it('maps every status across the fixture: Pending/Overdue draft, Invoiced billed, Cancelled cancelled', () => {
     expect(p.purchaseOrders.map((po, n) => [po.status, map(n).status])).toEqual([
-      ['Pending', 'open'], ['Pending', 'open'], ['Pending', 'open'], ['Overdue', 'open'], ['Overdue', 'open'],
+      ['Pending', 'draft'], ['Pending', 'draft'], ['Pending', 'draft'], ['Overdue', 'draft'], ['Overdue', 'draft'],
       ['Invoiced', 'billed'], ['Invoiced', 'billed'], ['Invoiced', 'billed'], ['Cancelled', 'cancelled'], ['Cancelled', 'cancelled'],
     ]);
   });
