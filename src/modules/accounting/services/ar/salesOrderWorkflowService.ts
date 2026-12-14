@@ -52,6 +52,18 @@ export class SalesOrderNotInvoiceableError extends Error {
   }
 }
 
+/**
+ * The refusal of an order that cannot be invoiced, from the row as it is NOW: re-read rather than trusting the row read
+ * before, since the loser of two concurrent conversions needs the winner's invoice id, which did not exist then.
+ */
+async function refuseInvoice(companyId: string, salesOrderId: string, readStatus: string): Promise<never> {
+  const [current] = (await sql`
+    SELECT status, invoice_id FROM customer_sales_orders
+    WHERE id = ${salesOrderId}::UUID AND company_id = ${companyId}::UUID
+  `) as Row[];
+  throw new SalesOrderNotInvoiceableError(String(current?.status ?? readStatus), current?.invoice_id ? String(current.invoice_id) : null);
+}
+
 export async function convertSalesOrderToInvoice(
   companyId: string,
   salesOrderId: string,
@@ -59,6 +71,8 @@ export async function convertSalesOrderToInvoice(
 ): Promise<{ invoiceId: string; warnings: SalesOrderConvertWarning[] }> {
   const order = await getSalesOrder(companyId, salesOrderId);
   if (!order) throw new Error('Sales order not found');
+  // An order its status already refuses answers that (409, the winner's invoice id) before any VAT refusal.
+  if (order.status !== 'confirmed') await refuseInvoice(companyId, salesOrderId, order.status);
   // The invoice is dated the day it is raised, editable while it is a draft; the order keeps the date it was taken (Hein, 2026-11-06).
   const invoiceDate = todayInSast();
   // Migration 1063: a typed order's lines keep their type, price and mode, priced at the invoice date as the invoice's
@@ -82,18 +96,7 @@ export async function convertSalesOrderToInvoice(
       AND status = 'confirmed'
     RETURNING id
   `) as Row[]);
-  if (claimed.length === 0) {
-    // Re-read rather than trusting the row read before the UPDATE: the loser
-    // needs the winner's invoice id, which did not exist then.
-    const [current] = (await sql`
-      SELECT status, invoice_id FROM customer_sales_orders
-      WHERE id = ${salesOrderId}::UUID AND company_id = ${companyId}::UUID
-    `) as Row[];
-    throw new SalesOrderNotInvoiceableError(
-      String(current?.status ?? order.status),
-      current?.invoice_id ? String(current.invoice_id) : null,
-    );
-  }
+  if (claimed.length === 0) await refuseInvoice(companyId, salesOrderId, order.status);
 
   // Mint from the COMPANY SEQUENCE, not from MAX(invoice_number)+1. The old
   // read was a second generator for one uniqueness domain

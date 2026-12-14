@@ -48,6 +48,8 @@ export function resetWorld(): void {
     if (t.includes('INSERT INTO customer_invoices')) return [{ id: 'inv-1' }];
     if (t.includes('FROM customer_sales_order_items')) return world.stored;
     if (/FROM customer_sales_orders so\b/.test(t)) return call.slice(1).includes(COMPANY_ID) ? [header()] : [];
+    // The refusal's re-read of the order as it is now (status, the winner's invoice id).
+    if (/SELECT status, invoice_id FROM customer_sales_orders/.test(t)) return call.slice(1).includes(COMPANY_ID) ? [header()] : [];
     return [];
   });
 }

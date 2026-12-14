@@ -5,7 +5,8 @@
  *   and totals unchanged, and the order converts to an invoice of the same figures that posts one leg per type;
  * - createSalesOrder types lines from the legacy tax_rate; 14 is a 400 with INVOICE_LINE_VAT_REFUSED, nothing written;
  * - a company not registered for VAT writes untyped lines with no VAT;
- * - an edit that leaves the lines as stored keeps the stored figures; one that only moves a VAT type stamps the editor;
+ * - an edit that leaves the lines as stored keeps the stored figures (a 14% order stays 14% when its date moves into 15%);
+ *   one that only moves a VAT type stamps the editor;
  * - a LEGACY order (planted with NULL types, a 14% line) converts as stored, untyped;
  * - another company's order is not read.
  *
@@ -140,6 +141,17 @@ describeIfDisposable('per-line VAT on sales orders', () => {
     ] }, f.other.userId));
     expect(pick(await orderLines(o.id))).toEqual([[null, 10, 30, null, 0]]);
     expect(await orderHead(o.id)).toMatchObject({ subtotal: 30, tax: 0, total: 30, amounts_are: 'exclusive' });
+  });
+
+  it('an edit that leaves the lines as stored keeps the stored figures, not a re-price (14% stays 14% at a 15% date)', async () => {
+    const items = [{ description: 'Old rate', quantity: 1, unit_price: 100, vat_type: 'standard' }];
+    const o = await inTx(f.fx, () => createSalesOrder(f.fx.companyId, { customer_id: f.fx.customerId, order_date: '2018-03-31', items }, f.fx.userId));
+    expect(pick(await orderLines(o.id))).toEqual([['standard', 100, 100, 14, 14]]);
+    // Only the date moves (into 15%) and the line is resent without its type, as stored: a re-price would charge 15.
+    await inTx(f.fx, () => updateSalesOrder(f.fx.companyId, o.id,
+      { customer_id: f.fx.customerId, order_date: '2026-11-11', items: [{ description: 'Old rate', quantity: 1, unit_price: 100 }] }, f.fx.userId));
+    expect(pick(await orderLines(o.id))).toEqual([['standard', 100, 100, 14, 14]]);
+    expect(await orderHead(o.id)).toMatchObject({ subtotal: 100, tax: 14, total: 114, amounts_are: 'exclusive' });
   });
 
   it('an unchanged edit keeps the stored figures; one that only moves a VAT type makes the editor an author', async () => {

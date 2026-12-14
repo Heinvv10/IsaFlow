@@ -21,6 +21,7 @@ vi.mock('@/lib/neon', () => ({
 
 import { convertSalesOrderToInvoice } from '@/modules/accounting/services/ar/salesOrderWorkflowService';
 import { InvoiceLineVatRefusal, InvoiceVatNotRegisteredRefusal } from '@/modules/accounting/services/ar/invoiceLineVatTypes';
+import { SalesOrderNotInvoiceableError } from '@/modules/accounting/services/ar/salesOrderWorkflowService';
 import { COMPANY_ID, ORDER_ID, OTHER_COMPANY, inRequestTx, inserted, item, resetWorld, world, wrote } from './helpers/salesOrderVatWorld';
 
 beforeEach(() => {
@@ -93,6 +94,25 @@ describe('refused before the claim: nothing is written', () => {
   it('another company\'s order is not found', async () => {
     world.stored = [item({ vat_type: 'standard', tax_amount: '15' })];
     await expect(convert(OTHER_COMPANY)).rejects.toThrow('Sales order not found');
+    expect(wrote()).toBe(false);
+  });
+});
+
+describe('an order its status refuses answers 409 before any VAT refusal (review round 1)', () => {
+  it('an INVOICED typed order of a company no longer registered for VAT: SalesOrderNotInvoiceableError with the invoice id, nothing written', async () => {
+    world.vatPeriod = 'none';
+    world.head = { status: 'invoiced', invoice_id: 'inv-9', subtotal: '100', tax_amount: '15', total_amount: '115', amounts_are: 'exclusive' };
+    world.stored = [item({ vat_type: 'standard', tax_amount: '15' })];
+    const err = await convert().catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(SalesOrderNotInvoiceableError);
+    expect(err).toMatchObject({ orderStatus: 'invoiced', existingInvoiceId: 'inv-9' });
+    expect(wrote()).toBe(false);
+  });
+
+  it('a DRAFT partly typed order: 409, not the VAT 400', async () => {
+    world.head = { status: 'draft' };
+    world.stored = [item({ vat_type: 'standard', tax_amount: '15' }), item({ id: 'it-2', line_number: 2 })];
+    await expect(convert()).rejects.toBeInstanceOf(SalesOrderNotInvoiceableError);
     expect(wrote()).toBe(false);
   });
 });
