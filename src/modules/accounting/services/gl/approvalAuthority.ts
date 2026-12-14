@@ -176,8 +176,8 @@ export async function assertMayDecide(
   if (decision === 'approved' && row.is_self !== true) {
     const refusal = await contentAuthorRefusal(companyId, decidedBy, {
       requester: String(row.requester),
-      liveAuthors: Array.isArray(row.live_authors) ? row.live_authors.map((a) => String(a).toLowerCase()) : null,
-      snapshotAuthors: Array.isArray(row.snapshot_authors) ? row.snapshot_authors.map((a) => String(a).toLowerCase()) : [],
+      liveAuthors: Array.isArray(row.live_authors) ? row.live_authors.map(String) : null,
+      snapshotAuthors: Array.isArray(row.snapshot_authors) ? row.snapshot_authors.map(String) : [],
       wasRequester: row.was_requester === true,
       deciderRole: row.decider_role != null ? String(row.decider_role) : null,
       enforced: row.enforced === true,
