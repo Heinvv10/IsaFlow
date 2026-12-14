@@ -27,13 +27,29 @@ export async function restoreTriggerModes(db: Queryable, modes: TriggerModes): P
   }
 }
 
-/** `fn` with every user trigger of `table` off; each is put back in its own mode afterwards, even when `fn` throws. */
+/**
+ * `fn` with every user trigger of `table` off; each is put back in its own mode afterwards, even when `fn` throws. When
+ * `fn` throws AND the restore throws too, `fn`'s error is the one rethrown (the cause of the failure); the restore's is
+ * on it as `restoreError` and named in its message, so a trigger left in another mode is not lost behind it.
+ */
 export async function withUserTriggersOff<T>(db: Queryable, table: string, fn: () => Promise<T>): Promise<T> {
   const modes = await userTriggerModes(db, table);
   await db.query(`ALTER TABLE ${table} DISABLE TRIGGER USER`);
+  let result: T;
   try {
-    return await fn();
-  } finally {
-    await restoreTriggerModes(db, modes);
+    result = await fn();
+  } catch (err) {
+    try {
+      await restoreTriggerModes(db, modes);
+    } catch (restoreError) {
+      const detail = restoreError instanceof Error ? restoreError.message : String(restoreError);
+      if (err instanceof Error) {
+        err.message += ` (AND restoring the triggers of ${table} failed, so they may be left off or in another mode: ${detail})`;
+        Object.assign(err, { restoreError });
+      }
+    }
+    throw err;
   }
+  await restoreTriggerModes(db, modes);
+  return result;
 }

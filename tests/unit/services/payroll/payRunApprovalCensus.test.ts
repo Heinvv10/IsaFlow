@@ -27,33 +27,42 @@ describe('pay-run approval mutation census', () => {
       .toBeLessThan(text.indexOf('createJournalEntry(companyId'));
   });
 
+  // Wave 7 AD1: the calculate and reopen status writes are migration 1063's definers.
+  const definer = (name: string) => {
+    const text = source('scripts/migrations/sql/1063_payroll_run_status_definers.sql');
+    const start = text.indexOf(`CREATE OR REPLACE FUNCTION public.${name}(`);
+    expect(start, name).toBeGreaterThan(0);
+    return text.slice(start, text.indexOf('\n$$;', start));
+  };
+
   it('invalidates clearance on calculate and reopen', () => {
-    const text = source('src/modules/accounting/services/payroll/payrollRunLock.ts')
-      + source('src/modules/accounting/services/payroll/payrollRunReopen.ts');
-    expect(text.match(/approval_plan_hash = NULL/g)).toHaveLength(2);
-    expect(text.match(/approval_revision = gen_random_uuid\(\)/g)).toHaveLength(2);
-    expect(text).toContain('approval_grandfathered_at = NULL');
+    for (const name of ['payroll_run_set_calculated', 'payroll_run_reopen']) {
+      expect(definer(name), name).toMatch(/approval_plan_hash = NULL/);
+      expect(definer(name), name).toMatch(/approval_revision = gen_random_uuid\(\)/);
+    }
+    expect(definer('payroll_run_reopen')).toContain('approval_grandfathered_at = NULL');
   });
 
   it('every writer that sets a pay run approved also sets approved_at in the same statement (payslip finality reads it)', () => {
     const writers: string[] = [];
     for (const file of [...tsFiles('src'), ...tsFiles('pages'), ...tsFiles('scripts')]) {
       for (const m of source(file).matchAll(/UPDATE\s+(?:public\.)?payroll_run_headers[^`]*/g)) {
-        // A literal 'approved'/'paid', or a status taken from a variable ($1, ${...}): the latter could be either.
-        if (/status\s*=\s*(?:'(?:approved|paid)'|\$\{|\$\d)/.test(m[0])) writers.push(`${file}: ${/approved_at\s*=/.test(m[0]) ? 'ok' : 'MISSING approved_at'}`);
+        // A literal 'approved'/'paid', or a status taken from a variable ($1, ${...}): the latter could be either. Its
+        // SET list only (wave 7 AD1: reopen's approved_taxed_employees UPDATE names status = 'approved' in its WHERE).
+        const set = m[0].split(/\bWHERE\b/)[0] ?? '';
+        if (/status\s*=\s*(?:'(?:approved|paid)'|\$\{|\$\d)/.test(set)) writers.push(`${file}: ${/approved_at\s*=/.test(set) ? 'ok' : 'MISSING approved_at'}`);
       }
     }
     expect(writers.length).toBeGreaterThan(0); // the scan finds the approve UPDATE, so it is not vacuous
     // Wave 7 MP: mark paid moves an ALREADY final run approved -> paid. It must keep the approval's approved_at (999n
     // freezes the stamps while a run stays approved/paid; payslip finality reads them), so it names no approved_at.
-    // Exempt only while its UPDATE is predicated on status = 'approved' (it never finalises a run that was not final).
+    // Wave 7 AD1: both writes are migration 1063's definers; no TypeScript file writes either status any more.
     const KEEPS_APPROVED_AT = 'src/modules/accounting/services/payroll/payrollRunMarkPaid.ts';
-    // Exactly ONE header UPDATE in that file, so a second status writer cannot hide behind this exemption (review LOW).
-    const markPaidUpdates = [...source(KEEPS_APPROVED_AT).matchAll(/UPDATE\s+(?:public\.)?payroll_run_headers[^`]*/g)].map((m) => m[0]);
-    expect(markPaidUpdates).toHaveLength(1);
-    const markPaid = markPaidUpdates[0] ?? '';
-    expect(markPaid).toMatch(/SET status = 'paid'/);
-    expect(markPaid).toMatch(/WHERE[^`]*AND status = 'approved'/);
+    expect([...source(KEEPS_APPROVED_AT).matchAll(/UPDATE\s+(?:public\.)?payroll_run_headers[^`]*/g)]).toHaveLength(0);
+    expect(definer('payroll_run_approve')).toMatch(/status = 'approved', approved_by = p_approved_by,\s+approved_at = /);
+    const markPaid = definer('payroll_run_mark_paid');
+    expect(markPaid).toMatch(/status = 'paid'/);
+    expect(markPaid).toMatch(/v\.status <> 'approved' OR COALESCE\(v\.approved_at, v\.approval_grandfathered_at\) IS NULL/);
     expect(markPaid).not.toMatch(/approved_at\s*=/);
     expect(writers.filter((w) => w.endsWith('MISSING approved_at') && !w.startsWith(`${KEEPS_APPROVED_AT}:`))).toEqual([]);
   });

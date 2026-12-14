@@ -39,6 +39,7 @@ import { listReversibleLoanPayments, reverseLoanApplicationsForRun } from './pay
 import { releaseCancelledRunGarnishees } from './payrollGarnisheeRun';
 import { regularRunCancelRefusal } from './payrollRunCancelEvidence';
 import { cancelOffCycleRun, withdrawPendingPayRunRequest } from './payrollRunCancel';
+import { deleteCancelledRegularRunHeader, isRunStateRefusal } from './payrollRunStatusWrites';
 import { dateColumnOf } from './payrollFrequency';
 import { isLockTimeout, PayrollLoanLockTimeoutError, setLocalLockTimeout } from './payrollLoanLock';
 import { PAYROLL_REFUSAL } from './payrollRefusalCodes';
@@ -143,14 +144,14 @@ export async function cancelRegularRun(companyId: string, runId: string, actor: 
     }, tx);
 
     await tx`DELETE FROM payroll_run_lines WHERE run_id = ${runId}::uuid`;
-    // Predicated on the state judged above (the header lock makes a miss unexpected): thrown, so the request rolls back.
-    const gone = (await tx`
-      DELETE FROM payroll_run_headers
-       WHERE id = ${runId}::uuid AND company_id = ${companyId}::uuid AND status = 'calculated' AND run_kind = 'regular'
-         AND approved_at IS NULL AND reopened_at IS NULL AND journal_entry_id IS NULL
-       RETURNING id
-    `) as DbRow[];
-    if (!gone[0]) throw new Error('Pay run changed while it was being cancelled');
+    // Wave 7 AD1: through payroll_run_cancel_regular (1063), which re-checks the caller and the state judged above in SQL
+    // (the header lock makes a refusal unexpected): thrown, so the request rolls back.
+    try {
+      await deleteCancelledRegularRunHeader(tx, companyId, runId);
+    } catch (err) {
+      if (isRunStateRefusal(err)) throw new Error('Pay run changed while it was being cancelled');
+      throw err;
+    }
     log.info('Regular payroll run cancelled', {
       companyId, runId, userId: actor.userId, lines: lineCount, loanPayments: payments.length, garnishees, requestId,
     }, 'payrollRunCancelRegular');
