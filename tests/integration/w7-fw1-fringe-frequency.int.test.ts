@@ -84,7 +84,7 @@ describe('FW1: weekly and fortnightly lines cost fringe benefits', () => {
       return { a: await lineOf(runA, a.big), b: await lineOf(runB, b.big), cross };
     });
     expect(got.a.version).toBe(PAYROLL_CALCULATION_VERSION);
-    expect(PAYROLL_CALCULATION_VERSION).toBe(23);
+    expect(PAYROLL_CALCULATION_VERSION).toBeGreaterThanOrEqual(23); // FW1's, or a later engine PR's
     expect(got.a.item('3802')).toMatchObject({ amount: 3230.77, payeIncludedAmount: 2584.62, monthlyValue: 14000, periodsInYear: 52 });
     expect(got.a.item('3701')).toMatchObject({ amount: 1500, payeIncludedAmount: 1200 });
     expect(got.a.item('3817')?.amount).toBe(900);
