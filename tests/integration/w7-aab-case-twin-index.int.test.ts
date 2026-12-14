@@ -72,6 +72,7 @@ describe('1065: one membership per person and company, in any case', () => {
 
   it('the migration halts, naming the rows, when twins already exist', async () => {
     await inCompany(async (db, c, id) => {
+      await db.query('SET CONSTRAINTS ALL IMMEDIATE'); // as a migration's transaction would be: nothing deferred pending
       await db.query(`DROP INDEX public.${INDEX}`);
       await db.query("INSERT INTO company_users (company_id, user_id, role) VALUES ($1, $2, 'viewer')", [c, id.toUpperCase()]);
       const res = await attempt(db, SECTION);
