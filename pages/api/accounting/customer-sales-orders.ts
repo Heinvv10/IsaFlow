@@ -5,6 +5,13 @@
  * POST — create order
  * PUT  — update order (draft only, requires id in body)
  * DELETE — delete order (draft only, requires id in body)
+ *
+ * Per-line VAT (migration 1063, salesOrderLineVat): each item sends `vat_type` (standard | zero_rated | exempt), or the
+ * legacy `tax_rate`, never both on one order; `amounts_are` 'exclusive' (default; an edit: the stored mode) | 'inclusive'.
+ * STRICTER than before 1063: `tax_rate` must be a number from 0 to 100 (400), and only the standard rate on the order
+ * date or 0 is accepted (400 INVOICE_LINE_VAT_REFUSED; a 14% line is refused). A company not registered for VAT may send
+ * no VAT at all (400 INVOICE_VAT_NOT_REGISTERED): omit `tax_rate` or send 0. On an edit send each stored line's `id`
+ * (getSalesOrder's items[].id) to keep its type; an edit that resends the lines as stored keeps their figures.
  */
 
 import type { NextApiResponse } from 'next';

@@ -25,6 +25,13 @@
 -- the legacy rows' tax_amount (0 -> NULL; no reader treats the two differently, no writer ever set it). Held to this
 -- file's COMMIT. Each CHECK is added NOT VALID, then VALIDATEd (the 1008 / 1024 convention).
 --
+-- !!! ROLLBACK HAZARD: scripts/rollback-deploy.sh restores CODE ONLY. Code from before this migration does not read
+-- !!! vat_type / tax_amount / amounts_are: once any order line is TYPED, the old code edits and invoices it as an untyped
+-- !!! line (an EXEMPT line comes back as an untyped 0% line, another VAT201 field; an INCLUSIVE order's edit re-taxes its
+-- !!! VAT-inclusive unit price on top, overcharging by the VAT). Before rolling back past this migration check
+-- !!!   SELECT count(*) FROM customer_sales_order_items WHERE vat_type IS NOT NULL;
+-- !!! and if it is not 0, treat it as a human-gated incident (roll FORWARD instead, or hold every typed draft order).
+--
 -- Rollback (code first, only while no line is typed): drop the three CHECKs, vat_type and amounts_are; restore
 -- tax_amount's DEFAULT 0 (the cleared zeros may stay NULL: nothing reads them).
 SET LOCAL lock_timeout = '5s';
