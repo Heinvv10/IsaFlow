@@ -1,8 +1,8 @@
 /**
- * Wave 7 AAb (W20 part 2, migration 1064): the AP/AR census (actorIdTextCensus.test.ts, AAa) moves from "an untyped
+ * Wave 7 AAb (W20 part 2, migration 1065): the AP/AR census (actorIdTextCensus.test.ts, AAa) moves from "an untyped
  * bind on a uuid column" to "a TEXT column". Fail-closed: every table the census watches has a row here, each listed
- * column is one the census reads, and the migration that turned it to TEXT (1064; vat_adjustments 999w) says so in
- * an ALTER of that table. The author arrays are text[] in 1064 too. The real schema is proved by
+ * column is one the census reads, and the migration that turned it to TEXT (1065; vat_adjustments 999w) says so in
+ * an ALTER of that table. The author arrays are text[] in 1065 too. The real schema is proved by
  * tests/integration/w7-aab-actor-columns-text.int.test.ts (information_schema).
  */
 import { describe, expect, it } from 'vitest';
@@ -11,23 +11,23 @@ import { resolve } from 'node:path';
 import { AP_AR_COLUMN, AP_AR_TABLE } from './apArCensusData';
 
 const SQL = resolve(__dirname, '../../../scripts/migrations/sql');
-const MIG_1064 = '1064_ap_ar_actor_columns_text.sql';
+const MIG_1065 = '1065_ap_ar_actor_columns_text.sql';
 const MIG_999W = '999w_actor_ids_text.sql';
 /** table -> [migration, actor columns turned to TEXT, author arrays turned to text[]]. */
 const TEXT_COLUMNS: Readonly<Record<string, readonly [string, readonly string[], readonly string[]]>> = {
-  supplier_invoices: [MIG_1064, ['created_by', 'approved_by'], ['content_authors']],
-  supplier_payments: [MIG_1064, ['created_by', 'approved_by'], ['content_authors']],
-  customer_payments: [MIG_1064, ['created_by', 'confirmed_by'], []],
-  credit_notes: [MIG_1064, ['created_by', 'approved_by', 'cancelled_by'], ['content_authors']],
-  recurring_invoices: [MIG_1064, ['created_by'], ['content_authors']],
-  customer_write_offs: [MIG_1064, ['created_by', 'approved_by'], []],
-  accounting_adjustments: [MIG_1064, ['created_by', 'approved_by'], []],
-  supplier_payment_batches: [MIG_1064, ['created_by', 'processed_by'], ['content_authors']],
-  recurring_journals: [MIG_1064, ['created_by'], ['content_authors']],
+  supplier_invoices: [MIG_1065, ['created_by', 'approved_by'], ['content_authors']],
+  supplier_payments: [MIG_1065, ['created_by', 'approved_by'], ['content_authors']],
+  customer_payments: [MIG_1065, ['created_by', 'confirmed_by'], []],
+  credit_notes: [MIG_1065, ['created_by', 'approved_by', 'cancelled_by'], ['content_authors']],
+  recurring_invoices: [MIG_1065, ['created_by'], ['content_authors']],
+  customer_write_offs: [MIG_1065, ['created_by', 'approved_by'], []],
+  accounting_adjustments: [MIG_1065, ['created_by', 'approved_by'], []],
+  supplier_payment_batches: [MIG_1065, ['created_by', 'processed_by'], ['content_authors']],
+  recurring_journals: [MIG_1065, ['created_by'], ['content_authors']],
   vat_adjustments: [MIG_999W, ['created_by', 'approved_by'], []],
 };
-/** Tables outside the census whose author arrays (or actor columns) 1064 also turns to text. */
-const ALSO_1064: Readonly<Record<string, readonly string[]>> = {
+/** Tables outside the census whose author arrays (or actor columns) 1065 also turns to text. */
+const ALSO_1065: Readonly<Record<string, readonly string[]>> = {
   approval_requests: ['requested_by', 'decided_by', 'past_requesters', 'content_authors'],
   customer_invoices: ['content_authors'], customer_quotes: ['content_authors'], customer_sales_orders: ['content_authors'],
   gl_journal_entries: ['content_authors'], recurring_transaction_templates: ['content_authors'], time_entries: ['content_authors'],
@@ -43,7 +43,7 @@ function alterOf(file: string, table: string): string {
 const turns = (alter: string, col: string, type: 'TEXT' | 'TEXT[]') =>
   new RegExp(`ALTER COLUMN ${col} TYPE ${type === 'TEXT' ? 'TEXT(?!\\[)' : 'TEXT\\[\\]'} USING ${col}::text${type === 'TEXT' ? '(?!\\[)' : '\\[\\]'}`).test(alter);
 
-describe('the AP/AR actor columns are TEXT (AAb, 1064)', () => {
+describe('the AP/AR actor columns are TEXT (AAb, 1065)', () => {
   it('every table the AAa census watches has a row, and only those', () => {
     const watched = AP_AR_TABLE.source.replace(/^\\b\(|\)\\b$/g, '').split('|').sort();
     expect(Object.keys(TEXT_COLUMNS).sort()).toEqual(watched);
@@ -59,8 +59,8 @@ describe('the AP/AR actor columns are TEXT (AAb, 1064)', () => {
     for (const col of arrays) expect(turns(alter, col, 'TEXT[]'), `${table}.${col}`).toBe(true);
   });
 
-  it.each(Object.entries(ALSO_1064))('%s: 1064 turns %s to text', (table, cols) => {
-    const alter = alterOf(MIG_1064, table);
+  it.each(Object.entries(ALSO_1065))('%s: 1065 turns %s to text', (table, cols) => {
+    const alter = alterOf(MIG_1065, table);
     for (const col of cols) expect(turns(alter, col, 'TEXT') || turns(alter, col, 'TEXT[]'), `${table}.${col}`).toBe(true);
   });
 

@@ -74,7 +74,7 @@ const WRITERS = [
 
 /**
  * The writers exactly as migration 872 creates them (raise and decide as 1050,
- * W18, re-created them: the actor id is lowered once, case twins refused; 1064,
+ * W18, re-created them: the actor id is lowered once, case twins refused; 1065,
  * AAb, re-created raise, rebind and decide on TEXT actors, decide comparing lowered). A change to any of these
  * bodies is a change to who may write an approval: re-review N1 (the decide,
  * roles, raise, parity and forgery suites), then update the pin to
@@ -101,7 +101,7 @@ const HELPERS: Record<string, HelperPin> = {
   'auth.uid()': { md5: 'b990bc367fb57ea28ad65cf7472f9f9c', result: 'text', definer: false, volatility: 's' },
   'public.approval_actor_rank(text)': { md5: '6494ea06c769c6dcb1aab6c39defa9d0', result: 'integer', definer: false, volatility: 'i' },
   'public.approval_add_author(uuid[],uuid)': { md5: '2341bd157a56094ecfc93838b4913fce', result: 'uuid[]', definer: false, volatility: 'i' },
-  // 1064 (AAb): the author arrays are text[]; (text[], text) is 712's body on text, (text[], uuid) the old colour's call.
+  // 1065 (AAb): the author arrays are text[]; (text[], text) is 712's body on text, (text[], uuid) the old colour's call.
   'public.approval_add_author(text[],text)': { md5: '2341bd157a56094ecfc93838b4913fce', result: 'text[]', definer: false, volatility: 'i' },
   'public.approval_add_author(text[],uuid)': { md5: '509257fd3c77a149a6ac04570205d2a6', result: 'text[]', definer: false, volatility: 'i' },
   'public.approval_company_other_members(uuid,text)': { md5: '78b1dcde283ba12b6fe2051ad68952fc',
@@ -109,7 +109,7 @@ const HELPERS: Record<string, HelperPin> = {
   'public.approval_credit_note_gate_amount(numeric,numeric,numeric)': { md5: '984ecd4536dc94245da9b5c14ac440f3', result: 'numeric', definer: false, volatility: 'i' },
   'public.approval_customer_invoice_gate_amount(numeric,numeric)': { md5: '1283c834d9495799241fbcc89655329f', result: 'numeric', definer: false, volatility: 'i' },
   // 999w (HYb): the pay-run branch casts the now-TEXT prepared_by to uuid; every other branch unchanged.
-  // 1064 (AAb): these two and approval_supplier_payment_authors return text[] (prepared_by as stored, no cast);
+  // 1065 (AAb): these two and approval_supplier_payment_authors return text[] (prepared_by as stored, no cast);
   // assert_caller and the insert guard compare the session's subject as lowered text instead of casting it to uuid.
   'public.approval_document_authors(uuid,text,uuid)': { md5: '4025253b250bb32ea180cfbecba01fdd', result: 'text[]', definer: false, volatility: 's' },
   'public.approval_document_authors_pre_payroll_951(uuid,text,uuid)': { md5: '4b818db0a803caec27d3e67a4ad34aa6', result: 'text[]', definer: false, volatility: 's' },

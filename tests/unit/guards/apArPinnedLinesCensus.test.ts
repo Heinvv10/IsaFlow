@@ -1,7 +1,7 @@
 /**
  * Wave 7 AAa: a pinned actor-site or VALUES line may not carry a uuid cast of its own. Re-pinning a line after a `::uuid`
  * (or CAST, ARRAY[..]::uuid[], (..)::uuid) was added to it must fail here, not only in the exact-text pin: once a line
- * is stripped of its listed non-actor id casts, the word uuid is not left. Since AAb (1064) no author-array exemption
+ * is stripped of its listed non-actor id casts, the word uuid is not left. Since AAb (1065) no author-array exemption
  * is left either. See actorIdTextCensus.test.ts for the census these pins belong to.
  */
 import { describe, expect, it } from 'vitest';
@@ -36,7 +36,7 @@ describe('pinned AP/AR lines carry no actor uuid cast (AAa)', () => {
     expect(pinned({ ...AP_AR_SITES, ...AP_AR_VALUE_BINDS }).flatMap(({ f, n, text }) => callsIn(text).map((e) => `${f}:${n} ${e}`))).toEqual([]);
     expect(callsIn('${a}, ${asActor(u)}, ${asActor(by)}')).toEqual(['asActor(u)', 'asActor(by)']);
   });
-  it('no author-array uuid exemption is left (AAb, 1064: the author arrays are text[])', () => {
+  it('no author-array uuid exemption is left (AAb, 1065: the author arrays are text[])', () => {
     expect(AP_AR_UUID_AUTHOR_EXEMPT).toEqual({});
   });
   it('the check sees a re-pinned cast (not dead)', () => {

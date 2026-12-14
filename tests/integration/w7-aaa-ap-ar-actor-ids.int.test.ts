@@ -49,7 +49,7 @@ async function asAAb(c: PoolClient): Promise<void> {
     `SELECT table_name, column_name FROM information_schema.columns
      WHERE table_schema = 'public' AND table_name = ANY($1) AND column_name = ANY($2) AND data_type = 'uuid'`,
     [TABLES, ACTOR])).rows as { table_name: string; column_name: string }[];
-  // Empty once 1064 (AAb) is applied: the columns are TEXT already.
+  // Empty once 1065 (AAb) is applied: the columns are TEXT already.
   for (const { table_name, column_name } of cols) await c.query(`ALTER TABLE ${table_name} ALTER COLUMN ${column_name} TYPE TEXT`);
   const left = await c.query(`SELECT 1 FROM information_schema.columns WHERE table_schema = 'public' AND table_name = ANY($1)
     AND column_name = ANY($2) AND data_type <> 'text'`, [TABLES, ACTOR]);

@@ -111,7 +111,7 @@ async function approversLeft(companyId: string, decidedBy: string, requester: st
     SELECT m.user_id, m.role, m.is_active, m.status, m.suspended_at
     FROM approval_company_other_members(${companyId}::UUID, ${decidedBy}::TEXT) m
   `) as MemberRow[];
-  // Lower case on both sides (AAb, 1064): the authors are lowered below, the requester by approvalAuthority's SQL.
+  // Lower case on both sides (AAb, 1065): the authors are lowered below, the requester by approvalAuthority's SQL.
   const id = (m: MemberRow) => String(m.user_id).toLowerCase();
   const able = members.filter((m) => isActiveUserAccount(m) && qualifies(String(m.role)) && !authors.has(id(m)));
   return {

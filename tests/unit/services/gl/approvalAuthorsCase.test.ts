@@ -1,5 +1,5 @@
 /**
- * Wave 7 AAb (W20, migration 1064): the actor and author columns are TEXT and keep the spelling they were written
+ * Wave 7 AAb (W20, migration 1065): the actor and author columns are TEXT and keep the spelling they were written
  * with, so the content-author refusal compares ids lower case (AAa breaker input a). An author stored upper-case is
  * still the decider, and a member whose id the roster spells upper-case is still an author, never an eligible approver.
  * The SQL decide refuses the same request (RA001, w7-aab-actor-columns-text); this pins the TypeScript half, which
@@ -28,7 +28,7 @@ async function refusal(liveAuthors: string[], members: string[]): Promise<string
 
 beforeEach(() => { vi.mocked(sql).mockReset(); });
 
-describe('content authors compare lower case (AAb, 1064)', () => {
+describe('content authors compare lower case (AAb, 1065)', () => {
   it('the decider stored upper-case as an author is refused', async () => {
     expect(await refusal([DECIDER.toUpperCase()], [REQUESTER])).toMatch(/^You cannot approve this request: you authored/);
   });

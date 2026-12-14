@@ -87,3 +87,6 @@ Invoked by `withCompany`-wrapped API routes in `pages/api/accounting/ar/*` and `
 ## Related files
 - `pages/api/accounting/ar/*.ts`, `pages/api/portal/*.ts` — routes.
 - `scripts/migrations/sql/*customer_invoice*`, `*dunning*`, `*sent_mirror*`, `431_*` (PRD-06 Phase 5), `432_*` (Phase 6 planned).
+
+## Recent changes
+- 2026-12-14, AAb (#1970, migration 1065): `stampUpstreamAuthors` unions a recurring template's authors into the minted invoice one `approval_add_author(content_authors, ${author})` per author (untyped bind; 1 to 3 authors), so the same SQL runs on uuid[] and 1065's text[] — an array union would need a typed bind. Authors are read lowered; a recurring-transaction template's come from `core/recurringTemplateAuthors.ts`, shared with gl's `templateAuthors`.

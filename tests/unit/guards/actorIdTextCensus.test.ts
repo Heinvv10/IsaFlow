@@ -277,7 +277,7 @@ describe('payroll_employees.tax_directive_number is dead (HYa marked it deprecat
   });
 });
 
-/** Wave 7 AAa/AAb (W20): the ten AP/AR tables' actor columns are TEXT (1064; apArTextColumns.test.ts); actors bind untyped, never ::uuid. */
+/** Wave 7 AAa/AAb (W20): the ten AP/AR tables' actor columns are TEXT (1065; apArTextColumns.test.ts); actors bind untyped, never ::uuid. */
 describe('actor ids on the AP/AR tables are bound as text (AAa census)', () => {
   const found: Rec = {}, casts: Rec = {}, values: Rec = {};
   for (const f of trackedFiles()) {

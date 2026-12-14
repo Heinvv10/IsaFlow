@@ -106,14 +106,14 @@ describe('writers of the content an invoice is converted from', () => {
     // else's entry is its author (round 4, REPRO F) — the route passes the caller;
     // either way the copy keeps the source's authors (round 5, REPRO G).
     const workflow = text('src/modules/accounting/services/practice/practiceTimeEntryWorkflow.ts');
-    expect(workflow).toMatch(/const srcAuthors = \(src\.content_authors \?\? \[\]\) as string\[\];/);
+    // The source's authors are read from its own row, so the column's type (uuid[] or text[]) picks the overload.
     expect(workflow).toMatch(
-      /CASE WHEN \$\{copiedBy\}::UUID IS DISTINCT FROM \$\{String\(src\.user_id\)\}::UUID\s+THEN approval_add_author\(\$\{srcAuthors\}::TEXT\[\], \$\{copiedBy\}\) ELSE \$\{srcAuthors\}::TEXT\[\] END/);
+      /\(SELECT CASE WHEN \$\{copiedBy\}::UUID IS DISTINCT FROM \$\{String\(src\.user_id\)\}::UUID\s+THEN approval_add_author\(s\.content_authors, \$\{copiedBy\}\) ELSE s\.content_authors END\s+FROM time_entries s WHERE s\.id = \$\{id\}::UUID AND s\.company_id = \$\{companyId\}::UUID\)/);
     expect(text('pages/api/accounting/practice/time-entries/duplicate.ts'))
       .toMatch(/duplicatePracticeEntry\(companyId, id, newDate, req\.user\.id\)/);
   });
 
-  // The acting user binds untyped since 1064 (wave 7 AAb): the author arrays are text[], any user id.
+  // The acting user binds untyped since 1065 (wave 7 AAb): the author arrays are text[], any user id.
   it('every stamping writer goes through approval_add_author with the acting user', () => {
     for (const [rel, why] of Object.entries(STAMPS)) {
       expect(text(rel), `${rel}: ${why}`).toMatch(/approval_add_author\(content_authors, \$\{(editedBy|by)\}\)/);

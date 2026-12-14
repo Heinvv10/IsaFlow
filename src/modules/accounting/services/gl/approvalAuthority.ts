@@ -104,8 +104,8 @@ export async function assertMayDecide(
   decision: 'approved' | 'rejected'
 ): Promise<SoleApproverSelfApproval | null> {
   await assertDecidingSession();
-  // W18: an upper-cased spelling of the requester is still the requester. Lowered once here, and since 1064 (AAb: the
-  // actor and author columns are TEXT, any spelling) the stored ids are lowered too; migrations 1050/1064 do the same.
+  // W18: an upper-cased spelling of the requester is still the requester. Lowered once here, and since 1065 (AAb: the
+  // actor and author columns are TEXT, any spelling) the stored ids are lowered too; migrations 1050/1065 do the same.
   const decidedBy = decider.toLowerCase();
 
   const rows = (await sql`

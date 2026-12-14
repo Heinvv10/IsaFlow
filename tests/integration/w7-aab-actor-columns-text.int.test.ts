@@ -1,9 +1,9 @@
 /**
- * Wave 7 AAb part 2 (W20 + W18 types, migration 1064): the AP/AR and approval actor ids, and every document-author
- * array, are TEXT. users.id is varchar and need not be UUID-shaped; before 1064 such a user got 22P02 (a 500) writing
+ * Wave 7 AAb part 2 (W20 + W18 types, migration 1065): the AP/AR and approval actor ids, and every document-author
+ * array, are TEXT. users.id is varchar and need not be UUID-shaped; before 1065 such a user got 22P02 (a 500) writing
  * any of these documents or approvals.
  *
- *  1. Every column 1064 names is text / text[] (information_schema), and the defaults are '{}'::text[].
+ *  1. Every column 1065 names is text / text[] (information_schema), and the defaults are '{}'::text[].
  *  2. A non-UUID session id writes and compares on each of the nine AP/AR tables' actor columns (vat_adjustments has
  *     been TEXT since 999w) and on approval_requests, through the real routes: it creates and edits a bill, raises its
  *     approval, decides another's, and approves a bill (approved_by), and is refused as an author of its own content.
@@ -65,8 +65,8 @@ async function pendingFor(c: string, creator: string, requester: string) {
   return { bill, rule, requestId: dataOf<{ id: string }>(raised).id };
 }
 
-describe('1064: the actor and author columns are TEXT', () => {
-  it('every column 1064 names is text or text[], and the array defaults are text[]', async () => {
+describe('1065: the actor and author columns are TEXT', () => {
+  it('every column 1065 names is text or text[], and the array defaults are text[]', async () => {
     const { rows } = await pool.query(`SELECT table_name, column_name, udt_name, column_default FROM information_schema.columns
       WHERE table_schema = 'public' AND (table_name, column_name) IN (SELECT * FROM unnest($1::text[], $2::text[]))`,
     [[...Object.entries(TEXT_COLUMNS).flatMap(([t, cs]) => cs.map(() => t)), ...ARRAY_COLUMNS.map(([t]) => t)],

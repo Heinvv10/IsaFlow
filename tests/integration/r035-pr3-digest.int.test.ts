@@ -139,7 +139,7 @@ describe('the supplier-invoice branches are unchanged', () => {
     try {
       await client.query(asDefinedIn('708_approval_enforcement_infra.sql', 'approval_document_digest', 'r035_digest_708'));
       await client.query(asDefinedIn('862_credit_note_approval_enforcement.sql', 'approval_document_digest', 'r035_digest_862'));
-      // 712's body verbatim; only its result type follows the columns 1064 (wave 7 AAb) turned to text[].
+      // 712's body verbatim; only its result type follows the columns 1065 (wave 7 AAb) turned to text[].
       await client.query(asDefinedIn('712_supplier_invoice_approval_enforcement.sql', 'approval_document_authors', 'r035_authors_712')
         .replace(') RETURNS pg_catalog.uuid[]', ') RETURNS pg_catalog.text[]'));
       const { rows: [r] } = await client.query(

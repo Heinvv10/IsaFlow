@@ -39,7 +39,7 @@ const JOINS: Array<{ site: string; table: string; column: string; cast: string }
   { site: 'auditService',                            table: 'admin_audit_log',          column: 'admin_user_id',  cast: '' },
   // uuid columns — MUST be cast to text. Only creditNotePdfBuilder was actually
   // missing its cast; the other three were already correct. credit_notes and
-  // approval_requests are TEXT since 1064 (wave 7 AAb): their casts are no-ops.
+  // approval_requests are TEXT since 1065 (wave 7 AAb): their casts are no-ops.
   { site: 'creditNotePdfBuilder',                    table: 'credit_notes',             column: 'approved_by',    cast: '::TEXT' },
   { site: 'approvalService (requested_by)',          table: 'approval_requests',        column: 'requested_by',   cast: '::TEXT' },
   { site: 'approvalService (decided_by)',            table: 'approval_requests',        column: 'decided_by',     cast: '::TEXT' },
@@ -76,7 +76,7 @@ describe('users.id join compatibility against the live schema', () => {
   });
 
   it('proves the probe is real: the same join without ::TEXT on a uuid column fails', async () => {
-    // time_entries.user_id is still uuid (credit_notes.approved_by, the column this used, is TEXT since 1064).
+    // time_entries.user_id is still uuid (credit_notes.approved_by, the column this used, is TEXT since 1065).
     await expect(
       admin.query('SELECT 1 FROM time_entries te LEFT JOIN users u ON u.id = te.user_id LIMIT 1')
     ).rejects.toThrow(/operator does not exist/);

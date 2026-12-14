@@ -68,3 +68,6 @@ Invoked by `withAuth`-wrapped API routes in `pages/api/accounting/ap/*`. Every p
 - `pages/api/accounting/ap/*.ts` — routes.
 - `src/modules/accounting/utils/paymentAllocation.ts` — shared allocation validator.
 - `scripts/migrations/sql/*supplier_invoice*`, `*purchase_order*`, `*supplier_payment*`.
+
+## Recent changes
+- 2026-12-14, AAb (#1970, migration 1065): author arrays (`bank_details_setters`, `content_authors`) are written schema-agnostically: each id goes through `approval_add_author(col, ${id})` with an untyped bind, so the same SQL runs on uuid[] and on 1065's text[]. A re-point resets with `approval_add_author(NULL, ${id})` (a fresh one-element array of the column's type), never an array literal. After 1065 the columns are text[] and ids are stored as written, so `isBankDetailsSetter` and `suppliersWithBankDetailsSetBy` compare `lower()` on both sides.

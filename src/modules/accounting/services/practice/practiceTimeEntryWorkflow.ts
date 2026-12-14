@@ -171,8 +171,8 @@ export async function duplicatePracticeEntry(
   );
   const hours = roundHours(Number(src.hours));
   const lineTotal = lineTotalFor(hours, appliedRate);
-  // The copy bills the source's hours, so whoever set them is its author too (round 5, REPRO G).
-  const srcAuthors = (src.content_authors ?? []) as string[];
+  // The copy bills the source's hours, so whoever set them is its author too (round 5, REPRO G). Read from the source
+  // row's own column, not re-bound from JS, so its type (uuid[] before 1065, text[] after) picks approval_add_author.
 
   const rows = await withSavepoint(`dup_ins_${++workflowSeq}`, async () => (await sql`
     INSERT INTO time_entries (
@@ -187,8 +187,9 @@ export async function duplicatePracticeEntry(
       ${String(src.task_description)}, ${src.notes ? String(src.notes) : null}, ${Boolean(src.billable)},
       ${appliedRate}, ${lineTotal}, ${appliedRate}, ${lineTotal},
       'recurring', 'draft', ${jobId}::UUID,
-      CASE WHEN ${copiedBy}::UUID IS DISTINCT FROM ${String(src.user_id)}::UUID
-           THEN approval_add_author(${srcAuthors}::TEXT[], ${copiedBy}) ELSE ${srcAuthors}::TEXT[] END
+      (SELECT CASE WHEN ${copiedBy}::UUID IS DISTINCT FROM ${String(src.user_id)}::UUID
+                   THEN approval_add_author(s.content_authors, ${copiedBy}) ELSE s.content_authors END
+       FROM time_entries s WHERE s.id = ${id}::UUID AND s.company_id = ${companyId}::UUID)
     ) RETURNING *
   `) as DbRow[]).catch((err: unknown) => rethrowJobFkAsRefusal(err, jobId));
   if (!rows[0]) throw new Error('database returned no row after insert/update');

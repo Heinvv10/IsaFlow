@@ -1,4 +1,4 @@
--- 1064 (wave 7 AAb, W20 part 2 + W18 types): the AP/AR and approval actor ids, and every document-author array, to TEXT.
+-- 1065 (wave 7 AAb, W20 part 2 + W18 types): the AP/AR and approval actor ids, and every document-author array, to TEXT.
 --
 -- WHY: users.id is varchar and a user id need not be UUID-shaped (`sage-import-bot-…`). These columns were uuid and
 -- uuid[], so such a user got 22P02 (a 500) the moment they created, approved, cancelled or edited one of these
@@ -19,9 +19,10 @@
 -- (DROP + CREATE: a return type cannot be replaced; grants restored as they were). raise / rebind / decide (SECURITY
 -- DEFINER, 930 rows re-registered below) write the actor as text; decide compares the stored requester, past
 -- requesters and authors lowered (AAa breaker input a: rows written before this are lower-case uuid text, and a mixed-
--- case id must not slip past authors.has). approval_request_assert_caller and the insert guard compare the session's
--- subject as lowered text instead of casting it to uuid (a non-UUID subject was refused RA009 / FORGED before any
--- write); UUID-shaped ids compare exactly as before (uuid equality is case-insensitive equality of the text).
+-- case id must not slip past authors.has). raise and rebind store the requester lowered (872's uuid cast did) and
+-- refuse an id the company holds under two spellings (RA009, 1050's check, now in rebind too). approval_request_
+-- assert_caller compares the session's subject as lowered text instead of casting it to uuid (a non-UUID subject was
+-- refused RA009 / FORGED before any write); the insert guard requires requested_by = lower(subject) exactly.
 --
 -- CENSUS (dev, pasted in the PR body): no view, policy, constraint, index or trigger column list depends on any of
 -- these columns (pg_depend: only the array defaults, re-typed here). Function bodies that
@@ -302,7 +303,8 @@ BEGIN
 END
 $$;
 
--- 869's guard, comparing requested_by (TEXT now) with the session's subject as lowered text. Not a definer.
+-- 869's guard: requested_by (TEXT now) must be the session's subject lowered, exactly, so a stored requester is always
+-- canonical (raise and rebind write it lowered). Not a definer.
 CREATE OR REPLACE FUNCTION public.approval_request_insert_guard()
  RETURNS trigger
  LANGUAGE plpgsql
@@ -319,7 +321,7 @@ BEGIN
   -- No subject compares equal to nothing: a refusal, never a cast error.
   IF COALESCE(NEW.status, '') <> 'pending'
      OR auth.uid() IS NULL
-     OR pg_catalog.lower(NEW.requested_by) IS DISTINCT FROM pg_catalog.lower(auth.uid())
+     OR NEW.requested_by IS DISTINCT FROM pg_catalog.lower(auth.uid())
      OR NEW.decided_by IS NOT NULL
      OR NEW.decided_at IS NOT NULL
      OR pg_catalog.cardinality(COALESCE(NEW.past_requesters, '{}')) > 0 THEN
@@ -391,16 +393,25 @@ DECLARE
   v_rule public.approval_rules;
   v_current pg_catalog.text;
   v_changed pg_catalog.bool;
+  -- 1065: the requester lowered once, as raise (1050) does; every use below reads this, so a stored requester is
+  -- canonical (872 cast it to uuid, which lowered it).
+  v_requested_by pg_catalog.text := pg_catalog.lower(p_requested_by);
 BEGIN
   IF public.approval_request_session_actor() = 'impersonation' THEN
     RAISE EXCEPTION 'This action cannot be taken while impersonating another user. End the impersonation and act as yourself.'
       USING ERRCODE = 'RA003';
   END IF;
-  PERFORM public.approval_request_assert_caller(p_company_id, p_requested_by, true);
+  PERFORM public.approval_request_assert_caller(p_company_id, v_requested_by, true);
+  -- 1065, as raise (1050): an id the company holds under two spellings is ambiguous. Refused before any role read.
+  IF EXISTS (SELECT 1 FROM public.company_users cu
+              WHERE cu.company_id = p_company_id AND pg_catalog.lower(cu.user_id) = v_requested_by AND cu.user_id <> v_requested_by) THEN
+    RAISE EXCEPTION 'R035_APPROVAL_REQUEST_FORGED: this user id is held by more than one membership of this company, differing only in case'
+      USING ERRCODE = 'RA009';
+  END IF;
   IF NOT public.approval_request_caller_sees(p_company_id) THEN
     RETURN;
   END IF;
-  PERFORM public.approval_request_assert_write_role(p_company_id, p_requested_by, true);
+  PERFORM public.approval_request_assert_write_role(p_company_id, v_requested_by, true);
   SELECT ar.* INTO v_row FROM public.approval_requests ar
   WHERE ar.id = p_request_id AND ar.company_id = p_company_id AND ar.status = 'pending'
   FOR UPDATE;
@@ -437,12 +448,12 @@ BEGIN
       content_authors = CASE WHEN v_changed
                              THEN public.approval_document_authors(ar.company_id, ar.document_type, ar.document_id)
                              ELSE ar.content_authors END,
-      past_requesters = CASE WHEN v_changed AND pg_catalog.lower(ar.requested_by) <> pg_catalog.lower(p_requested_by)
+      past_requesters = CASE WHEN v_changed AND pg_catalog.lower(ar.requested_by) <> v_requested_by
                              THEN pg_catalog.array_append(ar.past_requesters, ar.requested_by) ELSE ar.past_requesters END,
-      requested_by = CASE WHEN v_changed THEN p_requested_by ELSE ar.requested_by END,
+      requested_by = CASE WHEN v_changed THEN v_requested_by ELSE ar.requested_by END,
       requested_at = CASE WHEN v_changed THEN pg_catalog.now() ELSE ar.requested_at END,
       approver_roster = CASE WHEN v_changed THEN (
-        SELECT public.approval_roster_snapshot(p_company_id, p_requested_by)
+        SELECT public.approval_roster_snapshot(p_company_id, v_requested_by)
         WHERE EXISTS (SELECT 1 FROM public.approval_enforcement ae
                       WHERE ae.company_id = p_company_id AND ae.document_type = ar.document_type)
       ) ELSE ar.approver_roster END
@@ -459,7 +470,7 @@ CREATE OR REPLACE FUNCTION public.approval_request_decide(p_company_id uuid, p_r
 AS $$
 DECLARE
   v_actor pg_catalog.text := public.approval_request_session_actor();
-  -- 1050 (W18): the decider lowered once; every comparison below reads this. 1064: the stored ids are compared lowered
+  -- 1050 (W18): the decider lowered once; every comparison below reads this. 1065: the stored ids are compared lowered
   -- too (requested_by, past_requesters and the authors are TEXT now and need not be uuid text).
   v_decided_by pg_catalog.text := pg_catalog.lower(p_decided_by);
   v_row public.approval_requests;
@@ -642,7 +653,7 @@ BEGIN
                              'vat_adjustments', 'approval_requests')
               AND column_name IN ('created_by', 'approved_by', 'cancelled_by', 'processed_by', 'confirmed_by', 'requested_by', 'decided_by')));
   IF v_left IS NOT NULL THEN
-    RAISE EXCEPTION '1064: uuid actor or author columns left: %', v_left;
+    RAISE EXCEPTION '1065: uuid actor or author columns left: %', v_left;
   END IF;
   FOR d IN SELECT * FROM (VALUES
       ('approval_request_decide(uuid,uuid,text,text,text,text)'),
@@ -650,11 +661,11 @@ BEGIN
       ('approval_request_rebind(uuid,uuid,uuid,text)')) AS x(sig) LOOP
     IF NOT EXISTS (SELECT 1 FROM pg_catalog.pg_proc p WHERE p.oid = d.sig::pg_catalog.regprocedure AND p.prosecdef
                      AND p.proconfig @> ARRAY['search_path=pg_catalog, public, pg_temp']) THEN
-      RAISE EXCEPTION '1064: % is not a definer pinning its search_path', d.sig;
+      RAISE EXCEPTION '1065: % is not a definer pinning its search_path', d.sig;
     END IF;
     IF NOT EXISTS (SELECT 1 FROM public.app_definer_reviews r
                     WHERE r.signature = d.sig AND r.body_md5 = public.app_definer_hash(d.sig::pg_catalog.regprocedure)) THEN
-      RAISE EXCEPTION '1064: the registry row of % does not hold its hash', d.sig;
+      RAISE EXCEPTION '1065: the registry row of % does not hold its hash', d.sig;
     END IF;
   END LOOP;
   FOR d IN SELECT * FROM (VALUES
@@ -662,10 +673,10 @@ BEGIN
       ('approval_request_rebind(uuid,uuid,uuid,text)'), ('approval_document_authors(uuid,text,uuid)'),
       ('approval_document_authors_pre_payroll_951(uuid,text,uuid)'), ('approval_supplier_payment_authors(uuid,uuid)')) AS x(sig) LOOP
     IF pg_catalog.has_function_privilege('public', d.sig, 'EXECUTE') THEN
-      RAISE EXCEPTION '1064: PUBLIC can execute %', d.sig;
+      RAISE EXCEPTION '1065: PUBLIC can execute %', d.sig;
     END IF;
     IF NOT pg_catalog.has_function_privilege('app_user', d.sig, 'EXECUTE') THEN
-      RAISE EXCEPTION '1064: app_user cannot execute %', d.sig;
+      RAISE EXCEPTION '1065: app_user cannot execute %', d.sig;
     END IF;
   END LOOP;
 END $$;

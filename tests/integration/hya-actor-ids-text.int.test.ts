@@ -13,7 +13,7 @@
  *     wave 7), and the header keeps its preparer.
  *  4. A UUID-shaped id still works through the same binds, including a pay run approved through the real route by a
  *     member other than its preparer.
- *  5. approval_document_authors names the preparer, UUID-shaped or not (text[] since 1064, wave 7 AAb; it failed closed
+ *  5. approval_document_authors names the preparer, UUID-shaped or not (text[] since 1065, wave 7 AAb; it failed closed
  *     with 22P02 on a non-UUID one before); it never drops the preparer from the authors.
  */
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
