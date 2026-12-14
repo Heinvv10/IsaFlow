@@ -16,8 +16,8 @@ describe('z22 admin host mapping', () => {
     expect(await rule('http://localhost:3457', '')).toBe('--host-resolver-rules=MAP admin.isaflow.co.za 127.0.0.1:3457');
   });
 
-  it('leaves the post-deploy mapping as it was', async () => {
-    expect(await rule('http://localhost:3111', '1')).toBe('--host-resolver-rules=MAP admin.isaflow.co.za 127.0.0.1');
+  it('sends every port of the admin host to the colour under verification too, never to production nginx', async () => {
+    expect(await rule('http://localhost:3111', '1')).toBe('--host-resolver-rules=MAP admin.isaflow.co.za 127.0.0.1:3111');
   });
 });
 
