@@ -103,7 +103,8 @@ export function markTxUnusable(original: unknown, rollbackErr: unknown): void {
   try {
     const store = als.getStore();
     if (!store) return;
-    // Each error read once, never throwing (#1967): an unreadable one still marks the tx, and the text and the log agree.
+    // Each error read once, never throwing (#1967): an unreadable one still marks the tx. The text and the log come from that one
+    // read: the text as its String(), the log as the value itself (as master logged it).
     const cause = messageOf(original);
     const why = messageOf(rollbackErr);
     const text = (v: unknown): string => once(() => String(v)) ?? UNREADABLE;
