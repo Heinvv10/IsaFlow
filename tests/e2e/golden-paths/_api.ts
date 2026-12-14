@@ -10,7 +10,7 @@
  * server, CI, and the production post-deploy run (the Deploy Verification company), where direct DB access is not
  * available. All state assertions go through the public API.
  */
-import { request as pwRequest, type APIRequestContext } from '@playwright/test';
+import { request as pwRequest, type APIRequestContext, type APIResponse } from '@playwright/test';
 import { existsSync } from 'fs';
 import { GOLDEN_STATE_FILE } from './_global-setup';
 import { loginGolden } from './helpers/goldenLogin';
@@ -45,8 +45,9 @@ export class Api {
   }
 
   /** Every call goes through here: a dropped connection fails loudly with its evidence (helpers/connectionEvidence.ts). */
-  private send<T>(method: string, path: string, call: () => Promise<T>): Promise<T> {
-    return trackCall(this.callLog, method, path, call, this.probe);
+  private send(method: string, path: string, call: () => Promise<APIResponse>): Promise<APIResponse> {
+    // The body is read inside the tracked call: a reset while it streams is the same dropped connection.
+    return trackCall(this.callLog, method, path, async () => { const res = await call(); await res.body(); return res; }, this.probe);
   }
 
   /**

@@ -15,10 +15,10 @@ const DROPPED = /\b(ECONNRESET|ECONNREFUSED|EPIPE)\b|socket hang up/;
 /** A gap this long on a context is logged even when the call succeeds: the Node keep-alive default is 5 s. */
 const NOTABLE_IDLE_MS = 4_000;
 
-export interface CallLog { calls: number; lastEndedAt: number }
+export interface CallLog { calls: number; inflight: number; lastEndedAt: number }
 
 export function newCallLog(): CallLog {
-  return { calls: 0, lastEndedAt: Date.now() };
+  return { calls: 0, inflight: 0, lastEndedAt: Date.now() };
 }
 
 export class DroppedCallError extends Error {
@@ -45,7 +45,9 @@ export async function trackCall<T>(
   log: CallLog, method: string, path: string, call: () => Promise<T>, probe: () => Promise<string>,
 ): Promise<T> {
   const started = Date.now();
-  const idleMs = started - log.lastEndedAt;
+  // Idle is only meaningful when nothing else is in flight on this context (a Promise.all would skew it).
+  const idleMs = log.inflight === 0 ? started - log.lastEndedAt : 0;
+  log.inflight += 1;
   log.calls += 1;
   const n = log.calls;
   if (idleMs >= NOTABLE_IDLE_MS) process.stderr.write(`[api-idle] ${method} ${path} call ${n} after ${idleMs} ms idle\n`);
@@ -61,6 +63,7 @@ export async function trackCall<T>(
     process.stderr.write(`[dropped-call] ${line}\n`);
     throw new DroppedCallError(line, err);
   } finally {
+    log.inflight -= 1;
     log.lastEndedAt = Date.now();
   }
 }
