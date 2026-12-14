@@ -1,7 +1,8 @@
 /**
  * Round-9 review findings on a real database:
  *   - L2: a phase that never started is "not run" in the summary;
- *   - L3: every live phase's batches are checked against the books, a failed sibling or not (a replay whose rows are gone reads failed);
+ *   - L3: every live phase's batches are checked against the books, a failed sibling or not (a replay whose rows are gone reads failed),
+ *     categories and a PO batch alike (the PO replay needs the same --run-tag: a plain re-run does not send a deleted imported PO);
  *   - L4: a COMMIT that never answers is bounded and is a commitUnconfirmed batch that stops the run (round 10), not a hung run;
  *   - L5: the runner itself refuses --live without expect.items and expect.purchaseOrders.
  * Fixture route: isaflow_schema_fixture (assertDisposable). Never skips.
@@ -44,14 +45,28 @@ describe('L3: a failed sibling does not skip the rows-present check of the other
     await pool.query('DELETE FROM purchase_orders WHERE company_id = $1', [s.companyId]);
     await pool.query('DELETE FROM items WHERE company_id = $1', [s.companyId]);
     await pool.query('DELETE FROM item_categories WHERE company_id = $1', [s.companyId]);
-    // The deleted POs were booked by the first run, so they are refused deleted_in_books (not re-created): none is sent.
+    // The deleted POs were booked by the first run, so none is sent: the 5 Sage still has open are refused deleted_in_books, the 5 it
+    // closed (Invoiced, Cancelled) are skipped as not re-created.
     const r = await run({ expect: { items: 20, purchaseOrders: 0 } }, failingBatchPool(pool, 'sage-mig-category-0001-')); // category batch 1 fails; 2-4 answer from their stored answers
-    expect(new Set(r.refused.map((x) => x.code))).toEqual(new Set(['deleted_in_books']));
-    expect(r.refused).toHaveLength(10);
+    expect(r.refused.map((x) => [x.label, x.code])).toEqual(['197', '198', '199', '200', '201'].map((n) => [`PO0000${n}`, 'deleted_in_books']));
+    expect(r.notRecreated!.map((x) => [x.poNumber, x.sageStatus])).toEqual([['PO0000202', 'Invoiced'], ['PO0000203', 'Invoiced'], ['PO0000204', 'Invoiced'], ['PO0000205', 'Cancelled'], ['PO0000206', 'Cancelled']]);
     const cats = r.live!.categories.batches;
     expect(cats[0]!.error).toMatch(/injected: batch sage-mig-category-0001- failed/);
     expect(cats.slice(1).map((b) => [b.status, b.rowsAbsent])).toEqual([['failed', 1], ['failed', 1], ['failed', 1]]);
     expect(cats[1]!.error).toMatch(/replayed, rows absent/);
+  });
+
+  it('a PO batch replayed with its rows gone (the same --run-tag again, POs deleted): "replayed, rows absent", failed, nothing re-created', async () => {
+    expect((await run({ runTag: 'r11po' })).status).toBe('completed');
+    await pool.query('DELETE FROM po_items WHERE purchase_order_id IN (SELECT id FROM purchase_orders WHERE company_id = $1)', [s.companyId]);
+    await pool.query('DELETE FROM purchase_orders WHERE company_id = $1', [s.companyId]);
+    const r = await run({ runTag: 'r11po' }); // --run-tag is exempt from deleted_in_books, so all 10 are sent, under the first run's key
+    expect([r.refused, r.notRecreated]).toEqual([[], undefined]);
+    expect(r.status).toBe('failed');
+    const pos = r.live!.purchaseOrders.batches;
+    expect(pos.map((b) => [b.status, b.rowsAbsent, b.replayed])).toEqual([['failed', 10, true]]);
+    expect(pos[0]!.error).toMatch(/replayed, rows absent: 10 of 10 rows/);
+    expect((await pool.query('SELECT count(*)::INT AS n FROM purchase_orders WHERE company_id = $1', [s.companyId])).rows[0].n).toBe(0);
   });
 });
 

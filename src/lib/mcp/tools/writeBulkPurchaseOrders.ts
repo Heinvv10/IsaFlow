@@ -89,7 +89,7 @@ export const bulkCreatePurchaseOrdersTool: McpTool = {
     `Create up to ${MAX_PURCHASE_ORDERS} purchase orders in ONE call with YOUR OWN po_number (honoured exactly: a migration keeps its numbers). Posts nothing to the ledger. `
     + 'ALL OR NOTHING: a po_number that already exists in this company refuses the whole batch, as does any other fault; nothing is written. '
     + 'Idempotent on external_ref (+ external_system): a PO already carrying it comes back already_existed: true and is not written again, so a re-run is safe. '
-    + `status: ${Object.keys(IMPORT_STATUS_ALIASES).join(' | ')} (open = approved, billed = closed). Map Sage Pending/Overdue -> draft (a person approves it in IsaFlow), Invoiced -> billed, Cancelled -> cancelled. `
+    + `status: ${Object.keys(IMPORT_STATUS_ALIASES).join(' | ')} (draft = unapproved, commits nothing until approved in IsaFlow; open = approved, commits budget; billed = closed). The Sage migration sends Pending/Overdue as draft. `
     + 'An open (approved) PO is budget-checked as the Approve action does and then counts as committed spend; billed (closed) and cancelled POs commit nothing. '
     + 'Each PO\'s totals are the sums of its lines; send expected_totals (the source\'s subtotal / tax_amount / total) to have them checked to the cent. '
     + 'Send each line\'s line_total and tax_amount from the source to store its exact figures; otherwise they are computed from quantity x unit_price (inclusive: true computes VAT the way an inclusive document does). '

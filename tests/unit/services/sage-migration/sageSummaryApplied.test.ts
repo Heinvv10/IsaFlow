@@ -90,3 +90,14 @@ describe('the wording of an owned row Sage\'s values change, after a live run', 
     expect(line(report(null), 'category Optics')).toBe("DIFFERS: category Optics would be updated to Sage's values: name");
   });
 });
+
+describe('a PO deleted in IsaFlow and closed in Sage (notRecreated)', () => {
+  it('is counted on the purchase orders line and listed as skipped; none: the line is as before', () => {
+    const none = summaryLines(report(null));
+    expect(none.join('\n')).not.toMatch(/not re-created|skipped/);
+    const r = { ...report(null), notRecreated: [{ sageId: '900205', poNumber: 'PO0000205', sageStatus: 'Cancelled', reason: 'deleted in IsaFlow, Cancelled in Sage: not re-created' }] };
+    const lines = summaryLines(r);
+    expect(lines.find((l) => l.startsWith('purchase orders:'))).toMatch(/ refused, 1 not re-created, /);
+    expect(lines).toContain('  skipped PO0000205 (Sage id 900205): deleted in IsaFlow, Cancelled in Sage: not re-created');
+  });
+});

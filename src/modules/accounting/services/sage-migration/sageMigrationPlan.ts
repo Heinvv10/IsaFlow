@@ -10,6 +10,7 @@
  * Code and number uniqueness are case-SENSITIVE (the unique indexes are on the plain columns), so the match is exact.
  */
 import { storedPoFrom, type StoredPo } from './sagePoContent';
+import { importStatusFor } from './sagePoStatus';
 import type { ParsedExport, RowRefusal } from './sageExportTypes';
 import { mapSageCategory, mapSageItem, SAGE_SYSTEM } from './sageItemMapping';
 import { MAX_LINE_DESCRIPTION, mapSagePurchaseOrder, type ItemLink } from './sagePurchaseOrderMapping';
@@ -33,12 +34,16 @@ export interface PlannedPo {
 export type NotLinkedReason = 'inactive' | 'refused';
 /** A line that names an item but is sent WITHOUT item_code (the item is inactive or refused): it keeps the item's code as a suffix. */
 export interface NotLinkedLine { poNumber: string; line: number; itemCode: string; reason: NotLinkedReason }
+/** A PO imported before, deleted in IsaFlow since, and closed in Sage (Cancelled or Invoiced): settled in both systems, so neither sent nor refused. */
+export interface NotRecreatedPo { sageId: string; poNumber: string; sageStatus: string; reason: string }
 
 export interface MigrationPlan {
   categories: Array<Record<string, unknown>>;
   items: PlannedItem[];
   purchaseOrders: PlannedPo[];
   refusals: RowRefusal[];
+  /** POs deleted in IsaFlow that Sage has closed since: left out, listed in the report, not a refusal (the run can exit 0). */
+  notRecreated: NotRecreatedPo[];
   /** PO lines (of the POs that are sent) linked to their item by item_code, and those that are not, with why. */
   lineLinks: { linked: number; notLinked: NotLinkedLine[] };
 }
@@ -155,6 +160,7 @@ export function planMigration(parsed: ParsedExport, suppliers: ReadonlyMap<strin
 
   const purchaseOrders: PlannedPo[] = [];
   const lineLinks: MigrationPlan['lineLinks'] = { linked: 0, notLinked: [] };
+  const notRecreated: NotRecreatedPo[] = [];
   for (const po of byStableKey(parsed.purchaseOrders, (p) => p.id)) {
     const supplier = suppliers.get(po.supplierId);
     const refuse = (code: string, reason: string) => refusals.push({ entity: 'purchase_order', sageId: po.id, label: po.documentNumber, code, reasons: [reason] });
@@ -169,7 +175,13 @@ export function planMigration(parsed: ParsedExport, suppliers: ReadonlyMap<strin
     // Booked by the PO tool before and deleted in IsaFlow since (a stale draft a person removed): re-creating it would undo that person's
     // decision without a word. Only a deliberate fresh import (--run-tag, the documented route after rows were deleted) sends it again.
     if (!alreadyBooked && opts.runTag === undefined && existing.deletedPoRefs?.has(po.id)) {
-      refuse('deleted_in_books', `Sage purchase order ${po.id} was imported into this company before and has since been deleted in IsaFlow: it is not re-created. To keep it out, cancel it in Sage or remove it from the export (in IsaFlow, cancel a stale imported draft instead of deleting it); to import it again on purpose, run with --run-tag`);
+      // Closed in Sage since (Cancelled, Invoiced): settled in both systems, nothing to decide. Left out and listed, not refused.
+      const importsAs = importStatusFor(po.status);
+      if (importsAs === 'cancelled' || importsAs === 'billed') {
+        notRecreated.push({ sageId: po.id, poNumber: po.documentNumber, sageStatus: po.status, reason: `deleted in IsaFlow, ${po.status} in Sage: not re-created` });
+        continue;
+      }
+      refuse('deleted_in_books', `Sage purchase order ${po.id} (${po.status}) was imported into this company before and has since been deleted in IsaFlow, while Sage still has it open: it is not re-created. To keep it out, cancel it in Sage (a PO deleted in IsaFlow and Cancelled or Invoiced in Sage is then skipped, not refused) or remove it from the export; to import it again on purpose, run with --run-tag. In IsaFlow, cancel a stale imported draft instead of deleting it`);
       continue;
     }
     const unresolved = !supplier ? { code: 'supplier_unresolved', reason: `supplier ${po.supplierId} was not looked up` } : 'id' in supplier ? null : supplier;
@@ -236,5 +248,5 @@ export function planMigration(parsed: ParsedExport, suppliers: ReadonlyMap<strin
     lineLinks.linked += linked;
     lineLinks.notLinked.push(...notLinked);
   }
-  return { categories, items, purchaseOrders, refusals, lineLinks };
+  return { categories, items, purchaseOrders, refusals, notRecreated, lineLinks };
 }

@@ -1,6 +1,6 @@
 /** The shapes of a migration run's report. Plain data: it is written to a JSON file and read by a person. */
 import type { RowRefusal } from './sageExportTypes';
-import type { NotLinkedLine } from './sageMigrationPlan';
+import type { NotLinkedLine, NotRecreatedPo } from './sageMigrationPlan';
 
 export type BatchEntity = 'category' | 'item' | 'purchase_order';
 
@@ -94,6 +94,8 @@ export interface MigrationReport {
   /** B25-3: the run lock's release was not confirmed (its connection's backend pid said): a re-run may be refused as running until it ends. */
   runLockUnconfirmed?: string;
   refused: RowRefusal[];
+  /** POs imported before, deleted in IsaFlow since and Cancelled or Invoiced in Sage: not re-created and not refused (set only when there is one). */
+  notRecreated?: NotRecreatedPo[];
   dryRun: { categories: PhaseReport; items: PhaseReport; purchaseOrders: PhaseReport; clean: boolean };
   live: { categories: PhaseReport; items: PhaseReport; purchaseOrders: PhaseReport } | null;
   /** With skip_budget_check_for_import: the POs the budget check would have blocked, with its reasons (live run, else dry run). */

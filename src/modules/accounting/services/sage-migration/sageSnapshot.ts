@@ -51,7 +51,8 @@ export interface Snapshot {
   /**
    * Sage PO references the PO tool booked in this company whose PO row is gone (a person deleted it: only a draft can be deleted). The
    * record is the import's own `create` audit row (audit_log is append-only, and the row is written in the PO's own transaction, so a
-   * rolled-back or dry-run batch leaves none). The plan refuses to re-create such a PO (`deleted_in_books`).
+   * rolled-back or dry-run batch leaves none). The plan never re-creates such a PO on a plain run: refused (`deleted_in_books`)
+   * while Sage has it open, skipped and listed (`notRecreated`) once Sage has it Cancelled or Invoiced.
    */
   deletedPoRefs: Set<string>;
   /** Sage PO reference -> the po_numbers of the IsaFlow POs carrying it, for a reference more than one PO carries (nothing makes it unique). */

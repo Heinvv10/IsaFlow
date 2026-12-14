@@ -136,7 +136,7 @@ describe('a Sage PO imported before and deleted in IsaFlow since (deletedPoRefs)
     const plan = planMigration(parsed(), allResolved(), gone);
     const r = plan.refusals.filter((x) => x.code === 'deleted_in_books');
     expect(r.map((x) => [x.label, x.sageId])).toEqual([['PO0000198', '900198']]);
-    expect(r[0]!.reasons[0]).toMatch(/deleted in IsaFlow.*cancel it in Sage or remove it from the export.*cancel a stale imported draft instead of deleting it.*--run-tag/);
+    expect(r[0]!.reasons[0]).toMatch(/\(Pending\).*deleted in IsaFlow, while Sage still has it open.*cancel it in Sage.*or remove it from the export.*--run-tag.*cancel a stale imported draft instead of deleting it/);
     expect(plan.purchaseOrders.map((p) => p.documentNumber)).not.toContain('PO0000198');
     expect(plan.purchaseOrders).toHaveLength(9);
   });
@@ -144,6 +144,45 @@ describe('a Sage PO imported before and deleted in IsaFlow since (deletedPoRefs)
     expect(planMigration(parsed(), allResolved(), gone, { runTag: 'again' }).refusals).toEqual([]);
     const rebooked = planMigration(parsed(), allResolved(), { ...gone, poNumbers: new Map([['PO0000198', { system: 'sage', ref: '900198' }]]) });
     expect(rebooked.refusals).toEqual([]);
+  });
+});
+
+describe('a deleted imported PO: refused only while Sage still has it open; closed in Sage, it is skipped (neither sent nor refused)', () => {
+  // The fixture's PO0000197 (Sage id 900197) is Pending; its Status is set per case.
+  const planFor = (status: string, opts: { runTag?: string } = {}) => {
+    const raw = JSON.parse(readFileSync('tests/fixtures/sage-export/sage-export.json', 'utf8'));
+    raw.PurchaseOrders[0].Status = status;
+    return planMigration(parseSageExport(raw), allResolved(), { ...NONE, deletedPoRefs: new Set(['900197']) }, opts);
+  };
+  const sent = (plan: ReturnType<typeof planMigration>) => plan.purchaseOrders.map((p) => p.documentNumber);
+  for (const status of ['Pending', 'Overdue']) {
+    it(`${status} (open in Sage): refused deleted_in_books, not sent, not skipped`, () => {
+      const plan = planFor(status);
+      expect(plan.refusals.map((x) => [x.label, x.code])).toEqual([['PO0000197', 'deleted_in_books']]);
+      expect(plan.notRecreated).toEqual([]);
+      expect(sent(plan)).not.toContain('PO0000197');
+    });
+  }
+  for (const status of ['Cancelled', 'Invoiced', 'cancelled']) {
+    it(`${status} in Sage: not refused, not sent, listed as not re-created`, () => {
+      const plan = planFor(status);
+      expect(plan.refusals).toEqual([]);
+      expect(sent(plan)).not.toContain('PO0000197');
+      expect(plan.purchaseOrders).toHaveLength(9);
+      expect(plan.notRecreated).toEqual([{ sageId: '900197', poNumber: 'PO0000197', sageStatus: status, reason: `deleted in IsaFlow, ${status} in Sage: not re-created` }]);
+    });
+  }
+  it('--run-tag (a deliberate fresh import) sends it whatever its Sage status', () => {
+    for (const status of ['Pending', 'Cancelled', 'Invoiced']) {
+      const plan = planFor(status, { runTag: 'again' });
+      expect([plan.refusals, plan.notRecreated]).toEqual([[], []]);
+      expect(sent(plan)).toContain('PO0000197');
+    }
+  });
+  it('a PO not deleted is sent whatever its status (nothing is skipped)', () => {
+    const plan = planMigration(parsed(), allResolved(), NONE);
+    expect(plan.notRecreated).toEqual([]);
+    expect(plan.purchaseOrders).toHaveLength(10);
   });
 });
 

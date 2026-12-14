@@ -88,7 +88,7 @@ A row is refused with a code and every reason:
   code: the migration only ever updates an item it owns), `ref_code_conflict`, `item_deleted`, `item_has_stock_movements` (an owned item
   with stock movements would change type or tracking), `category_name_in_use` (an IsaFlow category the migration did not import holds the
   name, case-insensitively; it is never renamed or adopted) with its items `category_refused`, `po_number_taken` (another PO carries the
-  number), `accountless_under_block_policy`, `po_ref_ambiguous` (the Sage PO reference is carried by more than one IsaFlow PO: none is picked), `booked_supplier_deleted` (a booked PO whose Sage supplier no longer resolves and whose booked supplier is deleted: the PO tool cannot replay it), `deleted_in_books` (a Sage PO this company booked through the PO tool before, by its own `create` audit row, whose PO has since been deleted in IsaFlow: it is not re-created; remedies: cancel it in Sage or remove it from the export, and in IsaFlow cancel a stale imported draft instead of deleting it; `--run-tag` imports it again on purpose).
+  number), `accountless_under_block_policy`, `po_ref_ambiguous` (the Sage PO reference is carried by more than one IsaFlow PO: none is picked), `booked_supplier_deleted` (a booked PO whose Sage supplier no longer resolves and whose booked supplier is deleted: the PO tool cannot replay it), `deleted_in_books` (a Sage PO this company booked through the PO tool before, by its own `create` audit row, whose PO has since been deleted in IsaFlow while Sage still has it open: it is not re-created; remedies: cancel it in Sage, after which it is skipped, or remove it from the export; `--run-tag` imports it again on purpose; in IsaFlow, cancel a stale imported draft instead of deleting it). Such a PO that Sage has Cancelled or Invoiced is settled in both systems: it is not refused and not re-created, but listed in the report's `notRecreated` and the summary as skipped (the exit code is unaffected).
 - The tools' own validators: `tool_refuses` (the item or PO tool's own validator).
 A refused row is reported and not sent; the rest of the file goes on. A batch a tool refuses as a whole (a budget
 block, a race) fails the dry run, so nothing is written; its whole message is in the report file, the console shows its start.
@@ -160,9 +160,15 @@ to one IsaFlow supplier are both refused).
 - **An imported PO deleted in IsaFlow is known only by its create audit row.** The plan refuses re-creating it (`deleted_in_books`) when
   the PO tool's append-only `create` audit row for that Sage reference names a PO id that no longer exists in the company (no schema
   change: the delete route writes no audit row of its own). So a stale imported draft must be CANCELLED, not deleted, to stay visible;
-  a deleted one is refused on every later run until Sage cancels it or the export drops it. A PO deleted after the run's snapshot is
+  a deleted one is refused on every later run while Sage still has it open (once Sage cancels or invoices it, it is skipped and listed, not
+  refused), or until the export drops it. A draft created earlier in the company with `external_system` sage by any other MCP caller
+  and then deleted is refused the same way on the first plain migration run (the audit row does not say which caller). The read scans
+  the company's purchase-order `create` audit history once per snapshot, so its cost grows with that history. A PO deleted after the run's snapshot is
   still re-created by that run (the snapshot is read once), `--run-tag` re-creates it on purpose, and a forged extra audit row (possible
   for a role that may insert, an accepted limit of migration 880) refuses a PO that was never booked (fails closed).
+- **Editing an imported draft is a difference.** A person approving or submitting an imported draft is accepted by a re-run; a person
+  editing its lines, supplier or dates in IsaFlow shows as a difference on the next re-run (exit 1; `--allow-differences` to go on; the
+  stored PO is not changed).
 - **The ownership window.** The dry run's item outcomes are checked against the snapshot (an item that came back `updated` for a Sage id
   the migration did not own, or `created` for one it did, fails the dry run naming the row), which closes the gap between the snapshot
   and the dry run. A writer that adds an item with an export code between the dry run and a live batch can still be overwritten by

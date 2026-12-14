@@ -20,6 +20,7 @@ function updateWording(r: MigrationReport, entity: 'category' | 'item', name: st
 export function summaryLines(r: MigrationReport): string[] {
   const rec = r.reconciliation;
   const po = rec.purchaseOrders;
+  const notRecreated = r.notRecreated ?? [];
   // Both PO total figures are null exactly on a dry run (sageReconciliation); the two checks are there for the types (each narrows its own
   // figure for money()), so a mutant dropping one fails tsc, not a test.
   const lines = [
@@ -27,7 +28,8 @@ export function summaryLines(r: MigrationReport): string[] {
     ...(r.dryRunHeld ? [`WARNING: ${r.dryRunHeld}`] : []),
     ...(r.runLockUnconfirmed ? [`WARNING: ${r.runLockUnconfirmed}`] : []),
     `items: ${rec.items.inExport} in export, ${rec.items.refused} refused, ${rec.items.sent} sent, ${rec.items.presentBefore} already there, ${rec.items.presentAfter} there after (+${rec.items.addedByRun})`,
-    `purchase orders: ${po.inExport} in export, ${po.refused} refused, ${po.sent} sent, ${po.presentBefore} already there, ${po.presentAfter} there after (+${po.addedByRun})`,
+    `purchase orders: ${po.inExport} in export, ${po.refused} refused, ${notRecreated.length > 0 ? `${notRecreated.length} not re-created, ` : ''}${po.sent} sent, ${po.presentBefore} already there, ${po.presentAfter} there after (+${po.addedByRun})`,
+    ...notRecreated.map((x) => `  skipped ${x.poNumber} (Sage id ${x.sageId}): ${x.reason}`),
     `PO total: export ${money(po.exportTotalCents)}, sent ${money(po.sentTotalCents)}, not sent ${money(po.notSentTotalCents)}, ${po.bookedTotalCents === null || po.differenceCents === null ? 'booked n/a (dry run), difference n/a' : `booked ${money(po.bookedTotalCents)}, difference ${money(po.differenceCents)}`}`,
     ...(po.exportRowsWithoutTotal > 0 ? [`WARNING: the export PO total leaves out ${po.exportRowsWithoutTotal} row(s) whose Total is not a number`] : []),
     `stock movements written: ${rec.stock.written} (${rec.stock.itemsWithQuantityOnHandIgnored} items carried a QuantityOnHand, ignored)`,
