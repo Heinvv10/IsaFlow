@@ -46,8 +46,8 @@ export class Api {
 
   /** Every call goes through here: a dropped connection fails loudly with its evidence (helpers/connectionEvidence.ts). */
   private send(method: string, path: string, call: () => Promise<APIResponse>): Promise<APIResponse> {
-    // The body is read inside the tracked call: a reset while it streams is the same dropped connection.
-    return trackCall(this.callLog, method, path, async () => { const res = await call(); await res.body(); return res; }, this.probe);
+    // Playwright buffers the whole body before the call resolves (playwright-core fetch.js), so a reset mid-body rejects here too.
+    return trackCall(this.callLog, method, path, call, this.probe);
   }
 
   /**
