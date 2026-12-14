@@ -78,12 +78,12 @@ describe('M2: a re-run that finds the books different from Sage', () => {
   it('a PO Sage has since invoiced: not changed, listed with its difference, exit 1 unless --allow-differences', async () => {
     await run();
     const file = exportFile();
-    posOf(file)[0] = { ...posOf(file)[0], Status: 'Invoiced' }; // was Pending: open (approved) in IsaFlow, billed (closed) now
+    posOf(file)[0] = { ...posOf(file)[0], Status: 'Invoiced' }; // was Pending: a draft in IsaFlow, billed (closed) now
     const r = await run({}, file);
     expect(r.status).toBe('completed');
-    expect(r.differences.purchaseOrders).toEqual([{ poNumber: 'PO0000197', differences: [{ field: 'status', existing: 'approved', requested: 'closed' }] }]);
-    expect((await pool.query(`SELECT status FROM purchase_orders WHERE company_id = $1 AND po_number = 'PO0000197'`, [s.companyId])).rows[0].status).toBe('approved');
-    expect(summaryLines(r).join('\n')).toMatch(/DIFFERS: PO0000197 .*status approved -> closed/);
+    expect(r.differences.purchaseOrders).toEqual([{ poNumber: 'PO0000197', differences: [{ field: 'status', existing: 'draft', requested: 'closed' }] }]);
+    expect((await pool.query(`SELECT status FROM purchase_orders WHERE company_id = $1 AND po_number = 'PO0000197'`, [s.companyId])).rows[0].status).toBe('draft');
+    expect(summaryLines(r).join('\n')).toMatch(/DIFFERS: PO0000197 .*status draft -> closed/);
     expect(exitCodeFor(r, false)).toBe(1);
     expect(exitCodeFor(r, true)).toBe(1);
     expect(exitCodeFor(r, false, true)).toBe(0);

@@ -14,7 +14,7 @@ describe('assertParityTestUrl (the integration suite DROPs databases, so it must
     expect(() => assertParityTestUrl(OK, { ...ENV, PARITY_TEST_PG_DISPOSABLE: '0' })).toThrow(/PARITY_TEST_PG_DISPOSABLE/);
   });
 
-  it.each(['7770', '7771', '7772', '7773', '7774', '7775', '7776'])('refuses the IsaFlow stack port %s', (port) => {
+  it.each(['7770', '7771', '7772', '7773', '7774', '7775', '7776', '7791', '7792'])('refuses the IsaFlow stack port %s', (port) => {
     expect(() => assertParityTestUrl(`postgres://127.0.0.1:${port}/postgres`, ENV)).toThrow(/7770-7776/);
   });
 
