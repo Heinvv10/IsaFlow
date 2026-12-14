@@ -19,6 +19,12 @@
 #   suite's global setup now says so).
 #
 # Env:
+#   VERIFY_COLOUR_PORT     The colour under verification (3111 or 3112), with VERIFY_DEPLOY_RUN (any non-empty marker).
+#                          deploy.sh, restart-colours.sh and cutover.sh set both. Without both a colour is refused
+#                          before any request is sent (a dev server, :3200-3799, needs neither). By hand against a colour (without the integrity check; to include
+#                          it, give DATABASE_URL in place of VERIFY_SKIP_INTEGRITY):
+#                          VERIFY_SKIP_INTEGRITY=1 VERIFY_COLOUR_PORT=3111 VERIFY_DEPLOY_RUN=manual bash scripts/verify-deploy.sh http://localhost:3111
+#                          (nginx's :3101 is not a colour and is refused).
 #   DATABASE_URL           DB for the integrity check (required unless
 #                          VERIFY_SKIP_INTEGRITY=1)
 #   E2E_VERIFY_EMAIL/_PASSWORD   The dedicated verification login, whose only company besides
@@ -78,6 +84,27 @@ BASE_URL="${1:?usage: verify-deploy.sh <BASE_URL>}"
 VERIFY_BASELINE="${VERIFY_BASELINE:-$REPO_DIR/scripts/integrity-baseline-prod.json}"
 CREDS_FILE="${VERIFY_CREDS_FILE:-/home/hein/isaflow-deploy.env}"
 BUN="${BUN:-/home/hein/.bun/bin/bun}"
+
+# The target is judged before the first request, curl or browser: this script logs in with real credentials. A colour
+# (http://localhost:3111 or :3112) is verified only for the run that names it (VERIFY_COLOUR_PORT = that port, and a
+# VERIFY_DEPLOY_RUN marker; deploy.sh, restart-colours.sh and cutover.sh set both). Anything else must be a dev or CI
+# server, http://localhost:3200-3799 (drills with VERIFY_SKIP_INTEGRITY=1). nginx's :3101/:80/:443, an IP and
+# isaflow.co.za are refused. The golden setup judges the same rule again (tests/e2e/helpers/devTarget.ts).
+DEPLOY_PORT=""
+DEPLOY_RUN=""
+case "$BASE_URL" in
+  http://localhost:3111|http://localhost:3112)
+    if [ "${VERIFY_COLOUR_PORT:-}" != "${BASE_URL##*:}" ] || [ -z "${VERIFY_DEPLOY_RUN:-}" ]; then
+      echo "FAIL: $BASE_URL is a production colour. Verifying it needs VERIFY_COLOUR_PORT=${BASE_URL##*:} and a VERIFY_DEPLOY_RUN marker (deploy, restart-colours and cutover set them; see this script's header)."
+      exit 1
+    fi
+    DEPLOY_PORT="$VERIFY_COLOUR_PORT"
+    DEPLOY_RUN="$VERIFY_DEPLOY_RUN" ;;
+  http://localhost:3[2-7][0-9][0-9]) ;;
+  *)
+    echo "FAIL: $BASE_URL is not a colour (http://localhost:3111 or :3112) or a dev/CI server (http://localhost:3200-3799). Nothing was sent."
+    exit 1 ;;
+esac
 
 echo "=== Post-deploy verification: $BASE_URL ==="
 
@@ -196,10 +223,14 @@ cd "$REPO_DIR"
 # (code only; migrations stay). GOLDEN_SKIP_A11Y=1 makes playwright-golden.config.ts ignore the file, so it is not
 # even loaded (a missing @axe-core/playwright cannot break this run). tests/unit/scripts/verifyDeployA11yGate.test.ts
 # lists this run's tests with the axe package made unresolvable, and fails if the spec is loaded.
+# The global setup accepts a production colour only with GOLDEN_POST_DEPLOY=1 (and the a11y switch), the colour port and
+# a run marker, and then only http://localhost:<that port> (tests/e2e/helpers/devTarget.ts). GOLDEN_DEPLOY_* are always
+# set from VERIFY_*, so a value left in the shell never counts.
 GOLDEN_LOG="$(mktemp)"
 trap 'rm -f "$GOLDEN_LOG"' EXIT
 set +e
-GOLDEN_SKIP_A11Y=1 BASE_URL="$BASE_URL" "$BUN" run test:e2e:golden 2>&1 | tee "$GOLDEN_LOG"
+GOLDEN_SKIP_A11Y=1 GOLDEN_POST_DEPLOY=1 GOLDEN_DEPLOY_PORT="$DEPLOY_PORT" GOLDEN_DEPLOY_RUN="$DEPLOY_RUN" \
+  BASE_URL="$BASE_URL" "$BUN" run test:e2e:golden 2>&1 | tee "$GOLDEN_LOG"
 GOLDEN_RC=${PIPESTATUS[0]}
 set -e
 if [ "$GOLDEN_RC" != "0" ]; then

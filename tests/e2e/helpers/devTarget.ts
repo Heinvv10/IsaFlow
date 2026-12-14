@@ -20,14 +20,22 @@
  * A server is also asked which database it is on (assertDevServer): one started with production's env is refused,
  * whatever its port, and so is anything on a dev port that cannot answer (another application, an older IsaFlow branch).
  *
- * Named limits: the answer is asked once per address and worker, and covers the databases only: a server with test
- * databases but another environment's auth or storage service (GOTRUE_URL, SUPABASE_URL) still says yes. A context a spec
- * builds itself with its own storageState or address is judged only by the census.
+ * The golden setup judges every project before it sends a login (assertGoldenTarget): a deploy run (isDeployRun) names
+ * exactly http://localhost:<the colour under deploy>, anything else is dev or CI. The post-deploy specs carry no guard of
+ * their own: the census refuses a baseURL override in every file, so the config's projects are their effective address.
+ *
+ * Named limits: the answer is asked once per address and worker. It covers the databases and refuses an auth or storage
+ * URL that is neither the IsaFlow stack's nor (CI) loopback; but dev and production share that one auth service by the
+ * stack's design (docs/superpowers/specs/2026-04-19-isaflow-standalone-stack-design.md), so which environment's app talks
+ * to it is not provable from here. A context a spec builds itself with its own storageState or address is judged only by
+ * the census.
  */
 import { readFileSync } from 'node:fs';
 
 /** Production on velo-server: nginx (80, 443, 3101) and the blue/green colours (3111, 3112). Judged before the range. */
 export const PRODUCTION_PORTS: readonly number[] = [80, 443, 3101, 3111, 3112];
+/** The blue/green colours (BG_PORTS in scripts/deploy/bluegreen.sh): all a deploy run may name. */
+export const COLOUR_PORTS: readonly number[] = [3111, 3112];
 /** Dev and CI app servers. */
 export const DEV_PORT_MIN = 3200;
 export const DEV_PORT_MAX = 3799;
@@ -104,6 +112,32 @@ export function assertDevOrCiDatabaseEnv(env: Env): void {
   for (const [key, value] of Object.entries(env)) {
     if (value && (key.includes('DATABASE_URL') || key === 'GOLDEN_HOSTED_DB_URL')) assertDevOrCiDatabaseUrl(value, env, key);
   }
+}
+
+/**
+ * A deploy run: scripts/verify-deploy.sh's two switches, plus a colour port and a run marker, which it hands on from
+ * VERIFY_COLOUR_PORT and VERIFY_DEPLOY_RUN (deploy, restart-colours and cutover set those for the colour they change).
+ * GOLDEN_SKIP_A11Y=1 alone is not one. The marker is only checked for presence; the guard does not know which colour is live.
+ */
+export function isDeployRun(env: Env): boolean {
+  return env.GOLDEN_SKIP_A11Y === '1' && env.GOLDEN_POST_DEPLOY === '1' && Boolean(env.GOLDEN_DEPLOY_PORT) && Boolean(env.GOLDEN_DEPLOY_RUN);
+}
+
+/**
+ * What the golden setup judges before it sends a login, in EVERY run. A deploy run: exactly http://localhost:<the colour
+ * under deploy>, so a mistyped port never hands the credentials to another service on this machine. Any other run
+ * (including one with only GOLDEN_SKIP_A11Y=1): dev and CI only, with the runner's databases judged.
+ */
+export function assertGoldenTarget(raw: string | undefined, env: Env = process.env): string {
+  if (!isDeployRun(env)) return assertDevOrCiTarget(raw, env);
+  const port = env.GOLDEN_DEPLOY_PORT;
+  if (!COLOUR_PORTS.some((p) => String(p) === port)) {
+    throw new DevTargetError('GOLDEN_DEPLOY_PORT', `is "${port}", not a colour port (${COLOUR_PORTS.join(', ')})`);
+  }
+  if (raw !== `http://localhost:${port}`) {
+    throw new DevTargetError('post-deploy base URL', `is not http://localhost:${port}, the colour under deploy`);
+  }
+  return raw;
 }
 
 /** The app server and the runner's databases, together. @returns the base URL. */
