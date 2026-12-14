@@ -35,6 +35,16 @@ export const told = (err: unknown): string => {
   try { return String(err instanceof Error ? err.message : err); } catch { return UNREADABLE; }
 };
 
+/**
+ * A thrown value as rollback-log data, never throwing (#1967): an Error as `{ message }`, anything else as `{ error }` holding a
+ * JSON copy of it (so a plain-object rejection keeps its fields, as the raw value used to), or its string form when it cannot be copied.
+ */
+export const loggable = (err: unknown): { message: string } | { error: unknown } => {
+  if (once(() => err instanceof Error) === true) return { message: told(err) };
+  const copy = once(() => JSON.parse(JSON.stringify(err)) as unknown);
+  return { error: copy === undefined ? told(err) : copy };
+};
+
 /** A thrown value's `code` (an errno, a SQLSTATE), read inside a try: undefined when it has none or it cannot be read. */
 export const codeOf = (err: unknown): unknown => {
   try { return isObject(err) ? (err as { code?: unknown }).code : undefined; } catch { return undefined; }

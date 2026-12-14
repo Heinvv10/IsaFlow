@@ -4,7 +4,7 @@
  * logged at info; every other error still logs at error, exactly as before.
  */
 import { log } from '@/lib/logger';
-import { once, told } from '@/lib/thrownValue';
+import { loggable, once, told } from '@/lib/thrownValue';
 
 export class TransactionRefusal extends Error {}
 
@@ -16,5 +16,5 @@ export function logTransactionRollback(message: string, err: unknown): void {
     log.info(message, { refusal: told(err) }, 'DB');
     return;
   }
-  log.error(message, { message: told(err) }, 'DB');
+  log.error(message, loggable(err), 'DB');
 }

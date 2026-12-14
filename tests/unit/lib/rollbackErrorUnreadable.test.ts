@@ -13,14 +13,19 @@
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 
-const poolClient = { query: vi.fn(), release: vi.fn() };
-vi.mock('@/lib/neon/pool', () => ({ getPool: () => ({ connect: async () => poolClient }) }));
 vi.mock('@/lib/logger', () => ({ log: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() } }));
 
 import { withTransaction, withSavepoint, sql } from '@/lib/neon';
 import { als, assertTxUsable } from '@/lib/als';
 import { TransactionRefusal } from '@/lib/transactionRefusal';
 import { log } from '@/lib/logger';
+import pg from 'pg';
+
+// The pool path, without a database: the pool is built (it never connects on its own) and its connect() hands out a scripted client.
+// Not by mocking a module under src/lib/neon, which R-184 refuses (neonModuleShape.test.ts).
+vi.stubEnv('DATABASE_URL', 'postgres://nobody@127.0.0.1:1/none');
+const poolClient = { query: vi.fn(), release: vi.fn() };
+vi.spyOn(pg.Pool.prototype, 'connect').mockImplementation((async () => poolClient) as never);
 
 const unreadable: Array<[string, () => unknown]> = [
   ['an Error whose message getter throws', () => {
@@ -57,7 +62,7 @@ describe('the caller gets its own error back, however unreadable', () => {
     enterRequest(async () => ({ rows: [] }));
     const orig = make();
     expect((await rejection(withTransaction(async () => { throw orig; })))[0] === orig).toBe(true);
-    expect(log.error).toHaveBeenCalledWith(expect.any(String), { message: expect.any(String) }, 'DB');
+    expect(log.error).toHaveBeenCalledWith(expect.any(String), expect.any(Object), 'DB');
   });
 
   it.each(unreadable)('withTransaction, pool path: %s', async (_l, make) => {
@@ -72,7 +77,7 @@ describe('the caller gets its own error back, however unreadable', () => {
     const orig = make();
     poolClient.query.mockImplementation(async (t: string) => { if (t === 'boom') throw orig; return { rows: [] }; });
     expect((await rejection(sql.transaction([{ text: 'boom', values: [] }] as never)))[0] === orig).toBe(true);
-    expect(log.error).toHaveBeenCalledWith(expect.any(String), { message: expect.any(String) }, 'DB');
+    expect(log.error).toHaveBeenCalledWith(expect.any(String), expect.any(Object), 'DB');
   });
 
   it('a TransactionRefusal still logs at info with its message', async () => {
@@ -81,6 +86,43 @@ describe('the caller gets its own error back, however unreadable', () => {
     expect((await rejection(withTransaction(async () => { throw refusal; })))[0] === refusal).toBe(true);
     expect(log.info).toHaveBeenCalledWith(expect.any(String), { refusal: 'not allowed' }, 'DB');
     expect(log.error).not.toHaveBeenCalled();
+  });
+});
+
+describe('what the rollback log keeps', () => {
+  it('an Error logs its message', async () => {
+    als.enterWith(undefined as never);
+    await rejection(withTransaction(async () => { throw new Error('dup key'); }));
+    expect(log.error).toHaveBeenCalledWith(expect.any(String), { message: 'dup key' }, 'DB');
+  });
+
+  it('a plain-object rejection keeps its fields: withTransaction and sql.transaction', async () => {
+    als.enterWith(undefined as never);
+    const orig = { code: '23505', detail: 'dup key' };
+    await rejection(withTransaction(async () => { throw orig; }));
+    poolClient.query.mockImplementation(async (t: string) => { if (t === 'boom') throw orig; return { rows: [] }; });
+    await rejection(sql.transaction([{ text: 'boom', values: [] }] as never));
+    expect(log.error).toHaveBeenCalledTimes(2);
+    for (const call of vi.mocked(log.error).mock.calls) expect(call[1]).toEqual({ error: { code: '23505', detail: 'dup key' } });
+  });
+
+  it('a TransactionRefusal whose message cannot be read still comes back and logs at info', async () => {
+    als.enterWith(undefined as never);
+    const refusal = new TransactionRefusal('x');
+    Object.defineProperty(refusal, 'message', { get() { throw new Error('GETTER'); } });
+    expect((await rejection(withTransaction(async () => { throw refusal; })))[0] === refusal).toBe(true);
+    expect(log.info).toHaveBeenCalledWith(expect.any(String), { refusal: expect.any(String) }, 'DB');
+    expect(log.error).not.toHaveBeenCalled();
+  });
+});
+
+describe('an unreadable ROLLBACK TO SAVEPOINT error still marks the tx', () => {
+  it.each(unreadable)('withSavepoint: %s', async (_l, make) => {
+    const ctx = enterRequest(async (t) => { if (t.startsWith('ROLLBACK TO')) throw make(); return { rows: [] }; });
+    const orig = new Error('ORIGINAL');
+    expect((await rejection(withSavepoint('sp', async () => { throw orig; })))[0] === orig).toBe(true);
+    expect(ctx.txUnusable).toContain('ORIGINAL');
+    expect(() => assertTxUsable()).toThrow(/unusable/i);
   });
 });
 

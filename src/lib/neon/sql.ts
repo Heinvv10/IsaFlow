@@ -13,7 +13,7 @@ import { log } from '@/lib/logger';
 import { rollbackFailed } from '@/lib/rollbackFailed';
 // See ./query.ts for why als is imported statically.
 import { als, assertTxUsable, markTxUnusable } from '@/lib/als';
-import { told } from '@/lib/thrownValue';
+import { loggable, told } from '@/lib/thrownValue';
 import { getPool } from './pool';
 import { LazyQuery, buildQuery, type DbRow } from './query';
 import { noteActivity, queuedSavepoint } from './savepointQueue';
@@ -155,7 +155,7 @@ function createSql(client?: pg.PoolClient): SqlFunction {
       unusable = await rollbackFailed(txClient, 'sql.transaction');
       log.error(
         unusable ? 'sql.transaction failed; its ROLLBACK failed too, connection destroyed' : 'sql.transaction rolled back',
-        { message: told(err) }, // never throws, so the caller still gets err (#1967)
+        loggable(err), // never throws, so the caller still gets err (#1967)
         'DB'
       );
       throw err;
