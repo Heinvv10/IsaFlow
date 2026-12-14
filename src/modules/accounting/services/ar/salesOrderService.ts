@@ -65,10 +65,11 @@ interface SalesOrderFilters {
 export interface SalesOrderInput {
   customer_id?: string;
   order_date?: string;
-  delivery_date?: string;
-  reference?: string;
-  notes?: string;
-  internal_notes?: string;
+  /** On an edit: left out = kept as stored; null or '' = cleared (salesOrderEditService). */
+  delivery_date?: string | null;
+  reference?: string | null;
+  notes?: string | null;
+  internal_notes?: string | null;
   /** 'exclusive' (default; an edit: the stored mode) | 'inclusive' (salesOrderLineVat). */
   amounts_are?: unknown;
   /**
@@ -87,7 +88,7 @@ function mapOrder(r: Row): SalesOrder {
     customerName: r.customer_name ? String(r.customer_name) : '',
     // pg returns DATE as a Date: fmtDate -> YYYY-MM-DD, which an edit and a conversion price by.
     orderDate: fmtDate(r.order_date),
-    deliveryDate: r.delivery_date != null ? String(r.delivery_date) : null,
+    deliveryDate: r.delivery_date != null ? fmtDate(r.delivery_date) : null,
     reference: r.reference != null ? String(r.reference) : null,
     status: String(r.status),
     subtotal: Number(r.subtotal),

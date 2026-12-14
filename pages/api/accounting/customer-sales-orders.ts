@@ -11,7 +11,8 @@
  * STRICTER than before 1063: `tax_rate` must be a number from 0 to 100 (400), and only the standard rate on the order
  * date or 0 is accepted (400 INVOICE_LINE_VAT_REFUSED; a 14% line is refused). A company not registered for VAT may send
  * no VAT at all (400 INVOICE_VAT_NOT_REGISTERED): omit `tax_rate` or send 0. On an edit send each stored line's `id`
- * (getSalesOrder's items[].id) to keep its type; an edit that resends the lines as stored keeps their figures.
+ * (getSalesOrder's items[].id) to keep its type; an edit that resends the lines as stored keeps their figures. An
+ * optional header field left out of an edit body (delivery_date, reference, notes, internal_notes) is kept; null or '' clears it.
  */
 
 import type { NextApiResponse } from 'next';

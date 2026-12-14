@@ -186,3 +186,29 @@ describe('tenancy and reads', () => {
     expect(order.items!.map((i) => [i.vatType, i.taxAmount])).toEqual([['exempt', 0], [null, null]]);
   });
 });
+
+describe('updateSalesOrder: a header field the body leaves out is kept (review round 2, M1)', () => {
+  beforeEach(() => {
+    world.head = { delivery_date: '2026-12-01', reference: 'PO-7', notes: 'Deliver Monday', internal_notes: 'Call first', subtotal: '100', tax_amount: '15', total_amount: '115', amounts_are: 'exclusive' };
+    world.stored = [item({ vat_type: 'standard', tax_amount: '15' })];
+  });
+  const items = [{ description: 'Widget', quantity: 1, unit_price: 100 }];
+
+  it('omitted (undefined) keeps the stored delivery date, reference, notes and internal notes', async () => {
+    await updateSalesOrder(COMPANY_ID, ORDER_ID, { items }, 'u1');
+    const h = updatedHeader();
+    expect([h.delivery_date, h.reference, h.notes, h.internal_notes, h.customer_id, h.order_date])
+      .toEqual(['2026-12-01', 'PO-7', 'Deliver Monday', 'Call first', CUSTOMER_ID, '2026-11-11']);
+  });
+
+  it('an explicit null or empty string clears it', async () => {
+    await updateSalesOrder(COMPANY_ID, ORDER_ID, { items, delivery_date: '', reference: null as never, notes: '', internal_notes: null as never }, 'u1');
+    const h = updatedHeader();
+    expect([h.delivery_date, h.reference, h.notes, h.internal_notes]).toEqual([null, null, null, null]);
+  });
+
+  it('a value sent replaces it', async () => {
+    await updateSalesOrder(COMPANY_ID, ORDER_ID, { items, internal_notes: 'Call after 10' }, 'u1');
+    expect(updatedHeader().internal_notes).toBe('Call after 10');
+  });
+});

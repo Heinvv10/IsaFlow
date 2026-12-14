@@ -33,6 +33,9 @@ export async function updateSalesOrder(
     amountsAre: input.amounts_are ?? existing.amountsAre, stored: existing,
   });
   const { subtotal, tax, total, taxRate, amountsAre } = priced.header;
+  // An optional header field the body leaves out (undefined) keeps its stored value, so a form that does not show it
+  // cannot wipe it; an explicit null or '' clears it (review round 2, M1).
+  const kept = (sent: string | null | undefined, stored: string | null): string | null => (sent === undefined ? stored : sent || null);
 
   // The row count decides whether the lines may be rewritten. The header UPDATE
   // has always been predicated on 'draft', but its count was discarded and the
@@ -45,10 +48,10 @@ export async function updateSalesOrder(
     UPDATE customer_sales_orders SET
       customer_id = ${input.customer_id || existing.customerId},
       order_date = ${orderDate},
-      delivery_date = ${input.delivery_date || null},
-      reference = ${input.reference || null},
+      delivery_date = ${kept(input.delivery_date, existing.deliveryDate)},
+      reference = ${kept(input.reference, existing.reference)},
       subtotal = ${subtotal}, tax_amount = ${tax}, total_amount = ${total}, tax_rate = ${taxRate}, amounts_are = ${amountsAre},
-      notes = ${input.notes || null}, internal_notes = ${input.internal_notes || null},
+      notes = ${kept(input.notes, existing.notes)}, internal_notes = ${kept(input.internal_notes, existing.internalNotes)},
       updated_at = NOW()
     WHERE id = ${id}::UUID AND company_id = ${companyId}::UUID AND status = 'draft'
     RETURNING id
