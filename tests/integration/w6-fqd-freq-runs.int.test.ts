@@ -227,7 +227,7 @@ describe('the employee\'s pay frequency', () => {
     await refusedTerms(loaned, 'fortnightly', 'an active loan');
     const loanName = (await a.pool.query("SELECT first_name || ' ' || last_name AS n FROM payroll_employees WHERE id = $1", [loaned])).rows[0]!.n;
     expect((await putFreq(a, loaned, { payFrequency: 'fortnightly' })).body.error?.message)
-      .toBe(`${loanName} has an active loan, which fortnightly pay can't cover yet. End it first, or keep ${loanName} monthly.`);
+      .toBe(`${loanName} has an active loan, and loans aren't supported for weekly or fortnightly pay yet. End the loan first, or keep ${loanName} monthly.`);
     const { employee: directed } = await a.employee(20000);
     await a.pool.query(
       `INSERT INTO tax_directives (company_id, employee_id, employee_name, directive_type, amount, tax_rate, effective_date, status)

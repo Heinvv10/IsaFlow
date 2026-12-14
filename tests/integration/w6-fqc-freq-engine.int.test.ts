@@ -115,7 +115,7 @@ describe('what a weekly run refuses this wave (payrollFrequencyGuard)', () => {
       const created = await createLoan({
         companyId: A.company, employeeId: a.big, description: 'Advance', principal: 1000, annualInterestRate: 0, termMonths: 2,
         method: 'interest_free', startDate: '2026-06-01', firstDeductionPeriod: { year: 2026, month: 6 }, createdBy: A.user,
-      } as never).then(() => null, (e: unknown) => e as { code?: string; status?: number });
+      } as never).then(() => null, (e: unknown) => e as { code?: string; status?: number; message: string });
       await c.query(`INSERT INTO payroll_loans (company_id, employee_id, loan_number, description, principal, term_months, method, start_date,
                        first_deduction_period_year, first_deduction_period_month, outstanding_balance)
                      VALUES ($1, $2, 'L1', 'Advance', 1000, 2, 'interest_free', '2026-06-01', 2026, 6, 1000)`, [A.company, a.big]);
@@ -131,9 +131,11 @@ describe('what a weekly run refuses this wave (payrollFrequencyGuard)', () => {
       return { created, calc, lines, assigned };
     });
     expect(got.assigned).toBe('written');
-    expect(got.created).toMatchObject({ code: 'PAY_FREQUENCY_REFUSED', status: 400 });
+    // Hein ruling C (FW2): loans stay refused on weekly / fortnightly pay, and every refusal says so in plain words.
+    expect(got.created).toMatchObject({ code: 'PAY_FREQUENCY_REFUSED', status: 400,
+      message: "Employee FQC-BIG is paid weekly, and loans aren't supported for weekly or fortnightly pay yet. Pay them monthly to give them a loan." });
     expect(got.calc).toMatchObject({ code: 'PAY_FREQUENCY_REFUSED', status: 400 });
-    expect(got.calc?.message).toContain('FQC-BIG');
+    expect(got.calc?.message).toContain("employees FQC-BIG have an active loan, and loans aren't supported for weekly or fortnightly pay yet");
     expect(got.lines).toBe(0);
   });
 

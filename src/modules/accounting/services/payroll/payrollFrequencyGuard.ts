@@ -50,11 +50,11 @@ export function isPayFrequencyRefused(err: unknown): err is PayFrequencyRefusedE
 const names = (v: unknown): string => (Array.isArray(v) ? v.map(String).join(', ') : '');
 
 /**
- * The employees (of `employeeIds`, this company's) with terms a weekly or fortnightly run cannot cost, in the window:
- * by kind, their employee numbers. Also the pay-frequency writer's terms check (wave 6 FQd, coordinator ruling: the
- * writer refuses exactly what calculate refuses).
+ * The employees (of `employeeIds`, this company's) with terms a weekly or fortnightly run cannot cost: by kind, their
+ * employee numbers. Also the pay-frequency writer's terms check (wave 6 FQd, coordinator ruling: the writer refuses
+ * exactly what calculate refuses). Since FW2 the one kind is an active loan, refused whatever its dates (as before).
  */
-export async function unsupportedTerms(companyId: string, employeeIds: string[], from: string, to: string): Promise<DbRow> {
+export async function unsupportedTerms(companyId: string, employeeIds: string[]): Promise<DbRow> {
   const rows = (await sql`
     WITH people AS (
       SELECT e.id, e.employee_number FROM payroll_employees e
@@ -70,13 +70,16 @@ export async function unsupportedTerms(companyId: string, employeeIds: string[],
   return rows[0] ?? {};
 }
 
-function termsReasons(row: DbRow, frequency: string): RunKindReason[] {
-  const reasons: RunKindReason[] = [];
-  const say = (what: string, v: unknown) => {
-    if (names(v)) reasons.push({ clause: 'frequency_terms', detail: `employees ${names(v)} have ${what}, which a ${frequency} run cannot cost yet (support comes in a later release)` });
-  };
-  say('an active loan', row.loans);
-  return reasons;
+/**
+ * Every refusal of a loan for a weekly or fortnightly employee says this (Hein ruling C, wave 7 FW2: a loan's schedule
+ * is monthly; a per-pay-period schedule is a wave 8 item).
+ */
+export const LOANS_NOT_SUPPORTED = "loans aren't supported for weekly or fortnightly pay yet";
+
+function termsReasons(row: DbRow): RunKindReason[] {
+  return names(row.loans)
+    ? [{ clause: 'frequency_terms', detail: `employees ${names(row.loans)} have an active loan, and ${LOANS_NOT_SUPPORTED}` }]
+    : [];
 }
 
 /** What the guard reads of a run. `runKind` absent: regular. */
@@ -179,7 +182,7 @@ export async function assertFrequencyCostable(
       throw new PayFrequencyRefusedError(409, [{ clause: 'emp201_month', detail: `its pay date ${payDate} is not in its EMP201 month `
         + `${period.year}-${String(period.month).padStart(2, '0')}: a ${frequency} run is declared in the month it is paid (Fourth Schedule para 2(1))` }]);
     }
-    const reasons = termsReasons(await unsupportedTerms(companyId, employeeIds, period.start, period.end), frequency);
+    const reasons = termsReasons(await unsupportedTerms(companyId, employeeIds));
     if (reasons.length > 0) throw new PayFrequencyRefusedError(400, reasons);
   }
   // A mid-year change first: no acknowledgement of a straddle can make it payable (payrollFrequencyStraddle).
@@ -208,15 +211,15 @@ export async function refuseMixedFrequencyYear(companyId: string, frequency: Pay
 }
 
 /**
- * Where a weekly or fortnightly employee's terms are written (a loan; FW1 and FW2 lifted the rest):
- * refused before the write when the employee is not monthly. No-op for a monthly employee.
+ * Where a loan is written (createLoan): refused before the write when the employee is paid weekly or fortnightly (Hein
+ * ruling C; FW1 and FW2 lifted every other term). No-op for a monthly employee.
  */
-export async function assertFrequencyTermsAssignable(companyId: string, employeeId: string, what: string, db: TxSql = sql): Promise<void> {
+export async function assertLoanFrequencySupported(companyId: string, employeeId: string, db: TxSql = sql): Promise<void> {
   const rows = (await db`
     SELECT employee_number, pay_frequency FROM payroll_employees WHERE id = ${employeeId}::uuid AND company_id = ${companyId}::uuid
   `) as DbRow[];
   const e = rows[0];
   if (!e || (e.pay_frequency !== 'weekly' && e.pay_frequency !== 'fortnightly')) return;
-  throw new PayFrequencyRefusedError(400, [{ clause: 'frequency_terms', detail: `employee ${String(e.employee_number)} is paid `
-    + `${String(e.pay_frequency)}, and ${what} cannot be costed on a ${String(e.pay_frequency)} run yet (support comes in a later release)` }]);
+  throw new PayFrequencyRefusedError(400, [{ clause: 'frequency_terms', detail: `Employee ${String(e.employee_number)} is paid `
+    + `${String(e.pay_frequency)}, and ${LOANS_NOT_SUPPORTED}. Pay them monthly to give them a loan.` }], 'PAY_FREQUENCY_REFUSED', true);
 }
