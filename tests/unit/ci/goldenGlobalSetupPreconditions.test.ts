@@ -32,7 +32,11 @@ beforeEach(() => {
   process.env.E2E_ADMIN_EMAIL = 'deploy-verify@isaflow.co.za';
   // The guard judges every database URL in the env: none may leak in from the shell (the unit run sets a dummy one).
   for (const k of Object.keys(process.env)) if (k.includes('DATABASE_URL') || k === 'GOLDEN_HOSTED_DB_URL') vi.stubEnv(k, '');
-  vi.stubEnv('GOLDEN_SKIP_A11Y', '1'); // the post-deploy run, which may name a production colour
+  // A deploy run of colour 3111, the only kind that may name a production address.
+  vi.stubEnv('GOLDEN_SKIP_A11Y', '1');
+  vi.stubEnv('GOLDEN_POST_DEPLOY', '1');
+  vi.stubEnv('GOLDEN_DEPLOY_PORT', '3111');
+  vi.stubEnv('GOLDEN_DEPLOY_RUN', 'deploy:test');
   process.env[KEYS[1]!] = 'x'.repeat(12); // E2E_ADMIN_PASSWORD: the scripted app never reads it
   script.asked = [];
 });
@@ -77,6 +81,49 @@ describe('golden global setup', () => {
     expect(script.asked).toEqual([]);
   });
 
+  it.each(['http://localhost:3101', 'http://localhost:3111', 'http://localhost:3112', 'https://app.isaflow.co.za'])(
+    'with only GOLDEN_SKIP_A11Y=1 set by hand it refuses %s before any request', async (baseURL) => {
+      vi.stubEnv('GOLDEN_POST_DEPLOY', '');
+      vi.stubEnv('GOLDEN_DEPLOY_PORT', '');
+      vi.stubEnv('GOLDEN_DEPLOY_RUN', '');
+      const asked = serverSays(true);
+      await expect(globalSetup(config(baseURL))).rejects.toThrow(/base URL (names|has protocol)/);
+      expect([...script.asked, ...asked]).toEqual([]);
+    });
+
+  it('with only GOLDEN_SKIP_A11Y=1 a dev server is still asked for its database', async () => {
+    for (const k of ['GOLDEN_POST_DEPLOY', 'GOLDEN_DEPLOY_PORT', 'GOLDEN_DEPLOY_RUN']) vi.stubEnv(k, '');
+    const asked = serverSays(false);
+    await expect(globalSetup(config('http://localhost:3458'))).rejects.toThrow(/does not report a dev or CI database/);
+    expect(asked).toEqual(['http://localhost:3458/api/health/test-database']);
+    expect(script.asked).toEqual([]);
+  });
+
+  it.each([
+    ['the other colour', 'http://localhost:3112'],
+    ['nginx', 'http://localhost:3101'],
+    ['an IP', 'http://127.0.0.1:3111'],
+    ['the public host', 'https://app.isaflow.co.za'],
+    ['a dev port', 'http://localhost:3200'],
+    ['a path', 'http://localhost:3111/'],
+  ])('a deploy run of colour 3111 refuses %s before any login', async (_name, baseURL) => {
+    const asked = serverSays(true);
+    await expect(globalSetup(config(baseURL))).rejects.toThrow(/the colour under deploy/);
+    expect([...script.asked, ...asked]).toEqual([]);
+  });
+
+  it('a deploy run judges every project, not the first alone', async () => {
+    const two = { projects: [{ use: { baseURL: 'http://localhost:3111' } }, { use: { baseURL: 'http://localhost:3112' } }] } as unknown as FullConfig;
+    await expect(globalSetup(two)).rejects.toThrow(/the colour under deploy/);
+    expect(script.asked).toEqual([]);
+  });
+
+  it('a deploy run whose colour port is not a colour is refused', async () => {
+    vi.stubEnv('GOLDEN_DEPLOY_PORT', '3101');
+    await expect(globalSetup(config('http://localhost:3101'))).rejects.toThrow(/not a colour port/);
+    expect(script.asked).toEqual([]);
+  });
+
   it('the post-deploy run asks no server for its database', async () => {
     const asked = serverSays(false);
     script.answer = (): Answer => ({ status: 401, body: null });
@@ -84,11 +131,14 @@ describe('golden global setup', () => {
     expect(asked).toEqual([]);
   });
 
-  it('THE INCIDENT: login 200, then every GET 401 at http://127.0.0.1:3101 fails as a refused session pointing at localhost, not as missing accounts', async () => {
+  it('THE INCIDENT: login 200, then every GET 401 at http://127.0.0.1:3200 fails as a refused session pointing at localhost, not as missing accounts', async () => {
+    // A deploy run now refuses an IP before any login (above), so the hint is reached through a dev server named by IP.
+    for (const k of ['GOLDEN_SKIP_A11Y', 'GOLDEN_POST_DEPLOY', 'GOLDEN_DEPLOY_PORT', 'GOLDEN_DEPLOY_RUN']) vi.stubEnv(k, '');
+    serverSays(true);
     script.answer = (): Answer => ({ status: 401, body: { success: false, error: { code: 'UNAUTHORIZED' } } });
-    const err = await globalSetup(config('http://127.0.0.1:3101')).then(() => null, (e: Error) => e);
+    const err = await globalSetup(config('http://127.0.0.1:3200')).then(() => null, (e: Error) => e);
     expect(err?.message).toContain('answered 401');
-    expect(err?.message).toContain('http://localhost:3101');
+    expect(err?.message).toContain('http://localhost:3200');
     expect(err?.message).not.toMatch(/system account/);
   });
 

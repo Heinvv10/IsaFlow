@@ -13,13 +13,16 @@ export default defineConfig({
     environment: 'node',
     include: ['tests/integration/**/*.test.ts'],
     testTimeout: 30000,
-    // In the gate only: fails the suite that leaves a deploy integrity check failing (deployChecksGuard.ts).
-    setupFiles: ['tests/integration/helpers/deployChecksGuard.ts'],
+    // In the gate only: fails the suite that leaves a deploy integrity check failing (deployChecksGuard.ts), or a
+    // trigger in another mode than it found it (triggerModeGuard.ts).
+    setupFiles: ['tests/integration/helpers/deployChecksGuard.ts', 'tests/integration/helpers/triggerModeGuard.ts'],
     env: {
       // Fallback DATABASE_URL so tests that don't use the DB can import
       // neon-dependent modules without a real connection string.
       // Tests that need real DB access must have DATABASE_URL in the environment.
       DATABASE_URL: process.env.DATABASE_URL ?? 'postgresql://dummy:dummy@dummy.neon.tech/test',
+      // A dev shell's GoTrue admin key must not override the key these suites mint for their disposable GoTrue.
+      GOTRUE_SERVICE_ROLE_KEY: '',
     },
   },
   resolve: {

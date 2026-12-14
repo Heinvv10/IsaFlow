@@ -30,8 +30,8 @@ export const PO_HEADER_EXCLUDED: Readonly<Record<string, string>> = {
   notes: 'free text people edit in IsaFlow, and the import writes the Sage status text into it ("Sage status: Pending"), which the status column already covers (named limit: a change of the Sage Comments is not detected)',
   created_by: 'the user who ran the import, not Sage data',
   updated_by: 'the user who ran the import or last edited, not Sage data',
-  approved_by: 'the user who ran the import (an open PO is imported approved), not Sage data',
-  approved_at: 'the clock at import time',
+  approved_by: 'the user who approved the PO in IsaFlow (an open Sage PO is imported as a draft; see OPEN_SAGE_PO_IMPORTED_AS), not Sage data',
+  approved_at: 'the clock when the PO was approved',
   created_at: 'a timestamp',
   updated_at: 'a timestamp',
   closed_from_status: 'set by IsaFlow when a bill closes the PO; the import never writes it',
@@ -79,6 +79,17 @@ export interface PoContent {
 
 type PoDifferences = MigrationReport['differences']['purchaseOrders'];
 
+/**
+ * A Sage PO that is still open is imported as a draft (requested status `draft`) to be approved by a person in IsaFlow, so a booked
+ * `submitted` or `approved` is that workflow moving on, not a difference. Every other pair still differs: a PO Sage has since invoiced or
+ * cancelled (requested `closed` / `cancelled`) against a booked draft, submitted or approved one, and a booked closed, cancelled or
+ * received PO against a requested draft. Applied to our status column and to the PO tool's own `status` difference (`differencesFrom`).
+ */
+const OPEN_IN_ISAFLOW: ReadonlySet<unknown> = new Set(['draft', 'submitted', 'approved']);
+export function statusMatches(requested: unknown, booked: unknown): boolean {
+  return requested === booked || (requested === 'draft' && OPEN_IN_ISAFLOW.has(booked));
+}
+
 /** The same value written two ways compares equal: '' and absent are null, numbers to 6 decimals (prices are stored to 6), ids and the system in lower case. */
 function norm(column: string, v: unknown): Scalar {
   if (v === undefined || v === null || v === '') return null;
@@ -107,7 +118,7 @@ export function poContentDifferences(
       const sent = norm(column, po.stored.header[column]);
       const held = norm(column, have.header[column]);
       if (column === 'supplier_id' && po.supplierProblem) diffs.push({ field: column, existing: held, requested: po.supplierProblem });
-      else if (sent !== held) diffs.push({ field: column, existing: held, requested: sent });
+      else if (column === 'status' ? !statusMatches(sent, held) : sent !== held) diffs.push({ field: column, existing: held, requested: sent });
     }
     const lines = po.stored.lines;
     if (lines.length !== have.lines.length) diffs.push({ field: 'lines', existing: have.lines.length, requested: lines.length });

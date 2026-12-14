@@ -111,7 +111,7 @@ describe('scripts/sage-migration/run.ts', () => {
     const args = ['--company', s.companyId, '--user', s.userId, '--file', changed, '--live', '--expect-items', '20', '--expect-pos', '10'];
     const r = cli(args);
     expect(r.code).toBe(1);
-    expect(r.out).toMatch(/DIFFERS: PO0000197 .*status approved -> closed/);
+    expect(r.out).toMatch(/DIFFERS: PO0000197 .*status draft -> closed/);
     expect(r.out).toContain('LIVE NOT STARTED');
     const okd = cli([...args, '--allow-differences']);
     expect(okd.code, okd.out + okd.err).toBe(0);

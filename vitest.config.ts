@@ -33,6 +33,8 @@ export default defineConfig(({ mode }) => {
         // Falls back to the dummy URL so pure-unit tests that don't touch the DB
         // continue to work without a live connection.
         DATABASE_URL: env['DATABASE_URL'] ?? 'postgresql://dummy:dummy@dummy/test',
+        // Dev's GoTrue admin key (set in a dev shell) must not override the SUPABASE_SERVICE_ROLE_KEY the auth tests stub.
+        GOTRUE_SERVICE_ROLE_KEY: '',
       },
       // `tests/unit/print/` launches real Chromium (the sheet-count, ruler and
       // printed-file tests), which is timeout-prone beside ~800 files running in

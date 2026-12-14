@@ -398,7 +398,11 @@
    {"line":124,"text":"FROM payroll_run_directive_uses u","class":"S","owner":"FQb1","why":"uses of one employee"}
   ],
   "src/modules/accounting/services/payroll/payrollPayWeekSettings.ts": [
-   {"line":53,"text":"FROM payroll_run_headers h","class":"S","owner":"FQb1","why":"FQd: any final weekly/fortnightly regular run paid this tax year: the pay-week lock"}
+   {"line":58,"text":"FROM payroll_run_headers h","class":"S","owner":"FQb1","why":"FQd: any final weekly/fortnightly regular run paid this tax year: the pay-week lock"},
+   {"line":70,"text":"FROM payroll_run_headers h","class":"S","owner":"FQb1","why":"FW1: any open (not final, not cancelled) weekly/fortnightly regular run of any year: an EXISTS holding the pay week"}
+  ],
+  "src/modules/accounting/services/payroll/vehicleSlotHeld.ts": [
+   {"line":55,"text":"FROM payroll_run_headers h","class":"S","owner":"FQb1","why":"FW1 round 3: other non-cancelled weekly/fortnightly runs' vehicle lines in one tax year, by pay date (run_date, else period_end); slot judged per run"}
   ],
   "src/modules/accounting/services/payroll/payrollRunCreatePeriod.ts": [
    {"line":35,"text":"SELECT id, period_start, period_end FROM payroll_run_headers","class":"S","owner":"FQb1","why":"FQd: any regular run of the frequency whose dates overlap the new period (duplicate / overlap refusal)"},

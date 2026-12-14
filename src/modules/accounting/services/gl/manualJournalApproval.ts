@@ -161,11 +161,10 @@ export async function newManualJournalGate(companyId: string,
  */
 export async function settleUnattendedJournal(companyId: string, entryId: string, runBy: string,
   gate: NewJournalGate, upstreamAuthors: readonly string[] = []): Promise<void> {
-  if (upstreamAuthors.length > 0) {
+  // One approval_add_author per author, sorted: the same SQL whether content_authors is uuid[] or text[] (AAb, 1064).
+  for (const author of [...new Set(upstreamAuthors)].sort()) {
     await sql`
-      UPDATE gl_journal_entries
-      SET content_authors = content_authors || ARRAY(
-        SELECT DISTINCT a FROM unnest(${[...upstreamAuthors]}::UUID[]) a WHERE a <> ALL(content_authors) ORDER BY a)
+      UPDATE gl_journal_entries SET content_authors = approval_add_author(content_authors, ${author}::UUID)
       WHERE id = ${entryId}::UUID AND company_id = ${companyId}::UUID
     `;
   }

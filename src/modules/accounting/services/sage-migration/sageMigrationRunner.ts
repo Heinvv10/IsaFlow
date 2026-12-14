@@ -209,7 +209,7 @@ async function runLocked(pool: Pool, parsed: ParsedExport, opts: MigrationOption
     if (opts.poGlAccountId) await assertPoGlAccount(opts.companyId, opts.poGlAccountId);
     const snapshot = await readSnapshot(opts.companyId);
     const resolved = await resolveSuppliers(session, parsed.purchaseOrders, snapshot.supplierSageRefs);
-    return { before: snapshot, plan: planMigration(parsed, resolved, snapshot, { poGlAccountId: opts.poGlAccountId, skipBudgetCheck: opts.skipBudgetCheck }) };
+    return { before: snapshot, plan: planMigration(parsed, resolved, snapshot, { poGlAccountId: opts.poGlAccountId, skipBudgetCheck: opts.skipBudgetCheck, runTag: opts.runTag }) };
   }, notice);
   const all = planBatches(plan, opts);
   // B24-1: a dry run whose ROLLBACK is not confirmed keeps its result where no live run follows (a preview, a failed or blocked dry run),
@@ -227,7 +227,7 @@ async function runLocked(pool: Pool, parsed: ParsedExport, opts: MigrationOption
   const { lockStop, ...dry } = dryOut;
   // The dry run stopped on another session's lock (round 25): a --live run refuses its start (exit 2); a preview reports dry_run_failed.
   if (lockStop && opts.live) throw new Error(`the dry run stopped at ${lockStop.batch.entity} batch ${lockStop.batch.n} (${lockStop.batch.key}): ${told(lockStop.error)}; the live run was not started${held ? `; ${held.held}` : ''}`); // R26-6
-  const base = { companyId: opts.companyId, refused: plan.refusals, dryRun: dry, ...(held ? { dryRunHeld: held.held } : {}) };
+  const base = { companyId: opts.companyId, refused: plan.refusals, notRecreated: plan.notRecreated, dryRun: dry, ...(held ? { dryRunHeld: held.held } : {}) };
   const skipped = (phase: PhaseReport) => (opts.skipBudgetCheck ? budgetWouldHaveFailed(phase.batches) : []);
   // What the PO tool does not compare (supplier, delivery date, reference, lines) is compared here, from the books as read before the run.
   const contentDifferences = poContentDifferences(plan, before.poContent);

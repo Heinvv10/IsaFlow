@@ -1,7 +1,7 @@
 /** What a re-run compares of a PO already in the books, column by column, against what the PO tool would write. PURE. */
 import { describe, expect, it } from 'vitest';
 import {
-  PO_HEADER_COMPARED, PO_HEADER_EXCLUDED, PO_LINE_COMPARED, PO_LINE_EXCLUDED, poContentDifferences, storedPoFrom, withContentDifferences,
+  PO_HEADER_COMPARED, PO_HEADER_EXCLUDED, PO_LINE_COMPARED, PO_LINE_EXCLUDED, poContentDifferences, statusMatches, storedPoFrom, withContentDifferences,
   type HeaderColumn, type LineColumn, type PoContent, type Scalar, type StoredPo,
 } from '@/modules/accounting/services/sage-migration/sagePoContent';
 
@@ -46,6 +46,22 @@ describe('B8-B (round 8): IsaFlow-owned coding never blocks a re-run', () => {
     expect(diff(sent(), coded)).toEqual([]);
     expect(Object.keys(PO_LINE_EXCLUDED)).toEqual(expect.arrayContaining(['gl_account_id', 'cc1_id', 'cc2_id', 'bu_id']));
     expect(PO_LINE_EXCLUDED.gl_account_id).toMatch(/IsaFlow-owned coding/);
+  });
+});
+
+describe('an imported draft a person moved on in IsaFlow (Sage still has it open)', () => {
+  it('requested draft: a booked draft, submitted or approved PO matches; closed, cancelled, received do not', () => {
+    for (const booked of ['draft', 'submitted', 'approved']) expect(diff(sent({ header: { status: 'draft' } }), books({ header: { status: booked } })), booked).toEqual([]);
+    for (const booked of ['closed', 'cancelled', 'received', 'partially_received']) {
+      expect(diff(sent({ header: { status: 'draft' } }), books({ header: { status: booked } })), booked).toEqual([{ poNumber: 'PO1', differences: [{ field: 'status', existing: booked, requested: 'draft' }] }]);
+    }
+  });
+  it('requested closed or cancelled (Sage invoiced or cancelled it since): a booked draft, submitted or approved PO still differs', () => {
+    for (const requested of ['closed', 'cancelled']) {
+      for (const booked of ['draft', 'submitted', 'approved']) expect(statusMatches(requested, booked), `${requested}/${booked}`).toBe(false);
+      expect(statusMatches(requested, requested)).toBe(true);
+    }
+    expect(statusMatches('approved', 'draft')).toBe(false); // the 'open' import choice: a booked draft is not the approved PO asked for
   });
 });
 

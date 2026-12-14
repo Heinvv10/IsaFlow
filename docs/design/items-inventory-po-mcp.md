@@ -50,7 +50,7 @@ not consume the key), an audit row, all-or-nothing batches, and a refusal reason
 Phase B builds on draft PR #1591 (`feat/mcp-purchase-orders-20261118`, the narrower PO-migration brief): its migration 1001 already adds `external_ref` to `purchase_orders`, the `closed` status and `purchase_order` upload targets, and its `bulk_create_purchase_orders` and `list_purchase_orders` tools. Phase B adds the rest.
 
 Statuses: `draft | approved (MCP "open") | partially_received | received | billed | closed | cancelled`. The existing
-`submitted` status stays for the UI. Sage mapping: Pending/Overdue → open, **Invoiced → closed** (the imported POs have no
+`submitted` status stays for the UI. Sage mapping (the Sage migration): Pending/Overdue → draft (unapproved, approved in IsaFlow; `open` remains available to other callers), **Invoiced → closed** (the imported POs have no
 linked IsaFlow bills; `billed` is kept for the status a linked bill sets), Cancelled → cancelled. An explicit
 `po_number` is honoured exactly and a duplicate is refused. After an import, the `purchase_order` counter moves to max + 1.
 Nothing posts to the GL. Committed = open PO lines less billed (`budgets/remainingCommitted.ts` already does this; it

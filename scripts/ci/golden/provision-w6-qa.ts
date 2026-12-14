@@ -113,7 +113,7 @@ export async function main(): Promise<void> {
   const dbUrl = get('MIGRATION_ADMIN_DATABASE_URL') ?? get('DATABASE_URL');
   if (!dbUrl) throw new Error('MIGRATION_ADMIN_DATABASE_URL or DATABASE_URL is not set');
   assertDevDatabaseUrl(dbUrl);
-  for (const k of ['GOTRUE_URL', 'SUPABASE_SERVICE_ROLE_KEY']) { const v = get(k); if (v) process.env[k] = v; }
+  for (const k of ['GOTRUE_URL', 'SUPABASE_SERVICE_ROLE_KEY', 'GOTRUE_SERVICE_ROLE_KEY']) { const v = get(k); if (v) process.env[k] = v; }
   assertGoTrueUrl(process.env.GOTRUE_URL);
   const db = new pg.Client({ connectionString: dbUrl });
   await db.connect();

@@ -77,8 +77,7 @@ export async function recordPayingAccountEdit(companyId: string, accountId: stri
   const repointed = digits(locked.before.bank_account_number) !== digits(after.bank_account_number);
   await sql`
     UPDATE gl_accounts
-    SET bank_details_setters = CASE WHEN ${repointed} THEN ARRAY[${userId}::UUID]
-                                    ELSE approval_add_author(bank_details_setters, ${userId}::UUID) END
+    SET bank_details_setters = approval_add_author(CASE WHEN ${repointed} THEN NULL ELSE bank_details_setters END, ${userId}::UUID)
     WHERE id = ${accountId}::UUID AND company_id = ${companyId}::UUID
   `;
   if (locked.batchIds.length > 0) {
