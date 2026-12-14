@@ -14,6 +14,7 @@ import {
 } from './entity-onboarding-support';
 import { checkIdInputsFit, checkLogoAndCards, checkMobile, expectNoSkeleton, shot, shotLanded } from './entity-onboarding-visual';
 import { openUser, seedThrowawayDb } from './entity-onboarding-seed';
+import { assertAppUsesSeedDatabase } from './entity-onboarding-identity';
 import { CASES, type Case, type Person } from './entity-onboarding-cases';
 import { REFUSAL_ALLOW, expectRefusal, runProbes, runRefusals } from './entity-onboarding-server';
 import type { Body } from './entity-onboarding-refusals';
@@ -224,6 +225,7 @@ async function main() {
     process.exit(2);
   }
   seedThrowawayDb();
+  await assertAppUsesSeedDatabase(); // before any sign-in or write through the app
   // The dev server compiles pages on first hit, and a compile that lands mid-run has twice corrupted its chunk cache
   // ("Cannot find module './77500.js'", every page then 500s). Compile the public pages up front.
   for (const path of ['/offline', '/login']) await fetch(`${BASE}${path}`, { redirect: 'manual', signal: AbortSignal.timeout(180000) }).then(r => trace(`warm-up ${path}: HTTP ${r.status}`), e => trace(`warm-up ${path}: ${(e as Error).message}`));

@@ -6,7 +6,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { FullConfig } from '@playwright/test';
 import {
   assertDevOrCiBaseUrl, assertDevOrCiDatabaseEnv, assertDevOrCiDatabaseUrl, assertDevOrCiTarget, assertDevStorageState,
-  assertDevServer, devBaseUrl, DevTargetError,
+  assertDevServer, assertGoldenTarget, COLOUR_PORTS, devBaseUrl, DevTargetError, isDeployRun,
 } from '../../e2e/helpers/devTarget';
 import devTargetGlobalSetup from '../../e2e/helpers/devTargetGlobalSetup';
 
@@ -199,6 +199,39 @@ describe('target', () => {
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
+  });
+});
+
+describe('a deploy run', () => {
+  const RUN = { GOLDEN_SKIP_A11Y: '1', GOLDEN_POST_DEPLOY: '1', GOLDEN_DEPLOY_PORT: '3111', GOLDEN_DEPLOY_RUN: 'deploy:abc' };
+
+  it('is the two switches, a colour port and a marker, all of them', () => {
+    expect(isDeployRun(RUN)).toBe(true);
+    for (const key of Object.keys(RUN)) expect(isDeployRun({ ...RUN, [key]: '' }), key).toBe(false);
+    expect(isDeployRun({ GOLDEN_SKIP_A11Y: '1' })).toBe(false);
+    expect(isDeployRun({ ...RUN, GOLDEN_SKIP_A11Y: 'true' })).toBe(false);
+  });
+
+  it.each([...COLOUR_PORTS])('accepts exactly http://localhost:%i for the colour under deploy, whatever the database env holds', (port) => {
+    const url = `http://localhost:${port}`;
+    expect(assertGoldenTarget(url, { ...RUN, GOLDEN_DEPLOY_PORT: String(port), DATABASE_URL: PROD_DB })).toBe(url);
+  });
+
+  it.each(['http://localhost:3112', 'http://localhost:3101', 'http://localhost:3200', 'http://127.0.0.1:3111', 'http://localhost:3111/',
+    'https://localhost:3111', 'http://localhost', 'https://app.isaflow.co.za', undefined])('refuses %s while colour 3111 is under deploy', (url) => {
+    expect(() => assertGoldenTarget(url, RUN)).toThrow(/the colour under deploy/);
+  });
+
+  it.each(['3101', '80', '3200', 'abc'])('refuses a colour port of %s', (port) => {
+    expect(() => assertGoldenTarget(`http://localhost:${port}`, { ...RUN, GOLDEN_DEPLOY_PORT: port })).toThrow(/not a colour port/);
+  });
+
+  it('without a deploy run (also with the a11y switch alone) it is the dev and CI allowlist', () => {
+    const env = { GOLDEN_SKIP_A11Y: '1', GOLDEN_DEPLOY_PORT: '3111', GOLDEN_DEPLOY_RUN: 'left-over' };
+    expect(isDeployRun(env)).toBe(false);
+    expect(() => assertGoldenTarget('http://localhost:3112', env)).toThrow(/a production port/);
+    expect(assertGoldenTarget('http://localhost:3457', env)).toBe('http://localhost:3457');
+    expect(() => assertGoldenTarget('http://localhost:3457', { ...env, DATABASE_URL: PROD_DB })).toThrow(/neither dev nor a CI database/);
   });
 });
 

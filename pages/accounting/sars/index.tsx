@@ -122,7 +122,7 @@ export default function SARSDashboard() {
                   </Link>
                 </div>
                 <div className="overflow-x-auto">
-                  <table className="w-full text-sm">
+                  <table className="table-cards w-full text-sm">
                     <thead>
                       <tr className="border-b border-[var(--ff-border-light)] text-left text-[var(--ff-text-secondary)]">
                         <th className="px-4 py-3">Type</th>
@@ -135,7 +135,7 @@ export default function SARSDashboard() {
                     <tbody>
                       {submissions.length === 0 && (
                         <tr>
-                          <td colSpan={5} className="px-4 py-8 text-center text-[var(--ff-text-tertiary)]">
+                          <td colSpan={5} className="px-4 py-8 max-lg:!py-8 text-center max-lg:!text-center text-[var(--ff-text-tertiary)]">
                             No filing records yet. Generate a VAT201 or EMP201 to get started.
                           </td>
                         </tr>
@@ -150,14 +150,14 @@ export default function SARSDashboard() {
                               {sub.formType}
                             </span>
                           </td>
-                          <td className="px-4 py-3 text-[var(--ff-text-primary)]">
+                          <td data-label="Period" className="px-4 py-3 text-[var(--ff-text-primary)]">
                             {formatDate(sub.periodStart)} — {formatDate(sub.periodEnd)}
                           </td>
-                          <td className="px-4 py-3">{submissionStatusBadge(sub.status, sub.efilingChannel)}</td>
-                          <td className="px-4 py-3 text-[var(--ff-text-secondary)] font-mono text-xs">
+                          <td data-label="Status" className="px-4 py-3">{submissionStatusBadge(sub.status, sub.efilingChannel)}</td>
+                          <td data-label="Reference" className="px-4 py-3 text-[var(--ff-text-secondary)] font-mono text-xs">
                             {sub.submissionReference || '—'}
                           </td>
-                          <td className="px-4 py-3 text-[var(--ff-text-secondary)]">
+                          <td data-label="Created" className="px-4 py-3 text-[var(--ff-text-secondary)]">
                             {formatDate(sub.createdAt)}
                           </td>
                         </tr>

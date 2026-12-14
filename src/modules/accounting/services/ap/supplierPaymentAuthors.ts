@@ -132,8 +132,8 @@ export async function recordBankDetailsSetter(companyId: string, supplierId: str
   change: Exclude<BankDetailsChange, 'none'>): Promise<void> {
   await sql`
     UPDATE suppliers
-    SET bank_details_setters = CASE WHEN ${change === 'repointed'} THEN ARRAY[${userId}::UUID]
-                                    ELSE approval_add_author(bank_details_setters, ${userId}::UUID) END
+    SET bank_details_setters = approval_add_author(CASE WHEN ${change === 'repointed'} THEN NULL ELSE bank_details_setters END,
+                                                   ${userId}::UUID)
     WHERE id = ${supplierId}::UUID AND company_id = ${companyId}::UUID
   `;
   const batches = await lockBatchesPayingSupplier(companyId, supplierId, STAMPED_BATCH_STATUSES);
