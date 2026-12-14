@@ -148,7 +148,13 @@ describe('a forged transition is refused in SQL, nothing written', () => {
     await refused(a, calc, 'SELECT * FROM payroll_run_cancel_off_cycle($1, $2, $3)', [...t, calc, a.admin], 'PR003');
     await refused(a, calc, 'SELECT * FROM payroll_run_reset_off_cycle_draft($1, $2)', [...t, calc], 'PR003');
     await refused(a, approved, 'SELECT payroll_run_cancel_regular($1, $2)', [...t, approved], 'PR003');
-    await refused(a, calc, 'SELECT payroll_run_cancel_regular($1, $2)', [...t, calc], 'PR003'); // its lines are still there
+    // Costed, never put up for approval: only its lines (still there) stop a cancel.
+    const bare = String((await a.api.createRun(6)).body.data!.id);
+    expect((await a.api.calculate(bare)).statusCode).toBe(200);
+    await refused(a, bare, 'SELECT payroll_run_cancel_regular($1, $2)', [...t, bare], 'PR003');
+    // A regular draft (no lines, no request): not an off-cycle run, so neither off-cycle transition takes it.
+    await refused(a, regularDraft, 'SELECT * FROM payroll_run_cancel_off_cycle($1, $2, $3)', [...t, regularDraft, a.admin], 'PR003');
+    await refused(a, regularDraft, 'SELECT * FROM payroll_run_reset_off_cycle_draft($1, $2)', [...t, regularDraft], 'PR003');
     await refused(a, off, 'SELECT payroll_run_cancel_regular($1, $2)', [...t, off], 'PR003');
     await refused(a, approved, "SELECT * FROM payroll_run_approve($1, $2, $3, 'h')", [...t, approved, a.admin], 'PR003'); // has a journal
     await refused(a, calc, 'SELECT * FROM payroll_run_approve($1, $2, $3, NULL)', [...t, calc, a.admin], 'PR003');
@@ -157,6 +163,7 @@ describe('a forged transition is refused in SQL, nothing written', () => {
     await a.call(markPaid as Route, 'POST', `/api/payroll/runs/${approved}/mark-paid`, approved, { body: { reference: 'P', paidOn: TODAY } });
     expect((await row(a, approved)).status).toBe('paid');
     await refused(a, approved, 'SELECT * FROM payroll_run_reopen($1, $2)', [...t, approved], 'PR003');
+    await refused(a, approved, "SELECT * FROM payroll_run_mark_paid($1, $2, $3, 'AGAIN', CURRENT_DATE)", [...t, approved, a.admin], 'PR003');
     await asApp(a, (c) => c.query('SELECT * FROM payroll_run_cancel_off_cycle($1, $2, $3)', [a.company, off, a.admin]));
     await refused(a, off, "SELECT * FROM payroll_run_approve($1, $2, $3, 'h')", [...t, off, a.admin], 'PR003');
     await refused(a, off, 'SELECT * FROM payroll_run_set_calculated($1,$2,1,0,0,0,0,1,1,NULL,1)', [...t, off], 'PR003');

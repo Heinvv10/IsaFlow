@@ -67,11 +67,12 @@
 SET LOCAL lock_timeout = '5s';
 
 -- What the definers read and write as their owner (dev and the fixture already grant it; production is not assumed).
+-- company_users (930 writes it on the migration_admin pool) and the journals 1053's trigger reads are migration_admin's
+-- already; the halts below refuse a database where any of these is missing.
 GRANT SELECT, UPDATE, DELETE ON public.payroll_run_headers TO migration_admin;
-GRANT SELECT ON public.company_users, public.approval_requests, public.payroll_run_lines,
+GRANT SELECT ON public.approval_requests, public.payroll_run_lines,
   public.payroll_run_directive_uses, public.tax_directive_payments, public.payroll_loan_payments,
-  public.payroll_garnishee_deductions, public.payroll_bank_files, public.payslip_deliveries,
-  public.gl_journal_entries TO migration_admin;
+  public.payroll_garnishee_deductions, public.payroll_bank_files, public.payslip_deliveries TO migration_admin;
 
 -- ── 0. The triggers keep binding inside the definers ──────────────────────────
 CREATE OR REPLACE FUNCTION public.payroll_run_trusted_restore(rel regclass) RETURNS boolean
@@ -503,6 +504,10 @@ BEGIN
   END LOOP;
   IF v_n <> 11 THEN
     RAISE EXCEPTION '1063: expected 11 functions (8 definers, 3 helpers), found %', v_n;
+  END IF;
+  IF NOT has_table_privilege('migration_admin', 'public.company_users', 'SELECT')
+     OR NOT has_table_privilege('migration_admin', 'public.gl_journal_entries', 'SELECT') THEN
+    RAISE EXCEPTION '1063: migration_admin cannot read company_users or the journals (the definers and 1053''s trigger do)';
   END IF;
   IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'migration_admin' AND (rolbypassrls OR rolsuper)) THEN
     RAISE EXCEPTION '1063: migration_admin must bypass RLS (payroll_run_headers forces it)';
