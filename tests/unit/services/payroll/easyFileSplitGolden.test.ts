@@ -1,4 +1,4 @@
-import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { describe, it, expect } from 'vitest';
 
@@ -50,7 +50,8 @@ const GOLDEN = path.join(__dirname, 'fixtures', 'easyfile-split.golden.txt');
 describe('e@syFile whole-file golden (module split guard)', () => {
   it('a mixed file matches the pinned bytes', () => {
     const file = buildIrp5File({ employer, employees: [base, rich, nilTax], filingDate: 'warn' });
-    if (process.env.UPDATE_EASYFILE_SPLIT_GOLDEN === '1' || !existsSync(GOLDEN)) writeFileSync(GOLDEN, file);
+    if (process.env.UPDATE_EASYFILE_SPLIT_GOLDEN === '1') writeFileSync(GOLDEN, file);
+    // A missing fixture fails (readFileSync throws); it is never written just because it is absent.
     expect(file).toBe(readFileSync(GOLDEN, 'utf8'));
   });
 
