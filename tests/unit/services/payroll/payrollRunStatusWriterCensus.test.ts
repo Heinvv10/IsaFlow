@@ -6,6 +6,8 @@
 import { describe, expect, it } from 'vitest';
 import { readFileSync, readdirSync, statSync } from 'node:fs';
 import { join } from 'node:path';
+import { LEGACY_ROLE_MAP } from '@/lib/auth/companyRoles';
+import { DEFAULT_WRITE_ROLES } from '@/lib/auth/writeRoles';
 
 const source = (path: string) => readFileSync(path, 'utf8');
 function tsFiles(dir: string): string[] {
@@ -14,6 +16,31 @@ function tsFiles(dir: string): string[] {
     if (name === 'node_modules') return [];
     return statSync(p).isDirectory() ? tsFiles(p) : /\.tsx?$/.test(name) ? [p] : [];
   });
+}
+
+/**
+ * The columns an UPDATE's SET list assigns: the text after SET up to its first FROM / WHERE / RETURNING at parenthesis
+ * depth 0 (a sub-select's WHERE does not end it), split at depth-0 commas, each item's left of `=`. `${...}` counts as a
+ * bracket, so an interpolated fragment's commas stay inside its item. SQL comments are dropped first.
+ */
+function setTargets(statement: string): string[] {
+  const text = statement.replace(/--[^\n]*/g, '');
+  const at = /\bSET\b/i.exec(text);
+  if (!at) return [];
+  const rest = text.slice(at.index + 3);
+  const items: string[] = [];
+  let depth = 0;
+  let item = '';
+  for (let i = 0; i < rest.length; i += 1) {
+    const ch = rest[i]!;
+    if (ch === '(' || ch === '{') depth += 1;
+    if (ch === ')' || ch === '}') depth -= 1;
+    if (depth === 0 && /\W/.test(rest[i - 1] ?? ' ') && /^(?:FROM|WHERE|RETURNING)\b/i.test(rest.slice(i))) break;
+    if (depth === 0 && ch === ',') { items.push(item); item = ''; continue; }
+    item += ch;
+  }
+  items.push(item);
+  return items.map((x) => (x.split('=')[0] ?? '').trim()).filter(Boolean);
 }
 
 const MIGRATION = 'scripts/migrations/sql/1063_payroll_run_status_definers.sql';
@@ -38,13 +65,21 @@ describe('pay run status writer census (AD1)', () => {
     for (const file of app) {
       const text = source(file);
       for (const m of text.matchAll(/UPDATE\s+(?:public\.)?payroll_run_headers\b[^`]*/g)) {
-        const set = m[0].split(/\bWHERE\b/)[0] ?? '';
-        if (/\b(?:status|approval_history)\s*=/.test(set)) offenders.push(`${file}: ${set.slice(0, 80)}`);
+        const hit = setTargets(m[0]).find((t) => /^(?:\w+\.)?(?:status|approval_history)$/i.test(t));
+        if (hit) offenders.push(`${file}: SET ${hit}`);
       }
       if (/DELETE\s+FROM\s+(?:public\.)?payroll_run_headers\b/.test(text)) offenders.push(`${file}: DELETE`);
       if (/INSERT\s+INTO\s+(?:public\.)?payroll_run_headers\b[^`]*\bapproval_history\b/.test(text)) offenders.push(`${file}: INSERT history`);
     }
     expect(offenders).toEqual([]);
+  });
+
+  it('the SET list ends at the top-level WHERE, not at a sub-select\'s (review M2)', () => {
+    const stmt = `UPDATE payroll_run_headers h
+       SET approved_taxed_employees = ARRAY(SELECT x FROM t WHERE t.run_id = h.id AND (a OR b)), status = 'x',
+           updated_at = ${'${now}'} -- a comment, status = 'y'
+      FROM (SELECT 1) c WHERE h.status = 'approved' RETURNING h.status`;
+    expect(setTargets(stmt)).toEqual(['approved_taxed_employees', 'status', 'updated_at']);
   });
 
   it('the scan sees the header UPDATEs that remain (not vacuous)', () => {
@@ -59,5 +94,12 @@ describe('pay run status writer census (AD1)', () => {
     const callingFiles = app.filter((f) => !f.endsWith('payrollRunStatusWrites.ts') && new RegExp(`\\b${wrapper}\\(`).test(source(f)));
     expect(callingFiles.map((f) => f.replace(SERVICE, '')).sort()).toEqual([...callers].sort());
     expect(app.filter((f) => !f.endsWith('payrollRunStatusWrites.ts') && source(f).includes(`${definer}(`))).toEqual([]);
+  });
+
+  it('the caller check reads a legacy role as the app does: every legacy name the app maps to a write role is a manager there', () => {
+    const writes = Object.entries(LEGACY_ROLE_MAP).filter(([, to]) => (DEFAULT_WRITE_ROLES as readonly string[]).includes(to)).map(([from]) => from);
+    const mapped = /cu\.role::text IN \(([^)]*)\) THEN 'manager'/.exec(source(MIGRATION))?.[1]?.match(/'(\w+)'/g)?.map((q) => q.slice(1, -1));
+    expect(writes.length).toBeGreaterThan(0);
+    expect(mapped?.sort()).toEqual(writes.sort());
   });
 });

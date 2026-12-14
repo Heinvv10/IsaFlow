@@ -10,6 +10,7 @@ import { isRunKindUnsupported } from '@/modules/accounting/services/payroll/payr
 import { PspComponentRefused, PspStatusChangedSinceApproval } from '@/modules/accounting/services/payroll/pspLineRules';
 import { isPayFrequencyRefused } from '@/modules/accounting/services/payroll/payrollFrequencyGuard';
 import { PayrollRunNotFoundError } from '@/modules/accounting/services/payroll/payrollRunLock';
+import { isRunCallerRefusal } from '@/modules/accounting/services/payroll/payrollRunStatusWrites';
 
 export function respondIfRunKindUnsupported(res: NextApiResponse, err: unknown): boolean {
   // Wave 6 FQd: a run that is not this company's, or a draft deleted since the page was opened (a stale link, an open
@@ -33,5 +34,19 @@ export function respondIfRunKindUnsupported(res: NextApiResponse, err: unknown):
 export function respondIfPspComponentRefused(res: NextApiResponse, err: unknown): boolean {
   if (!(err instanceof PspComponentRefused) && !(err instanceof PspStatusChangedSinceApproval)) return false;
   apiResponse.conflict(res, err.message, { code: err.code });
+  return true;
+}
+
+/**
+ * Wave 7 AD1: a pay run status definer (1063) refused the caller's role (PR002): the user was demoted after withAuth read
+ * the membership, so the route's own role gate let the request through. 403 with the definer's wording. Safe as a 4xx
+ * (withAuth COMMITs below 500) because nothing the request wrote survives it: the definers are called either as a plain
+ * statement in the request transaction, which the error aborts (calculate's own savepoint aside: approve, reopen, mark
+ * paid, draft delete; COMMIT of an aborted transaction is a rollback), or inside the one withTransaction savepoint that
+ * holds every write of the request (cancel, off-cycle amount, calculate), which rolls back.
+ */
+export function respondIfPayrollRunRoleRefused(res: NextApiResponse, err: unknown): boolean {
+  if (!isRunCallerRefusal(err)) return false;
+  apiResponse.forbidden(res, err.message);
   return true;
 }

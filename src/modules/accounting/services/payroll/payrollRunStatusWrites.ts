@@ -7,19 +7,33 @@
  *
  * SQLSTATEs the definers raise (1063): PR001 forged caller, company or actor; PR002 role; PR003 the run is not this
  * company's or not in the state the transition starts from. A caller that had a "no row" answer before maps PR003
- * back onto it (isRunStateRefusal); everything else is a fault (500), which rolls the request back.
+ * back onto it (isRunStateRefusal); PR002 is a 403 (isRunCallerRefusal); PR001 is a fault (500), which rolls the
+ * request back.
  */
 import { sql } from '@/lib/neon';
 import type { DbRow, TxSql } from '@/lib/neon';
-import type { CalculatedRunTotals } from './payrollRunLock';
 
 type Db = typeof sql | TxSql;
+
+/** A calculation's totals, as saveCalculatedRunTotals (payrollRunLock) hands them to payroll_run_set_calculated. */
+export interface CalculatedRunTotals {
+  gross: number; paye: number; uif: number; sdl: number; eti: number; net: number; employeeCount: number;
+}
 
 /** The definer refused the transition's state rule (1063 PR003). */
 export function isRunStateRefusal(err: unknown): boolean {
   return (err as { code?: unknown } | null)?.code === 'PR003';
 }
 
+/**
+ * The definer refused the caller's role (1063 PR002): the signed-in user is no longer an owner, admin or manager of the
+ * company (demoted after withAuth read the membership). Answered 403 by respondToUnhandledError
+ * (lib/apiRunKindUnsupported#respondIfPayrollRunRoleRefused). PR001 (a foreign company or actor) is not mapped: every
+ * app path takes both from the session that set the GUCs, so it is a fault (500, rolled back).
+ */
+export function isRunCallerRefusal(err: unknown): err is Error & { code: 'PR002' } {
+  return err instanceof Error && (err as { code?: unknown }).code === 'PR002';
+}
 
 /** draft | calculated -> calculated (payroll_run_set_calculated). */
 export async function writeRunCalculated(

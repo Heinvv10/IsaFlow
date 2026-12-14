@@ -11,7 +11,6 @@
  *  - EXECUTE: app_user on the eight definers, nobody on the helpers, never PUBLIC;
  *  - old colour: app_user still writes the status directly (AD1 revokes nothing; AD2 does).
  */
-import { Client } from 'pg';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import markPaid from '../../pages/api/payroll/runs/[id]/mark-paid';
 import cancel from '../../pages/api/payroll/runs/[id]/cancel';
@@ -19,53 +18,12 @@ import runDetail from '../../pages/api/payroll/runs/[id]';
 import { todayInSast } from '@/lib/saDateParser';
 import { rig, type Route } from './brkr.helpers';
 import { approvedRun, cleanup, type R } from './payroll-bank-file.helpers';
+import { asApp, offCycle, refused, row } from './w7-ad1.helpers';
 
 let a: R;
 let b: R;
 const TODAY = todayInSast();
 const ZERO = '00000000-0000-4000-8000-000000000000';
-
-type Session = { company?: string | null; user?: string | null };
-
-/** As app_user under RLS, with the session withAuth sets (a company and a user), unless `s` says otherwise. */
-async function asApp<T>(r: R, fn: (c: Client) => Promise<T>, s: Session = {}): Promise<T> {
-  const c = new Client({ connectionString: process.env.DATABASE_URL });
-  await c.connect();
-  try {
-    await c.query('BEGIN');
-    await c.query('SET LOCAL ROLE app_user');
-    const user = s.user === undefined ? r.admin : s.user;
-    const company = s.company === undefined ? r.company : s.company;
-    if (user) await c.query("SELECT set_config('request.jwt.claims', $1, true)", [JSON.stringify({ sub: user, role: 'authenticated' })]);
-    if (company) await c.query("SELECT set_config('app.current_company_id', $1, true)", [company]);
-    const out = await fn(c);
-    await c.query('COMMIT');
-    return out;
-  } catch (err) {
-    await c.query('ROLLBACK');
-    throw err;
-  } finally { await c.end(); }
-}
-
-const row = async (r: R, id: string) => (await r.pool.query('SELECT * FROM payroll_run_headers WHERE id = $1', [id])).rows[0] ?? null;
-
-/** Refused in SQL with `code`; the header is exactly as before (or still absent). */
-async function refused(r: R, id: string, text: string, params: unknown[], code: string, s: Session = {}): Promise<void> {
-  const before = await row(r, id);
-  const err = await asApp(r, (c) => c.query(text, params), s).then(() => null, (e: { code?: string; message?: string }) => e);
-  expect(err?.code, `${text}: ${err?.message ?? 'not refused'}`).toBe(code);
-  expect(await row(r, id)).toEqual(before);
-}
-
-/** An off-cycle bonus header for (month), straight in (the off-cycle route needs a 3605 earning; the header is enough). */
-async function offCycle(r: R, month: number, status = 'draft'): Promise<string> {
-  const end = new Date(Date.UTC(2026, month, 0)).toISOString().slice(0, 10);
-  return String((await r.pool.query(
-    `INSERT INTO payroll_run_headers (company_id, period_month, period_year, pay_frequency, run_kind, off_cycle_reason,
-       period_start, period_end, run_date, status, created_by)
-     VALUES ($1, $2, 2026, 'monthly', 'off_cycle', 'bonus', $3::date, $4::date, $4::date, $5, $6) RETURNING id`,
-    [r.company, month, `2026-${String(month).padStart(2, '0')}-01`, end, status, r.admin])).rows[0]!.id);
-}
 
 beforeAll(async () => {
   a = await rig('w7-ad1-a');

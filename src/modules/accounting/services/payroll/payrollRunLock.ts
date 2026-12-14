@@ -61,7 +61,7 @@ import {
 } from './payrollLoanLock';
 import { lockJournalChain } from './payrollJournalChain';
 import { PAYROLL_CALCULATION_VERSION } from './payrollCalculationVersion';
-import { isRunStateRefusal, writeRunCalculated } from './payrollRunStatusWrites';
+import { isRunStateRefusal, writeRunCalculated, type CalculatedRunTotals } from './payrollRunStatusWrites';
 
 export type PayrollRunStatus = 'draft' | 'calculated' | 'approved' | 'paid' | 'cancelled';
 
@@ -202,9 +202,7 @@ export async function lockRunJournalForApproval(runId: string, companyId: string
 }
 
 /** The header figures calculatePayrollRun saves. */
-export interface CalculatedRunTotals {
-  gross: number; paye: number; uif: number; sdl: number; eti: number; net: number; employeeCount: number;
-}
+export type { CalculatedRunTotals } from './payrollRunStatusWrites';
 
 /**
  * Save a calculation's totals and mark the run 'calculated' — unless it has

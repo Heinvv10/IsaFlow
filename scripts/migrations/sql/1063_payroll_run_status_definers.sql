@@ -118,7 +118,11 @@ BEGIN
   IF p_actor IS NOT NULL AND pg_catalog.lower(p_actor) <> pg_catalog.lower(v_uid) THEN
     RAISE EXCEPTION 'payroll run status: a pay run is changed in the name of the signed-in user only' USING ERRCODE = 'PR001';
   END IF;
-  SELECT cu.role::text INTO v_role FROM public.company_users cu WHERE cu.company_id = p_company AND cu.user_id = v_uid;
+  -- The role as the app reads it (normalizeCompanyRole, LEGACY_ROLE_MAP in src/lib/auth/companyRoles.ts): a stored legacy
+  -- accountant / bookkeeper is a manager there, so withWriteAccess admits it and this must too (1010c's trigger rewrites
+  -- any new one; this is for a row written around it). The legacy read-only names map to viewer, refused either way.
+  SELECT CASE WHEN cu.role::text IN ('accountant', 'bookkeeper') THEN 'manager' ELSE cu.role::text END INTO v_role
+    FROM public.company_users cu WHERE cu.company_id = p_company AND cu.user_id = v_uid;
   IF NOT COALESCE(v_role = ANY (ARRAY['owner', 'admin', 'manager']), false) THEN
     RAISE EXCEPTION 'Your role (%) does not allow this action.', COALESCE(v_role, 'none') USING ERRCODE = 'PR002';
   END IF;

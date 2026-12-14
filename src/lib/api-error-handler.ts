@@ -11,7 +11,7 @@ import { redactShareToken, redactTokenParams } from '@/lib/observability/redactS
 import { respondIfLockTimeout } from '@/lib/apiDocumentLock';
 import { respondIfReconciliationCompleted } from '@/lib/apiReconciliationCompleted';
 import { respondIfBillSupplierDeleted } from '@/lib/apiBillSupplierDeleted';
-import { respondIfPspComponentRefused, respondIfRunKindUnsupported } from '@/lib/apiRunKindUnsupported';
+import { respondIfPayrollRunRoleRefused, respondIfPspComponentRefused, respondIfRunKindUnsupported } from '@/lib/apiRunKindUnsupported';
 import { respondIfImpersonationForbidden } from '@/lib/auth/impersonationGuard';
 import { loggableRequestBody, loggableUrl, maskedKeySet, sanitizeRequestBody } from '@/lib/sanitizeRequestBody';
 
@@ -199,6 +199,10 @@ export function respondToUnhandledError(res: NextApiResponse, error: unknown): v
   }
   // Wave 6 PSP: a component a personal service provider cannot carry — 409, raised before any write (pspComponentGuard).
   if (respondIfPspComponentRefused(res, error)) {
+    return;
+  }
+  // Wave 7 AD1: a pay run status definer refused the caller's role (1063 PR002) — 403; the request's writes are undone.
+  if (respondIfPayrollRunRoleRefused(res, error)) {
     return;
   }
   // A bill written onto a supplier merged into another or deleted (1021's supplier-live trigger), or a live bill onto a cancelled
