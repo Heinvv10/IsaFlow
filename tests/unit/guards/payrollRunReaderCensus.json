@@ -323,12 +323,11 @@
    {"line":108,"text":"UPDATE payroll_loan_schedule","class":"S","owner":"FQb1","why":"schedule write by id"}
   ],
   "src/modules/accounting/services/payroll/payrollLoanDue.ts": [
-   {"line":29,"text":"JOIN payroll_loan_schedule s ON s.loan_id = l.id","class":"S","owner":"FQb1","why":"loans due in the month"},
-   {"line":35,"text":"SELECT 1 FROM payroll_loan_payments p","class":"S","owner":"FQb1","why":"NOT EXISTS: the month's instalment another run on file took (wave 7 FW2: a weekly or fortnightly month's first run to calculate takes it), any number of runs a month"},
-   {"line":51,"text":"JOIN payroll_loan_schedule s ON s.loan_id = l.id","class":"S","owner":"FQb1","why":"loans with an unpaid instalment in the month"}
+   {"line":22,"text":"JOIN payroll_loan_schedule s ON s.loan_id = l.id","class":"S","owner":"FQb1","why":"loans due in the month"},
+   {"line":40,"text":"JOIN payroll_loan_schedule s ON s.loan_id = l.id","class":"S","owner":"FQb1","why":"loans with an unpaid instalment in the month"}
   ],
   "src/modules/accounting/services/payroll/payrollLoanPreview.ts": [
-   {"line":21,"text":"FROM payroll_loan_schedule","class":"S","owner":"FQb1","why":"loan instalment by due month (an instalment is monthly by schedule at every frequency; wave 7 FW2)"}
+   {"line":21,"text":"FROM payroll_loan_schedule","class":"S","owner":"FQb1","why":"loan instalment by due month (an instalment is monthly by schedule; loans on weekly refused, §0a.11)"}
   ],
   "src/modules/accounting/services/payroll/payrollLoanReversal.ts": [
    {"line":75,"text":"FROM payroll_loan_payments p","class":"S","owner":"FQb1","why":"by run id; the month arm is pre-622 rows only (run_id NULL), all one-run months"},
@@ -465,9 +464,6 @@
   "src/modules/accounting/services/payroll/payrollRunPeriodInputsRead.ts": [
    {"line":47,"text":"SELECT pec.id FROM payroll_employee_components pec","class":"S","owner":"FQc","why":"FQc converted (R, F2): once-off inputs keyed by the run's own dates (monthBounds uses period start/end)"},
    {"line":76,"text":"FROM payroll_employee_components pec","class":"S","owner":"FQc","why":"FQc converted (R, F2): once-off inputs keyed by the run's own dates (monthBounds uses period start/end)"}
-  ],
-  "src/modules/accounting/services/payroll/payrollRunPopulation.ts": [
-   {"line":18,"text":"FROM payroll_run_headers WHERE id = ${runId}::uuid AND company_id = ${companyId}::uuid","class":"S","owner":"FQb1","why":"by run id: the run's own dates and frequency (wave 7 FW2)"}
   ],
   "src/modules/accounting/services/payroll/payrollRunPrepared.ts": [
    {"line":10,"text":"UPDATE payroll_run_headers SET approval_plan_hash = ${approval.planHash}","class":"S","owner":"FQb1","why":"write by run id"}

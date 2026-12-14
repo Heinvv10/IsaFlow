@@ -11,7 +11,7 @@ import { costDefinedBenefitFund } from './definedBenefitFund';
 import { appendTerminationIfEndingThisPeriod, severanceOnlyComponents } from './payrollRunTermination';
 import { loadRegularPayDirectives } from './payrollRunRegularDirective';
 import { assertRunKeepsItsDirectives } from './payrollRunDirectiveUses';
-import type { RegularPayDirectiveState } from './directiveRegularPay';
+import { directiveAtFrequency, type RegularPayDirectiveState } from './directiveRegularPay';
 import type { EmployeeComponent, PayFrequency, PayrollEmployee, PayrollPeriod, ValidationResult } from './payrollTypes';
 
 export type PreparedRunEmployee = {
@@ -61,7 +61,8 @@ export async function prepareRunComponents(args: {
       components: onlySeverance ? components
         : withRfiCosted(withFringe(components, benefits.get(employee.id) ?? [], vehicleComponent, period, terminationWarnings,
           lineFringeCadence(employee, period, payDate, elsewhere.get(employee.id))), terminationWarnings),
-      regularPayDirective: directives.get(employee.id) ?? { current: null, ended: null },
+      // FW2: a weekly or fortnightly line's IRP3(c) is its pay date's slot share of the monthly amount (ruling (a)).
+      regularPayDirective: directiveAtFrequency(directives.get(employee.id) ?? { current: null, ended: null }, lineFrequency(employee, period), payDate),
     });
   }
   return prepared;

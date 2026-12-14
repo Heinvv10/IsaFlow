@@ -48,8 +48,15 @@
  *    slot, nil on a slot another run already carries for the employee (#1973 rulings); the breakdown item keeps the monthly value and slot and the line warns FRINGE_PERIOD_VALUE_UNVERIFIED
  *    (SARS PAYE-GEN-01-G02 Rev 16 p. 9: the vehicle "accrues monthly"; no per-period figure is stated); a 3701 / 38xx row
  *    and a percent-of-RFI row are already the period's amount (G02 p. 5-6: accrued at the intervals cash pay is) (W22, wave 7 FW1).
+ * 24: weekly and fortnightly lines take regular-pay directives (FW2 lifts the directives clause; loans stay refused): an IRP3(b)
+ *    percentage applies to the period's remuneration before deductions (PAYE-GEN-01-G21 (2027) Rev 1 p. 15), judged on the
+ *    run's own dates (a window starting or ending inside the week is partial; DIRECTIVE_ENDED looks at the day before the
+ *    period); an IRP3(c) amount (stored monthly; G21 p. 16-17 states no per-period figure) is spread over the year's 52 / 26
+ *    pay-day slots by the run's pay date as the FW1 vehicle is, nil on a 53rd / 27th slot, and the line warns
+ *    DIRECTIVE_FIXED_AMOUNT_PER_PERIOD (UNVERIFIED; coordinator ruling (a)); no slot-held check (a repeated slot over-withholds,
+ *    corrected on assessment). A hand-entered 3801 is the period's amount, as any row (W22, wave 7 FW2).
  */
-export const PAYROLL_CALCULATION_VERSION = 23;
+export const PAYROLL_CALCULATION_VERSION = 24;
 
 /** The version whose lines first carry the breakdown's onceOff marker (the 20 entry above); older lines do not. */
 export const ONCE_OFF_MARKER_VERSION = 20;

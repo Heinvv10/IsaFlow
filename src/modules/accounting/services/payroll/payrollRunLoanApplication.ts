@@ -34,7 +34,7 @@ import {
   reverseLoanApplicationsForRun,
   type ReversibleLoanPayment,
 } from './payrollLoanReversal';
-import { runPopulation } from './payrollRunPopulation';
+import { listPayrollRunEmployees } from './payrollEmployeeService';
 import type { LoanComponentsPresent, WithheldLoan } from './payrollLoanWithholding';
 import { applyPayableLoanCandidates } from './payrollRunLoanPayGate';
 
@@ -87,10 +87,9 @@ export async function readRunLoanWork(
   const reversible = await listReversibleLoanPayments(
     companyId, runId, periodYear, periodMonth, db,
   );
-  // Only instalments applyRunLoans would take: the run's own employees', and not one another of the month's runs
-  // already took (FW2: a weekly or fortnightly month has several runs; its instalment is the first to calculate's).
+  // Only instalments applyRunLoans would take: the run's own employees'.
   const dueThisPeriod = (await listLoansWithInstalmentDue(
-    companyId, periodYear, periodMonth, db, runId,
+    companyId, periodYear, periodMonth, db,
   )).filter(l => employeeIds.has(l.employeeId));
   return {
     reversible,
@@ -99,7 +98,7 @@ export async function readRunLoanWork(
   };
 }
 
-/** The dry run's view of the same read, on the run's own population (its dates and frequency, as calculate reads them; FW2). */
+/** The dry run's view of the same read. */
 export async function runHasLoanWork(
   companyId: string,
   runId: string,
@@ -107,7 +106,7 @@ export async function runHasLoanWork(
   periodMonth: number,
   db: TxSql = sql,
 ): Promise<boolean> {
-  const employees = await runPopulation(companyId, runId, { year: periodYear, month: periodMonth });
+  const employees = await listPayrollRunEmployees(companyId, { year: periodYear, month: periodMonth });
   const employeeIds = new Set(employees.map(e => e.id));
   return (await readRunLoanWork(companyId, runId, periodYear, periodMonth, employeeIds, db)).hasWork;
 }

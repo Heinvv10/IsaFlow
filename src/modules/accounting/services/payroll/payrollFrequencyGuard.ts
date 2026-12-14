@@ -1,11 +1,11 @@
 /**
  * What a weekly or fortnightly run refuses this wave (wave 6 FQc), judged at calculate before any write (and, for the
  * terms, where they are assigned: assertFrequencyTermsAssignable).
- *  - An IRP3(c) fixed-amount directive (in force in the run's window) on a weekly or fortnightly employee: §0a.11 (Hein
- *    2026-11-16). 400, naming the employees. Fringe benefits (a vehicle or travel record, a 38xx, a 3701, a
- *    percent-of-RFI fund row) are costed per period since wave 7 FW1 (W22 part 1; engine 23; fringeBenefits.ts); loans
- *    (monthly schedule, the month's first run to calculate takes the instalment), a 3801 component and an IRP3(b)
- *    percentage since FW2.
+ *  - An active loan on a weekly or fortnightly employee: §0a.11 (Hein 2026-11-16); the loan schedule is monthly, and a
+ *    per-pay-period schedule is a later wave (FW2 coordinator ruling, pending Hein). 400, naming the employees.
+ *    Fringe benefits (a vehicle or travel record, a 38xx, a 3701, a percent-of-RFI fund row) are costed per period
+ *    since wave 7 FW1 (W22 part 1; engine 23; fringeBenefits.ts); a hand-entered 3801 component and regular-pay
+ *    directives (IRP3(b), and IRP3(c) spread over the year's pay-day slots) since FW2 (engine 24).
  *  - An off-cycle run at a weekly or fortnightly frequency: off-cycle runs are monthly only (coordinator ruling, review
  *    #1575 M1; OC). 400. payrollRunOrder's key relies on it: a monthly off-cycle run never sits among a month's weeks.
  *  - A run whose EMP201 month is not its pay date's month: employees' tax is declared for the month it is deducted in
@@ -62,11 +62,10 @@ export async function unsupportedTerms(companyId: string, employeeIds: string[],
     )
     SELECT
       -- FW1 lifted the fringe clause; FW2 a 3801 component (a hand-entered benefit is the period's amount, as any row).
-      (SELECT array_agg(DISTINCT p.employee_number) FROM people p JOIN tax_directives d
-          ON d.employee_id = p.id AND d.company_id = ${companyId}::uuid AND d.status = 'approved'
-         -- FW2: an IRP3(b) percentage applies to the period's remuneration (G21 p. 15), costed at any frequency.
-         AND d.directive_type = 'fixed_amount' AND d.effective_date <= ${to}::date
-         AND (d.expiry_date IS NULL OR d.expiry_date >= ${from}::date)) AS directives
+      (SELECT array_agg(DISTINCT p.employee_number) FROM people p JOIN payroll_loans pl
+          ON pl.employee_id = p.id AND pl.company_id = ${companyId}::uuid AND pl.status = 'active') AS loans
+      -- FW2 lifted the directives clause: an IRP3(b) percentage applies to the period's remuneration (G21 p. 15); an
+      -- IRP3(c) amount is spread over the year's pay-day slots (directiveAtFrequency, ruling (a)).
   `) as DbRow[];
   return rows[0] ?? {};
 }
@@ -76,7 +75,7 @@ function termsReasons(row: DbRow, frequency: string): RunKindReason[] {
   const say = (what: string, v: unknown) => {
     if (names(v)) reasons.push({ clause: 'frequency_terms', detail: `employees ${names(v)} have ${what}, which a ${frequency} run cannot cost yet (support comes in a later release)` });
   };
-  say('a fixed-amount tax directive (IRP3(c))', row.directives);
+  say('an active loan', row.loans);
   return reasons;
 }
 
@@ -209,7 +208,7 @@ export async function refuseMixedFrequencyYear(companyId: string, frequency: Pay
 }
 
 /**
- * Where a weekly or fortnightly employee's terms are written (an IRP3(c) directive; FW1 and FW2 lifted the rest):
+ * Where a weekly or fortnightly employee's terms are written (a loan; FW1 and FW2 lifted the rest):
  * refused before the write when the employee is not monthly. No-op for a monthly employee.
  */
 export async function assertFrequencyTermsAssignable(companyId: string, employeeId: string, what: string, db: TxSql = sql): Promise<void> {

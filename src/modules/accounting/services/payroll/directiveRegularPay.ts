@@ -20,7 +20,12 @@
  *   So a directive overrides the tax-status treatment (taxStatusTreatment: the flat 25%, and the tables).
  *
  * UNVERIFIED (each carries a warning on the line; G21 is silent):
- * - whether an IRP3(c) amount is per payment or per year: read as per monthly period;
+ * - whether an IRP3(c) amount is per payment or per year: read as per monthly period; on a weekly or fortnightly line
+ *   (wave 7 FW2, coordinator ruling (a)) the monthly amount is spread over the tax year's pay-day slots as a vehicle
+ *   is (fringeBenefits.monthlyValueAtSlot: slot k of P carries C(min(k, P)) - C(min(k - 1, P)), C(x) =
+ *   round2(monthly x 12 x x / P); a 53rd weekly / 27th fortnightly pay day carries nil), by directiveAtFrequency.
+ *   ACCEPTED LIMIT: no slot-held check (unlike the vehicle): two runs paid on one slot each withhold its share, which
+ *   over-withholds PAYE, corrected on assessment; it never under-declares;
  * - an annual payment (3605) paid under a FIXED-AMOUNT directive: the tables tax it, on this period alone;
  * - the first table month after a directive ends: its months stay out of the year to date (payrollYearToDate, as a flat
  *   month), so the tables restart on the months they taxed;
@@ -30,7 +35,8 @@
  */
 import { formatMoney } from '@/lib/money/formatMoney';
 import { PAYE_OUTSIDE_TABLES } from './taxStatusTreatment';
-import type { ValidationResult } from './payrollTypes';
+import { monthlyValueAtSlot } from './fringeBenefits';
+import type { PayFrequency, ValidationResult } from './payrollTypes';
 
 interface DirectiveIdentity {
   id: string;
@@ -43,8 +49,13 @@ interface DirectiveIdentity {
 /** A figure-less row never reaches here: the loader reports it as invalid (payrollRunRegularDirective). */
 export type RegularPayDirective = DirectiveIdentity & (
   | { type: 'fixed_percentage'; /** The fraction of remuneration (0.2 = 20%), above 0. */ rate: number; fixedAmount: null }
-  | { type: 'fixed_amount'; rate: null; /** Rands of PAYE a period, above 0. */ fixedAmount: number }
+  | { type: 'fixed_amount'; rate: null; /** Rands of PAYE a period: above 0, or nil on a slot past P (FW2). */ fixedAmount: number;
+      /** A weekly or fortnightly line's slot share (FW2): the monthly amount stored and the slot; `fixedAmount` is the period's. */
+      periodValue?: DirectivePeriodValue }
 );
+
+/** The monthly IRP3(c) amount the directive states, and the pay-day slot k of P a weekly or fortnightly line takes (FW2). */
+export interface DirectivePeriodValue { monthly: number; periodsInYear: number; slot: number }
 
 /** What the run reads for one employee (payrollRunRegularDirective.loadRegularPayDirectives). */
 export interface RegularPayDirectiveState {
@@ -92,19 +103,22 @@ export function regularPayDirectivePaye(d: RegularPayDirective, line: {
     const paysRegular = periodic > 0 && base > 0;
     regular = paysRegular ? d.fixedAmount : 0;
     annualPayment = line.annual > 0 ? round2(line.tablesAnnualPayment) : 0;
-    how = paysRegular ? `the fixed ${formatMoney(d.fixedAmount)} it directs (IRP3(c), G21 p. 16-17)`
-      : 'nil: no regular remuneration was paid this period to deduct the fixed amount from';
+    how = !paysRegular ? 'nil: no regular remuneration was paid this period to deduct the fixed amount from'
+      : d.periodValue ? `${formatMoney(d.fixedAmount)}, pay-day slot ${d.periodValue.slot} of ${d.periodValue.periodsInYear}'s share of the fixed `
+        + `${formatMoney(d.periodValue.monthly)} a month it directs (IRP3(c), G21 p. 16-17)`
+      : `the fixed ${formatMoney(d.fixedAmount)} it directs (IRP3(c), G21 p. 16-17)`;
   }
   const results: ValidationResult[] = [{
     code: PAYE_OUTSIDE_TABLES, severity: 'info', treatment: 'directive', directive: recorded(d),
     message: `PAYE on regular pay is ${label(d)}: ${how}, not the tables (G21 p. 15: employers may not deviate from a directive). `
-      + 'This month stays out of the year to date the tables true up.',
+      + `This ${d.type === 'fixed_amount' && d.periodValue ? 'period' : 'month'} stays out of the year to date the tables true up.`,
   }];
   if (d.type === 'fixed_amount') {
     results.push({
       code: 'DIRECTIVE_FIXED_AMOUNT_PER_PERIOD', severity: 'warning',
-      message: `UNVERIFIED: ${label(d)} is applied as ${formatMoney(d.fixedAmount)} every monthly period. The SARS guide (G21 p. 16-17) does not say `
-        + 'whether a fixed-amount directive is per payment or for the year: check the directive\'s wording.',
+      message: d.periodValue ? fixedAmountPeriodMessage(d, d.periodValue)
+        : `UNVERIFIED: ${label(d)} is applied as ${formatMoney(d.fixedAmount)} every monthly period. The SARS guide (G21 p. 16-17) does not say `
+          + 'whether a fixed-amount directive is per payment or for the year: check the directive\'s wording.',
     });
     if (line.annual > 0) {
       results.push({
@@ -118,6 +132,30 @@ export function regularPayDirectivePaye(d: RegularPayDirective, line: {
   // A percentage with a positive 3605: regular pay is the periodic part alone (the 3605 is its own base, annualBase).
   const appliedBase = d.type === 'fixed_amount' ? (regular === 0 ? 0 : base) : line.annual > 0 ? periodic : base;
   return { regular, annualPayment, results, base: appliedBase, annualBase: Math.max(0, line.annual) };
+}
+
+/**
+ * The directive a weekly or fortnightly line applies (FW2, coordinator ruling (a)): an IRP3(c)'s monthly amount becomes
+ * its pay date's slot share (monthlyValueAtSlot), the monthly amount and slot kept on `periodValue`. A monthly line, an
+ * IRP3(b) percentage (applied to the period's own remuneration, G21 p. 15) and no directive are unchanged.
+ */
+export function directiveAtFrequency(state: RegularPayDirectiveState, frequency: PayFrequency, payDate: string | null): RegularPayDirectiveState {
+  const d = state.current;
+  if (frequency === 'monthly' || !d || d.type !== 'fixed_amount') return state;
+  if (!payDate) throw new Error(`A ${frequency} line has no pay date: a fixed-amount directive's pay-day slot cannot be placed`);
+  const v = monthlyValueAtSlot(d.fixedAmount, frequency, payDate);
+  return { ...state, current: { ...d, fixedAmount: v.amount, periodValue: { monthly: d.fixedAmount, periodsInYear: v.periodsInYear, slot: v.slot } } };
+}
+
+/** DIRECTIVE_FIXED_AMOUNT_PER_PERIOD on a weekly or fortnightly line (FW2): the slot, the year's spread and, past P, why nil. */
+function fixedAmountPeriodMessage(d: RegularPayDirective, v: DirectivePeriodValue): string {
+  const pays = v.periodsInYear === 52 ? 'weekly' : 'fortnightly';
+  const past = v.slot > v.periodsInYear
+    ? ` This is pay day ${v.slot} of a year of ${v.periodsInYear}: the twelve months are already spread over the first ${v.periodsInYear}, so it carries nil.`
+    : '';
+  return `UNVERIFIED: ${label(d)} directs ${formatMoney(v.monthly)} a month. On a ${pays} line it is spread over the tax year's ${v.periodsInYear} `
+    + `pay days by pay date, so the year totals twelve months: pay-day slot ${v.slot} carries ${formatMoney(d.fixedAmount ?? 0)}.${past} `
+    + 'The SARS guide (G21 p. 16-17) states no per-period figure for a fixed-amount directive: check the directive\'s wording.';
 }
 
 /** On an independent contractor's line, a regular-pay directive is not applied (Hein's ruling, #1266 round 2): an error the approval gate refuses. */

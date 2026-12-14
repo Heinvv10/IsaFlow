@@ -1,5 +1,5 @@
 /**
- * W22 part 2 (wave 7 FW2; engine 24): regular-pay directives (IRP3(b) fixed percentage) on weekly and fortnightly
+ * W22 part 2 (wave 7 FW2; engine 24): regular-pay directives (IRP3(b) fixed percentage, IRP3(c) fixed amount) on weekly and fortnightly
  * lines, on real Postgres, two tenants. Every directive goes through the real writer (createTaxDirective, which refused
  * a weekly or fortnightly employee before FW2) and every run is costed by calculatePayrollRun:
  *  - tenant A, weekly (R6 000 a week), a 25% directive effective Monday 8 June 2026: the week of 30 May to 5 June is on
@@ -10,7 +10,12 @@
  *    force on the day before the week, 12 June; a calendar month's would have looked at 31 May);
  *  - tenant B, fortnightly, 10x (R60 000 a fortnight), a later-dated window (August), 30%: R18 000;
  *  - the approval gate's regularDirectiveRefusal reads the run's own dates and passes a run whose directive stands;
- *  - neither tenant's run reads the other's directive.
+ *  - neither tenant's run reads the other's directive;
+ *  - IRP3(c), coordinator ruling (a): R2 500 a month on a weekly line is its pay date's slot share of R30 000 a year
+ *    over 52 slots; the pay date is the run's run_date (paid Monday 15 June for the week to 12 June: slot 16,
+ *    C(16) - C(15) = 9 230.77 - 8 653.85 = 576.92; the period's last day would give slot 15, 576.93); tenant B
+ *    fortnightly, R5 000 a month, paid 16 August (slot 13 of 26): C(13) - C(12) = 30 000 - 27 692.31 = 2 307.69. Each
+ *    line warns DIRECTIVE_FIXED_AMOUNT_PER_PERIOD naming its slot.
  * Each case runs in its own transaction and rolls back (w6-fqb1.helpers twoRunsInMonth).
  */
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -37,19 +42,22 @@ afterAll(async () => {
 });
 
 /** Through the real writer, then approved straight (the four-eyes approval is the route's, proven in w5-dr). */
-async function directive(t: Tenant, employee: string, rate: number, effective: string, expiry?: string): Promise<string> {
+async function directive(t: Tenant, employee: string, rate: number, effective: string, expiry?: string, monthly?: number): Promise<string> {
   const d = await createTaxDirective(t.company, {
-    employee_id: employee, employee_name: 'Wanda', directive_type: 'fixed_percentage', amount: 0, tax_rate: rate,
+    employee_id: employee, employee_name: 'Wanda', amount: 0,
+    ...(monthly ? { directive_type: 'fixed_amount', tax_amount: monthly } : { directive_type: 'fixed_percentage', tax_rate: rate }),
     effective_date: effective, ...(expiry ? { expiry_date: expiry } : {}), directive_number: `FW2-${Math.floor(Math.random() * 1e9)}`,
   }, t.user);
   await c.query(`UPDATE tax_directives SET status = 'approved' WHERE id = $1`, [d.id]);
   return d.id;
 }
 
-interface Line { paye: number; codes: string[]; applied: string | null }
+interface Line { paye: number; codes: string[]; applied: string | null; perPeriod: string | null }
 async function lineOf(runId: string, employee: string): Promise<Line> {
   return (await c.query(
     `SELECT paye::float8 AS paye, ARRAY(SELECT v->>'code' FROM jsonb_array_elements(validation_results) v) AS codes,
+            (SELECT v->>'message' FROM jsonb_array_elements(validation_results) v
+              WHERE v->>'code' = 'DIRECTIVE_FIXED_AMOUNT_PER_PERIOD' LIMIT 1) AS "perPeriod",
             (SELECT v->'directive'->>'id' FROM jsonb_array_elements(validation_results) v
               WHERE v->>'code' = 'PAYE_OUTSIDE_TABLES' AND v->>'treatment' = 'directive' LIMIT 1) AS applied
        FROM payroll_run_lines WHERE run_id = $1 AND employee_id = $2`, [runId, employee])).rows[0] as Line;
@@ -108,5 +116,29 @@ describe('FW2: an IRP3(b) directive on weekly and fortnightly lines', () => {
     expect(got.applied).toBeNull();
     expect(got.codes).toContain('DIRECTIVE_ENDED');
     expect(got.codes).not.toContain('DIRECTIVE_PARTIAL_PERIOD');
+  });
+
+  it('IRP3(c) (ruling (a)): a weekly line takes its pay date\'s slot share of the monthly amount; tenant B fortnightly', async () => {
+    const got = await twoRunsInMonth(pool, A, async (cl) => { c = cl; }, async () => {
+      const a = await seedWeekly(c, A);
+      const id = await directive(A, a.big, 0, '2026-03-01', undefined, 2500);
+      const run = await weeklyRun(c, A, ['2026-06-06', '2026-06-12']);
+      await c.query(`UPDATE payroll_run_headers SET run_date = '2026-06-15' WHERE id = $1`, [run]);
+      await calculatePayrollRun(run, A.company);
+
+      const b = await seedWeekly(c, B);
+      await c.query(`UPDATE payroll_employees SET pay_frequency = 'fortnightly' WHERE id = $1`, [b.big]);
+      await c.query('UPDATE payroll_employee_components SET amount = 60000 WHERE employee_id = $1', [b.big]);
+      const idB = await directive(B, b.big, 0, '2026-03-01', undefined, 5000);
+      const runB = String((await c.query(
+        `INSERT INTO payroll_run_headers (company_id, period_month, period_year, status, pay_frequency, period_start, period_end)
+         VALUES ($1, 8, 2026, 'draft', 'fortnightly', '2026-08-03', '2026-08-16') RETURNING id`, [B.company])).rows[0].id);
+      await calculatePayrollRun(runB, B.company);
+      return { id, idB, a: await lineOf(run, a.big), b: await lineOf(runB, b.big) };
+    });
+    expect([got.a.applied, got.a.paye]).toEqual([got.id, 576.92]);
+    expect(got.a.perPeriod).toContain('pay-day slot 16 carries R');
+    expect([got.b.applied, got.b.paye]).toEqual([got.idB, 2307.69]);
+    expect(got.b.perPeriod).toContain('pay-day slot 13 carries R');
   });
 });

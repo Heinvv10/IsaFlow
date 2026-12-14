@@ -11,9 +11,9 @@
  *       - assertFrequencyChangeAllowed: a final line this tax year at another frequency (409, change at the start of a
  *         tax year), or a non-cancelled run of another frequency that already pays the employee this month (409
  *         PAY_PERIOD_OVERLAP);
- *       - weekly or fortnightly: unsupportedTerms, the terms calculate cannot cost (an IRP3(c) fixed-amount directive),
- *         in force from today (400; Hein ruling §0a.11). Fringe benefits are costed per period since wave 7 FW1; loans,
- *         a 3801 component and an IRP3(b) percentage since FW2.
+ *       - weekly or fortnightly: unsupportedTerms, the terms calculate cannot cost (an active loan), in force from
+ *         today (400; Hein ruling §0a.11). Fringe benefits are costed per period since wave 7 FW1; a 3801 component
+ *         and regular-pay directives (IRP3(b) and IRP3(c)) since FW2.
  * Each change writes one audit_log `update` row; the value already on file writes nothing.
  */
 import { sql, withTransaction } from '@/lib/neon';
@@ -37,9 +37,9 @@ export class EmployeePayFrequencyForbidden extends Error {
 
 const has = (v: unknown) => Array.isArray(v) && v.length > 0;
 
-/** unsupportedTerms' row in plain words (since wave 7 FW2, an IRP3(c) directive only). */
+/** unsupportedTerms' row in plain words (since wave 7 FW2, an active loan only). */
 function termsWords(row: DbRow): string[] {
-  return has(row.directives) ? ['a fixed-amount tax directive (IRP3(c))'] : [];
+  return has(row.loans) ? ['an active loan'] : [];
 }
 
 /** The last day the terms check looks to: terms in force on or after today, whenever they end. */

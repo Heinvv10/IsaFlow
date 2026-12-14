@@ -4,7 +4,6 @@
  * All queries scoped by company_id.
  */
 
-import { assertFrequencyTermsAssignable } from './payrollFrequencyGuard';
 import { sql } from '@/lib/neon';
 import type { DbRow } from '@/lib/neon';
 import { log } from '@/lib/logger';
@@ -77,8 +76,7 @@ export async function createTaxDirective(
   // A regular-pay directive (IRP3(b)/(c)): Login-as refused, then judged under the employee's lock before the insert
   // (taxDirectiveRegularPayChange). Its fixed amount, or none for a percentage (taxDirectiveKinds).
   const regular = isRegularPayDirectiveType(input.directive_type);
-  // Wave 6 FQc (§0a.11): an IRP3(c) amount not on a weekly or fortnightly employee; an IRP3(b) percentage is (wave 7 FW2).
-  if (input.directive_type === 'fixed_amount' && input.employee_id) await assertFrequencyTermsAssignable(companyId, input.employee_id, 'a fixed-amount tax directive (IRP3(c))');
+  // Wave 7 FW2: costed at every pay frequency (an IRP3(c) amount per pay-day slot), so no frequency refusal here.
   if (regular && input.employee_id) await judgeRegularDirectiveCreate(companyId, input.employee_id, input.effective_date, input.expiry_date ?? null);
   const taxAmount = regular
     ? (input.directive_type === 'fixed_amount' ? input.tax_amount ?? null : null)

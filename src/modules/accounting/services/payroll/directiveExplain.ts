@@ -44,7 +44,10 @@ export function directivePayeSteps(input: DirectiveExplainInput, taxYear: number
   } else {
     steps.push(
       { key: 'paye.regularDirective.base', label: 'Regular remuneration this period', amount: input.base },
-      { key: 'paye.regularDirective.fixed', label: 'Directed PAYE a period', amount: d.fixedAmount, note: 'Read as per monthly period: the SARS guide does not say (UNVERIFIED).', status: 'unverified' },
+      { key: 'paye.regularDirective.fixed', label: 'Directed PAYE a period', amount: d.fixedAmount, status: 'unverified',
+        note: d.periodValue
+          ? `Pay-day slot ${d.periodValue.slot} of ${d.periodValue.periodsInYear}'s share of ${formatMoney(d.periodValue.monthly)} a month (twelve months spread over the year's pay days; UNVERIFIED).`
+          : 'Read as per monthly period: the SARS guide does not say (UNVERIFIED).' },
       { key: 'paye.regularDirective.regular', label: 'PAYE on regular pay', amount: input.regular, formula: 'The directed amount when regular pay was paid, else nil' },
       { key: 'paye.regularDirective.annual', label: 'PAYE on annual payments, from the tables', amount: input.annual, status: 'unverified' },
     );

@@ -113,6 +113,20 @@ export function payDaySlot(frequency: Exclude<PayFrequency, 'monthly'>, payDate:
   return Math.floor((dayNumber(payDate) - dayNumber(taxYearStartOf(payDate))) / PERIOD_DAYS[frequency]) + 1;
 }
 
+/**
+ * A monthly figure's share on the pay-day slot of `payDate` (the vehicle, FW1; an IRP3(c) amount, FW2): slot k of P
+ * carries C(min(k, P)) - C(min(k - 1, P)), C(x) = round2(monthly x 12 x x / P), so the year's P slots sum to exactly
+ * 12 x monthly and a slot past P (a 53rd weekly / 27th fortnightly pay day) is nil (rulings, #1973).
+ */
+export function monthlyValueAtSlot(
+  monthly: number, frequency: Exclude<PayFrequency, 'monthly'>, payDate: string,
+): { amount: number; periodsInYear: number; slot: number } {
+  const P = periodsInYear(frequency);
+  const slot = payDaySlot(frequency, payDate);
+  const C = (x: number): number => round2((monthly * 12 * Math.min(Math.max(x, 0), P)) / P);
+  return { amount: round2(C(slot) - C(slot - 1)), periodsInYear: P, slot };
+}
+
 /** A weekly / fortnightly vehicle value: the monthly value, its slot k and P, and the run already holding k (periodValue on the item). */
 export interface VehiclePeriodValue { monthly: number; periodsInYear: number; slot: number; heldBy?: SlotHolder }
 
@@ -125,11 +139,9 @@ export interface VehiclePeriodValue { monthly: number; periodsInYear: number; sl
 export function vehiclePeriodBenefit(determinedValue: number, maintenancePlan: boolean, at: FringeCadence): { amount: number; periodValue?: VehiclePeriodValue } {
   const monthly = vehicleMonthlyBenefit(determinedValue, maintenancePlan);
   if (at.frequency === 'monthly') return { amount: monthly };
-  const P = periodsInYear(at.frequency);
-  const slot = payDaySlot(at.frequency, at.payDate);
+  const { amount, periodsInYear: P, slot } = monthlyValueAtSlot(monthly, at.frequency, at.payDate);
   if (at.slotHeldBy) return { amount: 0, periodValue: { monthly, periodsInYear: P, slot, heldBy: at.slotHeldBy } };
-  const C = (x: number): number => round2((monthly * 12 * Math.min(Math.max(x, 0), P)) / P);
-  return { amount: round2(C(slot) - C(slot - 1)), periodValue: { monthly, periodsInYear: P, slot } };
+  return { amount, periodValue: { monthly, periodsInYear: P, slot } };
 }
 
 export function payeInclusionRate(businessUseAtLeast80: boolean): number {
