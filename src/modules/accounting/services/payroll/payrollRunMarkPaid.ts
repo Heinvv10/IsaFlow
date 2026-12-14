@@ -19,7 +19,6 @@
  * costs, posts and prints nothing. Nothing posts to the ledger: the payroll journal credited the bank (or net-pay
  * clearing) at approval.
  */
-import { sql } from '@/lib/neon';
 import type { DbRow } from '@/lib/neon';
 import { log } from '@/lib/logger';
 import { todayInSast } from '@/lib/saDateParser';
@@ -30,6 +29,7 @@ import {
   PayrollRunMarkPaidRefusal, judgeBankFileEvidence, judgeNoUnsettledFile, judgePaidOnWindow, judgeRunJournal, openPayableWarnings,
   parseTypedPayment,
 } from './payrollRunMarkPaidJudge';
+import { isRunStateRefusal, writeRunPaid } from './payrollRunStatusWrites';
 
 export interface MarkPaidActor {
   userId: string;
@@ -77,16 +77,16 @@ export async function markPayrollRunPaid(opts: {
     evidence = { reference: null, paidOn: file.paidOn, fileId: file.fileId, sha256: file.sha256 };
   }
 
-  // The one header write, everything judged above. paid_at is the clock and paid_by the session user (trigger, 1053).
-  const written = ((await sql`
-    UPDATE payroll_run_headers
-       SET status = 'paid', paid_by = ${actor.userId}, paid_reference = ${evidence.reference}, paid_on = ${evidence.paidOn}::date,
-           updated_at = NOW()
-     WHERE id = ${runId}::uuid AND company_id = ${companyId}::uuid AND status = 'approved'
-     RETURNING paid_at, paid_by, paid_reference, paid_on::text AS paid_on
-  `) as DbRow[])[0];
-  // Under the header lock the status cannot have moved; a miss is a fault (500), which rolls the request back.
-  if (!written) throw new Error('markPayrollRunPaid: the approved run was not updated under its lock');
+  // The one header write, everything judged above, through payroll_run_mark_paid (wave 7 AD1, 1063: the caller, paid_by
+  // and the state rule re-checked in SQL). paid_at is the clock and paid_by the session user (trigger, 1053).
+  // Under the header lock the status cannot have moved; a refusal is a fault (500), which rolls the request back.
+  let written: DbRow;
+  try {
+    written = await writeRunPaid(companyId, runId, actor.userId, evidence.reference, evidence.paidOn);
+  } catch (err) {
+    if (isRunStateRefusal(err)) throw new Error('markPayrollRunPaid: the approved run was not updated under its lock');
+    throw err;
+  }
 
   const path = typed ? 'reference' : 'bank_file';
   const warnings = await openPayableWarnings(companyId, runId);

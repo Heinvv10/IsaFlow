@@ -106,9 +106,17 @@ describe('1054: the catalogue', () => {
       WHERE conrelid = 'public.payroll_run_headers'::regclass AND contype = 'f' AND confdeltype = 'c'`)).rows;
     expect(fks).toEqual([{ parent: 'companies', del: 'c' }]);
     expect((await one(`SELECT has_table_privilege('app_user', 'public.companies', 'DELETE') AS d`)).d).toBe(false);
-    const deleters = (await su.query(`SELECT p.proname FROM pg_proc p JOIN pg_namespace s ON s.oid = p.pronamespace
-      WHERE s.nspname NOT IN ('pg_catalog', 'information_schema') AND p.prosrc ~* 'delete\\s+from\\s+(public\\.)?payroll_run_headers'`)).rows;
-    expect(deleters).toEqual([]);
+    // Wave 7 AD1 (1063): the two header DELETE transitions are definers called straight by the app (never by a trigger),
+    // so their DELETE runs at trigger depth 1 and the rule binds it as it binds a direct one. No other function deletes
+    // headers, none of the two is a trigger function, and no trigger function calls either.
+    const deleters = (await su.query(`SELECT p.proname, p.prorettype = 'trigger'::regtype AS is_trigger FROM pg_proc p
+      JOIN pg_namespace s ON s.oid = p.pronamespace
+      WHERE s.nspname NOT IN ('pg_catalog', 'information_schema') AND p.prosrc ~* 'delete\\s+from\\s+(public\\.)?payroll_run_headers'
+      ORDER BY 1`)).rows;
+    expect(deleters).toEqual([{ proname: 'payroll_run_cancel_regular', is_trigger: false }, { proname: 'payroll_run_delete_draft', is_trigger: false }]);
+    const callers = (await su.query(`SELECT p.proname FROM pg_proc p
+      WHERE p.prorettype = 'trigger'::regtype AND p.prosrc ~* 'payroll_run_(cancel_regular|delete_draft)'`)).rows;
+    expect(callers).toEqual([]);
   });
 });
 

@@ -187,8 +187,7 @@
   ],
   "src/modules/accounting/services/payroll/payrollApprovalService.ts": [
    {"line":51,"text":"const row = ((await sql`SELECT * FROM payroll_run_headers WHERE id = ${runId}::uuid AND company_id = ${companyId}::uuid`) as DbRow[])[0];","class":"S","owner":"OC","why":"the run being previewed, by id (the off-cycle refusals, review #1620 L1)"},
-   {"line":131,"text":"UPDATE payroll_run_headers","class":"S","owner":"FQb1","why":"write by run id"},
-   {"line":148,"text":"UPDATE payroll_run_headers","class":"S","owner":"FQb1","why":"write by run id"}
+   {"line":131,"text":"UPDATE payroll_run_headers","class":"S","owner":"FQb1","why":"write by run id"}
   ],
   "src/modules/accounting/services/payroll/payrollApprovedPlan.ts": [
    {"line":67,"text":"SELECT * FROM payroll_run_headers","class":"S","owner":"FQb1","why":"by run id"}
@@ -409,7 +408,6 @@
    {"line":68,"text":"INSERT INTO payroll_run_headers (","class":"S","owner":"FQb1","why":"FQd: a weekly/fortnightly regular run keyed by its period dates"}
   ],
   "src/modules/accounting/services/payroll/payrollRunDelete.ts": [
-   {"line":41,"text":"DELETE FROM payroll_run_headers WHERE id = ${runId}::uuid AND company_id = ${companyId}::uuid AND status = 'draft'","class":"S","owner":"FQb1","why":"FQd: one draft run by id, never calculated or approved"}
   ],
   "src/modules/accounting/services/payroll/payrollRunHeaders.ts": [
    {"line":65,"text":"SELECT * FROM payroll_run_headers h","class":"S","owner":"FQb1","why":"FQd: list of runs, in pay order (runOrderKeySql) since FQd: several weekly runs a month"},
@@ -444,8 +442,7 @@
    {"line":225,"text":"UPDATE payroll_loan_payment_reversals","class":"S","owner":"FQb1","why":"reversal rows of this run"}
   ],
   "src/modules/accounting/services/payroll/payrollRunLock.ts": [
-   {"line":124,"text":"SELECT * FROM payroll_run_headers","class":"S","owner":"FQb1","why":"by run id"},
-   {"line":213,"text":"UPDATE payroll_run_headers SET","class":"S","owner":"FQb1","why":"write by run id"}
+   {"line":124,"text":"SELECT * FROM payroll_run_headers","class":"S","owner":"FQb1","why":"by run id"}
   ],
   "src/modules/accounting/services/payroll/payrollRunOrder.ts": [
    {"line":43,"text":"const ref = `FROM payroll_run_headers order_ref WHERE order_ref.id = ${literal(runId)} AND order_ref.company_id = ${literal(companyId)}`;","class":"S","owner":"FQc","why":"runIsBeforeSql: the reference run, by id and company"}
@@ -496,7 +493,6 @@
    {"line":137,"text":"UPDATE payroll_run_headers h","class":"S","owner":"FQb1","why":"write by run id"}
   ],
   "src/modules/accounting/services/payroll/payrollRunMarkPaid.ts": [
-   {"line":82,"text":"UPDATE payroll_run_headers","class":"S","owner":"FQb1","why":"wave 7 MP: mark paid, a write by run id (predicated on status approved)"}
   ],
   "src/modules/accounting/services/payroll/payrollRunMarkPaidJudge.ts": [
    {"line":93,"text":"FROM payroll_run_headers h","class":"S","owner":"FQb1","why":"wave 7 MP: the run's own journal and approval day, a read by run id"}
@@ -674,8 +670,7 @@
   ],
   "src/modules/accounting/services/payroll/payrollOffCycleAmount.ts": [
    {"line":33,"text":"JOIN payroll_run_headers h ON h.id = x.run_id AND h.company_id = x.company_id","class":"S","owner":"OC","why":"the inputs' own run, by id (a bonus run's amounts for the run page)"},
-   {"line":53,"text":"FROM payroll_run_headers h","class":"S","owner":"OC","why":"the run whose bonus amount changes, by id, FOR UPDATE"},
-   {"line":76,"text":"UPDATE payroll_run_headers","class":"S","owner":"OC","why":"writes the run whose amount changed back to draft, by id"}
+   {"line":53,"text":"FROM payroll_run_headers h","class":"S","owner":"OC","why":"the run whose bonus amount changes, by id, FOR UPDATE"}
   ],
   "src/modules/accounting/services/payroll/payrollOffCycleCorrection.ts": [
    {"line":87,"text":"FROM payroll_run_lines l JOIN payroll_run_headers h ON h.id = l.run_id","class":"S","owner":"OC","why":"this run's own lines, by id (each employee's gross against what was last approved)"}
@@ -683,8 +678,7 @@
   "src/modules/accounting/services/payroll/payrollRunCancel.ts": [
    {"line":43,"text":"OR EXISTS (SELECT 1 FROM payroll_run_directive_uses d WHERE d.run_id = h.id AND d.company_id = h.company_id)","class":"S","owner":"OC","why":"EXISTS by run id: the run being cancelled carries a directive use"},
    {"line":45,"text":"OR EXISTS (SELECT 1 FROM payroll_loan_payments p WHERE p.run_id = h.id)) AS ever_approved","class":"S","owner":"OC","why":"EXISTS by run id: the run being cancelled carries a loan payment"},
-   {"line":46,"text":"FROM payroll_run_headers h","class":"S","owner":"OC","why":"the run being cancelled, by id, FOR UPDATE"},
-   {"line":65,"text":"UPDATE payroll_run_headers","class":"S","owner":"OC","why":"writes the run being cancelled, by id"}
+   {"line":46,"text":"FROM payroll_run_headers h","class":"S","owner":"OC","why":"the run being cancelled, by id, FOR UPDATE"}
   ],
   "src/modules/accounting/services/payroll/payrollRunCancelEvidence.ts": [
    {"line":56,"text":"(EXISTS (SELECT 1 FROM payroll_run_directive_uses d WHERE d.run_id = h.id AND d.company_id = h.company_id)","class":"S","owner":"CX","why":"wave 7 CX: EXISTS by run id: the run being cancelled carries a directive use (approval evidence)"},
@@ -693,8 +687,7 @@
   ],
   "src/modules/accounting/services/payroll/payrollRunCancelRegular.ts": [
    {"line":79,"text":"AND EXISTS (SELECT 1 FROM payroll_loan_payments p WHERE p.loan_id = l.id AND p.run_id = ${runId}::uuid)","class":"S","owner":"CX","why":"wave 7 CX: the loans this run's own instalments touched, by run id, locked before their reversal"},
-   {"line":148,"text":"DELETE FROM payroll_run_headers","class":"S","owner":"CX","why":"wave 7 CX: deletes the run being cancelled, by id and company, predicated on calculated and never approved"},
-   {"line":172,"text":"SELECT run_kind FROM payroll_run_headers WHERE id = ${runId}::uuid AND company_id = ${companyId}::uuid","class":"S","owner":"CX","why":"wave 7 CX: the run's kind, by id, to pick the off-cycle or the regular cancel"}
+   {"line":173,"text":"SELECT run_kind FROM payroll_run_headers WHERE id = ${runId}::uuid AND company_id = ${companyId}::uuid","class":"S","owner":"CX","why":"wave 7 CX: the run's kind, by id, to pick the off-cycle or the regular cancel"}
   ],
   "src/modules/accounting/services/payroll/payrollOffCycleOrder.ts": [
    {"line":33,"text":"FROM payroll_run_headers o","class":"S","owner":"OC","why":"the month's latest non-cancelled off-cycle run paid on or after a pay date (breaker H2): ORDER BY pay date DESC LIMIT 1 names the latest of several"},
