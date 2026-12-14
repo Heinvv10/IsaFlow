@@ -30,8 +30,6 @@ const tokens: Record<string, string> = {};
 let u = '';
 let f: BankCompany;
 let other: BankCompany;
-// The read below takes ~0.1 s with JIT off; forced JIT compiles for ~10 s here and 30 s+ on a loaded runner.
-const JIT_FREE_READ_BUDGET_MS = 3000;
 const inactive = { withBalance: '', empty: '', awaiting: '' };
 
 /** A posted journal: one DR line per amount on `bank`, one CR on expA. Returns the bank lines' ids, in order. */
@@ -199,16 +197,29 @@ describe('GET bank-account-summaries — the counts partition the posted lines',
     // #1981: TX_SELECT's plan estimate crosses the JIT thresholds once autovacuum has analysed the shard's tables
     // (12k before, 15M after), and LLVM then compiled ~3,900 functions for ~10 s (30 s+ on a loaded runner) for a
     // 15-row read that executes in ~7 ms. Whether a run gets there depends on autovacuum's timing, so the condition
-    // is FORCED here (jit on, thresholds 0, this transaction only) and the read goes through withJitOff, as every
-    // production reader of TX_SELECT does. Without it the forced compile blows the budget below, on every run.
-    const started = performance.now();
-    const rows = await asToken(pool, u, f.c, async () => {
-      await sql`SELECT set_config('jit', 'on', true), set_config('jit_above_cost', '0', true),
-                       set_config('jit_inline_above_cost', '0', true), set_config('jit_optimize_above_cost', '0', true)`;
-      return await withJitOff(async () => (await sql`${sql.unsafe(TX_SELECT)}
-        WHERE bt.company_id = ${f.c}::UUID AND bt.bank_account_id = ${f.bank}::UUID`) as Record<string, unknown>[]);
+    // is FORCED here (jit on, thresholds 100: TX_SELECT plans at 1,200+ in every state seen, a bookkeeping statement
+    // at 0.01; thresholds of 0 would JIT withJitOff's own statements and time the LLVM start-up instead) and the read
+    // goes through withJitOff, as every production reader of TX_SELECT does. The guard is the plan, not the clock:
+    // EXPLAIN ANALYZE of the read must carry no JIT block, and a control of the same kind outside withJitOff must,
+    // so the forcing is proven real wherever the server has LLVM.
+    const jitOf = async (plan: Promise<unknown>): Promise<boolean> =>
+      'JIT' in ((await plan) as { 'QUERY PLAN': Record<string, unknown>[] }[])[0]!['QUERY PLAN'][0]!;
+    const { rows, readHasJit, controlHasJit, jitAvailable } = await asToken(pool, u, f.c, async () => {
+      await sql`SELECT set_config('jit', 'on', true), set_config('jit_above_cost', '100', true),
+                       set_config('jit_inline_above_cost', '100', true), set_config('jit_optimize_above_cost', '100', true)`;
+      const available = ((await sql`SELECT pg_jit_available() AS ok`) as { ok: boolean }[])[0]!.ok;
+      const control = await jitOf(sql`EXPLAIN (ANALYZE, FORMAT JSON)
+        SELECT count(*) FROM generate_series(1, 100000) g WHERE g % 7 = 0` as Promise<unknown>);
+      return await withJitOff(async () => {
+        const readHasJit = await jitOf(sql`EXPLAIN (ANALYZE, FORMAT JSON) ${sql.unsafe(TX_SELECT)}
+          WHERE bt.company_id = ${f.c}::UUID AND bt.bank_account_id = ${f.bank}::UUID` as Promise<unknown>);
+        const rows = (await sql`${sql.unsafe(TX_SELECT)}
+          WHERE bt.company_id = ${f.c}::UUID AND bt.bank_account_id = ${f.bank}::UUID`) as Record<string, unknown>[];
+        return { rows, readHasJit, controlHasJit: control, jitAvailable: available };
+      });
     });
-    expect(performance.now() - started, 'the TX_SELECT read must not JIT-compile').toBeLessThan(JIT_FREE_READ_BUDGET_MS);
+    if (jitAvailable) expect(controlHasJit, 'jit forcing is not in effect: the guard would pass vacuously').toBe(true);
+    expect(readHasJit, 'the TX_SELECT read must run with JIT off (withJitOff)').toBe(false);
     const sqlBuckets = new Map((await pool.query(
       `SELECT bt.id, ${LINE_BUCKET_SQL} AS bucket FROM bank_transactions bt WHERE bt.company_id = $1 AND bt.bank_account_id = $2`,
       [f.c, f.bank])).rows.map((r) => [String(r.id), String(r.bucket)]));
