@@ -16,6 +16,7 @@
 import type { NextApiRequest, NextApiResponse } from 'next';
 import * as Sentry from '@sentry/nextjs';
 import { log } from '@/lib/logger';
+import { codeOf, once } from '@/lib/thrownValue';
 import { respondToUnhandledError } from '@/lib/api-error-handler';
 import { sanitizeRoute } from '@/lib/sentry/tags';
 
@@ -114,7 +115,7 @@ export function reportFinalizeFailure(
  * request, migration 1018 round 13) rolled back whole, so a retry can pass: 503 COMMIT_RETRY.
  */
 export function answerCommitFailed(res: NextApiResponse, deferred: DeferredEnd, err?: unknown): void {
-  if (RETRYABLE_COMMIT_CODES.has(String((err as { code?: unknown } | null | undefined)?.code ?? ''))) {
+  if (RETRYABLE_COMMIT_CODES.has(once(() => String(codeOf(err) ?? '')) ?? '')) {
     if (!res.headersSent) res.setHeader('Retry-After', '1');
     answerInstead(res, deferred, 503, { success: false, data: null, code: 'COMMIT_RETRY',
       message: 'Another request was changing the same records, so nothing was saved. Retry in a moment.' });

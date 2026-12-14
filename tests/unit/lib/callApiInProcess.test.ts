@@ -100,6 +100,30 @@ describe('callApiInProcess through the withAuth response protocol (deferredEnd)'
     expect(JSON.stringify(out.body)).not.toContain('stale');
   });
 
+  it.each<[string, () => unknown]>([
+    ['a code getter that throws', () => { const e = new Error('x'); Object.defineProperty(e, 'code', { get() { throw new Error('g'); } }); return e; }],
+    ['a code whose toString throws', () => Object.assign(new Error('x'), { code: { toString() { throw new Error('t'); } } })],
+    ['a revoked Proxy', () => { const p = Proxy.revocable({}, {}); p.revoke(); return p.proxy; }],
+  ])('a commit failure with %s still answers its 500 (#1967)', async (_l, make) => {
+    const out = await call(async (_req, res) => {
+      const flush = deferEnd(res);
+      res.status(200).json({ success: true, data: { stale: true } });
+      answerCommitFailed(res, flush, make());
+    });
+    expect(out.status).toBe(500);
+    expect(out.body).toMatchObject({ code: 'COMMIT_FAILED' });
+  });
+
+  it('a retryable commit code is still answered 503 COMMIT_RETRY', async () => {
+    const out = await call(async (_req, res) => {
+      const flush = deferEnd(res);
+      res.status(200).json({ success: true });
+      answerCommitFailed(res, flush, Object.assign(new Error('x'), { code: '40001' }));
+    });
+    expect(out.status).toBe(503);
+    expect(out.body).toMatchObject({ code: 'COMMIT_RETRY' });
+  });
+
   it('a response destroyed by the handler (an aborted answer) is an error', async () => {
     await expect(call(async (_req, res) => { res.status(200).json({ ok: 1 }); res.destroy(); })).rejects.toThrow(/aborted/);
   });

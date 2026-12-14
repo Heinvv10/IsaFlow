@@ -74,8 +74,9 @@ export class RouteAdminPoolTimeoutError extends Error {
 /** pg-pool's own messages for a connect that ran past connectionTimeoutMillis (waiting for a slot, or opening one). */
 const isConnectTimeout = (err: unknown): boolean => {
   if (once(() => err instanceof Error) !== true) return false;
-  const message = messageProp(err); // read once, never throwing (#1967)
-  return typeof message === 'string' && /timeout exceeded when trying to connect|connection timeout/i.test(message);
+  // Read and stringified once, never throwing (#1967); String() is what RegExp.test did to a non-string message.
+  const text = once(() => String(messageProp(err)));
+  return text !== undefined && /timeout exceeded when trying to connect|connection timeout/i.test(text);
 };
 
 let _pool: pg.Pool | null = null;

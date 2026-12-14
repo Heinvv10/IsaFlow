@@ -9,6 +9,7 @@ import { parseCookies, clearAuthCookies, clearCookiesForRefusedToken, ACCESS_COO
 import type { RequestContext } from '@/lib/als';
 import { runOwnedContext, drainAfterCommit } from '@/lib/afterCommit';
 import { log } from '@/lib/logger';
+import { messageOf } from '@/lib/thrownValue';
 import { rollbackFailed } from '@/lib/rollbackFailed';
 import { deferEnd, answerThrow, replayEnd, answerCommitFailed, answerInstead, type DeferredEnd } from './deferredEnd';
 import { setTenantTags, sanitizeRoute } from '@/lib/sentry/tags';
@@ -60,7 +61,7 @@ export function withPlatformAdmin(handler: Handler): NextApiHandler {
       if (respondIfAuthUnavailable(res, err, 'withPlatformAdmin')) return;
       log.warn(
         'withPlatformAdmin: invalid token',
-        { message: err instanceof Error ? err.message : String(err) },
+        { message: messageOf(err) },
         'Auth'
       );
       clearCookiesForRefusedToken(res, err);
