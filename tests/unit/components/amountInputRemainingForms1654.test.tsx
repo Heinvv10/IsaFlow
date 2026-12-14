@@ -60,13 +60,15 @@ describe.each([
     fireEvent.change(screen.getByPlaceholderText('Item description'), { target: { value: 'Widget' } });
   };
 
-  it('quantity decimals equal the column scale (quote numeric(10,2), order numeric(12,4)); a quote may be 0.5', async () => {
+  // Migration 1063: an order line is priced as an invoice line is (priceInvoiceVat stores the quantity to two places), so
+  // the order modal takes two decimals, as the quote's (numeric(10,2)) does.
+  it('quantity decimals are the priced scale (two places, quote and order alike); 0.5 is accepted', async () => {
     await openModal();
-    const ok = name === 'quote' ? '0.5' : '1.2345';
-    const tooMany = name === 'quote' ? '0.555' : '1.23456';
+    const ok = '0.5';
+    const tooMany = '0.555';
     type(screen.getByLabelText(qty), ok);
     expect(val(qty)).toBe(ok);
-    if (name === 'quote') expect(screen.getByLabelText(qty).getAttribute('aria-invalid')).toBeNull(); // server accepts > 0
+    expect(screen.getByLabelText(qty).getAttribute('aria-invalid')).toBeNull(); // server accepts > 0
     fireEvent.change(screen.getByLabelText(qty), { target: { value: tooMany } });
     expect(val(qty)).toBe(ok);
   });
@@ -133,19 +135,19 @@ describe('InvoiceLineItemsTable', () => {
 });
 
 describe('line-total displays round to the cent like the server', () => {
-  it('sales-order modal: qty 0.0001 is allowed (server: > 0, 4 dp) and 1.2345 x 10.01 shows R12.36, not a fraction', async () => {
+  it('sales-order modal: qty 0.01 is allowed (server: two places) and 1.23 x 10.01 shows R12.31, not a fraction', async () => {
     vi.mocked(apiFetch).mockImplementation(async (u) => (String(u).includes('/customers') ? ok([{ id: 'c1', name: 'Cust' }]) : ok({ orders: [], total: 0 })));
     render(<CustomerSalesOrdersPage />);
     fireEvent.click((await screen.findAllByRole('button', { name: /New Sales Order/ }))[0]!);
     await screen.findByText('Fill in the order details below');
     const qtyEl = screen.getByLabelText('Quantity, line 1') as HTMLInputElement;
-    type(qtyEl, '0.0001');
+    type(qtyEl, '0.01');
     expect(qtyEl.validity.valid).toBe(true);
     fireEvent.change(qtyEl, { target: { value: '' } });
-    type(qtyEl, '1.2345');
+    type(qtyEl, '1.23');
     type(screen.getByLabelText('Unit price, line 1'), '10.01');
-    expect((await screen.findAllByText(/12[.,]36/)).length).toBeGreaterThan(0); // 12.357345 -> 12.36
-    expect(screen.queryByText(/12[.,]357/)).toBeNull();
+    expect((await screen.findAllByText(/12[.,]31/)).length).toBeGreaterThan(0); // 12.3123 -> 12.31
+    expect(screen.queryByText(/12[.,]312/)).toBeNull();
   });
   it('bill line: 1.2345 x 10.01 totals R12.36', () => {
     render(<BillHarness />);

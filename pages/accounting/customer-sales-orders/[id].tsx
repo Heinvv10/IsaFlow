@@ -1,42 +1,30 @@
 /**
- * Sales Order Detail Page — view, confirm, convert to invoice
+ * Sales Order Detail Page — view, edit (draft), confirm, convert to invoice
  */
 
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useCallback } from 'react';
 import { useRouter } from 'next/router';
 import { AppLayout } from '@/components/layout/AppLayout';
-import { ClipboardList, ArrowLeft, CheckCircle, FileText, Loader2, AlertCircle } from 'lucide-react';
+import { ClipboardList, ArrowLeft, CheckCircle, FileText, Loader2, AlertCircle, Edit } from 'lucide-react';
 import { apiFetch, assertOk, apiErrorMessage } from '@/lib/apiFetch';
 import { log } from '@/lib/logger';
 import { formatDate } from '@/utils/formatters';
-import { formatMoney } from '@/lib/money/formatMoney';
+import { SalesOrderModal, type EditableOrder } from '@/components/accounting/customer-sales-orders/SalesOrderModal';
+import { SalesOrderLinesTable, type OrderLineView } from '@/components/accounting/customer-sales-orders/SalesOrderLinesTable';
 
-interface SalesOrderItem {
-  id: string;
-  description: string;
-  quantity: number;
-  unitPrice: number;
-  taxRate: number;
-  lineTotal: number;
-}
-
-interface SalesOrder {
-  id: string;
+interface SalesOrder extends EditableOrder {
   orderNumber: string;
   customerName: string;
-  customerId: string | null;
-  orderDate: string;
-  deliveryDate: string | null;
-  reference: string | null;
   status: string;
   subtotal: number;
   taxAmount: number;
   totalAmount: number;
-  notes: string | null;
-  items?: SalesOrderItem[];
+  items?: OrderLineView[];
 }
 
-const fmt = (n: number) => formatMoney(n);
+/** The convert response's warnings (SALES_ORDER_TOTAL_CHANGED: the VAT rate moved since the order's date). */
+interface InvoiceResult { invoiceId?: string; warnings?: { message: string }[] }
+
 
 const STATUS_BADGE: Record<string, string> = {
   draft: 'bg-gray-500/10 text-gray-400',
@@ -62,8 +50,11 @@ export default function SalesOrderDetailPage() {
   const [error, setError] = useState('');
   const [actionBusy, setActionBusy] = useState(false);
   const [successMsg, setSuccessMsg] = useState('');
+  const [editing, setEditing] = useState(false);
+  /** An invoice whose conversion warned: opened from the message, not navigated to past it. */
+  const [warnedInvoice, setWarnedInvoice] = useState<{ id: string; text: string } | null>(null);
 
-  useEffect(() => {
+  const loadOrder = useCallback(() => {
     if (!id || typeof id !== 'string') return;
     setLoading(true);
     setError('');
@@ -78,6 +69,7 @@ export default function SalesOrderDetailPage() {
       )
       .finally(() => setLoading(false));
   }, [id]);
+  useEffect(() => { loadOrder(); }, [loadOrder]);
 
   const handleAction = async (action: 'confirm' | 'invoice') => {
     if (!order) return;
@@ -91,9 +83,13 @@ export default function SalesOrderDetailPage() {
         body: JSON.stringify({ id: order.id, action }),
       });
       await assertOk(res, `Could not ${action} the sales order - try again`);
-      const json = await res.json();
+      const json = await res.json() as { data?: InvoiceResult } & InvoiceResult;
       if (action === 'invoice') {
-        try { await router.push(`/accounting/customer-invoices/${json.data?.invoiceId || json.invoiceId}`); } catch (e) { log.warn('navigation failed', { error: e }, 'customer-sales-orders-id'); }
+        const invoiceId = json.data?.invoiceId || json.invoiceId || '';
+        // A total that moved (the VAT rate changed since the order's date) is said before the invoice opens, not only logged.
+        const warned = (json.data?.warnings ?? json.warnings ?? []).map((w) => w.message).join(' ');
+        if (warned) { setWarnedInvoice({ id: invoiceId, text: `${order.orderNumber} invoiced. ${warned}` }); setOrder((o) => (o ? { ...o, status: 'invoiced' } : o)); return; }
+        try { await router.push(`/accounting/customer-invoices/${invoiceId}`); } catch (e) { log.warn('navigation failed', { error: e }, 'customer-sales-orders-id'); }
         return;
       }
       setSuccessMsg(action === 'confirm' ? 'Order confirmed successfully.' : 'Done.');
@@ -167,6 +163,12 @@ export default function SalesOrderDetailPage() {
             </div>
             <div className="flex items-center gap-2">
               {order.status === 'draft' && (
+                <button onClick={() => setEditing(true)} disabled={actionBusy}
+                  className="flex items-center gap-1.5 px-4 py-2 border border-[var(--ff-border-light)] text-[var(--ff-text-primary)] rounded-lg text-sm disabled:opacity-50">
+                  <Edit className="h-4 w-4" /> Edit
+                </button>
+              )}
+              {order.status === 'draft' && (
                 <button
                   onClick={() => handleAction('confirm')}
                   disabled={actionBusy}
@@ -202,6 +204,12 @@ export default function SalesOrderDetailPage() {
           {error && (
             <div className="bg-red-500/10 border border-red-500/20 text-red-400 rounded-lg px-4 py-3 text-sm">
               {error}
+            </div>
+          )}
+          {warnedInvoice && (
+            <div role="alert" className="bg-amber-500/10 border border-amber-500/20 text-amber-700 dark:text-amber-300 rounded-lg px-4 py-3 text-sm">
+              {warnedInvoice.text}{' '}
+              <button type="button" onClick={() => { void router.push(`/accounting/customer-invoices/${warnedInvoice.id}`); }} className="font-semibold underline">Open the invoice</button>
             </div>
           )}
           {successMsg && (
@@ -242,79 +250,10 @@ export default function SalesOrderDetailPage() {
             )}
           </div>
 
-          {/* Line Items */}
-          <div className="bg-[var(--ff-bg-secondary)] rounded-lg border border-[var(--ff-border-light)] overflow-hidden">
-            <table className="w-full">
-              <thead>
-                <tr className="border-b border-[var(--ff-border-light)] bg-[var(--ff-bg-tertiary)]">
-                  <th className="px-4 py-3 text-left text-xs font-medium text-[var(--ff-text-secondary)] uppercase">
-                    Description
-                  </th>
-                  <th className="px-4 py-3 text-right text-xs font-medium text-[var(--ff-text-secondary)] uppercase">
-                    Qty
-                  </th>
-                  <th className="px-4 py-3 text-right text-xs font-medium text-[var(--ff-text-secondary)] uppercase">
-                    Unit Price
-                  </th>
-                  <th className="px-4 py-3 text-right text-xs font-medium text-[var(--ff-text-secondary)] uppercase">
-                    VAT %
-                  </th>
-                  <th className="px-4 py-3 text-right text-xs font-medium text-[var(--ff-text-secondary)] uppercase">
-                    Line Total
-                  </th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-[var(--ff-border-light)]">
-                {(order.items || []).length === 0 ? (
-                  <tr>
-                    <td colSpan={5} className="px-4 py-6 text-center text-[var(--ff-text-secondary)] text-sm">
-                      No line items
-                    </td>
-                  </tr>
-                ) : (
-                  order.items!.map((item) => (
-                    <tr key={item.id} className="hover:bg-[var(--ff-bg-tertiary)]">
-                      <td className="px-4 py-3 text-sm text-[var(--ff-text-primary)]">
-                        {item.description}
-                      </td>
-                      <td className="px-4 py-3 text-sm text-right text-[var(--ff-text-secondary)] tabular-nums">
-                        {item.quantity}
-                      </td>
-                      <td className="px-4 py-3 text-sm text-right tabular-nums text-[var(--ff-text-primary)]">
-                        {fmt(item.unitPrice)}
-                      </td>
-                      <td className="px-4 py-3 text-sm text-right text-[var(--ff-text-secondary)]">
-                        {item.taxRate}%
-                      </td>
-                      <td className="px-4 py-3 text-sm text-right tabular-nums text-[var(--ff-text-primary)]">
-                        {fmt(item.lineTotal)}
-                      </td>
-                    </tr>
-                  ))
-                )}
-              </tbody>
-            </table>
-
-            {/* Totals */}
-            <div className="border-t border-[var(--ff-border-light)] p-4">
-              <div className="flex flex-col items-end gap-1 text-sm">
-                <div className="flex justify-between w-48">
-                  <span className="text-[var(--ff-text-secondary)]">Subtotal</span>
-                  <span className="tabular-nums text-[var(--ff-text-primary)]">{fmt(order.subtotal)}</span>
-                </div>
-                <div className="flex justify-between w-48">
-                  <span className="text-[var(--ff-text-secondary)]">VAT</span>
-                  <span className="tabular-nums text-[var(--ff-text-primary)]">{fmt(order.taxAmount)}</span>
-                </div>
-                <div className="flex justify-between w-48 pt-1 border-t border-[var(--ff-border-light)] font-semibold">
-                  <span className="text-[var(--ff-text-primary)]">Total</span>
-                  <span className="tabular-nums text-[var(--ff-text-primary)]">{fmt(order.totalAmount)}</span>
-                </div>
-              </div>
-            </div>
-          </div>
+          <SalesOrderLinesTable items={order.items ?? []} amountsAre={order.amountsAre} subtotal={order.subtotal} taxAmount={order.taxAmount} totalAmount={order.totalAmount} />
         </div>
       </div>
+      {editing && <SalesOrderModal order={order} onClose={() => setEditing(false)} onSaved={loadOrder} />}
     </AppLayout>
   );
 }
