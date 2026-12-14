@@ -73,4 +73,6 @@ export interface ComponentBreakdownItem {
   monthlyValue?: number;
   periodsInYear?: number;
   payDaySlot?: number;
+  /** FW1 round 3: the run that already carries payDaySlot for the employee, so this item is nil (vehicleSlotHeld). */
+  payDaySlotHeldBy?: string;
 }

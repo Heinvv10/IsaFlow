@@ -4,6 +4,7 @@ import { getTerminationDetails } from './payrollTerminationService';
 import { isoOfDate } from './payFrequencyPeriods';
 import { applyFringeBenefits, FringeBenefitConfigError, selectBenefit, type FringeCadence } from './fringeBenefits';
 import { loadFringeBenefitsByEmployee, loadVehicleBenefitComponent } from './fringeBenefitService';
+import { loadVehicleLinesElsewhere, slotHolder, type VehicleLineElsewhere } from './vehicleSlotHeld';
 import { markNonCashEmployerBenefits } from './employerContributions';
 import { costPercentOfRfi } from './rfi';
 import { costDefinedBenefitFund } from './definedBenefitFund';
@@ -39,6 +40,9 @@ export async function prepareRunComponents(args: {
   await assertRunKeepsItsDirectives(companyId, runId, population, directives);
   const benefits = await loadFringeBenefitsByEmployee(companyId, population.map((p) => p.employee.id));
   const vehicleComponent = await loadVehicleBenefitComponent(companyId);
+  // FW1 round 3: the vehicle lines other runs already carry this tax year, so a pay-day slot is never carried twice.
+  const withVehicle = population.map((p) => p.employee.id).filter((id) => (benefits.get(id) ?? []).some((b) => b.kind === 'company_vehicle'));
+  const elsewhere = payDate && period.start ? await loadVehicleLinesElsewhere(companyId, runId, payDate, withVehicle) : new Map<string, VehicleLineElsewhere[]>();
   for (const { employee, severanceOnly: onlySeverance } of population) {
     const terminationWarnings: ValidationResult[] = [];
     // W29: a recurring earning starting or ending inside employment is paid its share of the period (payrollRecurringShareRead).
@@ -56,7 +60,7 @@ export async function prepareRunComponents(args: {
       employee, severanceOnly: onlySeverance, terminationWarnings,
       components: onlySeverance ? components
         : withRfiCosted(withFringe(components, benefits.get(employee.id) ?? [], vehicleComponent, period, terminationWarnings,
-          lineFringeCadence(employee, period, payDate)), terminationWarnings),
+          lineFringeCadence(employee, period, payDate, elsewhere.get(employee.id))), terminationWarnings),
       regularPayDirective: directives.get(employee.id) ?? { current: null, ended: null },
     });
   }
@@ -68,13 +72,19 @@ export function lineFrequency(employee: PayrollEmployee, period: PayrollPeriod):
   return period.start && (employee.payFrequency === 'weekly' || employee.payFrequency === 'fortnightly') ? employee.payFrequency : 'monthly';
 }
 
-/** The line's fringe cadence (FW1): monthly, or its frequency with the run's pay date, which places the vehicle's slot. */
-export function lineFringeCadence(employee: PayrollEmployee, period: PayrollPeriod, payDate: string | null): FringeCadence {
+/**
+ * The line's fringe cadence (FW1): monthly, or its frequency with the run's pay date, which places the vehicle's slot,
+ * and the run already carrying that slot for the employee among `elsewhere` (round 3: the vehicle is then nil).
+ */
+export function lineFringeCadence(
+  employee: PayrollEmployee, period: PayrollPeriod, payDate: string | null, elsewhere: readonly VehicleLineElsewhere[] = [],
+): FringeCadence {
   const frequency = lineFrequency(employee, period);
   if (frequency === 'monthly') return { frequency };
   // Unreachable today: payDateOf falls back to period.end and createPeriodRun always sets run_date; kept as a guard.
   if (!payDate) throw new Error(`A ${frequency} run has no pay date: the vehicle's pay-day slot cannot be placed`);
-  return { frequency, payDate };
+  const slotHeldBy = slotHolder(elsewhere, frequency, payDate);
+  return slotHeldBy ? { frequency, payDate, slotHeldBy } : { frequency, payDate };
 }
 
 /**

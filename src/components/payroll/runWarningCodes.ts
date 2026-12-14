@@ -28,7 +28,7 @@ export const GROUP_LABEL: Record<string, string> = {
   OVERTIME_ABOVE_BCEA_THRESHOLD: 'Overtime multiplier paid above the BCEA earnings threshold — the BCEA rates do not bind; check the contract',
   // W22 (wave 7 FW1): Seventh Schedule para 7(4) values the vehicle per month; SARS G02 Rev 16 states no weekly figure. Not blocking.
   // A 53rd weekly / 27th fortnightly pay day carries nil (twelve monthly values a year, #1973 rulings); its line message says so.
-  FRINGE_PERIOD_VALUE_UNVERIFIED: 'A company vehicle on a weekly or fortnightly line: its twelve monthly values are spread over the year\'s 52 (or 26) pay days, so a 53rd (or 27th) pay day carries none. SARS states no per-period figure, so the conversion is unverified',
+  FRINGE_PERIOD_VALUE_UNVERIFIED: 'A company vehicle on a weekly or fortnightly line: its twelve monthly values are spread over the year\'s 52 (or 26) pay days, so a 53rd (or 27th) pay day, or a pay day another run already carries, carries none. SARS states no per-period figure, so the conversion is unverified',
   // W1 (wave 7 W53): SARS's guide is silent on an extra pay day (PAYE-GEN-01-G21 (2027) Rev 1 p. 9); not blocking.
   WEEK_53_PAY_DAY: 'A 53rd weekly or 27th fortnightly pay day in the tax year — PAYE kept at ×52 / ×26 a period (SARS\'s guide is silent); an alternate tax period avoids it',
   RECURRING_NEEDS_PRO_RATA: 'A recurring component starts after the 27th or ends before month end — needs a manual pro-rata: use Edit dates on the employee\'s Pay Components, then recalculate',

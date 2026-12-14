@@ -120,6 +120,7 @@ export function accumulateComponents(components: EmployeeComponent[]): Component
       ...(share ? { share } : {}),
       // FW1: a weekly / fortnightly vehicle value, its pay-day slot's share of 12 x monthly (fringeBenefits.vehiclePeriodBenefit).
       ...(periodValue ? { monthlyValue: periodValue.monthly, periodsInYear: periodValue.periodsInYear, payDaySlot: periodValue.slot } : {}),
+      ...(periodValue?.heldBy ? { payDaySlotHeldBy: periodValue.heldBy.runId } : {}),
     });
     if (periodValue && !warnings.some((w) => w.code === FRINGE_PERIOD_VALUE_UNVERIFIED)) {
       warnings.push({ code: FRINGE_PERIOD_VALUE_UNVERIFIED, severity: 'warning', message: vehiclePeriodMessage(component.name, amount, periodValue) });
@@ -219,13 +220,19 @@ export function accumulateComponents(components: EmployeeComponent[]): Component
   };
 }
 
-/** FRINGE_PERIOD_VALUE_UNVERIFIED's line message: the slot, the year's spread and, past P, why the vehicle is nil. */
+/** FRINGE_PERIOD_VALUE_UNVERIFIED's line message: the slot, the year's spread and, when nil, why (past P, or held elsewhere). */
 function vehiclePeriodMessage(name: string, amount: number, v: NonNullable<EmployeeComponent['periodValue']>): string {
-  const what = v.slot > v.periodsInYear
-    ? `${name} is nil on this line: it is pay day ${v.slot} of the tax year, past its ${v.periodsInYear}, and the year's twelve monthly values `
-      + `(${formatMoney(v.monthly)} each) are already spread over pay days 1 to ${v.periodsInYear}. `
-    : `${name} is ${formatMoney(v.monthly)} a month: pay day ${v.slot} of ${v.periodsInYear} in the tax year carries ${formatMoney(amount)} `
+  let what: string;
+  if (v.heldBy) {
+    what = `${name} is nil on this line: this is pay day ${v.slot} of the tax year, and ${v.heldBy.label} (run ${v.heldBy.runId}) `
+      + `already carries pay day ${v.slot}'s share of the twelve monthly values (${formatMoney(v.monthly)} each), so it is not counted twice. `;
+  } else if (v.slot > v.periodsInYear) {
+    what = `${name} is nil on this line: it is pay day ${v.slot} of the tax year, past its ${v.periodsInYear}, and the year's twelve monthly values `
+      + `(${formatMoney(v.monthly)} each) are already spread over pay days 1 to ${v.periodsInYear}. `;
+  } else {
+    what = `${name} is ${formatMoney(v.monthly)} a month: pay day ${v.slot} of ${v.periodsInYear} in the tax year carries ${formatMoney(amount)} `
       + `(twelve monthly values spread over ${v.periodsInYear} pay days, so the year sums to 12 x ${formatMoney(v.monthly)}). `;
+  }
   return what + 'The Seventh Schedule (para 7(4)) values a company vehicle per month and SARS states no weekly or fortnightly figure, so this '
     + 'conversion is unverified: check it with your tax practitioner.';
 }

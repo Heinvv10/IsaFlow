@@ -31,11 +31,16 @@
  *    carries C(min(k, P)) - C(min(k - 1, P)), C(x) = round2(monthly x 12 x x / P): cumulative rounding, so 52 weeks
  *    sum to exactly 12 x monthly, and a 53rd weekly (27th fortnightly) slot carries nil. The item keeps the monthly
  *    value and the slot (periodValue) and the line warns FRINGE_PERIOD_VALUE_UNVERIFIED: UNVERIFIED.
+ *    ONE SLOT, ONE RUN (round 3 ruling): a slot another non-cancelled run of the same frequency already carries for the
+ *    employee is nil on this line, its message naming that run (vehicleSlotHeld; at.slotHeldBy). A pay weekday moved by
+ *    even ONE day can give two pay dates one slot (Sundays to 30 Aug 2026, then Saturdays; or a late last-year week
+ *    created after a 1 March move), so this check, not the pay-week lock, is what keeps a tax year at or under
+ *    12 x monthly. setPayWeekSettings still refuses a move while a final run of this tax year or any open weekly or
+ *    fortnightly run exists, so such schedules are rare.
  *    ACCEPTED LIMITS (coordinator ruling B, #1973): the slot is the calendar's, not the employee's, so a starter whose
  *    first pay day is slot 53 (27) gets nil that period (no WEEK_53_PAY_DAY warning: the calendar's slot 53 is not the
- *    employee's 53rd pay day). A pay weekday moved by even ONE day mid-year can repeat or skip a slot (Sundays to
- *    30 Aug 2026, then Saturdays: 53 pay days carry 171 230.77 on R400 000, not 168 000), so setPayWeekSettings refuses
- *    the move while a final run of this tax year or any open weekly or fortnightly run exists (payrollPayWeekSettings).
+ *    employee's 53rd pay day). A move to a LATER weekday can still SKIP a slot (Saturdays to 29 Aug 2026, then Sundays:
+ *    slot 27 is never paid), so that year carries less than 12 x monthly, never more. The repeated slot is closed.
  *  - A 3701 or 38xx component row is already the period's amount: an amount entered for a weekly employee is the week's.
  *  - A percent-of-RFI row is a rate, not an amount: rfi.costPercentOfRfi costs it on the line's own RFI (that week's or
  *    fortnight's RFI-flagged earnings), so it follows the period's pay with no conversion here.
@@ -49,8 +54,15 @@ import { periodsInYear } from './annualisationFactor';
 import { dayNumber, PERIOD_DAYS, taxYearStartOf } from './payFrequencyPeriods';
 import type { EmployeeComponent, PayFrequency, PayrollComponent, PayrollPeriod } from './payrollTypes';
 
-/** How a line is paid, for its vehicle (FW1): monthly, or weekly / fortnightly with the run's pay date (payDateOf). */
-export type FringeCadence = { frequency: 'monthly' } | { frequency: Exclude<PayFrequency, 'monthly'>; payDate: string };
+/** The run that already carries a vehicle pay-day slot for the employee (vehicleSlotHeld): its id and its label. */
+export interface SlotHolder { runId: string; label: string }
+
+/**
+ * How a line is paid, for its vehicle (FW1): monthly, or weekly / fortnightly with the run's pay date (payDateOf) and,
+ * when another run already carries that pay date's slot for the employee, that run (the vehicle is then nil).
+ */
+export type FringeCadence = { frequency: 'monthly' }
+  | { frequency: Exclude<PayFrequency, 'monthly'>; payDate: string; slotHeldBy?: SlotHolder };
 
 export type FringeKind = 'company_vehicle' | 'travel_allowance' | 'medical_gross_up';
 
@@ -101,19 +113,21 @@ export function payDaySlot(frequency: Exclude<PayFrequency, 'monthly'>, payDate:
   return Math.floor((dayNumber(payDate) - dayNumber(taxYearStartOf(payDate))) / PERIOD_DAYS[frequency]) + 1;
 }
 
-/** A weekly / fortnightly vehicle value: the monthly value, its slot k and P (periodValue on the item). */
-export interface VehiclePeriodValue { monthly: number; periodsInYear: number; slot: number }
+/** A weekly / fortnightly vehicle value: the monthly value, its slot k and P, and the run already holding k (periodValue on the item). */
+export interface VehiclePeriodValue { monthly: number; periodsInYear: number; slot: number; heldBy?: SlotHolder }
 
 /**
  * The vehicle benefit for one pay period. Monthly: the monthly value (para 7(4)(a)). Weekly / fortnightly: slot k of P
  * carries C(min(k, P)) - C(min(k - 1, P)), C(x) = round2(monthly x 12 x x / P): the year sums to 12 x monthly to the
- * cent and a slot past P is nil (rulings, #1973). UNVERIFIED off monthly (see the header).
+ * cent and a slot past P is nil (rulings, #1973). A slot another run already carries for the employee (`at.slotHeldBy`,
+ * vehicleSlotHeld) is nil too, so no tax year passes 12 x monthly. UNVERIFIED off monthly (see the header).
  */
 export function vehiclePeriodBenefit(determinedValue: number, maintenancePlan: boolean, at: FringeCadence): { amount: number; periodValue?: VehiclePeriodValue } {
   const monthly = vehicleMonthlyBenefit(determinedValue, maintenancePlan);
   if (at.frequency === 'monthly') return { amount: monthly };
   const P = periodsInYear(at.frequency);
   const slot = payDaySlot(at.frequency, at.payDate);
+  if (at.slotHeldBy) return { amount: 0, periodValue: { monthly, periodsInYear: P, slot, heldBy: at.slotHeldBy } };
   const C = (x: number): number => round2((monthly * 12 * Math.min(Math.max(x, 0), P)) / P);
   return { amount: round2(C(slot) - C(slot - 1)), periodValue: { monthly, periodsInYear: P, slot } };
 }

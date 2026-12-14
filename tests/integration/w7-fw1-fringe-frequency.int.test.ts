@@ -12,7 +12,10 @@
  *    to weekly with a vehicle row is allowed, with a 3801 row refused;
  *  - a fringe benefit change is judged against a paid weekly run's own days, not its EMP201 month;
  *  - an open (not final) weekly run, even last tax year's, holds the pay week and an open fortnightly run the anchor: a
- *    one-day pay weekday move beside it would repeat or skip a vehicle pay-day slot (review #1973 L-a).
+ *    one-day pay weekday move beside it would repeat or skip a vehicle pay-day slot (review #1973 L-a);
+ *  - round 3 (breaker M1, ruling): a slot another run already carries is nil on the real calculate path: the late week of
+ *    22-28 Feb 2027 paid Sat 27 Feb is slot 52, held by the week paid Sun 21 Feb; the holder keeps it on recalculation,
+ *    and once the holder is cancelled the late week carries it.
  * Each case runs in its own transaction and rolls back (w6-fqb1.helpers twoRunsInMonth).
  */
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -26,6 +29,7 @@ import { assignComponentToEmployee } from '@/modules/accounting/services/payroll
 import { setEmployeePayFrequency } from '@/modules/accounting/services/payroll/payrollEmployeePayFrequency';
 import { PAYROLL_CALCULATION_VERSION } from '@/modules/accounting/services/payroll/payrollCalculationVersion';
 import { setPayWeekSettings } from '@/modules/accounting/services/payroll/payrollPayWeekSettings';
+import { formatMoney } from '@/lib/money/formatMoney';
 
 assertDisposable();
 const pool = new Pool({ connectionString: process.env.DATABASE_URL, max: 4 });
@@ -44,7 +48,7 @@ const vehicle = (t: Tenant, employee: string, value: number, from = '2026-01-01'
   { kind: 'company_vehicle', determinedValue: value, maintenancePlan: false, businessUseAtLeast80: false, effectiveFrom: from, effectiveTo: null }, actor(t));
 const refused = (p: Promise<unknown>) => p.then(() => 'written', (e: unknown) => `${(e as Error).constructor.name}: ${(e as Error).message}`);
 
-interface Item { sarsSourceCode: string; amount: number; payeIncludedAmount?: number; monthlyValue?: number; periodsInYear?: number; payDaySlot?: number }
+interface Item { sarsSourceCode: string; amount: number; payeIncludedAmount?: number; monthlyValue?: number; periodsInYear?: number; payDaySlot?: number; payDaySlotHeldBy?: string }
 async function lineOf(runId: string, employee: string) {
   const r = (await c.query(
     `SELECT l.component_breakdown AS items, l.taxable_income::float8 AS taxable, l.gross_pay::float8 AS gross,
@@ -182,5 +186,43 @@ describe('FW1: weekly and fortnightly lines cost fringe benefits', () => {
       oneDay: open('pay week'), anchorBesideWeekly: 'written', anchorHeld: open('fortnight start'), weekHeld: open('pay week'),
       rowsWhileHeld: 1, afterCancel: 'written',
     });
+  });
+
+  it('round 3: a pay-day slot another run carries is nil, named on the line; the holder keeps it; cancelled, it holds nothing', async () => {
+    const got = await twoRunsInMonth(pool, A, async (cl) => { c = cl; }, async () => {
+      const a = await seedWeekly(c, A);
+      await component(A, 'Company car', '3802');
+      await vehicle(A, a.big, 400000);
+      const run = async (start: string, end: string, paid: string) => String((await c.query(
+        `INSERT INTO payroll_run_headers (company_id, period_month, period_year, status, pay_frequency, period_start, period_end, run_date)
+         VALUES ($1, 2, 2027, 'draft', 'weekly', $2::date, $3::date, $4::date) RETURNING id`, [A.company, start, end, paid])).rows[0].id);
+      const vehicleOf = async (id: string) => {
+        const l = await lineOf(id, a.big);
+        const msg = (await c.query(
+          `SELECT v->>'message' AS m FROM payroll_run_lines l, jsonb_array_elements(l.validation_results) v
+            WHERE l.run_id = $1 AND l.employee_id = $2 AND v->>'code' = 'FRINGE_PERIOD_VALUE_UNVERIFIED'`, [id, a.big])).rows[0]?.m as string | undefined;
+        return { item: l.item('3802'), msg };
+      };
+      const sunday = await run('2027-02-15', '2027-02-21', '2027-02-21');
+      await calculatePayrollRun(sunday, A.company);
+      // The breaker's late week: created after a 1 March move to Saturday, paid Sat 27 Feb 2027, slot 52 again.
+      const late = await run('2027-02-22', '2027-02-28', '2027-02-27');
+      await calculatePayrollRun(late, A.company);
+      const lateFirst = await vehicleOf(late);
+      await calculatePayrollRun(sunday, A.company);
+      const holderAgain = await vehicleOf(sunday);
+      await c.query(`UPDATE payroll_run_headers SET status = 'cancelled' WHERE id = $1`, [sunday]);
+      await calculatePayrollRun(late, A.company);
+      return { sunday, lateFirst, holderAgain, lateAfterCancel: await vehicleOf(late) };
+    });
+    expect(got.lateFirst.item).toMatchObject({ amount: 0, payDaySlot: 52, monthlyValue: 14000, payDaySlotHeldBy: got.sunday });
+    expect(got.lateFirst.msg).toBe(`Company car is nil on this line: this is pay day 52 of the tax year, and the weekly run for 15–21 Feb 2027, `
+      + `paid Sun 21 Feb 2027 (run ${got.sunday}) already carries pay day 52's share of the twelve monthly values (${formatMoney(14000)} each), `
+      + 'so it is not counted twice. The Seventh Schedule (para 7(4)) values a company vehicle per month and SARS states no weekly or '
+      + 'fortnightly figure, so this conversion is unverified: check it with your tax practitioner.');
+    // C(52) - C(51) = 168 000 - 164 769.23: the holder keeps the slot when recalculated (a nil line holds nothing).
+    expect(got.holderAgain.item).toMatchObject({ amount: 3230.77, payDaySlot: 52 });
+    expect(got.holderAgain.item?.payDaySlotHeldBy).toBeUndefined();
+    expect(got.lateAfterCancel.item).toMatchObject({ amount: 3230.77, payDaySlot: 52 });
   });
 });

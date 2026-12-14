@@ -45,7 +45,7 @@
  * 23: weekly and fortnightly lines cost fringe benefits (FW1 lifts the run's fringe clause; a 3801 stays refused for FW2): each
  *    fringe record is judged on the run's own days; a company vehicle's twelve monthly values (Seventh Schedule para 7(4)(a))
  *    are spread over the year's 52 / 26 pay-day slots by the run's pay date, cumulatively rounded, nil on a 53rd / 27th
- *    slot (#1973 rulings); the breakdown item keeps the monthly value and slot and the line warns FRINGE_PERIOD_VALUE_UNVERIFIED
+ *    slot, nil on a slot another run already carries for the employee (#1973 rulings); the breakdown item keeps the monthly value and slot and the line warns FRINGE_PERIOD_VALUE_UNVERIFIED
  *    (SARS PAYE-GEN-01-G02 Rev 16 p. 9: the vehicle "accrues monthly"; no per-period figure is stated); a 3701 / 38xx row
  *    and a percent-of-RFI row are already the period's amount (G02 p. 5-6: accrued at the intervals cash pay is) (W22, wave 7 FW1).
  */
