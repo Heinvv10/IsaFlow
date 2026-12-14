@@ -11,6 +11,7 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { Pool } from 'pg';
 import { sql } from '@/lib/neon';
+import { withJitOff } from '@/modules/accounting/services/gl/dimensions/boundedStatements';
 import bankAccountSummaries from '../../pages/api/accounting/bank-account-summaries';
 import { getBankAccountSummaries, type BankAccountSummary } from '@/modules/accounting/services/bank/bankAccountSummaryService';
 import { getBankTransactions } from '@/modules/accounting/services/bank/bankTransactionQueryService';
@@ -29,6 +30,8 @@ const tokens: Record<string, string> = {};
 let u = '';
 let f: BankCompany;
 let other: BankCompany;
+// The read below takes ~0.1 s with JIT off; forced JIT compiles for ~10 s here and 30 s+ on a loaded runner.
+const JIT_FREE_READ_BUDGET_MS = 3000;
 const inactive = { withBalance: '', empty: '', awaiting: '' };
 
 /** A posted journal: one DR line per amount on `bank`, one CR on expA. Returns the bank lines' ids, in order. */
@@ -193,8 +196,19 @@ describe('GET bank-account-summaries — the counts partition the posted lines',
   });
 
   it('the SQL bucket of every line equals lineBucketOf(mapTxRow(row))', async () => {
-    const rows = await asToken(pool, u, f.c, async () => (await sql`${sql.unsafe(TX_SELECT)}
-      WHERE bt.company_id = ${f.c}::UUID AND bt.bank_account_id = ${f.bank}::UUID`) as Record<string, unknown>[]);
+    // #1981: TX_SELECT's plan estimate crosses the JIT thresholds once autovacuum has analysed the shard's tables
+    // (12k before, 15M after), and LLVM then compiled ~3,900 functions for ~10 s (30 s+ on a loaded runner) for a
+    // 15-row read that executes in ~7 ms. Whether a run gets there depends on autovacuum's timing, so the condition
+    // is FORCED here (jit on, thresholds 0, this transaction only) and the read goes through withJitOff, as every
+    // production reader of TX_SELECT does. Without it the forced compile blows the budget below, on every run.
+    const started = performance.now();
+    const rows = await asToken(pool, u, f.c, async () => {
+      await sql`SELECT set_config('jit', 'on', true), set_config('jit_above_cost', '0', true),
+                       set_config('jit_inline_above_cost', '0', true), set_config('jit_optimize_above_cost', '0', true)`;
+      return await withJitOff(async () => (await sql`${sql.unsafe(TX_SELECT)}
+        WHERE bt.company_id = ${f.c}::UUID AND bt.bank_account_id = ${f.bank}::UUID`) as Record<string, unknown>[]);
+    });
+    expect(performance.now() - started, 'the TX_SELECT read must not JIT-compile').toBeLessThan(JIT_FREE_READ_BUDGET_MS);
     const sqlBuckets = new Map((await pool.query(
       `SELECT bt.id, ${LINE_BUCKET_SQL} AS bucket FROM bank_transactions bt WHERE bt.company_id = $1 AND bt.bank_account_id = $2`,
       [f.c, f.bank])).rows.map((r) => [String(r.id), String(r.bucket)]));
