@@ -2,8 +2,9 @@ import { readRunComponents } from './payrollRecurringShareRead';
 import { shareBesideOnceOffResults } from './payrollRecurringShare';
 import { getTerminationDetails } from './payrollTerminationService';
 import { isoOfDate } from './payFrequencyPeriods';
-import { applyFringeBenefits, FringeBenefitConfigError, selectBenefit } from './fringeBenefits';
+import { applyFringeBenefits, FringeBenefitConfigError, selectBenefit, type FringeCadence } from './fringeBenefits';
 import { loadFringeBenefitsByEmployee, loadVehicleBenefitComponent } from './fringeBenefitService';
+import { loadVehicleLinesElsewhere, slotHolder, type VehicleLineElsewhere } from './vehicleSlotHeld';
 import { markNonCashEmployerBenefits } from './employerContributions';
 import { costPercentOfRfi } from './rfi';
 import { costDefinedBenefitFund } from './definedBenefitFund';
@@ -11,7 +12,7 @@ import { appendTerminationIfEndingThisPeriod, severanceOnlyComponents } from './
 import { loadRegularPayDirectives } from './payrollRunRegularDirective';
 import { assertRunKeepsItsDirectives } from './payrollRunDirectiveUses';
 import type { RegularPayDirectiveState } from './directiveRegularPay';
-import type { EmployeeComponent, PayrollEmployee, PayrollPeriod, ValidationResult } from './payrollTypes';
+import type { EmployeeComponent, PayFrequency, PayrollEmployee, PayrollPeriod, ValidationResult } from './payrollTypes';
 
 export type PreparedRunEmployee = {
   employee: PayrollEmployee;
@@ -28,15 +29,20 @@ export async function prepareRunComponents(args: {
   runId: string;
   period: PayrollPeriod;
   readDate: string;
+  /** The run's pay date (payDateOf: run_date, else period_end); null for a monthly run. A weekly vehicle's slot (FW1). */
+  payDate: string | null;
   population: Array<{ employee: PayrollEmployee; severanceOnly: boolean }>;
 }): Promise<PreparedRunEmployee[]> {
-  const { companyId, runId, period, readDate, population } = args;
+  const { companyId, runId, period, readDate, payDate, population } = args;
   const prepared: PreparedRunEmployee[] = [];
   const directives = await loadRegularPayDirectives(companyId, population.map(p => p.employee.id), period, runId);
   // An ever-approved run keeps every directive it was approved with: refused here, before the first write (DR round 3).
   await assertRunKeepsItsDirectives(companyId, runId, population, directives);
   const benefits = await loadFringeBenefitsByEmployee(companyId, population.map((p) => p.employee.id));
   const vehicleComponent = await loadVehicleBenefitComponent(companyId);
+  // FW1 round 3: the vehicle lines other runs already carry this tax year, so a pay-day slot is never carried twice.
+  const withVehicle = population.map((p) => p.employee.id).filter((id) => (benefits.get(id) ?? []).some((b) => b.kind === 'company_vehicle'));
+  const elsewhere = payDate && period.start ? await loadVehicleLinesElsewhere(companyId, runId, payDate, withVehicle) : new Map<string, VehicleLineElsewhere[]>();
   for (const { employee, severanceOnly: onlySeverance } of population) {
     const terminationWarnings: ValidationResult[] = [];
     // W29: a recurring earning starting or ending inside employment is paid its share of the period (payrollRecurringShareRead).
@@ -53,23 +59,46 @@ export async function prepareRunComponents(args: {
     prepared.push({
       employee, severanceOnly: onlySeverance, terminationWarnings,
       components: onlySeverance ? components
-        : withRfiCosted(withFringe(components, benefits.get(employee.id) ?? [], vehicleComponent, period, terminationWarnings), terminationWarnings),
+        : withRfiCosted(withFringe(components, benefits.get(employee.id) ?? [], vehicleComponent, period, terminationWarnings,
+          lineFringeCadence(employee, period, payDate, elsewhere.get(employee.id))), terminationWarnings),
       regularPayDirective: directives.get(employee.id) ?? { current: null, ended: null },
     });
   }
   return prepared;
 }
 
+/** A line's frequency for its fringe benefits (FW1): a run with its own dates pays its employees' frequency; else monthly. */
+export function lineFrequency(employee: PayrollEmployee, period: PayrollPeriod): PayFrequency {
+  return period.start && (employee.payFrequency === 'weekly' || employee.payFrequency === 'fortnightly') ? employee.payFrequency : 'monthly';
+}
+
+/**
+ * The line's fringe cadence (FW1): monthly, or its frequency with the run's pay date, which places the vehicle's slot,
+ * and the run already carrying that slot for the employee among `elsewhere` (round 3: the vehicle is then nil).
+ */
+export function lineFringeCadence(
+  employee: PayrollEmployee, period: PayrollPeriod, payDate: string | null, elsewhere: readonly VehicleLineElsewhere[] = [],
+): FringeCadence {
+  const frequency = lineFrequency(employee, period);
+  if (frequency === 'monthly') return { frequency };
+  // Unreachable today: payDateOf falls back to period.end and createPeriodRun always sets run_date; kept as a guard.
+  if (!payDate) throw new Error(`A ${frequency} run has no pay date: the vehicle's pay-day slot cannot be placed`);
+  const slotHeldBy = slotHolder(elsewhere, frequency, payDate);
+  return slotHeldBy ? { frequency, payDate, slotHeldBy } : { frequency, payDate };
+}
+
 /**
  * The employee's components with their fringe benefits applied (vehicle 3802, travel 3701 inclusion) and a 3810
  * earning marked non-cash. A benefit that cannot be shown is an error on the line (blocks approval), not a silent drop.
+ * `at`: a weekly or fortnightly line's vehicle is its pay-day slot's share of the year (FW1, fringeBenefits.vehiclePeriodBenefit).
  */
 export function withFringe(
   components: EmployeeComponent[], benefits: Parameters<typeof applyFringeBenefits>[1],
   vehicleComponent: Parameters<typeof applyFringeBenefits>[2], period: PayrollPeriod, warnings: ValidationResult[],
+  at: FringeCadence,
 ): EmployeeComponent[] {
   try {
-    return applyFringeBenefits(components, benefits, vehicleComponent, period);
+    return applyFringeBenefits(components, benefits, vehicleComponent, period, at);
   } catch (err) {
     if (!(err instanceof FringeBenefitConfigError)) throw err;
     warnings.push({ code: 'FRINGE_BENEFIT_NOT_APPLIED', severity: 'error', message: `${err.message}. The benefit was left off this line: fix it and recalculate.` });

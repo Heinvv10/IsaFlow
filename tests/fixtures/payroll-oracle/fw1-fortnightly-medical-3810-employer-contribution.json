@@ -1,0 +1,58 @@
+{
+  "id": "fw1-fortnightly-medical-3810-employer-contribution",
+  "source": "sars-guide:PAYE-GEN-01-G21 (2027) Rev 1 p. 11-12 (3810 deemed fees, s6A credit) and p. 4, p. 13; PAYE-GEN-01-G01-A02 Fortnightly Tax Deduction Tables 2027; PAYE-GEN-01-G02 Rev 16 p. 5-6",
+  "sourceRef": "https://www.sars.gov.za/wp-content/uploads/Ops/Guides/PAYE-GEN-01-G21-Guide-for-Employers-iro-Employees-Tax-for-2027-External-Guide.pdf ; https://www.sars.gov.za/wp-content/uploads/Docs/PAYE/Tables/tables2026/PAYE-GEN-01-G01-A02-Fortnightly-Tax-Deduction-Tables-2027-External-Annexure.pdf ; https://www.sars.gov.za/paye-gen-01-g02-guide-for-employers-in-respect-of-fringe-benefits-external-guide (Rev 16, 08-04-2026, sha256 228481ad...1888d)",
+  "notes": "FW1 (wave 7, W22 part 1). Fortnightly R14,000 salary; the employer pays R1,400 a fortnight to a medical scheme for the employee (3810, the period's amount: G02 Rev 16 p. 5-6, accrued at the intervals cash pay is). G21 (2027) Rev 1 p. 12: a taxable fringe benefit, deemed paid by the employee for the medical scheme fees tax credit. Under 65, the tax year's first fortnightly period (n = 1). Taxable 14,000 + 1,400 = 15,400.00; x 26 = 400,400.00; tax (G21 p. 4 brackets) = 85,361.0000; less R17 820 = 67,541.0000; / 26 = 2,597.7308. Medical credit (s6A, G21 p. 11: R376 a month for the member) a year = 4,512; for one fortnightly period x 1 / 26 (s6A is 'in respect of each month': R4,512 / 26) = 173.5385. PAYE = 2,597.7308 - 173.5385 = 2,424.1923 -> 2,424.19. UIF 1% of the salary = 140.00 each side; SDL 1% of the salary (the 3810 is not SDL-flagged) = 140.00. Net = R14,000 cash (the 3810 is non-cash) - 2,424.19 - 140.00 = 11,435.81. Hand-computed, not read from the engine.",
+  "input": {
+    "period": {
+      "year": 2026,
+      "month": 3,
+      "frequency": "fortnightly",
+      "periodStart": "2026-03-02",
+      "periodEnd": "2026-03-15",
+      "runKind": "regular"
+    },
+    "taxYear": 2027,
+    "employee": {
+      "dateOfBirth": "1986-01-01",
+      "startDate": "2020-03-01",
+      "taxStatus": "statutory",
+      "uifExcluded": false,
+      "medicalAidMainMember": true,
+      "medicalAidDependantsCount": 0,
+      "s18aReceiptHeld": false
+    },
+    "employerAnnualRemuneration": 10000000,
+    "components": [
+      {
+        "code": "3601",
+        "name": "Basic salary",
+        "type": "earning",
+        "amount": 14000,
+        "taxable": true,
+        "uif": true,
+        "sdl": true
+      },
+      {
+        "code": "3810",
+        "name": "Employer medical scheme contribution (non-cash)",
+        "type": "earning",
+        "amount": 1400,
+        "taxable": true,
+        "uif": false,
+        "sdl": false
+      }
+    ],
+    "unmodelled": {
+      "erMedicalContribution": 1400
+    }
+  },
+  "expected": {
+    "paye": 2424.19,
+    "uifEmployee": 140.0,
+    "uifEmployer": 140.0,
+    "sdl": 140.0,
+    "net": 11435.81
+  },
+  "expectedWarnings": []
+}

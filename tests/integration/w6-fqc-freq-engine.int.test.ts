@@ -121,8 +121,9 @@ describe('what a weekly run refuses this wave (payrollFrequencyGuard)', () => {
       const run = await weeklyRun(c, A, WEEKS[0]);
       const calc = await calculatePayrollRun(run, A.company).then(() => null, (e: unknown) => e as { code?: string; status?: number; message: string });
       const lines = Number((await c.query('SELECT COUNT(*) FROM payroll_run_lines WHERE run_id = $1', [run])).rows[0].count);
+      // Wave 7 FW1: a 3801 (the loan benefit) is the one fringe code a weekly employee still cannot be given (FW2).
       const medical = String((await c.query(
-        `INSERT INTO payroll_components (company_id, name, sars_source_code, component_type) VALUES ($1, 'Medical (employer)', '3810', 'earning') RETURNING id`,
+        `INSERT INTO payroll_components (company_id, name, sars_source_code, component_type) VALUES ($1, 'Loan benefit', '3801', 'earning') RETURNING id`,
         [A.company])).rows[0].id);
       const assigned = await assignComponentToEmployee(A.company, a.young, medical, 500, '2026-06-01', undefined, true,
         { userId: A.user, userEmail: null, channel: 'rest' } as never).then(() => null, (e: unknown) => e as { code?: string; status?: number });

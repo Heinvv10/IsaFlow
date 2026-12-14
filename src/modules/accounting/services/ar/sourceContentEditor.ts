@@ -9,8 +9,9 @@
  * the edit itself and ONLY when it changed what the document bills: the
  * customer, the date the invoice will carry, the totals and every line's
  * description, quantity, price, VAT rate, amount and account (and on a quote,
- * migration 1024: each line's VAT type and VAT, and amounts_are, which the
- * converted invoice carries as approval content, 1009). A notes-only
+ * migration 1024; on an order, migration 1064: each line's VAT type and VAT,
+ * and amounts_are, which the converted invoice carries as approval content,
+ * 1009). A notes-only
  * edit stamps nobody. Nothing is written at creation, so creating and
  * converting a quote (golden path a) touches no column migration 865 adds.
  *
@@ -39,9 +40,9 @@ async function fingerprint(companyId: string, source: PricedSource): Promise<str
       `) as Row[]
     : (await sql`
         SELECT md5(jsonb_build_array(so.customer_id, so.order_date, trim_scale(so.subtotal), trim_scale(so.tax_amount),
-          trim_scale(so.total_amount), COALESCE((
+          trim_scale(so.total_amount), so.amounts_are, COALESCE((
             SELECT jsonb_agg(jsonb_build_array(i.description, trim_scale(i.quantity), trim_scale(i.unit_price),
-                     trim_scale(i.tax_rate), trim_scale(i.line_total), i.gl_account_id)
+                     trim_scale(i.tax_rate), trim_scale(i.line_total), i.gl_account_id, i.vat_type, trim_scale(i.tax_amount))
                      ORDER BY i.line_number, i.description, i.quantity, i.unit_price, i.tax_rate, i.line_total, i.gl_account_id, i.id)
             FROM customer_sales_order_items i WHERE i.sales_order_id = so.id), '[]'::jsonb))::TEXT) AS f
         FROM customer_sales_orders so WHERE so.id = ${source.id}::UUID AND so.company_id = ${companyId}::UUID

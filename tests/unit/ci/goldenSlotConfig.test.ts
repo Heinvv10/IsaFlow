@@ -134,7 +134,8 @@ describe('assertGoTrueUrl', () => {
   it.each([
     ['unset', undefined],
     ['empty', ''],
-    ['another host', 'http://10.0.0.5:7770/auth/v1'],
+    ['another host', 'http://10.0.0.5:7791/auth/v1'],
+    ["production's shared GoTrue", 'http://100.96.203.105:7770/auth/v1'],
     ['another port (another stack)', 'http://100.96.203.105:7771/auth/v1'],
     ['a url that merely starts with it', `${EXPECTED_GOTRUE_URL}.evil.test`],
   ])('refuses %s', (_label, url) => {

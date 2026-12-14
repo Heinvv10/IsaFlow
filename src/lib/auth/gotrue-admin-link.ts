@@ -1,5 +1,6 @@
 // src/lib/auth/gotrue-admin-link.ts
 // Thin HTTP client for GoTrue's admin generate_link + verify endpoints.
+import { gotrueServiceKey } from './gotrueServiceKey';
 
 function gotrueUrl(path: string): string {
   const base = (process.env.GOTRUE_URL ?? '').replace(/\/+$/, '');
@@ -14,9 +15,7 @@ function anonKey(): string {
 }
 
 function serviceKey(): string {
-  const v = process.env.SUPABASE_SERVICE_ROLE_KEY;
-  if (!v) throw new Error('SUPABASE_SERVICE_ROLE_KEY is not set');
-  return v;
+  return gotrueServiceKey();
 }
 
 export class GotrueAdminLinkError extends Error {

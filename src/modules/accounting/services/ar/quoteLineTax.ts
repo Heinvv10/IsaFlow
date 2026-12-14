@@ -120,11 +120,14 @@ export async function quoteEditItemLines<L extends { description: string; quanti
 }
 
 const given = (v: unknown): boolean => v !== undefined && v !== null;
+/** The document priced, as its refusals name it: a quote, or a sales order (salesOrderLineVat prices its lines here). */
+export type PricedDocument = 'quote' | 'sales order';
 type QuoteVatParties = Awaited<ReturnType<typeof invoiceVatParties>>;
 
 /** Each line's type (or untyped for a non-vendor): the invoice contract, the legacy per-line rate read as a header rate. */
 async function resolveQuoteVat(
   companyId: string, parties: QuoteVatParties, quoteDate: string, lines: readonly QuoteVatLineIn[], kept: readonly (DocumentLineVatType | null)[] | undefined,
+  document: PricedDocument,
 ): Promise<ResolvedLineVat> {
   // One resolution per legacy rate (and one for the lines with none): each group's rate is that group's header rate.
   const groups = new Map<number | null, number[]>();
@@ -136,7 +139,7 @@ async function resolveQuoteVat(
   let typed = true;
   for (const [rate, idx] of groups) {
     const vat = await resolveInvoiceVatFor(companyId, parties, {
-      invoiceDate: quoteDate, headerTaxRate: rate ?? undefined, document: 'quote', label: (j) => `items[${idx[j]}]`,
+      invoiceDate: quoteDate, headerTaxRate: rate ?? undefined, document, label: (j) => `items[${idx[j]}]`,
       lines: idx.map((i) => ({ vatType: lines[i]!.vatType, itemId: lines[i]!.itemId })),
       kept: kept ? idx.map((i) => kept[i] ?? null) : undefined,
     });
@@ -154,7 +157,10 @@ export async function priceQuoteLines(companyId: string, args: {
   clientId: string | null; quoteDate: string; lines: readonly QuoteVatLineIn[]; amountsAre: unknown; stored?: StoredQuote;
   /** An edit's lines as SENT, before itemEditLines gave a line an identical stored line's item: what is matched. */
   sent?: readonly QuoteVatLineIn[];
+  /** Default 'quote'. */
+  document?: PricedDocument;
 }): Promise<PricedQuote> {
+  const doc = args.document ?? 'quote';
   const amountsAre = quoteAmountsAre(args.amountsAre);
   if (args.lines.some((l) => given(l.vatType)) && args.lines.some((l) => given(l.taxRate))) {
     throw new InvoiceLineVatRefusal('Send a vatType on each line or a taxRate, not both: the rate comes from the VAT type.');
@@ -174,16 +180,16 @@ export async function priceQuoteLines(companyId: string, args: {
   const parties = await invoiceVatParties(companyId, args.clientId);
   // A line whose saved type cannot be read (quoteEditLines: a zero-rated / exempt quote edited other than in place):
   // asked, not guessed. Not for a company not registered for VAT: its lines carry no type at all.
-  const unread = parties.registered && matched ? unmatchedVatProblem(sent, matched) : null;
+  const unread = parties.registered && matched ? unmatchedVatProblem(sent, matched, doc) : null;
   if (unread) throw new InvoiceLineVatRefusal(unread);
-  const vat = await resolveQuoteVat(companyId, parties, args.quoteDate, args.lines, matches && keptQuoteTypes(matches));
+  const vat = await resolveQuoteVat(companyId, parties, args.quoteDate, args.lines, matches && keptQuoteTypes(matches), doc);
   const priced = priceInvoiceVat(args.lines.map((l) => ({ quantity: Number(l.quantity), unitPrice: Number(l.unitPrice) })), vat, args.quoteDate, amountsAre);
   // numeric(15,2): priceInvoiceVat leaves a line past the column unpriced and carries it into the total.
-  if (!(Math.abs(priced.header.total) < 1e13)) throw new LineValidationError('The quote total is too large');
+  if (!(Math.abs(priced.header.total) < 1e13)) throw new LineValidationError(`The ${doc} total is too large`);
   const problem = typedLinesProblem(
     priced.lines.map((l) => ({ amount: l.amount, taxAmount: l.taxAmount, vatType: l.vatType, glAccountId: null, projectId: null })),
     { subtotal: priced.header.subtotal, taxAmount: priced.header.tax, totalAmount: priced.header.total, invoiceDate: args.quoteDate, amountsAre },
   );
-  if (problem) throw new InvoiceLineVatRefusal(`This quote could not be invoiced as priced: ${problem}`);
+  if (problem) throw new InvoiceLineVatRefusal(`This ${doc} could not be invoiced as priced: ${problem}`);
   return { ...priced, refs: lineRefs(args.lines, sent, matches) };
 }
