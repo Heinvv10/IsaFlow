@@ -158,6 +158,10 @@ const READ_BY_HAND = new Set([
   // gl_journal_entries and the three document tables). One column added, document_cancelled_at (NOT_MATERIAL); none renamed
   // or rebuilt, no dynamic SQL.
   '1018_ledger_column_immutability.sql',
+  // 1064 (2026-12-14, wave 7 AAb): EXECUTE only as GRANT EXECUTE ON FUNCTION and has_function_privilege(..., 'EXECUTE'); its
+  // one DDL on gl_journal_entries retypes content_authors uuid[] -> text[] (no column added, renamed or dropped). The
+  // frozen je.content_authors::TEXT renders identically for every stored value (a uuid's text is its lower-case spelling).
+  '1064_ap_ar_actor_columns_text.sql',
 ]);
 
 /** The columns a snapshot's canonical row freezes: what `je.` / `jl.` the row's jsonb_build_object reads. */

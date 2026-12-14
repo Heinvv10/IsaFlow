@@ -108,14 +108,15 @@ describe('writers of the content an invoice is converted from', () => {
     const workflow = text('src/modules/accounting/services/practice/practiceTimeEntryWorkflow.ts');
     expect(workflow).toMatch(/const srcAuthors = \(src\.content_authors \?\? \[\]\) as string\[\];/);
     expect(workflow).toMatch(
-      /CASE WHEN \$\{copiedBy\}::UUID IS DISTINCT FROM \$\{String\(src\.user_id\)\}::UUID\s+THEN approval_add_author\(\$\{srcAuthors\}::UUID\[\], \$\{copiedBy\}::UUID\) ELSE \$\{srcAuthors\}::UUID\[\] END/);
+      /CASE WHEN \$\{copiedBy\}::UUID IS DISTINCT FROM \$\{String\(src\.user_id\)\}::UUID\s+THEN approval_add_author\(\$\{srcAuthors\}::TEXT\[\], \$\{copiedBy\}\) ELSE \$\{srcAuthors\}::TEXT\[\] END/);
     expect(text('pages/api/accounting/practice/time-entries/duplicate.ts'))
       .toMatch(/duplicatePracticeEntry\(companyId, id, newDate, req\.user\.id\)/);
   });
 
+  // The acting user binds untyped since 1064 (wave 7 AAb): the author arrays are text[], any user id.
   it('every stamping writer goes through approval_add_author with the acting user', () => {
     for (const [rel, why] of Object.entries(STAMPS)) {
-      expect(text(rel), `${rel}: ${why}`).toMatch(/approval_add_author\(content_authors, \$\{(editedBy|by)\}::UUID\)/);
+      expect(text(rel), `${rel}: ${why}`).toMatch(/approval_add_author\(content_authors, \$\{(editedBy|by)\}\)/);
     }
   });
 });
