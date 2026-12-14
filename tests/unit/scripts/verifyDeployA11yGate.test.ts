@@ -10,11 +10,11 @@
 import { execFileSync, spawn } from 'node:child_process';
 import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer, type Server } from 'node:http';
-import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { devOnlySpecFiles } from '../../e2e/golden-paths/helpers/devOnlySpecs';
+import { listenOnDevPort } from '../../helpers/devPortServer';
 
 const GOLDEN_DIR = path.resolve(__dirname, '../../e2e/golden-paths');
 const EXCLUDED = devOnlySpecFiles(GOLDEN_DIR).map((f) => f.replace('.spec.ts', ''));
@@ -90,31 +90,36 @@ let server: Server | null = null;
 afterEach(() => new Promise<void>((resolve) => (server ? server.close(() => resolve()) : resolve())));
 
 /** What verify-deploy.sh handed the golden step: its arguments and the one variable the config reads. */
-async function goldenStep(): Promise<{ code: number | null; args: string[]; skipA11y: string; out: string }> {
+async function goldenStep(extra: Record<string, string> = {}): Promise<{
+  code: number | null; args: string[]; skipA11y: string; deploy: string[]; out: string;
+}> {
   // Answers step 1b as a healthy colour does: logged-out pages redirect to a relative /login.
   server = createServer((req, res) => {
     if (req.url !== '/api/health' && !req.headers.cookie) { res.statusCode = 307; res.setHeader('Location', '/login'); }
     else res.statusCode = 200;
     res.end('ok');
   });
-  await new Promise<void>((r) => server!.listen(0, '127.0.0.1', r));
-  const port = (server.address() as AddressInfo).port;
+  const port = await listenOnDevPort(server);
 
   const dir = mkdtempSync(path.join(tmpdir(), 'verify-deploy-'));
   const seen = path.join(dir, 'step.txt');
   const bun = path.join(dir, 'bun');
-  writeFileSync(bun, `#!/bin/bash\nif [[ "$*" == *test:e2e:golden* ]]; then { printf 'GOLDEN_SKIP_A11Y=%s\\n' "\${GOLDEN_SKIP_A11Y-<unset>}"; printf '%s\\n' "$@"; } > "${seen}"; fi\nexit 0\n`);
+  writeFileSync(bun, `#!/bin/bash\nif [[ "$*" == *test:e2e:golden* ]]; then { printf 'GOLDEN_SKIP_A11Y=%s\\n' "\${GOLDEN_SKIP_A11Y-<unset>}"; printf '%s\\n' "$@"; printf 'POST_DEPLOY=%s\\n' "\${GOLDEN_POST_DEPLOY-<unset>}"; printf 'DEPLOY_PORT=%s\\n' "\${GOLDEN_DEPLOY_PORT-<unset>}"; printf 'DEPLOY_RUN=%s\\n' "\${GOLDEN_DEPLOY_RUN-<unset>}"; } > "${seen}"; fi\nexit 0\n`);
   chmodSync(bun, 0o755);
 
   const env = { ...process.env, BUN: bun, VERIFY_SKIP_INTEGRITY: '1', E2E_ADMIN_EMAIL: 'e@x', E2E_ADMIN_PASSWORD: 'p' } as Record<string, string | undefined>;
   delete env.GOLDEN_SKIP_A11Y;
-  const child = spawn('bash', ['scripts/verify-deploy.sh', `http://127.0.0.1:${port}`], { env });
+  delete env.GOLDEN_POST_DEPLOY;
+  delete env.VERIFY_COLOUR_PORT;
+  delete env.VERIFY_DEPLOY_RUN;
+  Object.assign(env, extra);
+  const child = spawn('bash', ['scripts/verify-deploy.sh', `http://localhost:${port}`], { env });
   let out = '';
   child.stdout.on('data', (d) => { out += d; });
   child.stderr.on('data', (d) => { out += d; });
   const code = await new Promise<number | null>((r) => child.on('close', r));
   const lines = readFileSync(seen, 'utf8').split('\n').filter(Boolean);
-  return { code, skipA11y: lines[0]!.replace('GOLDEN_SKIP_A11Y=', ''), args: lines.slice(lines.indexOf('test:e2e:golden') + 1), out };
+  return { code, skipA11y: lines[0]!.replace('GOLDEN_SKIP_A11Y=', ''), args: lines.slice(lines.indexOf('test:e2e:golden') + 1, -3), deploy: lines.slice(-3), out };
 }
 
 /** A --require module that makes `@axe-core/playwright` fail to resolve, exactly as a missing package would. */
@@ -149,6 +154,69 @@ describe('verify-deploy.sh and the a11y gate', () => {
     expect(tests.length).toBeGreaterThanOrEqual(10); // one file left out, not the suite
     for (const p of PREFIX) expect(tests.some((l) => l.includes(p))).toBe(true);
   }, 90_000);
+
+  it('without a caller it passes no port or marker to a dev server, whatever the shell still holds', async () => {
+    const r = await goldenStep({ GOLDEN_DEPLOY_PORT: '3111', GOLDEN_DEPLOY_RUN: 'left-over', VERIFY_COLOUR_PORT: '3112', VERIFY_DEPLOY_RUN: 'x' });
+    expect(r.deploy).toEqual(['POST_DEPLOY=1', 'DEPLOY_PORT=', 'DEPLOY_RUN=']);
+  }, 90_000);
+
+  describe('a production colour (a fake curl and bun: nothing is sent to any server)', () => {
+    /** Runs the real script with a `curl` that answers like a healthy colour and records its calls, and a recording `bun`. */
+    async function against(url: string, extra: Record<string, string> = {}): Promise<{ code: number | null; out: string; curls: number; golden: string[] }> {
+      const dir = mkdtempSync(path.join(tmpdir(), 'verify-colour-'));
+      const curlLog = path.join(dir, 'curl.log');
+      const seen = path.join(dir, 'golden.txt');
+      const curl = path.join(dir, 'curl');
+      writeFileSync(curl, `#!/bin/bash\necho "$*" >> "${curlLog}"\ncase " $* " in *" -D "*) printf 'Location: /login\\r\\n';; *" -w "*) printf '200';; esac\nexit 0\n`);
+      const bun = path.join(dir, 'bun');
+      writeFileSync(bun, `#!/bin/bash\nif [[ "$*" == *test:e2e:golden* ]]; then { printf 'POST_DEPLOY=%s\\n' "\${GOLDEN_POST_DEPLOY-<unset>}"; printf 'DEPLOY_PORT=%s\\n' "\${GOLDEN_DEPLOY_PORT-<unset>}"; printf 'DEPLOY_RUN=%s\\n' "\${GOLDEN_DEPLOY_RUN-<unset>}"; } > "${seen}"; fi\nexit 0\n`);
+      for (const f of [curl, bun]) chmodSync(f, 0o755);
+      writeFileSync(curlLog, '');
+      const env = { ...process.env, PATH: `${dir}:${process.env.PATH}`, BUN: bun, VERIFY_SKIP_INTEGRITY: '1', VERIFY_CREDS_FILE: path.join(dir, 'none.env'), E2E_ADMIN_EMAIL: 'e@x', E2E_ADMIN_PASSWORD: 'p' } as Record<string, string | undefined>;
+      for (const k of ['GOLDEN_SKIP_A11Y', 'GOLDEN_POST_DEPLOY', 'GOLDEN_DEPLOY_PORT', 'GOLDEN_DEPLOY_RUN', 'VERIFY_COLOUR_PORT', 'VERIFY_DEPLOY_RUN']) delete env[k];
+      Object.assign(env, extra);
+      const child = spawn('bash', ['scripts/verify-deploy.sh', url], { env });
+      let out = '';
+      child.stdout.on('data', (d) => { out += d; });
+      child.stderr.on('data', (d) => { out += d; });
+      const code = await new Promise<number | null>((r) => child.on('close', r));
+      const curls = readFileSync(curlLog, 'utf8').split('\n').filter(Boolean).length;
+      let golden: string[] = [];
+      try { golden = readFileSync(seen, 'utf8').split('\n').filter(Boolean); } catch { /* the suite never ran */ }
+      return { code, out, curls, golden };
+    }
+
+    it.each(['3111', '3112'])('hands the golden setup the switch, the colour port and the run marker its caller set (%s)', async (port) => {
+      const r = await against(`http://localhost:${port}`, { VERIFY_COLOUR_PORT: port, VERIFY_DEPLOY_RUN: 'deploy:abc123' });
+      expect(r.out).toContain('OK: golden paths green');
+      expect(r.code).toBe(0);
+      expect(r.golden).toEqual(['POST_DEPLOY=1', `DEPLOY_PORT=${port}`, 'DEPLOY_RUN=deploy:abc123']);
+    }, 90_000);
+
+    it.each([
+      ['a colour with no caller', 'http://localhost:3111', {}],
+      ['a colour with only the port', 'http://localhost:3112', { VERIFY_COLOUR_PORT: '3112' }],
+      ['a colour with only the marker', 'http://localhost:3111', { VERIFY_DEPLOY_RUN: 'manual' }],
+      ['a colour named by the other colour\'s run', 'http://localhost:3112', { VERIFY_COLOUR_PORT: '3111', VERIFY_DEPLOY_RUN: 'deploy:x' }],
+      ['a leftover GOLDEN_ pair does not count', 'http://localhost:3111', { GOLDEN_DEPLOY_PORT: '3111', GOLDEN_DEPLOY_RUN: 'left-over' }],
+      ['nginx 3101', 'http://localhost:3101', { VERIFY_COLOUR_PORT: '3101', VERIFY_DEPLOY_RUN: 'x' }],
+      ['an IP', 'http://127.0.0.1:3111', { VERIFY_COLOUR_PORT: '3111', VERIFY_DEPLOY_RUN: 'x' }],
+      ['no port (80)', 'http://localhost', { VERIFY_COLOUR_PORT: '3111', VERIFY_DEPLOY_RUN: 'x' }],
+      ['https', 'https://localhost:3111', { VERIFY_COLOUR_PORT: '3111', VERIFY_DEPLOY_RUN: 'x' }],
+      ['a trailing path', 'http://localhost:3111/', { VERIFY_COLOUR_PORT: '3111', VERIFY_DEPLOY_RUN: 'x' }],
+      ['a look-alike host', 'http://localhost:3111@example.invalid', { VERIFY_COLOUR_PORT: '3111', VERIFY_DEPLOY_RUN: 'x' }],
+      ['the public host', 'https://app.isaflow.co.za', { VERIFY_COLOUR_PORT: '3111', VERIFY_DEPLOY_RUN: 'x' }],
+      ['a port outside dev', 'http://localhost:3800', {}],
+      ['a port below dev', 'http://localhost:3199', {}],
+    ] as Array<[string, string, Record<string, string>]>)('refuses %s before any request or login', async (_name, url, extra) => {
+      const r = await against(url, extra);
+      expect(r.code).toBe(1);
+      expect(r.out).toContain('FAIL:');
+      expect(r.curls).toBe(0);
+      expect(r.golden).toEqual([]);
+      expect(r.out).not.toContain('Health check');
+    }, 90_000);
+  });
 
   it('control: without the variable the spec IS loaded, and with axe unresolvable that crashes the listing', () => {
     expect(() => listTests({ GOLDEN_SKIP_A11Y: '' })).toThrow(/TRAP: Cannot find module '@axe-core\/playwright'/);
