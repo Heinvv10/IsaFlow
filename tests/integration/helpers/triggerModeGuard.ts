@@ -10,7 +10,9 @@
  * It also fails a file that leaves a trigger CREATED (new after the file) or MISSING (dropped by it): a drop-and-recreate in
  * another mode is a mode change on the same name and is caught as one. A suite that legitimately creates or drops
  * triggers on the shared database declares it with a comment, `// trigger-guard-allow: <why>`, anywhere in the test file;
- * only created / missing triggers are then let through, a changed mode never is. A missing trigger cannot be put back
+ * only created / missing triggers are then let through, a changed mode never is. The marker must sit in the TEST FILE
+ * itself (the guard reads that file's text), even when the triggers come from a shared helper. The guard is only meaningful
+ * one file at a time on a database, which is how the gate runs: files in parallel on one database would blame each other. A missing trigger cannot be put back
  * here, so it is reported as it is (and the next file in the shard runs without it).
  *
  * Gate only (CI_INTEGRATION_GATE=1: run.sh, one file at a time per shard database), as deployChecksGuard. The "before"
