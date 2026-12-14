@@ -1,6 +1,6 @@
 # Oracle diff: wave-7 FW2 (W22 part 2, regular-pay directives on weekly / fortnightly lines, PAYROLL_CALCULATION_VERSION 24)
 
-One row per case. "Before" is FW1's head `ae3eb89f58` (version 23, the base of this branch): its engine files
+One row per case. "Before" is master `b64882b4df` (version 23, FW1 #1973 merged): its engine files
 (`directiveRegularPay.ts`, `fringeBenefits.ts`, `payrollRunComponents.ts`, `payrollCalculationVersion.ts`) and its
 `oracleInput.ts` checked out over this branch's fixtures; "after" is this branch (version 24). Figures are `runCase`'s;
 only the asserted fields are printed. Delta = the sum over the asserted fields of |after − before|, in cents (n/a where
