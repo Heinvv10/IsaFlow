@@ -224,7 +224,7 @@ export function accumulateComponents(components: EmployeeComponent[]): Component
 function vehiclePeriodMessage(name: string, amount: number, v: NonNullable<EmployeeComponent['periodValue']>): string {
   let what: string;
   if (v.heldBy) {
-    what = `${name} is nil on this line: this is pay day ${v.slot} of the tax year, and ${v.heldBy.label} (run ${v.heldBy.runId}) `
+    what = `${name} is nil on this line: this is pay day ${v.slot} of the tax year, and ${v.heldBy.label} `
       + `already carries pay day ${v.slot}'s share of the twelve monthly values (${formatMoney(v.monthly)} each), so it is not counted twice. `;
   } else if (v.slot > v.periodsInYear) {
     what = `${name} is nil on this line: it is pay day ${v.slot} of the tax year, past its ${v.periodsInYear}, and the year's twelve monthly values `

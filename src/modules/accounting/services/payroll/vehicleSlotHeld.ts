@@ -9,6 +9,9 @@
  * same tax year and slot, whose line for the employee carries a vehicle period value above nil. Above nil, so the
  * first line to carry the slot keeps it when it is recalculated (the nil line does not hold it back). Read inside
  * calculate's company approval lock (lockCompanyPayrollApprovals), so two calculations cannot both take the slot.
+ * Matching is by slot and tax year, not by vehicle identity: right while an employee has one vehicle value at a time
+ * (selectBenefit), and a car changed inside a slot can only understate the year, never overstate it. Revisit this if
+ * several concurrent vehicles per employee are ever allowed.
  */
 import { sql } from '@/lib/neon';
 import type { DbRow, TxSql } from '@/lib/neon';
@@ -29,14 +32,13 @@ export interface VehicleLineElsewhere {
 export function slotHolder(lines: readonly VehicleLineElsewhere[], frequency: Frequency, payDate: string): SlotHolder | undefined {
   const year = taxYearStartOf(payDate);
   const slot = payDaySlot(frequency, payDate);
-  const hit = lines.find((l) => {
-    const paid = payDateOf({ end: l.periodEnd ?? undefined }, l.runDate);
-    return l.frequency === frequency && paid !== null && taxYearStartOf(paid) === year && payDaySlot(frequency, paid) === slot;
-  });
-  if (!hit) return undefined;
-  const paid = payDateOf({ end: hit.periodEnd ?? undefined }, hit.runDate)!;
-  const dates = hit.periodStart && hit.periodEnd ? `${formatDayRange(hit.periodStart, hit.periodEnd)}, ` : '';
-  return { runId: hit.runId, label: `the ${frequency} run for ${dates}paid ${formatPayDate(paid)}` };
+  const hit = lines
+    .map((line) => ({ line, paid: payDateOf({ end: line.periodEnd ?? undefined }, line.runDate) }))
+    .find(({ line, paid }) => line.frequency === frequency && paid !== null && taxYearStartOf(paid) === year && payDaySlot(frequency, paid) === slot);
+  if (!hit?.paid) return undefined;
+  const { line, paid } = hit;
+  const dates = line.periodStart && line.periodEnd ? `${formatDayRange(line.periodStart, line.periodEnd)}, ` : '';
+  return { runId: line.runId, label: `the ${frequency} run for ${dates}paid ${formatPayDate(paid)}` };
 }
 
 /**

@@ -217,7 +217,7 @@ describe('FW1: weekly and fortnightly lines cost fringe benefits', () => {
     });
     expect(got.lateFirst.item).toMatchObject({ amount: 0, payDaySlot: 52, monthlyValue: 14000, payDaySlotHeldBy: got.sunday });
     expect(got.lateFirst.msg).toBe(`Company car is nil on this line: this is pay day 52 of the tax year, and the weekly run for 15–21 Feb 2027, `
-      + `paid Sun 21 Feb 2027 (run ${got.sunday}) already carries pay day 52's share of the twelve monthly values (${formatMoney(14000)} each), `
+      + `paid Sun 21 Feb 2027 already carries pay day 52's share of the twelve monthly values (${formatMoney(14000)} each), `
       + 'so it is not counted twice. The Seventh Schedule (para 7(4)) values a company vehicle per month and SARS states no weekly or '
       + 'fortnightly figure, so this conversion is unverified: check it with your tax practitioner.');
     // C(52) - C(51) = 168 000 - 164 769.23: the holder keeps the slot when recalculated (a nil line holds nothing).
