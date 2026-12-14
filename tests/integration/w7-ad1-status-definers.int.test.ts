@@ -187,7 +187,7 @@ describe('privileges', () => {
     'payroll_run_delete_draft(uuid,uuid)', 'payroll_run_cancel_regular(uuid,uuid)'];
   const HELPERS = ['payroll_run_status_caller_bypasses()', 'payroll_run_status_assert_caller(uuid,text)', 'payroll_run_status_definer_enter()'];
 
-  it('EXECUTE: app_user on the definers only, PUBLIC on none; each definer registered with its hash, owned by migration_admin', async () => {
+  it('EXECUTE: app_user on the definers only, PUBLIC on none; each definer and helper registered with its hash, owned by migration_admin', async () => {
     for (const fn of [...DEFINERS, ...HELPERS]) {
       const q = (await a.pool.query(
         `SELECT has_function_privilege('app_user', $1, 'EXECUTE') AS app, has_function_privilege('public', $1, 'EXECUTE') AS pub,
@@ -195,7 +195,7 @@ describe('privileges', () => {
                 EXISTS (SELECT 1 FROM app_definer_reviews r WHERE r.signature = $2 AND r.body_md5 = app_definer_hash(p.oid)) AS registered
            FROM pg_proc p WHERE p.oid = $1::regprocedure`, [`public.${fn}`, fn])).rows[0]!;
       const isDefiner = DEFINERS.includes(fn);
-      expect({ fn, ...q }).toEqual({ fn, app: isDefiner, pub: false, owner: 'migration_admin', definer: isDefiner, registered: isDefiner });
+      expect({ fn, ...q }).toEqual({ fn, app: isDefiner, pub: false, owner: 'migration_admin', definer: isDefiner, registered: true });
     }
   });
 

@@ -38,8 +38,6 @@ beforeAll(async () => {
                       payable_account_id, created_by)
                     SELECT $1, $2, $3, 'maintenance', 'AD1', 'AD1 creditor', 1, '2040-01-01', g.id, $4
                       FROM gl_accounts g WHERE g.company_id = $2 AND g.account_type = 'liability' LIMIT 1`, [order, a.company, employee, a.admin]]]);
-  const modes = (await a.pool.query("SELECT tgname, tgenabled FROM pg_trigger WHERE tgname = ANY($1)", [Object.values(GUARDS)])).rows;
-  expect(modes.map((m) => m.tgenabled)).toEqual(['A', 'A']); // what unguarded() restores
 }, 240_000);
 afterAll(async () => {
   if (a) await unforge(a, forged);
@@ -71,14 +69,20 @@ const deduction = insert(`INSERT INTO payroll_garnishee_deductions (run_id, comp
 /**
  * A bank file and a payslip delivery are recorded only for an approved run at its approval (their guards fire even under
  * replica), and approving the base for a moment would stamp approval_evidence_at for good (1054). So the one guard is
- * switched off for the one INSERT and back on (ENABLE ALWAYS, as beforeAll found it) in the same transaction.
+ * switched off for the one INSERT and put back in the mode it was found in (ENABLE ALWAYS as migrated; a peer suite,
+ * w7-gc2-reapproval, leaves payroll_bank_files' at ENABLE), in the same transaction.
  */
 const GUARDS = { payroll_bank_files: 'payroll_bank_files_guard', payslip_deliveries: 'payslip_deliveries_guard' } as const;
-const unguarded = (table: keyof typeof GUARDS, text: string, extra: () => unknown[]) => (run: string) => forge(a, [
-  [`ALTER TABLE ${table} DISABLE TRIGGER ${GUARDS[table]}`, []],
-  [text, [run, ...extra()]],
-  [`ALTER TABLE ${table} ENABLE ALWAYS TRIGGER ${GUARDS[table]}`, []],
-]);
+const MODE: Record<string, string> = { A: 'ENABLE ALWAYS', O: 'ENABLE', R: 'ENABLE REPLICA', D: 'DISABLE' };
+const unguarded = (table: keyof typeof GUARDS, text: string, extra: () => unknown[]) => async (run: string) => {
+  const found = String((await a.pool.query('SELECT tgenabled FROM pg_trigger WHERE tgrelid = $1::regclass AND tgname = $2',
+    [table, GUARDS[table]])).rows[0]!.tgenabled);
+  await forge(a, [
+    [`ALTER TABLE ${table} DISABLE TRIGGER ${GUARDS[table]}`, []],
+    [text, [run, ...extra()]],
+    [`ALTER TABLE ${table} ${MODE[found]!} TRIGGER ${GUARDS[table]}`, []],
+  ]);
+};
 const bankFile = unguarded('payroll_bank_files', `INSERT INTO payroll_bank_files (run_id, company_id, sha256, line_count, total_cents, action_date, layout, created_by, run_approved_at)
   VALUES ($1, $2, $3, 1, 100, CURRENT_DATE, 'fnb_obe_2023_02', $4, now())`, () => [a.company, SHA, a.admin]);
 const delivery = unguarded('payslip_deliveries', `INSERT INTO payslip_deliveries (run_id, company_id, employee_id, sent_by, run_approved_at, recipient_email, pdf_sha256, status)
@@ -99,6 +103,7 @@ const CLAUSES: Array<[string, string, (run: string) => Promise<void>]> = [
   ['payroll_run_delete_draft', 'reopened_at', set('reopened_at')],
   ['payroll_run_delete_draft', 'approval_history', history],
   ['payroll_run_delete_draft', 'a line', line],
+  ['payroll_run_delete_draft', 'a loan instalment', loanPayment],
   ['payroll_run_delete_draft', 'a (rejected) approval request', request('rejected')],
   ['payroll_run_cancel_regular', 'approved_at', set('approved_at')],
   ['payroll_run_cancel_regular', 'approval_grandfathered_at', set('approval_grandfathered_at')],
@@ -108,6 +113,7 @@ const CLAUSES: Array<[string, string, (run: string) => Promise<void>]> = [
   ['payroll_run_cancel_regular', 'approval_history', history],
   ['payroll_run_cancel_regular', 'a journal', (run) => set('journal_entry_id', `'${journal}'::uuid`)(run)],
   ['payroll_run_cancel_regular', 'a line', line],
+  ['payroll_run_cancel_regular', 'an unreversed loan instalment', loanPayment],
   ['payroll_run_cancel_regular', 'a pending request', request('pending')],
   ['payroll_run_cancel_regular', 'an approved request', request('approved')],
   ['payroll_run_cancel_regular', 'a directive use', directiveUse],
@@ -210,6 +216,15 @@ describe('the caller\'s role, as the app reads it (M3)', () => {
     const user = await asRole(role);
     const run = await base('offcycle');
     await refused(a, run, 'SELECT * FROM payroll_run_reset_off_cycle_draft($1, $2)', [a.company, run], 'PR002', { user });
+  });
+
+  it.each([
+    ['payroll_run_cancel_regular', 'calculated'],
+    ['payroll_run_cancel_off_cycle', 'offcycle'],
+  ] as const)('%s: a manager is refused (PR002; the cancel route is owner or admin only)', async (definer, kind) => {
+    const user = await asRole('manager');
+    const run = await base(kind);
+    await refused(a, run, DEFINERS[definer]!.call, kind === 'offcycle' ? [a.company, run, user] : [a.company, run], 'PR002', { user });
   });
 
   it('a stored legacy accountant holding Payroll write calculates through the route as before (200, not a 403 or 500)', async () => {

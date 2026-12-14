@@ -12,8 +12,10 @@
 --     payroll_run_mark_paid           approved, with its approval stamp -> paid
 --     payroll_run_cancel_off_cycle    off-cycle draft | calculated, never approved, no lines -> cancelled
 --     payroll_run_reset_off_cycle_draft  off-cycle bonus draft | calculated, no lines, no pending request -> draft
---     payroll_run_delete_draft        a draft never calculated, approved or put up for approval -> deleted
---     payroll_run_cancel_regular      a calculated regular run with no approval evidence and no lines -> deleted
+--     payroll_run_delete_draft        a draft never calculated, approved or put up for approval, no loan instalment -> deleted
+--     payroll_run_cancel_regular      a calculated regular run with no approval evidence, lines or unreversed loan
+--                                     instalment -> deleted (payroll_loan_payments.run_id is ON DELETE SET NULL: an
+--                                     instalment left behind would be orphaned, not removed)
 --   Each writes exactly what the service's own statement wrote before (census, by statement, in the PR body).
 --   approved_taxed_employees is not written by payroll_run_reopen: reopenPayrollRun sets it in a separate statement
 --   just before (it is built from lineRemunerationBeforeDeductionsSql, which has one TypeScript source), and AD2
@@ -22,10 +24,11 @@
 --   Checks in SQL, before any write, in every definer (helpers below; none is executable by an app role):
 --     the caller: the JWT subject (auth.uid()) is set, the company is the session company (app.current_company_id()),
 --       and the subject is an owner, admin or manager of it (withWriteAccess's DEFAULT_WRITE_ROLES: every route and
---       MCP tool that reaches these writes is behind it; census in the PR). PR001 forged caller/company/actor,
---       PR002 role. A caller that bypasses RLS (a script, a migration, a fixture as the table owner: 872's exemption)
+--       MCP tool that reaches these writes is behind it; census in the PR), the stored role read as normalizeCompanyRole
+--       reads it; the two cancels owner or admin only, as their route. PR001 forged caller/company/actor, PR002 role. A caller that bypasses RLS (a script, a migration, a fixture as the table owner: 872's exemption)
 --       skips the caller checks only;
---     an actor column the caller names (prepared_by, approved_by, paid_by, cancelled_by) is the caller, except:
+--     an actor column the caller names (prepared_by, approved_by, paid_by, cancelled_by) is the caller (compared with
+--       IS DISTINCT FROM, so a missing session user never matches, whatever the helper does), except:
 --       prepared_by may be the run's creator (calculatePayrollRun falls back to created_by), and approved_by may be
 --       the person who decided the run's approved R-035 request for exactly this plan hash (readPayRunDecision);
 --     the state rule of the transition, read under a row lock: PR003 (the run is not this company's, or not in a
@@ -40,9 +43,16 @@
 --   back before it returns, and payroll_run_trusted_restore answers false while it is 'on'. Setting it can only take
 --   trust away, so a caller gains nothing by setting it too.
 --
+-- THE HELPERS ARE PINNED. The caller checks and the marker are SECURITY INVOKER helpers, and the triggers' trust is
+--   999x's payroll_run_trusted_restore: 930's registry hashed definers only, so a later migration could gut any of them
+--   with every definer's hash intact. Each gets an app_definer_reviews row, and app_pool_reach_violations() (1010d's,
+--   redefined here with one arm added) reports a registered SECURITY INVOKER function changed since its row.
+--
 -- BOUNDARY (872's): the caller checks read request.jwt.claims and app.current_company_id, ordinary GUCs; raw SQL as
 --   app_user can set them, or RESET ROLE from the login. This binds application code paths that did not choose their
---   own claims or role, not an attacker already running SQL (N3).
+--   own claims or role, not an attacker already running SQL (N3). For the same reason suspension, company standing,
+--   approve_withheld and the per-module permissions stay with the TypeScript gates (withAuth, withPayrollModule,
+--   withPayrollDetailAccess): re-deriving them here binds nothing an attacker in raw SQL could not set around.
 --
 -- OLD COLOUR: expand only. No privilege is revoked (AD2 revokes app_user's UPDATE of status / approval_history in a
 --   later release). The previous release keeps writing the table directly, as it does today; it never calls these
@@ -61,8 +71,10 @@
 --     'payroll_run_approve(uuid,uuid,text,text)', 'payroll_run_reopen(uuid,uuid)',
 --     'payroll_run_mark_paid(uuid,uuid,text,text,date)', 'payroll_run_cancel_off_cycle(uuid,uuid,text)',
 --     'payroll_run_reset_off_cycle_draft(uuid,uuid)', 'payroll_run_delete_draft(uuid,uuid)',
---     'payroll_run_cancel_regular(uuid,uuid)');
---   Then re-run 999x's CREATE OR REPLACE of payroll_run_trusted_restore (the body without the GUC clause).
+--     'payroll_run_cancel_regular(uuid,uuid)', 'payroll_run_status_assert_caller(uuid,text)',
+--     'payroll_run_status_caller_bypasses()', 'payroll_run_status_definer_enter()', 'payroll_run_trusted_restore(regclass)');
+--   Then re-run 999x's CREATE OR REPLACE of payroll_run_trusted_restore (the body without the GUC clause), and 1010d's
+--   CREATE OR REPLACE of app_pool_reach_violations().
 
 SET LOCAL lock_timeout = '5s';
 
@@ -115,7 +127,7 @@ BEGIN
     RAISE EXCEPTION 'payroll run status: only the signed-in user may change a pay run, for the session''s own company'
       USING ERRCODE = 'PR001';
   END IF;
-  IF p_actor IS NOT NULL AND pg_catalog.lower(p_actor) <> pg_catalog.lower(v_uid) THEN
+  IF p_actor IS NOT NULL AND pg_catalog.lower(p_actor) IS DISTINCT FROM pg_catalog.lower(v_uid) THEN
     RAISE EXCEPTION 'payroll run status: a pay run is changed in the name of the signed-in user only' USING ERRCODE = 'PR001';
   END IF;
   -- The role as the app reads it (normalizeCompanyRole, LEGACY_ROLE_MAP in src/lib/auth/companyRoles.ts): a stored legacy
@@ -163,7 +175,7 @@ BEGIN
       COALESCE(v.status, 'not found') USING ERRCODE = 'PR003';
   END IF;
   IF NOT public.payroll_run_status_caller_bypasses() AND p_prepared_by IS NOT NULL
-     AND pg_catalog.lower(p_prepared_by) <> pg_catalog.lower(auth.uid())
+     AND pg_catalog.lower(p_prepared_by) IS DISTINCT FROM pg_catalog.lower(auth.uid()) -- NULL-safe: no session user never matches
      AND pg_catalog.lower(p_prepared_by) IS DISTINCT FROM pg_catalog.lower(v.created_by) THEN
     RAISE EXCEPTION 'payroll_run_set_calculated: the preparer is the signed-in user or the run''s creator' USING ERRCODE = 'PR001';
   END IF;
@@ -198,7 +210,7 @@ BEGIN
   END IF;
   -- The header names who DECIDED: the caller, or the decider of the run's approved request for this exact plan.
   IF NOT public.payroll_run_status_caller_bypasses()
-     AND pg_catalog.lower(p_approved_by) <> pg_catalog.lower(auth.uid())
+     AND pg_catalog.lower(p_approved_by) IS DISTINCT FROM pg_catalog.lower(auth.uid()) -- NULL-safe: no session user never matches
      AND NOT EXISTS (SELECT 1 FROM public.approval_requests r
                       WHERE r.company_id = p_company AND r.document_type = 'pay_run' AND r.document_id = p_run
                         AND r.status = 'approved' AND r.document_digest = p_plan_hash
@@ -286,6 +298,12 @@ DECLARE
   v_was text := public.payroll_run_status_definer_enter();
 BEGIN
   PERFORM public.payroll_run_status_assert_caller(p_company, p_cancelled_by);
+  -- The cancel route is owner or admin only (pages/api/payroll/runs/[id]/cancel.ts); a manager passes the common check.
+  IF NOT public.payroll_run_status_caller_bypasses() AND NOT EXISTS (
+       SELECT 1 FROM public.company_users cu
+        WHERE cu.company_id = p_company AND cu.user_id = NULLIF(auth.uid(), '') AND cu.role::text IN ('owner', 'admin')) THEN
+    RAISE EXCEPTION 'Only an owner or admin can cancel a pay run.' USING ERRCODE = 'PR002';
+  END IF;
   SELECT h.* INTO v FROM public.payroll_run_headers h WHERE h.id = p_run AND h.company_id = p_company FOR UPDATE;
   IF NOT FOUND OR v.run_kind <> 'off_cycle' OR v.status NOT IN ('draft', 'calculated') OR v.journal_entry_id IS NOT NULL
      OR EXISTS (SELECT 1 FROM public.payroll_run_directive_uses d WHERE d.run_id = p_run AND d.company_id = p_company)
@@ -350,6 +368,7 @@ BEGIN
      OR num_nonnulls(v.approved_at, v.approval_grandfathered_at, v.approval_evidence_at, v.reopened_at) > 0
      OR NOT COALESCE(isempty(v.approval_history), true)
      OR EXISTS (SELECT 1 FROM public.payroll_run_lines l WHERE l.run_id = p_run)
+     OR EXISTS (SELECT 1 FROM public.payroll_loan_payments p WHERE p.run_id = p_run)
      OR EXISTS (SELECT 1 FROM public.approval_requests r WHERE r.company_id = p_company AND r.document_id = p_run) THEN
     RAISE EXCEPTION 'payroll_run_delete_draft: only a draft of this company never calculated, approved or put up for approval is deleted (it is %)',
       COALESCE(v.status, 'not found') USING ERRCODE = 'PR003';
@@ -370,12 +389,19 @@ DECLARE
   v_was text := public.payroll_run_status_definer_enter();
 BEGIN
   PERFORM public.payroll_run_status_assert_caller(p_company, NULL);
+  -- The cancel route is owner or admin only (pages/api/payroll/runs/[id]/cancel.ts); a manager passes the common check.
+  IF NOT public.payroll_run_status_caller_bypasses() AND NOT EXISTS (
+       SELECT 1 FROM public.company_users cu
+        WHERE cu.company_id = p_company AND cu.user_id = NULLIF(auth.uid(), '') AND cu.role::text IN ('owner', 'admin')) THEN
+    RAISE EXCEPTION 'Only an owner or admin can cancel a pay run.' USING ERRCODE = 'PR002';
+  END IF;
   SELECT h.* INTO v FROM public.payroll_run_headers h WHERE h.id = p_run AND h.company_id = p_company FOR UPDATE;
   IF NOT FOUND OR v.run_kind <> 'regular' OR v.status <> 'calculated' OR v.journal_entry_id IS NOT NULL
      OR num_nonnulls(v.approved_at, v.approval_grandfathered_at, v.approval_evidence_at, v.reopened_at,
                      v.lines_confirmed_at, v.paid_at) > 0
      OR NOT COALESCE(isempty(v.approval_history), true)
      OR EXISTS (SELECT 1 FROM public.payroll_run_lines l WHERE l.run_id = p_run)
+     OR EXISTS (SELECT 1 FROM public.payroll_loan_payments p WHERE p.run_id = p_run) -- not reversed (the service deletes each it reverses)
      OR EXISTS (SELECT 1 FROM public.approval_requests r WHERE r.company_id = p_company AND r.document_type = 'pay_run'
                   AND r.document_id = p_run AND r.status IN ('pending', 'approved'))
      OR EXISTS (SELECT 1 FROM public.payroll_run_directive_uses d WHERE d.run_id = p_run AND d.company_id = p_company)
@@ -454,15 +480,261 @@ SELECT v.sig, v.writes, public.app_definer_hash(v.fn::regprocedure)
     ('payroll_run_mark_paid(uuid,uuid,text,text,date)', 'public.payroll_run_mark_paid(uuid, uuid, text, text, date)',
      'payroll_run_headers: one approved run (approval on record) of the session company to paid, with paid_by (the caller), reference and date; 1053''s evidence trigger still binds; for a signed-in owner, admin or manager; nothing else'),
     ('payroll_run_cancel_off_cycle(uuid,uuid,text)', 'public.payroll_run_cancel_off_cycle(uuid, uuid, text)',
-     'payroll_run_headers: one never-approved off-cycle draft or calculated run of the session company with no lines to cancelled, totals zeroed, cancelled_by (the caller); reads directive uses, directive payments, loan payments, lines; for a signed-in owner, admin or manager; nothing else'),
+     'payroll_run_headers: one never-approved off-cycle draft or calculated run of the session company with no lines to cancelled, totals zeroed, cancelled_by (the caller); reads directive uses, directive payments, loan payments, lines; for a signed-in owner or admin; nothing else'),
     ('payroll_run_reset_off_cycle_draft(uuid,uuid)', 'public.payroll_run_reset_off_cycle_draft(uuid, uuid)',
      'payroll_run_headers: one off-cycle bonus draft or calculated run of the session company with no lines and no pending request back to draft, totals zeroed; for a signed-in owner, admin or manager; nothing else'),
     ('payroll_run_delete_draft(uuid,uuid)', 'public.payroll_run_delete_draft(uuid, uuid)',
-     'payroll_run_headers: DELETE of one draft of the session company never calculated, approved or put up for approval (1054 delete rules still bind); for a signed-in owner, admin or manager; nothing else'),
+     'payroll_run_headers: DELETE of one draft of the session company never calculated, approved or put up for approval, with no lines or loan instalments (1054 delete rules still bind); for a signed-in owner, admin or manager; nothing else'),
     ('payroll_run_cancel_regular(uuid,uuid)', 'public.payroll_run_cancel_regular(uuid, uuid)',
-     'payroll_run_headers: DELETE of one calculated regular run of the session company with no approval evidence, lines, deductions, bank files, payslip deliveries or open request (1054 delete rules still bind); for a signed-in owner, admin or manager; nothing else')
+     'payroll_run_headers: DELETE of one calculated regular run of the session company with no approval evidence, lines, loan instalments, deductions, bank files, payslip deliveries or open request (1054 delete rules still bind); for a signed-in owner or admin; nothing else')
   ) AS v(sig, fn, writes)
 ON CONFLICT (signature) DO UPDATE SET writes = EXCLUDED.writes, body_md5 = EXCLUDED.body_md5;
+
+-- ── 4b. The helpers the definers trust are pinned too (security review of #1974, L1) ──
+-- The caller checks and the marker live in SECURITY INVOKER helpers, and the triggers' trust in 999x's
+-- payroll_run_trusted_restore: a later CREATE OR REPLACE that guts any of them would leave every definer's hash intact. So
+-- they get rows too, and app_pool_reach_violations() (below) reports a registered SECURITY INVOKER function whose
+-- definition no longer matches its row, as it does a changed definer.
+INSERT INTO public.app_definer_reviews (signature, writes, body_md5)
+SELECT v.sig, v.writes, public.app_definer_hash(v.fn::regprocedure)
+  FROM (VALUES
+    ('payroll_run_status_assert_caller(uuid,text)', 'public.payroll_run_status_assert_caller(uuid, text)',
+     'nothing (SECURITY INVOKER helper of the 1063 definers: the session user, session company, actor and write role check)'),
+    ('payroll_run_status_caller_bypasses()', 'public.payroll_run_status_caller_bypasses()',
+     'nothing (SECURITY INVOKER helper of the 1063 definers: whether the calling role bypasses RLS)'),
+    ('payroll_run_status_definer_enter()', 'public.payroll_run_status_definer_enter()',
+     'the transaction-local setting app.payroll_run_status_definer only (SECURITY INVOKER helper of the 1063 definers: the marker)'),
+    ('payroll_run_trusted_restore(regclass)', 'public.payroll_run_trusted_restore(regclass)',
+     'nothing (SECURITY INVOKER: whether the payroll_run_headers triggers stand aside; never inside a 1063 definer)')
+  ) AS v(sig, fn, writes)
+ON CONFLICT (signature) DO UPDATE SET writes = EXCLUDED.writes, body_md5 = EXCLUDED.body_md5;
+
+-- ── 4c. app_pool_reach_violations() checks the registered helpers ─────────────
+-- 1010d's definition, every rule of 920-1010d kept as it is, plus one arm: a registered SECURITY INVOKER function whose
+-- definition (or owner) changed since its row. A migration that changes this function again keeps it.
+CREATE OR REPLACE FUNCTION public.app_pool_reach_violations()
+RETURNS SETOF text
+LANGUAGE sql
+STABLE
+SET search_path = pg_catalog, public, pg_temp
+AS $$
+  WITH reach AS (
+    SELECT r.oid, r.rolname FROM pg_catalog.pg_roles r
+     WHERE (pg_catalog.to_regrole('isaflow_app') IS NOT NULL AND pg_catalog.pg_has_role('isaflow_app', r.oid, 'MEMBER'))
+        OR (pg_catalog.to_regrole('isaflow_service') IS NOT NULL AND pg_catalog.pg_has_role('isaflow_service', r.oid, 'MEMBER'))
+  ),
+  -- 930 (and 932, 936, 937, 945, 946, 1010d): per table, the columns an app role may still INSERT or UPDATE, and
+  -- whether it may read and DELETE. Every other column privilege, DELETE where
+  -- not allowed, and TRUNCATE anywhere, is a violation.
+  rules (tbl, may_insert, may_update, may_read, may_delete) AS (VALUES
+    ('public.company_invitations',        '{}'::text[], '{}'::text[],                    true,  true),
+    ('public.company_users',              '{}',         '{}',                            true,  false),
+    ('public.personal_access_tokens',     '{}',         '{last_used_at,last_used_ip}',   true,  true),
+    ('public.oauth_apps',                 '{}',         '{}',                            true,  true),
+    ('public.oauth_authorisation_codes',  '{}',         '{}',                            true,  true),
+    ('public.oauth_authorisations',       '{}',         '{last_used_at,last_used_ip}',   true,  true),
+    ('public.capture_api_keys',           '{}',         '{last_used_at}',                true,  true),
+    ('public.auth_password_reset_tokens', '{}',         '{}',                            false, false),
+    ('public.password_reset_tokens',      '{}',         '{}',                            false, false),
+    ('public.admin_impersonation_stash',  '{}',         '{}',                            false, false),
+    ('public.matview_refresh_state',      '{}',         '{}',                            false, false),
+    ('public.app_definer_reviews',        '{}',         '{}',                            false, false),
+    ('public.waitlist_signups',
+     '{name,email,signup_type,company_name,practice_name,phone,annual_turnover_cents,ip,user_agent}',
+                                                        '{}',                            false, false),
+    -- 932: bureaus, their members and their client links are read-only to the app pools.
+    ('public.bureaus',                    '{}',         '{}',                            true,  false),
+    ('public.bureau_users',               '{}',         '{}',                            true,  false),
+    ('public.bureau_companies',           '{}',         '{}',                            true,  false),
+    ('public.bureau_audit_log',           '{}',         '{}',                            false, false),
+    -- 936: a company's standing and billing columns are not among them (the header).
+    ('public.companies',                  '{}',
+     '{
+      name,trading_name,registration_number,vat_number,tax_number,address_line1,address_line2,city,
+      province,postal_code,country,phone,email,website,logo_url,bank_name,bank_account_number,
+      bank_branch_code,bank_account_type,financial_year_start,vat_period,default_currency,
+      updated_at,logo_data,lockdown_enabled,lockdown_date,vat_system_type,entity_type,registered_name,
+      tax_office,contact_name,fax,mobile,physical_address_line1,physical_address_line2,physical_city,
+      physical_province,physical_postal_code,tax_practitioner_reg_number,tax_practitioner_name,
+      sars_contact_first_name,sars_contact_last_name,sars_contact_capacity,sars_contact_number,
+      sars_contact_telephone,logo_position,logo_on_emails,logo_on_portal,rounding_type,round_to_nearest,
+      qty_decimal_places,value_decimal_places,hours_decimal_places,cost_price_decimal_places,
+      selling_price_decimal_places,currency_symbol,date_format,email_use_for_communication,email_always_cc,
+      email_use_service_from,warn_duplicate_customer_ref,warn_duplicate_supplier_inv,
+      display_inactive_customers_processing,display_inactive_suppliers_processing,
+      display_inactive_customers_reports,display_inactive_suppliers_reports,use_inclusive_processing,
+      use_account_default_line_type,warn_item_qty_below_zero,block_item_qty_below_zero,warn_item_cost_zero,
+      warn_item_selling_below_cost,display_inactive_items_processing,display_inactive_items_reports,
+      sales_orders_reserve_qty,display_inactive_bundles,ageing_monthly,ageing_based_on,
+      vat_period_alignment,industry,business_structure,social_facebook,social_linkedin,social_x,
+      functional_currency,aging_basis,aging_period_type,aging_bucket1_days,aging_bucket2_days,
+      aging_bucket3_days,invoice_email_subject,invoice_email_body,quote_email_subject,quote_email_body,
+      statement_email_subject,statement_email_body,decimal_separator,thousands_separator,decimal_places,
+      invoice_logo_position,rounding_method,invoice_email_signature,quote_email_signature,
+      statement_email_signature,credit_note_email_signature,sales_order_email_signature,
+      recurring_invoice_email_signature,credit_note_email_subject,credit_note_email_body,
+      sales_order_email_subject,sales_order_email_body,recurring_invoice_email_subject,
+      recurring_invoice_email_body,portal_display_name,portal_tagline,portal_mode,
+      portal_show_account_balance,portal_show_transaction_history,portal_allow_payments,
+      portal_payment_instructions,portal_welcome_message,portal_primary_color,invoice_layout,quote_layout,
+      statement_layout,netcash_service_key,netcash_payouts_key,netcash_enabled,paye_reference_number,
+      sdl_reference_number,uif_reference_number,sic7_code,employee_count_beginning,employee_count_end,
+      shareholder_count,all_shareholders_are_directors,nature_of_business,registered_address,
+      chase_auto_send_enabled,chase_grace_days,whatsapp_chase_enabled,sars_km_rate,
+      share_anonymised_signals,annual_turnover_cents,primary_color,idle_timeout_minutes,
+      client_query_whatsapp,cipc_annual_return_submitted,cipc_annual_return_submitted_at,
+      require_project_on_cos,onboarding_request_key
+     }',
+                                                                                     true,  false),
+    -- 937: portal, share-link, audit-portal, capture-routing and bank-feed
+    -- credentials are written on migration_admin only; the stamps a bearer's
+    -- use writes stay.
+    ('public.portal_magic_links',         '{}',         '{}',                            false, false),
+    ('public.portal_contacts',            '{}',         '{}',                            true,  true),
+    ('public.portal_access',              '{}',         '{}',                            true,  true),
+    ('public.share_links',                '{}',         '{view_count,last_viewed_at}',   true,  true),
+    ('public.audit_portal_sessions',      '{}',         '{last_used_at,use_count}',      true,  true),
+    ('public.capture_whatsapp_claims',    '{}',         '{}',                            true,  true),
+    ('public.capture_inboxes',            '{}',         '{}',                            true,  true),
+    ('public.bank_feed_connections',      '{}',
+     '{last_sync_at,last_success_at,last_sync_status,last_sync_error,updated_at,last_scraper_version,scraper_version}',
+                                                                                         true,  true)
+,
+    -- 945: billing. What a plan, bundle or flag gives, which plan a company
+    -- is on, its charges and mandate, and its Flows are read-only to the app
+    -- pools; the writes run on migration_admin or platform_admin.
+    ('public.plans',                         '{}', '{}', true,  false),
+    ('public.plan_features',                 '{}', '{}', true,  false),
+    ('public.feature_flags',                 '{}', '{}', true,  false),
+    ('public.company_feature_overrides',     '{}', '{}', true,  false),
+    ('public.flow_bundles',                  '{}', '{}', true,  false),
+    ('public.flow_wallet',                   '{}', '{}', true,  false),
+    ('public.flow_ledger',                   '{}', '{}', true,  false),
+    ('public.flow_purchases',                '{}', '{}', true,  false),
+    ('public.subscriptions',                 '{}', '{}', true,  false),
+    ('public.subscription_charges',          '{}', '{}', true,  false),
+    ('public.subscription_mandates',         '{}', '{}', true,  false),
+    -- 945: a payment request's link is written once, at insert.
+    ('public.paystack_payment_requests',
+     '{id,company_id,purpose,customer_invoice_id,subscription_charge_id,flow_purchase_id,paystack_reference,paystack_access_code,paystack_transaction_id,authorization_url,amount_cents,currency,status,failure_reason,channel,payer_name,payer_email,created_at,updated_at,completed_at,mandate_id,portal_payment_link_id}',
+     '{status,completed_at,paystack_transaction_id,channel,failure_reason,paystack_access_code,authorization_url,updated_at}',
+                                                                  true,  false),
+    -- 946: a company's outbound routes, stamps included, are written on
+    -- migration_admin only; the app pools read them.
+    ('public.webhook_endpoints',       '{}', '{}', true,  false),
+    ('public.imap_mirror_connections', '{}', '{}', true,  false),
+    ('public.sent_mirror_connections', '{}', '{}', true,  false),
+    -- 1010d: a member's per-module permissions are written on migration_admin only (the write guard of 1010b stays as a second layer).
+    ('public.company_user_permissions', '{}', '{}', true,  false)
+  ),
+  -- 937: columns no app role may read on a table it otherwise reads.
+  unreadable (tbl, col) AS (VALUES
+    ('public.portal_access', 'password_hash'),
+    -- 945: what a charge or an auto top-up is made with.
+    ('public.flow_wallet', 'payment_method_token'),
+    ('public.subscription_mandates', 'paystack_authorization_code'),
+    ('public.subscription_mandates', 'paystack_customer_code'),
+    ('public.subscription_mandates', 'paystack_subscription_code'),
+    ('public.subscription_mandates', 'paystack_email_token'),
+    ('public.subscription_charges', 'paystack_authorization_code'),
+    ('public.paystack_payment_requests', 'paystack_authorization_code'),
+    ('public.paystack_payment_requests', 'paystack_customer_code')
+  ),
+  ruled AS (
+    SELECT pg_catalog.to_regclass(r.tbl) AS rel, r.* FROM rules r WHERE pg_catalog.to_regclass(r.tbl) IS NOT NULL
+  )
+  SELECT pg_catalog.format('%s (reachable from an app pool login) can %s users.email', reach.rolname, p.priv)
+    FROM reach CROSS JOIN (VALUES ('INSERT'), ('UPDATE')) p(priv)
+   WHERE pg_catalog.has_column_privilege(reach.oid, 'public.users', 'email', p.priv)
+  UNION ALL
+  SELECT pg_catalog.format('%s (reachable from an app pool login) can %s auth_email_verification_tokens', reach.rolname, p.priv)
+    FROM reach CROSS JOIN (VALUES ('SELECT'), ('INSERT'), ('UPDATE'), ('DELETE'), ('TRUNCATE')) p(priv)
+   -- SELECT, INSERT and UPDATE can also be granted per column: count those.
+   WHERE CASE WHEN p.priv IN ('SELECT', 'INSERT', 'UPDATE')
+              THEN pg_catalog.has_any_column_privilege(reach.oid, pg_catalog.to_regclass('public.auth_email_verification_tokens'), p.priv)
+              ELSE pg_catalog.has_table_privilege(reach.oid, pg_catalog.to_regclass('public.auth_email_verification_tokens'), p.priv) END
+  UNION ALL
+  SELECT pg_catalog.format('%s (reachable from an app pool login) can SELECT the materialized view %s', reach.rolname, c.oid::regclass)
+    FROM reach
+   CROSS JOIN pg_catalog.pg_class c
+    JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+   WHERE c.relkind = 'm' AND n.nspname IN ('public', 'auth', 'app', 'platform_shared')
+     AND pg_catalog.has_any_column_privilege(reach.oid, c.oid, 'SELECT')
+  UNION ALL
+  -- has_column_privilege counts table-level grants, PUBLIC and inherited roles.
+  SELECT pg_catalog.format('%s (reachable from an app pool login) can %s %s.%s', reach.rolname, p.priv, ruled.rel, a.attname)
+    FROM reach
+   CROSS JOIN ruled
+    JOIN pg_catalog.pg_attribute a ON a.attrelid = ruled.rel AND a.attnum > 0 AND NOT a.attisdropped
+   CROSS JOIN (VALUES ('INSERT'), ('UPDATE'), ('SELECT')) p(priv)
+   WHERE CASE p.priv WHEN 'INSERT' THEN NOT (a.attname::text = ANY (ruled.may_insert))
+                     WHEN 'UPDATE' THEN NOT (a.attname::text = ANY (ruled.may_update))
+                     ELSE NOT ruled.may_read END
+     AND pg_catalog.has_column_privilege(reach.oid, ruled.rel, a.attnum, p.priv)
+  UNION ALL
+  SELECT pg_catalog.format('%s (reachable from an app pool login) can %s %s', reach.rolname, p.priv, ruled.rel)
+    FROM reach
+   CROSS JOIN ruled
+   CROSS JOIN (VALUES ('DELETE'), ('TRUNCATE')) p(priv)
+   WHERE (p.priv = 'TRUNCATE' OR NOT ruled.may_delete)
+     AND pg_catalog.has_table_privilege(reach.oid, ruled.rel, p.priv)
+  UNION ALL
+  SELECT pg_catalog.format('%s (reachable from an app pool login) can SELECT %s.%s', reach.rolname, u.tbl, u.col)
+    FROM reach
+   CROSS JOIN unreadable u
+   WHERE pg_catalog.to_regclass(u.tbl) IS NOT NULL
+     AND pg_catalog.has_column_privilege(reach.oid, pg_catalog.to_regclass(u.tbl), u.col, 'SELECT')
+  UNION ALL
+  -- 932: TRIGGER on any table. A trigger an app role creates on a table the
+  -- migration_admin pool writes (bureau_companies, say) runs its function in
+  -- that pool's session, as migration_admin.
+  SELECT pg_catalog.format('%s (reachable from an app pool login) can TRIGGER %s', reach.rolname, c.oid::regclass)
+    FROM reach
+   CROSS JOIN pg_catalog.pg_class c
+    JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+   -- Views take INSTEAD OF triggers. A temporary table is its own session's (its
+   -- owner holds TRIGGER), and no other session writes it: not a violation, or any
+   -- session could stop every deploy with one CREATE TEMP TABLE.
+   WHERE c.relkind IN ('r', 'p', 'v', 'f') AND c.relpersistence <> 't'
+     AND n.nspname NOT IN ('pg_catalog', 'information_schema')
+     AND pg_catalog.has_table_privilege(reach.oid, c.oid, 'TRIGGER')
+  UNION ALL
+  -- A definer runs as its owner, so no privilege rule sees what it writes.
+  SELECT pg_catalog.format('%s is a SECURITY DEFINER function %s app_definer_reviews: review what it writes, then insert or update its row, with public.app_definer_hash(oid), in the migration that %s it',
+                           p.oid::regprocedure, CASE WHEN r.signature IS NULL THEN 'not in' ELSE 'changed since its row in' END,
+                           CASE WHEN r.signature IS NULL THEN 'creates' ELSE 'changes' END)
+    FROM pg_catalog.pg_proc p
+    JOIN pg_catalog.pg_namespace n ON n.oid = p.pronamespace
+    LEFT JOIN public.app_definer_reviews r ON r.signature = p.oid::regprocedure::text
+   WHERE p.prosecdef AND n.nspname NOT IN ('pg_catalog', 'information_schema')
+     AND r.body_md5 IS DISTINCT FROM public.app_definer_hash(p.oid)
+  UNION ALL
+  -- 1063: a SECURITY INVOKER function registered because a reviewed definer (or a trigger it must not escape) trusts it.
+  SELECT pg_catalog.format('%s is a reviewed helper changed since its row in app_definer_reviews: review it, then update its row, with public.app_definer_hash(oid), in the migration that changes it',
+                           p.oid::regprocedure)
+    FROM public.app_definer_reviews r
+    JOIN pg_catalog.pg_proc p ON p.oid = pg_catalog.to_regprocedure(r.signature)
+   WHERE NOT p.prosecdef AND r.body_md5 IS DISTINCT FROM public.app_definer_hash(p.oid)
+  UNION ALL
+  -- 945: an object an app role creates is found, by an unqualified name, ahead
+  -- of the real one: a temporary table outlives its transaction on a pooled
+  -- connection, so the next request on it reads (or writes) the attacker's.
+  SELECT pg_catalog.format('%s (reachable from an app pool login) can create %s objects in database %s', reach.rolname,
+                           CASE p.priv WHEN 'TEMPORARY' THEN 'temporary' ELSE 'schema' END, pg_catalog.current_database())
+    FROM reach CROSS JOIN (VALUES ('TEMPORARY'), ('CREATE')) p(priv)
+   WHERE pg_catalog.has_database_privilege(reach.oid, pg_catalog.current_database(), p.priv)
+  UNION ALL
+  SELECT pg_catalog.format('%s (reachable from an app pool login) can CREATE in schema %s', reach.rolname, n.nspname)
+    FROM reach
+   CROSS JOIN pg_catalog.pg_namespace n
+   WHERE n.nspname NOT LIKE 'pg\_%' AND n.nspname <> 'information_schema'
+     AND pg_catalog.has_schema_privilege(reach.oid, n.oid, 'CREATE')
+  UNION ALL
+  SELECT pg_catalog.format('%s has no row security', t.tbl)
+    FROM (VALUES ('waitlist_signups'), ('bureaus'), ('bureau_users'), ('bureau_companies')) t(tbl)
+   WHERE NOT COALESCE((SELECT c.relrowsecurity FROM pg_catalog.pg_class c
+                        WHERE c.oid = pg_catalog.to_regclass('public.' || t.tbl)), true)
+$$;
 
 -- ── 5. The halts: refuse to ship it any other way ────────────────────────────
 DO $$
@@ -506,6 +778,12 @@ BEGIN
       END IF;
     END IF;
   END LOOP;
+  IF (SELECT count(*) FROM public.app_definer_reviews r
+       WHERE r.signature IN ('payroll_run_status_assert_caller(uuid,text)', 'payroll_run_status_caller_bypasses()',
+                             'payroll_run_status_definer_enter()', 'payroll_run_trusted_restore(regclass)')
+         AND r.body_md5 = public.app_definer_hash(pg_catalog.to_regprocedure(r.signature))) <> 4 THEN
+    RAISE EXCEPTION '1063: the four helpers the definers trust must each hold an app_definer_reviews row with its hash';
+  END IF;
   IF v_n <> 11 THEN
     RAISE EXCEPTION '1063: expected 11 functions (8 definers, 3 helpers), found %', v_n;
   END IF;
@@ -525,7 +803,7 @@ END $$;
 DO $$
 DECLARE v text;
 BEGIN
-  FOR v IN SELECT x FROM public.app_pool_reach_violations() AS x WHERE x ~ 'payroll_run' ORDER BY 1 LOOP
+  FOR v IN SELECT x FROM public.app_pool_reach_violations() AS x WHERE x ~ 'payroll_run' OR x LIKE '%reviewed helper%' ORDER BY 1 LOOP
     RAISE EXCEPTION '1063: %', v;
   END LOOP;
 END $$;
