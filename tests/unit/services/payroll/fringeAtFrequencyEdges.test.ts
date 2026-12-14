@@ -2,18 +2,21 @@
  * FW1 (wave 7, W22 part 1) edges, review #1973 round 1: which frequency a run line costs its fringe benefits at
  * (lineFrequency), the vehicle on a 53rd weekly / 27th fortnightly pay day (ruling 9: x 52 / x 26 kept), a week that
  * crosses a month end, a benefit whose end is before its start, and a paid weekly run judged on its own dates when a
- * fringe record changes (fringeBenefitService.paidPeriodRefusal). No database.
+ * fringe record changes (fringeBenefitService.paidPeriodRefusal), and a defined-benefit factor row on a weekly line
+ * (definedBenefitFund, lifted by FW1's guard). No database.
  */
 import { describe, expect, it, vi } from 'vitest';
 
 vi.mock('@/lib/neon', () => ({ sql: vi.fn(), withTransaction: vi.fn() }));
 vi.mock('@/lib/logger', () => ({ log: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() } }));
 
-import { lineFrequency } from '@/modules/accounting/services/payroll/payrollRunComponents';
+import { lineFrequency, withRfiCosted } from '@/modules/accounting/services/payroll/payrollRunComponents';
+import { markNonCashEmployerBenefits } from '@/modules/accounting/services/payroll/employerContributions';
+import { calculatePayrollLine } from '@/modules/accounting/services/payroll/payrollCalculator';
 import { applyFringeBenefits, benefitDaysInPeriod, selectBenefit, type FringeBenefit } from '@/modules/accounting/services/payroll/fringeBenefits';
 import { createFringeBenefit, FringeBenefitRefused, paidPeriodRefusal, runPeriod } from '@/modules/accounting/services/payroll/fringeBenefitService';
 import type { PaidPeriod } from '@/modules/accounting/services/payroll/payrollComponentPaidMonths';
-import type { EmployeeComponent, PayrollComponent, PayrollEmployee, PayrollPeriod } from '@/modules/accounting/services/payroll/payrollTypes';
+import type { EmployeeComponent, PayrollComponent, PayrollEmployee, PayrollPeriod, ValidationResult } from '@/modules/accounting/services/payroll/payrollTypes';
 
 const earning = (code: string): PayrollComponent => ({
   id: `c-${code}`, name: `Earning ${code}`, sarsSourceCode: code, componentType: 'earning', isTaxable: true, isUifApplicable: true, isSdlApplicable: true,
@@ -102,5 +105,41 @@ describe('a fringe change against a paid weekly run is judged on the run\'s date
   it('a change from the day after the paid week is allowed, though the paid April month would refuse it', () => {
     expect(paidPeriodRefusal([paidWeek], '2026-04-06', null)).toBeNull();
     expect(paidPeriodRefusal([paidApril], '2026-04-06', null)).toMatch(/^2026-04 is already paid/);
+  });
+});
+
+describe('a defined-benefit fund factor row on a weekly / fortnightly line: X = A x B - C on the period\'s own RFI (para 12D(3), UNVERIFIED form)', () => {
+  // Since FW1 the guard lets a weekly / fortnightly employee have a 3817 / 3825 factor row. A, B and C are the period's:
+  // B the week's (fortnight's) RFI, C the week's own 4001; the employer's payment is the week's too. Nothing is converted.
+  const comp = (code: string, over: Partial<PayrollComponent> = {}): PayrollComponent => ({ ...earning(code), isUifApplicable: false, ...over });
+  const weekSalary: EmployeeComponent = { component: comp('3601', { isUifApplicable: true, countsAsRfi: true }), amount: 5000 };
+  const own4001 = (n: number): EmployeeComponent => ({ component: comp('4001', { componentType: 'deduction', isSdlApplicable: false }), amount: n, dbFundMemberContribution: true });
+  const db3817: EmployeeComponent = { component: comp('3817'), amount: 700, dbMemberCategoryFactor: 0.12 };
+  const assemble = (c: EmployeeComponent[], w: ValidationResult[] = []) => withRfiCosted(markNonCashEmployerBenefits(c), w);
+
+  it('weekly: 0.12 x R5 000 - R375 = R225 a week, the employer\'s R700 kept apart', () => {
+    const warnings: ValidationResult[] = [];
+    const out = assemble([weekSalary, own4001(375), db3817], warnings);
+    expect(out[2]).toMatchObject({ amount: 225, isNonCash: true, rfiBase: 5000, dbEmployeeContribution: 375, dbEmployerContribution: 700 });
+    expect(warnings.map((w) => w.code)).toEqual(['DB_FUND_FACTOR_UNVERIFIED']);
+  });
+
+  it('fortnightly: 0.12 x R10 000 - R750 = R450 a fortnight', () => {
+    const out = assemble([{ ...weekSalary, amount: 10000 }, own4001(750), { ...db3817, amount: 1400 }]);
+    expect(out[2]).toMatchObject({ amount: 450, rfiBase: 10000, dbEmployeeContribution: 750, dbEmployerContribution: 1400 });
+  });
+
+  it('the weekly line: X taxed as a non-cash 3817 and deemed into s11F beside C (hand figure, 2027 tables)', () => {
+    // Taxable 5 000 + 225 = 5 225 a week; AE x 52 = 271 700. s11F: (375 + 225) x 52 = 31 200 (under 27.5% x 271 700 = 74 717.50).
+    // 271 700 - 31 200 = 240 500 at 18% = 43 290 - R17 820 primary rebate = 25 470 / 52 = 489.8077 -> 489.81 (n = 1).
+    // UIF 1% x 5 225 = 52.25 (a fund benefit is UIF- and SDL-leviable, RF: employerContributions.markNonCashEmployerBenefits).
+    // Net = 5 000 - 375 - 489.81 - 52.25 = 4 082.94 (the 3817 is non-cash). No medical aid, so no credit.
+    const result = calculatePayrollLine({
+      employee: { ...employee('weekly'), medicalAidMainMember: false }, components: assemble([weekSalary, own4001(375), db3817]),
+      period: WEEK, taxYear: 2027, annualPayrollEstimate: 10_000_000,
+      cadence: { frequency: 'weekly', periodStart: WEEK.start!, periodEnd: WEEK.end!, uifMonthToDate: 0, etiMonthToDate: null },
+    });
+    expect([result.paye.monthlyPaye, result.uif.employeeContribution, result.netPay]).toEqual([489.81, 52.25, 4082.94]);
+    expect(result.retirementDeduction).toBe(600); // (C 375 + X 225) deemed into s11F for the week
   });
 });

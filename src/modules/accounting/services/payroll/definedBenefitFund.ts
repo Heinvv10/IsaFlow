@@ -80,9 +80,9 @@ export function dbFactorRefusal(a: { componentType: string; code: string; factor
     return 'This component was created as a defined-contribution fund: its benefit is the contribution itself (para 12D(2)), so it takes no factor.';
   }
   if (!Number.isFinite(a.amount) || a.amount < 0) {
-    return 'amount is what the employer pays the fund each month (0 or more); the run values the taxable benefit from the factor.';
+    return 'amount is what the employer pays the fund each pay period (0 or more: a month, or a week or fortnight for weekly or fortnightly staff); the run values the taxable benefit from the factor.';
   }
-  if (!a.isRecurring) return 'A defined-benefit factor must be recurring: the fund applies it every month.';
+  if (!a.isRecurring) return 'A defined-benefit factor must be recurring: the fund applies it every pay period.';
   return null;
 }
 
