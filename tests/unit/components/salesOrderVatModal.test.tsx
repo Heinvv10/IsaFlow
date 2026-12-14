@@ -125,3 +125,18 @@ it('CREATE: Save is held while the picked customer\'s VAT default is read, then 
   await create();
   expect((await sent()).items[0]!.vat_type).toBe('exempt');
 });
+
+it('No VAT with the customer read failing: Save is not held (a non-vendor\'s lines carry no type), tax_rate 0 sent', async () => {
+  vi.mocked(apiFetch).mockImplementation(async (url, init) => {
+    if (init?.method === 'POST') return json({ success: true, data: {} });
+    if (/customers\?id=/.test(String(url))) return json({ success: false, error: { message: 'boom' } }, 500);
+    if (String(url).startsWith('/api/accounting/customers')) return json({ success: true, data: CUSTOMERS });
+    return json({ success: true, data: { orders: [], total: 0 } });
+  });
+  renderPage('none');
+  await openAndFill('2', '10');
+  await create();
+  const body = await sent();
+  expect(body.items.map((l) => [l.tax_rate, 'vat_type' in l])).toEqual([[0, false]]);
+  expect(screen.queryByText(/Pick a VAT type/)).toBeNull();
+});

@@ -46,8 +46,9 @@ export function SalesOrderModal({ order, onClose, onSaved }: Props) {
   const [held, setHeld] = useState(false);
   const dates = useDateGate();
   // The picked customer's VAT default from its OWN record (the single-customer GET), not the list, which holds only the
-  // first 200 customers and may fail. Save waits while it is read; read as unknown (failed), a line that follows the
-  // default is sent with no type, so the server applies the customer's default (review round 2, M2).
+  // first 200 customers and may fail. Save waits while it is read; read as unknown (failed), a new line with no type of
+  // its own shows unset ("Choose…") and Save is held until the user picks its type (followsUnknownDefault, rounds 2-4).
+  // A company not registered for VAT ('none') has no types, so nothing is held.
   const lookup = useCustomerLookup(form.customer_id, 'Could not read the customer\'s VAT default');
   const defaultUnknown = Boolean(form.customer_id) && !lookup.pending && lookup.defaults?.known !== true;
   const customerVat = lookup.defaults?.known ? lookup.defaults.vatType : null;

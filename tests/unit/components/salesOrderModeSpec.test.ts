@@ -146,4 +146,10 @@ describe('review round 2', () => {
     const ok = orderBody(form, picked, 'exclusive', lineVatTypes(picked, null), { defaultUnknown: true });
     expect('body' in ok && ok.body.items[2]!.vat_type).toBe('standard');
   });
+
+  it('round 5: a company not registered for VAT (No VAT) is never held for an unknown customer default: its lines carry no type', () => {
+    const built = orderBody(form, [mk(1, 10)], 'none', [null], { defaultUnknown: true });
+    if ('problem' in built) throw new Error(built.problem);
+    expect(built.body.items).toEqual([{ description: 'L0', quantity: 1, unit_price: 10, lineNo: 1, tax_rate: 0 }]);
+  });
 });
