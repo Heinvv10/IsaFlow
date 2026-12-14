@@ -11,9 +11,9 @@
  *       - assertFrequencyChangeAllowed: a final line this tax year at another frequency (409, change at the start of a
  *         tax year), or a non-cancelled run of another frequency that already pays the employee this month (409
  *         PAY_PERIOD_OVERLAP);
- *       - weekly or fortnightly: unsupportedTerms, the terms calculate cannot cost (a fringe benefit,
- *         a 38xx or 3701 component, a percent-of-RFI row, an active loan, a regular-pay directive), in force from today
- *         (400; Hein ruling §0a.11).
+ *       - weekly or fortnightly: unsupportedTerms, the terms calculate cannot cost (a 3801 loan benefit component, an
+ *         active loan, a regular-pay directive), in force from today (400; Hein ruling §0a.11). Fringe benefits are
+ *         costed per period since wave 7 FW1.
  * Each change writes one audit_log `update` row; the value already on file writes nothing.
  */
 import { sql, withTransaction } from '@/lib/neon';
@@ -37,9 +37,9 @@ export class EmployeePayFrequencyForbidden extends Error {
 
 const has = (v: unknown) => Array.isArray(v) && v.length > 0;
 
-/** unsupportedTerms' row in plain words: 'a fringe benefit', 'an active loan', 'a regular-pay tax directive'. */
+/** unsupportedTerms' row in plain words: 'a 3801 loan benefit', 'an active loan', 'a regular-pay tax directive'. */
 function termsWords(row: DbRow): string[] {
-  return [has(row.fringe) && 'a fringe benefit', has(row.loans) && 'an active loan', has(row.directives) && 'a regular-pay tax directive']
+  return [has(row.loan_benefit) && 'a 3801 loan benefit', has(row.loans) && 'an active loan', has(row.directives) && 'a regular-pay tax directive']
     .filter((x): x is string => typeof x === 'string');
 }
 

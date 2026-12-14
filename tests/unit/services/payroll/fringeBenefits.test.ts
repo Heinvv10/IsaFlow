@@ -60,34 +60,34 @@ describe('applyFringeBenefits', () => {
   const base: EmployeeComponent[] = [{ component: earning('3601', { isUifApplicable: true }), amount: 40000 }];
 
   it('injects a non-cash 3802 at the monthly benefit with the 80% PAYE rate', () => {
-    const out = applyFringeBenefits(base, [vehicle()], earning('3802'), period);
+    const out = applyFringeBenefits(base, [vehicle()], earning('3802'), period, { frequency: 'monthly' });
     expect(out).toHaveLength(2);
     expect(out[1]).toMatchObject({ amount: 14000, isNonCash: true, payeInclusionRate: 0.8 });
     expect(out[1]?.component.sarsSourceCode).toBe('3802');
   });
   it('maintenance plan and 80% business use: 13 000 at the 20% rate', () => {
-    const out = applyFringeBenefits(base, [vehicle({ maintenancePlan: true, businessUseAtLeast80: true })], earning('3802'), period);
+    const out = applyFringeBenefits(base, [vehicle({ maintenancePlan: true, businessUseAtLeast80: true })], earning('3802'), period, { frequency: 'monthly' });
     expect(out[1]).toMatchObject({ amount: 13000, isNonCash: true, payeInclusionRate: 0.2 });
   });
   it('a vehicle record with no 3802 earning component is refused, never silently dropped', () => {
-    expect(() => applyFringeBenefits(base, [vehicle()], null, period)).toThrow(FringeBenefitConfigError);
+    expect(() => applyFringeBenefits(base, [vehicle()], null, period, { frequency: 'monthly' })).toThrow(FringeBenefitConfigError);
   });
   it('an assigned 3802 earning beside a vehicle record is refused (double-counted otherwise)', () => {
     const both: EmployeeComponent[] = [...base, { component: earning('3802'), amount: 14000 }];
-    expect(() => applyFringeBenefits(both, [vehicle()], earning('3802'), period)).toThrow(/already/);
+    expect(() => applyFringeBenefits(both, [vehicle()], earning('3802'), period, { frequency: 'monthly' })).toThrow(/already/);
   });
   it('travel 3701 takes 80% by default and 20% with the business-use flag', () => {
     const withTravel: EmployeeComponent[] = [...base, { component: earning('3701'), amount: 5000 }];
-    expect(applyFringeBenefits(withTravel, [travel()], null, period)[1]?.payeInclusionRate).toBe(0.8);
-    expect(applyFringeBenefits(withTravel, [travel({ businessUseAtLeast80: true })], null, period)[1]?.payeInclusionRate).toBe(0.2);
+    expect(applyFringeBenefits(withTravel, [travel()], null, period, { frequency: 'monthly' })[1]?.payeInclusionRate).toBe(0.8);
+    expect(applyFringeBenefits(withTravel, [travel({ businessUseAtLeast80: true })], null, period, { frequency: 'monthly' })[1]?.payeInclusionRate).toBe(0.2);
   });
   it('a benefit outside the period changes nothing', () => {
-    const out = applyFringeBenefits(base, [vehicle({ effectiveTo: '2026-02-28' })], earning('3802'), period);
+    const out = applyFringeBenefits(base, [vehicle({ effectiveTo: '2026-02-28' })], earning('3802'), period, { frequency: 'monthly' });
     expect(out).toEqual(base);
   });
   it('does not mutate its input', () => {
     const withTravel: EmployeeComponent[] = [...base, { component: earning('3701'), amount: 5000 }];
-    applyFringeBenefits(withTravel, [travel()], null, period);
+    applyFringeBenefits(withTravel, [travel()], null, period, { frequency: 'monthly' });
     expect(withTravel[1]).not.toHaveProperty('payeInclusionRate');
   });
 });
@@ -103,7 +103,7 @@ describe('one benefit per kind per month: the row with the most days, a tie to t
   });
   it('a car swapped on 06-15 / 06-16 ties 15 days each: the later car decides, one 3802, no refusal', () => {
     expect(selectBenefit([carA, carB], 'company_vehicle', june)?.id).toBe('B');
-    const out = applyFringeBenefits([{ component: earning('3601'), amount: 40000 }], [carA, carB], earning('3802'), june);
+    const out = applyFringeBenefits([{ component: earning('3601'), amount: 40000 }], [carA, carB], earning('3802'), june, { frequency: 'monthly' });
     expect(out.filter((c) => c.component.sarsSourceCode === '3802')).toHaveLength(1);
     expect(out[1]?.amount).toBe(vehicleMonthlyBenefit(500000, false));
   });
@@ -113,7 +113,7 @@ describe('one benefit per kind per month: the row with the most days, a tie to t
   it('a business-use flag changed mid-month: the row with the most days sets the rate', () => {
     const before = travel({ id: 't1', effectiveTo: '2026-06-09', businessUseAtLeast80: false });
     const after = travel({ id: 't2', effectiveFrom: '2026-06-10', businessUseAtLeast80: true });
-    const out = applyFringeBenefits([{ component: earning('3701'), amount: 5000 }], [before, after], null, june);
+    const out = applyFringeBenefits([{ component: earning('3701'), amount: 5000 }], [before, after], null, june, { frequency: 'monthly' });
     expect(out[0]?.payeInclusionRate).toBe(0.2);
   });
 });
@@ -126,7 +126,7 @@ describe('the implicit default competes for the days no row covers (travel at 80
     expect(selectBenefit([gross({ effectiveFrom: '2026-11-01' })], 'medical_gross_up', { year: 2026, month: 11 })?.id).toBe('g');
   });
   it('the first business-use travel record from 06-25 leaves June at 80%', () => {
-    const out = applyFringeBenefits([{ component: earning('3701'), amount: 5000 }], [travel({ effectiveFrom: '2026-06-25', businessUseAtLeast80: true })], null, { year: 2026, month: 6 });
+    const out = applyFringeBenefits([{ component: earning('3701'), amount: 5000 }], [travel({ effectiveFrom: '2026-06-25', businessUseAtLeast80: true })], null, { year: 2026, month: 6 }, { frequency: 'monthly' });
     expect(out[0]?.payeInclusionRate).toBeUndefined();
   });
   it('a record covering exactly half and the month end decides; a record that ends at half does not', () => {
