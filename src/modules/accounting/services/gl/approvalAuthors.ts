@@ -111,10 +111,12 @@ async function approversLeft(companyId: string, decidedBy: string, requester: st
     SELECT m.user_id, m.role, m.is_active, m.status, m.suspended_at
     FROM approval_company_other_members(${companyId}::UUID, ${decidedBy}::TEXT) m
   `) as MemberRow[];
-  const able = members.filter((m) => isActiveUserAccount(m) && qualifies(String(m.role)) && !authors.has(String(m.user_id)));
+  // Lower case on both sides (AAb, 1064): the authors and requester arrive lowered (approvalAuthority).
+  const id = (m: MemberRow) => String(m.user_id).toLowerCase();
+  const able = members.filter((m) => isActiveUserAccount(m) && qualifies(String(m.role)) && !authors.has(id(m)));
   return {
-    eligible: able.filter((m) => String(m.user_id) !== requester).length,
-    requesterCould: able.some((m) => String(m.user_id) === requester),
+    eligible: able.filter((m) => id(m) !== requester).length,
+    requesterCould: able.some((m) => id(m) === requester),
     // assertMayDecide's sole-approver test: any OTHER active member of the rank, author or not.
     anyOtherOfRank: members.some((m) => isActiveUserAccount(m) && qualifies(String(m.role))),
   };
@@ -128,8 +130,8 @@ export async function contentAuthorRefusal(companyId: string, decidedBy: string,
       ? 'You cannot approve an approval request you raised for an earlier version of this document'
       : null;
   }
-  const authors = new Set([...facts.liveAuthors, ...facts.snapshotAuthors]);
-  if (!authors.has(decidedBy)) return null;
+  const authors = new Set([...facts.liveAuthors, ...facts.snapshotAuthors].map((a) => a.toLowerCase()));
+  if (!authors.has(decidedBy.toLowerCase())) return null;
 
   const { eligible: n, requesterCould, anyOtherOfRank } =
     await approversLeft(companyId, decidedBy, facts.requester, authors, qualifies);

@@ -38,14 +38,14 @@ async function authorsOf(companyId: string, source: UpstreamSource): Promise<str
       rows = (await sql`
         SELECT lower(a) AS author FROM recurring_invoices ri, unnest(ri.content_authors::TEXT[] || ARRAY[ri.created_by::TEXT]) a
         WHERE ri.id = ${source.id}::UUID AND ri.company_id = ${companyId}::UUID
-          AND a ~* '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
+          AND a IS NOT NULL
       `) as Row[];
       break;
     case 'recurring_transaction_template':
       rows = (await sql`
         SELECT lower(a) AS author FROM recurring_transaction_templates t, unnest(t.content_authors::TEXT[] || ARRAY[t.created_by::TEXT]) a
         WHERE t.id = ${source.id}::UUID AND t.company_id = ${companyId}::UUID
-          AND a ~* '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
+          AND a IS NOT NULL
       `) as Row[];
       break;
   }
@@ -58,7 +58,7 @@ export async function stampUpstreamAuthors(companyId: string, invoiceId: string,
   // same SQL runs whether content_authors is uuid[] or, after AAb's migration 1064, text[] (an array union cannot).
   for (const author of [...new Set(await authorsOf(companyId, source))].sort()) {
     await sql`
-      UPDATE customer_invoices SET content_authors = approval_add_author(content_authors, ${author}::UUID)
+      UPDATE customer_invoices SET content_authors = approval_add_author(content_authors, ${author})
       WHERE id = ${invoiceId}::UUID AND company_id = ${companyId}::UUID
     `;
   }

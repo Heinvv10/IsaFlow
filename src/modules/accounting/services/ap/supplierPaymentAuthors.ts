@@ -133,14 +133,14 @@ export async function recordBankDetailsSetter(companyId: string, supplierId: str
   await sql`
     UPDATE suppliers
     SET bank_details_setters = approval_add_author(CASE WHEN ${change === 'repointed'} THEN NULL ELSE bank_details_setters END,
-                                                   ${userId}::UUID)
+                                                   ${userId})
     WHERE id = ${supplierId}::UUID AND company_id = ${companyId}::UUID
   `;
   const batches = await lockBatchesPayingSupplier(companyId, supplierId, STAMPED_BATCH_STATUSES);
   if (batches.length > 0) {
     await sql`
       UPDATE supplier_payment_batches
-      SET content_authors = approval_add_author(content_authors, ${userId}::UUID), content_edited_at = NOW()
+      SET content_authors = approval_add_author(content_authors, ${userId}), content_edited_at = NOW()
       WHERE company_id = ${companyId}::UUID AND id = ANY(${batches}::UUID[])
         AND id IN (SELECT sp.batch_id FROM supplier_payments sp
                    WHERE sp.company_id = ${companyId}::UUID AND sp.supplier_id = ${supplierId}::UUID
@@ -157,7 +157,7 @@ export async function recordBankDetailsSetter(companyId: string, supplierId: str
   `;
   await sql`
     UPDATE supplier_payments
-    SET content_authors = approval_add_author(content_authors, ${userId}::UUID), content_edited_at = NOW()
+    SET content_authors = approval_add_author(content_authors, ${userId}), content_edited_at = NOW()
     WHERE company_id = ${companyId}::UUID AND supplier_id = ${supplierId}::UUID AND status IN ('draft', 'approved')
   `;
 }
@@ -174,7 +174,7 @@ export async function stampBatchesOfMovedPayments(companyId: string, batchIds: r
   if (batchIds.length === 0) return;
   await sql`
     UPDATE supplier_payment_batches
-    SET content_authors = approval_add_author(content_authors, ${userId}::UUID), content_edited_at = NOW()
+    SET content_authors = approval_add_author(content_authors, ${userId}), content_edited_at = NOW()
     WHERE company_id = ${companyId}::UUID AND id = ANY(${batchIds}::UUID[])
   `;
 }

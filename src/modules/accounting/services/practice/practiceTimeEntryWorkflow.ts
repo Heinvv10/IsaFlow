@@ -188,7 +188,7 @@ export async function duplicatePracticeEntry(
       ${appliedRate}, ${lineTotal}, ${appliedRate}, ${lineTotal},
       'recurring', 'draft', ${jobId}::UUID,
       CASE WHEN ${copiedBy}::UUID IS DISTINCT FROM ${String(src.user_id)}::UUID
-           THEN approval_add_author(${srcAuthors}::UUID[], ${copiedBy}::UUID) ELSE ${srcAuthors}::UUID[] END
+           THEN approval_add_author(${srcAuthors}::TEXT[], ${copiedBy}) ELSE ${srcAuthors}::TEXT[] END
     ) RETURNING *
   `) as DbRow[]).catch((err: unknown) => rethrowJobFkAsRefusal(err, jobId));
   if (!rows[0]) throw new Error('database returned no row after insert/update');

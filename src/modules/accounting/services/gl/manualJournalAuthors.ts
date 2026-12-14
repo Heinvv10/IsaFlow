@@ -42,14 +42,14 @@ export async function templateAuthors(companyId: string, template: JournalTempla
       rows = (await sql`
         SELECT lower(a) AS author FROM recurring_journals rj, unnest(rj.content_authors::TEXT[] || ARRAY[rj.created_by::TEXT]) a
         WHERE rj.id = ${template.id}::UUID AND rj.company_id = ${companyId}::UUID
-          AND a ~* '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
+          AND a IS NOT NULL
       `) as Row[];
       break;
     case 'recurring_transaction_template':
       rows = (await sql`
         SELECT lower(a) AS author FROM recurring_transaction_templates t, unnest(t.content_authors::TEXT[] || ARRAY[t.created_by::TEXT]) a
         WHERE t.id = ${template.id}::UUID AND t.company_id = ${companyId}::UUID
-          AND a ~* '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
+          AND a IS NOT NULL
       `) as Row[];
       break;
   }
@@ -68,7 +68,7 @@ export async function stampMergedDraftJournals(companyId: string, movedLineIds: 
   if (!editedBy || movedLineIds.length === 0) return;
   await sql`
     UPDATE gl_journal_entries je
-    SET content_authors = approval_add_author(je.content_authors, ${editedBy}::UUID)
+    SET content_authors = approval_add_author(je.content_authors, ${editedBy})
     WHERE je.company_id = ${companyId}::UUID AND je.status = 'draft'
       AND je.id IN (SELECT jl.journal_entry_id FROM gl_journal_lines jl
                     WHERE jl.company_id = ${companyId}::UUID AND jl.id = ANY(${[...movedLineIds]}::UUID[]))

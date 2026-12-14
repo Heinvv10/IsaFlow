@@ -104,14 +104,14 @@ export async function assertMayDecide(
   decision: 'approved' | 'rejected'
 ): Promise<SoleApproverSelfApproval | null> {
   await assertDecidingSession();
-  // W18: every stored id is lower case (uuid text, GoTrue ids), so an upper-cased spelling of the requester is still
-  // the requester. Lowered once here; every comparison below reads this (migration 1050 does the same in SQL).
+  // W18: an upper-cased spelling of the requester is still the requester. Lowered once here, and since 1064 (AAb: the
+  // actor and author columns are TEXT, any spelling) the stored ids are lowered too; migrations 1050/1064 do the same.
   const decidedBy = decider.toLowerCase();
 
   const rows = (await sql`
-    SELECT (ar.requested_by::TEXT = ${decidedBy}) AS is_self,
-           (${decidedBy} = ANY (ar.past_requesters::TEXT[])) AS was_requester,
-           ar.requested_by::TEXT AS requester, ar.content_authors::TEXT[] AS snapshot_authors, ar.document_type,
+    SELECT (lower(ar.requested_by::TEXT) = ${decidedBy}) AS is_self,
+           EXISTS (SELECT 1 FROM unnest(ar.past_requesters::TEXT[]) p WHERE lower(p) = ${decidedBy}) AS was_requester,
+           lower(ar.requested_by::TEXT) AS requester, ar.content_authors::TEXT[] AS snapshot_authors, ar.document_type,
            -- Only an approval reads the authors (contentAuthorRefusal below): a reject or a withdrawal never depends on
            -- them, so a document whose authors cannot be computed (999w: a non-UUID pay-run preparer) can still be closed.
            CASE WHEN ${decision} = 'approved'
@@ -176,8 +176,8 @@ export async function assertMayDecide(
   if (decision === 'approved' && row.is_self !== true) {
     const refusal = await contentAuthorRefusal(companyId, decidedBy, {
       requester: String(row.requester),
-      liveAuthors: Array.isArray(row.live_authors) ? row.live_authors.map(String) : null,
-      snapshotAuthors: Array.isArray(row.snapshot_authors) ? row.snapshot_authors.map(String) : [],
+      liveAuthors: Array.isArray(row.live_authors) ? row.live_authors.map((a) => String(a).toLowerCase()) : null,
+      snapshotAuthors: Array.isArray(row.snapshot_authors) ? row.snapshot_authors.map((a) => String(a).toLowerCase()) : [],
       wasRequester: row.was_requester === true,
       deciderRole: row.decider_role != null ? String(row.decider_role) : null,
       enforced: row.enforced === true,

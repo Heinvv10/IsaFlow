@@ -1,0 +1,672 @@
+-- 1064 (wave 7 AAb, W20 part 2 + W18 types): the AP/AR and approval actor ids, and every document-author array, to TEXT.
+--
+-- WHY: users.id is varchar and a user id need not be UUID-shaped (`sage-import-bot-…`). These columns were uuid and
+-- uuid[], so such a user got 22P02 (a 500) the moment they created, approved, cancelled or edited one of these
+-- documents, or raised or decided an approval. 999w (HYb) did the payroll, SARS and tax tables; this is the rest.
+--
+-- WHAT, one ALTER per table (each column USING col::text: a uuid's text is its canonical lower-case spelling):
+--   the ten AAa tables' actor columns (vat_adjustments is already TEXT, 999w): supplier_invoices, supplier_payments,
+--     customer_payments, credit_notes, recurring_invoices, customer_write_offs, accounting_adjustments,
+--     supplier_payment_batches, recurring_journals;
+--   approval_requests.requested_by, decided_by, past_requesters (uuid[] -> text[]) and content_authors;
+--   every content_authors uuid[] (customer_invoices, customer_quotes, customer_sales_orders, gl_journal_entries,
+--     recurring_transaction_templates, time_entries besides the tables above) and suppliers / gl_accounts
+--     .bank_details_setters, each '{}' default re-typed (a type change would keep '{}'::uuid[]). An author array
+--     cannot stay uuid[] once a creator column is TEXT: approval_add_author(content_authors, created_by) would drop or
+--     refuse a non-UUID maker.
+-- Functions: approval_add_author gains (text[], text) and (text[], uuid); the (uuid[], uuid) original stays for the old
+-- colour. approval_document_authors, its _pre_payroll_951 branch and approval_supplier_payment_authors return text[]
+-- (DROP + CREATE: a return type cannot be replaced; grants restored as they were). raise / rebind / decide (SECURITY
+-- DEFINER, 930 rows re-registered below) write the actor as text; decide compares the stored requester, past
+-- requesters and authors lowered (AAa breaker input a: rows written before this are lower-case uuid text, and a mixed-
+-- case id must not slip past authors.has). approval_request_assert_caller and the insert guard compare the session's
+-- subject as lowered text instead of casting it to uuid (a non-UUID subject was refused RA009 / FORGED before any
+-- write); UUID-shaped ids compare exactly as before (uuid equality is case-insensitive equality of the text).
+--
+-- CENSUS (dev, pasted in the PR body): no view, policy, constraint, index or trigger column list depends on any of
+-- these columns (pg_depend: only the array defaults, re-typed here). Function bodies that
+-- name them: the ones replaced here; ap_backfill_supplier_payment_documents (inserts a uuid into created_by: assigns
+-- to TEXT) and intercompany_*_target_ok (compare ::text already) need no change.
+--
+-- OLD COLOUR = AAb part 1 (#1970, LIVE before this is queued): every actor write binds untyped, compares col::text, reads
+-- the arrays ::text[] and stamps through approval_add_author(col, $1::UUID) (the (text[], uuid) overload) or a NULL-or-
+-- column CASE; proved on this schema in tests/integration/w7-aab-actor-columns-text.int.test.ts ('old colour' tests).
+--
+-- LOCKS: ACCESS EXCLUSIVE on each table while it is rewritten (a type change rewrites); all locked up front in one
+-- LOCK, alphabetical, under a 5 s lock_timeout, so a contended table aborts the whole migration before any ALTER.
+-- Rewrite time measured on a dev-sized clone (PR body).
+--
+-- Rollback: code only (scripts/rollback-deploy.sh); the previous release (AAb part 1) runs on this schema. The columns
+-- are not turned back: a non-UUID id written after this would not cast.
+
+SET LOCAL lock_timeout = '5s';
+SET LOCAL statement_timeout = '300s';
+
+LOCK TABLE public.accounting_adjustments, public.approval_requests, public.credit_notes, public.customer_invoices,
+  public.customer_payments, public.customer_quotes, public.customer_sales_orders, public.customer_write_offs,
+  public.gl_accounts, public.gl_journal_entries, public.recurring_invoices, public.recurring_journals,
+  public.recurring_transaction_templates, public.supplier_invoices, public.supplier_payment_batches,
+  public.supplier_payments, public.suppliers, public.time_entries
+  IN ACCESS EXCLUSIVE MODE;
+
+ALTER TABLE public.supplier_invoices
+  ALTER COLUMN created_by TYPE TEXT USING created_by::text,
+  ALTER COLUMN approved_by TYPE TEXT USING approved_by::text,
+  ALTER COLUMN content_authors DROP DEFAULT,
+  ALTER COLUMN content_authors TYPE TEXT[] USING content_authors::text[],
+  ALTER COLUMN content_authors SET DEFAULT '{}'::text[];
+ALTER TABLE public.supplier_payments
+  ALTER COLUMN created_by TYPE TEXT USING created_by::text,
+  ALTER COLUMN approved_by TYPE TEXT USING approved_by::text,
+  ALTER COLUMN content_authors DROP DEFAULT,
+  ALTER COLUMN content_authors TYPE TEXT[] USING content_authors::text[],
+  ALTER COLUMN content_authors SET DEFAULT '{}'::text[];
+ALTER TABLE public.customer_payments
+  ALTER COLUMN created_by TYPE TEXT USING created_by::text,
+  ALTER COLUMN confirmed_by TYPE TEXT USING confirmed_by::text;
+ALTER TABLE public.credit_notes
+  ALTER COLUMN created_by TYPE TEXT USING created_by::text,
+  ALTER COLUMN approved_by TYPE TEXT USING approved_by::text,
+  ALTER COLUMN cancelled_by TYPE TEXT USING cancelled_by::text,
+  ALTER COLUMN content_authors DROP DEFAULT,
+  ALTER COLUMN content_authors TYPE TEXT[] USING content_authors::text[],
+  ALTER COLUMN content_authors SET DEFAULT '{}'::text[];
+ALTER TABLE public.recurring_invoices
+  ALTER COLUMN created_by TYPE TEXT USING created_by::text,
+  ALTER COLUMN content_authors DROP DEFAULT,
+  ALTER COLUMN content_authors TYPE TEXT[] USING content_authors::text[],
+  ALTER COLUMN content_authors SET DEFAULT '{}'::text[];
+ALTER TABLE public.customer_write_offs
+  ALTER COLUMN created_by TYPE TEXT USING created_by::text,
+  ALTER COLUMN approved_by TYPE TEXT USING approved_by::text;
+ALTER TABLE public.accounting_adjustments
+  ALTER COLUMN created_by TYPE TEXT USING created_by::text,
+  ALTER COLUMN approved_by TYPE TEXT USING approved_by::text;
+ALTER TABLE public.supplier_payment_batches
+  ALTER COLUMN created_by TYPE TEXT USING created_by::text,
+  ALTER COLUMN processed_by TYPE TEXT USING processed_by::text,
+  ALTER COLUMN content_authors DROP DEFAULT,
+  ALTER COLUMN content_authors TYPE TEXT[] USING content_authors::text[],
+  ALTER COLUMN content_authors SET DEFAULT '{}'::text[];
+ALTER TABLE public.recurring_journals
+  ALTER COLUMN created_by TYPE TEXT USING created_by::text,
+  ALTER COLUMN content_authors DROP DEFAULT,
+  ALTER COLUMN content_authors TYPE TEXT[] USING content_authors::text[],
+  ALTER COLUMN content_authors SET DEFAULT '{}'::text[];
+ALTER TABLE public.approval_requests
+  ALTER COLUMN requested_by TYPE TEXT USING requested_by::text,
+  ALTER COLUMN decided_by TYPE TEXT USING decided_by::text,
+  ALTER COLUMN past_requesters DROP DEFAULT,
+  ALTER COLUMN past_requesters TYPE TEXT[] USING past_requesters::text[],
+  ALTER COLUMN past_requesters SET DEFAULT '{}'::text[],
+  ALTER COLUMN content_authors TYPE TEXT[] USING content_authors::text[];
+ALTER TABLE public.customer_invoices
+  ALTER COLUMN content_authors DROP DEFAULT,
+  ALTER COLUMN content_authors TYPE TEXT[] USING content_authors::text[],
+  ALTER COLUMN content_authors SET DEFAULT '{}'::text[];
+ALTER TABLE public.customer_quotes
+  ALTER COLUMN content_authors DROP DEFAULT,
+  ALTER COLUMN content_authors TYPE TEXT[] USING content_authors::text[],
+  ALTER COLUMN content_authors SET DEFAULT '{}'::text[];
+ALTER TABLE public.customer_sales_orders
+  ALTER COLUMN content_authors DROP DEFAULT,
+  ALTER COLUMN content_authors TYPE TEXT[] USING content_authors::text[],
+  ALTER COLUMN content_authors SET DEFAULT '{}'::text[];
+ALTER TABLE public.gl_journal_entries
+  ALTER COLUMN content_authors DROP DEFAULT,
+  ALTER COLUMN content_authors TYPE TEXT[] USING content_authors::text[],
+  ALTER COLUMN content_authors SET DEFAULT '{}'::text[];
+ALTER TABLE public.recurring_transaction_templates
+  ALTER COLUMN content_authors DROP DEFAULT,
+  ALTER COLUMN content_authors TYPE TEXT[] USING content_authors::text[],
+  ALTER COLUMN content_authors SET DEFAULT '{}'::text[];
+ALTER TABLE public.time_entries
+  ALTER COLUMN content_authors DROP DEFAULT,
+  ALTER COLUMN content_authors TYPE TEXT[] USING content_authors::text[],
+  ALTER COLUMN content_authors SET DEFAULT '{}'::text[];
+ALTER TABLE public.suppliers
+  ALTER COLUMN bank_details_setters DROP DEFAULT,
+  ALTER COLUMN bank_details_setters TYPE TEXT[] USING bank_details_setters::text[],
+  ALTER COLUMN bank_details_setters SET DEFAULT '{}'::text[];
+ALTER TABLE public.gl_accounts
+  ALTER COLUMN bank_details_setters DROP DEFAULT,
+  ALTER COLUMN bank_details_setters TYPE TEXT[] USING bank_details_setters::text[],
+  ALTER COLUMN bank_details_setters SET DEFAULT '{}'::text[];
+
+-- The author set on text. The (uuid[], uuid) original (712) stays: the old colour's practice copy still passes a uuid[].
+CREATE OR REPLACE FUNCTION public.approval_add_author(p_authors pg_catalog.text[], p_user pg_catalog.text)
+ RETURNS pg_catalog.text[]
+ LANGUAGE sql
+ IMMUTABLE
+ SET search_path TO 'pg_catalog', 'public', 'pg_temp'
+AS $$
+  SELECT CASE WHEN p_user IS NULL OR p_user = ANY (COALESCE(p_authors, '{}')) THEN COALESCE(p_authors, '{}')
+              ELSE pg_catalog.array_append(COALESCE(p_authors, '{}'), p_user) END
+$$;
+-- The old colour's approval_add_author(col, $1::UUID) on a text[] column.
+CREATE OR REPLACE FUNCTION public.approval_add_author(p_authors pg_catalog.text[], p_user pg_catalog.uuid)
+ RETURNS pg_catalog.text[]
+ LANGUAGE sql
+ IMMUTABLE
+ SET search_path TO 'pg_catalog', 'public', 'pg_temp'
+AS $$
+  SELECT public.approval_add_author(p_authors, p_user::pg_catalog.text)
+$$;
+
+-- Return types change: dropped and re-created (bodies 923 / 951 / 999w, on text), grants as they were.
+-- The three call one another in a cycle (supplier payment -> document authors -> pre-951 -> supplier payment), so their
+-- bodies are checked at first call, not at CREATE; the integration suite calls every branch.
+SET LOCAL check_function_bodies = off;
+DROP FUNCTION public.approval_document_authors(pg_catalog.uuid, pg_catalog.text, pg_catalog.uuid);
+DROP FUNCTION public.approval_document_authors_pre_payroll_951(pg_catalog.uuid, pg_catalog.text, pg_catalog.uuid);
+DROP FUNCTION public.approval_supplier_payment_authors(pg_catalog.uuid, pg_catalog.uuid);
+
+CREATE FUNCTION public.approval_supplier_payment_authors(p_company_id uuid, p_payment_id uuid)
+ RETURNS text[]
+ LANGUAGE sql
+ STABLE
+ SET search_path TO 'pg_catalog', 'public', 'pg_temp'
+AS $$
+  SELECT b.base || ARRAY(
+    SELECT DISTINCT d.author FROM public.payment_allocations pa
+    CROSS JOIN LATERAL unnest(public.approval_document_authors(sp.company_id, 'supplier_invoice', pa.invoice_id)) d(author)
+    WHERE pa.payment_id = sp.id AND d.author IS NOT NULL AND d.author <> ALL (b.base)
+    ORDER BY d.author)
+  FROM public.supplier_payments sp
+  LEFT JOIN public.suppliers s ON s.id = sp.supplier_id AND s.company_id = sp.company_id
+  LEFT JOIN public.gl_accounts ga ON ga.company_id = sp.company_id
+    AND ga.id = COALESCE(sp.bank_account_id, (SELECT pb.bank_account_id FROM public.supplier_payment_batches pb
+                                              WHERE pb.id = sp.batch_id AND pb.company_id = sp.company_id))
+  CROSS JOIN LATERAL (SELECT public.approval_add_author(sp.content_authors, sp.created_by) AS own) o
+  CROSS JOIN LATERAL (SELECT o.own || ARRAY(
+    SELECT DISTINCT x.author FROM unnest(COALESCE(s.bank_details_setters, '{}') || COALESCE(ga.bank_details_setters, '{}')) x(author)
+    WHERE x.author IS NOT NULL AND x.author <> ALL (o.own) ORDER BY x.author) AS base) b
+  WHERE sp.id = p_payment_id AND sp.company_id = p_company_id
+$$;
+
+CREATE FUNCTION public.approval_document_authors_pre_payroll_951(p_company_id uuid, p_document_type text, p_document_id uuid)
+ RETURNS text[]
+ LANGUAGE sql
+ STABLE
+ SET search_path TO 'pg_catalog', 'public', 'pg_temp'
+AS $$
+  SELECT CASE p_document_type
+    WHEN 'supplier_invoice' THEN (
+      SELECT public.approval_add_author(si.content_authors, si.created_by)
+      FROM public.supplier_invoices si
+      WHERE si.id = p_document_id AND si.company_id = p_company_id AND si.deleted_at IS NULL
+    )
+    WHEN 'customer_credit_note' THEN (
+      SELECT public.approval_add_author(cn.content_authors, cn.created_by)
+      FROM public.credit_notes cn
+      WHERE cn.id = p_document_id AND cn.company_id = p_company_id AND cn.type = 'customer'
+    )
+    WHEN 'supplier_credit_note' THEN (
+      SELECT public.approval_add_author(cn.content_authors, cn.created_by)
+      FROM public.credit_notes cn
+      WHERE cn.id = p_document_id AND cn.company_id = p_company_id AND cn.type = 'supplier'
+    )
+    WHEN 'customer_invoice' THEN (
+      SELECT b.base || ARRAY(
+        SELECT d.author FROM (
+          SELECT qa.author FROM public.customer_quotes q
+          CROSS JOIN LATERAL unnest(q.content_authors || ARRAY[q.created_by::pg_catalog.text]) qa(author)
+          WHERE q.converted_invoice_id = ci.id AND q.company_id = ci.company_id
+          UNION
+          SELECT sa.author FROM public.customer_sales_orders so
+          CROSS JOIN LATERAL unnest(so.content_authors || ARRAY[so.created_by::pg_catalog.text]) sa(author)
+          WHERE so.invoice_id = ci.id AND so.company_id = ci.company_id
+          UNION
+          SELECT qa.author FROM public.customer_sales_orders so
+          JOIN public.customer_quotes q ON (q.id = so.quote_id OR q.converted_order_id = so.id)
+            AND q.company_id = ci.company_id
+          CROSS JOIN LATERAL unnest(q.content_authors || ARRAY[q.created_by::pg_catalog.text]) qa(author)
+          WHERE so.invoice_id = ci.id AND so.company_id = ci.company_id
+          UNION
+          SELECT ta.author FROM public.time_entries te
+          CROSS JOIN LATERAL unnest(te.content_authors) ta(author)
+          WHERE te.invoice_id = ci.id AND te.company_id = ci.company_id
+        ) d(author)
+        WHERE d.author IS NOT NULL AND d.author <> ALL (b.base)
+        ORDER BY d.author)
+      FROM public.customer_invoices ci
+      CROSS JOIN LATERAL (
+        SELECT public.approval_add_author(ci.content_authors, ci.created_by::pg_catalog.text) AS base
+      ) b
+      WHERE ci.id = p_document_id AND ci.company_id = p_company_id AND ci.deleted_at IS NULL
+    )
+    WHEN 'supplier_payment' THEN (
+      SELECT public.approval_supplier_payment_authors(sp.company_id, sp.id)
+      FROM public.supplier_payments sp
+      WHERE sp.id = p_document_id AND sp.company_id = p_company_id AND sp.batch_id IS NULL
+    )
+    WHEN 'payment_batch' THEN (
+      SELECT b2.base || ARRAY(
+        SELECT DISTINCT m.author FROM public.supplier_payments sp
+        CROSS JOIN LATERAL unnest(public.approval_supplier_payment_authors(sp.company_id, sp.id)) m(author)
+        WHERE sp.batch_id = b.id AND sp.company_id = b.company_id
+          AND m.author IS NOT NULL AND m.author <> ALL (b2.base)
+        ORDER BY m.author)
+      FROM public.supplier_payment_batches b
+      CROSS JOIN LATERAL (SELECT public.approval_add_author(b.content_authors, b.created_by) AS base) b2
+      WHERE b.id = p_document_id AND b.company_id = p_company_id
+    )
+    WHEN 'manual_journal' THEN (
+      SELECT public.approval_add_author(je.content_authors, je.created_by::pg_catalog.text)
+      FROM public.gl_journal_entries je
+      WHERE je.id = p_document_id AND je.company_id = p_company_id
+    )
+  END
+$$;
+
+CREATE FUNCTION public.approval_document_authors(p_company_id uuid, p_document_type text, p_document_id uuid)
+ RETURNS text[]
+ LANGUAGE sql
+ STABLE
+ SET search_path TO 'pg_catalog', 'public', 'pg_temp'
+AS $$
+  SELECT CASE WHEN p_document_type = 'pay_run' THEN COALESCE((
+    SELECT ARRAY[h.prepared_by] FROM public.payroll_run_headers h
+    WHERE h.id = p_document_id AND h.company_id = p_company_id AND h.prepared_by IS NOT NULL
+  ), '{}'::pg_catalog.text[])
+  ELSE public.approval_document_authors_pre_payroll_951(p_company_id, p_document_type, p_document_id) END
+$$;
+
+SET LOCAL check_function_bodies = on;
+
+REVOKE ALL ON FUNCTION public.approval_supplier_payment_authors(pg_catalog.uuid, pg_catalog.uuid) FROM PUBLIC;
+REVOKE ALL ON FUNCTION public.approval_document_authors_pre_payroll_951(pg_catalog.uuid, pg_catalog.text, pg_catalog.uuid) FROM PUBLIC;
+REVOKE ALL ON FUNCTION public.approval_document_authors(pg_catalog.uuid, pg_catalog.text, pg_catalog.uuid) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION public.approval_supplier_payment_authors(pg_catalog.uuid, pg_catalog.uuid) TO app_user;
+GRANT EXECUTE ON FUNCTION public.approval_document_authors_pre_payroll_951(pg_catalog.uuid, pg_catalog.text, pg_catalog.uuid) TO app_user;
+GRANT EXECUTE ON FUNCTION public.approval_document_authors(pg_catalog.uuid, pg_catalog.text, pg_catalog.uuid) TO app_user;
+
+-- The session's subject as lowered text (872 cast it to uuid, so a non-UUID subject was refused). Not a definer.
+CREATE OR REPLACE FUNCTION public.approval_request_assert_caller(p_company_id pg_catalog.uuid, p_actor pg_catalog.text, p_allow_bypass pg_catalog.bool)
+ RETURNS void
+ LANGUAGE plpgsql
+ STABLE
+ SET search_path TO 'pg_catalog', 'public', 'pg_temp'
+AS $$
+BEGIN
+  IF p_allow_bypass AND public.approval_request_caller_bypasses() THEN
+    RETURN;
+  END IF;
+  IF p_actor IS NULL OR auth.uid() IS NULL OR pg_catalog.lower(auth.uid()) IS DISTINCT FROM pg_catalog.lower(p_actor) THEN
+    RAISE EXCEPTION 'R035_APPROVAL_REQUEST_FORGED: an approval request may only be written by the session''s own user'
+      USING ERRCODE = 'RA009';
+  END IF;
+  IF app.current_company_id() IS DISTINCT FROM p_company_id THEN
+    RAISE EXCEPTION 'R035_APPROVAL_REQUEST_FORGED: an approval request may only be written for the request''s own company'
+      USING ERRCODE = 'RA009';
+  END IF;
+END
+$$;
+
+-- 869's guard, comparing requested_by (TEXT now) with the session's subject as lowered text. Not a definer.
+CREATE OR REPLACE FUNCTION public.approval_request_insert_guard()
+ RETURNS trigger
+ LANGUAGE plpgsql
+ SET search_path TO 'pg_catalog', 'public', 'pg_temp'
+AS $$
+BEGIN
+  IF NOT (NEW.document_type = ANY (ARRAY['customer_credit_note', 'supplier_credit_note', 'customer_invoice',
+                                         'supplier_payment', 'payment_batch', 'manual_journal']::pg_catalog.text[]))
+     OR EXISTS (
+       SELECT 1 FROM pg_catalog.pg_roles r
+       WHERE r.rolname = current_user AND (r.rolbypassrls OR r.rolsuper)) THEN
+    RETURN NEW;
+  END IF;
+  -- No subject compares equal to nothing: a refusal, never a cast error.
+  IF COALESCE(NEW.status, '') <> 'pending'
+     OR auth.uid() IS NULL
+     OR pg_catalog.lower(NEW.requested_by) IS DISTINCT FROM pg_catalog.lower(auth.uid())
+     OR NEW.decided_by IS NOT NULL
+     OR NEW.decided_at IS NOT NULL
+     OR pg_catalog.cardinality(COALESCE(NEW.past_requesters, '{}')) > 0 THEN
+    RAISE EXCEPTION 'R035_APPROVAL_REQUEST_FORGED: a % approval request may only be inserted pending, undecided and raised by the session''s own user', NEW.document_type
+      USING HINT = 'Raise the request through IsaFlow, then have an eligible approver decide it.';
+  END IF;
+  RETURN NEW;
+END
+$$;
+
+-- The definers: 1050's raise and decide, 872's rebind, writing the actor as text (see the header). CREATE OR REPLACE
+-- keeps owner and grants (asserted below).
+CREATE OR REPLACE FUNCTION public.approval_request_raise(p_company_id uuid, p_document_type text, p_document_id uuid, p_rule_id uuid, p_requested_by text)
+ RETURNS SETOF approval_requests
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO 'pg_catalog', 'public', 'pg_temp'
+AS $$
+DECLARE
+  v_doc record;
+  v_rule public.approval_rules;
+  -- 1050 (W18): the requester as every stored id spells it. Every use below reads this.
+  v_requested_by pg_catalog.text := pg_catalog.lower(p_requested_by);
+BEGIN
+  IF public.approval_request_session_actor() = 'impersonation' THEN
+    RAISE EXCEPTION 'This action cannot be taken while impersonating another user. End the impersonation and act as yourself.'
+      USING ERRCODE = 'RA003';
+  END IF;
+  PERFORM public.approval_request_assert_caller(p_company_id, v_requested_by, true);
+  -- 1050 (Codex review): an id the company holds under two spellings is ambiguous: the subject check compares uuids,
+  -- so an upper-cased twin's session would otherwise act with the lower-cased row's role. Refused before any role read.
+  IF EXISTS (SELECT 1 FROM public.company_users cu
+              WHERE cu.company_id = p_company_id AND pg_catalog.lower(cu.user_id) = v_requested_by AND cu.user_id <> v_requested_by) THEN
+    RAISE EXCEPTION 'R035_APPROVAL_REQUEST_FORGED: this user id is held by more than one membership of this company, differing only in case'
+      USING ERRCODE = 'RA009';
+  END IF;
+  SELECT f.* INTO v_doc FROM public.approval_request_document_facts(p_company_id, p_document_type, p_document_id) f
+  WHERE public.approval_request_caller_sees(p_company_id);
+  IF NOT FOUND THEN
+    RAISE EXCEPTION 'No % % exists for this company', p_document_type, p_document_id USING ERRCODE = 'RA006';
+  END IF;
+  PERFORM public.approval_request_assert_write_role(p_company_id, v_requested_by, true);
+  v_rule := public.approval_request_bindable_rule(p_company_id, p_document_type, p_document_id, v_doc.amount, p_rule_id);
+  IF v_rule.id IS NULL THEN
+    RETURN;
+  END IF;
+  RETURN QUERY
+    INSERT INTO public.approval_requests (company_id, rule_id, document_type, document_id, document_reference, amount,
+      requested_by, required_role, document_digest, content_authors, approver_roster)
+    VALUES (p_company_id, v_rule.id, p_document_type, p_document_id, v_doc.reference, v_doc.amount,
+      v_requested_by, v_rule.approver_role, v_doc.digest,
+      public.approval_document_authors(p_company_id, p_document_type, p_document_id),
+      (SELECT public.approval_roster_snapshot(p_company_id, v_requested_by)
+       WHERE EXISTS (SELECT 1 FROM public.approval_enforcement ae
+                     WHERE ae.company_id = p_company_id AND ae.document_type = p_document_type)))
+    RETURNING *;
+END
+$$;
+
+CREATE OR REPLACE FUNCTION public.approval_request_rebind(p_company_id uuid, p_request_id uuid, p_rule_id uuid, p_requested_by text)
+ RETURNS SETOF approval_requests
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO 'pg_catalog', 'public', 'pg_temp'
+AS $$
+DECLARE
+  v_row public.approval_requests;
+  v_doc record;
+  v_rule public.approval_rules;
+  v_current pg_catalog.text;
+  v_changed pg_catalog.bool;
+BEGIN
+  IF public.approval_request_session_actor() = 'impersonation' THEN
+    RAISE EXCEPTION 'This action cannot be taken while impersonating another user. End the impersonation and act as yourself.'
+      USING ERRCODE = 'RA003';
+  END IF;
+  PERFORM public.approval_request_assert_caller(p_company_id, p_requested_by, true);
+  IF NOT public.approval_request_caller_sees(p_company_id) THEN
+    RETURN;
+  END IF;
+  PERFORM public.approval_request_assert_write_role(p_company_id, p_requested_by, true);
+  SELECT ar.* INTO v_row FROM public.approval_requests ar
+  WHERE ar.id = p_request_id AND ar.company_id = p_company_id AND ar.status = 'pending'
+  FOR UPDATE;
+  IF NOT FOUND THEN
+    RETURN;
+  END IF;
+  SELECT f.* INTO v_doc FROM public.approval_request_document_facts(p_company_id, v_row.document_type, v_row.document_id) f;
+  IF NOT FOUND THEN
+    RAISE EXCEPTION 'No % % exists for this company', v_row.document_type, v_row.document_id USING ERRCODE = 'RA006';
+  END IF;
+  IF p_rule_id IS NOT NULL THEN
+    -- A rule deactivated since the TypeScript chose it binds nothing: the
+    -- request keeps its binding and its content is still re-stamped, as the
+    -- direct UPDATE did (COALESCE below keeps rule_id and required_role).
+    v_rule := public.approval_request_bindable_rule(p_company_id, v_row.document_type, v_row.document_id, v_doc.amount, p_rule_id);
+  END IF;
+  IF v_rule.id IS NOT NULL THEN
+    SELECT COALESCE(v_row.required_role, rl.approver_role, 'admin') INTO v_current
+    FROM (SELECT 1) one
+    LEFT JOIN public.approval_rules rl ON rl.id = v_row.rule_id AND rl.company_id = v_row.company_id;
+    IF public.approval_required_rank(v_rule.approver_role) < public.approval_required_rank(v_current) THEN
+      RAISE EXCEPTION 'R035_APPROVAL_REQUEST_FORGED: a pending request may only be re-bound to a stricter rule'
+        USING ERRCODE = 'RA009';
+    END IF;
+  END IF;
+  v_changed := v_row.document_digest IS DISTINCT FROM v_doc.digest;
+  RETURN QUERY
+    UPDATE public.approval_requests ar SET
+      rule_id = COALESCE(v_rule.id, ar.rule_id),
+      required_role = COALESCE(v_rule.approver_role, ar.required_role),
+      amount = v_doc.amount,
+      document_reference = v_doc.reference,
+      document_digest = v_doc.digest,
+      content_authors = CASE WHEN v_changed
+                             THEN public.approval_document_authors(ar.company_id, ar.document_type, ar.document_id)
+                             ELSE ar.content_authors END,
+      past_requesters = CASE WHEN v_changed AND pg_catalog.lower(ar.requested_by) <> pg_catalog.lower(p_requested_by)
+                             THEN pg_catalog.array_append(ar.past_requesters, ar.requested_by) ELSE ar.past_requesters END,
+      requested_by = CASE WHEN v_changed THEN p_requested_by ELSE ar.requested_by END,
+      requested_at = CASE WHEN v_changed THEN pg_catalog.now() ELSE ar.requested_at END,
+      approver_roster = CASE WHEN v_changed THEN (
+        SELECT public.approval_roster_snapshot(p_company_id, p_requested_by)
+        WHERE EXISTS (SELECT 1 FROM public.approval_enforcement ae
+                      WHERE ae.company_id = p_company_id AND ae.document_type = ar.document_type)
+      ) ELSE ar.approver_roster END
+    WHERE ar.id = p_request_id AND ar.company_id = p_company_id AND ar.status = 'pending'
+    RETURNING ar.*;
+END
+$$;
+
+CREATE OR REPLACE FUNCTION public.approval_request_decide(p_company_id uuid, p_request_id uuid, p_decision text, p_decided_by text, p_notes text, p_expected_digest text)
+ RETURNS SETOF approval_requests
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO 'pg_catalog', 'public', 'pg_temp'
+AS $$
+DECLARE
+  v_actor pg_catalog.text := public.approval_request_session_actor();
+  -- 1050 (W18): the decider lowered once; every comparison below reads this. 1064: the stored ids are compared lowered
+  -- too (requested_by, past_requesters and the authors are TEXT now and need not be uuid text).
+  v_decided_by pg_catalog.text := pg_catalog.lower(p_decided_by);
+  v_row public.approval_requests;
+  v_is_self pg_catalog.bool;
+  v_rule_id pg_catalog.uuid;
+  v_rule_role pg_catalog.text;
+  v_demanded pg_catalog.text;
+  v_decider_role pg_catalog.text;
+  v_enforced pg_catalog.bool;
+  v_live_authors pg_catalog.text[];
+  v_doc record;
+  v_expected pg_catalog.text := NULLIF(p_expected_digest, '');
+BEGIN
+  -- assertDecidingSession: a Login-as session, or one that cannot be ruled
+  -- out as one, decides nothing — approve or reject.
+  IF v_actor <> 'self' THEN
+    RAISE EXCEPTION '%', CASE v_actor
+      WHEN 'impersonation' THEN 'Approval decisions cannot be made while impersonating another user. End the impersonation and decide as yourself.'
+      ELSE 'Approval decisions are refused: this session cannot confirm it is not an impersonation.' END
+      USING ERRCODE = 'RA003';
+  END IF;
+  IF p_decision IS NULL OR p_decision NOT IN ('approved', 'rejected') THEN
+    RAISE EXCEPTION 'R035_APPROVAL_REQUEST_FORGED: a decision is approved or rejected' USING ERRCODE = 'RA009';
+  END IF;
+  PERFORM public.approval_request_assert_caller(p_company_id, v_decided_by, false);
+  -- 1050 (Codex review): an id the company holds under two spellings is ambiguous: the subject check compares uuids,
+  -- so an upper-cased twin's session would otherwise act with the lower-cased row's role. Refused before any role read.
+  IF EXISTS (SELECT 1 FROM public.company_users cu
+              WHERE cu.company_id = p_company_id AND pg_catalog.lower(cu.user_id) = v_decided_by AND cu.user_id <> v_decided_by) THEN
+    RAISE EXCEPTION 'R035_APPROVAL_REQUEST_FORGED: this user id is held by more than one membership of this company, differing only in case'
+      USING ERRCODE = 'RA009';
+  END IF;
+  IF NOT public.approval_request_caller_sees(p_company_id) THEN
+    RETURN;
+  END IF;
+  -- withWriteAccess gates approve AND reject (a withdrawal included).
+  PERFORM public.approval_request_assert_write_role(p_company_id, v_decided_by, false);
+
+  SELECT ar.* INTO v_row FROM public.approval_requests ar
+  WHERE ar.id = p_request_id AND ar.company_id = p_company_id AND ar.status = 'pending'
+  FOR UPDATE;
+  IF NOT FOUND THEN
+    RETURN;
+  END IF;
+  v_is_self := pg_catalog.lower(v_row.requested_by) = v_decided_by;
+
+  -- Rejecting your own request is a withdrawal: no authority needed.
+  IF NOT (v_is_self AND p_decision = 'rejected') THEN
+    SELECT rl.id, rl.approver_role INTO v_rule_id, v_rule_role
+    FROM public.approval_rules rl WHERE rl.id = v_row.rule_id AND rl.company_id = p_company_id;
+    v_rule_role := COALESCE(v_rule_role, 'admin');
+    -- The ratchet (669): the higher of the snapshot and the bound rule's live role.
+    v_demanded := CASE WHEN v_row.required_role IS NOT NULL
+                         AND public.approval_required_rank(v_row.required_role) > public.approval_required_rank(v_rule_role)
+                       THEN v_row.required_role ELSE v_rule_role END;
+    SELECT cu.role::pg_catalog.text INTO v_decider_role
+    -- EXACT on the stored side (breaker round 1): company_users.user_id is TEXT and its key is case-sensitive, so
+    -- lower(cu.user_id) would also match a case-twin row ('ABC...' beside 'abc...') and could take the twin's role.
+    FROM public.company_users cu WHERE cu.company_id = p_company_id AND cu.user_id = v_decided_by;
+    v_enforced := EXISTS (SELECT 1 FROM public.approval_enforcement ae
+                          WHERE ae.company_id = v_row.company_id AND ae.document_type = v_row.document_type);
+
+    -- contentAuthorRefusal: an author of the content never approves.
+    IF p_decision = 'approved' AND NOT v_is_self THEN
+      v_live_authors := public.approval_document_authors(v_row.company_id, v_row.document_type, v_row.document_id);
+      IF v_live_authors IS NULL THEN
+        IF EXISTS (SELECT 1 FROM pg_catalog.unnest(v_row.past_requesters) x(id) WHERE pg_catalog.lower(x.id) = v_decided_by) THEN
+          RAISE EXCEPTION 'You cannot approve an approval request you raised for an earlier version of this document'
+            USING ERRCODE = 'RA001';
+        END IF;
+      ELSIF EXISTS (SELECT 1 FROM pg_catalog.unnest(v_live_authors || COALESCE(v_row.content_authors, '{}'::pg_catalog.text[])) x(id)
+                   WHERE pg_catalog.lower(x.id) = v_decided_by) THEN
+        RAISE EXCEPTION 'You cannot approve this request: you authored the content it covers.' USING ERRCODE = 'RA001';
+      END IF;
+    END IF;
+
+    -- K-043 with the sole-approver exception (Q2).
+    IF v_is_self THEN
+      IF v_decider_role IS NULL THEN
+        RAISE EXCEPTION 'You cannot approve an approval request you raised yourself while another member can approve it'
+          USING ERRCODE = 'RA001';
+      END IF;
+      IF NOT v_enforced THEN
+        RAISE EXCEPTION 'You cannot approve an approval request you raised yourself unless approval enforcement is on for this document type'
+          USING ERRCODE = 'RA001';
+      END IF;
+      IF v_row.approver_roster IS NULL
+         OR v_row.approver_roster IS DISTINCT FROM public.approval_roster_snapshot(p_company_id, v_decided_by) THEN
+        RAISE EXCEPTION 'You cannot approve an approval request you raised yourself — the company members or roles changed since it was raised'
+          USING ERRCODE = 'RA001';
+      END IF;
+      IF EXISTS (
+        SELECT 1 FROM public.approval_company_other_members(p_company_id, v_decided_by) m
+        WHERE m.is_active IS TRUE AND m.suspended_at IS NULL
+          AND (m.status IS NULL OR pg_catalog.lower(m.status) = 'active')
+          AND public.approval_actor_rank(m.role) >= public.approval_required_rank(v_demanded)
+      ) THEN
+        RAISE EXCEPTION 'You cannot approve an approval request you raised yourself while another member can approve it'
+          USING ERRCODE = 'RA001';
+      END IF;
+    END IF;
+
+    IF v_row.rule_id IS NOT NULL AND v_rule_id IS NULL THEN
+      RAISE EXCEPTION 'This approval names a rule that does not belong to this company and cannot be decided'
+        USING ERRCODE = 'RA002';
+    END IF;
+    IF v_decider_role IS NULL THEN
+      RAISE EXCEPTION 'You have no role in this company and cannot decide approvals' USING ERRCODE = 'RA002';
+    END IF;
+    IF public.approval_actor_rank(v_decider_role) < public.approval_required_rank(v_demanded) THEN
+      RAISE EXCEPTION 'This approval requires the % role', v_demanded USING ERRCODE = 'RA002';
+    END IF;
+  END IF;
+
+  -- assertDocumentUnchanged: the document exists, and the digest the approver
+  -- was shown, the one raised for and the live one all agree.
+  IF p_decision = 'approved' THEN
+    SELECT f.* INTO v_doc FROM public.approval_request_document_facts(p_company_id, v_row.document_type, v_row.document_id) f;
+    IF NOT FOUND THEN
+      RAISE EXCEPTION 'No % % exists for this company', v_row.document_type, v_row.document_id USING ERRCODE = 'RA006';
+    END IF;
+    IF v_row.document_digest IS NOT NULL AND v_expected IS NULL THEN
+      RAISE EXCEPTION 'Approving request % requires expectedDigest — the document digest you were shown.', p_request_id
+        USING ERRCODE = 'RA005';
+    END IF;
+    IF v_expected IS DISTINCT FROM v_row.document_digest OR v_row.document_digest IS DISTINCT FROM v_doc.digest THEN
+      RAISE EXCEPTION 'The document changed after approval request % was raised. Submit it for approval again.', p_request_id
+        USING ERRCODE = 'RA004';
+    END IF;
+  END IF;
+
+  UPDATE public.approval_requests ar SET
+    status = p_decision,
+    decided_by = v_decided_by,
+    decided_at = pg_catalog.now(),
+    decision_notes = p_notes
+  WHERE ar.id = p_request_id AND ar.company_id = p_company_id AND ar.status = 'pending'
+  RETURNING ar.* INTO v_row;
+  IF NOT FOUND THEN
+    RETURN;
+  END IF;
+  IF v_is_self AND p_decision = 'approved' THEN
+    INSERT INTO public.audit_log (company_id, user_id, action, entity_type, entity_id, entity_ref, changes)
+    VALUES (p_company_id, v_decided_by, 'approve', 'approval_request', v_row.id, v_row.document_reference,
+      pg_catalog.jsonb_build_object('fields', '[]'::pg_catalog.jsonb, 'metadata',
+        pg_catalog.jsonb_build_object(
+          'selfApproval', 'sole_approver', 'requiredRole', v_demanded,
+          'approverRoster', COALESCE(v_row.approver_roster::pg_catalog.text, 'null'),
+          'documentType', v_row.document_type, 'documentId', v_row.document_id::pg_catalog.text)
+        || CASE WHEN v_row.document_digest IS NOT NULL
+                THEN pg_catalog.jsonb_build_object('documentDigest', v_row.document_digest)
+                ELSE '{}'::pg_catalog.jsonb END));
+  END IF;
+  RETURN NEXT v_row;
+END
+$$;
+
+INSERT INTO public.app_definer_reviews (signature, writes, body_md5)
+SELECT v.signature, v.writes, public.app_definer_hash(v.signature::pg_catalog.regprocedure)
+  FROM (VALUES
+    ('approval_request_decide(uuid,uuid,text,text,text,text)', 'approval_requests, audit_log (R-035)'),
+    ('approval_request_raise(uuid,text,uuid,uuid,text)', 'approval_requests (R-035)'),
+    ('approval_request_rebind(uuid,uuid,uuid,text)', 'approval_requests (R-035)')
+  ) AS v(signature, writes)
+ON CONFLICT (signature) DO UPDATE SET writes = EXCLUDED.writes, body_md5 = EXCLUDED.body_md5;
+
+-- The halts: a uuid actor or author column left, a definer not registered with its hash or not pinning its search
+-- path, PUBLIC execute or app_user unable to execute on a function this replaced.
+DO $$
+DECLARE
+  v_left pg_catalog.text;
+  d RECORD;
+BEGIN
+  SELECT pg_catalog.string_agg(table_name || '.' || column_name, ', ' ORDER BY table_name, column_name) INTO v_left
+    FROM information_schema.columns
+   WHERE table_schema = 'public' AND udt_name IN ('uuid', '_uuid')
+     AND (column_name IN ('content_authors', 'past_requesters', 'bank_details_setters')
+          OR (table_name IN ('supplier_invoices', 'supplier_payments', 'customer_payments', 'credit_notes', 'recurring_invoices',
+                             'customer_write_offs', 'accounting_adjustments', 'supplier_payment_batches', 'recurring_journals',
+                             'vat_adjustments', 'approval_requests')
+              AND column_name IN ('created_by', 'approved_by', 'cancelled_by', 'processed_by', 'confirmed_by', 'requested_by', 'decided_by')));
+  IF v_left IS NOT NULL THEN
+    RAISE EXCEPTION '1064: uuid actor or author columns left: %', v_left;
+  END IF;
+  FOR d IN SELECT * FROM (VALUES
+      ('approval_request_decide(uuid,uuid,text,text,text,text)'),
+      ('approval_request_raise(uuid,text,uuid,uuid,text)'),
+      ('approval_request_rebind(uuid,uuid,uuid,text)')) AS x(sig) LOOP
+    IF NOT EXISTS (SELECT 1 FROM pg_catalog.pg_proc p WHERE p.oid = d.sig::pg_catalog.regprocedure AND p.prosecdef
+                     AND p.proconfig @> ARRAY['search_path=pg_catalog, public, pg_temp']) THEN
+      RAISE EXCEPTION '1064: % is not a definer pinning its search_path', d.sig;
+    END IF;
+    IF NOT EXISTS (SELECT 1 FROM public.app_definer_reviews r
+                    WHERE r.signature = d.sig AND r.body_md5 = public.app_definer_hash(d.sig::pg_catalog.regprocedure)) THEN
+      RAISE EXCEPTION '1064: the registry row of % does not hold its hash', d.sig;
+    END IF;
+  END LOOP;
+  FOR d IN SELECT * FROM (VALUES
+      ('approval_request_decide(uuid,uuid,text,text,text,text)'), ('approval_request_raise(uuid,text,uuid,uuid,text)'),
+      ('approval_request_rebind(uuid,uuid,uuid,text)'), ('approval_document_authors(uuid,text,uuid)'),
+      ('approval_document_authors_pre_payroll_951(uuid,text,uuid)'), ('approval_supplier_payment_authors(uuid,uuid)')) AS x(sig) LOOP
+    IF pg_catalog.has_function_privilege('public', d.sig, 'EXECUTE') THEN
+      RAISE EXCEPTION '1064: PUBLIC can execute %', d.sig;
+    END IF;
+    IF NOT pg_catalog.has_function_privilege('app_user', d.sig, 'EXECUTE') THEN
+      RAISE EXCEPTION '1064: app_user cannot execute %', d.sig;
+    END IF;
+  END LOOP;
+END $$;

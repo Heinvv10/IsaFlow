@@ -164,7 +164,7 @@ export async function settleUnattendedJournal(companyId: string, entryId: string
   // One approval_add_author per author, sorted: the same SQL whether content_authors is uuid[] or text[] (AAb, 1064).
   for (const author of [...new Set(upstreamAuthors)].sort()) {
     await sql`
-      UPDATE gl_journal_entries SET content_authors = approval_add_author(content_authors, ${author}::UUID)
+      UPDATE gl_journal_entries SET content_authors = approval_add_author(content_authors, ${author})
       WHERE id = ${entryId}::UUID AND company_id = ${companyId}::UUID
     `;
   }

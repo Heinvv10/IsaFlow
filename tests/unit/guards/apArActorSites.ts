@@ -3,8 +3,8 @@
  *
  * AP_AR_SITES: file -> line -> exact trimmed text of every line that names an actor column (created_by, approved_by,
  * cancelled_by, processed_by, confirmed_by) in a tracked src/ or pages/ file whose code names one of the 10 AP/AR tables.
- * AP_AR_UUID_AUTHOR_EXEMPT: every other uuid cast in those files, pinned: the uuid[] document-author arrays (content_authors;
- * approval_add_author; uuid[] until AAb turns them to text[]) and a column AAb does not turn to TEXT.
+ * AP_AR_UUID_AUTHOR_EXEMPT: empty since AAb (1064): the document-author arrays are text[], so every uuid cast left in
+ * those files must be a listed non-actor id.
  */
 export const AP_AR_SITES: Readonly<Record<string, Readonly<Record<number, string>>>> = {
   "pages/api/accounting/ai-invoice-pipeline.ts": {
@@ -192,14 +192,5 @@ export const AP_AR_SITES: Readonly<Record<string, Readonly<Record<number, string
   },
 };
 
-export const AP_AR_UUID_AUTHOR_EXEMPT: Readonly<Record<string, Readonly<Record<number, string>>>> = {
-"src/modules/accounting/services/ar/customerInvoiceUpstreamAuthors.ts": {
-    61: "UPDATE customer_invoices SET content_authors = approval_add_author(content_authors, ${author}::UUID)",
-  },
-  "src/modules/accounting/services/ar/recurringInvoiceService.ts": {
-    109: "ARRAY[${userId}::UUID]",
-  },
-  "src/modules/accounting/services/gl/manualJournalAuthors.ts": {
-    71: "SET content_authors = approval_add_author(je.content_authors, ${editedBy}::UUID)",
-  },
-};
+/** Empty since AAb (1064): the author arrays are text[], so no actor value is cast to uuid anywhere in these files. */
+export const AP_AR_UUID_AUTHOR_EXEMPT: Readonly<Record<string, Readonly<Record<number, string>>>> = {};

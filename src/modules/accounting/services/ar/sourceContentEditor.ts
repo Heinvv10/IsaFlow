@@ -64,12 +64,12 @@ export async function withSourceEditorStamp<T>(
     if (before !== null && (await fingerprint(companyId, source)) !== before) {
       if (source.kind === 'quote') {
         await sql`
-          UPDATE customer_quotes SET content_authors = approval_add_author(content_authors, ${editedBy}::UUID)
+          UPDATE customer_quotes SET content_authors = approval_add_author(content_authors, ${editedBy})
           WHERE id = ${source.id}::UUID AND company_id = ${companyId}::UUID
         `;
       } else {
         await sql`
-          UPDATE customer_sales_orders SET content_authors = approval_add_author(content_authors, ${editedBy}::UUID)
+          UPDATE customer_sales_orders SET content_authors = approval_add_author(content_authors, ${editedBy})
           WHERE id = ${source.id}::UUID AND company_id = ${companyId}::UUID
         `;
       }
