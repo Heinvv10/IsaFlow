@@ -36,7 +36,19 @@ export function CustomerStatementTable({ rows, selected, onToggle, onToggleAll }
 
   return (
     <div className="bg-[var(--ff-bg-secondary)] rounded-lg border border-[var(--ff-border-light)] overflow-hidden">
-      <table className="w-full text-sm">
+      <div className="lg:hidden px-4 py-2 border-b border-[var(--ff-border-light)]">
+        <button
+          type="button"
+          onClick={onToggleAll}
+          className="max-lg:min-h-11 inline-flex items-center gap-2 text-sm text-[var(--ff-text-primary)]"
+        >
+          {allSelected
+            ? <CheckSquare className="h-4 w-4 text-purple-400" />
+            : <Square className="h-4 w-4" />}
+          Select all
+        </button>
+      </div>
+      <table className="table-cards w-full text-sm">
         <thead>
           <tr className="border-b border-[var(--ff-border-light)]">
             <th className="w-10 text-center px-4 py-3">
@@ -63,11 +75,12 @@ export function CustomerStatementTable({ rows, selected, onToggle, onToggleAll }
               key={c.client_id}
               className="border-b border-[var(--ff-border-light)] hover:bg-teal-500/[0.04]"
             >
-              <td className="text-center px-4 py-3">
+              <td data-label="Select" className="text-center px-4 py-3">
                 {c.email ? (
                   <button
                     onClick={() => onToggle(c.client_id)}
-                    className="text-[var(--ff-text-tertiary)] hover:text-[var(--ff-text-primary)]"
+                    aria-label={`Select ${c.client_name}`}
+                    className="text-[var(--ff-text-tertiary)] hover:text-[var(--ff-text-primary)] max-lg:min-h-11 max-lg:min-w-11 max-lg:justify-center max-lg:inline-flex max-lg:items-center"
                   >
                     {selected.has(c.client_id)
                       ? <CheckSquare className="h-4 w-4 text-purple-400" />
@@ -78,24 +91,24 @@ export function CustomerStatementTable({ rows, selected, onToggle, onToggleAll }
                 )}
               </td>
               <td className="px-4 py-3 text-[var(--ff-text-primary)] font-medium">{c.client_name}</td>
-              <td className="px-4 py-3 text-xs text-[var(--ff-text-secondary)]">
+              <td data-label="Email" className="px-4 py-3 text-xs text-[var(--ff-text-secondary)]">
                 {c.email ?? <span className="text-red-400">No email</span>}
               </td>
-              <td className={`px-4 py-3 text-right font-medium tabular-nums ${balanceColour(c)}`}>
+              <td data-label="Balance" className={`px-4 py-3 text-right font-medium tabular-nums ${balanceColour(c)}`}>
                 {formatCurrency(c.balance)}
               </td>
-              <td className="px-4 py-3 text-right tabular-nums text-red-400">
+              <td data-label="Overdue" className="px-4 py-3 text-right tabular-nums text-red-400">
                 {c.overdue > 0
                   ? formatCurrency(c.overdue)
                   : <span className="text-[var(--ff-text-tertiary)]">—</span>}
               </td>
-              <td className="px-4 py-3 text-center">
+              <td data-label="Preview" className="px-4 py-3 text-center">
                 <a
                   href={`/api/accounting/customer-statement?customerId=${c.client_id}&format=pdf`}
                   target="_blank"
                   rel="noreferrer"
                   title={`Preview statement for ${c.client_name}`}
-                  className="inline-flex items-center gap-1 px-3 py-1.5 rounded text-xs text-blue-400 hover:bg-blue-500/10 transition-colors"
+                  className="inline-flex items-center gap-1 px-3 py-1.5 max-lg:min-h-11 rounded text-xs text-blue-400 hover:bg-blue-500/10 transition-colors"
                 >
                   <Eye className="h-3.5 w-3.5" /> Preview
                 </a>
