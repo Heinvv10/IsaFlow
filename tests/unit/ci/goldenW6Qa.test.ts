@@ -43,7 +43,7 @@ describe('provision-w6-qa main() refuses a non-dev database before any write', (
     adminCreateUser: async () => { calls.gotrue += 1; return { id: 'u' }; },
     adminUpdateUser: async () => { calls.gotrue += 1; },
   }));
-  const GOTRUE = 'http://100.96.203.105:7770/auth/v1';
+  const GOTRUE = 'http://100.96.203.105:7791/auth/v1';
   const saved = { ...process.env };
   const run = async (dbUrl: string) => {
     Object.assign(process.env, { MIGRATION_ADMIN_DATABASE_URL: dbUrl, GOTRUE_URL: GOTRUE, SUPABASE_SERVICE_ROLE_KEY: 'k' });

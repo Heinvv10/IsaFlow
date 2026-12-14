@@ -20,6 +20,8 @@ export default defineConfig({
       // neon-dependent modules without a real connection string.
       // Tests that need real DB access must have DATABASE_URL in the environment.
       DATABASE_URL: process.env.DATABASE_URL ?? 'postgresql://dummy:dummy@dummy.neon.tech/test',
+      // A dev shell's GoTrue admin key must not override the key these suites mint for their disposable GoTrue.
+      GOTRUE_SERVICE_ROLE_KEY: '',
     },
   },
   resolve: {
