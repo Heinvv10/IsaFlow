@@ -16,7 +16,7 @@ import { lineVatTypes } from '@/components/accounting/customer-invoices/formVat'
 import { useTaxModeSwitch } from '@/components/accounting/customer-invoices/useTaxModeSwitch';
 import type { TaxMode } from '@/components/accounting/customer-invoices/taxMode';
 import { VatLineGrid } from '@/components/accounting/vat-lines/VatLineGrid';
-import { blankOrderLine, holdsNonStandard, keptFiguresNotice, orderBody, orderFormLines, type OrderFormHeader, type OrderFormLine, type StoredOrderItem } from './salesOrderFormVat';
+import { blankOrderLine, followsUnknownDefault, keptFiguresNotice, orderBody, orderFormLines, type OrderFormHeader, type OrderFormLine, type StoredOrderItem } from './salesOrderFormVat';
 import { useCustomerOptions } from './useCustomerOptions';
 
 /** The draft order an edit starts from (getSalesOrder's shape). */
@@ -53,11 +53,11 @@ export function SalesOrderModal({ order, onClose, onSaved }: Props) {
   const customerVat = lookup.defaults?.known ? lookup.defaults.vatType : null;
   const options = order?.customerId && !customers.some((c) => c.id === order.customerId)
     ? [{ id: order.customerId, name: order.customerName }, ...customers] : customers;
-  const types = lineVatTypes(lines, customerVat);
+  // A line that would follow an unknown default shows no type (never a guessed standard) until the user picks one.
+  const types = lineVatTypes(lines, customerVat).map((t, i) => (followsUnknownDefault(lines[i]!, defaultUnknown) ? null : t));
   const modeSwitch = useTaxModeSwitch({ lines, setLines, taxMode, setTaxMode, types, date: form.order_date });
   const mode = modeSwitch.vatMode; // 'none' for a company not registered for VAT
-  const sensitive = holdsNonStandard(loaded);
-  const built = orderBody(form, lines, mode, types, { defaultUnknown, sensitive });
+  const built = orderBody(form, lines, mode, types, { defaultUnknown });
   const kept = order ? keptFiguresNotice({ date: form.order_date, loaded, lines, loadedMode, mode }) : null;
   const busy = saving || dates.blocked || lookup.pending;
   const verb = order ? 'save' : 'create';
@@ -103,9 +103,7 @@ export function SalesOrderModal({ order, onClose, onSaved }: Props) {
         </div>
         <VatLineGrid lines={lines} setLines={setLines} blank={blankOrderLine} types={types} mode={mode} modeSwitch={modeSwitch} date={form.order_date}
           customerVat={customerVat} label="Sales order line items" />
-        {defaultUnknown && mode !== 'none' && <p role="status" className="text-xs text-amber-700 dark:text-amber-300">{sensitive
-          ? 'The customer\u2019s VAT default could not be read: pick a VAT type for each new line before saving.'
-          : 'The customer\u2019s VAT default could not be read: a new line without a VAT type of its own is saved with no type, and the server gives it the customer\u2019s default, which may differ from the type shown.'}</p>}
+        {defaultUnknown && mode !== 'none' && <p role="status" className="text-xs text-amber-700 dark:text-amber-300">The customer&apos;s VAT default could not be read: pick a VAT type for each new line before saving.</p>}
         {kept && <p role="status" className="text-xs text-amber-700 dark:text-amber-300">{kept}</p>}
         {shown && <p role="alert" className="text-sm text-red-600 dark:text-red-400">{shown}</p>}
       </Modal.Body>

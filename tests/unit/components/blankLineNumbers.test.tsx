@@ -21,6 +21,8 @@ beforeEach(() => {
   vi.mocked(apiFetch).mockReset().mockImplementation(async (url, init) => {
     const path = String(url);
     if (init?.method === 'POST') return json({ success: true, data: {} });
+    // The order modal reads the picked customer's own record (?id=) for its VAT default.
+    if (path.startsWith('/api/accounting/customers?id=')) return json({ success: true, data: { id: 'c1', name: 'Acme', default_vat_type: null } });
     if (path.startsWith('/api/accounting/customers')) return json({ success: true, data: [{ id: 'c1', name: 'Acme' }] });
     return json({ success: true, data: { quotes: [], orders: [], total: 0 } });
   });

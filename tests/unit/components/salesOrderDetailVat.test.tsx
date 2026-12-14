@@ -7,6 +7,7 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { useApiJsonOverMock } from '../helpers/apiJsonOverMock';
+import { pickOption } from '../helpers/kitPick';
 import { apiFetch } from '@/lib/apiFetch';
 import { CompanyContext } from '@/contexts/CompanyContext';
 import SalesOrderDetailPage from '@/../pages/accounting/customer-sales-orders/[id]';
@@ -137,31 +138,43 @@ it('M2: a customer beyond the first 200 shows in the select and its exempt defau
   expect(putBody().items[2]!.vat_type).toBe('exempt');
 });
 
-it('M2: the customer read fails on a standard-only order: a new line is sent with NO type (the server applies the default)', async () => {
-  lookup = async () => json({ success: false, error: { message: 'boom' } }, 500);
-  current = order({ amountsAre: 'exclusive', items: [line({ unitPrice: 100, quantity: 1, lineTotal: 100, taxAmount: 15 })] });
-  await openEdit();
-  addLine('Extra', '5');
-  expect(await screen.findByText(/saved with no type, and the server gives it the customer\u2019s default/)).toBeTruthy();
-  await save();
-  const items = putBody().items;
-  expect(items[1]!).not.toHaveProperty('vat_type');
-  expect(items[0]!.vat_type).toBe('standard');
-});
-
-it('M1 (round 3): the customer read fails and the order holds an exempt line: Save is held until the new line is given a type', async () => {
+it('M1 (rounds 3-4): the customer read fails: the new line shows NO type, Save is held, and picking Standard (the type a guess would have shown) clears it', async () => {
   lookup = async () => json({ success: false, error: { message: 'boom' } }, 500);
   await openEdit(); // stored: a standard line and an exempt one
   addLine('Extra', '5');
   expect(await screen.findByText(/pick a VAT type for each new line before saving/)).toBeTruthy();
+  await waitFor(() => expect(screen.getByRole('combobox', { name: 'VAT type, line 3' }).textContent).toMatch(/Choose/));
+  expect(screen.getByRole('combobox', { name: 'VAT type, line 3' }).textContent).not.toMatch(/Standard/);
   await waitFor(() => expect(saveButton().disabled).toBe(false));
   fireEvent.click(saveButton());
   expect((await screen.findByRole('alert')).textContent).toBe('Pick a VAT type for line 3: the customer\'s VAT default could not be read.');
   expect(vi.mocked(apiFetch).mock.calls.some(([, i]) => i?.method === 'PUT')).toBe(false); // never the 400 the server would give
   fireEvent.click(screen.getByRole('combobox', { name: 'VAT type, line 3' }));
-  fireEvent.click(within(await screen.findByRole('listbox')).getByRole('option', { name: /^Zero-rated/ }));
+  fireEvent.click(within(await screen.findByRole('listbox')).getByRole('option', { name: /^Standard/ }));
   await save();
-  expect(putBody().items.map((l) => l.vat_type)).toEqual(['standard', 'exempt', 'zero_rated']);
+  expect(putBody().items.map((l) => l.vat_type)).toEqual(['standard', 'exempt', 'standard']);
+});
+
+it('M1 (round 4): the customer read fails on a standard-only order too: the new line must be picked, never sent typeless or guessed', async () => {
+  lookup = async () => json({ success: false, error: { message: 'boom' } }, 500);
+  current = order({ amountsAre: 'exclusive', items: [line({ unitPrice: 100, quantity: 1, lineTotal: 100, taxAmount: 15 })] });
+  await openEdit();
+  addLine('Extra', '5');
+  await waitFor(() => expect(saveButton().disabled).toBe(false));
+  fireEvent.click(saveButton());
+  expect((await screen.findByRole('alert')).textContent).toMatch(/Pick a VAT type for line 2/);
+  expect(vi.mocked(apiFetch).mock.calls.some(([, i]) => i?.method === 'PUT')).toBe(false);
+});
+
+it('round 4: with the customer default unknown, switching to Including VAT leaves the unpicked line\'s price unconverted (no guessed 15%)', async () => {
+  lookup = async () => json({ success: false, error: { message: 'boom' } }, 500);
+  current = order({ amountsAre: 'exclusive', items: [line({ unitPrice: 100, quantity: 1, lineTotal: 100, taxAmount: 15 })] });
+  await openEdit();
+  addLine('Extra', '50');
+  await screen.findByText(/pick a VAT type for each new line/);
+  await pickOption('Amounts are', /Including VAT/);
+  expect((screen.getByLabelText('Unit price, line 1') as HTMLInputElement).value).toBe('115'); // the stored standard line converts
+  expect((screen.getByLabelText('Unit price, line 2') as HTMLInputElement).value).toBe('50'); // the unpicked one does not
 });
 
 it('M2: Save waits while the customer\'s default is being read', async () => {

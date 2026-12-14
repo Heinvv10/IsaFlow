@@ -64,27 +64,27 @@ export function orderFormLines(items: readonly StoredOrderItem[]): OrderFormLine
 
 /**
  * The body Create / Save sends, or the sentence saying why there is none yet (the modal shows it; nothing is sent).
- * `defaultUnknown`: the customer's VAT default could not be read, so a line that follows it (no type of its own, not a
- * stored line) is sent with NO type and the server applies the customer's default, never a guessed standard. When the
- * order holds a zero-rated / exempt line (`sensitive`, a legacy 0% line counts) the server cannot read such a line's type
- * (quoteEditLines.unmatchedVatProblem: a 400), so Save is held until the user picks one (review round 3, M1).
+ * `defaultUnknown`: the customer's VAT default could not be read. A new line with no type of its own would follow it, so
+ * the form shows it with NO type (followsUnknownDefault: the picker reads "Choose…", the mode switch leaves its price
+ * unconverted) and Save is held until the user picks one. Never a guessed standard, and never a typeless line the server
+ * might refuse (quoteEditLines.unmatchedVatProblem, beside a stored zero-rated / exempt line) (review rounds 3-4).
  */
 export function orderBody(form: OrderFormHeader, lines: readonly OrderFormLine[], mode: TaxMode, types: readonly LineVatTypeOrNone[],
-  opts: { defaultUnknown?: boolean; sensitive?: boolean } = {}): { body: OrderBody } | { problem: string } {
+  opts: { defaultUnknown?: boolean } = {}): { body: OrderBody } | { problem: string } {
   if (!form.customer_id) return { problem: 'Select a customer' };
+  if (mode !== 'none') {
+    const held = lines.findIndex((l) => l.description.trim() !== '' && followsUnknownDefault(l, opts.defaultUnknown));
+    if (held >= 0) return { problem: `Pick a VAT type for line ${held + 1}: the customer's VAT default could not be read.` };
+  }
   const held = heldVatLines(lines, mode, types, form.order_date, 'order');
   if ('problem' in held) return held;
-  if (mode !== 'none' && opts.defaultUnknown && opts.sensitive) {
-    const typeless = held.kept.find(({ l }) => l.vatType === undefined && !l.id);
-    if (typeless) return { problem: `Pick a VAT type for line ${typeless.lineNo}: the customer's VAT default could not be read.` };
-  }
   return {
     body: {
       ...form, amounts_are: held.amountsAre,
       items: held.kept.map(({ l, type, lineNo }) => ({
         ...(l.id ? { id: l.id } : {}),
         description: l.description, quantity: l.quantity, unit_price: l.unitPrice, lineNo,
-        ...(mode === 'none' ? { tax_rate: 0 as const } : type && !(l.legacyType && type === l.legacyType) && !(opts.defaultUnknown && l.vatType === undefined) ? { vat_type: type } : {}),
+        ...(mode === 'none' ? { tax_rate: 0 as const } : type && !(l.legacyType && type === l.legacyType) ? { vat_type: type } : {}),
       })),
     },
   };
@@ -94,9 +94,9 @@ const rateOn = (date: string): number | null => (isRatedDate(date) ? standardVat
 const sameLine = (a: OrderFormLine, b: OrderFormLine): boolean =>
   a.id === b.id && a.description === b.description && a.quantity === b.quantity && a.unitPrice === b.unitPrice && a.vatType === b.vatType;
 
-/** Whether the order holds a zero-rated or exempt line (a legacy line at 0% counts): quoteEditLines' "sensitive". */
-export const holdsNonStandard = (loaded: readonly OrderFormLine[]): boolean =>
-  loaded.some((l) => l.id && (l.vatType === 'zero_rated' || l.vatType === 'exempt'));
+/** A new line with no type of its own while the customer's VAT default is unknown: shown and held with no type. */
+export const followsUnknownDefault = (l: OrderFormLine, defaultUnknown: boolean | undefined): boolean =>
+  Boolean(defaultUnknown) && l.vatType === undefined && !l.id;
 
 /**
  * Said when an edit leaves every line and the mode as loaded but the grid prices a standard line at another rate than

@@ -49,6 +49,8 @@ describe.each([
     posted.length = 0;
     vi.mocked(apiFetch).mockImplementation(async (u, init) => {
       if (init?.method === 'POST') { posted.push(String(init.body)); return ok({ id: 'x' }); }
+      // The order modal reads the picked customer's own record (?id=) for its VAT default.
+      if (String(u).includes('/customers?id=')) return ok({ id: 'c1', name: 'Cust', default_vat_type: null });
       if (String(u).includes('/customers')) return ok([{ id: 'c1', name: 'Cust' }]);
       return ok(list);
     });

@@ -234,6 +234,8 @@ describe('customer sales orders', () => {
     let written = false;
     vi.mocked(apiFetch).mockImplementation(async (url, init) => {
       if (isWrite(init)) { written = true; return write(); }
+      // The order modal reads the picked customer's own record (?id=) for its VAT default.
+      if (String(url).includes('/customers?id=')) return ok(CUSTOMER);
       if (String(url).includes('/customers')) return ok([CUSTOMER]);
       return written ? list() : ok({ orders: [ORDER], total: 1 });
     });
