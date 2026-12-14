@@ -6,7 +6,7 @@
  * - a legacy taxRate 0 keeps a stored exempt line exempt (price changed), and the exempt twin of a deleted standard line;
  * - a quote backdated across the 2018 rate change converts with a QUOTE_TOTAL_CHANGED warning in the response;
  * - an already-converted, partly typed quote answers 409 with the existing invoice id (not a VAT 400);
- * - a typed quote with an exempt line is refused conversion to a sales order (400), nothing written;
+ * - a typed quote with an exempt line converts to a sales order whose line stays exempt (migration 1064);
  * - a quantity that stores as 0 (0.004) is a 400.
  *
  * Disposable databases only.
@@ -58,7 +58,9 @@ describeIfDisposable('per-line VAT on quotes, review round 1', () => {
   afterAll(async () => {
     if (!f) return;
     await sql`DELETE FROM customer_quote_lines WHERE quote_id IN (SELECT id FROM customer_quotes WHERE company_id = ${f.fx.companyId}::UUID)`;
-    await sql`UPDATE customer_quotes SET converted_invoice_id = NULL WHERE company_id = ${f.fx.companyId}::UUID`;
+    await sql`UPDATE customer_quotes SET converted_invoice_id = NULL, converted_order_id = NULL WHERE company_id = ${f.fx.companyId}::UUID`;
+    await sql`DELETE FROM customer_sales_order_items WHERE sales_order_id IN (SELECT id FROM customer_sales_orders WHERE company_id = ${f.fx.companyId}::UUID)`;
+    await sql`DELETE FROM customer_sales_orders WHERE company_id = ${f.fx.companyId}::UUID`;
     await sql`DELETE FROM customer_quotes WHERE company_id = ${f.fx.companyId}::UUID`;
     await pool?.query('DELETE FROM company_users WHERE user_id = $1', [user]);
     await pool?.end();
@@ -142,15 +144,15 @@ describeIfDisposable('per-line VAT on quotes, review round 1', () => {
     expect((again.state.body as { error?: { details?: { invoiceId?: string } } }).error?.details?.invoiceId).toBe(data<{ invoiceId: string }>(first).invoiceId);
   });
 
-  it('a typed quote with an exempt line is refused conversion to a sales order, nothing written', async () => {
+  it('a typed quote with an exempt line converts to a sales order whose line stays exempt (migration 1064)', async () => {
     const id = await create([{ description: 'Rent', quantity: 1, unitPrice: 100, vatType: 'exempt' }]);
     expect((await action(id, 'accept')).state.statusCode).toBe(200);
-    const orders = await count('customer_sales_orders');
     const r = await action(id, 'convert-to-order');
-    expect(r.state.statusCode).toBe(400);
-    expect((r.state.body as { error?: { message?: string } }).error?.message).toMatch(/exempt from VAT/);
-    expect(await count('customer_sales_orders')).toBe(orders);
-    expect((await head(id))).toMatchObject({ total: 100 });
+    expect(r.state.statusCode).toBe(200);
+    const orderId = (r.state.body as { data?: { salesOrderId?: string } }).data!.salesOrderId!;
+    const rows = (await sql`SELECT vat_type, tax_amount::FLOAT8 AS tax, line_total::FLOAT8 AS amount FROM customer_sales_order_items
+      WHERE sales_order_id = ${orderId}::UUID`) as Record<string, unknown>[];
+    expect(rows).toEqual([{ vat_type: 'exempt', tax: 0, amount: 100 }]);
   });
 
   it('a quantity that stores as 0 (0.004) is a 400, nothing written', async () => {

@@ -14,7 +14,8 @@
  * When the invoice's figures are not the quote's (the rate moved, or the stored figures do not foot), the conversion says so: `warnings` (QUOTE_TOTAL_CHANGED,
  * both totals and both standard rates), which the convert response carries to the caller.
  *
- * assertOrderableVat: what a sales order (no amounts_are, no line VAT type yet) cannot carry, refused before its claim.
+ * A sales order converts the same way (sourceInvoiceVat; salesOrderLineVat.salesOrderInvoiceVat words its warning).
+ * assertOrderableVat: what a quote's sales order cannot carry (a partly typed quote), refused before its claim.
  */
 import { isRatedDate, SA_STANDARD_VAT_RATE_PCT, standardVatRatePctOn } from '@/lib/vat/standardRate';
 import { log } from '@/lib/logger';
@@ -23,7 +24,6 @@ import { priceInvoiceVat, type AmountsAre } from './invoiceLineVatPricing';
 import { InvoiceLineVatRefusal, InvoiceVatNotRegisteredRefusal } from './invoiceLineVatTypes';
 import { lineVatShape } from './invoiceVatLegs';
 import type { Quote } from './quoteService';
-import { LineValidationError } from './quoteLineChecks';
 
 /** Something the caller should see about a conversion that still went through. */
 export interface QuoteConvertWarning {
@@ -51,74 +51,109 @@ export interface QuoteInvoiceVat {
 }
 
 /**
- * Refuses (LineValidationError, a 400) a quote a sales order cannot carry as priced: an inclusive one (an order holds
- * ex-VAT unit prices; copied, the VAT would be billed twice once the order is invoiced), and a typed one with an EXEMPT
- * line (an order line has a rate only, so exempt would come back zero-rated: another VAT201 field). Until sales orders
- * carry per-line VAT types.
+ * What a quote's sales order cannot carry, refused (InvoiceLineVatRefusal, a 400) before its claim: a quote with some
+ * lines typed and some not (neither shape of order line can carry it, and the order could never be invoiced). Since
+ * migration 1064 an order line carries the quote line's VAT type, price and the quote's mode, so an inclusive quote and
+ * an exempt line convert unchanged.
  */
 export function assertOrderableVat(quote: Quote): void {
-  if (quote.amountsAre === 'inclusive') {
-    throw new LineValidationError(`Quote ${quote.quoteNumber}'s prices include VAT, and a sales order holds prices before VAT: `
-      + 'convert it to an invoice instead, or quote it again with amounts excluding VAT.');
-  }
-  const exempt = (quote.lines ?? []).findIndex((l) => l.vatType === 'exempt');
-  if (exempt >= 0) {
-    throw new LineValidationError(`Quote ${quote.quoteNumber}: line ${exempt + 1} is exempt from VAT, and a sales order cannot `
-      + 'carry a VAT type yet (it would be invoiced as zero-rated): convert the quote to an invoice instead.');
+  if (lineVatShape((quote.lines ?? []).map((l) => ({ vatType: l.vatType, taxAmount: l.taxAmount }))) === 'partial') {
+    throw new InvoiceLineVatRefusal(`Quote ${quote.quoteNumber}: some of its lines carry a VAT type and some do not. `
+      + 'Save the quote again so every line is priced by its VAT type, then convert it.');
   }
 }
 
 const rateOn = (d: string): number | null => (isRatedDate(d) ? standardVatRatePctOn(d) : null);
 
-export async function quoteInvoiceVat(companyId: string, quote: Quote, invoiceDate: string): Promise<QuoteInvoiceVat> {
-  const lines = quote.lines ?? [];
+/** The document an invoice is converted from, as sourceInvoiceVat reads it (a quote, or a sales order: salesOrderLineVat). */
+export interface VatSource {
+  kind: 'quote' | 'sales order';
+  id: string;
+  number: string;
+  date: string;
+  clientId: string | null;
+  subtotal: number;
+  tax: number;
+  total: number;
+  amountsAre: AmountsAre | null;
+  lines: readonly { quantity: number; unitPrice: number; lineTotal: number; taxRate: number; vatType: string | null; taxAmount: number | null }[];
+}
+
+/** A conversion's figures and, when they are not the source's, what moved (in the source's words). */
+export interface SourceInvoiceVat extends Omit<QuoteInvoiceVat, 'warnings'> {
+  changed: { message: string; sourceTotal: number; invoiceTotal: number; sourceRatePct: number | null; invoiceRatePct: number | null } | null;
+}
+
+const WORDS = {
+  quote: { The: 'Quote', the: 'the quote', own: 'the quote\'s', again: 'Save the quote again', anew: 'Quote the customer again without VAT.', did: 'quoted' },
+  'sales order': {
+    The: 'Sales order', the: 'the order', own: 'the order\'s', again: 'Save the order again', anew: 'Raise the order again without VAT.', did: 'ordered',
+  },
+} as const;
+
+/** The invoice a quote or a sales order converts to (see the header), decided before the conversion claims the source. */
+export async function sourceInvoiceVat(companyId: string, src: VatSource, invoiceDate: string): Promise<SourceInvoiceVat> {
+  const w = WORDS[src.kind];
+  const lines = src.lines;
   const shape = lineVatShape(lines.map((l) => ({ vatType: l.vatType, taxAmount: l.taxAmount })));
   if (shape === 'partial') {
-    throw new InvoiceLineVatRefusal(`Quote ${quote.quoteNumber}: some of its lines carry a VAT type and some do not. `
-      + 'Save the quote again so every line is priced by its VAT type, then convert it.');
+    throw new InvoiceLineVatRefusal(`${w.The} ${src.number}: some of its lines carry a VAT type and some do not. `
+      + `${w.again} so every line is priced by its VAT type, then convert it.`);
   }
   if (shape === 'legacy') {
-    // The invoice's one rate, when every line shares it: the draft edit re-taxes at the header rate, so a 0% quote must
-    // not come back at the column default of 15%. A mixed-rate quote gets 15% as before (its lines keep their own rates).
+    // The invoice's one rate, when every line shares it: the draft edit re-taxes at the header rate, so a 0% source must
+    // not come back at the column default of 15%. A mixed-rate source gets 15% as before (its lines keep their own rates).
     const rates = new Set(lines.map((l) => Number(l.taxRate)));
     return {
-      subtotal: quote.subtotal, tax: quote.taxAmount, total: quote.total,
+      subtotal: src.subtotal, tax: src.tax, total: src.total,
       taxRate: rates.size === 1 ? [...rates][0]! : SA_STANDARD_VAT_RATE_PCT, amountsAre: null,
       lines: lines.map((l) => ({ qty: l.quantity, price: l.unitPrice, amount: l.lineTotal, taxRate: l.taxRate, taxAmount: null, vatType: null })),
-      warnings: [],
+      changed: null,
     };
   }
-  const amountsAre: AmountsAre = quote.amountsAre === 'inclusive' ? 'inclusive' : 'exclusive';
-  const vat = await resolveInvoiceVat(companyId, quote.clientId, {
-    invoiceDate, headerTaxRate: undefined, lines: lines.map((l) => ({ vatType: l.vatType })), label: (i) => `quote line ${i + 1}`,
+  const amountsAre: AmountsAre = src.amountsAre === 'inclusive' ? 'inclusive' : 'exclusive';
+  const vat = await resolveInvoiceVat(companyId, src.clientId, {
+    invoiceDate, headerTaxRate: undefined, lines: lines.map((l) => ({ vatType: l.vatType })), label: (i) => `${src.kind} line ${i + 1}`,
   }).catch((err: unknown) => {
     if (!(err instanceof InvoiceVatNotRegisteredRefusal)) throw err;
-    throw new InvoiceVatNotRegisteredRefusal(`Quote ${quote.quoteNumber} charges VAT, but this company is no longer registered for VAT, so its `
-      + 'invoices carry none: the quote cannot be invoiced as priced. Quote the customer again without VAT.');
+    throw new InvoiceVatNotRegisteredRefusal(`${w.The} ${src.number} charges VAT, but this company is no longer registered for VAT, so its `
+      + `invoices carry none: ${w.the} cannot be invoiced as priced. ${w.anew}`);
   });
   const priced = priceInvoiceVat(lines.map((l) => ({ quantity: l.quantity, unitPrice: l.unitPrice })), vat, invoiceDate, amountsAre);
   assertPricedPostable(priced, invoiceDate);
   const { subtotal, tax, total, taxRate } = priced.header;
-  const warnings: QuoteConvertWarning[] = [];
-  if (subtotal !== quote.subtotal || tax !== quote.taxAmount || total !== quote.total) {
-    const quoteRatePct = rateOn(quote.quoteDate);
+  let changed: SourceInvoiceVat['changed'] = null;
+  if (subtotal !== src.subtotal || tax !== src.tax || total !== src.total) {
+    const sourceRatePct = rateOn(src.date);
     const invoiceRatePct = rateOn(invoiceDate);
-    log.warn('Quote invoiced at the VAT on the invoice date, not the quote\'s', {
-      quoteId: quote.id, quoteDate: quote.quoteDate, invoiceDate, quoted: quote.total, invoiced: total,
+    log.warn(`${w.The} invoiced at the VAT on the invoice date, not its own`, {
+      kind: src.kind, sourceId: src.id, sourceDate: src.date, invoiceDate, sourceTotal: src.total, invoiced: total,
     }, 'quoteInvoiceVat');
-    warnings.push({
-      code: 'QUOTE_TOTAL_CHANGED', quoteTotal: quote.total, invoiceTotal: total, quoteRatePct, invoiceRatePct,
+    changed = {
+      sourceTotal: src.total, invoiceTotal: total, sourceRatePct, invoiceRatePct,
       // Said by what moved: the standard rate between the two dates, else the figures themselves (the rate is the same).
-      message: quoteRatePct !== invoiceRatePct
-        ? `The invoice totals ${total.toFixed(2)}, not the quote's ${quote.total.toFixed(2)}: VAT is charged at the rate on the `
-          + `invoice date ${invoiceDate} (${invoiceRatePct ?? '?'}%), not the quote's ${quote.quoteDate} (${quoteRatePct ?? '?'}%). Check the draft before sending it.`
-        : `The invoice totals ${total.toFixed(2)}, not the quote's ${quote.total.toFixed(2)}: its lines priced to other figures than the `
-          + `quote stored (subtotal ${subtotal.toFixed(2)} and VAT ${tax.toFixed(2)}, quoted ${quote.subtotal.toFixed(2)} and ${quote.taxAmount.toFixed(2)}), `
+      message: sourceRatePct !== invoiceRatePct
+        ? `The invoice totals ${total.toFixed(2)}, not ${w.own} ${src.total.toFixed(2)}: VAT is charged at the rate on the `
+          + `invoice date ${invoiceDate} (${invoiceRatePct ?? '?'}%), not ${w.own} ${src.date} (${sourceRatePct ?? '?'}%). Check the draft before sending it.`
+        : `The invoice totals ${total.toFixed(2)}, not ${w.own} ${src.total.toFixed(2)}: its lines priced to other figures than `
+          + `${w.the} stored (subtotal ${subtotal.toFixed(2)} and VAT ${tax.toFixed(2)}, ${w.did} ${src.subtotal.toFixed(2)} and ${src.tax.toFixed(2)}), `
           + 'at the same VAT rate. Check the draft before sending it.',
-    });
+    };
   }
   return {
-    subtotal, tax, total, taxRate, amountsAre: priced.header.amountsAre, warnings,
+    subtotal, tax, total, taxRate, amountsAre: priced.header.amountsAre, changed,
     lines: priced.lines.map((l) => ({ qty: l.qty, price: l.price, amount: l.amount, taxRate: l.taxRate, taxAmount: l.taxAmount, vatType: l.vatType })),
   };
+}
+
+export async function quoteInvoiceVat(companyId: string, quote: Quote, invoiceDate: string): Promise<QuoteInvoiceVat> {
+  const { changed, ...vat } = await sourceInvoiceVat(companyId, {
+    kind: 'quote', id: quote.id, number: quote.quoteNumber, date: quote.quoteDate, clientId: quote.clientId,
+    subtotal: quote.subtotal, tax: quote.taxAmount, total: quote.total, amountsAre: quote.amountsAre, lines: quote.lines ?? [],
+  }, invoiceDate);
+  const warnings: QuoteConvertWarning[] = changed ? [{
+    code: 'QUOTE_TOTAL_CHANGED', message: changed.message, quoteTotal: changed.sourceTotal, invoiceTotal: changed.invoiceTotal,
+    quoteRatePct: changed.sourceRatePct, invoiceRatePct: changed.invoiceRatePct,
+  }] : [];
+  return { ...vat, warnings };
 }

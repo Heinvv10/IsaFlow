@@ -1,8 +1,8 @@
 /**
  * quoteConvertService and per-line VAT (migration 1024; split from quoteConvertService.test.ts at the 300-line cap): a
  * typed quote's invoice carries each line's type, net and VAT; a VAT refusal lands before the claim; a quote its status
- * or either conversion link refuses answers the 409 first, naming both links; a sales order refuses an inclusive quote
- * and a typed quote with an exempt line.
+ * or either conversion link refuses answers the 409 first, naming both links; a sales order carries the quote's VAT
+ * types, unit prices, mode and totals unchanged (migration 1064).
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 
@@ -33,8 +33,7 @@ vi.mock('@/modules/accounting/services/ar/quoteService', () => ({
 }));
 
 import { convertToInvoice, convertToSalesOrder, QuoteNotConvertibleError, QuoteNotInvoiceableError } from '@/modules/accounting/services/ar/quoteConvertService';
-import { LineValidationError } from '@/modules/accounting/services/ar/quoteLineChecks';
-import { InvoiceVatNotRegisteredRefusal } from '@/modules/accounting/services/ar/invoiceLineVatTypes';
+import { InvoiceLineVatRefusal, InvoiceVatNotRegisteredRefusal } from '@/modules/accounting/services/ar/invoiceLineVatTypes';
 import { COMPANY_ID, QUOTE_ID, acceptedQuote, inRequestTx, mockGetQuote, mockSql, sqlTextOf } from './helpers/quoteConvertWorld';
 
 beforeEach(() => {
@@ -152,21 +151,59 @@ describe('a 409 names both links (review round 3)', () => {
   });
 });
 
-describe('convertToSalesOrder: a typed quote with an exempt line', () => {
-  it('is refused before the claim (a sales order would invoice it zero-rated)', async () => {
-    mockSql.mockReset();
-    const base = acceptedQuote();
-    mockGetQuote.mockResolvedValueOnce({ ...base, lines: [{ ...base.lines[0]!, vatType: 'exempt', taxAmount: 0, taxRate: 0 }] } as never);
-    await expect(inRequestTx(() => convertToSalesOrder(COMPANY_ID, QUOTE_ID))).rejects.toThrow(/exempt from VAT/);
-    expect(mockSql).not.toHaveBeenCalled();
+describe('convertToSalesOrder carries the quote\'s VAT unchanged (migration 1064)', () => {
+  const insertedRows = (table: string) => mockSql.mock.calls.filter((c) => new RegExp(`INSERT INTO ${table}\\s*\\(`).test(sqlTextOf(c))).map((c) => {
+    const cols = sqlTextOf(c).match(new RegExp(`INSERT INTO ${table}\\s*\\(([^)]+)\\)`))![1]!.split(',').map((x) => x.trim());
+    return Object.fromEntries(cols.map((col, k) => [col, c[k + 1]]));
   });
-});
-
-describe('convertToSalesOrder: an inclusive quote', () => {
-  it('is refused before the claim: a sales order holds ex-VAT prices only', async () => {
+  const order = async (q: Record<string, unknown>) => {
     mockSql.mockReset();
-    mockGetQuote.mockResolvedValueOnce({ ...acceptedQuote(), amountsAre: 'inclusive' } as never);
-    await expect(inRequestTx(() => convertToSalesOrder(COMPANY_ID, QUOTE_ID))).rejects.toThrow(LineValidationError);
+    mockGetQuote.mockResolvedValueOnce(q as never);
+    mockGetQuote.mockResolvedValueOnce({ ...q, status: 'converted_to_order' } as never);
+    mockSql.mockImplementation((async (...call: unknown[]) => {
+      const t = sqlTextOf(call);
+      if (t.includes('UPDATE customer_quotes')) return [{ id: QUOTE_ID }];
+      if (t.includes('company_document_numbers')) return [{ current_number: 7, prefix: 'SO-' }];
+      if (t.includes('INSERT INTO customer_sales_orders')) return [{ id: 'so-1' }];
+      return [];
+    }) as never);
+    await inRequestTx(() => convertToSalesOrder(COMPANY_ID, QUOTE_ID));
+    const [head] = insertedRows('customer_sales_orders');
+    return {
+      head: [head!.subtotal, head!.tax_amount, head!.total_amount, head!.amounts_are, head!.tax_rate],
+      items: insertedRows('customer_sales_order_items').map((r) => [r.vat_type, r.unit_price, r.line_total, r.tax_amount, r.tax_rate]),
+    };
+  };
+  const base = acceptedQuote();
+  const l0 = base.lines[0]!;
+
+  it('an INCLUSIVE quote: the order keeps the inclusive unit price, each line\'s net and VAT, the mode and the quote\'s totals', async () => {
+    // 3 x R10 incl: net 26.09, VAT 3.91, total 30.00 (the quote's stored figures, not re-priced)
+    const got = await order({ ...base, amountsAre: 'inclusive', subtotal: 26.09, taxAmount: 3.91, total: 30, taxRate: 15,
+      lines: [{ ...l0, quantity: 3, unitPrice: 10, lineTotal: 26.09, taxRate: 15, vatType: 'standard', taxAmount: 3.91 }] });
+    expect(got.head).toEqual([26.09, 3.91, 30, 'inclusive', 15]);
+    expect(got.items).toEqual([['standard', 10, 26.09, 3.91, 15]]);
+  });
+
+  it('an EXEMPT line stays exempt beside a standard one; the order totals equal the quote\'s', async () => {
+    const got = await order({ ...base, amountsAre: 'exclusive', subtotal: 250, taxAmount: 30, total: 280, taxRate: 15, lines: [
+      { ...l0, vatType: 'standard', taxAmount: 30 },
+      { ...l0, description: 'Rent', quantity: 1, unitPrice: 50, lineTotal: 50, taxRate: 0, vatType: 'exempt', taxAmount: 0 },
+    ] });
+    expect(got.head).toEqual([250, 30, 280, 'exclusive', 15]);
+    expect(got.items).toEqual([['standard', 100, 200, 30, 15], ['exempt', 50, 50, 0, 0]]);
+  });
+
+  it('a LEGACY quote converts as before: untyped lines, no mode', async () => {
+    const got = await order({ ...base, amountsAre: null, taxRate: 15, lines: [{ ...l0, vatType: null, taxAmount: null }] });
+    expect(got.head).toEqual([200, 30, 230, null, 15]);
+    expect(got.items).toEqual([[null, 100, 200, null, 15]]);
+  });
+
+  it('a partly typed quote is refused before the claim: nothing is written', async () => {
+    mockSql.mockReset();
+    mockGetQuote.mockResolvedValueOnce({ ...base, lines: [{ ...l0, vatType: 'standard', taxAmount: 30 }, { ...l0, vatType: null, taxAmount: null }] } as never);
+    await expect(inRequestTx(() => convertToSalesOrder(COMPANY_ID, QUOTE_ID))).rejects.toThrow(InvoiceLineVatRefusal);
     expect(mockSql).not.toHaveBeenCalled();
   });
 });
