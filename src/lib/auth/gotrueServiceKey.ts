@@ -5,6 +5,6 @@
  */
 export function gotrueServiceKey(env: Record<string, string | undefined> = process.env): string {
   const key = env.GOTRUE_SERVICE_ROLE_KEY || env.SUPABASE_SERVICE_ROLE_KEY;
-  if (!key) throw new Error('SUPABASE_SERVICE_ROLE_KEY is not set (GOTRUE_SERVICE_ROLE_KEY takes precedence for GoTrue)');
+  if (!key) throw new Error('SUPABASE_SERVICE_ROLE_KEY is not set');
   return key;
 }

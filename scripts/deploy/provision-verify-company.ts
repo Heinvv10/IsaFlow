@@ -54,6 +54,9 @@ async function main(): Promise<void> {
 }
 
 if ((import.meta as { main?: boolean }).main) {
+  // These scripts take SUPABASE_SERVICE_ROLE_KEY for the GoTrue they name; a dev GOTRUE_SERVICE_ROLE_KEY in the shell or a cwd
+  // .env.local (bun refills an unset variable) must not be sent to it. Set but empty, gotrueServiceKey falls back.
+  process.env.GOTRUE_SERVICE_ROLE_KEY = '';
   main().then(() => process.exit(0), (err: unknown) => {
     process.stderr.write(`provision-verify-company failed: ${(err as Error).message}\n`);
     process.exit(1);

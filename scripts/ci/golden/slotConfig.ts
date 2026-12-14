@@ -129,10 +129,12 @@ export function assertConnectedToDev(
 
 /**
  * The first GoTrue setting a real run lacks, or null. The admin key may be given as GOTRUE_SERVICE_ROLE_KEY (dev's own
- * GoTrue) or SUPABASE_SERVICE_ROLE_KEY: either one is enough (gotrueServiceKey prefers the first).
+ * GoTrue) or SUPABASE_SERVICE_ROLE_KEY: either is enough for another GoTrue, but dev's own needs the first (gotrueServiceKey prefers it).
  */
 export function missingGoTrueSetting(get: (key: string) => string | undefined): string | null {
   if (!get('GOTRUE_URL')) return 'GOTRUE_URL';
+  // Against dev's own GoTrue the shared stack's key (SUPABASE_SERVICE_ROLE_KEY) is refused partway through a run: demand the right one.
+  if ((get('GOTRUE_URL') ?? '').replace(/\/+$/, '') === EXPECTED_GOTRUE_URL) return get('GOTRUE_SERVICE_ROLE_KEY') ? null : 'GOTRUE_SERVICE_ROLE_KEY';
   if (!get('GOTRUE_SERVICE_ROLE_KEY') && !get('SUPABASE_SERVICE_ROLE_KEY')) return 'GOTRUE_SERVICE_ROLE_KEY (or SUPABASE_SERVICE_ROLE_KEY)';
   return null;
 }

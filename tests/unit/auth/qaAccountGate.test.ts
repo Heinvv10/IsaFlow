@@ -43,5 +43,8 @@ describe('missingGoTrueSetting (the slot provisioner)', () => {
     expect(missingGoTrueSetting(get({ GOTRUE_URL: 'u' }))).toMatch(/GOTRUE_SERVICE_ROLE_KEY/);
     expect(missingGoTrueSetting(get({ GOTRUE_URL: 'u', GOTRUE_SERVICE_ROLE_KEY: 'k' }))).toBeNull();
     expect(missingGoTrueSetting(get({ GOTRUE_URL: 'u', SUPABASE_SERVICE_ROLE_KEY: 'k' }))).toBeNull();
+    const dev = 'http://100.96.203.105:7791/auth/v1';
+    expect(missingGoTrueSetting(get({ GOTRUE_URL: dev, SUPABASE_SERVICE_ROLE_KEY: 'shared' }))).toBe('GOTRUE_SERVICE_ROLE_KEY');
+    expect(missingGoTrueSetting(get({ GOTRUE_URL: dev + '/', GOTRUE_SERVICE_ROLE_KEY: 'k' }))).toBeNull();
   });
 });

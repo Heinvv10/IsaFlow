@@ -15,7 +15,7 @@
  *   - no query parameter except `sslmode` (host, port, options, … all refused);
  *   - the host pg will use is 127.0.0.1 or localhost (no unix socket);
  *   - an explicit port in the URL: without one pg falls back to PGPORT;
- *   - not the IsaFlow Supabase stack's own ports on this machine (7770-7776),
+ *   - not the IsaFlow Supabase stack's own ports on this machine (7770-7776, and the dev auth stack's 7791/7792),
  *     which publish the server holding isaflow, isaflow_dev and
  *     isaflow_staging on localhost too;
  *   - the database pg will open is one of `allowedDbs`.

@@ -1,6 +1,6 @@
 // pages/api/auth/login.ts
 import type { NextApiHandler } from 'next';
-import { signIn } from '@/lib/auth/gotrue';
+import { signIn, logout } from '@/lib/auth/gotrue';
 import { respondToAuthOutage } from '@/lib/auth/authUpstream';
 import { listFactors, GotrueMfaError } from '@/lib/auth/gotrue-mfa';
 import { setAuthCookies, setActiveCompanyCookie, setOnboardingDoneCookie, setPendingMfaCookie, setPendingRememberCookie } from '@/lib/auth/cookies';
@@ -66,6 +66,7 @@ const handler: NextApiHandler = async (req, res) => {
   // A QA/test login on a server that is not dev/CI is refused as a wrong password (no standing is revealed), and counts as one.
   if (qaLoginRefused(cleanEmail) || qaLoginRefused(token.user.email ?? '')) {
     await recordFailure(cleanEmail, ip);
+    await logout(token.access_token, 'local').catch(() => undefined); // the password was right, so GoTrue issued a session: end it
     log.warn('login refused: QA account, and not every *DATABASE_URL of this server names isaflow_dev or isaflow_golden', { userId: token.user.id, ip }, 'Auth');
     return res.status(401).json({ success: false, error: { ...QA_LOGIN_REFUSED } });
   }

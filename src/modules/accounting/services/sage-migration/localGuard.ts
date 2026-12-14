@@ -5,7 +5,7 @@
  * parses it (pg-connection-string, not `new URL`: a `?host=` in the query overrides the authority):
  *   - it carries no query parameter but `sslmode`;
  *   - the host is 127.0.0.1 or localhost (no unix socket, no remote name);
- *   - it names its port (without one pg falls back to PGPORT) and the port is not the IsaFlow Supabase stack's 7770-7776,
+ *   - it names its port (without one pg falls back to PGPORT) and the port is not the IsaFlow Supabase stack's 7770-7776 (or the dev auth stack's 7791/7792),
  *     which publishes the dev and production servers on localhost too;
  *   - the database is isaflow_schema_fixture, isaflow_test or isaflow_sagemig_<name>.
  * Same logic as tests/integration/fixtureDbGuard.ts, which cannot be imported from src.

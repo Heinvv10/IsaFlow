@@ -65,7 +65,7 @@ const nextConfig = {
         source: '/auth/v1/:path*',
         // Dev only: a production build ignores GOTRUE_PROXY_ORIGIN / GOTRUE_URL here, so a dev .env.local in the build tree cannot
         // redirect it. In dev the origin is GOTRUE_PROXY_ORIGIN, else GOTRUE_URL without its /auth/v1 path, else the shared stack.
-        destination: `${(process.env.NODE_ENV !== 'production' && (process.env.GOTRUE_PROXY_ORIGIN || (process.env.GOTRUE_URL || '').replace(/\/auth\/v1\/?$/, ''))) || 'http://localhost:7770'}/auth/v1/:path*`,
+        destination: `${(process.env.NODE_ENV !== 'production' && (process.env.GOTRUE_PROXY_ORIGIN || process.env.GOTRUE_URL || '').replace(/\/auth\/v1\/?$/, '').replace(/\/+$/, '')) || 'http://localhost:7770'}/auth/v1/:path*`,
       },
       // OAuth discovery (RFC 8414 / 9728) for the MCP connector — clients
       // resolve these before starting the browser OAuth flow.

@@ -8,7 +8,8 @@ vi.mock('@/lib/rateLimit', () => ({
 }));
 vi.mock('@/lib/logger', () => ({ log: { info: vi.fn(), warn: vi.fn(), error: vi.fn() } }));
 const signIn = vi.fn();
-vi.mock('@/lib/auth/gotrue', () => ({ signIn: (...a: unknown[]) => signIn(...a) }));
+const logout = vi.fn(async () => undefined);
+vi.mock('@/lib/auth/gotrue', () => ({ signIn: (...a: unknown[]) => signIn(...a), logout: (...a: unknown[]) => logout(...a) }));
 vi.mock('@/lib/auth/gotrue-mfa', () => ({ listFactors: vi.fn(async () => ({ totp: [] })), GotrueMfaError: class extends Error {} }));
 const setAuthCookies = vi.fn();
 vi.mock('@/lib/auth/cookies', () => ({ setAuthCookies: (...a: unknown[]) => setAuthCookies(...a), setActiveCompanyCookie: vi.fn(), setOnboardingDoneCookie: vi.fn(), setPendingMfaCookie: vi.fn(), setPendingRememberCookie: vi.fn() }));
@@ -41,6 +42,7 @@ describe('login QA gate', () => {
     expect(res.statusCode).toBe(401);
     expect(setAuthCookies).not.toHaveBeenCalled();
     expect(recordFailure).toHaveBeenCalledOnce();
+    expect(logout).toHaveBeenCalledWith('a', 'local'); // the session GoTrue issued for the right password is ended
   });
   it('refuses on the email GoTrue returns too, when the typed address differs', async () => {
     vi.stubEnv('DATABASE_URL', 'postgresql://p@127.0.0.1:5999/isaflow');

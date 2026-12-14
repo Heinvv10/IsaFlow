@@ -2,7 +2,7 @@
  * Guard for tests/integration/migration-parity-gate.int.test.ts, which creates
  * and DROPs databases and schemas. It refuses (throws, before any connection)
  * unless PARITY_TEST_PG_URL is a loopback throwaway server that is clearly not
- * the IsaFlow Supabase stack (ports 7770-7776) and not the DATABASE_URL server.
+ * the IsaFlow Supabase stack (ports 7770-7776, and the dev auth stack's 7791/7792) and not the DATABASE_URL server.
  */
 const LOOPBACK = new Set(['127.0.0.1', 'localhost', '::1', '[::1]']);
 // 7791/7792: the dev auth stack's Kong and Postgres (isaflow-dev-supabase).
@@ -28,7 +28,7 @@ export function assertParityTestUrl(
   if (!url || !target) throw new Error('PARITY_TEST_PG_URL is unset or not a URL');
   if (new URL(url).port === '') throw new Error('PARITY_TEST_PG_URL needs an explicit port (a port-less URL falls back to PGPORT); refusing');
   if (!LOOPBACK.has(target.host)) throw new Error(`PARITY_TEST_PG_URL host must be loopback, got ${target.host}`);
-  if (STACK_PORTS.includes(target.port)) throw new Error('PARITY_TEST_PG_URL port is in the IsaFlow stack range 7770-7776; refusing');
+  if (STACK_PORTS.includes(target.port)) throw new Error('PARITY_TEST_PG_URL port is in the IsaFlow stack range 7770-7776 (or the dev auth stack 7791/7792); refusing');
   // pg-connection-string lets ?host= / ?port= / ?hostaddr= / ?dbname= override the authority and path that
   // are checked here, so the only query parameter allowed is sslmode.
   for (const key of new URL(url).searchParams.keys()) {
