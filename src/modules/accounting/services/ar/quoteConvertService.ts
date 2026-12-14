@@ -104,7 +104,8 @@ export async function convertToSalesOrder(
   if (!quote) return null;
   // A quote its status already refuses answers that (409, the winner's order id) before any VAT refusal.
   if (!CONVERTIBLE_TO_ORDER.includes(quote.status) || quote.convertedInvoiceId || quote.convertedOrderId) await refuseOrder(companyId, id, quote.status);
-  // What a sales order cannot carry yet (an inclusive quote, an exempt line), refused before the claim.
+  // Migration 1064: the order carries each line's type, price and VAT and the quote's mode unchanged (no re-pricing); a
+  // partly typed quote, which no order can carry, is refused before the claim.
   assertOrderableVat(quote);
 
   // CLAIM THE QUOTE BEFORE ANYTHING IS MINTED. The existence check above is a
@@ -139,11 +140,11 @@ export async function convertToSalesOrder(
   const soRows = (await sql`
     INSERT INTO customer_sales_orders (
       company_id, order_number, customer_id, order_date, delivery_date,
-      reference, subtotal, tax_amount, total_amount, notes, created_by
+      reference, subtotal, tax_amount, total_amount, tax_rate, amounts_are, notes, created_by
     ) VALUES (
       ${companyId}::UUID, ${orderNumber}, ${quote.clientId || null},
       ${quote.quoteDate}, ${quote.expiryDate || null},
-      ${quote.quoteNumber}, ${quote.subtotal}, ${quote.taxAmount}, ${quote.total},
+      ${quote.quoteNumber}, ${quote.subtotal}, ${quote.taxAmount}, ${quote.total}, ${quote.taxRate}, ${quote.amountsAre},
       ${quote.notes || null}, ${userId || null}
     ) RETURNING id
   `) as Row[];
@@ -153,10 +154,10 @@ export async function convertToSalesOrder(
     const line = quote.lines![i]!;
     await sql`
       INSERT INTO customer_sales_order_items (
-        sales_order_id, line_number, description, quantity, unit_price, tax_rate, line_total
+        sales_order_id, line_number, description, quantity, unit_price, tax_rate, line_total, tax_amount, vat_type
       ) VALUES (
         ${salesOrderId}::UUID, ${i + 1}, ${line.description}, ${line.quantity},
-        ${line.unitPrice}, ${line.taxRate}, ${line.lineTotal}
+        ${line.unitPrice}, ${line.taxRate}, ${line.lineTotal}, ${line.taxAmount}, ${line.vatType}
       )
     `;
   }

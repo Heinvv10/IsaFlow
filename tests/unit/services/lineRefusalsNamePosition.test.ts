@@ -15,7 +15,7 @@ vi.mock('@/modules/accounting/services/ar/invoiceLineCodingGuard', () => ({ asse
 
 import { assertSupplierInvoiceLines } from '@/modules/accounting/services/ap/supplierInvoiceTotals';
 import { assertValidLines } from '@/modules/accounting/services/ar/quoteService';
-import { calcTotals } from '@/modules/accounting/services/ar/salesOrderService';
+import { assertValidOrderItems } from '@/modules/accounting/services/ar/salesOrderLineVat';
 import { createRecurringInvoice } from '@/modules/accounting/services/ar/recurringInvoiceService';
 import { parseLineItems } from '@/modules/accounting/services/ar/recurringInvoiceTemplate';
 import { assertWipEntryLines } from '@/modules/accounting/services/practice/wipInvoiceGuards';
@@ -60,11 +60,11 @@ describe('a form that drops blank lines before sending keeps the numbers the use
     expect(await messageAsync(() => assertValidLines('co', [{ ...bad, unitPrice: -5, quantity: 1, lineNo: 3 }] as never))).toBe('Line 3: unit price cannot be negative');
     expect(await messageAsync(() => assertValidLines('co', [{ ...bad, lineNo: '4' }] as never))).toBe('Line 1: quantity must be positive');
   });
-  it('sales order: lineNo wins over the array position; an unusable lineNo falls back to it', () => {
+  it('sales order: lineNo wins over the array position; an unusable lineNo falls back to it', async () => {
     const bad = { description: PAYEE, quantity: 0, unit_price: 5 };
-    expect(message(() => calcTotals([{ ...bad, lineNo: 4 }] as never))).toBe('Line 4: quantity must be positive');
-    expect(message(() => calcTotals([{ ...bad, quantity: 1, unit_price: -5, lineNo: 3 }] as never))).toBe('Line 3: unit price cannot be negative');
-    expect(message(() => calcTotals([{ ...bad, lineNo: 0 }] as never))).toBe('Line 1: quantity must be positive');
+    expect(await messageAsync(() => assertValidOrderItems('co', [{ ...bad, lineNo: 4 }] as never))).toBe('Line 4: quantity must be positive');
+    expect(await messageAsync(() => assertValidOrderItems('co', [{ ...bad, quantity: 1, unit_price: -5, lineNo: 3 }] as never))).toBe('Line 3: unit price cannot be negative');
+    expect(await messageAsync(() => assertValidOrderItems('co', [{ ...bad, lineNo: 0 }] as never))).toBe('Line 1: quantity must be positive');
   });
 });
 
@@ -72,8 +72,8 @@ describe('sales order lines', () => {
   it.each([
     [{ quantity: 0, unit_price: 5 }, 'Line 2: quantity must be positive'],
     [{ quantity: 1, unit_price: -5 }, 'Line 2: unit price cannot be negative'],
-  ])('%j -> %s', (over, want) => {
-    expect(message(() => calcTotals([{ description: 'ok', quantity: 1, unit_price: 1 }, { description: PAYEE, ...over }] as never))).toBe(want);
+  ])('%j -> %s', async (over, want) => {
+    expect(await messageAsync(() => assertValidOrderItems('co', [{ description: 'ok', quantity: 1, unit_price: 1 }, { description: PAYEE, ...over }] as never))).toBe(want);
   });
 });
 

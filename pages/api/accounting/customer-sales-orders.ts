@@ -5,6 +5,14 @@
  * POST — create order
  * PUT  — update order (draft only, requires id in body)
  * DELETE — delete order (draft only, requires id in body)
+ *
+ * Per-line VAT (migration 1064, salesOrderLineVat): each item sends `vat_type` (standard | zero_rated | exempt), or the
+ * legacy `tax_rate`, never both on one order; `amounts_are` 'exclusive' (default; an edit: the stored mode) | 'inclusive'.
+ * STRICTER than before 1064: `tax_rate` must be a number from 0 to 100 (400), and only the standard rate on the order
+ * date or 0 is accepted (400 INVOICE_LINE_VAT_REFUSED; a 14% line is refused). A company not registered for VAT may send
+ * no VAT at all (400 INVOICE_VAT_NOT_REGISTERED): omit `tax_rate` or send 0. On an edit send each stored line's `id`
+ * (getSalesOrder's items[].id) to keep its type; an edit that resends the lines as stored keeps their figures. An
+ * optional header field left out of an edit body (delivery_date, reference, notes, internal_notes) is kept; null or '' clears it.
  */
 
 import type { NextApiResponse } from 'next';
@@ -21,6 +29,7 @@ import {
   deleteSalesOrder,
 } from '@/modules/accounting/services/ar/salesOrderService';
 import { LineValidationError } from '@/modules/accounting/services/ar/quoteService';
+import { InvoiceLineVatRefusal, InvoiceVatNotRegisteredRefusal } from '@/modules/accounting/services/ar/invoiceLineVatTypes';
 
 async function handler(req: AuthenticatedNextApiRequest, res: NextApiResponse) {
   const { companyId } = req as CompanyAuthedRequest;
@@ -49,6 +58,8 @@ async function handler(req: AuthenticatedNextApiRequest, res: NextApiResponse) {
     } catch (err) {
       if (err instanceof LineValidationError) return apiResponse.badRequest(res, err.message);
       if (err instanceof CustomerNotInCompanyError) return apiResponse.badRequest(res, err.message);
+      // Migration 1064: a line's VAT type refused (salesOrderLineVat), before any write.
+      if (err instanceof InvoiceLineVatRefusal || err instanceof InvoiceVatNotRegisteredRefusal) return apiResponse.badRequest(res, err.message, { code: err.code });
       throw err;
     }
   }
@@ -63,6 +74,8 @@ async function handler(req: AuthenticatedNextApiRequest, res: NextApiResponse) {
     } catch (err) {
       if (err instanceof LineValidationError) return apiResponse.badRequest(res, err.message);
       if (err instanceof CustomerNotInCompanyError) return apiResponse.badRequest(res, err.message);
+      // Migration 1064: a line's VAT type refused (salesOrderLineVat), before any write.
+      if (err instanceof InvoiceLineVatRefusal || err instanceof InvoiceVatNotRegisteredRefusal) return apiResponse.badRequest(res, err.message, { code: err.code });
       throw err;
     }
   }

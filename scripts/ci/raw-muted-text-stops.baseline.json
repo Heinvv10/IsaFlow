@@ -253,7 +253,7 @@
   "pages/accounting/netcash/index.tsx": 1,
   "pages/accounting/approvals/index.tsx": 1,
   "pages/accounting/customer-sales-orders/[id].tsx": 1,
-  "pages/accounting/customer-sales-orders/index.tsx": 18,
+  "pages/accounting/customer-sales-orders/index.tsx": 10,
   "pages/accounting/time-tracking/index.tsx": 1,
   "pages/accounting/items/[itemId].tsx": 1,
   "pages/accounting/items/new.tsx": 5,
