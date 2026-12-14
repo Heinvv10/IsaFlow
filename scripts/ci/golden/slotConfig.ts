@@ -127,6 +127,16 @@ export function assertConnectedToDev(
   return assertConnectedToDatabase(db, allowed);
 }
 
+/**
+ * The first GoTrue setting a real run lacks, or null. The admin key may be given as GOTRUE_SERVICE_ROLE_KEY (dev's own
+ * GoTrue) or SUPABASE_SERVICE_ROLE_KEY: either one is enough (gotrueServiceKey prefers the first).
+ */
+export function missingGoTrueSetting(get: (key: string) => string | undefined): string | null {
+  if (!get('GOTRUE_URL')) return 'GOTRUE_URL';
+  if (!get('GOTRUE_SERVICE_ROLE_KEY') && !get('SUPABASE_SERVICE_ROLE_KEY')) return 'GOTRUE_SERVICE_ROLE_KEY (or SUPABASE_SERVICE_ROLE_KEY)';
+  return null;
+}
+
 /** Throws unless `url` is the GoTrue instance slot users are created in (EXPECTED_GOTRUE_URL), trailing slash aside. */
 export function assertGoTrueUrl(url: string | undefined, expected: string = EXPECTED_GOTRUE_URL): void {
   if ((url ?? '').replace(/\/+$/, '') !== expected) {

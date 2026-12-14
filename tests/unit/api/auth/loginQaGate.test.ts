@@ -14,7 +14,8 @@ const setAuthCookies = vi.fn();
 vi.mock('@/lib/auth/cookies', () => ({ setAuthCookies: (...a: unknown[]) => setAuthCookies(...a), setActiveCompanyCookie: vi.fn(), setOnboardingDoneCookie: vi.fn(), setPendingMfaCookie: vi.fn(), setPendingRememberCookie: vi.fn() }));
 const recordFailure = vi.fn(async () => ({ locked: false }));
 vi.mock('@/lib/auth/accountLockout', () => ({ checkLockout: vi.fn(async () => ({ locked: false })), recordFailure: (...a: unknown[]) => recordFailure(...(a as [])), clearLockout: vi.fn() }));
-vi.mock('@/lib/neon', () => ({ sql: vi.fn(async (s: TemplateStringsArray) => (/FROM users/i.test(s.join('?')) ? [{ is_active: true, status: 'active', suspended_at: null }] : [])) }));
+let accountRows: Array<Record<string, unknown>> = [{ is_active: true, status: 'active', suspended_at: null }];
+vi.mock('@/lib/neon', () => ({ sql: vi.fn(async (s: TemplateStringsArray) => (/FROM users/i.test(s.join('?')) ? accountRows : [])) }));
 vi.mock('@/lib/auth/recordSignIn', () => ({ recordSignInSafely: vi.fn(async () => undefined) }));
 vi.mock('@/lib/auth/liveCompanies', () => ({ pickInitialCompanyId: vi.fn(async () => null) }));
 
@@ -28,6 +29,7 @@ function run(email: string) {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  accountRows = [{ is_active: true, status: 'active', suspended_at: null }];
   signIn.mockImplementation(async (email: string) => ({ access_token: 'a', refresh_token: 'r', expires_in: 3600, user: { id: 'user-1', email } }));
 });
 afterEach(() => { vi.unstubAllEnvs(); });
@@ -39,6 +41,16 @@ describe('login QA gate', () => {
     expect(res.statusCode).toBe(401);
     expect(setAuthCookies).not.toHaveBeenCalled();
     expect(recordFailure).toHaveBeenCalledOnce();
+  });
+  it('refuses on the email GoTrue returns too, when the typed address differs', async () => {
+    vi.stubEnv('DATABASE_URL', 'postgresql://p@127.0.0.1:5999/isaflow');
+    signIn.mockResolvedValueOnce({ access_token: 'a', refresh_token: 'r', expires_in: 3600, user: { id: 'user-1', email: 'golden-slot-1@isaflow.co.za' } });
+    expect((await run('alias@example.com')).statusCode).toBe(401);
+  });
+  it('refuses before the standing check, so a suspended QA account on prod is a plain 401', async () => {
+    vi.stubEnv('DATABASE_URL', 'postgresql://p@127.0.0.1:5999/isaflow');
+    accountRows = [{ is_active: false, status: 'suspended', suspended_at: new Date() }];
+    expect((await run('golden-slot-1@isaflow.co.za')).statusCode).toBe(401);
   });
   it('admits the same login on a dev server', async () => {
     vi.stubEnv('DATABASE_URL', 'postgresql://p@127.0.0.1:5999/isaflow_dev');

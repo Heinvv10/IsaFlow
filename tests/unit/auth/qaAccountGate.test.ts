@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { isQaLoginEmail, qaLoginRefused } from '@/lib/auth/qaAccountGate';
+import { GOLDEN_SLOTS, REPORTING_QA_APPROVER_EMAIL, REPORTING_QA_EMAIL, W6_EMAIL, legacyEmail, slotEmail, missingGoTrueSetting } from '../../../scripts/ci/golden/slotConfig';
 
 const DEV = { DATABASE_URL: 'postgresql://p@127.0.0.1:5999/isaflow_dev' };
 const PROD = { DATABASE_URL: 'postgresql://p@127.0.0.1:5999/isaflow' };
@@ -24,5 +25,23 @@ describe('qaLoginRefused', () => {
   it('never touches a normal user or the Deploy Verification login', () => {
     expect(qaLoginRefused('hein@isaflow.co.za', PROD)).toBe(false);
     expect(qaLoginRefused('deploy-verify@isaflow.co.za', PROD)).toBe(false);
+  });
+});
+
+describe('parity with the accounts scripts/ci/golden/slotConfig.ts creates', () => {
+  it('every slot, W6 and reporting-QA address (and its legacy form) is gated', () => {
+    const all = [...Array.from({ length: GOLDEN_SLOTS }, (_, i) => slotEmail(i + 1)), W6_EMAIL, REPORTING_QA_EMAIL, REPORTING_QA_APPROVER_EMAIL];
+    for (const e of all) { expect(isQaLoginEmail(e), e).toBe(true); expect(isQaLoginEmail(legacyEmail(e)), legacyEmail(e)).toBe(true); }
+  });
+  it('whitespace around the address does not slip past', () => { expect(isQaLoginEmail(' golden-slot-1@isaflow.co.za ')).toBe(true); });
+});
+
+describe('missingGoTrueSetting (the slot provisioner)', () => {
+  const get = (m: Record<string, string>) => (k: string) => m[k];
+  it('wants a GoTrue URL and either admin key', () => {
+    expect(missingGoTrueSetting(get({}))).toBe('GOTRUE_URL');
+    expect(missingGoTrueSetting(get({ GOTRUE_URL: 'u' }))).toMatch(/GOTRUE_SERVICE_ROLE_KEY/);
+    expect(missingGoTrueSetting(get({ GOTRUE_URL: 'u', GOTRUE_SERVICE_ROLE_KEY: 'k' }))).toBeNull();
+    expect(missingGoTrueSetting(get({ GOTRUE_URL: 'u', SUPABASE_SERVICE_ROLE_KEY: 'k' }))).toBeNull();
   });
 });

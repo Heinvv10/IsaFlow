@@ -6,8 +6,8 @@ export const TEST_DATABASES: readonly string[] = ['isaflow_dev', 'isaflow_golden
 /** The CI database of the hosted golden run (loopback GoTrue and Postgres of its own). */
 const CI_DATABASE = 'isaflow_golden';
 /**
- * The auth and storage service of the IsaFlow Supabase stack on velo-server (Kong). Dev runs use it, and by the stack's
- * design so does production: the service cannot tell the two apart, so this only refuses another environment's.
+ * The shared IsaFlow Supabase stack on velo-server (Kong): production's GoTrue, and still the storage dev uses. Storage
+ * URLs may name it until dev has its own (#1976); GOTRUE_URL / GOTRUE_PROXY_ORIGIN may not.
  */
 const SHARED_STACK = { host: '100.96.203.105', port: '7770' };
 /** The dev auth stack (isaflow-dev-supabase, Kong): its own GoTrue, JWT secret and auth.users, never production's. */
@@ -33,13 +33,13 @@ function databaseName(url: string): string | null {
 const databaseUrls = (env: Env): string[] => Object.entries(env)
   .filter(([key, value]) => Boolean(value) && key.includes('DATABASE_URL')).map(([, value]) => value as string);
 
-/** An auth or storage URL this server may be wired to: the shared stack, or (CI database only) a service on this machine. */
+/** An auth or storage URL this server may be wired to: one of `stacks`, or (CI database only) a service on this machine. */
 function authUrlAllowed(raw: string, connected: string, stacks: readonly { host: string; port: string }[]): boolean {
   try {
     const url = new URL(raw);
     if (url.protocol !== 'http:' || url.username || url.password) return false;
     if (stacks.some((s) => url.hostname === s.host && url.port === s.port)) return true;
-    // Never the shared stack's own port, which is production's GoTrue as seen from this machine.
+    // Never the shared stack's own port: production's GoTrue and storage as seen from this machine.
     return connected === CI_DATABASE && LOOPBACK.includes(url.hostname) && url.port !== SHARED_STACK.port;
   } catch {
     return false;
@@ -48,7 +48,8 @@ function authUrlAllowed(raw: string, connected: string, stacks: readonly { host:
 
 /**
  * True only when the connected database AND every `*DATABASE_URL` the server holds name a test database (the app opens
- * more than one pool), and every auth or storage URL it holds is the shared stack's or, in CI, a loopback service.
+ * more than one pool), every GoTrue URL it holds is the dev stack's, and every storage URL is the dev or shared stack's
+ * (CI: a loopback service on any port but the shared stack's, which is production's as seen from this machine).
  */
 export function isTestDatabaseServer(connected: unknown, env: Env): boolean {
   if (typeof connected !== 'string' || !TEST_DATABASES.includes(connected)) return false;

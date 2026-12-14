@@ -63,6 +63,13 @@ const handler: NextApiHandler = async (req, res) => {
     return res.status(401).json({ success: false, error: { code: 'INVALID_CREDENTIALS', message: 'Invalid email or password' } });
   }
 
+  // A QA/test login on a server that is not dev/CI is refused as a wrong password (no standing is revealed), and counts as one.
+  if (qaLoginRefused(cleanEmail) || qaLoginRefused(token.user.email ?? '')) {
+    await recordFailure(cleanEmail, ip);
+    log.warn('login refused: QA account on a non-test server', { userId: token.user.id, ip }, 'Auth');
+    return res.status(401).json({ success: false, error: { ...QA_LOGIN_REFUSED } });
+  }
+
   // Account-standing gate. Placed AFTER signIn (so we only ever reveal
   // standing to someone who already proved the password) and BEFORE the MFA
   // branch (a closed account should not be walked through a 2FA challenge).
@@ -86,13 +93,6 @@ const handler: NextApiHandler = async (req, res) => {
   if (account && !isActiveUserAccount(account)) {
     log.warn('login refused — account not in good standing', { userId: token.user.id, email: cleanEmail, ip }, 'Auth');
     return res.status(403).json({ success: false, error: { ...SUSPENDED_ACCOUNT_ERROR } });
-  }
-
-  // A QA/test login on a server that is not dev/CI is refused as a wrong password (no standing is revealed), and counts as one.
-  if (qaLoginRefused(cleanEmail) || qaLoginRefused(token.user.email ?? '')) {
-    await recordFailure(cleanEmail, ip);
-    log.warn('login refused: QA account on a non-test server', { userId: token.user.id, ip }, 'Auth');
-    return res.status(401).json({ success: false, error: { ...QA_LOGIN_REFUSED } });
   }
 
   // MFA gate: if the user has any verified factor, withhold cookies and ask for a code.
