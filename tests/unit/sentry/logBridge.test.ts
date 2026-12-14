@@ -156,3 +156,23 @@ describe('scrub is applied to what is sent', () => {
     expect(JSON.stringify(out)).not.toContain('abc123secret');
   });
 });
+
+describe('hostile data never throws out of the forward (#1967: rollback paths log a raw rejection)', () => {
+  const hostile: Array<[string, () => unknown]> = [
+    ['a revoked Proxy', () => { const p = Proxy.revocable({}, {}); p.revoke(); return p.proxy; }],
+    ['a Proxy whose every trap throws', () => new Proxy({}, {
+      get() { throw new Error('get'); }, ownKeys() { throw new Error('ownKeys'); },
+      getPrototypeOf() { throw new Error('proto'); }, getOwnPropertyDescriptor() { throw new Error('desc'); },
+    })],
+    ['an object with a throwing getter', () => ({ get boom() { throw new Error('get'); } })],
+    ['an Error whose name and message getters throw', () => {
+      const e = new Error('x');
+      Object.defineProperty(e, 'name', { get() { throw new Error('name'); } });
+      Object.defineProperty(e, 'message', { get() { throw new Error('message'); } });
+      return e;
+    }],
+  ];
+  it.each(hostile)('%s', (_l, make) => {
+    expect(() => forwardLogError({ message: 'rollback', component: 'DB', data: { error: make() } })).not.toThrow();
+  });
+});

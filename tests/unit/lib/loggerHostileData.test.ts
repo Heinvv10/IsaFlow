@@ -34,6 +34,18 @@ describe('log.error with hostile data', () => {
     expect(String(write.mock.calls[0][0])).toContain('"message":"rollback"');
   });
 
+  it('a getter that breaks the in-memory store while serialising does not make log.error throw', () => {
+    vi.spyOn(process.stderr, 'write').mockImplementation(() => true);
+    const proc = process as unknown as { __appLogs?: unknown[] };
+    const saved = proc.__appLogs;
+    try {
+      const v = { get boom() { proc.__appLogs = Object.freeze([]) as unknown[]; return 1; } };
+      expect(() => log.error('rollback', { error: v }, 'DB')).not.toThrow();
+    } finally {
+      proc.__appLogs = saved;
+    }
+  });
+
   it('a nested Error keeps its message in the line', () => {
     const write = vi.spyOn(process.stderr, 'write').mockImplementation(() => true);
     log.error('rollback', { error: { code: 'X1', cause: new Error('INNER_BOOM') } }, 'DB');

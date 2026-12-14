@@ -9,6 +9,7 @@
 
 import pg from 'pg';
 import { log } from '@/lib/logger';
+import { told } from '@/lib/thrownValue';
 import { poolSizeFromEnv, MIN_PG_POOL_MAX } from '@/lib/limits/poolLimits';
 
 // Imported for its side effect: registers the DATE (OID 1082) type parser so
@@ -44,7 +45,7 @@ export function getPool(): pg.Pool {
             : { rejectUnauthorized: false },
     });
     _pool.on('error', (err) => {
-      log.warn('pg pool background error', { message: err.message }, 'DB');
+      log.warn('pg pool background error', { message: told(err) }, 'DB'); // never throws inside the listener (#1967)
     });
   }
   return _pool;

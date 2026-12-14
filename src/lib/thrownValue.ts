@@ -40,8 +40,11 @@ export const told = (err: unknown): string => {
  * value itself, as before. Only the reads here could throw; the logger serialises inside its own try (src/lib/logger.ts) and keeps a
  * nested Error's message and stack, and its Bugsink forward is guarded too, so the raw value is safe to hand on.
  */
-export const loggable = (err: unknown): { message: string } | { error: unknown } =>
-  once(() => err instanceof Error) === true ? { message: told(err) } : { error: err };
+export const loggable = (err: unknown): { message: unknown } | { error: unknown } => {
+  if (once(() => err instanceof Error) !== true) return { error: err };
+  const read = once(() => ({ message: (err as Error).message })); // as it is, a string or not, when it reads; else its told() form
+  return read ?? { message: told(err) };
+};
 
 /** A thrown value's `code` (an errno, a SQLSTATE), read inside a try: undefined when it has none or it cannot be read. */
 export const codeOf = (err: unknown): unknown => {

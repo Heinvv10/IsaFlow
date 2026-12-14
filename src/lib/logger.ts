@@ -102,7 +102,17 @@ class Logger {
    * @param data - Additional data
    * @param component - Component name
    */
-  private log(
+  private log(level: 'debug' | 'info' | 'warn' | 'error', message: string, data?: LogData, component?: string): void {
+    // Logging never throws (#1967): callers log from catch blocks and rethrow their own error, and a throw here (a getter in data
+    // that runs during serialisation and breaks the store below, a failed write) would replace that error with the logger's.
+    try {
+      this.write(level, message, data, component);
+    } catch {
+      // swallowed by design: there is nowhere left to report it
+    }
+  }
+
+  private write(
     level: 'debug' | 'info' | 'warn' | 'error',
     message: string,
     data?: LogData,

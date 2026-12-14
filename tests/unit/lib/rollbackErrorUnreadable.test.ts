@@ -110,6 +110,14 @@ describe('what the rollback log keeps', () => {
     }
   });
 
+  it('an Error whose message is not a string logs that message as it is', async () => {
+    als.enterWith(undefined as never);
+    const e = new Error('x');
+    Object.defineProperty(e, 'message', { value: { code: 'X1' } });
+    await rejection(withTransaction(async () => { throw e; }));
+    expect(log.error).toHaveBeenCalledWith(expect.any(String), { message: { code: 'X1' } }, 'DB');
+  });
+
   it('a TransactionRefusal whose message cannot be read still comes back and logs at info', async () => {
     als.enterWith(undefined as never);
     const refusal = new TransactionRefusal('x');
