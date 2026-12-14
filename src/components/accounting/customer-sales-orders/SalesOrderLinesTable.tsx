@@ -4,7 +4,7 @@
  * the order's "Amounts are". On an inclusive order the unit price is the gross as entered and is labelled so, the
  * amount column the net: the nets sum to the subtotal and the VAT column to the VAT, so the figures foot.
  * Below lg the table is labelled cards (`table-cards`, every cell but the description has a `data-label`: the #1968
- * statement-table convention), not a six-column horizontal scroll.
+ * statement-table convention), not a six-column horizontal scroll; from lg up the table scrolls in its wrapper.
  */
 import { formatMoney as fmt } from '@/lib/money/formatMoney';
 
@@ -39,6 +39,8 @@ export function SalesOrderLinesTable({ items, amountsAre, subtotal, taxAmount, t
       <p className="px-4 pt-3 text-xs text-[var(--ff-text-tertiary)]">
         Amounts are: <span className="font-medium text-[var(--ff-text-primary)]">{inclusive ? 'Including VAT' : 'Excluding VAT'}</span>
       </p>
+      {/* lg:overflow-x-auto only: from 1024px the six columns scroll in here; below it globals.css's table-cards makes cards. */}
+      <div className="lg:overflow-x-auto">
       <table className="table-cards w-full" aria-label="Sales order lines">
         <thead>
           <tr className="border-b border-[var(--ff-border-light)] bg-[var(--ff-bg-tertiary)]">
@@ -65,6 +67,7 @@ export function SalesOrderLinesTable({ items, amountsAre, subtotal, taxAmount, t
           ))}
         </tbody>
       </table>
+      </div>
       <div className="border-t border-[var(--ff-border-light)] p-4">
         <div role="region" aria-label="Order totals" className="flex flex-col items-end gap-1 text-sm">
           <div className="flex justify-between w-56"><span className="text-[var(--ff-text-secondary)]">Subtotal (excl. VAT)</span><span className="tabular-nums text-[var(--ff-text-primary)]">{fmt(subtotal)}</span></div>

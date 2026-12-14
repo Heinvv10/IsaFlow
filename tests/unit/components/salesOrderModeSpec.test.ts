@@ -109,12 +109,38 @@ describe('review round 2', () => {
     expect(built.body.items.map((l) => l.vat_type)).toEqual(['exempt', undefined, 'zero_rated']);
   });
 
-  it('L1: an unchanged edit whose date moves across a rate change says the stored figures are kept; any line change does not', () => {
+  it('L1: an unchanged edit whose date moves across a rate change says the stored figures are kept, at the stored line\'s own rate', () => {
     const loaded = orderFormLines([{ id: 'it-1', description: 'Old', quantity: 1, unitPrice: 100, taxRate: 14, vatType: 'standard' }]);
-    const args = { storedDate: '2018-03-31', date: '2026-11-11', loaded, lines: loaded, loadedMode: 'exclusive' as const, mode: 'exclusive' as const };
+    const args = { date: '2026-11-11', loaded, lines: loaded, loadedMode: 'exclusive' as const, mode: 'exclusive' as const };
     expect(keptFiguresNotice(args)).toMatch(/keeps its stored figures at 14% VAT/);
-    expect(keptFiguresNotice({ ...args, date: '2018-01-31' })).toBeNull(); // same rate
+    expect(keptFiguresNotice({ ...args, date: '2018-01-31' })).toBeNull(); // the stored rate is the date's: nothing differs
     expect(keptFiguresNotice({ ...args, lines: [{ ...loaded[0]!, unitPrice: 101 }] })).toBeNull();
     expect(keptFiguresNotice({ ...args, mode: 'inclusive' })).toBeNull();
+  });
+
+  it('L1 (round 3): an all exempt / zero-rated order moved across 2018-04-01 shows no notice (no figure differs)', () => {
+    const loaded = orderFormLines([
+      { id: 'it-1', description: 'Rent', quantity: 1, unitPrice: 30, taxRate: 0, vatType: 'exempt' },
+      { id: 'it-2', description: 'Export', quantity: 1, unitPrice: 50, taxRate: 0, vatType: 'zero_rated' },
+    ]);
+    expect(keptFiguresNotice({ date: '2026-11-11', loaded, lines: loaded, loadedMode: 'exclusive', mode: 'exclusive' })).toBeNull();
+  });
+
+  it('L1 (round 3): a legacy 14% line names 14, its own rate, whatever date it is moved to', () => {
+    const loaded = orderFormLines([{ id: 'it-9', description: 'Old', quantity: 1, unitPrice: 100, taxRate: 14, vatType: null }]);
+    expect(keptFiguresNotice({ date: '2026-11-11', loaded, lines: loaded, loadedMode: 'exclusive', mode: 'exclusive' })).toMatch(/at 14% VAT/);
+  });
+
+  it('M1 (round 3): default unknown and a stored zero-rated / exempt line: a new line with no type holds Save, named by its line', () => {
+    const stored = orderFormLines([
+      { id: 'it-1', description: 'Widget', quantity: 1, unitPrice: 100, taxRate: 15, vatType: 'standard' },
+      { id: 'it-2', description: 'Rent', quantity: 1, unitPrice: 30, taxRate: 0, vatType: 'exempt' },
+    ]);
+    const lines = [...stored, mk(1, 5, 3)];
+    const held = orderBody(form, lines, 'exclusive', lineVatTypes(lines, null), { defaultUnknown: true, sensitive: true });
+    expect(held).toEqual({ problem: 'Pick a VAT type for line 3: the customer\'s VAT default could not be read.' });
+    const picked = [...stored, { ...mk(1, 5, 3), vatType: 'standard' }];
+    const ok = orderBody(form, picked, 'exclusive', lineVatTypes(picked, null), { defaultUnknown: true, sensitive: true });
+    expect('body' in ok && ok.body.items[2]!.vat_type).toBe('standard');
   });
 });

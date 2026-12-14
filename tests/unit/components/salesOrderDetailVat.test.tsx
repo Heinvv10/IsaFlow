@@ -137,15 +137,31 @@ it('M2: a customer beyond the first 200 shows in the select and its exempt defau
   expect(putBody().items[2]!.vat_type).toBe('exempt');
 });
 
-it('M2: the customer read fails: a new line is sent with NO type (the server applies the default), and the page says so', async () => {
+it('M2: the customer read fails on a standard-only order: a new line is sent with NO type (the server applies the default)', async () => {
   lookup = async () => json({ success: false, error: { message: 'boom' } }, 500);
+  current = order({ amountsAre: 'exclusive', items: [line({ unitPrice: 100, quantity: 1, lineTotal: 100, taxAmount: 15 })] });
   await openEdit();
   addLine('Extra', '5');
-  expect(await screen.findByText(/VAT default could not be read/)).toBeTruthy();
+  expect(await screen.findByText(/saved with no type, and the server gives it the customer\u2019s default/)).toBeTruthy();
   await save();
   const items = putBody().items;
-  expect(items[2]!).not.toHaveProperty('vat_type');
-  expect(items.slice(0, 2).map((l) => l.vat_type)).toEqual(['standard', 'exempt']); // stored lines keep their types
+  expect(items[1]!).not.toHaveProperty('vat_type');
+  expect(items[0]!.vat_type).toBe('standard');
+});
+
+it('M1 (round 3): the customer read fails and the order holds an exempt line: Save is held until the new line is given a type', async () => {
+  lookup = async () => json({ success: false, error: { message: 'boom' } }, 500);
+  await openEdit(); // stored: a standard line and an exempt one
+  addLine('Extra', '5');
+  expect(await screen.findByText(/pick a VAT type for each new line before saving/)).toBeTruthy();
+  await waitFor(() => expect(saveButton().disabled).toBe(false));
+  fireEvent.click(saveButton());
+  expect((await screen.findByRole('alert')).textContent).toBe('Pick a VAT type for line 3: the customer\'s VAT default could not be read.');
+  expect(vi.mocked(apiFetch).mock.calls.some(([, i]) => i?.method === 'PUT')).toBe(false); // never the 400 the server would give
+  fireEvent.click(screen.getByRole('combobox', { name: 'VAT type, line 3' }));
+  fireEvent.click(within(await screen.findByRole('listbox')).getByRole('option', { name: /^Zero-rated/ }));
+  await save();
+  expect(putBody().items.map((l) => l.vat_type)).toEqual(['standard', 'exempt', 'zero_rated']);
 });
 
 it('M2: Save waits while the customer\'s default is being read', async () => {
@@ -174,6 +190,9 @@ it('L2 / L3: the header wraps at phone width and the lines are labelled cards be
   expect(screen.getByTestId('order-header').className.split(/\s+/)).toContain('flex-wrap');
   const table = screen.getByRole('table', { name: 'Sales order lines' });
   expect(table.className.split(/\s+/)).toContain('table-cards');
+  // From lg up the six columns scroll inside their wrapper; below lg (globals.css table-cards, max-width 1023px) they are cards.
+  expect(table.parentElement!.className.split(/\s+/)).toEqual(expect.arrayContaining(['lg:overflow-x-auto']));
+  expect(table.parentElement!.className.split(/\s+/)).not.toContain('overflow-x-auto');
   expect([...table.querySelectorAll('tbody tr:first-child td')].map((td) => td.getAttribute('data-label')))
     .toEqual([null, 'Qty', 'Unit price (incl. VAT)', 'VAT type', 'VAT', 'Amount (excl. VAT)']);
 });

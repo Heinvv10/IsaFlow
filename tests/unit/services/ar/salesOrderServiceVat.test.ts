@@ -212,3 +212,17 @@ describe('updateSalesOrder: a header field the body leaves out is kept (review r
     expect(updatedHeader().internal_notes).toBe('Call after 10');
   });
 });
+
+describe('updateSalesOrder: a typeless new line beside a stored exempt line (review round 3, M1)', () => {
+  it('is refused (unmatchedVatProblem, 400) before any write: the case the order modal holds when the customer default is unknown', async () => {
+    world.head = { subtotal: '130', tax_amount: '15', total_amount: '145', amounts_are: 'exclusive' };
+    world.stored = [item({ vat_type: 'standard', tax_amount: '15' }),
+      item({ id: 'it-2', line_number: 2, description: 'Rent', unit_price: '30', line_total: '30', tax_rate: '0', vat_type: 'exempt', tax_amount: '0' })];
+    await expect(update([
+      { id: 'it-1', description: 'Widget', quantity: 1, unit_price: 100, vat_type: 'standard' },
+      { id: 'it-2', description: 'Rent', quantity: 1, unit_price: 30, vat_type: 'exempt' },
+      { description: 'Extra', quantity: 1, unit_price: 5 },
+    ])).rejects.toThrow(/items\[2\]: this sales order has zero-rated or exempt lines/);
+    expect(wrote()).toBe(false);
+  });
+});

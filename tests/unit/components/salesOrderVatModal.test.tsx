@@ -106,3 +106,22 @@ it('No VAT (a company not registered): no VAT column, untyped lines with tax_rat
   expect(body.amounts_are).toBe('exclusive');
   expect(body.items.map((l) => [l.tax_rate, 'vat_type' in l])).toEqual([[0, false]]);
 });
+
+it('CREATE: Save is held while the picked customer\'s VAT default is read, then sends its type', async () => {
+  let answer: (r: Response) => void = () => undefined;
+  vi.mocked(apiFetch).mockImplementation(async (url, init) => {
+    if (init?.method === 'POST') return json({ success: true, data: {} });
+    if (/customers\?id=/.test(String(url))) return new Promise<Response>((r) => { answer = r; });
+    if (String(url).startsWith('/api/accounting/customers')) return json({ success: true, data: CUSTOMERS });
+    return json({ success: true, data: { orders: [], total: 0 } });
+  });
+  renderPage('bi-monthly');
+  await openAndFill('1', '100', 'c2');
+  await new Promise((r) => setTimeout(r, 30));
+  expect(createButton().disabled).toBe(true);
+  fireEvent.click(createButton());
+  expect(posts()).toHaveLength(0);
+  answer(json({ success: true, data: CUSTOMERS[1] }));
+  await create();
+  expect((await sent()).items[0]!.vat_type).toBe('exempt');
+});
