@@ -7,10 +7,10 @@
 import { spawn } from 'node:child_process';
 import { chmodSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
-import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
+import { listenOnDevPort } from '../../helpers/devPortServer';
 
 let server: Server | null = null;
 afterEach(() => new Promise<void>((resolve) => (server ? server.close(() => resolve()) : resolve())));
@@ -27,13 +27,12 @@ const healthy = (override?: { loggedOut?: string; adminWithCookie?: number }): C
 
 async function runGate(colour: Colour): Promise<{ code: number | null; out: string }> {
   server = createServer(colour);
-  await new Promise<void>((r) => server!.listen(0, '127.0.0.1', r));
-  const port = (server.address() as AddressInfo).port;
+  const port = await listenOnDevPort(server);
   const bun = path.join(mkdtempSync(path.join(tmpdir(), 'verify-host-')), 'bun');
   writeFileSync(bun, '#!/bin/bash\nexit 0\n');
   chmodSync(bun, 0o755);
   const env = { ...process.env, BUN: bun, VERIFY_SKIP_INTEGRITY: '1', E2E_ADMIN_EMAIL: 'e@x', E2E_ADMIN_PASSWORD: 'p' };
-  const child = spawn('bash', ['scripts/verify-deploy.sh', `http://127.0.0.1:${port}`], { env });
+  const child = spawn('bash', ['scripts/verify-deploy.sh', `http://localhost:${port}`], { env });
   let out = '';
   child.stdout.on('data', (d) => { out += d; });
   child.stderr.on('data', (d) => { out += d; });

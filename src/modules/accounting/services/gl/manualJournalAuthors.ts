@@ -30,27 +30,26 @@ type Row = Record<string, unknown>;
 
 /**
  * The template's authors, company-scoped and de-duplicated: its creator and
- * its stamped editors. Each created_by is cast to uuid only when it is a
- * canonical uuid (compared as text, so the same SQL runs whether the column is
- * uuid, VARCHAR or, after AAb, TEXT): a non-uuid creator adds nobody.
+ * its stamped editors, read as lower-case text (a uuid's canonical spelling). An author is kept only when it is a
+ * canonical uuid (compared as text, so the same SQL runs whether the columns
+ * are uuid/uuid[], VARCHAR or, after AAb, TEXT/text[]): a non-uuid author adds
+ * nobody while the stamp casts to uuid.
  */
 export async function templateAuthors(companyId: string, template: JournalTemplate): Promise<string[]> {
   let rows: Row[];
   switch (template.kind) {
     case 'recurring_journal':
       rows = (await sql`
-        SELECT a::TEXT AS author FROM recurring_journals rj,
-          unnest(rj.content_authors || ARRAY[CASE WHEN rj.created_by::TEXT
-            ~* '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' THEN rj.created_by::TEXT::UUID END]) a
+        SELECT lower(a) AS author FROM recurring_journals rj, unnest(rj.content_authors::TEXT[] || ARRAY[rj.created_by::TEXT]) a
         WHERE rj.id = ${template.id}::UUID AND rj.company_id = ${companyId}::UUID
+          AND a ~* '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
       `) as Row[];
       break;
     case 'recurring_transaction_template':
       rows = (await sql`
-        SELECT a::TEXT AS author FROM recurring_transaction_templates t,
-          unnest(t.content_authors || ARRAY[CASE WHEN t.created_by
-            ~* '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' THEN t.created_by::UUID END]) a
+        SELECT lower(a) AS author FROM recurring_transaction_templates t, unnest(t.content_authors::TEXT[] || ARRAY[t.created_by::TEXT]) a
         WHERE t.id = ${template.id}::UUID AND t.company_id = ${companyId}::UUID
+          AND a ~* '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
       `) as Row[];
       break;
   }
