@@ -1,7 +1,8 @@
 // tests/e2e/admin-auth.spec.ts
 //
-// E2E_BASE_URL=http://localhost:<dev-port> (default :3200). Dev only (helpers/devTarget.ts): seeded users are created
-// in the target GoTrue instance, and running against production would pollute its user table.
+// E2E_BASE_URL=http://localhost:<dev-port> (default :3200). Dev only (helpers/devTarget.ts): it signs in as test users
+// (seeded beforehand) through the app. The auth service is the stack's shared one (the guard refuses another service's
+// URL; it cannot tell dev's use of the shared service from production's), so the app's database decides what is safe.
 import { test, expect, type APIRequestContext } from '@playwright/test';
 import { devBaseUrl, guardDevTarget } from './helpers/devTarget';
 
