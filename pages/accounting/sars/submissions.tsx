@@ -209,6 +209,7 @@ export default function SubmissionsPage() {
                     <td data-label="Actions" className="px-4 py-3">
                       <button
                         onClick={() => viewDetail(sub.id)}
+                        aria-label={`View ${sub.formType} ${formatDate(sub.periodStart)} to ${formatDate(sub.periodEnd)}`}
                         className="inline-flex items-center gap-1 px-2 py-1 max-lg:min-h-11 max-lg:px-3 rounded text-xs text-teal-500 hover:text-teal-400 hover:bg-teal-500/10"
                       >
                         <Eye className="h-3 w-3" /> View

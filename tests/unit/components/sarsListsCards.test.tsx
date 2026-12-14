@@ -42,7 +42,8 @@ describe('Submissions list on touch', () => {
     state.items = [sub('1')];
     render(<Submissions />);
     await screen.findByText('REF-1');
-    expect(cls(screen.getByRole('button', { name: /view/i }))).toContain('max-lg:min-h-11');
+    const btn = screen.getByRole('button', { name: /^view vat201/i });
+    expect(cls(btn)).toContain('max-lg:min-h-11');
   });
 
   it('the empty row is padded and centred under the card CSS', async () => {
