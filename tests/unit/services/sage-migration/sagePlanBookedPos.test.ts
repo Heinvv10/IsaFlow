@@ -130,6 +130,23 @@ describe('L5 (round 7): a Sage PO reference held by more than one IsaFlow PO is 
   });
 });
 
+describe('a Sage PO imported before and deleted in IsaFlow since (deletedPoRefs) is refused deleted_in_books, not re-created', () => {
+  const gone = { ...NONE, deletedPoRefs: new Set(['900198']) }; // PO0000198 is Sage id 900198
+  it('refused per row with the remedies; the others are sent', () => {
+    const plan = planMigration(parsed(), allResolved(), gone);
+    const r = plan.refusals.filter((x) => x.code === 'deleted_in_books');
+    expect(r.map((x) => [x.label, x.sageId])).toEqual([['PO0000198', '900198']]);
+    expect(r[0]!.reasons[0]).toMatch(/deleted in IsaFlow.*cancel it in Sage or remove it from the export.*cancel a stale imported draft instead of deleting it.*--run-tag/);
+    expect(plan.purchaseOrders.map((p) => p.documentNumber)).not.toContain('PO0000198');
+    expect(plan.purchaseOrders).toHaveLength(9);
+  });
+  it('a deliberate fresh import (--run-tag) sends it; a reference booked again since (another PO carries it) is a replay, not refused', () => {
+    expect(planMigration(parsed(), allResolved(), gone, { runTag: 'again' }).refusals).toEqual([]);
+    const rebooked = planMigration(parsed(), allResolved(), { ...gone, poNumbers: new Map([['PO0000198', { system: 'sage', ref: '900198' }]]) });
+    expect(rebooked.refusals).toEqual([]);
+  });
+});
+
 describe('L4 (round 8): the stored link of a sent item is found by its Sage reference', () => {
   const owned = (code: string) => ({ ...NONE, items: [{ id: 'uuid-owned', code, system: 'sage', ref: '50001', deleted: false, isActive: true, itemType: 'physical', inventoryTracked: false, stateHash: 'h', hasMovements: false }] }) as never;
   const link = (code: string) => planMigration(parsed(), allResolved(), owned(code)).purchaseOrders.find((p) => p.documentNumber === 'PO0000197')!.stored.lines[0]!.columns.item_id;

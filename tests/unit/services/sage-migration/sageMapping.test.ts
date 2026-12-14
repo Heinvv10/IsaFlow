@@ -80,7 +80,6 @@ describe('purchase order status', () => {
 describe('F7e: how a Pending or Overdue Sage PO is imported is one decision', () => {
   it('Pending and Overdue both take the one constant (draft, by the product owner ruling); Invoiced and Cancelled do not', () => {
     expect(OPEN_SAGE_PO_IMPORTED_AS).toBe('draft');
-    expect(['draft', 'open']).toContain(OPEN_SAGE_PO_IMPORTED_AS);
     expect(importStatusFor('Pending')).toBe(OPEN_SAGE_PO_IMPORTED_AS);
     expect(importStatusFor('Overdue')).toBe(OPEN_SAGE_PO_IMPORTED_AS);
     expect(importStatusFor('Invoiced')).toBe('billed');

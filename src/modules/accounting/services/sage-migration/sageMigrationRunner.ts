@@ -209,7 +209,7 @@ async function runLocked(pool: Pool, parsed: ParsedExport, opts: MigrationOption
     if (opts.poGlAccountId) await assertPoGlAccount(opts.companyId, opts.poGlAccountId);
     const snapshot = await readSnapshot(opts.companyId);
     const resolved = await resolveSuppliers(session, parsed.purchaseOrders, snapshot.supplierSageRefs);
-    return { before: snapshot, plan: planMigration(parsed, resolved, snapshot, { poGlAccountId: opts.poGlAccountId, skipBudgetCheck: opts.skipBudgetCheck }) };
+    return { before: snapshot, plan: planMigration(parsed, resolved, snapshot, { poGlAccountId: opts.poGlAccountId, skipBudgetCheck: opts.skipBudgetCheck, runTag: opts.runTag }) };
   }, notice);
   const all = planBatches(plan, opts);
   // B24-1: a dry run whose ROLLBACK is not confirmed keeps its result where no live run follows (a preview, a failed or blocked dry run),

@@ -88,7 +88,7 @@ A row is refused with a code and every reason:
   code: the migration only ever updates an item it owns), `ref_code_conflict`, `item_deleted`, `item_has_stock_movements` (an owned item
   with stock movements would change type or tracking), `category_name_in_use` (an IsaFlow category the migration did not import holds the
   name, case-insensitively; it is never renamed or adopted) with its items `category_refused`, `po_number_taken` (another PO carries the
-  number), `accountless_under_block_policy`, `po_ref_ambiguous` (the Sage PO reference is carried by more than one IsaFlow PO: none is picked), `booked_supplier_deleted` (a booked PO whose Sage supplier no longer resolves and whose booked supplier is deleted: the PO tool cannot replay it).
+  number), `accountless_under_block_policy`, `po_ref_ambiguous` (the Sage PO reference is carried by more than one IsaFlow PO: none is picked), `booked_supplier_deleted` (a booked PO whose Sage supplier no longer resolves and whose booked supplier is deleted: the PO tool cannot replay it), `deleted_in_books` (a Sage PO this company booked through the PO tool before, by its own `create` audit row, whose PO has since been deleted in IsaFlow: it is not re-created; remedies: cancel it in Sage or remove it from the export, and in IsaFlow cancel a stale imported draft instead of deleting it; `--run-tag` imports it again on purpose).
 - The tools' own validators: `tool_refuses` (the item or PO tool's own validator).
 A refused row is reported and not sent; the rest of the file goes on. A batch a tool refuses as a whole (a budget
 block, a race) fails the dry run, so nothing is written; its whole message is in the report file, the console shows its start.
@@ -109,7 +109,9 @@ explicit port that is not the IsaFlow Supabase stack's (7770-7776), no query par
 Exit 0 = a clean dry run, or a live run that booked everything it sent; `--expect-*` figures must match what was sent (dry) or
 booked (live); no row refused unless `--allow-refusals`; and no PO already in IsaFlow with other figures than Sage, and no owned item
 that Sage's values would change, unless `--allow-differences` (a PO found already there is never changed: one Sage has since invoiced
-stays as imported until a person closes it). 1 = anything else; 2 = refused start (nothing written to the books). The dry run is the live run in a rolled-back
+stays as imported until a person closes it). An open Sage PO is imported as a draft to be approved in IsaFlow, so a booked `submitted` or
+`approved` against a requested `draft` is no difference (`statusMatches` in `sagePoContent.ts`, applied to the PO tool's own `status`
+difference too); a requested `closed` or `cancelled` against any other booked status still is. 1 = anything else; 2 = refused start (nothing written to the books). The dry run is the live run in a rolled-back
 transaction: categories, items and POs are all written live inside it, so each PO batch's budget check sees the batches before it.
 `--po-gl-account` puts one expense account on every PO line so the budget check judges the lines. `--skip-budget-check` lists the POs
 the check would have blocked.
@@ -153,8 +155,14 @@ to one IsaFlow supplier are both refused).
 - **Other causes that can still fail a PO batch as a whole:** a PO that is really over budget under `block` (the dry run reports it
   and nothing is written), and a supplier merged into another or deleted after the snapshot (the tool refuses the batch).
 - **`--po-gl-account` posts every PO line to that one account.** It is opt-in; the default is no account, and a line with none is
-  "No budget" (not judged; under `block` an approved one is refused, see above). With the flag the budget check, and so what a PO commits, is only as right as that one choice: a line
+  "No budget" (not judged; under `block` an approved one is refused, see above, which only arises when `OPEN_SAGE_PO_IMPORTED_AS` is `open`: a draft is never refused for it). With the flag the budget check, and so what a PO commits, is only as right as that one choice: a line
   that Sage would have coded elsewhere is judged against this account's budget.
+- **An imported PO deleted in IsaFlow is known only by its create audit row.** The plan refuses re-creating it (`deleted_in_books`) when
+  the PO tool's append-only `create` audit row for that Sage reference names a PO id that no longer exists in the company (no schema
+  change: the delete route writes no audit row of its own). So a stale imported draft must be CANCELLED, not deleted, to stay visible;
+  a deleted one is refused on every later run until Sage cancels it or the export drops it. A PO deleted after the run's snapshot is
+  still re-created by that run (the snapshot is read once), `--run-tag` re-creates it on purpose, and a forged extra audit row (possible
+  for a role that may insert, an accepted limit of migration 880) refuses a PO that was never booked (fails closed).
 - **The ownership window.** The dry run's item outcomes are checked against the snapshot (an item that came back `updated` for a Sage id
   the migration did not own, or `created` for one it did, fails the dry run naming the row), which closes the gap between the snapshot
   and the dry run. A writer that adds an item with an export code between the dry run and a live batch can still be overwritten by

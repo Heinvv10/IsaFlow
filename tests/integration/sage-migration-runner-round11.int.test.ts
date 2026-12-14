@@ -44,7 +44,10 @@ describe('L3: a failed sibling does not skip the rows-present check of the other
     await pool.query('DELETE FROM purchase_orders WHERE company_id = $1', [s.companyId]);
     await pool.query('DELETE FROM items WHERE company_id = $1', [s.companyId]);
     await pool.query('DELETE FROM item_categories WHERE company_id = $1', [s.companyId]);
-    const r = await run({}, failingBatchPool(pool, 'sage-mig-category-0001-')); // category batch 1 fails; 2-4 answer from their stored answers
+    // The deleted POs were booked by the first run, so they are refused deleted_in_books (not re-created): none is sent.
+    const r = await run({ expect: { items: 20, purchaseOrders: 0 } }, failingBatchPool(pool, 'sage-mig-category-0001-')); // category batch 1 fails; 2-4 answer from their stored answers
+    expect(new Set(r.refused.map((x) => x.code))).toEqual(new Set(['deleted_in_books']));
+    expect(r.refused).toHaveLength(10);
     const cats = r.live!.categories.batches;
     expect(cats[0]!.error).toMatch(/injected: batch sage-mig-category-0001- failed/);
     expect(cats.slice(1).map((b) => [b.status, b.rowsAbsent])).toEqual([['failed', 1], ['failed', 1], ['failed', 1]]);

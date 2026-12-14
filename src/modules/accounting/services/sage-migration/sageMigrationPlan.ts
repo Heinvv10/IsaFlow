@@ -43,7 +43,7 @@ export interface MigrationPlan {
   lineLinks: { linked: number; notLinked: NotLinkedLine[] };
 }
 
-export type Existing = Pick<Snapshot, 'items' | 'categories' | 'poNumbers' | 'budgetPolicy' | 'inactiveSuppliers'> & Partial<Pick<Snapshot, 'poContent' | 'duplicatePoRefs'>>;
+export type Existing = Pick<Snapshot, 'items' | 'categories' | 'poNumbers' | 'budgetPolicy' | 'inactiveSuppliers'> & Partial<Pick<Snapshot, 'poContent' | 'duplicatePoRefs' | 'deletedPoRefs'>>;
 
 /** The company's items indexed ONCE by (system sage) reference and by code: the plan looks items up per item and per PO line. First one wins. */
 interface ItemIndex { byRef: ReadonlyMap<string, ExistingItem>; byCode: ReadonlyMap<string, readonly ExistingItem[]> }
@@ -100,7 +100,7 @@ function linkFor(
   return { code: displayCodes[id]!, link: false, reason: 'refused' };
 }
 
-export function planMigration(parsed: ParsedExport, suppliers: ReadonlyMap<string, SupplierResolution>, existing: Existing, opts: { poGlAccountId?: string; skipBudgetCheck?: boolean } = {}): MigrationPlan {
+export function planMigration(parsed: ParsedExport, suppliers: ReadonlyMap<string, SupplierResolution>, existing: Existing, opts: { poGlAccountId?: string; skipBudgetCheck?: boolean; runTag?: string } = {}): MigrationPlan {
   const refusals: RowRefusal[] = [...parsed.refusals];
   const index = indexItems(existing.items);
 
@@ -166,6 +166,12 @@ export function planMigration(parsed: ParsedExport, suppliers: ReadonlyMap<strin
     // turned to block since then must not drop it from what is sent (--expect-pos would miss, and it would escape the differences).
     // BY REFERENCE: the tool replays a PO by its Sage reference, whatever number it carries now (a renumbered PO is listed as a difference).
     const alreadyBooked = (existing.poContent?.has(po.id) ?? false) || (holder !== undefined && holder.system === SAGE_SYSTEM && holder.ref === po.id);
+    // Booked by the PO tool before and deleted in IsaFlow since (a stale draft a person removed): re-creating it would undo that person's
+    // decision without a word. Only a deliberate fresh import (--run-tag, the documented route after rows were deleted) sends it again.
+    if (!alreadyBooked && opts.runTag === undefined && existing.deletedPoRefs?.has(po.id)) {
+      refuse('deleted_in_books', `Sage purchase order ${po.id} was imported into this company before and has since been deleted in IsaFlow: it is not re-created. To keep it out, cancel it in Sage or remove it from the export (in IsaFlow, cancel a stale imported draft instead of deleting it); to import it again on purpose, run with --run-tag`);
+      continue;
+    }
     const unresolved = !supplier ? { code: 'supplier_unresolved', reason: `supplier ${po.supplierId} was not looked up` } : 'id' in supplier ? null : supplier;
     let supplierId: string;
     let supplierProblem: string | undefined;
