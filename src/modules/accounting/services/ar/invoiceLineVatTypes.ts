@@ -21,7 +21,8 @@
  * legacy poster posts no VAT leg for it. A request for VAT (a standard line, a header or line taxRate above 0) is
  * refused; zero_rated / exempt lines are accepted and written untyped (no VAT either way).
  *
- * A quote's lines are written to the same contract (quoteLineTax): `document: 'quote'` words the refusals for it.
+ * A quote's and a sales order's lines are written to the same contract (quoteLineTax, salesOrderLineVat): `document`
+ * words the refusals for them.
  */
 import { standardVatRatePctOn, VatRateDateError } from '@/lib/vat/standardRate';
 import { DOCUMENT_LINE_VAT_TYPES, normaliseVatType, vatRatePctOn } from '../shared/vatTypes';
@@ -64,8 +65,11 @@ export interface ResolveLineVatInput {
   kept?: readonly (DocumentLineVatType | null)[];
   label?: (i: number) => string;
   /** The document the refusals name; default 'invoice'. */
-  document?: 'invoice' | 'quote';
+  document?: VatDocument;
 }
+
+/** The document a line belongs to, as its refusals name it. */
+export type VatDocument = 'invoice' | 'quote' | 'sales order';
 
 export type ResolvedLineVat = { typed: true; types: DocumentLineVatType[] } | { typed: false };
 
@@ -99,9 +103,9 @@ function finiteRate(v: unknown, name: string): number {
   return v;
 }
 
-const LINE_OF = { invoice: 'a customer invoice line', quote: 'a quote line' } as const;
+const LINE_OF = { invoice: 'a customer invoice line', quote: 'a quote line', 'sales order': 'a sales order line' } as const;
 
-function lineType(v: unknown, label: string, doc: 'invoice' | 'quote'): DocumentLineVatType {
+function lineType(v: unknown, label: string, doc: VatDocument): DocumentLineVatType {
   const t = normaliseVatType(v);
   if (t === null) {
     // Echoed bounded: the value is the caller's, of any length.
@@ -117,7 +121,7 @@ function lineType(v: unknown, label: string, doc: 'invoice' | 'quote'): Document
 const day = (d: string | Date): string => (typeof d === 'string' ? d.slice(0, 10)
   : `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`);
 
-function standardRate(date: string | Date, doc: 'invoice' | 'quote'): number {
+function standardRate(date: string | Date, doc: VatDocument): number {
   try {
     return standardVatRatePctOn(date);
   } catch (err) {

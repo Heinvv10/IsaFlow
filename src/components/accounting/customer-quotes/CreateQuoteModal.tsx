@@ -19,14 +19,12 @@ import { InvoiceSettingsRow } from '@/components/accounting/customer-invoices/In
 import { InvoiceTotals } from '@/components/accounting/customer-invoices/InvoiceTotals';
 import { InvoiceLineVatSelect } from '@/components/accounting/customer-invoices/InvoiceLineVatSelect';
 import { normaliseVatType, type TaxMode } from '@/components/accounting/customer-invoices/taxMode';
-import { exemptOrderNotice, quoteBody, type QuoteFormHeader, type QuoteFormLine } from './quoteFormVat';
+import { quoteBody, type QuoteFormHeader, type QuoteFormLine } from './quoteFormVat';
 
 /** A row of the customers list (contactDirectoryService.listCustomers): `default_vat_type` is its lines' VAT default. */
 export interface CustomerOption { id: string; name: string; default_vat_type?: string | null }
 interface Props { customers: CustomerOption[]; onClose: () => void; onCreated: () => void }
 
-/** Said before Create: a sales order holds prices before VAT, so the server refuses an Including VAT quote's conversion to one. */
-const INCLUSIVE_NOTICE = 'A quote with prices including VAT converts to an invoice, not a sales order. To make a sales order, quote with amounts excluding VAT and no exempt lines (a sales order cannot carry an exempt line yet).';
 const inp = 'w-full px-3 py-2 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg text-sm text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-amber-500/30 focus:border-amber-500 transition-colors';
 const lbl = 'block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1.5';
 const th = 'px-3 py-2 text-xs font-semibold text-ink-muted';
@@ -52,7 +50,6 @@ export function CreateQuoteModal({ customers, onClose, onCreated }: Props) {
   const mode = modeSwitch.vatMode; // 'none' for a company not registered for VAT
   const { subtotal, tax, total } = formTotals(lines, types, mode, form.quoteDate);
   const built = quoteBody(form, lines, mode, types);
-  const exemptNotice = exemptOrderNotice(lines, mode, types);
   const update = (key: string, patch: Partial<QuoteFormLine>) => setLines((ls) => ls.map((l) => (l.key === key ? { ...l, ...patch } : l)));
   const busy = saving || dates.blocked;
 
@@ -103,8 +100,6 @@ export function CreateQuoteModal({ customers, onClose, onCreated }: Props) {
             taxMode={mode} taxModes={modeSwitch.modes} taxModeProblem={modeSwitch.problem} onTaxModeChange={modeSwitch.pick} />
           {showVat && (
             <div role="status" className="px-3 empty:hidden">
-              {mode === 'inclusive' && <p className="pt-2 text-xs text-amber-700 dark:text-amber-300">{INCLUSIVE_NOTICE}</p>}
-              {exemptNotice && <p className="pt-2 text-xs text-amber-700 dark:text-amber-300">{exemptNotice}</p>}
               {lineVatWarning(customerVat, types) && <p className="pt-2 text-xs text-amber-700 dark:text-amber-300">{lineVatWarning(customerVat, types)}</p>}
             </div>
           )}

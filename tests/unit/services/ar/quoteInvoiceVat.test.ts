@@ -9,7 +9,6 @@ vi.mock('@/lib/neon', () => ({ sql: vi.fn() }));
 
 import { sql } from '@/lib/neon';
 import { assertOrderableVat, quoteInvoiceVat } from '@/modules/accounting/services/ar/quoteInvoiceVat';
-import { LineValidationError } from '@/modules/accounting/services/ar/quoteLineChecks';
 import { InvoiceLineVatRefusal, InvoiceVatNotRegisteredRefusal } from '@/modules/accounting/services/ar/invoiceLineVatTypes';
 import type { Quote, QuoteLine } from '@/modules/accounting/services/ar/quoteService';
 
@@ -112,12 +111,15 @@ describe('quoteInvoiceVat, a legacy quote', () => {
   });
 });
 
-describe('assertOrderableVat (until sales orders carry per-line VAT)', () => {
-  it('refuses an inclusive quote and a typed quote with an exempt line; standard / zero-rated and legacy pass', () => {
-    expect(() => assertOrderableVat(quote([line({ vatType: 'standard', taxAmount: 15 })], { amountsAre: 'inclusive' }))).toThrow(LineValidationError);
-    expect(() => assertOrderableVat(quote([line({ vatType: 'standard', taxAmount: 15 }), line({ vatType: 'exempt', taxAmount: 0, taxRate: 0 })])))
-      .toThrow(/line 2 is exempt from VAT/);
+describe('assertOrderableVat (migration 1063: an order line carries the quote line\'s type, price and the quote\'s mode)', () => {
+  it('an inclusive quote and a typed quote with an exempt line convert; standard / zero-rated and legacy pass', () => {
+    expect(() => assertOrderableVat(quote([line({ vatType: 'standard', taxAmount: 15 })], { amountsAre: 'inclusive' }))).not.toThrow();
+    expect(() => assertOrderableVat(quote([line({ vatType: 'standard', taxAmount: 15 }), line({ vatType: 'exempt', taxAmount: 0, taxRate: 0 })]))).not.toThrow();
     expect(() => assertOrderableVat(quote([line({ vatType: 'standard', taxAmount: 15 }), line({ vatType: 'zero_rated', taxAmount: 0, taxRate: 0 })]))).not.toThrow();
     expect(() => assertOrderableVat(quote([line({ taxRate: 0 })], { amountsAre: null }))).not.toThrow();
+  });
+
+  it('refuses a partly typed quote (neither shape of order line can carry it)', () => {
+    expect(() => assertOrderableVat(quote([line({ vatType: 'standard', taxAmount: 15 }), line({})]))).toThrow(InvoiceLineVatRefusal);
   });
 });

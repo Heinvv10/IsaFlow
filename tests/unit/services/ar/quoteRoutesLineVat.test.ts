@@ -1,7 +1,7 @@
 /**
  * The quote routes and per-line VAT (migration 1024): create / edit answer a VAT refusal 400 with its code
  * (INVOICE_LINE_VAT_REFUSED / INVOICE_VAT_NOT_REGISTERED), as the invoice create does; convert answers the invoice's VAT
- * refused as priced the same way; convert-to-order answers an inclusive quote's refusal 400. Every one is raised before
+ * refused as priced the same way; convert-to-order answers a partly typed quote's refusal 400 with its code. Every one is raised before
  * the first write (withAuth commits a 4xx).
  */
 import { describe, expect, it, vi, beforeEach } from 'vitest';
@@ -31,7 +31,6 @@ vi.mock('@/modules/accounting/services/ar/quoteService', async (orig) => ({
 import quotesHandler from '../../../../pages/api/accounting/customer-quotes';
 import quoteActionHandler from '../../../../pages/api/accounting/customer-quotes-action';
 import { InvoiceLineVatRefusal, InvoiceVatNotRegisteredRefusal } from '@/modules/accounting/services/ar/invoiceLineVatTypes';
-import { LineValidationError } from '@/modules/accounting/services/ar/quoteLineChecks';
 import { QuoteNotConvertibleError, QuoteNotInvoiceableError } from '@/modules/accounting/services/ar/quoteConvertService';
 
 type Out = { kind: string; error?: string; details?: unknown };
@@ -66,10 +65,11 @@ describe('customer-quotes-action', () => {
     expect(await run(quoteActionHandler, 'POST', { id: 'q1', action: 'convert' })).toEqual({ kind: 'success', data: { quote: { id: 'q1' }, invoiceId: 'inv-1', warnings } });
   });
 
-  it('convert-to-order answers an inclusive quote\'s refusal 400', async () => {
-    const err = new LineValidationError('Quote QUO1\'s prices include VAT, and a sales order holds prices before VAT');
+  it('convert-to-order answers a partly typed quote\'s refusal 400 with its code (migration 1063 lifted the inclusive / exempt ones)', async () => {
+    const err = new InvoiceLineVatRefusal('Quote QUO1: some of its lines carry a VAT type and some do not.');
     m.toOrder.mockRejectedValueOnce(err);
-    expect(await run(quoteActionHandler, 'POST', { id: 'q1', action: 'convert-to-order' })).toEqual({ kind: 'badRequest', error: err.message, details: undefined });
+    expect(await run(quoteActionHandler, 'POST', { id: 'q1', action: 'convert-to-order' }))
+      .toEqual({ kind: 'badRequest', error: err.message, details: { code: 'INVOICE_LINE_VAT_REFUSED' } });
   });
 
   it('a 409 carries both conversion links: convert-to-order on an invoiced quote names the invoice, convert on an ordered one the order', async () => {
