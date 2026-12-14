@@ -1,7 +1,7 @@
 /**
  * Wave 7 AD1 (migration 1063), security review of #1974, L1. The definers trust SECURITY INVOKER helpers (the caller
  * checks, the marker) and 999x's payroll_run_trusted_restore; 930's registry hashed definers only, so a later migration
- * could gut a helper with every definer's hash intact. 1063 registers the four, and app_pool_reach_violations() reports a
+ * could gut a helper with every definer's hash intact. 1063 registers the five (app.current_company_id since round 2), and app_pool_reach_violations() reports a
  * registered invoker changed since its row (the deploy check, scripts/check-app-login-roles.ts, and CI read it).
  * The actor comparisons are NULL-safe on their own: with the caller check gutted and no session user, a forged preparer
  * or approver is still refused. Every change here runs as the fixture's superuser in a transaction that is rolled back.
@@ -45,12 +45,15 @@ const GUTTED: Array<[string, string]> = [
      LANGUAGE plpgsql VOLATILE SET search_path = pg_catalog, public, pg_temp AS $$ BEGIN RETURN NULL; END $$`],
   ['payroll_run_trusted_restore(regclass)', `CREATE OR REPLACE FUNCTION public.payroll_run_trusted_restore(rel regclass) RETURNS boolean
      LANGUAGE sql STABLE SET search_path = pg_catalog, public, pg_temp AS $$ SELECT true $$`],
+  // Security round 2 (E8): the session company every definer reads. auth.uid() is not registered (Supabase's; see 1063).
+  ['app.current_company_id()', `CREATE OR REPLACE FUNCTION app.current_company_id() RETURNS uuid
+     LANGUAGE sql STABLE AS $$ SELECT nullif(current_setting('request.jwt.claim.company_id', true), '')::uuid $$`],
 ];
 const helperViolations = async (c: PoolClient) => (await c.query(
   "SELECT x FROM public.app_pool_reach_violations() AS x WHERE x LIKE '%reviewed helper%' ORDER BY 1")).rows.map((r) => String(r.x));
 
 describe('the helpers the definers trust are pinned (930 registry)', () => {
-  it('as shipped: no reviewed-helper violation, and each of the four holds a row with its hash', async () => {
+  it('as shipped: no reviewed-helper violation, and each of the five holds a row with its hash', async () => {
     await rolledBack(async (c) => {
       expect(await helperViolations(c)).toEqual([]);
       const rows = (await c.query(

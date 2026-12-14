@@ -35,7 +35,9 @@ function setTargets(statement: string): string[] {
     const ch = rest[i]!;
     if (ch === '(' || ch === '{') depth += 1;
     if (ch === ')' || ch === '}') depth -= 1;
-    if (depth === 0 && /\W/.test(rest[i - 1] ?? ' ') && /^(?:FROM|WHERE|RETURNING)\b/i.test(rest.slice(i))) break;
+    // FROM ends it only as a clause: `x IS DISTINCT FROM y` is an expression inside an item (review round 2).
+    if (depth === 0 && /\W/.test(rest[i - 1] ?? ' ') && /^(?:FROM|WHERE|RETURNING)\b/i.test(rest.slice(i))
+      && !/\bDISTINCT\s*$/i.test(rest.slice(0, i))) break;
     if (depth === 0 && ch === ',') { items.push(item); item = ''; continue; }
     item += ch;
   }
@@ -80,6 +82,12 @@ describe('pay run status writer census (AD1)', () => {
            updated_at = ${'${now}'} -- a comment, status = 'y'
       FROM (SELECT 1) c WHERE h.status = 'approved' RETURNING h.status`;
     expect(setTargets(stmt)).toEqual(['approved_taxed_employees', 'status', 'updated_at']);
+  });
+
+  it('a top-level IS DISTINCT FROM inside an item does not end the SET list (review round 2)', () => {
+    const stmt = `UPDATE payroll_run_headers SET flagged = a IS DISTINCT FROM b, status = 'x', note = c is not distinct from d
+      FROM (SELECT 1) c WHERE id = $1`;
+    expect(setTargets(stmt)).toEqual(['flagged', 'status', 'note']);
   });
 
   it('the scan sees the header UPDATEs that remain (not vacuous)', () => {

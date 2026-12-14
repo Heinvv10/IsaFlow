@@ -11,7 +11,8 @@ import { redactShareToken, redactTokenParams } from '@/lib/observability/redactS
 import { respondIfLockTimeout } from '@/lib/apiDocumentLock';
 import { respondIfReconciliationCompleted } from '@/lib/apiReconciliationCompleted';
 import { respondIfBillSupplierDeleted } from '@/lib/apiBillSupplierDeleted';
-import { respondIfPayrollRunRoleRefused, respondIfPspComponentRefused, respondIfRunKindUnsupported } from '@/lib/apiRunKindUnsupported';
+import { respondIfPspComponentRefused, respondIfRunKindUnsupported } from '@/lib/apiRunKindUnsupported';
+import { respondIfPayrollRunRoleRefused } from '@/lib/apiPayrollRunRoleRefused';
 import { respondIfImpersonationForbidden } from '@/lib/auth/impersonationGuard';
 import { loggableRequestBody, loggableUrl, maskedKeySet, sanitizeRequestBody } from '@/lib/sanitizeRequestBody';
 

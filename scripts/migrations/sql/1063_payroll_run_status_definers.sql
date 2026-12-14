@@ -43,10 +43,12 @@
 --   back before it returns, and payroll_run_trusted_restore answers false while it is 'on'. Setting it can only take
 --   trust away, so a caller gains nothing by setting it too.
 --
--- THE HELPERS ARE PINNED. The caller checks and the marker are SECURITY INVOKER helpers, and the triggers' trust is
---   999x's payroll_run_trusted_restore: 930's registry hashed definers only, so a later migration could gut any of them
---   with every definer's hash intact. Each gets an app_definer_reviews row, and app_pool_reach_violations() (1010d's,
---   redefined here with one arm added) reports a registered SECURITY INVOKER function changed since its row.
+-- THE HELPERS ARE PINNED. The caller checks and the marker are SECURITY INVOKER helpers, the session company is 348's
+--   app.current_company_id(), and the triggers' trust is 999x's payroll_run_trusted_restore: 930's registry hashed
+--   definers only, so a later migration could gut any of them with every definer's hash intact. Each of the five gets an
+--   app_definer_reviews row, and app_pool_reach_violations() (1010d's, redefined here with one arm added) reports a
+--   registered SECURITY INVOKER function changed since its row. auth.uid() is trusted too but not registered: it is
+--   Supabase's (GoTrue's schema), and an auth-schema upgrade would fail every deploy until someone re-hashed it.
 --
 -- BOUNDARY (872's): the caller checks read request.jwt.claims and app.current_company_id, ordinary GUCs; raw SQL as
 --   app_user can set them, or RESET ROLE from the login. This binds application code paths that did not choose their
@@ -73,8 +75,11 @@
 --     'payroll_run_reset_off_cycle_draft(uuid,uuid)', 'payroll_run_delete_draft(uuid,uuid)',
 --     'payroll_run_cancel_regular(uuid,uuid)', 'payroll_run_status_assert_caller(uuid,text)',
 --     'payroll_run_status_caller_bypasses()', 'payroll_run_status_definer_enter()', 'payroll_run_trusted_restore(regclass)');
+--   DELETE FROM public.app_definer_reviews WHERE signature = 'app.current_company_id()';
+--   (the last five of those rows are the helpers 4b pins; leaving them would only keep pinning functions that still exist)
 --   Then re-run 999x's CREATE OR REPLACE of payroll_run_trusted_restore (the body without the GUC clause), and 1010d's
---   CREATE OR REPLACE of app_pool_reach_violations().
+--   CREATE OR REPLACE of app_pool_reach_violations() (4c's copy of it without the reviewed-helper arm). Rows first: while
+--   its row and the arm both stand, the restored payroll_run_trusted_restore is reported as a changed helper.
 
 SET LOCAL lock_timeout = '5s';
 
@@ -491,8 +496,8 @@ SELECT v.sig, v.writes, public.app_definer_hash(v.fn::regprocedure)
 ON CONFLICT (signature) DO UPDATE SET writes = EXCLUDED.writes, body_md5 = EXCLUDED.body_md5;
 
 -- ── 4b. The helpers the definers trust are pinned too (security review of #1974, L1) ──
--- The caller checks and the marker live in SECURITY INVOKER helpers, and the triggers' trust in 999x's
--- payroll_run_trusted_restore: a later CREATE OR REPLACE that guts any of them would leave every definer's hash intact. So
+-- The caller checks and the marker live in SECURITY INVOKER helpers, the session company in 348's app.current_company_id(),
+-- and the triggers' trust in 999x's payroll_run_trusted_restore: a later CREATE OR REPLACE that guts any of them would leave every definer's hash intact. So
 -- they get rows too, and app_pool_reach_violations() (below) reports a registered SECURITY INVOKER function whose
 -- definition no longer matches its row, as it does a changed definer.
 INSERT INTO public.app_definer_reviews (signature, writes, body_md5)
@@ -505,7 +510,9 @@ SELECT v.sig, v.writes, public.app_definer_hash(v.fn::regprocedure)
     ('payroll_run_status_definer_enter()', 'public.payroll_run_status_definer_enter()',
      'the transaction-local setting app.payroll_run_status_definer only (SECURITY INVOKER helper of the 1063 definers: the marker)'),
     ('payroll_run_trusted_restore(regclass)', 'public.payroll_run_trusted_restore(regclass)',
-     'nothing (SECURITY INVOKER: whether the payroll_run_headers triggers stand aside; never inside a 1063 definer)')
+     'nothing (SECURITY INVOKER: whether the payroll_run_headers triggers stand aside; never inside a 1063 definer)'),
+    ('app.current_company_id()', 'app.current_company_id()',
+     'nothing (SECURITY INVOKER, 348: the session company every 1063 definer and RLS policy reads)')
   ) AS v(sig, fn, writes)
 ON CONFLICT (signature) DO UPDATE SET writes = EXCLUDED.writes, body_md5 = EXCLUDED.body_md5;
 
@@ -780,9 +787,9 @@ BEGIN
   END LOOP;
   IF (SELECT count(*) FROM public.app_definer_reviews r
        WHERE r.signature IN ('payroll_run_status_assert_caller(uuid,text)', 'payroll_run_status_caller_bypasses()',
-                             'payroll_run_status_definer_enter()', 'payroll_run_trusted_restore(regclass)')
-         AND r.body_md5 = public.app_definer_hash(pg_catalog.to_regprocedure(r.signature))) <> 4 THEN
-    RAISE EXCEPTION '1063: the four helpers the definers trust must each hold an app_definer_reviews row with its hash';
+                             'payroll_run_status_definer_enter()', 'payroll_run_trusted_restore(regclass)', 'app.current_company_id()')
+         AND r.body_md5 = public.app_definer_hash(pg_catalog.to_regprocedure(r.signature))) <> 5 THEN
+    RAISE EXCEPTION '1063: the five helpers the definers trust must each hold an app_definer_reviews row with its hash';
   END IF;
   IF v_n <> 11 THEN
     RAISE EXCEPTION '1063: expected 11 functions (8 definers, 3 helpers), found %', v_n;

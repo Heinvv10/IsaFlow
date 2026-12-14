@@ -28,7 +28,7 @@ export function isRunStateRefusal(err: unknown): boolean {
 /**
  * The definer refused the caller's role (1063 PR002): the signed-in user is no longer an owner, admin or manager of the
  * company (demoted after withAuth read the membership). Answered 403 by respondToUnhandledError
- * (lib/apiRunKindUnsupported#respondIfPayrollRunRoleRefused). PR001 (a foreign company or actor) is not mapped: every
+ * (lib/apiPayrollRunRoleRefused). PR001 (a foreign company or actor) is not mapped: every
  * app path takes both from the session that set the GUCs, so it is a fault (500, rolled back).
  */
 export function isRunCallerRefusal(err: unknown): err is Error & { code: 'PR002' } {

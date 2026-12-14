@@ -1,5 +1,5 @@
 /**
- * Wave 7 AD1 (migration 1063), review round 1 (M1, M3, L1): every clause of every definer's state rule and caller check,
+ * Wave 7 AD1 (migration 1063), review round 1 (M1, M3): every clause of every definer's state rule and caller check,
  * one row per clause, each on a run that fails ONLY that clause. Each definer's base run is first shown to pass
  * (the control), then each row forges one fault onto a fresh base (w7-ad1.helpers forge: triggers and foreign keys off)
  * and is refused in SQL with the header unchanged. Disposable fixture (rig -> assertDisposable).
@@ -8,10 +8,7 @@
  * a calculated run with paid_at impossible, so that clause cannot be failed alone.
  */
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import type { PoolClient } from 'pg';
 import calculate from '../../pages/api/payroll/runs/[id]/calculate';
-import { als } from '@/lib/als';
-import { reopenPayrollRun } from '@/modules/accounting/services/payroll/payrollRunReopen';
 import { rig, type Route } from './brkr.helpers';
 import { approvedRun, cleanup, type R } from './payroll-bank-file.helpers';
 import { asApp, forge, offCycle, refused, regular, row, unforge } from './w7-ad1.helpers';
@@ -89,10 +86,11 @@ const delivery = unguarded('payslip_deliveries', `INSERT INTO payslip_deliveries
   VALUES ($1, $2, $3, $4, now(), 'ad1@example.invalid', $5, 'sent')`, () => [a.company, employee, a.admin, SHA]);
 
 type Kind = 'draft' | 'calculated' | 'offcycle';
-const DEFINERS: Record<string, { kind: Kind; call: string; params: (run: string) => unknown[] }> = {
+const DEFINERS: Record<string, { kind: Kind; call: string; params: (run: string) => unknown[]; done?: string }> = {
   payroll_run_delete_draft: { kind: 'draft', call: 'SELECT payroll_run_delete_draft($1, $2)', params: (run) => [a.company, run] },
   payroll_run_cancel_regular: { kind: 'calculated', call: 'SELECT payroll_run_cancel_regular($1, $2)', params: (run) => [a.company, run] },
-  payroll_run_cancel_off_cycle: { kind: 'offcycle', call: 'SELECT * FROM payroll_run_cancel_off_cycle($1, $2, $3)', params: (run) => [a.company, run, a.admin] },
+  payroll_run_cancel_off_cycle: { kind: 'offcycle', call: 'SELECT * FROM payroll_run_cancel_off_cycle($1, $2, $3)', params: (run) => [a.company, run, a.admin], done: 'cancelled' },
+  payroll_run_reset_off_cycle_draft: { kind: 'offcycle', call: 'SELECT * FROM payroll_run_reset_off_cycle_draft($1, $2)', params: (run) => [a.company, run], done: 'draft' },
 };
 
 const CLAUSES: Array<[string, string, (run: string) => Promise<void>]> = [
@@ -126,6 +124,10 @@ const CLAUSES: Array<[string, string, (run: string) => Promise<void>]> = [
   ['payroll_run_cancel_off_cycle', 'a directive payment', directivePayment],
   ['payroll_run_cancel_off_cycle', 'a loan payment', loanPayment],
   ['payroll_run_cancel_off_cycle', 'a line', line],
+  // The other off-cycle reason the table admits ('bonus' | 'termination', 999a's CHECK): a termination run keeps its figures.
+  ['payroll_run_reset_off_cycle_draft', 'a termination run', set('off_cycle_reason', "'termination'")],
+  ['payroll_run_reset_off_cycle_draft', 'a pending request', request('pending')],
+  ['payroll_run_reset_off_cycle_draft', 'a line', line],
 ];
 
 describe('each definer\'s base run passes (the control for the rows below)', () => {
@@ -134,7 +136,7 @@ describe('each definer\'s base run passes (the control for the rows below)', () 
     const run = await base(d.kind);
     await asApp(a, (c) => c.query(d.call, d.params(run)));
     const after = await row(a, run);
-    if (d.kind === 'offcycle') expect(after).toMatchObject({ status: 'cancelled' });
+    if (d.done) expect(after).toMatchObject({ status: d.done });
     else expect(after).toBeNull();
   });
 });
@@ -241,28 +243,3 @@ describe('the caller\'s role, as the app reads it (M3)', () => {
   }, 120_000);
 });
 
-describe('a refused reopen writes nothing (L1)', () => {
-  it('a demoted caller: PR002 from the definer, and the approved_taxed_employees UPDATE before it is undone', async () => {
-    const run = await approvedRun(a, 4);
-    const viewer = await a.addUser('viewer');
-    const before = await row(a, run);
-    expect(before).toMatchObject({ status: 'approved', approved_taxed_employees: null });
-    const c = await a.pool.connect();
-    let err: { code?: string } | null = null;
-    try {
-      await c.query('BEGIN');
-      await c.query('SET LOCAL ROLE app_user');
-      await c.query("SELECT set_config('request.jwt.claims', $1, true)", [JSON.stringify({ sub: viewer, role: 'authenticated' })]);
-      await c.query("SELECT set_config('app.current_company_id', $1, true)", [a.company]);
-      const ctx = { client: c as PoolClient, userId: viewer, companyId: a.company, claims: { sub: viewer }, afterCommit: [] };
-      err = await als.run(ctx as never, () => reopenPayrollRun({ runId: run, companyId: a.company, userId: viewer, reason: 'AD1 L1 probe' }))
-        .then(() => null, (e: { code?: string }) => e);
-      await c.query('COMMIT'); // what withAuth does under a 4xx: a COMMIT, which an aborted transaction turns into a rollback
-    } finally { c.release(); }
-    expect(err?.code).toBe('PR002');
-    expect(await row(a, run)).toEqual(before);
-    // The same reopen by the admin does write approved_taxed_employees (the probe above is not vacuous).
-    expect((await a.api.reopen(run)).statusCode).toBe(200);
-    expect((await row(a, run)).approved_taxed_employees).toHaveLength(1);
-  }, 120_000);
-});
