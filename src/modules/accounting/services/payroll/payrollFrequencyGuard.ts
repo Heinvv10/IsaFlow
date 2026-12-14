@@ -16,7 +16,6 @@
  * `status`, code PAY_FREQUENCY_REFUSED; MCP: payrollRefusalCodes), before any write.
  */
 import { sql } from '@/lib/neon';
-import { EmployeeComponentRefused } from './payrollEmployeeComponentRefused';
 import type { DbRow, TxSql } from '@/lib/neon';
 import { payRunFinalSql } from './payRunFinalSql';
 import type { RunKindReason } from './payrollRunKindGuard';
@@ -61,16 +60,7 @@ export async function unsupportedTerms(companyId: string, employeeIds: string[],
        WHERE e.company_id = ${companyId}::uuid AND e.id = ANY(${employeeIds}::uuid[])
     )
     SELECT
-      -- FW1 lifted the fringe clause; a 3801 component is the loan benefit, costed per period with loans in FW2.
-      (SELECT array_agg(DISTINCT p.employee_number) FROM people p WHERE EXISTS (
-         SELECT 1 FROM payroll_employee_components c
-           JOIN payroll_components pc ON pc.id = c.component_id AND pc.company_id = ${companyId}::uuid
-          WHERE c.employee_id = p.id AND c.superseded_at IS NULL
-            AND c.effective_from <= ${to}::date AND (c.effective_to IS NULL OR c.effective_to >= ${from}::date)
-            AND regexp_replace(pc.sars_source_code, '\\s', '', 'g') = '3801')
-      ) AS loan_benefit,
-      (SELECT array_agg(DISTINCT p.employee_number) FROM people p JOIN payroll_loans pl
-          ON pl.employee_id = p.id AND pl.company_id = ${companyId}::uuid AND pl.status = 'active') AS loans,
+      -- FW1 lifted the fringe clause; FW2 a 3801 component (a hand-entered benefit is the period's amount, as any row).
       (SELECT array_agg(DISTINCT p.employee_number) FROM people p JOIN tax_directives d
           ON d.employee_id = p.id AND d.company_id = ${companyId}::uuid AND d.status = 'approved'
          -- FW2: an IRP3(b) percentage applies to the period's remuneration (G21 p. 15), costed at any frequency.
@@ -85,8 +75,6 @@ function termsReasons(row: DbRow, frequency: string): RunKindReason[] {
   const say = (what: string, v: unknown) => {
     if (names(v)) reasons.push({ clause: 'frequency_terms', detail: `employees ${names(v)} have ${what}, which a ${frequency} run cannot cost yet (support comes in a later release)` });
   };
-  say('a 3801 low-interest loan benefit component', row.loan_benefit);
-  say('an active loan', row.loans);
   say('a fixed-amount tax directive (IRP3(c))', row.directives);
   return reasons;
 }
@@ -231,39 +219,4 @@ export async function assertFrequencyTermsAssignable(companyId: string, employee
   if (!e || (e.pay_frequency !== 'weekly' && e.pay_frequency !== 'fortnightly')) return;
   throw new PayFrequencyRefusedError(400, [{ clause: 'frequency_terms', detail: `employee ${String(e.employee_number)} is paid `
     + `${String(e.pay_frequency)}, and ${what} cannot be costed on a ${String(e.pay_frequency)} run yet (support comes in a later release)` }]);
-}
-
-/** The low-interest loan benefit (3801): costed with loans, on monthly rules only until FW2 (review #1575 L1). */
-const LOAN_BENEFIT_CODE = '3801';
-
-/**
- * A component assignment, by any writer (assignComponentToEmployee, applyPackageToEmployee, the batch post, the pay-run
- * grid, the date edit; review #1575 M5): only a 3801 is refused. Every other 38xx, a 3701 and a percent-of-RFI row are
- * costed per period since FW1 (W22 part 1).
- */
-export async function assertComponentAssignableAtFrequency(
-  companyId: string, employeeId: string, componentId: string, db: TxSql = sql,
-): Promise<void> {
-  const rows = (await db`
-    SELECT regexp_replace(sars_source_code, '\\s', '', 'g') AS code FROM payroll_components
-     WHERE id = ${componentId}::uuid AND company_id = ${companyId}::uuid
-  `) as DbRow[];
-  const code = String(rows[0]?.code ?? '');
-  if (code !== LOAN_BENEFIT_CODE) return;
-  await assertFrequencyTermsAssignable(companyId, employeeId, 'a 3801 low-interest loan benefit', db);
-}
-
-/**
- * assertComponentAssignableAtFrequency for the writers that answer EmployeeComponentRefused as a 400 (the package, batch
- * and date-edit routes; the pay-run grid maps it to its own 400): the same refusal, in that class.
- */
-export async function refuseComponentAtFrequency(
-  db: TxSql, companyId: string, employeeId: string, componentId: string,
-): Promise<void> {
-  try {
-    await assertComponentAssignableAtFrequency(companyId, employeeId, componentId, db);
-  } catch (err) {
-    if (isPayFrequencyRefused(err)) throw new EmployeeComponentRefused(err.message);
-    throw err;
-  }
 }

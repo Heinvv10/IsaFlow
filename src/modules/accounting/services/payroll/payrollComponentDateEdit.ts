@@ -36,7 +36,6 @@ import { refuseDbOverlapOnEdit } from './definedBenefitAssignment';
 import { refuseOnceOffInPaidMonth, refuseRecurringInPaidMonth } from './payrollOnceOffGuard';
 import type { PayrollPeriod } from './payrollTypes';
 import { legacyFlips, live, shiftDay, type Sibling } from './payrollComponentLegacySupersede';
-import { refuseComponentAtFrequency } from './payrollFrequencyGuard';
 import {
   assignmentReadInPeriod, lockCompanyPayrollForComponentChange, paidNote, paidPeriodChanged, paidPeriodsOf, paidRemedy, periodLabel, windowOf,
   type AssignmentWindow,
@@ -110,11 +109,6 @@ export async function changeAssignmentDates(
       WHERE pec.id = ${assignmentId}::uuid
     `) as DbRow[])[0];
     if (!target) return false;
-    // Wave 6 FQc (review #1575 M5): new dates on a row a weekly or fortnightly run cannot cost (since FW1, a 3801) are refused too. Ending or
-    // cancelling one is not: that is how such a row is taken off the employee.
-    if (change.kind === 'edit') {
-      await refuseComponentAtFrequency(tx, companyId, String(target.employee_id), String(target.component_id));
-    }
     const rows = (await tx`
       SELECT id, effective_from, effective_to, is_recurring, superseded_at, supersede_inferred,
              (SELECT end_date FROM payroll_employees WHERE id = employee_id AND company_id = ${companyId}::uuid) AS employee_end,

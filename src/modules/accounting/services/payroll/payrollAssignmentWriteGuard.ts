@@ -5,8 +5,7 @@
  * would be paid; a once-off is additive and never clashes), as Edit dates refuses it. The siblings are read FOR UPDATE. Batch post reads the paid months once
  * and passes them in (`paid`), and names the employee in a refusal (`named`: a batch holds many).
  * Package apply cuts the overlapping rows first (payPackageSupersede), so it skips the overlap (`overlap: false`).
- * Wave 6 FQc (review #1575 M5): first, a 3801 loan benefit row for a weekly or fortnightly employee (wave 7 FW1 lifted
- * the other 38xx, 3701 and percent-of-RFI rows; payrollFrequencyGuard.refuseComponentAtFrequency), before any write.
+ * Wave 6 FQc (review #1575 M5) refused some codes for a weekly or fortnightly employee; wave 7 FW1 and FW2 lifted them all.
  */
 import type { DbRow, TxSql } from '@/lib/neon';
 import { fmtDate } from '@/lib/fmtDate';
@@ -15,7 +14,6 @@ import { refusePspAssignment } from './pspComponentGuard';
 import type { PaidPeriod } from './payrollComponentPaidMonths';
 import { refuseOnceOffInPaidMonth, refuseOnceOffSpan, refuseRecurringInPaidMonth } from './payrollOnceOffGuard';
 import { refuseDbComponentWithoutFactor } from './definedBenefitAssignment';
-import { refuseComponentAtFrequency } from './payrollFrequencyGuard';
 
 /** `dbFactor`: the row carries a defined-benefit factor (DBF); a defined_benefit component without one is refused on every path. */
 export interface AssignmentWrite {
@@ -49,7 +47,6 @@ export async function refuseAssignmentWrite(
   await refusePspAssignment(tx, companyId, a.employeeId, a.componentId);
   try {
     await refuseDbComponentWithoutFactor(tx, companyId, a.componentId, a.dbFactor === true);
-    await refuseComponentAtFrequency(tx, companyId, a.employeeId, a.componentId);
     if (!a.recurring) {
       refuseOnceOffSpan(a.from, a.to);
       await refuseOnceOffInPaidMonth(tx, companyId, a.from, a.to, null, opts.paid);

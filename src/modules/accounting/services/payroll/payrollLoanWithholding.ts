@@ -17,7 +17,7 @@ import { sql } from '@/lib/neon';
 import type { DbRow, TxSql } from '@/lib/neon';
 import { formatMoney } from '@/lib/money/formatMoney';
 import { fringeBenefitOf, type ApplyLoanResult } from './payrollLoanService';
-import { listPayrollRunEmployees } from './payrollEmployeeService';
+import { runPopulation } from './payrollRunPopulation';
 import { loadLoanComponents, type LoanComponents } from './payrollRunLoanComponents';
 import type { ValidationResult } from './payrollTypes';
 
@@ -146,7 +146,8 @@ export async function previewWithheldLoans(
   const components = await loadLoanComponents(companyId);
   const present = { deduction: components.deduction != null, fringe: components.fringe != null };
   if (present.deduction && present.fringe) return [];
-  const employees = new Set((await listPayrollRunEmployees(companyId, period)).map((e) => e.id));
+  // The run's own population (a weekly or fortnightly run's dates and frequency; FW2), as calculate reads it.
+  const employees = new Set((await runPopulation(companyId, runId, period)).map((e) => e.id));
   const due = (await sql`
     SELECT DISTINCT l.id AS loan_id, l.employee_id
       FROM payroll_loans l
