@@ -7,7 +7,8 @@
  * So a foreign value is SNAPSHOTTED where it enters (`snapshot`): read once, each field in its own try, into our own frozen Error (its
  * message, name and stack as strings, its code and severity as primitives), and never handed on. Our own errors (OwnError) pass as they
  * are: they are told apart by identity (a WeakSet), which no Proxy trap can answer. `told`, `codeOf`, `commandOf`, `severityOf` and
- * `causeOf` read a value without a throw; `messageProp`, `messageOf` and `loggable` give log data that reads as the bare form did. Generic: no driver is imported here; the Sage migration adds pg's DatabaseError marker
+ * `causeOf` read a value without a throw; `messageProp`, `messageOf` and `loggable` give log data that reads as
+ * the bare form did. Generic: no driver is imported here; the Sage migration adds pg's DatabaseError marker
  * (sageTold.ts). A census test refuses a bare read of a thrown value in the files that use these (sageToldCensus.test.ts).
  *
  * Named limit (#1967): these guard against a value whose READS throw or answer differently. A value whose getters deliberately change
@@ -53,7 +54,9 @@ export const loggable = (err: unknown): { message: unknown } | { error: unknown 
  */
 export const messageProp = (err: unknown): unknown => {
   const read = once(() => ({ message: (err as { message?: unknown }).message }));
-  return read !== undefined ? read.message : told(err);
+  if (read !== undefined) return read.message;
+  // The read threw. An object is not read again (a getter could answer differently the second time); null/undefined as text.
+  return err !== null && (typeof err === 'object' || typeof err === 'function') ? UNREADABLE : told(err);
 };
 
 /**

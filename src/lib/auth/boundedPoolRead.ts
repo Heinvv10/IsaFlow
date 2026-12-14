@@ -4,7 +4,6 @@
 // migration_admin stash row (#1371 review M1 / round 3).
 import type pg from 'pg';
 import { log } from '@/lib/logger';
-import { messageOf } from '@/lib/thrownValue';
 import { rollbackFailed } from '@/lib/rollbackFailed';
 
 /** Waiting for a pool slot, and the statement itself. */
@@ -32,7 +31,7 @@ export async function boundedPoolRead<R extends pg.QueryResultRow>(
   const client = await Promise.race([checkout, bound]).finally(() => clearTimeout(timer));
   if (!client) {
     checkout.then((late) => late.release(), (err: unknown) => log.warn(`${label}: late checkout failed`,
-      { message: messageOf(err) }, 'Auth'));
+      { message: err instanceof Error ? err.message : String(err) }, 'Auth'));
     throw new SessionLookupBoundError(`${label}: no connection within ${BOUNDED_CHECKOUT_MS} ms`);
   }
   let unusable = false;

@@ -12,7 +12,6 @@ import { parseCookies, clearAuthCookies, clearCookiesForRefusedToken, ACCESS_COO
 import type { RequestContext } from '@/lib/als';
 import { runOwnedContext, drainAfterCommit, settleAfterRollback } from '@/lib/afterCommit';
 import { log } from '@/lib/logger';
-import { messageOf } from '@/lib/thrownValue';
 import { rollbackError, rollbackFailed } from '@/lib/rollbackFailed';
 import { setTenantTags, sanitizeRoute } from '@/lib/sentry/tags';
 import { checkAutoRateLimit } from './autoRateLimit';
@@ -76,7 +75,7 @@ export function withAuth(handler: Handler): NextApiHandler {
       const outcome = authenticatePrintToken(token, requestPath, activeCompanyId, req.method);
       if (outcome.kind === 'rejected') {
         if (outcome.clearCookies) {
-          log.warn('withAuth: invalid token', { message: messageOf(err) }, 'Auth');
+          log.warn('withAuth: invalid token', { message: err instanceof Error ? err.message : String(err) }, 'Auth');
           clearCookiesForRefusedToken(res, err);
         } else {
           // A genuine print token bound elsewhere — AppLayout's own background

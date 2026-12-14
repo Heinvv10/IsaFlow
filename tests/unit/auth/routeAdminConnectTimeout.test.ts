@@ -34,6 +34,17 @@ describe('isConnectTimeout on readable Errors, including non-string messages', (
   }
 });
 
+describe('isConnectTimeout reads the message once', () => {
+  it('a getter that throws first and then says "connection timeout" is not a timeout; the caller gets it back', async () => {
+    let reads = 0;
+    const e = new Error('x');
+    Object.defineProperty(e, 'message', { get() { reads += 1; if (reads === 1) throw new Error('first'); return 'connection timeout'; } });
+    h.reject = e;
+    const got = await routeAdminTx('L', async () => 1).catch((x: unknown) => x);
+    expect(got === e).toBe(true);
+  });
+});
+
 describe('isConnectTimeout on a value it cannot even ask instanceof of', () => {
   it('a revoked Proxy is not a timeout, and the caller gets it back', async () => {
     const p = Proxy.revocable({}, {}); p.revoke();
