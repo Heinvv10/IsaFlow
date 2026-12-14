@@ -22,6 +22,7 @@ import { changesOf, cleanupEntityChanges, members, newCompany } from './entity-c
 import { employee, outsideRls } from './k1-employee-bank-details.helpers';
 import { getEmployeeAddress, setEmployeeAddress } from '../../src/modules/accounting/services/payroll/payrollEmployeeAddress';
 import type { EntityChangePage } from '../../src/modules/accounting/services/core/entityChanges/entityChangeTypes';
+import { showsCode } from '../helpers/leakChecks';
 import type { EmployeeAddress } from '../../src/modules/accounting/services/payroll/payrollEmployeeAddressInput';
 
 assertDisposable();
@@ -162,9 +163,16 @@ describe('the change history', () => {
       const last = items[0]!;
       expect(last.fields.find((f) => f.key === 'residential_street')).toEqual({ key: 'residential_street', before: 'K…', after: 'H…', masked: true });
       expect(last.fields.find((f) => f.key === 'postal_address_line1')).toEqual({ key: 'postal_address_line1', before: 'P…', after: null, masked: true });
+      // The plain values: in no field's before / after (a postal code is 4 digits, so a bare substring over the whole JSON
+      // would also match a random uuid or timestamp: this flaked on '0028'), and the text ones in nothing at all.
+      const shown = items.flatMap((i) => i.fields.flatMap((f) => [f.before, f.after])).map((x) => String(x));
       for (const leak of ['Kingfisher', 'Heron', 'PO Box', '4711', 'Brooklyn', 'Hatfield', '0028', '0081', '0075']) {
+        expect(shown.filter((x) => x.includes(leak)), leak).toEqual([]);
+      }
+      for (const leak of ['Kingfisher', 'Heron', 'PO Box', '4711', 'Brooklyn', 'Hatfield']) {
         expect(JSON.stringify(items), leak).not.toContain(leak);
       }
+      for (const code of ['0028', '0081', '0075']) expect(showsCode(JSON.stringify(items), code), code).toBe(false);
     }
   });
 
@@ -197,9 +205,11 @@ describe('the request log', () => {
       expect((await put(tokens[o]!, c, e, { ...ADDRESS, residential: { ...ADDRESS.residential, postalCode: '0000' } })).state.statusCode).toBe(422);
     });
     expect(text.match(/API Request: PUT \/api\/payroll\/employees\/[^"]*\/address/g)?.length, text.slice(0, 2000)).toBe(2);
-    for (const leak of ['Kingfisher', 'Oak Court', 'Hatfield', 'Pretoria', '4711', 'Brooklyn', '0028', '0075']) {
+    for (const leak of ['Kingfisher', 'Oak Court', 'Hatfield', 'Pretoria', '4711', 'Brooklyn']) {
       expect(text, leak).not.toContain(leak);
     }
+    // A postal code standing alone, not inside a uuid or a timestamp (tests/helpers/leakChecks.ts).
+    for (const code of ['0028', '0075']) expect(showsCode(text, code), code).toBe(false);
   });
 });
 
