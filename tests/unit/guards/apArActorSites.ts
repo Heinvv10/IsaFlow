@@ -89,7 +89,6 @@ export const AP_AR_SITES: Readonly<Record<string, Readonly<Record<number, string
   },
   "src/modules/accounting/services/ar/customerInvoiceUpstreamAuthors.ts": {
     39: "SELECT lower(a) AS author FROM recurring_invoices ri, unnest(ri.content_authors::TEXT[] || ARRAY[ri.created_by::TEXT]) a",
-    46: "SELECT lower(a) AS author FROM recurring_transaction_templates t, unnest(t.content_authors::TEXT[] || ARRAY[t.created_by::TEXT]) a",
   },
   "src/modules/accounting/services/ar/customerPaymentAllocationService.ts": {
     152: "SET status = 'confirmed', confirmed_by = ${userId}, confirmed_at = NOW(),",
@@ -161,8 +160,7 @@ export const AP_AR_SITES: Readonly<Record<string, Readonly<Record<number, string
     48: "OR credit_notes.approved_at IS NOT NULL OR credit_notes.approved_by IS NOT NULL OR ${sourcedJournal('credit_notes')})`,",
   },
   "src/modules/accounting/services/gl/manualJournalAuthors.ts": {
-    43: "SELECT lower(a) AS author FROM recurring_journals rj, unnest(rj.content_authors::TEXT[] || ARRAY[rj.created_by::TEXT]) a",
-    50: "SELECT lower(a) AS author FROM recurring_transaction_templates t, unnest(t.content_authors::TEXT[] || ARRAY[t.created_by::TEXT]) a",
+    44: "SELECT lower(a) AS author FROM recurring_journals rj, unnest(rj.content_authors::TEXT[] || ARRAY[rj.created_by::TEXT]) a",
   },
   "src/modules/accounting/services/gl/recurringJournalService.ts": {
     89: "end_date, lines, total_amount, created_by, auto_post",
