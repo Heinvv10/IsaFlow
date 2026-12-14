@@ -137,5 +137,6 @@
   "tests/integration/w2-28-system-role-round9.int.test.ts": 14,
   "tests/integration/w2-28-system-role-writers-lock.int.test.ts": 17,
   "tests/integration/w3-01-calculate-lock-timeout.int.test.ts": 11,
-  "tests/integration/w3-01-reversal-guard-locks.int.test.ts": 16
+  "tests/integration/w3-01-reversal-guard-locks.int.test.ts": 16,
+  "tests/integration/w7-ad1-status-definers.int.test.ts": 14
 }
