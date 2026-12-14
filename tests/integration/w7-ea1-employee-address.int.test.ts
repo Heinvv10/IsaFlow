@@ -22,6 +22,7 @@ import { changesOf, cleanupEntityChanges, members, newCompany } from './entity-c
 import { employee, outsideRls } from './k1-employee-bank-details.helpers';
 import { getEmployeeAddress, setEmployeeAddress } from '../../src/modules/accounting/services/payroll/payrollEmployeeAddress';
 import type { EntityChangePage } from '../../src/modules/accounting/services/core/entityChanges/entityChangeTypes';
+import { showsCode } from '../helpers/leakChecks';
 import type { EmployeeAddress } from '../../src/modules/accounting/services/payroll/payrollEmployeeAddressInput';
 
 assertDisposable();
@@ -171,7 +172,7 @@ describe('the change history', () => {
       for (const leak of ['Kingfisher', 'Heron', 'PO Box', '4711', 'Brooklyn', 'Hatfield']) {
         expect(JSON.stringify(items), leak).not.toContain(leak);
       }
-      for (const code of ['0028', '0081', '0075']) expect(JSON.stringify(items), code).not.toContain(`"${code}"`);
+      for (const code of ['0028', '0081', '0075']) expect(showsCode(JSON.stringify(items), code), code).toBe(false);
     }
   });
 
@@ -207,8 +208,8 @@ describe('the request log', () => {
     for (const leak of ['Kingfisher', 'Oak Court', 'Hatfield', 'Pretoria', '4711', 'Brooklyn']) {
       expect(text, leak).not.toContain(leak);
     }
-    // A postal code as a JSON value, quoted: a bare 4-digit substring would also match a uuid or a timestamp.
-    for (const code of ['0028', '0075']) expect(text, code).not.toContain(`"${code}"`);
+    // A postal code standing alone, not inside a uuid or a timestamp (tests/helpers/leakChecks.ts).
+    for (const code of ['0028', '0075']) expect(showsCode(text, code), code).toBe(false);
   });
 });
 

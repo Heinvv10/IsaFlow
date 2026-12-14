@@ -6,6 +6,7 @@
 
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import { Pool } from 'pg';
+import { showsFigure } from '../helpers/leakChecks';
 import { assertNotProductionDb } from '../helpers/assertNotProductionDb';
 import { ASK_AMOUNTS, dropAskScope, newAskScope, seedAskScope } from '../helpers/askScopeFixture';
 import { answerQuestion } from '@/modules/accounting/services/ask/askAnswer';
@@ -23,17 +24,6 @@ const describeIfDb = DATABASE_URL ? describe : describe.skip;
 const S = newAskScope();
 const TODAY = '2026-11-13';
 const ask = (co: string, q: string) => answerQuestion(co, q, TODAY, { payrollRead: true });
-
-/**
- * Whether `json` shows `figure` as a number. UUIDs and ISO timestamps are blanked first: a short figure such as 400 is a
- * hex run of a random uuid (`a9bab03f-f8f0-400a-...`) now and then, and the lookbehind alone lets `-` through.
- */
-function showsFigure(json: string, figure: number): boolean {
-  const text = json
-    .replace(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/gi, '')
-    .replace(/\d{4}-\d{2}-\d{2}T[\d:.]+Z?/g, '');
-  return new RegExp(`(?<![\\d.])${String(figure).replace('.', '\\.')}(?![\\d])`).test(text);
-}
 
 describeIfDb('Ask IsaFlow answers equal the services behind the pages, per tenant', () => {
   let admin: Pool;
@@ -131,13 +121,6 @@ describeIfDb('Ask IsaFlow answers equal the services behind the pages, per tenan
     expect(a.lines.find((l) => l.label.includes('inactive'))?.value).toBe(A.bankInactive);
     expect(a.lines.find((l) => l.label.startsWith('Ledger cash'))?.value).toBe((await getCashBalance(S.A, TODAY)).total);
     expect((await ask(S.A, 'how many bank transactions need allocating')).figure).toBe(active.reduce((t, x) => t + x.unallocatedCount, 0));
-  });
-
-  it('showsFigure ignores a figure inside an id or timestamp but sees one in a value', () => {
-    expect(showsFigure('{"link":"/pay-runs/a9bab03f-f8f0-400a-8b1c-0123456789ab","at":"2026-12-14T10:00:00.400Z"}', 400)).toBe(false);
-    expect(showsFigure('{"figure":400,"id":"a9bab03f-f8f0-400a-8b1c-0123456789ab"}', 400)).toBe(true);
-    expect(showsFigure('{"figure":4321.97}', 4321.97)).toBe(true);
-    expect(showsFigure('{"figure":14321.97}', 4321.97)).toBe(false);
   });
 
   it('tenant B\'s answers are B\'s own, and none of B\'s figures appear in A\'s', async () => {
