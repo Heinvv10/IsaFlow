@@ -15,7 +15,7 @@
 
 import pg from 'pg';
 import { log } from '@/lib/logger';
-import { messageOf } from '@/lib/thrownValue';
+import { messageProp } from '@/lib/thrownValue';
 import { poolSizeFromEnv } from '@/lib/limits/poolLimits';
 import { serviceDatabaseUrl } from '@/lib/serviceDatabaseUrl';
 
@@ -87,7 +87,7 @@ export function getRateLimitPool(): pg.Pool {
             : { rejectUnauthorized: false },
     });
     _pool.on('error', (err) => {
-      log.warn('rate-limit pool background error', { message: messageOf(err) }, 'rateLimit');
+      log.warn('rate-limit pool background error', { message: messageProp(err) }, 'rateLimit');
     });
   }
   return _pool;

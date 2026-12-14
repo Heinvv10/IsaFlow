@@ -20,7 +20,7 @@ import pg, { type PoolClient } from 'pg';
 import { als, type RequestContext } from '@/lib/als';
 import { drainAfterCommit, runOwnedContext } from '@/lib/afterCommit';
 import { log } from '@/lib/logger';
-import { messageOf } from '@/lib/thrownValue';
+import { messageOf, messageProp } from '@/lib/thrownValue';
 import { rollbackError } from '@/lib/rollbackFailed';
 import { authConnection } from './authPool';
 
@@ -32,7 +32,7 @@ export async function withOwnCompanyTx<T>(fn: () => Promise<T>): Promise<T> {
   return als.exit(async () => {
     const client = new pg.Client({ ...connection, connectionTimeoutMillis: 5000 });
     client.on('error', (err: Error) => {
-      log.error('withOwnCompanyTx: connection error', { message: messageOf(err) }, 'Auth');
+      log.error('withOwnCompanyTx: connection error', { message: messageProp(err) }, 'Auth');
     });
     let began = false;
     try {

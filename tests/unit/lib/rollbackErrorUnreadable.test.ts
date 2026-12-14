@@ -20,6 +20,7 @@ import { als, assertTxUsable } from '@/lib/als';
 import { TransactionRefusal } from '@/lib/transactionRefusal';
 import { log } from '@/lib/logger';
 import pg from 'pg';
+import { runInNewContext } from 'node:vm';
 
 // The pool path, without a database: the pool is built (it never connects on its own) and its connect() hands out a scripted client.
 // Not by mocking a module under src/lib/neon, which R-184 refuses (neonModuleShape.test.ts).
@@ -162,12 +163,18 @@ describe('a failed ROLLBACK TO SAVEPOINT still marks the tx, however unreadable 
 describe('the pool error listener (#1967 round 5)', () => {
   it.each(unreadable)('does not throw on %s', (_l, make) => {
     expect(() => getPoolForTests().emit('error', make())).not.toThrow();
-    expect(log.warn).toHaveBeenCalledWith('pg pool background error', { message: expect.anything() }, 'DB');
+    expect(vi.mocked(log.warn).mock.calls.map((c) => [c[0], Object.keys(c[1] as object), c[2]]))
+      .toEqual([['pg pool background error', ['message'], 'DB']]);
   });
 
-  it('logs a readable message as it is', () => {
-    getPoolForTests().emit('error', new Error('socket hang up'));
-    expect(log.warn).toHaveBeenCalledWith('pg pool background error', { message: 'socket hang up' }, 'DB');
+  it.each<[string, () => unknown, unknown]>([
+    ['an Error', () => new Error('socket hang up'), 'socket hang up'],
+    ['another realm\'s Error', () => runInNewContext('new Error("socket hang up")'), 'socket hang up'],
+    ['a plain object with a message', () => ({ message: 'conn reset', code: 'ECONNRESET' }), 'conn reset'],
+    ['a string', () => 'socket hang up', undefined],
+  ])('logs %s as a bare err.message did', (_l, make, expected) => {
+    getPoolForTests().emit('error', make());
+    expect(log.warn).toHaveBeenCalledWith('pg pool background error', { message: expected }, 'DB');
   });
 });
 

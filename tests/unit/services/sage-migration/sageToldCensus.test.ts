@@ -29,7 +29,9 @@ const FILES = ['src/lib/rollbackFailed.ts', 'src/lib/mcp/registry.ts', 'src/lib/
   // #1967: the transaction and rollback paths, and the pool/client 'error' listeners, read what a driver throws.
   'src/lib/neon/transaction.ts', 'src/lib/neon/sql.ts', 'src/lib/neon/pool.ts', 'src/lib/als.ts', 'src/lib/transactionRefusal.ts',
   'src/lib/rateLimitPool.ts', 'src/lib/auth/authPool.ts', 'src/lib/auth/bearerPipeline.ts', 'src/lib/auth/companyOwnTx.ts',
-  'src/lib/auth/impersonationSessions.ts', 'src/lib/auth/migrationAdminPool.ts'];
+  'src/lib/auth/impersonationSessions.ts', 'src/lib/auth/migrationAdminPool.ts', 'src/lib/auth/signInStampPool.ts',
+  'src/lib/auth/withInviteToken.ts', 'src/lib/mcp/uploadAdminPool.ts', 'src/lib/auth/withPlatformAdmin.pools.ts',
+  'src/lib/auth/platformAdminOwnTx.ts', 'src/lib/auth/routeAdminPool.ts', 'src/lib/auth/withExtensionToken.ts'];
 const FIXED = ['err', 'e', 'error', 'reason', 'cause', 'raw', 'lost', 'failure', 'waited', 'lookupFailure', 'unlockFailure', 'rollback'];
 /** Where a census is allowed to read a thrown value bare: the readers themselves. */
 const READERS = new Set(['src/lib/thrownValue.ts', 'src/modules/accounting/services/sage-migration/sageTold.ts']);

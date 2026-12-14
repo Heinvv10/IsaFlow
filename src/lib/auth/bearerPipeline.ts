@@ -17,7 +17,7 @@ import '@/lib/pgTypes';
 import type { RequestContext } from '@/lib/als';
 import { runOwnedContext, drainAfterCommit, settleAfterRollback } from '@/lib/afterCommit';
 import { log } from '@/lib/logger';
-import { codeOf, messageOf } from '@/lib/thrownValue';
+import { codeOf, messageProp } from '@/lib/thrownValue';
 import { authPoolMax } from '@/lib/limits/poolLimits';
 import { rollbackError, rollbackFailed } from '@/lib/rollbackFailed';
 import { setTenantTags, sanitizeRoute } from '@/lib/sentry/tags';
@@ -64,7 +64,7 @@ function getAuthPool(): pg.Pool {
           : { rejectUnauthorized: false },
   });
   _pool.on('error', (err) =>
-    log.warn('bearerPipeline pool error', { message: messageOf(err) }, 'Auth'),
+    log.warn('bearerPipeline pool error', { message: messageProp(err) }, 'Auth'),
   );
   return _pool;
 }

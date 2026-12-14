@@ -41,7 +41,7 @@ import { buildQuery, type TxSql } from '@/lib/neon';
 // in this process. See src/lib/pgTypes.ts.
 import '@/lib/pgTypes';
 import { log } from '@/lib/logger';
-import { messageOf } from '@/lib/thrownValue';
+import { messageOf, messageProp } from '@/lib/thrownValue';
 import { poolSizeFromEnv } from '@/lib/limits/poolLimits';
 import { rollbackFailed } from '@/lib/rollbackFailed';
 import { als } from '@/lib/als';
@@ -79,7 +79,7 @@ export function migrationAdminPool(): pg.Pool {
           : { rejectUnauthorized: false },
   });
   // pg-pool re-emits a pooled or removed client's 'error' on the pool; unlistened, that is an uncaught exception.
-  _pool.on('error', (err) => log.warn('migration_admin pool error', { message: messageOf(err) }, 'Auth'));
+  _pool.on('error', (err) => log.warn('migration_admin pool error', { message: messageProp(err) }, 'Auth'));
   return _pool;
 }
 
@@ -110,7 +110,7 @@ export function billingAdminPool(): pg.Pool {
           ? false
           : { rejectUnauthorized: false },
   });
-  _billingPool.on('error', (err) => log.warn('billing admin pool error', { message: messageOf(err) }, 'Auth'));
+  _billingPool.on('error', (err) => log.warn('billing admin pool error', { message: messageProp(err) }, 'Auth'));
   return _billingPool;
 }
 

@@ -38,6 +38,7 @@ import pg from 'pg';
 // Side-effect import: registers the DATE (OID 1082) parser for every pg Pool in this process.
 import '@/lib/pgTypes';
 import { log } from '@/lib/logger';
+import { messageProp, once } from '@/lib/thrownValue';
 import { poolSizeFromEnv } from '@/lib/limits/poolLimits';
 import { rollbackFailed } from '@/lib/rollbackFailed';
 
@@ -71,8 +72,11 @@ export class RouteAdminPoolTimeoutError extends Error {
 }
 
 /** pg-pool's own messages for a connect that ran past connectionTimeoutMillis (waiting for a slot, or opening one). */
-const isConnectTimeout = (err: unknown): boolean =>
-  err instanceof Error && /timeout exceeded when trying to connect|connection timeout/i.test(err.message);
+const isConnectTimeout = (err: unknown): boolean => {
+  if (once(() => err instanceof Error) !== true) return false;
+  const message = messageProp(err); // read once, never throwing (#1967)
+  return typeof message === 'string' && /timeout exceeded when trying to connect|connection timeout/i.test(message);
+};
 
 let _pool: pg.Pool | null = null;
 
@@ -92,7 +96,7 @@ export function routeAdminPool(): pg.Pool {
           : { rejectUnauthorized: false },
   });
   // pg-pool re-emits a pooled or removed client's 'error' on the pool; unlistened, that is an uncaught exception.
-  _pool.on('error', (err) => log.warn('route admin pool error', { message: err.message }, 'Auth'));
+  _pool.on('error', (err) => log.warn('route admin pool error', { message: messageProp(err) }, 'Auth'));
   return _pool;
 }
 
