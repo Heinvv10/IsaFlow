@@ -43,11 +43,10 @@ describe('M1 (round 6): a PO already booked by this migration is not refused for
     // the other POs of that supplier are still refused
     expect(rerun.refusals.filter((r) => r.code === 'supplier_inactive').length).toBeGreaterThan(0);
   });
-  it('the budget policy block since: an account-less approved PO is refused when new, sent when already booked', () => {
-    const fresh = planWith({ budgetPolicy: 'block' });
-    expect(refusalsOf(fresh)).toEqual(['accountless_under_block_policy']);
-    const rerun = planWith({ budgetPolicy: 'block', poNumbers: new Map([['PO0000197', booked]]) });
-    expect(refusalsOf(rerun)).toEqual([]);
+  it('the budget policy block: a Pending PO imports as a draft, so an account-less one is not refused (new or booked)', () => {
+    expect(refusalsOf(planWith({ budgetPolicy: 'block' }))).toEqual([]);
+    expect(planWith({ budgetPolicy: 'block' }).purchaseOrders.find((p) => p.documentNumber === 'PO0000197')!.element.status).toBe('draft');
+    expect(refusalsOf(planWith({ budgetPolicy: 'block', poNumbers: new Map([['PO0000197', booked]]) }))).toEqual([]);
   });
   it('a PO number held by something else is still refused (the exemption is for this migration\'s own PO only)', () => {
     expect(refusalsOf(planWith({ inactiveSuppliers: new Set([SUPPLIER]), poNumbers: new Map([['PO0000197', { system: 'sage', ref: '555' }]]) }))).toEqual(['supplier_inactive']);

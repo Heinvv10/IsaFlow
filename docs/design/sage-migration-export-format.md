@@ -38,7 +38,7 @@ A Sage service code (`Physical` false) with a work-unit counter in `QuantityOnHa
 | `ID` | required | `external_ref` (`sage`) |
 | `DocumentNumber` | required, unique in the file | `po_number`, `external_document_number` |
 | `Date`, `DeliveryDate` | `YYYY-MM-DD` or an ISO date-time; Date required. A date-time with a Z or an offset is converted to the Johannesburg (UTC+2) date: `2026-03-04T22:00:00Z` is 2026-03-05; with no zone it is taken as written | `order_date`, `delivery_date` |
-| `Status` | Pending, Overdue, Invoiced, Cancelled (any case) | open, open, billed (= closed), cancelled; any other is refused. How Pending/Overdue go in is the one constant `OPEN_SAGE_PO_IMPORTED_AS` (`sagePoStatus.ts`; `draft` is the alternative) |
+| `Status` | Pending, Overdue, Invoiced, Cancelled (any case) | draft, draft, billed (= closed), cancelled; any other is refused. How Pending/Overdue go in is the one constant `OPEN_SAGE_PO_IMPORTED_AS` (`sagePoStatus.ts`; `draft` is the product owner's ruling, `open` (approved) the alternative) |
 | `Currency`, `CurrencyId`, `ExchangeRate` and any field with "currency" or "exchange" in its name | none, or ZAR / rate 1. Anything else is refused as `foreign_currency` (a `CurrencyId` passes only beside a field saying ZAR: its ids are Sage's) | |
 | `Reference`, `Comments` | optional | `reference`; `notes` = "Sage status: X" + comments |
 | `SupplierId`, `SupplierName` | `SupplierId` required | `supplier_id`: found by Sage reference on the supplier, else by exact name; unresolved or ambiguous refuses the PO |
@@ -120,9 +120,10 @@ tools never clear a field (a field left out keeps its value), so a value Sage ha
 in IsaFlow, and is not listed: the migration cannot see what it does not send.
 
 Budget policy: a PO line with no GL account is "No budget" and is not judged, EXCEPT under the company's `block` policy, where the PO
-tool refuses a whole batch for any approved (open) PO with an account-less line. The plan reads the policy and refuses each such PO
-itself (`accountless_under_block_policy`), naming the remedies: `--skip-budget-check` (owner or admin), `--po-gl-account <uuid>`, or
-importing open POs as drafts (`OPEN_SAGE_PO_IMPORTED_AS`). Other codes: `supplier_collapsed` (two Sage suppliers that resolve by name
+tool refuses a whole batch for any approved (open) PO with an account-less line. Pending/Overdue POs import as drafts, so by default none is refused for it. If
+`OPEN_SAGE_PO_IMPORTED_AS` is set to `open`, the plan reads the policy and refuses each such PO itself
+(`accountless_under_block_policy`), naming the remedies: `--skip-budget-check` (owner or admin), `--po-gl-account <uuid>`, or
+importing open POs as drafts. Other codes: `supplier_collapsed` (two Sage suppliers that resolve by name
 to one IsaFlow supplier are both refused).
 
 ## Named limits
