@@ -106,10 +106,9 @@ async function weeklyRunFromPage(page: Page, api: Api): Promise<string> {
 }
 
 test('a weekly run: frequency on the employee, created per period from the page, calculated and approved', async ({ page, context, baseURL }) => {
-  // The test takes 54 s, 66 s and then more than 90 s on three runs of the same hosted chunk: it compiles four
-  // routes cold and drives three pages, so it sits at 60-100 % of the config's 90 s budget when nothing is wrong.
-  // On the run that exceeded it (PR #1989, attempt 3) the final reopen reached its handler and returned 200, 1.5 s
-  // after the timeout (#1984 is a different failure: the reopen never reached the server).
+  // Hosted chunk 4 ran this test in 54 s, 66 s and then over 90 s (the config's budget) with the server healthy and
+  // no dropped connection: it drives three pages and the dev server compiles their routes on first use. On the run
+  // that timed out, the final reopen reached its handler and returned 200 1.5 s after the timeout (#1990).
   test.setTimeout(180_000);
   const { api, sandboxId, weeklyId } = await sandbox(context, baseURL!);
   let runId = '';
