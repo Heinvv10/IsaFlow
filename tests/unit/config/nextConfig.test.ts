@@ -1,5 +1,5 @@
 import { createRequire } from 'node:module';
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 
@@ -60,5 +60,35 @@ describe('Payroll year-end workflow retired (W31)', () => {
     const root = join(__dirname, '../../..');
     expect(existsSync(join(root, 'pages/payroll/year-end'))).toBe(false);
     expect(existsSync(join(root, 'pages/api/payroll/year-end'))).toBe(false);
+  });
+});
+
+describe('the /auth/v1 proxy origin', () => {
+  const dest = async (): Promise<string> => {
+    const rules = await (nextConfig as unknown as { rewrites: () => Promise<{ source: string; destination: string }[]> }).rewrites();
+    return rules.find((r) => r.source === '/auth/v1/:path*')!.destination;
+  };
+  afterEach(() => { vi.unstubAllEnvs(); });
+
+  it('follows GOTRUE_PROXY_ORIGIN in dev', async () => {
+    vi.stubEnv('NODE_ENV', 'development');
+    vi.stubEnv('GOTRUE_PROXY_ORIGIN', 'http://dev-gotrue.test:7791');
+    expect(await dest()).toBe('http://dev-gotrue.test:7791/auth/v1/:path*');
+  });
+  it('defaults to GOTRUE_URL without its path in dev, so an unset origin does not fall back to production\'s GoTrue', async () => {
+    vi.stubEnv('NODE_ENV', 'development');
+    vi.stubEnv('GOTRUE_PROXY_ORIGIN', '');
+    vi.stubEnv('GOTRUE_URL', 'http://dev-gotrue.test:7791/auth/v1');
+    expect(await dest()).toBe('http://dev-gotrue.test:7791/auth/v1/:path*');
+  });
+  it.each(['http://dev-gotrue.test:7791/', 'http://dev-gotrue.test:7791/auth/v1/', 'http://dev-gotrue.test:7791/auth/v1'])('normalises %s to an origin', async (v) => {
+    vi.stubEnv('NODE_ENV', 'development');
+    vi.stubEnv('GOTRUE_PROXY_ORIGIN', v);
+    expect(await dest()).toBe('http://dev-gotrue.test:7791/auth/v1/:path*');
+  });
+  it('is ignored by a production build, so a dev .env.local in the build tree cannot redirect it', async () => {
+    vi.stubEnv('NODE_ENV', 'production');
+    vi.stubEnv('GOTRUE_PROXY_ORIGIN', 'http://dev-gotrue.test:7791');
+    expect(await dest()).toBe('http://localhost:7770/auth/v1/:path*');
   });
 });

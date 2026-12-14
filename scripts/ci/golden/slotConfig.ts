@@ -16,10 +16,11 @@ export const SOURCE_COMPANY_ID = '00000000-0000-0000-0000-000000000001';
 export const DEV_DATABASE = 'isaflow_dev';
 
 /**
- * The only GoTrue the provisioner writes users to. It is ONE instance for dev and production (port 7770): a slot user
- * created here exists for production's login too, with no company there, so it can sign in to prod and see nothing.
+ * The only GoTrue the provisioner writes users to: the DEV stack's own (isaflow-dev-supabase, Kong on 7791, its own
+ * auth DB and JWT secret). Until 2026-12 dev and production shared one GoTrue (7770), so a slot user also existed for
+ * production's login; production's GoTrue is now refused here and by the e2e guard.
  */
-export const EXPECTED_GOTRUE_URL = 'http://100.96.203.105:7770/auth/v1';
+export const EXPECTED_GOTRUE_URL = 'http://100.96.203.105:7791/auth/v1';
 
 /**
  * Version-4 ids ("601d" for golden), so zod's strict uuid() accepts them, unlike the seeded Demo id. Generation 0 is the
@@ -48,7 +49,7 @@ export function assertSlotCompanyId(n: number, id: string): void {
 /** 0 for a slot's first company, the generation a `--reset-slot` replacement carries; 0 for an id that is not a slot's. */
 export const generationOf = (companyId: string): number => Number(/^601d000(\d)-0000-4000-8000-00000000000\d$/.exec(companyId)?.[1] ?? 0);
 /**
- * The domain of every test and QA login on the GoTrue shared with production. It is isaflow.co.za, whose mail reaches us:
+ * The domain of every test and QA login (dev's own GoTrue; production's has none of them). It is isaflow.co.za, whose mail reaches us:
  * a password reset for one of these logins must never go to a domain anyone else could register. (isaflow.dev has no DNS
  * records and was used until 2026-11; migrate-slot-emails.ts moves the accounts that still carry it.)
  */
@@ -126,10 +127,22 @@ export function assertConnectedToDev(
   return assertConnectedToDatabase(db, allowed);
 }
 
+/**
+ * The first GoTrue setting a real run lacks, or null. The admin key may be given as GOTRUE_SERVICE_ROLE_KEY (dev's own
+ * GoTrue) or SUPABASE_SERVICE_ROLE_KEY: either is enough for another GoTrue, but dev's own needs the first (gotrueServiceKey prefers it).
+ */
+export function missingGoTrueSetting(get: (key: string) => string | undefined): string | null {
+  if (!get('GOTRUE_URL')) return 'GOTRUE_URL';
+  // Against dev's own GoTrue the shared stack's key (SUPABASE_SERVICE_ROLE_KEY) is refused partway through a run: demand the right one.
+  if ((get('GOTRUE_URL') ?? '').replace(/\/+$/, '') === EXPECTED_GOTRUE_URL) return get('GOTRUE_SERVICE_ROLE_KEY') ? null : 'GOTRUE_SERVICE_ROLE_KEY';
+  if (!get('GOTRUE_SERVICE_ROLE_KEY') && !get('SUPABASE_SERVICE_ROLE_KEY')) return 'GOTRUE_SERVICE_ROLE_KEY (or SUPABASE_SERVICE_ROLE_KEY)';
+  return null;
+}
+
 /** Throws unless `url` is the GoTrue instance slot users are created in (EXPECTED_GOTRUE_URL), trailing slash aside. */
 export function assertGoTrueUrl(url: string | undefined, expected: string = EXPECTED_GOTRUE_URL): void {
   if ((url ?? '').replace(/\/+$/, '') !== expected) {
-    throw new Error(`refusing to create users: GOTRUE_URL is not the expected instance ${expected} (slot users live in the GoTrue shared with production)`);
+    throw new Error(`refusing to create users: GOTRUE_URL is not the expected instance ${expected} (slot users live in the dev stack's own GoTrue, never production's)`);
   }
 }
 

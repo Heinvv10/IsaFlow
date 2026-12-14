@@ -17,7 +17,8 @@ const { default: handler } = await import('../../../pages/api/health/test-databa
 const url = (database: string, query = ''): string => `postgresql://probe@127.0.0.1:5999/${database}${query}`;
 
 afterEach(() => { vi.unstubAllEnvs(); db.name = 'isaflow_dev'; db.fails = false; db.found = false; db.asked = []; });
-const STACK = 'http://100.96.203.105:7770';
+const STACK = 'http://100.96.203.105:7791';
+const SHARED = 'http://100.96.203.105:7770';
 
 describe('isTestDatabaseServer', () => {
   it.each(['isaflow_dev', 'isaflow_golden'])('yes on %s, with every database URL a test one and empty ones ignored', (name) => {
@@ -41,16 +42,33 @@ describe('isTestDatabaseServer', () => {
 describe('the auth and storage services', () => {
   const dev = { DATABASE_URL: url('isaflow_dev') };
 
-  it.each(['GOTRUE_URL', 'SUPABASE_URL', 'NEXT_PUBLIC_SUPABASE_URL'])('%s may be the shared stack, with a path, or unset', (key) => {
+  it('GOTRUE_URL may not be production\'s shared GoTrue, whatever the database', () => {
+    expect(isTestDatabaseServer('isaflow_dev', { ...dev, GOTRUE_URL: `${SHARED}/auth/v1` })).toBe(false);
+    expect(isTestDatabaseServer('isaflow_dev', { ...dev, GOTRUE_URL: `${STACK}/auth/v1` })).toBe(true);
+  });
+
+  it.each(['SUPABASE_URL', 'NEXT_PUBLIC_SUPABASE_URL'])('%s (storage) may still be the shared stack until dev has its own', (key) => {
+    expect(isTestDatabaseServer('isaflow_dev', { ...dev, [key]: SHARED })).toBe(true);
+  });
+
+  it.each(['GOTRUE_URL', 'SUPABASE_URL', 'NEXT_PUBLIC_SUPABASE_URL'])('%s may be the dev stack, with a path, or unset', (key) => {
     expect(isTestDatabaseServer('isaflow_dev', { ...dev, [key]: `${STACK}/auth/v1` })).toBe(true);
     expect(isTestDatabaseServer('isaflow_dev', { ...dev, [key]: '' })).toBe(true);
   });
 
   it.each(['GOTRUE_URL', 'SUPABASE_URL', 'NEXT_PUBLIC_SUPABASE_URL'])('%s may not be another environment\'s service', (key) => {
-    for (const value of ['http://100.96.203.105:7780', 'http://100.96.203.105:7771', 'http://100.96.203.105:8300', 'http://100.96.203.104:7770',
-      'https://auth.isaflow.co.za/auth/v1', 'https://100.96.203.105:7770', 'http://u:p@100.96.203.105:7770', 'http://localhost:7770', 'not a url']) {
+    for (const value of ['http://100.96.203.105:7780', 'http://100.96.203.105:7771', 'http://100.96.203.105:7792', 'http://100.96.203.105:8300', 'http://100.96.203.104:7770',
+      'https://auth.isaflow.co.za/auth/v1', 'https://100.96.203.105:7770', 'http://u:p@100.96.203.105:7770', 'http://localhost:7770', 'http://localhost:7791', 'not a url']) {
       expect(isTestDatabaseServer('isaflow_dev', { ...dev, [key]: value }), value).toBe(false);
     }
+  });
+
+  it('GOTRUE_PROXY_ORIGIN is checked like GOTRUE_URL, and loopback never reaches the shared stack\'s port', () => {
+    expect(isTestDatabaseServer('isaflow_dev', { ...dev, GOTRUE_PROXY_ORIGIN: SHARED })).toBe(false);
+    expect(isTestDatabaseServer('isaflow_dev', { ...dev, GOTRUE_PROXY_ORIGIN: STACK })).toBe(true);
+    const ci = { DATABASE_URL: url('isaflow_golden') };
+    expect(isTestDatabaseServer('isaflow_golden', { ...ci, GOTRUE_URL: 'http://localhost:7770/auth/v1' })).toBe(false);
+    expect(isTestDatabaseServer('isaflow_golden', { ...ci, GOTRUE_PROXY_ORIGIN: 'http://127.0.0.1:7770' })).toBe(false);
   });
 
   it('a loopback service passes only on the CI database', () => {
