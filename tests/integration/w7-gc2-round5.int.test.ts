@@ -18,6 +18,7 @@ import orderRoute from '../../pages/api/payroll/employees/[id]/garnishee-orders/
 import { todayInSast } from '@/lib/saDateParser';
 import { rig, type Route } from './brkr.helpers';
 import { act, bank, cleanup, enable, generate, payingAccount, reason, voidNotSent, type R } from './payroll-bank-file.helpers';
+import { restoreTriggerModes, userTriggerModes } from './helpers/triggerModes';
 
 interface T { r: R; emp: string; ord: string }
 let a: T;
@@ -222,6 +223,7 @@ describe('MONEY SAFETY: a confirmed file\'s creditor journal is refused by the b
     // Make the run branch of the guard match the creditor journal (a run that links it): the run is reopened, so that
     // branch would allow the reversal. Superuser, guards off for this statement only, put back after.
     const original = String((await header(d, run)).journal_entry_id);
+    const modes = await userTriggerModes(d.r.pool, 'payroll_run_headers'); // put back as found (several are ENABLE ALWAYS)
     await d.r.pool.query('ALTER TABLE payroll_run_headers DISABLE TRIGGER USER');
     try {
       await d.r.pool.query('UPDATE payroll_run_headers SET journal_entry_id = $2 WHERE id = $1', [run, creditor]);
@@ -232,7 +234,7 @@ describe('MONEY SAFETY: a confirmed file\'s creditor journal is refused by the b
       expect((await d.r.pool.query('SELECT 1 FROM gl_journal_entries WHERE reversal_of_id = $1', [creditor])).rowCount).toBe(0);
     } finally {
       await d.r.pool.query('UPDATE payroll_run_headers SET journal_entry_id = $2 WHERE id = $1', [run, original]);
-      await d.r.pool.query('ALTER TABLE payroll_run_headers ENABLE TRIGGER USER');
+      await restoreTriggerModes(d.r.pool, modes);
     }
   }, 300_000);
 });
@@ -245,6 +247,7 @@ describe('a creditor snapshot with a missing bank name is refused by name, not a
     // The table's CHECK makes a NULL name impossible while an account number is set; lift it for this test only (put back after).
     const def = String((await d.r.pool.query(
       "SELECT pg_get_constraintdef(oid) AS def FROM pg_constraint WHERE conname = 'payroll_garnishee_orders_creditor_bank' AND conrelid = 'payroll_garnishee_orders'::regclass")).rows[0]!.def);
+    const modes = await userTriggerModes(d.r.pool, 'payroll_garnishee_orders'); // put back as found (ENABLE ALWAYS guards)
     await d.r.pool.query('ALTER TABLE payroll_garnishee_orders DISABLE TRIGGER USER');
     await d.r.pool.query('ALTER TABLE payroll_garnishee_orders DROP CONSTRAINT payroll_garnishee_orders_creditor_bank');
     try {
@@ -256,7 +259,7 @@ describe('a creditor snapshot with a missing bank name is refused by name, not a
     } finally {
       await d.r.pool.query("UPDATE payroll_garnishee_orders SET creditor_bank_name = 'First National Bank' WHERE id = $1", [d.ord]);
       await d.r.pool.query(`ALTER TABLE payroll_garnishee_orders ADD CONSTRAINT payroll_garnishee_orders_creditor_bank ${def}`);
-      await d.r.pool.query('ALTER TABLE payroll_garnishee_orders ENABLE TRIGGER USER');
+      await restoreTriggerModes(d.r.pool, modes);
     }
   }, 300_000);
 });

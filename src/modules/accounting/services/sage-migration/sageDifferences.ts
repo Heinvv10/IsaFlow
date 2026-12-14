@@ -1,12 +1,14 @@
 /**
  * What a re-run finds already in IsaFlow that differs from Sage, read from the batches' own answers. PURE.
  *   - a PO the tool answers already_existed with payload_differs: it is NOT changed (a PO billed in Sage since the first import stays
- *     as imported until a person closes or cancels it), so the difference is listed;
+ *     as imported until a person closes or cancels it), so the difference is listed. Not a `status` difference `statusMatches` accepts (an
+ *     imported draft a person has since submitted or approved): the generic tool reports it, the migration does not count it;
  *   - an item or a category the migration owns that the tool answers `updated`: Sage's values would overwrite what IsaFlow holds (IsaFlow
  *     edits made after the import included), so the fields that change are listed. Only the fields the migration SENDS can differ: the tools
  *     never clear a field, so a value Sage has since dropped stays in IsaFlow and is not listed.
  */
 import type { BatchReport, MigrationReport } from './sageMigrationTypes';
+import { statusMatches } from './sagePoContent';
 
 interface PoAnswer { po_number?: unknown; payload_differs?: unknown; differences?: Array<{ field: string; existing: unknown; requested: unknown }> }
 interface ItemAnswer { outcome?: unknown; code?: unknown; changed?: unknown }
@@ -32,7 +34,11 @@ export function differencesFrom(batches: readonly BatchReport[]): MigrationRepor
   for (const b of batches) {
     if (b.entity === 'purchase_order') {
       for (const p of (b.toolReported?.purchase_orders ?? []) as PoAnswer[]) {
-        if (p.payload_differs === true) purchaseOrders.push({ poNumber: String(p.po_number), differences: p.differences ?? [] });
+        if (p.payload_differs !== true) continue;
+        const given = p.differences ?? [];
+        const kept = given.filter((d) => !(d.field === 'status' && statusMatches(d.requested, d.existing)));
+        // A PO whose only difference was an accepted status is not listed; one the tool flagged with no detail still is.
+        if (kept.length > 0 || given.length === 0) purchaseOrders.push({ poNumber: String(p.po_number), differences: kept });
       }
     } else {
       for (const u of updatesOf(b)) (u.kind === 'category' ? categories.push({ name: u.name, changed: u.changed }) : items.push({ code: u.name, changed: u.changed }));

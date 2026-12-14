@@ -6,9 +6,13 @@
  *   - a failed dry run writes nothing, even with live asked: no PO, no audit row, no idempotency row, no number counter;
  *   - what the dry run did leaves nothing behind: the live run that follows creates every PO under keys of its own;
  *   - with skip_budget_check_for_import the run completes and the report lists the POs that would have failed.
+ * These are the APPROVED-import path: open Sage POs are imported as drafts by default (OPEN_SAGE_PO_IMPORTED_AS), which neither commit
+ * budget nor meet the block-policy rule, so this file maps Pending/Overdue through the 'open' status table (statusTableFor('open')). The
+ * runner runs in this process, so the mock reaches its parser and plan (the 'approved' statuses asserted below prove it). The last
+ * describe switches back to the real default and shows the same fixture is NOT refused and completes, as drafts.
  * Fixture route: isaflow_schema_fixture (assertDisposable). Never skips.
  */
-import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { Pool } from 'pg';
 import { assertDisposable } from './mfa-impersonation-postgres.helpers';
 import { dropBillFixture, seedBillFixture, setPolicy, type BillFixture } from './helpers/budgetBillFixture';
@@ -16,6 +20,15 @@ import { n } from './helpers/sageMigrationWorld';
 import { parseSageExport } from '@/modules/accounting/services/sage-migration/sageExportParser';
 import { runSageMigration } from '@/modules/accounting/services/sage-migration/sageMigrationRunner';
 import { exitCodeFor, summaryLines } from '@/modules/accounting/services/sage-migration/sageReportSummary';
+
+/** 'open': Pending/Overdue -> open (approved), the path these suites cover; 'default': the real table (drafts). */
+const statusMode = vi.hoisted(() => ({ table: 'open' as 'open' | 'default' }));
+vi.mock('@/modules/accounting/services/sage-migration/sagePoStatus', async (orig) => {
+  const real = await orig<typeof import('@/modules/accounting/services/sage-migration/sagePoStatus')>();
+  const open = real.statusTableFor('open');
+  const key = (s: string) => s.trim().toLowerCase();
+  return { ...real, importStatusFor: (s: string) => (statusMode.table === 'default' ? real.importStatusFor(s) : Object.hasOwn(open, key(s)) ? open[key(s)]! : null) };
+});
 
 assertDisposable();
 const pool = new Pool({ connectionString: process.env.DATABASE_URL, max: 6 });
@@ -47,6 +60,7 @@ const exportFile = () => parseSageExport({ PurchaseOrders: [1, 2, 3, 4].map(po) 
 const run = (over: Record<string, unknown> = {}) => runSageMigration(pool, exportFile(), {
   companyId: f.co, userId: f.owner, poBatchSize: 2, poGlAccountId: f.acc.travel, ...over,
 });
+const statuses = async () => (await pool.query('SELECT status FROM purchase_orders WHERE company_id = $1 ORDER BY po_number', [f.co])).rows.map((r) => r.status);
 const left = async () => ({
   pos: await n(pool, 'SELECT count(*) AS n FROM purchase_orders WHERE company_id = $1', [f.co]),
   calls: await n(pool, 'SELECT count(*) AS n FROM mcp_tool_calls WHERE company_id = $1', [f.co]),
@@ -139,6 +153,7 @@ describe('a budget that two PO batches overrun together', () => {
     expect(live.live!.purchaseOrders.batches.map((b) => b.toolReported?.created)).toEqual([2, 2]);
     expect(live.live!.purchaseOrders.batches.every((b) => !b.key.endsWith('-dry'))).toBe(true);
     expect((await left()).pos).toBe(4);
+    expect(await statuses()).toEqual(['approved', 'approved', 'approved', 'approved']); // the mocked 'open' table reached the runner
     expect((await left()).counters).toBe(base.counters + 1);
   });
 
@@ -172,5 +187,25 @@ describe('R1b (round 4): a re-run that adds nothing does not report POs it "let 
     expect(r2.reconciliation.purchaseOrders.addedByRun).toBe(0);
     expect(r2.budgetWouldHaveFailed).toEqual([]);
     expect(summaryLines(r2).join('\n')).not.toContain('would have failed the budget check');
+  });
+});
+
+describe('the default: open Sage POs imported as drafts', () => {
+  beforeAll(() => { statusMode.table = 'default'; });
+  afterAll(() => { statusMode.table = 'open'; });
+
+  it('under block, the same account-less POs and the same two over-budget batches are not refused: the run completes, as drafts', async () => {
+    await setPolicy(pool, f, 'block');
+    const bare = await runSageMigration(pool, exportFile(), { companyId: f.co, userId: f.owner, poBatchSize: 2, live: true, liveWithoutCounts: true });
+    expect(bare.refused).toEqual([]);
+    expect(bare.status).toBe('completed');
+    expect(exitCodeFor(bare, false, false)).toBe(0);
+    expect(await statuses()).toEqual(['draft', 'draft', 'draft', 'draft']);
+    await afterEachClean();
+    const over = await run({ live: true, liveWithoutCounts: true });
+    expect(over.status).toBe('completed');
+    expect(over.dryRun.purchaseOrders.batches.map((b) => b.status)).toEqual(['ok', 'ok']);
+    expect(over.budgetWouldHaveFailed).toEqual([]);
+    expect(await statuses()).toEqual(['draft', 'draft', 'draft', 'draft']);
   });
 });

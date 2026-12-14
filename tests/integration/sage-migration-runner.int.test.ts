@@ -120,7 +120,7 @@ describe('the live run', () => {
       `SELECT po_number, status, supplier_id, order_date::TEXT AS d, external_system, external_ref, external_document_number, notes, reference
          FROM purchase_orders WHERE company_id = $1 ORDER BY po_number`, [s.companyId])).rows;
     expect(rows.map((r) => r.po_number)).toEqual(Array.from({ length: 10 }, (_, i) => `PO${String(197 + i).padStart(7, '0')}`));
-    expect(rows.map((r) => r.status)).toEqual(['approved', 'approved', 'approved', 'approved', 'approved', 'closed', 'closed', 'closed', 'cancelled', 'cancelled']);
+    expect(rows.map((r) => r.status)).toEqual(['draft', 'draft', 'draft', 'draft', 'draft', 'closed', 'closed', 'closed', 'cancelled', 'cancelled']);
     // Sage supplier 301 -> alpha (by reference, though renamed), 302 -> bravo and 303 -> charlie (by name, case-insensitive).
     const sup = s.suppliers;
     expect(rows.map((r) => r.supplier_id)).toEqual([sup.alpha, sup.bravo, sup.charlie, sup.alpha, sup.bravo, sup.charlie, sup.alpha, sup.bravo, sup.charlie, sup.alpha]);

@@ -226,14 +226,14 @@ function standardOnly(sent: readonly SentQuoteLine[], stored: readonly StoredQuo
  * zero-rated or exempt line and the edit is not a positional resend, so every line with neither `id` nor `vatType`
  * (nor a legacy rate above 0) is asked for one. Named by position, never by description.
  */
-export function unmatchedVatProblem(sent: readonly SentQuoteLine[], m: LineMatches): string | null {
+export function unmatchedVatProblem(sent: readonly SentQuoteLine[], m: LineMatches, doc: 'quote' | 'sales order' = 'quote'): string | null {
   if (!m.sensitive || m.positional) return null;
   const i = sent.findIndex((l, k) => !given(l.vatType) && !m.matches[k] && !(given(l.taxRate) && Number(l.taxRate) !== 0));
   if (i < 0) return null;
-  return `items[${i}]: this quote has zero-rated or exempt lines, and the edit does not resend them in their places (a line `
+  return `items[${i}]: this ${doc} has zero-rated or exempt lines, and the edit does not resend them in their places (a line `
     + 'was added, removed or moved, more than one changed, one changed both its description and its item, or a rate changed; '
     + 'identical lines of different types are not told apart either), '
-    + 'so the line\'s VAT type cannot be read from the saved quote: send its vatType (standard, zero_rated or exempt) or the saved line\'s id.';
+    + `so the line's VAT type cannot be read from the saved ${doc}: send its vatType (standard, zero_rated or exempt) or the saved line's id.`;
 }
 
 /**
