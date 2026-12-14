@@ -106,7 +106,7 @@ async function weeklyRunFromPage(page: Page, api: Api): Promise<string> {
 }
 
 test('a weekly run: frequency on the employee, created per period from the page, calculated and approved', async ({ page, context, baseURL }) => {
-  // Hosted chunk 4 ran this test in 54 s, 66 s and then over 90 s (the config's budget) with the server healthy and
+  // Hosted chunk 4 ran this test in 54 s, 66 s and then over 90 s (the config's budget) with no server restart and
   // no dropped connection: it drives three pages and the dev server compiles their routes on first use. On the run
   // that timed out, the final reopen reached its handler and returned 200 1.5 s after the timeout (#1990).
   test.setTimeout(180_000);
