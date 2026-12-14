@@ -105,7 +105,7 @@ flow metering free (`purchaseOrderFlow.ts`). No `gl_journal_*` row is written by
    partially_received / received are never targets (they come from receipts) and refused as sources.
 5. **`bulk_create_purchase_orders` changes:**
    - `dry_run` reports per PO `budget_check` (`outcome` ok | warn | block, `policy`, `reasons`; null for a PO that is not
-     imported approved) decided by the same check the live call runs (`reasons` lists the first 10, `reasons_total` counts them all),
+     imported approved, e.g. a draft: the Sage migration imports open Sage POs as drafts since 14 Dec, `OPEN_SAGE_PO_IMPORTED_AS`) decided by the same check the live call runs (`reasons` lists the first 10, `reasons_total` counts them all),
      and the existing `dimension_warnings` per PO. A PO reported as `block` does not count as committed for the POs after it (they
      are judged as the live call would judge them without it); with the skip flag it does (it is created). A PO the live
      call would refuse on a block no longer fails the dry run: it comes back `would_succeed: false` with the blocked POs listed.

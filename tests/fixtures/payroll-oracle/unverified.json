@@ -58,5 +58,25 @@
     "case": "ri-eti-hourly-overtime-counted-once",
     "reason": "The overtime amount uses the BCEA s10(2) multiplier, read only in the Act as gazetted (GG 18491, 5 Dec 1997); the ETI figures (hours, minimum wage, band) are from the SARS ETI page and do not turn on it. Engine equals the hand figure.",
     "wouldVerify": "The consolidated BCEA 75 of 1997 s10(2) as currently in force, or a Sage or SimplePay payslip with ETI and overtime."
+  },
+  {
+    "case": "fw1-weekly-vehicle-3802-35pct-80pct-taxed",
+    "reason": "Seventh Schedule para 7(4)(a) values the private use of a company vehicle 'as respects each such month' (Income Tax Act as quoted in SARS Interpretation Note 72, 22 March 2013, p. 27), and SARS PAYE-GEN-01-G02 (Fringe Benefits) Rev 16 (08-04-2026) p. 9 says the vehicle benefit 'accrues monthly'; G02 p. 5-6 and p. 11 apportion other benefits 'on a monthly or weekly basis ... at the same intervals that the employee receives his/her cash remuneration', but no SARS text gives a weekly or fortnightly vehicle figure. FW1 (wave 7, engine 23) spreads the year's twelve monthly values over its P pay-day slots (monthly x 12 / P a slot, cumulative rounding, a slot past P nil: coordinator rulings on review #1973) and warns FRINGE_PERIOD_VALUE_UNVERIFIED (expectedWarnings). The engine equals the hand figure in the case notes.",
+    "wouldVerify": "A SARS guide page, ruling or FAQ on the weekly or fortnightly employees' tax on a company vehicle benefit, or a Sage or SimplePay weekly / fortnightly payslip with a company vehicle."
+  },
+  {
+    "case": "fw1-fortnightly-vehicle-3802-325pct-20pct-taxed",
+    "reason": "Seventh Schedule para 7(4)(a) values the private use of a company vehicle 'as respects each such month' (Income Tax Act as quoted in SARS Interpretation Note 72, 22 March 2013, p. 27), and SARS PAYE-GEN-01-G02 (Fringe Benefits) Rev 16 (08-04-2026) p. 9 says the vehicle benefit 'accrues monthly'; G02 p. 5-6 and p. 11 apportion other benefits 'on a monthly or weekly basis ... at the same intervals that the employee receives his/her cash remuneration', but no SARS text gives a weekly or fortnightly vehicle figure. FW1 (wave 7, engine 23) spreads the year's twelve monthly values over its P pay-day slots (monthly x 12 / P a slot, cumulative rounding, a slot past P nil: coordinator rulings on review #1973) and warns FRINGE_PERIOD_VALUE_UNVERIFIED (expectedWarnings). The engine equals the hand figure in the case notes.",
+    "wouldVerify": "A SARS guide page, ruling or FAQ on the weekly or fortnightly employees' tax on a company vehicle benefit, or a Sage or SimplePay weekly / fortnightly payslip with a company vehicle."
+  },
+  {
+    "case": "fw1-fortnightly-vehicle-slot-27-nil",
+    "reason": "No SARS text states a fortnightly company-vehicle value: Seventh Schedule para 7(4)(a) values the private use per month and PAYE-GEN-01-G02 Rev 16 p. 9 says it 'accrues monthly'. The coordinator's rulings (review #1973) spread the year's twelve monthly values over its 26 pay-day slots with cumulative rounding and value slot 27 at nil (the year never passes twelve monthly values, as payeCumulative's min(n, P) / P); the engine gives the hand figure.",
+    "wouldVerify": "A SARS ruling or guide page on a company vehicle for fortnightly employees, or a SimplePay or Sage fortnightly payslip for pay day 27 of a tax year with a company car."
+  },
+  {
+    "case": "fw1-weekly-vehicle-slot-53-nil",
+    "reason": "No SARS text states a weekly company-vehicle value: Seventh Schedule para 7(4)(a) values the private use per month and PAYE-GEN-01-G02 Rev 16 p. 9 says it 'accrues monthly'. The coordinator's rulings (review #1973) spread the year's twelve monthly values over its 52 pay-day slots with cumulative rounding and value slot 53 at nil (the year never passes twelve monthly values, as payeCumulative's min(n, P) / P); the engine gives the hand figure.",
+    "wouldVerify": "A SARS ruling or guide page on a company vehicle for weekly employees, or a SimplePay or Sage weekly payslip for pay day 53 of a tax year with a company car."
   }
 ]

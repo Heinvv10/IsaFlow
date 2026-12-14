@@ -1,0 +1,63 @@
+{
+  "id": "fw1-fortnightly-vehicle-slot-27-nil",
+  "source": "UNVERIFIED",
+  "sourceRef": "https://www.sars.gov.za/lapd-intr-in-2013-05-in72-right-of-use-motor-vehicle (Interpretation Note 72, 22 March 2013, p. 27: Seventh Schedule para 7(4); sha256 8fba96b7...6bab089) ; https://www.sars.gov.za/paye-gen-01-g02-guide-for-employers-in-respect-of-fringe-benefits-external-guide (Rev 16, 08-04-2026, sha256 228481ad...1888d) ; https://www.sars.gov.za/wp-content/uploads/Ops/Guides/PAYE-GEN-01-G21-Guide-for-Employers-iro-Employees-Tax-for-2027-External-Guide.pdf ; https://www.sars.gov.za/wp-content/uploads/Docs/PAYE/Tables/tables2026/PAYE-GEN-01-G01-A01-Weekly-Tax-Deduction-Tables-2027-External-Annexure.pdf",
+  "notes": "FW1 (wave 7, W22 part 1; coordinator rulings on review #1973). Tax year 2027 paid every second Sunday from 1 March 2026: the fortnight 15-28 February 2027, paid on its last day, is pay-day slot k = floor((2027-02-28 - 2026-03-01) / 14) + 1 = floor(364 / 14) + 1 = 27. Company vehicle, determined value R400,000, no maintenance plan: R14,000.00 a month (3.5%, Seventh Schedule para 7(4)(a), quoted in SARS Interpretation Note 72 p. 27). The year's twelve monthly values (R168,000.00) are spread over pay days 1 to 26: slot k carries C(min(k, 26)) - C(min(k - 1, 26)), C(x) = round2(14,000 x 12 x x / 26), so slot 27 carries C(26) - C(26) = R0.00 (the 3802 is nil) and slots 1-26 sum to exactly R168,000.00 (asserted over the year by payrollOracle.test). UNVERIFIED: SARS PAYE-GEN-01-G02 Rev 16 p. 9 says the vehicle benefit 'accrues monthly' and gives no fortnightly figure. The employee starts on 15 February 2027 (the slot-27 fortnight is their first: the ruled accepted limit), fortnightly R6,000 salary, under 65, no priors: n = 1, share 14/14. Taxable 6,000; x 26 = 156,000; tax (G21 (2027) p. 4 brackets: 18% to R245,100) = 28,080; less the R17,820 primary rebate = 10,260; / 26 = 394.6154 -> 394.62. UIF 1% x 6,000 = 60.00 each side (G21 p. 13). SDL 1% x 6,000 = 60.00. Net = 6,000 - 394.62 - 60.00 = 5,545.38. The line warns FRINGE_PERIOD_VALUE_UNVERIFIED (its message says slot 27 is past 26). Hand-computed, not read from the engine.",
+  "input": {
+    "period": {
+      "year": 2027,
+      "month": 2,
+      "frequency": "fortnightly",
+      "periodStart": "2027-02-15",
+      "periodEnd": "2027-02-28",
+      "runKind": "regular"
+    },
+    "taxYear": 2027,
+    "employee": {
+      "dateOfBirth": "1986-01-01",
+      "startDate": "2027-02-15",
+      "taxStatus": "statutory",
+      "uifExcluded": false,
+      "medicalAidMainMember": false,
+      "medicalAidDependantsCount": 0,
+      "s18aReceiptHeld": false
+    },
+    "employerAnnualRemuneration": 10000000,
+    "components": [
+      {
+        "code": "3601",
+        "name": "Basic salary",
+        "type": "earning",
+        "amount": 6000,
+        "taxable": true,
+        "uif": true,
+        "sdl": true
+      },
+      {
+        "code": "3802",
+        "name": "Use of motor vehicle (non-cash)",
+        "type": "earning",
+        "amount": 0,
+        "taxable": true,
+        "uif": false,
+        "sdl": true
+      }
+    ],
+    "unmodelled": {
+      "vehicleDeterminedValue": 400000,
+      "vehicleBenefitPctOfValue": 3.5,
+      "maintenancePlanIncluded": false,
+      "businessUseAtLeast80Pct": false
+    }
+  },
+  "expected": {
+    "paye": 394.62,
+    "uifEmployee": 60.0,
+    "uifEmployer": 60.0,
+    "sdl": 60.0,
+    "net": 5545.38
+  },
+  "expectedWarnings": [
+    "FRINGE_PERIOD_VALUE_UNVERIFIED"
+  ]
+}

@@ -11,6 +11,7 @@ import orderRoute from '../../pages/api/payroll/employees/[id]/garnishee-orders/
 import { todayInSast } from '@/lib/saDateParser';
 import { rig, type Route } from './brkr.helpers';
 import { act, bank, cleanup, enable, generate, payingAccount, reason, type R } from './payroll-bank-file.helpers';
+import { withUserTriggersOff } from './helpers/triggerModes';
 
 let a: R;
 let b: R;
@@ -82,14 +83,12 @@ afterAll(async () => {
  */
 async function reopenAsOldColour(run: string, file: string): Promise<void> {
   expect((await b.api.reopen(run)).statusCode).toBe(409); // this release refuses it
-  await b.pool.query('ALTER TABLE payroll_bank_files DISABLE TRIGGER USER');
-  try {
+  // Each guard back in its own mode (payroll_bank_files_guard is ENABLE ALWAYS; ENABLE TRIGGER USER would leave it ENABLE).
+  await withUserTriggersOff(b.pool, 'payroll_bank_files', async () => {
     await b.pool.query("UPDATE payroll_bank_files SET status = 'voided', void_not_sent = true, voided_by = 'x', voided_at = now() WHERE id = $1", [file]);
     expect((await b.api.reopen(run)).statusCode).toBe(200);
     await b.pool.query("UPDATE payroll_bank_files SET status = 'generated', void_not_sent = false, voided_by = NULL, voided_at = NULL WHERE id = $1", [file]);
-  } finally {
-    await b.pool.query('ALTER TABLE payroll_bank_files ENABLE TRIGGER USER');
-  }
+  });
 }
 
 describe('re-approving a run whose confirmed bank file paid garnishee creditors', () => {

@@ -19,6 +19,22 @@ describe('differencesFrom', () => {
     expect(d.items).toEqual([]);
     expect(d.categories).toEqual([]);
   });
+  it('an imported draft a person submitted or approved (requested draft) is no difference; requested closed against it still is', () => {
+    const d = differencesFrom([batch('purchase_order', { purchase_orders: [
+      { po_number: 'PO1', already_existed: true, payload_differs: true, differences: [{ field: 'status', existing: 'approved', requested: 'draft' }] },
+      { po_number: 'PO2', already_existed: true, payload_differs: true, differences: [{ field: 'status', existing: 'submitted', requested: 'draft' }] },
+      { po_number: 'PO3', already_existed: true, payload_differs: true, differences: [{ field: 'status', existing: 'approved', requested: 'draft' }, { field: 'total', existing: 1, requested: 2 }] },
+      { po_number: 'PO4', already_existed: true, payload_differs: true, differences: [{ field: 'status', existing: 'approved', requested: 'closed' }] },
+      { po_number: 'PO5', already_existed: true, payload_differs: true, differences: [{ field: 'status', existing: 'cancelled', requested: 'draft' }] },
+      { po_number: 'PO6', already_existed: true, payload_differs: true },
+    ] })]);
+    expect(d.purchaseOrders).toEqual([
+      { poNumber: 'PO3', differences: [{ field: 'total', existing: 1, requested: 2 }] },
+      { poNumber: 'PO4', differences: [{ field: 'status', existing: 'approved', requested: 'closed' }] },
+      { poNumber: 'PO5', differences: [{ field: 'status', existing: 'cancelled', requested: 'draft' }] },
+      { poNumber: 'PO6', differences: [] },
+    ]);
+  });
   it('lists the items a batch answered updated, with the fields that change; created and unchanged are not differences', () => {
     const d = differencesFrom([batch('item', { rows: [
       { index: 0, outcome: 'created', code: 'A' }, { index: 1, outcome: 'unchanged', code: 'B' }, { index: 2, outcome: 'updated', code: 'C', changed: ['sales_price', 'is_active'] },
@@ -49,7 +65,7 @@ describe('differencesFrom', () => {
 describe('exit code and summary with differences', () => {
   const phase = { batches: [], failed: 0 };
   const base = (): MigrationReport => ({
-    companyId: 'c', status: 'completed', refused: [], budgetWouldHaveFailed: [], live: null,
+    companyId: 'c', status: 'completed', refused: [], notRecreated: [], budgetWouldHaveFailed: [], live: null,
     dryRun: { categories: phase, items: phase, purchaseOrders: phase, clean: true },
     differences: { purchaseOrders: [], items: [], categories: [] }, liveBlockedBy: [], lineLinks: { linked: 0, basis: 'booked', alreadyThere: [], notLinked: [] },
     reconciliation: {

@@ -31,6 +31,7 @@ import { assertRunKindSupported } from './payrollRunKindGuard';
 import { offCycleReasonOf, payFrequencyOf, runKindOf, runPeriodOf } from './payrollFrequency';
 import { assertFrequencyCostable, frequencyRunOf } from './payrollFrequencyGuard';
 import { loadLineCadences } from './payrollRunCadence';
+import { payDateOf } from './payFrequencyPeriods';
 import { listOffCycleEmployees, prepareOffCycleComponents, type OffCyclePrepared } from './payrollOffCyclePopulation';
 import { assertOffCycleBeforeClose, OffCycleRunRefusedError } from './payrollOffCycleRun';
 import { OffCycleEtiBasisError } from './payrollOffCycleMonth';
@@ -136,7 +137,7 @@ export async function calculatePayrollRun(
 
   const prepared: Array<OffCyclePrepared | (PreparedRunEmployee & { monthEarlier?: undefined })> = offCycle
     ? await prepareOffCycleComponents({ companyId, runId, period, reason: offCycle, employees })
-    : await prepareRunComponents({ companyId, runId, period, readDate, population });
+    : await prepareRunComponents({ companyId, runId, period, readDate, payDate: payDateOf(period, frequencyRun?.runDate ?? null), population });
 
   // GA: each employee's garnishee orders in force for the period (a severance-only leaver's line takes none).
   const garnishees = await loadRunGarnisheeOrders(companyId, employees.map(e => e.id), run.period_start, run.period_end, runId);

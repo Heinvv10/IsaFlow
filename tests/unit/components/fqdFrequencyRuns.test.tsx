@@ -153,6 +153,8 @@ describe('a weekly run on the new-run page', () => {
     render(<NewRunPage />);
     await pick('Pay frequency', 'Weekly');
     const card = await screen.findByTestId('pay-week-card');
+    // FW1 #1973: an open run holds the week, so the card says so before the owner tries.
+    expect(within(card).getByText("You can't change it while a weekly or fortnightly run is not yet approved, and it locks for the tax year once one is approved.")).toBeTruthy();
     fireEvent.click(within(card).getByRole('combobox', { name: 'Paid on' }));
     fireEvent.click(await screen.findByRole('option', { name: 'Thursday' }));
     fireEvent.click(within(card).getByRole('button', { name: 'Save pay week' }));

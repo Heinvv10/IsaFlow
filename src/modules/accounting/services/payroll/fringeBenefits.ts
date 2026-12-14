@@ -16,10 +16,53 @@
  *
  * The full benefit is the IRP5 figure (code 3802 / 3701); only the PAYE inclusion is reduced. UIF and SDL on a
  * benefit follow its component's flags, as for any earning (payrollCalculator's non-cash design note).
+ *
+ * Weekly and fortnightly lines (W22 part 1, wave 7 FW1; engine 23):
+ *  - Every benefit is judged on the run's own dates (period.start / end), not its EMP201 month: the row that decides is
+ *    the one covering the most of the run's days (selectBenefit), as a month's.
+ *  - The vehicle: Seventh Schedule para 7(4)(a) values the private use "as respects each such month" (3.5% / 3.25% of
+ *    the determined value; Income Tax Act 58 of 1962 as quoted in SARS Interpretation Note 72 (22 March 2013) p. 27).
+ *    SARS PAYE-GEN-01-G02 (Fringe Benefits) Rev 16 (08-04-2026) p. 5-6 and p. 11 says a benefit's cash equivalent is
+ *    "apportioned and is deemed to have accrued on a monthly or weekly basis during the year at the same intervals that
+ *    the employee receives his/her cash remuneration" (right of use of an asset; accommodation the same), but G02 p. 9
+ *    says the vehicle benefit "accrues monthly" and states no weekly figure. So the year's twelve monthly values are
+ *    spread over its P pay-day slots (P = 52 or 26), never more than twelve in a tax year (coordinator rulings, #1973):
+ *    the pay date's slot k = floor((pay date - 1 March of its tax year) / 7 or 14) + 1 (payDaySlot), and the line
+ *    carries C(min(k, P)) - C(min(k - 1, P)), C(x) = round2(monthly x 12 x x / P): cumulative rounding, so 52 weeks
+ *    sum to exactly 12 x monthly, and a 53rd weekly (27th fortnightly) slot carries nil. The item keeps the monthly
+ *    value and the slot (periodValue) and the line warns FRINGE_PERIOD_VALUE_UNVERIFIED: UNVERIFIED.
+ *    ONE SLOT, ONE RUN (round 3 ruling): a slot another non-cancelled run of the same frequency already carries for the
+ *    employee is nil on this line, its message naming that run (vehicleSlotHeld; at.slotHeldBy). A pay weekday moved by
+ *    even ONE day can give two pay dates one slot (Sundays to 30 Aug 2026, then Saturdays; or a late last-year week
+ *    created after a 1 March move), so this check, not the pay-week lock, is what keeps a tax year at or under
+ *    12 x monthly. setPayWeekSettings still refuses a move while a final run of this tax year or any open weekly or
+ *    fortnightly run exists, so such schedules are rare.
+ *    ACCEPTED LIMITS (coordinator ruling B, #1973): the slot is the calendar's, not the employee's, so a starter whose
+ *    first pay day is slot 53 (27) gets nil that period (no WEEK_53_PAY_DAY warning: the calendar's slot 53 is not the
+ *    employee's 53rd pay day). A move to a LATER weekday can still SKIP a slot (Saturdays to 29 Aug 2026, then Sundays:
+ *    slot 27 is never paid), so that year carries less than 12 x monthly, never more. The repeated slot is closed.
+ *  - A 3701 or 38xx component row is already the period's amount: an amount entered for a weekly employee is the week's.
+ *  - A percent-of-RFI row is a rate, not an amount: rfi.costPercentOfRfi costs it on the line's own RFI (that week's or
+ *    fortnight's RFI-flagged earnings), so it follows the period's pay with no conversion here.
+ *  - The 80 / 20 inclusion does not depend on the frequency.
+ * NAMED LIMIT (para 7(4)(b)): a vehicle used for part of a period is valued for the whole period, as a month is today;
+ * para 7(4)(b) apportions a part month by its days. Logged for the coordinator (it moves monthly figures too).
  */
 import { normaliseSarsCode } from './payeAnnualPayment';
 import { markNonCashEmployerBenefits } from './employerContributions';
-import type { EmployeeComponent, PayrollComponent, PayrollPeriod } from './payrollTypes';
+import { periodsInYear } from './annualisationFactor';
+import { dayNumber, PERIOD_DAYS, taxYearStartOf } from './payFrequencyPeriods';
+import type { EmployeeComponent, PayFrequency, PayrollComponent, PayrollPeriod } from './payrollTypes';
+
+/** The run that already carries a vehicle pay-day slot for the employee (vehicleSlotHeld): its id and its label. */
+export interface SlotHolder { runId: string; label: string }
+
+/**
+ * How a line is paid, for its vehicle (FW1): monthly, or weekly / fortnightly with the run's pay date (payDateOf) and,
+ * when another run already carries that pay date's slot for the employee, that run (the vehicle is then nil).
+ */
+export type FringeCadence = { frequency: 'monthly' }
+  | { frequency: Exclude<PayFrequency, 'monthly'>; payDate: string; slotHeldBy?: SlotHolder };
 
 export type FringeKind = 'company_vehicle' | 'travel_allowance' | 'medical_gross_up';
 
@@ -62,6 +105,33 @@ export function vehicleMonthlyBenefit(determinedValue: number, maintenancePlan: 
   return round2(determinedValue * (maintenancePlan ? VEHICLE_BENEFIT_RATE_MAINTENANCE_PLAN : VEHICLE_BENEFIT_RATE));
 }
 
+/** The line warning on a weekly or fortnightly vehicle value (monthly x 12 / P a slot): SARS states no per-period figure. */
+export const FRINGE_PERIOD_VALUE_UNVERIFIED = 'FRINGE_PERIOD_VALUE_UNVERIFIED';
+
+/** The pay date's slot in its tax year (1 March to end February): floor(days since 1 March / 7 or 14) + 1. */
+export function payDaySlot(frequency: Exclude<PayFrequency, 'monthly'>, payDate: string): number {
+  return Math.floor((dayNumber(payDate) - dayNumber(taxYearStartOf(payDate))) / PERIOD_DAYS[frequency]) + 1;
+}
+
+/** A weekly / fortnightly vehicle value: the monthly value, its slot k and P, and the run already holding k (periodValue on the item). */
+export interface VehiclePeriodValue { monthly: number; periodsInYear: number; slot: number; heldBy?: SlotHolder }
+
+/**
+ * The vehicle benefit for one pay period. Monthly: the monthly value (para 7(4)(a)). Weekly / fortnightly: slot k of P
+ * carries C(min(k, P)) - C(min(k - 1, P)), C(x) = round2(monthly x 12 x x / P): the year sums to 12 x monthly to the
+ * cent and a slot past P is nil (rulings, #1973). A slot another run already carries for the employee (`at.slotHeldBy`,
+ * vehicleSlotHeld) is nil too, so no tax year passes 12 x monthly. UNVERIFIED off monthly (see the header).
+ */
+export function vehiclePeriodBenefit(determinedValue: number, maintenancePlan: boolean, at: FringeCadence): { amount: number; periodValue?: VehiclePeriodValue } {
+  const monthly = vehicleMonthlyBenefit(determinedValue, maintenancePlan);
+  if (at.frequency === 'monthly') return { amount: monthly };
+  const P = periodsInYear(at.frequency);
+  const slot = payDaySlot(at.frequency, at.payDate);
+  if (at.slotHeldBy) return { amount: 0, periodValue: { monthly, periodsInYear: P, slot, heldBy: at.slotHeldBy } };
+  const C = (x: number): number => round2((monthly * 12 * Math.min(Math.max(x, 0), P)) / P);
+  return { amount: round2(C(slot) - C(slot - 1)), periodValue: { monthly, periodsInYear: P, slot } };
+}
+
 export function payeInclusionRate(businessUseAtLeast80: boolean): number {
   return businessUseAtLeast80 ? PAYE_INCLUSION_BUSINESS_USE : PAYE_INCLUSION_DEFAULT;
 }
@@ -81,13 +151,17 @@ export function includedInPaye(amount: number, share: number): number {
 }
 
 const ymd = (y: number, m: number, d: number): string => `${y}-${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
-const dayNumber = (iso: string): number => Math.floor(Date.parse(`${iso}T00:00:00Z`) / 86_400_000);
 
-/** The days of the month a benefit's dates cover (both ends inclusive); 0 when they do not touch it. */
-export function benefitDaysInPeriod(b: Pick<FringeBenefit, 'effectiveFrom' | 'effectiveTo'>, period: PayrollPeriod): number {
+/** The days a run reads: its own dates (weekly, fortnightly), else its calendar month. */
+function periodBounds(period: PayrollPeriod): { first: string; end: string; days: number } {
+  if (period.start && period.end) return { first: period.start, end: period.end, days: dayNumber(period.end) - dayNumber(period.start) + 1 };
   const last = new Date(Date.UTC(period.year, period.month, 0)).getUTCDate();
-  const first = ymd(period.year, period.month, 1);
-  const end = ymd(period.year, period.month, last);
+  return { first: ymd(period.year, period.month, 1), end: ymd(period.year, period.month, last), days: last };
+}
+
+/** The days of the run's period (a month, or a weekly / fortnightly run's own dates) a benefit's dates cover (both ends inclusive); 0 when they do not touch it. */
+export function benefitDaysInPeriod(b: Pick<FringeBenefit, 'effectiveFrom' | 'effectiveTo'>, period: PayrollPeriod): number {
+  const { first, end } = periodBounds(period);
   const from = b.effectiveFrom > first ? b.effectiveFrom : first;
   const to = b.effectiveTo !== null && b.effectiveTo < end ? b.effectiveTo : end;
   return from > to ? 0 : dayNumber(to) - dayNumber(from) + 1;
@@ -102,7 +176,7 @@ export function benefitActiveInPeriod(b: Pick<FringeBenefit, 'effectiveFrom' | '
 const HAS_IMPLICIT_DEFAULT: ReadonlySet<FringeKind> = new Set<FringeKind>(['travel_allowance', 'medical_gross_up']);
 
 /**
- * The one row of a kind that decides a month: the one covering the most days of it, a tie going to whichever covers the
+ * The one row of a kind that decides a month (a weekly or fortnightly run: its own days, FW1): the one covering the most days of it, a tie going to whichever covers the
  * month's last day (for two rows, the later start). For a kind with an implicit default (travel at 80%, the medical
  * split) the days no row covers are the default's own: a row covering fewer days than that does not decide the month
  * (a gross-up recorded from 11-30 leaves November the split; a first business-use travel record from 06-25 leaves June
@@ -112,15 +186,14 @@ const HAS_IMPLICIT_DEFAULT: ReadonlySet<FringeKind> = new Set<FringeKind>(['trav
  * most-days rule is IsaFlow's, not stated in the SARS guide.
  */
 export function selectBenefit(benefits: readonly FringeBenefit[], kind: FringeKind, period: PayrollPeriod): FringeBenefit | undefined {
-  const lastDay = new Date(Date.UTC(period.year, period.month, 0)).getUTCDate();
-  const end = ymd(period.year, period.month, lastDay);
+  const { end, days } = periodBounds(period);
   const rows = benefits
     .filter((b) => b.kind === kind && benefitActiveInPeriod(b, period))
     .sort((a, b) => benefitDaysInPeriod(b, period) - benefitDaysInPeriod(a, period) || b.effectiveFrom.localeCompare(a.effectiveFrom));
   const best = rows[0];
   if (!best || !HAS_IMPLICIT_DEFAULT.has(kind)) return best;
   const bestDays = benefitDaysInPeriod(best, period);
-  const uncovered = lastDay - rows.reduce((n, r) => n + benefitDaysInPeriod(r, period), 0);
+  const uncovered = days - rows.reduce((n, r) => n + benefitDaysInPeriod(r, period), 0);
   if (uncovered > bestDays) return undefined;
   const coversLast = best.effectiveTo === null || best.effectiveTo >= end;
   return uncovered === bestDays && !coversLast ? undefined : best;
@@ -148,6 +221,8 @@ export function applyFringeBenefits(
   benefits: readonly FringeBenefit[],
   vehicleComponent: PayrollComponent | null,
   period: PayrollPeriod,
+  /** How the line is paid (FW1): a weekly / fortnightly vehicle is its pay-day slot's share. Required: no silent monthly. */
+  at: FringeCadence,
 ): EmployeeComponent[] {
   const travel = selectBenefit(benefits, 'travel_allowance', period);
   const rated: RatedComponent[] = components.map((c) =>
@@ -163,11 +238,11 @@ export function applyFringeBenefits(
     if (rated.some((c) => c.component.componentType === 'earning' && normaliseSarsCode(c.component.sarsSourceCode) === VEHICLE_CODE)) {
       throw new FringeBenefitConfigError('A company vehicle is recorded and a 3802 earning is already assigned: remove one, the benefit would be counted twice');
     }
+    const { amount, periodValue } = vehiclePeriodBenefit(v.determinedValue, v.maintenancePlan, at);
     rated.push({
-      component: vehicleComponent,
-      amount: vehicleMonthlyBenefit(v.determinedValue, v.maintenancePlan),
-      isNonCash: true,
+      component: vehicleComponent, amount, isNonCash: true,
       payeInclusionRate: payeInclusionRate(v.businessUseAtLeast80),
+      ...(periodValue ? { periodValue } : {}),
     });
   }
   return markNonCashEmployerBenefits(rated, selectBenefit(benefits, 'medical_gross_up', period) !== undefined);
