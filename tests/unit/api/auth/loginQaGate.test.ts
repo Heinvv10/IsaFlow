@@ -44,6 +44,18 @@ describe('login QA gate', () => {
     expect(recordFailure).toHaveBeenCalledOnce();
     expect(logout).toHaveBeenCalledWith('a', 'local'); // the session GoTrue issued for the right password is ended
   });
+  it('a failing logout still answers 401 and counts the failure', async () => {
+    vi.stubEnv('DATABASE_URL', 'postgresql://p@127.0.0.1:5999/isaflow');
+    logout.mockRejectedValueOnce(new Error('gotrue down'));
+    expect((await run('golden-slot-1@isaflow.co.za')).statusCode).toBe(401);
+    expect(recordFailure).toHaveBeenCalledOnce();
+  });
+  it('ends the session even when counting the failure throws', async () => {
+    vi.stubEnv('DATABASE_URL', 'postgresql://p@127.0.0.1:5999/isaflow');
+    recordFailure.mockRejectedValueOnce(new Error('lockout store down'));
+    await run('golden-slot-1@isaflow.co.za').catch(() => undefined);
+    expect(logout).toHaveBeenCalledWith('a', 'local');
+  });
   it('refuses on the email GoTrue returns too, when the typed address differs', async () => {
     vi.stubEnv('DATABASE_URL', 'postgresql://p@127.0.0.1:5999/isaflow');
     signIn.mockResolvedValueOnce({ access_token: 'a', refresh_token: 'r', expires_in: 3600, user: { id: 'user-1', email: 'golden-slot-1@isaflow.co.za' } });

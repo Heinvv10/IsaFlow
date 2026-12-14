@@ -27,7 +27,7 @@
  * also ends the login's sessions (it needs JWT_SECRET and SUPABASE_ANON_KEY, the app's own, to do so).
  *
  * A login whose password the env file does not hold (a run that failed before it finished and a pre-pending-key file, or a
- * hand-deleted key) needs --reset-password. GoTrue is ONE instance for dev and production: never pass it against dev's.
+ * hand-deleted key) needs --reset-password. Run it against production's GoTrue (dev has its own, on :7791).
  */
 import pg from 'pg';
 import { assertConnectedToDatabase } from '../ci/golden/slotConfig';
