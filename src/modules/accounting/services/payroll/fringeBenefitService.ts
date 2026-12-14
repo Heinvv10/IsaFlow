@@ -110,21 +110,26 @@ function checkInput(i: FringeBenefitInput): void {
 const overlaps = (a: { from: string; to: string | null }, b: { from: string; to: string | null }): boolean =>
   a.from <= (b.to ?? '9999-12-31') && b.from <= (a.to ?? '9999-12-31');
 
+/** The days a paid run read: a weekly or fortnightly run's own dates, else its month. */
+export const runPeriod = (p: PaidPeriod): PayrollPeriod => (p.runStart && p.runEnd ? { year: p.year, month: p.month, start: p.runStart, end: p.runEnd } : { year: p.year, month: p.month });
+
 /**
  * A paid period inside [from, to]: the paid run read this employee's benefit state there, so it cannot change. A weekly
  * or fortnightly run is judged on its own dates, as it reads them (FW1): not its EMP201 month, whose other days it never read
- * (and a week paid in April that began in March read those March days).
+ * (and a week paid in April that began in March read those March days). The refusal's message, or null.
  */
-async function refusePaidMonth(tx: Parameters<typeof paidPeriodsOf>[0], companyId: string, employeeId: string, from: string, to: string | null): Promise<void> {
-  const hit = (await paidPeriodsOf(tx, companyId, employeeId)).find((p) => benefitActiveInPeriod({ effectiveFrom: from, effectiveTo: to }, runPeriod(p)));
-  if (hit) {
-    const what = hit.runStart && hit.runEnd ? `The ${hit.frequency ?? ''} run for ${hit.runStart} to ${hit.runEnd}` : periodLabel(hit);
-    throw new FringeBenefitRefused(`${what} is already paid. A fringe benefit cannot change a paid period: reopen that run and reverse its journal first.`);
-  }
+export function paidPeriodRefusal(paid: readonly PaidPeriod[], from: string, to: string | null): string | null {
+  const hit = paid.find((p) => benefitActiveInPeriod({ effectiveFrom: from, effectiveTo: to }, runPeriod(p)));
+  if (!hit) return null;
+  // paidPeriodsOf sets runStart, runEnd and frequency together (weekly / fortnightly runs only).
+  const what = hit.runStart && hit.runEnd ? `The ${String(hit.frequency)} run for ${hit.runStart} to ${hit.runEnd}` : periodLabel(hit);
+  return `${what} is already paid. A fringe benefit cannot change a paid period: reopen that run and reverse its journal first.`;
 }
 
-/** The days a paid run read: a weekly or fortnightly run's own dates, else its month. */
-const runPeriod = (p: PaidPeriod): PayrollPeriod => (p.runStart && p.runEnd ? { year: p.year, month: p.month, start: p.runStart, end: p.runEnd } : { year: p.year, month: p.month });
+async function refusePaidMonth(tx: Parameters<typeof paidPeriodsOf>[0], companyId: string, employeeId: string, from: string, to: string | null): Promise<void> {
+  const refusal = paidPeriodRefusal(await paidPeriodsOf(tx, companyId, employeeId), from, to);
+  if (refusal) throw new FringeBenefitRefused(refusal);
+}
 
 async function lockEmployee(tx: Parameters<typeof paidPeriodsOf>[0], companyId: string, employeeId: string): Promise<void> {
   await lockCompanyPayrollForComponentChange(tx, companyId);

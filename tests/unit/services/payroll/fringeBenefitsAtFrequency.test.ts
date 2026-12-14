@@ -70,8 +70,8 @@ describe('applyFringeBenefits at a frequency', () => {
     const car = out.find((c) => c.component.sarsSourceCode === '3802');
     expect(car).toMatchObject({ amount: 3230.77, isNonCash: true, payeInclusionRate: 0.8, periodValue: { monthly: 14000, periodsInYear: 52 } });
   });
-  it('monthly (the default): the monthly value and no periodValue', () => {
-    const out = applyFringeBenefits([salary(40000)], [benefit('company_vehicle')], vehicleComponent, MARCH);
+  it('monthly: the monthly value and no periodValue', () => {
+    const out = applyFringeBenefits([salary(40000)], [benefit('company_vehicle')], vehicleComponent, MARCH, 'monthly');
     const car = out.find((c) => c.component.sarsSourceCode === '3802');
     expect(car?.amount).toBe(14000);
     expect(car?.periodValue).toBeUndefined();
@@ -92,7 +92,7 @@ describe('the line says the per-period vehicle value is unverified', () => {
     expect(acc.breakdown.find((b) => b.sarsSourceCode === '3802')).toMatchObject({ amount: 3230.77, monthlyValue: 14000, periodsInYear: 52, payeIncludedAmount: 2584.62 });
   });
   it('a monthly vehicle line carries no such warning', () => {
-    const acc = accumulateComponents(applyFringeBenefits([salary(40000)], [benefit('company_vehicle')], earning('3802'), MARCH));
+    const acc = accumulateComponents(applyFringeBenefits([salary(40000)], [benefit('company_vehicle')], earning('3802'), MARCH, 'monthly'));
     expect(acc.warnings.some((w) => w.code === FRINGE_PERIOD_VALUE_UNVERIFIED)).toBe(false);
   });
 });

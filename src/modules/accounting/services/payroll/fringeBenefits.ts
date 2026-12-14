@@ -28,9 +28,10 @@
  *    says the vehicle benefit "accrues monthly" and states no weekly figure. So a weekly or fortnightly line carries the
  *    monthly value x 12 / P (P = 52 or 26: the year's twelve monthly values over its pay periods), marks the item with
  *    the monthly value it came from (periodValue) and warns FRINGE_PERIOD_VALUE_UNVERIFIED: UNVERIFIED.
- *  - A 3701 or 38xx component row, and a percent-of-RFI row, are already the period's amount (an amount entered for a
- *    weekly employee is the week's, and a percent of RFI is of the period's RFI: x 12 / P of the month's when the pay
- *    is): nothing is converted. The 80 / 20 inclusion does not depend on the frequency.
+ *  - A 3701 or 38xx component row is already the period's amount: an amount entered for a weekly employee is the week's.
+ *  - A percent-of-RFI row is a rate, not an amount: rfi.costPercentOfRfi costs it on the line's own RFI (that week's or
+ *    fortnight's RFI-flagged earnings), so it follows the period's pay with no conversion here.
+ *  - The 80 / 20 inclusion does not depend on the frequency.
  * NAMED LIMIT (para 7(4)(b)): a vehicle used for part of a period is valued for the whole period, as a month is today;
  * para 7(4)(b) apportions a part month by its days. Logged for the coordinator (it moves monthly figures too).
  */
@@ -179,7 +180,8 @@ export function applyFringeBenefits(
   benefits: readonly FringeBenefit[],
   vehicleComponent: PayrollComponent | null,
   period: PayrollPeriod,
-  frequency: PayFrequency = 'monthly',
+  /** The line's pay frequency (FW1): a weekly / fortnightly vehicle is monthly x 12 / P. Required: no silent monthly. */
+  frequency: PayFrequency,
 ): EmployeeComponent[] {
   const travel = selectBenefit(benefits, 'travel_allowance', period);
   const rated: RatedComponent[] = components.map((c) =>

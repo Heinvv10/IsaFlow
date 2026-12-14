@@ -62,7 +62,7 @@ export async function prepareRunComponents(args: {
 }
 
 /** A line's frequency for its fringe benefits (FW1): a run with its own dates pays its employees' frequency; else monthly. */
-function lineFrequency(employee: PayrollEmployee, period: PayrollPeriod): PayFrequency {
+export function lineFrequency(employee: PayrollEmployee, period: PayrollPeriod): PayFrequency {
   return period.start && (employee.payFrequency === 'weekly' || employee.payFrequency === 'fortnightly') ? employee.payFrequency : 'monthly';
 }
 
@@ -74,7 +74,7 @@ function lineFrequency(employee: PayrollEmployee, period: PayrollPeriod): PayFre
 export function withFringe(
   components: EmployeeComponent[], benefits: Parameters<typeof applyFringeBenefits>[1],
   vehicleComponent: Parameters<typeof applyFringeBenefits>[2], period: PayrollPeriod, warnings: ValidationResult[],
-  frequency: PayFrequency = 'monthly',
+  frequency: PayFrequency,
 ): EmployeeComponent[] {
   try {
     return applyFringeBenefits(components, benefits, vehicleComponent, period, frequency);

@@ -40,14 +40,14 @@ describe('travel allowance 3701 [G21 p. 5]', () => {
 describe('company vehicle 3802 [G21 p. 5; BRS code 4582 p. 105]', () => {
   const benefit = { id: 'b', kind: 'company_vehicle' as const, determinedValue: 400000, maintenancePlan: false, businessUseAtLeast80: false, effectiveFrom: '2026-01-01', effectiveTo: null };
   it('is non-cash: 80% taxed, the full 14 000 in the breakdown, none of it in gross or net pay', () => {
-    const r = cost(applyFringeBenefits([salary(40000)], [benefit], comp('3802'), { year: 2026, month: 3 }));
+    const r = cost(applyFringeBenefits([salary(40000)], [benefit], comp('3802'), { year: 2026, month: 3 }, 'monthly'));
     expect(r.periodicTaxable).toBe(51200);
     expect(r.grossPay).toBe(40000);
     expect(r.remuneration).toBe(54000);
     expect(r.componentBreakdown.find((b) => b.sarsSourceCode === '3802')).toMatchObject({ amount: 14000, isNonCash: true, payeInclusionRate: 0.8 });
   });
   it('maintenance plan and business use: 13 000 at 20%', () => {
-    const r = cost(applyFringeBenefits([salary(40000)], [{ ...benefit, maintenancePlan: true, businessUseAtLeast80: true }], comp('3802'), { year: 2026, month: 3 }));
+    const r = cost(applyFringeBenefits([salary(40000)], [{ ...benefit, maintenancePlan: true, businessUseAtLeast80: true }], comp('3802'), { year: 2026, month: 3 }, 'monthly'));
     expect(r.periodicTaxable).toBe(42600);
   });
 });
@@ -79,7 +79,7 @@ describe('SDL and ETI read the Fourth Schedule para 1 remuneration (SDL Act s3):
   const sdlOn = (code: string): PayrollComponent => comp(code, { isSdlApplicable: true });
   it('R40 000 + a vehicle of 13 000 taxed at 20%: SDL is 1% of 42 600 = 426.00', () => {
     const benefit = { id: 'b', kind: 'company_vehicle' as const, determinedValue: 400000, maintenancePlan: true, businessUseAtLeast80: true, effectiveFrom: '2026-01-01', effectiveTo: null };
-    const r = cost(applyFringeBenefits([salary(40000)], [benefit], sdlOn('3802'), { year: 2026, month: 3 }));
+    const r = cost(applyFringeBenefits([salary(40000)], [benefit], sdlOn('3802'), { year: 2026, month: 3 }, 'monthly'));
     expect(r.sdl).toBe(426);
   });
   it('R30 000 + a 3701 of 5 000 at 80%: SDL is 1% of 34 000 = 340.00', () => {
@@ -109,7 +109,7 @@ describe('the breakdown keeps the exact PAYE share for the certificate (4582)', 
 describe('one source for the 3701 default', () => {
   it('applyFringeBenefits with a default record and the calculator with no record use the same rate', () => {
     const travel = { id: 't', kind: 'travel_allowance' as const, determinedValue: null, maintenancePlan: false, businessUseAtLeast80: false, effectiveFrom: '2026-01-01', effectiveTo: null };
-    const out = applyFringeBenefits([{ component: comp('3701'), amount: 5000 }], [travel], null, { year: 2026, month: 3 });
+    const out = applyFringeBenefits([{ component: comp('3701'), amount: 5000 }], [travel], null, { year: 2026, month: 3 }, 'monthly');
     expect(out[0]?.payeInclusionRate).toBe(effectiveInclusionRate('3701', undefined));
     expect(effectiveInclusionRate('3601', undefined)).toBeUndefined();
     expect(effectiveInclusionRate('3701', 0.2)).toBe(0.2);
@@ -139,7 +139,7 @@ describe('3810 edge cases (review M2a, M2b, L3)', () => {
   });
   it('the explicit medical_gross_up opt-in keeps the 3810 as cash and counts the fees once', () => {
     const gross = { id: 'g', kind: 'medical_gross_up' as const, determinedValue: null, maintenancePlan: false, businessUseAtLeast80: false, effectiveFrom: '2026-01-01', effectiveTo: null };
-    const out = applyFringeBenefits([salary(25000), er(2000), fee4005(2000)], [gross], null, { year: 2026, month: 3 });
+    const out = applyFringeBenefits([salary(25000), er(2000), fee4005(2000)], [gross], null, { year: 2026, month: 3 }, 'monthly');
     expect(out[1]).not.toHaveProperty('isNonCash');
     const r = cost(out, old);
     expect(r.medicalSchemeFees).toBe(2000);
@@ -149,7 +149,7 @@ describe('3810 edge cases (review M2a, M2b, L3)', () => {
   });
   it('a gross-up opt-in with no 4005 deduction warns that a gross-up needs the premium deduction', () => {
     const gross = { id: 'g', kind: 'medical_gross_up' as const, determinedValue: null, maintenancePlan: false, businessUseAtLeast80: false, effectiveFrom: '2026-01-01', effectiveTo: null };
-    const r = cost(applyFringeBenefits([salary(25000), er(2000)], [gross], null, { year: 2026, month: 3 }));
+    const r = cost(applyFringeBenefits([salary(25000), er(2000)], [gross], null, { year: 2026, month: 3 }, 'monthly'));
     expect(r.validationResults.find((v) => v.code === 'MEDICAL_GROSS_UP_WITHOUT_4005')).toMatchObject({ severity: 'warning' });
     expect(r.validationResults.some((v) => v.code === 'MEDICAL_GROSS_UP_PATTERN')).toBe(false);
   });
@@ -178,7 +178,7 @@ describe('a hand-assigned 3802 (review L1)', () => {
   });
   it('an injected, non-cash 3802 does not warn', () => {
     const b = { id: 'b', kind: 'company_vehicle' as const, determinedValue: 400000, maintenancePlan: false, businessUseAtLeast80: false, effectiveFrom: '2026-01-01', effectiveTo: null };
-    const r = cost(applyFringeBenefits([salary(40000)], [b], comp('3802'), { year: 2026, month: 3 }));
+    const r = cost(applyFringeBenefits([salary(40000)], [b], comp('3802'), { year: 2026, month: 3 }, 'monthly'));
     expect(r.validationResults.some((v) => v.code === 'FRINGE_RECORD_MISSING')).toBe(false);
   });
 });
@@ -187,9 +187,9 @@ describe('a 3810 assigned after a backfilled opt-in ended defaults to the split 
   const backfilled = { id: 'm', kind: 'medical_gross_up' as const, determinedValue: null, maintenancePlan: false, businessUseAtLeast80: false, effectiveFrom: '2025-02-01', effectiveTo: '2026-11-30' };
   const input: EmployeeComponent[] = [salary(25000), { component: comp('3810'), amount: 3000 }];
   it('November, still inside the backfilled row, stays cash; December is the split', () => {
-    const nov = applyFringeBenefits(input, [backfilled], null, { year: 2026, month: 11 });
+    const nov = applyFringeBenefits(input, [backfilled], null, { year: 2026, month: 11 }, 'monthly');
     expect(nov[1]).toMatchObject({ medicalGrossUp: true });
-    const dec = applyFringeBenefits(input, [backfilled], null, { year: 2026, month: 12 });
+    const dec = applyFringeBenefits(input, [backfilled], null, { year: 2026, month: 12 }, 'monthly');
     expect(dec[1]?.isNonCash).toBe(true);
     expect(dec[1]).not.toHaveProperty('medicalGrossUp');
   });
