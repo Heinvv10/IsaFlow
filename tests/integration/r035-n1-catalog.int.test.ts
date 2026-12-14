@@ -81,10 +81,10 @@ const WRITERS = [
  * `SELECT md5(prosrc) FROM pg_proc WHERE oid = to_regprocedure('public.<writer>')`.
  */
 const PINNED: Record<string, { md5: string; result: string }> = {
-  'approval_request_raise(uuid,text,uuid,uuid,text)': { md5: '455d685da8a24d1be481f9082e52845f', result: 'SETOF approval_requests' },
-  'approval_request_rebind(uuid,uuid,uuid,text)': { md5: '639deca3b9ba14f4be24964ce469ef78', result: 'SETOF approval_requests' },
+  'approval_request_raise(uuid,text,uuid,uuid,text)': { md5: '365cfe4cf147d5cd9ee3d07a059fda29', result: 'SETOF approval_requests' },
+  'approval_request_rebind(uuid,uuid,uuid,text)': { md5: '339115b1005a4af42ba8f8d0dba78111', result: 'SETOF approval_requests' },
   'approval_request_lock(uuid,uuid)': { md5: 'ff39a730494c0a39e14e456653f627b3', result: 'void' },
-  'approval_request_decide(uuid,uuid,text,text,text,text)': { md5: 'd4b1b02bc054c6449ca1adce80cc25a0', result: 'SETOF approval_requests' },
+  'approval_request_decide(uuid,uuid,text,text,text,text)': { md5: '34288d8246aeb675af1c25f61aea8801', result: 'SETOF approval_requests' },
 };
 
 /** A static write naming the table: INSERT/UPDATE/DELETE/TRUNCATE/MERGE, ONLY, schema-qualified or quoted. */
@@ -104,20 +104,20 @@ const HELPERS: Record<string, HelperPin> = {
   // 1065 (AAb): the author arrays are text[]; (text[], text) is 712's body on text, (text[], uuid) the old colour's call.
   'public.approval_add_author(text[],text)': { md5: '2341bd157a56094ecfc93838b4913fce', result: 'text[]', definer: false, volatility: 'i' },
   'public.approval_add_author(text[],uuid)': { md5: '509257fd3c77a149a6ac04570205d2a6', result: 'text[]', definer: false, volatility: 'i' },
-  'public.approval_company_other_members(uuid,text)': { md5: '78b1dcde283ba12b6fe2051ad68952fc',
+  'public.approval_company_other_members(uuid,text)': { md5: 'f25ba5f4d7572717b28b99743884cca2',
     result: 'TABLE(user_id text, role text, is_active boolean, status text, suspended_at timestamp with time zone)', definer: true, volatility: 's' },
   'public.approval_credit_note_gate_amount(numeric,numeric,numeric)': { md5: '984ecd4536dc94245da9b5c14ac440f3', result: 'numeric', definer: false, volatility: 'i' },
   'public.approval_customer_invoice_gate_amount(numeric,numeric)': { md5: '1283c834d9495799241fbcc89655329f', result: 'numeric', definer: false, volatility: 'i' },
   // 999w (HYb): the pay-run branch casts the now-TEXT prepared_by to uuid; every other branch unchanged.
   // 1065 (AAb): these two and approval_supplier_payment_authors return text[] (prepared_by as stored, no cast);
-  // assert_caller and the insert guard compare the session's subject as lowered text instead of casting it to uuid.
+  // assert_caller, the insert guard, assert_write_role, other_members and the roster compare ids lowered (any case).
   'public.approval_document_authors(uuid,text,uuid)': { md5: '4025253b250bb32ea180cfbecba01fdd', result: 'text[]', definer: false, volatility: 's' },
   'public.approval_document_authors_pre_payroll_951(uuid,text,uuid)': { md5: '4b818db0a803caec27d3e67a4ad34aa6', result: 'text[]', definer: false, volatility: 's' },
   'public.approval_manual_journal_gate_amount(uuid,uuid)': { md5: 'bfddd2d79c4775e6d22ea7a03d3bb7be', result: 'numeric', definer: false, volatility: 's' },
   'public.approval_payment_batch_gate_amount(uuid,uuid)': { md5: '005d7606d5694d15c8606d0ded8b3eaa', result: 'numeric', definer: false, volatility: 's' },
   'public.approval_payment_batch_strictest_rank(uuid,uuid)': { md5: 'e29c6e85c5418e5f0d200dd799078e9b', result: 'integer', definer: false, volatility: 's' },
   'public.approval_request_assert_caller(uuid,text,boolean)': { md5: '30a46c2b15d92d3aee136a854f887646', result: 'void', definer: false, volatility: 's' },
-  'public.approval_request_assert_write_role(uuid,text,boolean)': { md5: '678e0f81e3eb0e48eaeab832a2eef790', result: 'void', definer: false, volatility: 's' },
+  'public.approval_request_assert_write_role(uuid,text,boolean)': { md5: '83df76601a7851165285d62ad080d7cf', result: 'void', definer: false, volatility: 's' },
   'public.approval_request_bindable_rule(uuid,text,uuid,numeric,uuid)': { md5: 'abddb5e6c6ece5fa11fb10c1f9398af5', result: 'approval_rules', definer: false, volatility: 's' },
   'public.approval_request_caller_bypasses()': { md5: '6cd0733f7baaa32803c10537f2398b4f', result: 'boolean', definer: false, volatility: 's' },
   'public.approval_request_caller_sees(uuid)': { md5: 'beb6f8e6bdd2e48e1ea318e2e438efb0', result: 'boolean', definer: false, volatility: 's' },
@@ -132,7 +132,7 @@ const HELPERS: Record<string, HelperPin> = {
   'public.approval_request_session_actor()': { md5: '3e0c2b78d80e2f1d15cfd6bc0127b369', result: 'text', definer: false, volatility: 's' },
   'public.approval_request_subject()': { md5: '53896f0197122cf11e87851de0078f6e', result: 'uuid', definer: false, volatility: 's' },
   'public.approval_required_rank(text)': { md5: 'dc87c183bf09ed8a22295c90b1ce9016', result: 'integer', definer: false, volatility: 'i' },
-  'public.approval_roster_snapshot(uuid,text)': { md5: '879310d001e3e8d4882de532ab1499a0', result: 'jsonb', definer: false, volatility: 's' },
+  'public.approval_roster_snapshot(uuid,text)': { md5: 'ec7e2ba85b95aec64d6b8cf36b92c7a0', result: 'jsonb', definer: false, volatility: 's' },
   'public.approval_rule_strictest_rank(uuid,text,numeric)': { md5: '23b7009e36d36f7fde8dc3fd9f6d2f44', result: 'integer', definer: false, volatility: 's' },
   'public.approval_supplier_invoice_gate_amount(numeric,numeric)': { md5: 'e1e7e46e7188788259f51638f9aa7536', result: 'numeric', definer: false, volatility: 'i' },
   'public.approval_supplier_payment_authors(uuid,uuid)': { md5: '8eb8074c6e6557f9ad4acd426a274c8c', result: 'text[]', definer: false, volatility: 's' },

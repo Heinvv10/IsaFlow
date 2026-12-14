@@ -12,7 +12,7 @@
  *  4. The old colour (AAb part 1) runs on this schema: its exact author-array statements and the uuid[] overload.
  *  5. A stored requester is canonical (lower-case): rebind lowers a mixed-case requester, refuses an id the company
  *     holds under two spellings (RA009, as raise does), and the insert guard refuses a requester that is not exactly
- *     lower(subject).
+ *     lower(subject). A SOLE member stored with upper-case letters is no twin: it raises, rebinds and decides.
  */
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { Pool } from 'pg';
@@ -27,6 +27,8 @@ const companies: string[] = [];
 const tokens: Record<string, string> = {};
 const users: string[] = [];
 const BOT = `sage-import-bot-w7aab-${Date.now()}`;
+/** A sole member whose stored id has upper-case letters (no case twin): acts like anyone else (security round L2). */
+const MIXED = `Mixed-Bot-w7aab-${Date.now()}`;
 
 const TEXT_COLUMNS: Record<string, string[]> = {
   supplier_invoices: ['created_by', 'approved_by'], supplier_payments: ['created_by', 'approved_by'],
@@ -48,7 +50,9 @@ beforeAll(async () => {
   a = await createUser(pool, tokens); b = await createUser(pool, tokens); m = await createUser(pool, tokens);
   await pool.query("INSERT INTO users(id,email,role,is_active) VALUES($1,$2,'admin',true)", [BOT, `${BOT}@example.invalid`]);
   tokens[BOT] = await sign(BOT);
-  users.push(a, b, m, BOT);
+  await pool.query("INSERT INTO users(id,email,role,is_active) VALUES($1,$2,'admin',true)", [MIXED, `${MIXED}@example.invalid`]);
+  tokens[MIXED] = await sign(MIXED);
+  users.push(a, b, m, BOT, MIXED);
 });
 afterAll(async () => {
   for (const t of ['supplier_payments', 'customer_payments', 'credit_notes', 'recurring_invoices', 'customer_write_offs',
@@ -215,6 +219,24 @@ describe('a stored requester is canonical (1065: case-twin actor confusion)', ()
     expect(await outcome(asRole(pool, 'app_user', c, { sub: m },
       async (cl) => (await rebindFn(cl, c, f.requestId, null, m)).rows, true))).toBe('RA009');
     expect(await requestRow(pool, f.requestId)).toMatchObject({ status: 'pending', requested_by: b });
+  });
+
+  it('a sole member stored with upper-case letters (no twin) raises, rebinds and decides; the roster leaves them out', async () => {
+    const c = await company([[a, 'owner'], [b, 'owner'], [MIXED, 'owner']]);
+    const f = await pendingFor(c, a, MIXED); // raised through the route by MIXED
+    const row = (await pool.query('SELECT requested_by, approver_roster FROM approval_requests WHERE id = $1', [f.requestId])).rows[0];
+    expect(row.requested_by).toBe(MIXED.toLowerCase());
+    expect(row.approver_roster.requester_role).toBe('owner');
+    expect((row.approver_roster.others as { user_id: string }[]).map((o) => o.user_id).sort()).toEqual([a, b].sort());
+    await pool.query("UPDATE supplier_invoices SET invoice_date = DATE '2026-09-08' WHERE id = $1", [f.bill.id]);
+    const [rebound] = await asRole(pool, 'app_user', c, { sub: MIXED },
+      async (cl) => (await rebindFn(cl, c, f.requestId, null, MIXED)).rows, true);
+    expect(rebound).toMatchObject({ requested_by: MIXED.toLowerCase(), past_requesters: [] });
+    const otherBill = await plantBill(pool, c, a);
+    const other = dataOf<{ id: string }>(await routes(tokens).raise(b, c, otherBill.id)).id;
+    const decided = await routes(tokens).decide(pool, MIXED, c, other);
+    expect(decided.state.statusCode, JSON.stringify(decided.state.body)).toBe(200);
+    expect(await requestRow(pool, other)).toMatchObject({ status: 'approved', decided_by: MIXED.toLowerCase() });
   });
 
   it('the insert guard refuses a requester that is not exactly lower(subject)', async () => {

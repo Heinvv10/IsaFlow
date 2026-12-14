@@ -22,7 +22,10 @@
 -- case id must not slip past authors.has). raise and rebind store the requester lowered (872's uuid cast did) and
 -- refuse an id the company holds under two spellings (RA009, 1050's check, now in rebind too). approval_request_
 -- assert_caller compares the session's subject as lowered text instead of casting it to uuid (a non-UUID subject was
--- refused RA009 / FORGED before any write); the insert guard requires requested_by = lower(subject) exactly.
+-- refused RA009 / FORGED before any write); the insert guard requires requested_by = lower(subject) exactly. The twin
+-- refusal counts memberships lowering to the id (two or more), so a sole member stored with an upper-case letter acts;
+-- assert_write_role, approval_company_other_members (a definer, re-registered) and approval_roster_snapshot find the
+-- member by lower() on both sides. 876's verification guard and 881's switch-on baseline match a setter by lower().
 --
 -- CENSUS (dev, pasted in the PR body): no view, policy, constraint, index or trigger column list depends on any of
 -- these columns (pg_depend: only the array defaults, re-typed here). Function bodies that
@@ -332,6 +335,227 @@ BEGIN
 END
 $$;
 
+-- A member is looked up by lower() on both sides: ids are TEXT in any case, and raise / rebind / decide pass the actor
+-- lowered (708's / 872's exact compare found no role, and counted the caller among the others, for a member stored
+-- with an upper-case letter). A company holding one id under two spellings is refused by the writers first (RA009).
+CREATE OR REPLACE FUNCTION public.approval_request_assert_write_role(p_company_id pg_catalog.uuid, p_actor pg_catalog.text, p_allow_bypass pg_catalog.bool)
+ RETURNS void
+ LANGUAGE plpgsql
+ STABLE
+ SET search_path TO 'pg_catalog', 'public', 'pg_temp'
+AS $$
+DECLARE
+  v_role pg_catalog.text;
+BEGIN
+  IF p_allow_bypass AND public.approval_request_caller_bypasses() THEN
+    RETURN;
+  END IF;
+  SELECT cu.role::pg_catalog.text INTO v_role FROM public.company_users cu
+  WHERE cu.company_id = p_company_id AND pg_catalog.lower(cu.user_id) = pg_catalog.lower(p_actor);
+  IF NOT public.approval_request_may_write(v_role) THEN
+    RAISE EXCEPTION 'Your role (%) does not allow this action.', COALESCE(v_role, 'none') USING ERRCODE = 'RA008';
+  END IF;
+END
+$$;
+
+CREATE OR REPLACE FUNCTION public.approval_company_other_members(p_company_id pg_catalog.uuid, p_user_id pg_catalog.text)
+ RETURNS TABLE(user_id text, role text, is_active boolean, status text, suspended_at timestamp with time zone)
+ LANGUAGE plpgsql
+ STABLE SECURITY DEFINER
+ SET search_path TO 'pg_catalog', 'public', 'pg_temp'
+AS $$
+BEGIN
+  IF auth.uid() IS NULL OR pg_catalog.lower(auth.uid()) IS DISTINCT FROM pg_catalog.lower(p_user_id) THEN
+    RAISE EXCEPTION 'approval_company_other_members: may only be asked on behalf of the caller'
+      USING ERRCODE = '42501';
+  END IF;
+  IF app.current_company_id() IS NULL OR app.current_company_id() IS DISTINCT FROM p_company_id THEN
+    RAISE EXCEPTION 'approval_company_other_members: answers only for the request''s own company'
+      USING ERRCODE = '42501';
+  END IF;
+  IF NOT EXISTS (
+    SELECT 1 FROM public.company_users cu JOIN public.users u ON u.id = cu.user_id
+    WHERE cu.company_id = p_company_id AND pg_catalog.lower(cu.user_id) = pg_catalog.lower(p_user_id)
+  ) THEN
+    RAISE EXCEPTION 'approval_company_other_members: cannot see the caller''s own membership in this company'
+      USING ERRCODE = '42501';
+  END IF;
+  RETURN QUERY
+    SELECT cu.user_id::pg_catalog.text, cu.role::pg_catalog.text, u.is_active, u.status::pg_catalog.text, u.suspended_at
+    FROM public.company_users cu
+    LEFT JOIN public.users u ON u.id = cu.user_id
+    WHERE cu.company_id = p_company_id AND pg_catalog.lower(cu.user_id) <> pg_catalog.lower(p_user_id);
+END
+$$;
+
+CREATE OR REPLACE FUNCTION public.approval_roster_snapshot(p_company_id pg_catalog.uuid, p_user_id pg_catalog.text)
+ RETURNS jsonb
+ LANGUAGE sql
+ STABLE
+ SET search_path TO 'pg_catalog', 'public', 'pg_temp'
+AS $$
+  SELECT jsonb_build_object(
+    'requester_role', (SELECT cu.role FROM public.company_users cu
+                       WHERE cu.company_id = p_company_id AND pg_catalog.lower(cu.user_id) = pg_catalog.lower(p_user_id)),
+    'others', COALESCE((
+      SELECT jsonb_agg(jsonb_build_object(
+               'user_id', m.user_id, 'role', m.role, 'is_active', m.is_active,
+               'status', m.status, 'suspended', m.suspended_at IS NOT NULL) ORDER BY m.user_id)
+      FROM public.approval_company_other_members(p_company_id, p_user_id) m
+    ), '[]'::jsonb))
+$$;
+
+-- 876's verification guard and 881's switch-on baseline: a setter is matched by lower() on both sides (ids are stored as
+-- written; a pre-1065 setter was lowered by the uuid cast while the verifier's id keeps its case). Neither is a definer.
+CREATE OR REPLACE FUNCTION public.supplier_bank_verification_guard()
+ RETURNS trigger
+ LANGUAGE plpgsql
+ SET search_path TO 'pg_catalog', 'public', 'pg_temp'
+AS $$
+DECLARE
+  s RECORD;
+  roster pg_catalog.jsonb;
+BEGIN
+  NEW.verified_at := pg_catalog.now();
+  NEW.seq := pg_catalog.nextval(pg_catalog.pg_get_serial_sequence('public.supplier_bank_verifications', 'seq'));
+  -- Whoever verifies (or switches on) holds at least the verifier floor,
+  -- admin. The rank ladder lives in TypeScript (APPROVER_RANK); these are
+  -- its roles ranking at or above admin, pinned against it by
+  -- supplierBankVerificationCensus. A rule can raise the bar above the floor
+  -- only in TypeScript, which judges it.
+  IF NOT EXISTS (
+    SELECT 1 FROM public.company_users cu JOIN public.users u ON u.id = cu.user_id
+    WHERE cu.company_id = NEW.company_id AND cu.user_id = NEW.verified_by
+      AND cu.role IN ('super_admin', 'owner', 'system', 'admin')
+      AND u.is_active IS TRUE AND u.suspended_at IS NULL AND COALESCE(pg_catalog.lower(u.status), 'active') = 'active'
+  ) THEN
+    RAISE EXCEPTION 'supplier_bank_verifications: % does not hold the admin role or above, in good standing, in this company', NEW.verified_by
+      USING ERRCODE = '23514';
+  END IF;
+  SELECT public.supplier_bank_fingerprint(x.bank_name, x.bank_account_number, x.bank_branch_code,
+                                          x.bank_account_type, x.bank_account_holder) AS fingerprint,
+         COALESCE(x.bank_details_setters::pg_catalog.text[], '{}') AS setters
+    INTO s
+    FROM public.suppliers x
+   WHERE x.id = NEW.supplier_id AND x.company_id = NEW.company_id;
+  IF NOT FOUND THEN
+    RAISE EXCEPTION 'supplier_bank_verifications: supplier % not found in company %', NEW.supplier_id, NEW.company_id
+      USING ERRCODE = '23503';
+  END IF;
+  IF NEW.fingerprint IS DISTINCT FROM s.fingerprint THEN
+    RAISE EXCEPTION 'supplier_bank_verifications: the fingerprint is not the supplier''s current bank details'
+      USING ERRCODE = '23514';
+  END IF;
+  IF NEW.kind = 'baseline' THEN
+    -- Only the switch-on writes a baseline: the enforcement row its own
+    -- transaction inserted, by the same person.
+    IF NOT EXISTS (
+      SELECT 1 FROM public.approval_enforcement ae
+      WHERE ae.company_id = NEW.company_id AND ae.document_type = 'supplier_bank_details'
+        AND ae.enabled_by = NEW.verified_by AND ae.enabled_at = pg_catalog.now()
+    ) THEN
+      RAISE EXCEPTION 'supplier_bank_verifications: a baseline is written only by switching the control on'
+        USING ERRCODE = '23514';
+    END IF;
+    -- Only the company's FIRST switch-on baselines: once it has any row from
+    -- an earlier transaction, switching off and on again accepts nothing —
+    -- not a pending change, nor a supplier created or given details since.
+    IF EXISTS (
+      SELECT 1 FROM public.supplier_bank_verifications v
+      WHERE v.company_id = NEW.company_id AND NOT (v.kind = 'baseline' AND v.verified_at = pg_catalog.now())
+    ) THEN
+      RAISE EXCEPTION 'supplier_bank_verifications: verification was switched on before in this company; no new baseline'
+        USING ERRCODE = '23514';
+    END IF;
+    -- …and never twice for one supplier.
+    IF EXISTS (
+      SELECT 1 FROM public.supplier_bank_verifications v
+      WHERE v.company_id = NEW.company_id AND v.supplier_id = NEW.supplier_id
+    ) THEN
+      RAISE EXCEPTION 'supplier_bank_verifications: supplier % already has verification history; it is not baselined again',
+        NEW.supplier_id USING ERRCODE = '23514';
+    END IF;
+    -- Not details the switcher set: switching off, changing and switching on
+    -- again must not verify the switcher's own change.
+    IF EXISTS (SELECT 1 FROM pg_catalog.unnest(s.setters) x WHERE pg_catalog.lower(x) = pg_catalog.lower(NEW.verified_by)) THEN
+      RAISE EXCEPTION 'supplier_bank_verifications: % set these bank details and cannot baseline them', NEW.verified_by
+        USING ERRCODE = '23514';
+    END IF;
+    RETURN NEW;
+  END IF;
+  IF NOT EXISTS (
+    SELECT 1 FROM public.approval_enforcement ae
+    WHERE ae.company_id = NEW.company_id AND ae.document_type = 'supplier_bank_details'
+  ) THEN
+    RAISE EXCEPTION 'supplier_bank_verifications: supplier bank verification is not enforced for this company'
+      USING ERRCODE = '23514';
+  END IF;
+  -- A setter of the current details verifies only as the sole approver,
+  -- recorded as such (the roster CHECK demands its snapshot).
+  IF NEW.kind = 'verified'
+     AND EXISTS (SELECT 1 FROM pg_catalog.unnest(s.setters) x WHERE pg_catalog.lower(x) = pg_catalog.lower(NEW.verified_by)) THEN
+    RAISE EXCEPTION 'supplier_bank_verifications: % set these bank details and cannot verify them', NEW.verified_by
+      USING ERRCODE = '23514';
+  END IF;
+  IF NEW.kind = 'self_verified' THEN
+    IF NOT EXISTS (SELECT 1 FROM pg_catalog.unnest(s.setters) x WHERE pg_catalog.lower(x) = pg_catalog.lower(NEW.verified_by)) THEN
+      RAISE EXCEPTION 'supplier_bank_verifications: self_verified is only for a setter of the details'
+        USING ERRCODE = '23514';
+    END IF;
+    -- The roster recorded is the roster now (708's snapshot, which answers only
+    -- for the request's own user and company), and in it no OTHER active
+    -- member reaches the admin floor: the sole-approver exception, R-035 Q2.
+    roster := public.approval_roster_snapshot(NEW.company_id, NEW.verified_by);
+    IF NEW.roster_snapshot IS DISTINCT FROM roster THEN
+      RAISE EXCEPTION 'supplier_bank_verifications: roster_snapshot is not the company roster now'
+        USING ERRCODE = '23514';
+    END IF;
+    IF EXISTS (
+      SELECT 1 FROM pg_catalog.jsonb_array_elements(roster -> 'others') e
+      WHERE e ->> 'role' IN ('super_admin', 'owner', 'system', 'admin')
+        AND (e ->> 'is_active') = 'true'
+        AND COALESCE(e ->> 'suspended', 'false') = 'false'
+        AND COALESCE(pg_catalog.lower(e ->> 'status'), 'active') = 'active'
+    ) THEN
+      RAISE EXCEPTION 'supplier_bank_verifications: another active member could verify, so self_verified is refused'
+        USING ERRCODE = '23514';
+    END IF;
+  END IF;
+  RETURN NEW;
+END
+$$;
+
+CREATE OR REPLACE FUNCTION public.approval_enforcement_bank_baseline(p_company_id uuid, p_actor text)
+ RETURNS integer
+ LANGUAGE plpgsql
+ SET search_path TO 'pg_catalog', 'public', 'pg_temp'
+AS $$
+DECLARE
+  v_count pg_catalog.int4;
+BEGIN
+  IF EXISTS (SELECT 1 FROM public.supplier_bank_verifications v WHERE v.company_id = p_company_id)
+     OR EXISTS (SELECT 1 FROM public.audit_log a WHERE a.company_id = p_company_id AND a.entity_type = 'approval_enforcement'
+                  AND a.entity_ref = 'supplier_bank_details' AND a.action = 'create') THEN
+    RETURN 0;
+  END IF;
+  PERFORM 1 FROM public.suppliers s WHERE s.company_id = p_company_id ORDER BY s.id FOR SHARE;
+  WITH inserted AS (
+    INSERT INTO public.supplier_bank_verifications (company_id, supplier_id, fingerprint, kind, verified_by)
+    SELECT s.company_id, s.id,
+           public.supplier_bank_fingerprint(s.bank_name, s.bank_account_number, s.bank_branch_code, s.bank_account_type, s.bank_account_holder),
+           'baseline', p_actor
+    FROM public.suppliers s
+    WHERE s.company_id = p_company_id AND s.deleted_at IS NULL
+      AND NOT EXISTS (SELECT 1 FROM pg_catalog.unnest(s.bank_details_setters::pg_catalog.text[]) x
+                      WHERE pg_catalog.lower(x) = pg_catalog.lower(p_actor))
+      AND public.supplier_bank_details_present(s.bank_name, s.bank_account_number, s.bank_branch_code, s.bank_account_type, s.bank_account_holder)
+      AND NOT EXISTS (SELECT 1 FROM public.supplier_bank_verifications v WHERE v.company_id = s.company_id AND v.supplier_id = s.id)
+    RETURNING 1)
+  SELECT pg_catalog.count(*)::pg_catalog.int4 INTO v_count FROM inserted;
+  RETURN v_count;
+END
+$$;
+
 -- The definers: 1050's raise and decide, 872's rebind, writing the actor as text (see the header). CREATE OR REPLACE
 -- keeps owner and grants (asserted below).
 CREATE OR REPLACE FUNCTION public.approval_request_raise(p_company_id uuid, p_document_type text, p_document_id uuid, p_rule_id uuid, p_requested_by text)
@@ -353,8 +577,9 @@ BEGIN
   PERFORM public.approval_request_assert_caller(p_company_id, v_requested_by, true);
   -- 1050 (Codex review): an id the company holds under two spellings is ambiguous: the subject check compares uuids,
   -- so an upper-cased twin's session would otherwise act with the lower-cased row's role. Refused before any role read.
-  IF EXISTS (SELECT 1 FROM public.company_users cu
-              WHERE cu.company_id = p_company_id AND pg_catalog.lower(cu.user_id) = v_requested_by AND cu.user_id <> v_requested_by) THEN
+  -- 1065: refused only when two memberships lower to the id; a sole member stored with an upper-case letter acts.
+  IF (SELECT pg_catalog.count(*) FROM public.company_users cu
+       WHERE cu.company_id = p_company_id AND pg_catalog.lower(cu.user_id) = v_requested_by) > 1 THEN
     RAISE EXCEPTION 'R035_APPROVAL_REQUEST_FORGED: this user id is held by more than one membership of this company, differing only in case'
       USING ERRCODE = 'RA009';
   END IF;
@@ -402,9 +627,10 @@ BEGIN
       USING ERRCODE = 'RA003';
   END IF;
   PERFORM public.approval_request_assert_caller(p_company_id, v_requested_by, true);
-  -- 1065, as raise (1050): an id the company holds under two spellings is ambiguous. Refused before any role read.
-  IF EXISTS (SELECT 1 FROM public.company_users cu
-              WHERE cu.company_id = p_company_id AND pg_catalog.lower(cu.user_id) = v_requested_by AND cu.user_id <> v_requested_by) THEN
+  -- 1065, as raise (1050): an id the company holds under two spellings (two memberships lowering to it) is ambiguous.
+  -- Refused before any role read.
+  IF (SELECT pg_catalog.count(*) FROM public.company_users cu
+       WHERE cu.company_id = p_company_id AND pg_catalog.lower(cu.user_id) = v_requested_by) > 1 THEN
     RAISE EXCEPTION 'R035_APPROVAL_REQUEST_FORGED: this user id is held by more than one membership of this company, differing only in case'
       USING ERRCODE = 'RA009';
   END IF;
@@ -498,8 +724,9 @@ BEGIN
   PERFORM public.approval_request_assert_caller(p_company_id, v_decided_by, false);
   -- 1050 (Codex review): an id the company holds under two spellings is ambiguous: the subject check compares uuids,
   -- so an upper-cased twin's session would otherwise act with the lower-cased row's role. Refused before any role read.
-  IF EXISTS (SELECT 1 FROM public.company_users cu
-              WHERE cu.company_id = p_company_id AND pg_catalog.lower(cu.user_id) = v_decided_by AND cu.user_id <> v_decided_by) THEN
+  -- 1065: refused only when two memberships lower to the id; a sole member stored with an upper-case letter acts.
+  IF (SELECT pg_catalog.count(*) FROM public.company_users cu
+       WHERE cu.company_id = p_company_id AND pg_catalog.lower(cu.user_id) = v_decided_by) > 1 THEN
     RAISE EXCEPTION 'R035_APPROVAL_REQUEST_FORGED: this user id is held by more than one membership of this company, differing only in case'
       USING ERRCODE = 'RA009';
   END IF;
@@ -527,9 +754,9 @@ BEGIN
                          AND public.approval_required_rank(v_row.required_role) > public.approval_required_rank(v_rule_role)
                        THEN v_row.required_role ELSE v_rule_role END;
     SELECT cu.role::pg_catalog.text INTO v_decider_role
-    -- EXACT on the stored side (breaker round 1): company_users.user_id is TEXT and its key is case-sensitive, so
-    -- lower(cu.user_id) would also match a case-twin row ('ABC...' beside 'abc...') and could take the twin's role.
-    FROM public.company_users cu WHERE cu.company_id = p_company_id AND cu.user_id = v_decided_by;
+    -- Lowered on both sides (1065): a sole member stored with an upper-case letter has a role. A case-twin pair
+    -- ('ABC...' beside 'abc...'), whose rows would both match, was refused RA009 above, so at most one row matches.
+    FROM public.company_users cu WHERE cu.company_id = p_company_id AND pg_catalog.lower(cu.user_id) = v_decided_by;
     v_enforced := EXISTS (SELECT 1 FROM public.approval_enforcement ae
                           WHERE ae.company_id = v_row.company_id AND ae.document_type = v_row.document_type);
 
@@ -633,7 +860,8 @@ SELECT v.signature, v.writes, public.app_definer_hash(v.signature::pg_catalog.re
   FROM (VALUES
     ('approval_request_decide(uuid,uuid,text,text,text,text)', 'approval_requests, audit_log (R-035)'),
     ('approval_request_raise(uuid,text,uuid,uuid,text)', 'approval_requests (R-035)'),
-    ('approval_request_rebind(uuid,uuid,uuid,text)', 'approval_requests (R-035)')
+    ('approval_request_rebind(uuid,uuid,uuid,text)', 'approval_requests (R-035)'),
+    ('approval_company_other_members(uuid,text)', 'nothing (read)')
   ) AS v(signature, writes)
 ON CONFLICT (signature) DO UPDATE SET writes = EXCLUDED.writes, body_md5 = EXCLUDED.body_md5;
 
@@ -658,7 +886,8 @@ BEGIN
   FOR d IN SELECT * FROM (VALUES
       ('approval_request_decide(uuid,uuid,text,text,text,text)'),
       ('approval_request_raise(uuid,text,uuid,uuid,text)'),
-      ('approval_request_rebind(uuid,uuid,uuid,text)')) AS x(sig) LOOP
+      ('approval_request_rebind(uuid,uuid,uuid,text)'),
+      ('approval_company_other_members(uuid,text)')) AS x(sig) LOOP
     IF NOT EXISTS (SELECT 1 FROM pg_catalog.pg_proc p WHERE p.oid = d.sig::pg_catalog.regprocedure AND p.prosecdef
                      AND p.proconfig @> ARRAY['search_path=pg_catalog, public, pg_temp']) THEN
       RAISE EXCEPTION '1065: % is not a definer pinning its search_path', d.sig;
@@ -671,7 +900,8 @@ BEGIN
   FOR d IN SELECT * FROM (VALUES
       ('approval_request_decide(uuid,uuid,text,text,text,text)'), ('approval_request_raise(uuid,text,uuid,uuid,text)'),
       ('approval_request_rebind(uuid,uuid,uuid,text)'), ('approval_document_authors(uuid,text,uuid)'),
-      ('approval_document_authors_pre_payroll_951(uuid,text,uuid)'), ('approval_supplier_payment_authors(uuid,uuid)')) AS x(sig) LOOP
+      ('approval_document_authors_pre_payroll_951(uuid,text,uuid)'), ('approval_supplier_payment_authors(uuid,uuid)'),
+      ('approval_company_other_members(uuid,text)')) AS x(sig) LOOP
     IF pg_catalog.has_function_privilege('public', d.sig, 'EXECUTE') THEN
       RAISE EXCEPTION '1065: PUBLIC can execute %', d.sig;
     END IF;
