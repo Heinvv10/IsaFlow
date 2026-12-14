@@ -29,7 +29,7 @@ const vehicle: FringeBenefit = { id: 'b', kind: 'company_vehicle', determinedVal
 describe('withFringe: a vehicle that cannot be shown', () => {
   it('with the 3802 earning switched off (no component), the benefit is left off with a blocking-coded error, never silently', () => {
     const warnings: ValidationResult[] = [];
-    const out = withFringe([salary], [vehicle], null, period, warnings, 'monthly');
+    const out = withFringe([salary], [vehicle], null, period, warnings, { frequency: 'monthly' });
     expect(out).toEqual([salary]);
     expect(warnings).toHaveLength(1);
     expect(warnings[0]).toMatchObject({ code: 'FRINGE_BENEFIT_NOT_APPLIED', severity: 'error' });
@@ -38,14 +38,14 @@ describe('withFringe: a vehicle that cannot be shown', () => {
   it('the gross-up opt-in still decides the 3810 when the vehicle cannot be shown (the catch path)', () => {
     const gross: FringeBenefit = { id: 'g', kind: 'medical_gross_up', determinedValue: null, maintenancePlan: false, businessUseAtLeast80: false, effectiveFrom: '2026-01-01', effectiveTo: null };
     const warnings: ValidationResult[] = [];
-    const out = withFringe([salary, { component: comp('3810'), amount: 3000 }], [vehicle, gross], null, period, warnings, 'monthly');
+    const out = withFringe([salary, { component: comp('3810'), amount: 3000 }], [vehicle, gross], null, period, warnings, { frequency: 'monthly' });
     expect(warnings.map((w) => w.code)).toEqual(['FRINGE_BENEFIT_NOT_APPLIED']);
     expect(out[1]).toMatchObject({ medicalGrossUp: true });
     expect(out[1]).not.toHaveProperty('isNonCash');
   });
   it('applies the benefit and marks a 3810 non-cash when it can', () => {
     const warnings: ValidationResult[] = [];
-    const out = withFringe([salary, { component: comp('3810'), amount: 3000 }], [vehicle], comp('3802'), period, warnings, 'monthly');
+    const out = withFringe([salary, { component: comp('3810'), amount: 3000 }], [vehicle], comp('3802'), period, warnings, { frequency: 'monthly' });
     expect(warnings).toEqual([]);
     expect(out.map((c) => [c.component.sarsSourceCode, c.isNonCash === true])).toEqual([['3601', false], ['3810', true], ['3802', true]]);
   });
@@ -57,7 +57,7 @@ describe('the loan preview and the stored line share one component list', () => 
     loanId: 'l', loanNumber: 'L1', employeeId: 'e1', scheduleRowId: 's', interest: 0, principal: 1000, installment: 1000, fringeBenefit: 200, openingBalance: 5000, closingBalance: 4000,
   };
   it('a vehicle plus a due loan: the preview basis gives the stored line\'s net, and its taxable equals the stored taxable', () => {
-    const basis = { employee, components: withFringe([salary], [vehicle], comp('3802'), period, [], 'monthly') };
+    const basis = { employee, components: withFringe([salary], [vehicle], comp('3802'), period, [], { frequency: 'monthly' }) };
     const judged = judgeLoanApplications({ basis, applications: [loan], loanComponents, period, taxYear: 2027 });
     const stored = calculatePayrollLine({
       employee, components: appendLoanComponents(basis.components, [loan], loanComponents), period, taxYear: 2027, annualPayrollEstimate: 'defer',

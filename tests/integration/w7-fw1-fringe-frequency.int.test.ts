@@ -41,7 +41,7 @@ const vehicle = (t: Tenant, employee: string, value: number, from = '2026-01-01'
   { kind: 'company_vehicle', determinedValue: value, maintenancePlan: false, businessUseAtLeast80: false, effectiveFrom: from, effectiveTo: null }, actor(t));
 const refused = (p: Promise<unknown>) => p.then(() => 'written', (e: unknown) => `${(e as Error).constructor.name}: ${(e as Error).message}`);
 
-interface Item { sarsSourceCode: string; amount: number; payeIncludedAmount?: number; monthlyValue?: number; periodsInYear?: number }
+interface Item { sarsSourceCode: string; amount: number; payeIncludedAmount?: number; monthlyValue?: number; periodsInYear?: number; payDaySlot?: number }
 async function lineOf(runId: string, employee: string) {
   const r = (await c.query(
     `SELECT l.component_breakdown AS items, l.taxable_income::float8 AS taxable, l.gross_pay::float8 AS gross,
@@ -72,6 +72,8 @@ describe('FW1: weekly and fortnightly lines cost fringe benefits', () => {
       await vehicle(B, b.big, 4000000);
 
       const runA = await weeklyRun(c, A, ['2026-06-06', '2026-06-12']);
+      // Paid Sunday 14 June, two days after the period: the run date places the vehicle's slot (payDateOf), not period_end.
+      await c.query(`UPDATE payroll_run_headers SET run_date = '2026-06-14' WHERE id = $1`, [runA]);
       await calculatePayrollRun(runA, A.company);
       const runB = String((await c.query(
         `INSERT INTO payroll_run_headers (company_id, period_month, period_year, status, pay_frequency, period_start, period_end)
@@ -85,14 +87,16 @@ describe('FW1: weekly and fortnightly lines cost fringe benefits', () => {
     });
     expect(got.a.version).toBe(PAYROLL_CALCULATION_VERSION);
     expect(PAYROLL_CALCULATION_VERSION).toBeGreaterThanOrEqual(23); // FW1's, or a later engine PR's
-    expect(got.a.item('3802')).toMatchObject({ amount: 3230.77, payeIncludedAmount: 2584.62, monthlyValue: 14000, periodsInYear: 52 });
+    // 14 June 2026 is 105 days after 1 March: slot 16 (period_end 12 June would be slot 15); C(16) - C(15) = 51 692.31 - 48 461.54.
+    expect(got.a.item('3802')).toMatchObject({ amount: 3230.77, payeIncludedAmount: 2584.62, monthlyValue: 14000, periodsInYear: 52, payDaySlot: 16 });
     expect(got.a.item('3701')).toMatchObject({ amount: 1500, payeIncludedAmount: 1200 });
     expect(got.a.item('3817')?.amount).toBe(900);
     // Taxable before the s11F deduction: 6 000 + 2 584.62 + 1 200 + 900; cash gross leaves out the non-cash 3802 and 3817.
     expect(got.a.taxable).toBe(10684.62);
     expect(got.a.gross).toBe(7500);
     expect(got.a.codes).toContain('FRINGE_PERIOD_VALUE_UNVERIFIED');
-    expect(got.b.item('3802')).toMatchObject({ amount: 64615.38, monthlyValue: 140000, periodsInYear: 26 });
+    // No run date: paid on period_end, 16 August 2026 = slot 13; C(13) - C(12) = 840 000.00 - 775 384.62.
+    expect(got.b.item('3802')).toMatchObject({ amount: 64615.38, monthlyValue: 140000, periodsInYear: 26, payDaySlot: 13 });
     expect(got.b.codes).toContain('FRINGE_PERIOD_VALUE_UNVERIFIED');
     expect(got.cross).toBe(0);
   });

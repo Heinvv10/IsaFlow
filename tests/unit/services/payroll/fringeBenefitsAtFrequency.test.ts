@@ -35,13 +35,18 @@ const benefit = (kind: FringeBenefit['kind'], over: Partial<FringeBenefit> = {})
 const WEEK: PayrollPeriod = { year: 2026, month: 3, start: '2026-03-02', end: '2026-03-08' };
 const FORTNIGHT: PayrollPeriod = { year: 2026, month: 3, start: '2026-03-02', end: '2026-03-15' };
 const MARCH: PayrollPeriod = { year: 2026, month: 3 };
+/** The week's pay date is its last day (payDateOf with no run date): Sunday 8 March 2026 is the tax year's slot 2. */
+const AT_WEEK = { frequency: 'weekly', payDate: '2026-03-08' } as const;
 const salary = (amount: number): EmployeeComponent => ({ component: earning('3601', { isUifApplicable: true }), amount });
 
-describe('vehiclePeriodBenefit: monthly value x 12 / P [Seventh Schedule para 7(4)(a); UNVERIFIED for a non-monthly period]', () => {
-  it('weekly: R400 000 at 3.5% = R14 000 a month x 12 / 52 = R3 230.77', () => expect(vehiclePeriodBenefit(400000, false, 'weekly')).toBe(3230.77));
-  it('fortnightly: R14 000 x 12 / 26 = R6 461.54', () => expect(vehiclePeriodBenefit(400000, false, 'fortnightly')).toBe(6461.54));
-  it('fortnightly with a maintenance plan: R300 000 at 3.25% = R9 750 x 12 / 26 = R4 500.00', () => expect(vehiclePeriodBenefit(300000, true, 'fortnightly')).toBe(4500));
-  it('monthly is the monthly value, unchanged', () => expect(vehiclePeriodBenefit(400000, false, 'monthly')).toBe(14000));
+describe('vehiclePeriodBenefit: a pay-day slot\'s share of 12 monthly values [Seventh Schedule para 7(4)(a); UNVERIFIED for a non-monthly period]', () => {
+  it('weekly slot 1: R400 000 at 3.5% = R14 000 a month x 12 / 52 = R3 230.77', () =>
+    expect(vehiclePeriodBenefit(400000, false, { frequency: 'weekly', payDate: '2026-03-01' })).toEqual({ amount: 3230.77, periodValue: { monthly: 14000, periodsInYear: 52, slot: 1 } }));
+  it('fortnightly slot 1: R14 000 x 12 / 26 = R6 461.54', () =>
+    expect(vehiclePeriodBenefit(400000, false, { frequency: 'fortnightly', payDate: '2026-03-01' }).amount).toBe(6461.54));
+  it('fortnightly with a maintenance plan: R300 000 at 3.25% = R9 750 x 12 / 26 = R4 500.00', () =>
+    expect(vehiclePeriodBenefit(300000, true, { frequency: 'fortnightly', payDate: '2026-03-15' }).amount).toBe(4500));
+  it('monthly is the monthly value, unchanged, with no slot', () => expect(vehiclePeriodBenefit(400000, false, { frequency: 'monthly' })).toEqual({ amount: 14000 }));
 });
 
 describe('a benefit is judged on the run\'s own dates, not its EMP201 month', () => {
@@ -66,33 +71,33 @@ describe('a benefit is judged on the run\'s own dates, not its EMP201 month', ()
 describe('applyFringeBenefits at a frequency', () => {
   const vehicleComponent = earning('3802');
   it('weekly: the 3802 carries the per-period value and the monthly value it came from', () => {
-    const out = applyFringeBenefits([salary(9000)], [benefit('company_vehicle')], vehicleComponent, WEEK, 'weekly');
+    const out = applyFringeBenefits([salary(9000)], [benefit('company_vehicle')], vehicleComponent, WEEK, AT_WEEK);
     const car = out.find((c) => c.component.sarsSourceCode === '3802');
     expect(car).toMatchObject({ amount: 3230.77, isNonCash: true, payeInclusionRate: 0.8, periodValue: { monthly: 14000, periodsInYear: 52 } });
   });
   it('monthly: the monthly value and no periodValue', () => {
-    const out = applyFringeBenefits([salary(40000)], [benefit('company_vehicle')], vehicleComponent, MARCH, 'monthly');
+    const out = applyFringeBenefits([salary(40000)], [benefit('company_vehicle')], vehicleComponent, MARCH, { frequency: 'monthly' });
     const car = out.find((c) => c.component.sarsSourceCode === '3802');
     expect(car?.amount).toBe(14000);
     expect(car?.periodValue).toBeUndefined();
   });
   it('a 3701 on a fortnightly line keeps its per-period amount; only the inclusion rate is set (20% with business use)', () => {
     const out = applyFringeBenefits([salary(15000), { component: earning('3701'), amount: 4000 }],
-      [benefit('travel_allowance', { businessUseAtLeast80: true })], null, FORTNIGHT, 'fortnightly');
+      [benefit('travel_allowance', { businessUseAtLeast80: true })], null, FORTNIGHT, { frequency: 'fortnightly', payDate: '2026-03-15' });
     expect(out.find((c) => c.component.sarsSourceCode === '3701')).toMatchObject({ amount: 4000, payeInclusionRate: 0.2 });
   });
 });
 
 describe('the line says the per-period vehicle value is unverified', () => {
   it('accumulateComponents warns once and records the conversion on the breakdown item', () => {
-    const comps = applyFringeBenefits([salary(9000)], [benefit('company_vehicle')], earning('3802'), WEEK, 'weekly');
+    const comps = applyFringeBenefits([salary(9000)], [benefit('company_vehicle')], earning('3802'), WEEK, AT_WEEK);
     const acc = accumulateComponents(comps);
     expect(acc.warnings.filter((w) => w.code === FRINGE_PERIOD_VALUE_UNVERIFIED)).toHaveLength(1);
     expect(acc.warnings.find((w) => w.code === FRINGE_PERIOD_VALUE_UNVERIFIED)?.severity).toBe('warning');
     expect(acc.breakdown.find((b) => b.sarsSourceCode === '3802')).toMatchObject({ amount: 3230.77, monthlyValue: 14000, periodsInYear: 52, payeIncludedAmount: 2584.62 });
   });
   it('a monthly vehicle line carries no such warning', () => {
-    const acc = accumulateComponents(applyFringeBenefits([salary(40000)], [benefit('company_vehicle')], earning('3802'), MARCH, 'monthly'));
+    const acc = accumulateComponents(applyFringeBenefits([salary(40000)], [benefit('company_vehicle')], earning('3802'), MARCH, { frequency: 'monthly' }));
     expect(acc.warnings.some((w) => w.code === FRINGE_PERIOD_VALUE_UNVERIFIED)).toBe(false);
   });
 });

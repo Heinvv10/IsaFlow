@@ -125,8 +125,8 @@ export interface EmployeeComponent {
   effectiveTo?: string | null;
   /** Set by apportionRecurringRows: `amount` is this share of the row's full amount. */
   share?: RecurringShare;
-  /** FW1: a weekly / fortnightly vehicle benefit, `amount` = monthly x 12 / periodsInYear (fringeBenefits.vehiclePeriodBenefit). */
-  periodValue?: { monthly: number; periodsInYear: number };
+  /** FW1: a weekly / fortnightly vehicle benefit, `amount` = slot `slot`'s share of 12 x monthly over periodsInYear (fringeBenefits.vehiclePeriodBenefit). */
+  periodValue?: { monthly: number; periodsInYear: number; slot: number };
 }
 
 import type { MonthEarlierLines } from './payrollOffCycleMonth';

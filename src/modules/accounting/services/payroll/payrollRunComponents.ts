@@ -2,7 +2,7 @@ import { readRunComponents } from './payrollRecurringShareRead';
 import { shareBesideOnceOffResults } from './payrollRecurringShare';
 import { getTerminationDetails } from './payrollTerminationService';
 import { isoOfDate } from './payFrequencyPeriods';
-import { applyFringeBenefits, FringeBenefitConfigError, selectBenefit } from './fringeBenefits';
+import { applyFringeBenefits, FringeBenefitConfigError, selectBenefit, type FringeCadence } from './fringeBenefits';
 import { loadFringeBenefitsByEmployee, loadVehicleBenefitComponent } from './fringeBenefitService';
 import { markNonCashEmployerBenefits } from './employerContributions';
 import { costPercentOfRfi } from './rfi';
@@ -28,9 +28,11 @@ export async function prepareRunComponents(args: {
   runId: string;
   period: PayrollPeriod;
   readDate: string;
+  /** The run's pay date (payDateOf: run_date, else period_end); null for a monthly run. A weekly vehicle's slot (FW1). */
+  payDate: string | null;
   population: Array<{ employee: PayrollEmployee; severanceOnly: boolean }>;
 }): Promise<PreparedRunEmployee[]> {
-  const { companyId, runId, period, readDate, population } = args;
+  const { companyId, runId, period, readDate, payDate, population } = args;
   const prepared: PreparedRunEmployee[] = [];
   const directives = await loadRegularPayDirectives(companyId, population.map(p => p.employee.id), period, runId);
   // An ever-approved run keeps every directive it was approved with: refused here, before the first write (DR round 3).
@@ -54,7 +56,7 @@ export async function prepareRunComponents(args: {
       employee, severanceOnly: onlySeverance, terminationWarnings,
       components: onlySeverance ? components
         : withRfiCosted(withFringe(components, benefits.get(employee.id) ?? [], vehicleComponent, period, terminationWarnings,
-          lineFrequency(employee, period)), terminationWarnings),
+          lineFringeCadence(employee, period, payDate)), terminationWarnings),
       regularPayDirective: directives.get(employee.id) ?? { current: null, ended: null },
     });
   }
@@ -66,18 +68,26 @@ export function lineFrequency(employee: PayrollEmployee, period: PayrollPeriod):
   return period.start && (employee.payFrequency === 'weekly' || employee.payFrequency === 'fortnightly') ? employee.payFrequency : 'monthly';
 }
 
+/** The line's fringe cadence (FW1): monthly, or its frequency with the run's pay date, which places the vehicle's slot. */
+export function lineFringeCadence(employee: PayrollEmployee, period: PayrollPeriod, payDate: string | null): FringeCadence {
+  const frequency = lineFrequency(employee, period);
+  if (frequency === 'monthly') return { frequency };
+  if (!payDate) throw new Error(`A ${frequency} run has no pay date: the vehicle's pay-day slot cannot be placed`);
+  return { frequency, payDate };
+}
+
 /**
  * The employee's components with their fringe benefits applied (vehicle 3802, travel 3701 inclusion) and a 3810
  * earning marked non-cash. A benefit that cannot be shown is an error on the line (blocks approval), not a silent drop.
- * `frequency`: a weekly or fortnightly line's vehicle is monthly x 12 / P (FW1, fringeBenefits.vehiclePeriodBenefit).
+ * `at`: a weekly or fortnightly line's vehicle is its pay-day slot's share of the year (FW1, fringeBenefits.vehiclePeriodBenefit).
  */
 export function withFringe(
   components: EmployeeComponent[], benefits: Parameters<typeof applyFringeBenefits>[1],
   vehicleComponent: Parameters<typeof applyFringeBenefits>[2], period: PayrollPeriod, warnings: ValidationResult[],
-  frequency: PayFrequency,
+  at: FringeCadence,
 ): EmployeeComponent[] {
   try {
-    return applyFringeBenefits(components, benefits, vehicleComponent, period, frequency);
+    return applyFringeBenefits(components, benefits, vehicleComponent, period, at);
   } catch (err) {
     if (!(err instanceof FringeBenefitConfigError)) throw err;
     warnings.push({ code: 'FRINGE_BENEFIT_NOT_APPLIED', severity: 'error', message: `${err.message}. The benefit was left off this line: fix it and recalculate.` });

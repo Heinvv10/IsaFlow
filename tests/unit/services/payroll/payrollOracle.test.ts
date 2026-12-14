@@ -16,6 +16,7 @@
  */
 import { describe, expect, it } from 'vitest';
 import { readdirSync } from 'node:fs';
+import { vehicleMonthlyBenefit, vehiclePeriodBenefit } from '@/modules/accounting/services/payroll/fringeBenefits';
 import {
   caseProblems, failingFields, gapListProblems, LIST_FILES, runCase, loadCases, loadKnownGaps, loadUnverified, ORACLE_DIR,
 } from '../../../fixtures/payroll-oracle/oracle';
@@ -50,10 +51,12 @@ const EXPECTED_CASE_IDS = [
   'fw1-fortnightly-rf-employer-10pct-rfi',
   'fw1-fortnightly-travel-3701-20pct-taxed',
   'fw1-fortnightly-vehicle-3802-325pct-20pct-taxed',
+  'fw1-fortnightly-vehicle-slot-27-nil', // #1973 rulings: the 27th fortnightly pay day carries no vehicle value
   'fw1-weekly-medical-3810-employer-contribution',
   'fw1-weekly-rf-employer-15pct-rfi',
   'fw1-weekly-travel-3701-80pct-taxed',
   'fw1-weekly-vehicle-3802-35pct-80pct-taxed',
+  'fw1-weekly-vehicle-slot-53-nil', // #1973 rulings: the 53rd weekly pay day carries no vehicle value
   'g21-annual-bonus-statutory-table',
   'ga-emolument-attachment-capped-25pct',
   'ga-maintenance-outside-cap',
@@ -144,7 +147,8 @@ describe('payroll oracle fixtures', () => {
       // DBF: the s11F cap case now matches its hand figure; UNVERIFIED for the para 12D(3) formula's form only (adversarial payroll sign-off).
       'db-fund-12d-category-factor', 'db-fund-12d-s11f-cap-binds', 'director-uif-on-remuneration',
       // FW1: the weekly / fortnightly vehicle value (monthly x 12 / P) is stated by no SARS text; the engine equals the hand figure.
-      'fw1-fortnightly-vehicle-3802-325pct-20pct-taxed', 'fw1-weekly-vehicle-3802-35pct-80pct-taxed',
+      'fw1-fortnightly-vehicle-3802-325pct-20pct-taxed', 'fw1-fortnightly-vehicle-slot-27-nil',
+      'fw1-weekly-vehicle-3802-35pct-80pct-taxed', 'fw1-weekly-vehicle-slot-53-nil',
       // GA (wave 6): the s65J(1A)(a) limit and maintenance outside it; statutes read, no SARS guide or vendor figure.
       'ga-emolument-attachment-capped-25pct', 'ga-maintenance-outside-cap',
       'psp-company-27pct', 'psp-trust-45pct',
@@ -187,5 +191,33 @@ describe('payroll oracle: calculatePayrollLine against the outside figures, to t
   it('the failing set equals knownGaps.json exactly, at the pinned amounts', () => {
     const problems = cases.flatMap(c => caseProblems(c, gapFor(c.id)));
     expect(problems).toEqual([]);
+  });
+});
+
+describe('payroll oracle: a weekly / fortnightly vehicle case\'s whole tax year is twelve monthly values (FW1, #1973 rulings)', () => {
+  const DAY = 86_400_000;
+  const iso = (t: number) => new Date(t).toISOString().slice(0, 10);
+  const vehicleCases = cases.filter(c => typeof c.input.unmodelled?.vehicleDeterminedValue === 'number'
+    && (c.input.period.frequency === 'weekly' || c.input.period.frequency === 'fortnightly'));
+
+  it('there are four such cases (weekly and fortnightly, an ordinary slot and the slot past P)', () => {
+    expect(vehicleCases.map(c => c.id).sort()).toEqual(['fw1-fortnightly-vehicle-3802-325pct-20pct-taxed', 'fw1-fortnightly-vehicle-slot-27-nil',
+      'fw1-weekly-vehicle-3802-35pct-80pct-taxed', 'fw1-weekly-vehicle-slot-53-nil']);
+  });
+
+  it.each(vehicleCases.map(c => [c.id, c] as const))('%s: every pay day of its tax year at its weekday sums to 12 x monthly; its own slot is its 3802', (_id, c) => {
+    const frequency = c.input.period.frequency as 'weekly' | 'fortnightly';
+    const step = frequency === 'weekly' ? 7 : 14;
+    const payDate = c.input.period.periodEnd!;
+    const yearStart = Date.parse(`${c.input.taxYear - 1}-03-01T00:00:00Z`);
+    const yearEnd = Date.parse(`${c.input.taxYear}-03-01T00:00:00Z`) - DAY;
+    const value = Number(c.input.unmodelled!.vehicleDeterminedValue);
+    const plan = c.input.unmodelled!.maintenancePlanIncluded === true;
+    const first = yearStart + (((Date.parse(`${payDate}T00:00:00Z`) - yearStart) / DAY) % step) * DAY;
+    const year: number[] = [];
+    for (let t = first; t <= yearEnd; t += step * DAY) year.push(vehiclePeriodBenefit(value, plan, { frequency, payDate: iso(t) }).amount);
+    expect(Math.round(year.reduce((a, b) => a + b, 0) * 100) / 100).toBe(12 * vehicleMonthlyBenefit(value, plan));
+    const own = c.input.components.find(k => k.code === '3802')!.amount;
+    expect(vehiclePeriodBenefit(value, plan, { frequency, payDate }).amount).toBe(own);
   });
 });

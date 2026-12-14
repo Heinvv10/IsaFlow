@@ -25,9 +25,15 @@
  *    SARS PAYE-GEN-01-G02 (Fringe Benefits) Rev 16 (08-04-2026) p. 5-6 and p. 11 says a benefit's cash equivalent is
  *    "apportioned and is deemed to have accrued on a monthly or weekly basis during the year at the same intervals that
  *    the employee receives his/her cash remuneration" (right of use of an asset; accommodation the same), but G02 p. 9
- *    says the vehicle benefit "accrues monthly" and states no weekly figure. So a weekly or fortnightly line carries the
- *    monthly value x 12 / P (P = 52 or 26: the year's twelve monthly values over its pay periods), marks the item with
- *    the monthly value it came from (periodValue) and warns FRINGE_PERIOD_VALUE_UNVERIFIED: UNVERIFIED.
+ *    says the vehicle benefit "accrues monthly" and states no weekly figure. So the year's twelve monthly values are
+ *    spread over its P pay-day slots (P = 52 or 26), never more than twelve in a tax year (coordinator rulings, #1973):
+ *    the pay date's slot k = floor((pay date - 1 March of its tax year) / 7 or 14) + 1 (payDaySlot), and the line
+ *    carries C(min(k, P)) - C(min(k - 1, P)), C(x) = round2(monthly x 12 x x / P): cumulative rounding, so 52 weeks
+ *    sum to exactly 12 x monthly, and a 53rd weekly (27th fortnightly) slot carries nil. The item keeps the monthly
+ *    value and the slot (periodValue) and the line warns FRINGE_PERIOD_VALUE_UNVERIFIED: UNVERIFIED.
+ *    ACCEPTED LIMITS (coordinator ruling B, #1973): the slot is the calendar's, not the employee's, so a starter whose
+ *    first pay day is slot 53 (27) gets nil that period; a pay weekday moved by more than a week mid-year can repeat
+ *    or skip one slot.
  *  - A 3701 or 38xx component row is already the period's amount: an amount entered for a weekly employee is the week's.
  *  - A percent-of-RFI row is a rate, not an amount: rfi.costPercentOfRfi costs it on the line's own RFI (that week's or
  *    fortnight's RFI-flagged earnings), so it follows the period's pay with no conversion here.
@@ -38,7 +44,11 @@
 import { normaliseSarsCode } from './payeAnnualPayment';
 import { markNonCashEmployerBenefits } from './employerContributions';
 import { periodsInYear } from './annualisationFactor';
+import { PERIOD_DAYS } from './payFrequencyPeriods';
 import type { EmployeeComponent, PayFrequency, PayrollComponent, PayrollPeriod } from './payrollTypes';
+
+/** How a line is paid, for its vehicle (FW1): monthly, or weekly / fortnightly with the run's pay date (payDateOf). */
+export type FringeCadence = { frequency: 'monthly' } | { frequency: Exclude<PayFrequency, 'monthly'>; payDate: string };
 
 export type FringeKind = 'company_vehicle' | 'travel_allowance' | 'medical_gross_up';
 
@@ -81,13 +91,30 @@ export function vehicleMonthlyBenefit(determinedValue: number, maintenancePlan: 
   return round2(determinedValue * (maintenancePlan ? VEHICLE_BENEFIT_RATE_MAINTENANCE_PLAN : VEHICLE_BENEFIT_RATE));
 }
 
-/** The line warning on a weekly or fortnightly vehicle value (monthly x 12 / P): SARS states no per-period figure. */
+/** The line warning on a weekly or fortnightly vehicle value (monthly x 12 / P a slot): SARS states no per-period figure. */
 export const FRINGE_PERIOD_VALUE_UNVERIFIED = 'FRINGE_PERIOD_VALUE_UNVERIFIED';
 
-/** The vehicle benefit for one pay period: the monthly value (para 7(4)(a)) x 12 / P; monthly unchanged. UNVERIFIED off monthly. */
-export function vehiclePeriodBenefit(determinedValue: number, maintenancePlan: boolean, frequency: PayFrequency): number {
+/** The pay date's slot in its tax year (1 March to end February): floor(days since 1 March / 7 or 14) + 1. */
+export function payDaySlot(frequency: Exclude<PayFrequency, 'monthly'>, payDate: string): number {
+  const year = Number(payDate.slice(0, 4)) - (Number(payDate.slice(5, 7)) < 3 ? 1 : 0);
+  return Math.floor((dayNumber(payDate) - dayNumber(`${year}-03-01`)) / PERIOD_DAYS[frequency]) + 1;
+}
+
+/** A weekly / fortnightly vehicle value: the monthly value, its slot k and P (periodValue on the item). */
+export interface VehiclePeriodValue { monthly: number; periodsInYear: number; slot: number }
+
+/**
+ * The vehicle benefit for one pay period. Monthly: the monthly value (para 7(4)(a)). Weekly / fortnightly: slot k of P
+ * carries C(min(k, P)) - C(min(k - 1, P)), C(x) = round2(monthly x 12 x x / P): the year sums to 12 x monthly to the
+ * cent and a slot past P is nil (rulings, #1973). UNVERIFIED off monthly (see the header).
+ */
+export function vehiclePeriodBenefit(determinedValue: number, maintenancePlan: boolean, at: FringeCadence): { amount: number; periodValue?: VehiclePeriodValue } {
   const monthly = vehicleMonthlyBenefit(determinedValue, maintenancePlan);
-  return frequency === 'monthly' ? monthly : round2((monthly * 12) / periodsInYear(frequency));
+  if (at.frequency === 'monthly') return { amount: monthly };
+  const P = periodsInYear(at.frequency);
+  const slot = payDaySlot(at.frequency, at.payDate);
+  const C = (x: number): number => round2((monthly * 12 * Math.min(Math.max(x, 0), P)) / P);
+  return { amount: round2(C(slot) - C(slot - 1)), periodValue: { monthly, periodsInYear: P, slot } };
 }
 
 export function payeInclusionRate(businessUseAtLeast80: boolean): number {
@@ -180,8 +207,8 @@ export function applyFringeBenefits(
   benefits: readonly FringeBenefit[],
   vehicleComponent: PayrollComponent | null,
   period: PayrollPeriod,
-  /** The line's pay frequency (FW1): a weekly / fortnightly vehicle is monthly x 12 / P. Required: no silent monthly. */
-  frequency: PayFrequency,
+  /** How the line is paid (FW1): a weekly / fortnightly vehicle is its pay-day slot's share. Required: no silent monthly. */
+  at: FringeCadence,
 ): EmployeeComponent[] {
   const travel = selectBenefit(benefits, 'travel_allowance', period);
   const rated: RatedComponent[] = components.map((c) =>
@@ -197,12 +224,11 @@ export function applyFringeBenefits(
     if (rated.some((c) => c.component.componentType === 'earning' && normaliseSarsCode(c.component.sarsSourceCode) === VEHICLE_CODE)) {
       throw new FringeBenefitConfigError('A company vehicle is recorded and a 3802 earning is already assigned: remove one, the benefit would be counted twice');
     }
+    const { amount, periodValue } = vehiclePeriodBenefit(v.determinedValue, v.maintenancePlan, at);
     rated.push({
-      component: vehicleComponent,
-      amount: vehiclePeriodBenefit(v.determinedValue, v.maintenancePlan, frequency),
-      isNonCash: true,
+      component: vehicleComponent, amount, isNonCash: true,
       payeInclusionRate: payeInclusionRate(v.businessUseAtLeast80),
-      ...(frequency === 'monthly' ? {} : { periodValue: { monthly: vehicleMonthlyBenefit(v.determinedValue, v.maintenancePlan), periodsInYear: periodsInYear(frequency) } }),
+      ...(periodValue ? { periodValue } : {}),
     });
   }
   return markNonCashEmployerBenefits(rated, selectBenefit(benefits, 'medical_gross_up', period) !== undefined);
