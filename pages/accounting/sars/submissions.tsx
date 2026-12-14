@@ -155,7 +155,7 @@ export default function SubmissionsPage() {
 
           {/* Submissions Table */}
           <div className="bg-[var(--ff-bg-secondary)] rounded-lg border border-[var(--ff-border-light)] overflow-hidden">
-            <table className="w-full text-sm">
+            <table className="table-cards w-full text-sm">
               <thead>
                 <tr className="border-b border-[var(--ff-border-light)] text-left text-[var(--ff-text-secondary)]">
                   <th className="px-4 py-3">Type</th>
@@ -170,7 +170,7 @@ export default function SubmissionsPage() {
               <tbody>
                 {loading && (
                   <tr>
-                    <td colSpan={7} className="px-4 py-8 text-center text-[var(--ff-text-tertiary)]">
+                    <td colSpan={7} className="px-4 py-8 max-lg:!py-8 text-center max-lg:!text-center text-[var(--ff-text-tertiary)]">
                       <Loader2 className="h-5 w-5 animate-spin inline mr-2" />
                       Loading filing records...
                     </td>
@@ -178,7 +178,7 @@ export default function SubmissionsPage() {
                 )}
                 {!loading && submissions.length === 0 && (
                   <tr>
-                    <td colSpan={7} className="px-4 py-8 text-center text-[var(--ff-text-tertiary)]">
+                    <td colSpan={7} className="px-4 py-8 max-lg:!py-8 text-center max-lg:!text-center text-[var(--ff-text-tertiary)]">
                       No filing records found. Generate a VAT201 or EMP201 to create your first record.
                     </td>
                   </tr>
@@ -193,23 +193,23 @@ export default function SubmissionsPage() {
                         {sub.formType}
                       </span>
                     </td>
-                    <td className="px-4 py-3 text-[var(--ff-text-primary)]">
+                    <td data-label="Period" className="px-4 py-3 text-[var(--ff-text-primary)]">
                       {formatDate(sub.periodStart)} — {formatDate(sub.periodEnd)}
                     </td>
-                    <td className="px-4 py-3">{submissionStatusBadge(sub.status, sub.efilingChannel)}</td>
-                    <td className="px-4 py-3 text-[var(--ff-text-secondary)] font-mono text-xs">
+                    <td data-label="Status" className="px-4 py-3">{submissionStatusBadge(sub.status, sub.efilingChannel)}</td>
+                    <td data-label="SARS Reference" className="px-4 py-3 text-[var(--ff-text-secondary)] font-mono text-xs">
                       {sub.submissionReference || '—'}
                     </td>
-                    <td className="px-4 py-3 text-[var(--ff-text-secondary)]">
+                    <td data-label="Filed / recorded" className="px-4 py-3 text-[var(--ff-text-secondary)]">
                       {sub.submittedAt ? formatDateTime(sub.submittedAt) : '—'}
                     </td>
-                    <td className="px-4 py-3 text-[var(--ff-text-secondary)]">
+                    <td data-label="Created" className="px-4 py-3 text-[var(--ff-text-secondary)]">
                       {formatDate(sub.createdAt)}
                     </td>
-                    <td className="px-4 py-3">
+                    <td data-label="Actions" className="px-4 py-3">
                       <button
                         onClick={() => viewDetail(sub.id)}
-                        className="inline-flex items-center gap-1 px-2 py-1 rounded text-xs text-teal-500 hover:text-teal-400 hover:bg-teal-500/10"
+                        className="inline-flex items-center gap-1 px-2 py-1 max-lg:min-h-11 max-lg:px-3 rounded text-xs text-teal-500 hover:text-teal-400 hover:bg-teal-500/10"
                       >
                         <Eye className="h-3 w-3" /> View
                       </button>
