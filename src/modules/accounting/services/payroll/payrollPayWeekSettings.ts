@@ -5,8 +5,12 @@
  * THE LOCK. A final (payRunFinalSql) regular weekly or fortnightly run paid in this tax year or later fixes the week:
  *   - the start day and the pay day, once any such weekly or fortnightly run is final;
  *   - the fortnight anchor, once a fortnightly one is (a first anchor may still be set beside final weekly runs).
- * A change to a fixed setting is 409 PAY_WEEK_LOCKED, judged under the company's payroll-approval lock (the one
- * approvePayrollRun takes) before any write, so no run is approved between the check and the write.
+ * OPEN RUNS (FW1 review, #1973). A regular weekly or fortnightly run that is not final and not cancelled, of any tax
+ * year, also holds the start day and pay day (and a fortnightly one the anchor): its pay date is already fixed, so a
+ * one-day move of the pay weekday mixed with it repeats or skips a vehicle pay-day slot (fringeBenefits.payDaySlot).
+ * That covers finishing last tax year's runs after 1 March. Approve or delete the run first.
+ * A change to a fixed or held setting is 409 PAY_WEEK_LOCKED, judged under the company's payroll-approval lock (the one
+ * approvePayrollRun takes) before any write, so no run is approved or created between the check and the write.
  * "This tax year" is the SA tax year (1 March - end February) of today in Johannesburg.
  *
  * Each change writes one audit_log `update` row (one field entry per setting that moved); an unchanged value writes
@@ -19,6 +23,7 @@ import { logAuditOrThrow } from '@/modules/accounting/services/core/auditTrailSe
 import { lockCompanyPayrollForComponentChange } from './payrollCompanyLock';
 import { payRunFinalSql } from './payRunFinalSql';
 import { dateColumnOf } from './payrollFrequency';
+import { taxYearStartOf } from './payFrequencyPeriods';
 import { DEFAULT_PAY_WEEK, dayName, type PayWeekSettings } from './payrollPayWeek';
 import type { EmployeeEmailActor } from './payrollEmployeeEmail';
 
@@ -29,8 +34,10 @@ export interface PayWeekState extends PayWeekSettings {
 
 export class PayWeekLockedError extends Error {
   readonly code = 'PAY_WEEK_LOCKED';
-  constructor(what: string) {
-    super(`The ${what} is locked for this tax year because an approved weekly or fortnightly run uses it. You can change it from 1 March.`);
+  constructor(what: string, open = false) {
+    super(open
+      ? `The ${what} cannot change while a weekly or fortnightly run is not yet approved: its pay date is already set. Approve or delete that run first.`
+      : `The ${what} is locked for this tax year because an approved weekly or fortnightly run uses it. You can change it from 1 March.`);
     this.name = 'PayWeekLockedError';
   }
 }
@@ -38,11 +45,8 @@ export class PayWeekLockedError extends Error {
 /** Today in Johannesburg, 'YYYY-MM-DD'. */
 export const todaySast = (): string => todayInSast();
 
-/** 1 March of the SA tax year that holds `day` ('YYYY-MM-DD'). */
-export function taxYearStartOf(day: string): string {
-  const y = Number(day.slice(0, 4));
-  return Number(day.slice(5, 7)) >= 3 ? `${y}-03-01` : `${y - 1}-03-01`;
-}
+/** 1 March of the SA tax year that holds `day` ('YYYY-MM-DD'): payFrequencyPeriods' (pure, so fringeBenefits can share it). */
+export { taxYearStartOf };
 
 const settingsOf = (r: DbRow | undefined): PayWeekSettings => (r ? {
   payWeekStartDow: Number(r.pay_week_start_dow), payWeekday: Number(r.pay_weekday), fortnightAnchor: dateColumnOf(r.fortnight_anchor),
@@ -55,6 +59,17 @@ async function lockedFor(db: TxSql, companyId: string, today: string): Promise<P
      WHERE h.company_id = ${companyId}::uuid AND h.run_kind = 'regular' AND h.pay_frequency IN ('weekly', 'fortnightly')
        AND ${sql.unsafe(payRunFinalSql('h'))}
        AND COALESCE(h.run_date::date, h.period_end) >= ${taxYearStartOf(today)}::date
+  `) as DbRow[];
+  return { week: rows[0]?.week === true, anchor: rows[0]?.anchor === true };
+}
+
+/** Held by an open (not final, not cancelled) regular weekly or fortnightly run of any tax year: see OPEN RUNS. */
+async function heldByOpenRuns(db: TxSql, companyId: string): Promise<PayWeekState['locked']> {
+  const rows = (await db`
+    SELECT bool_or(true) AS week, bool_or(h.pay_frequency = 'fortnightly') AS anchor
+      FROM payroll_run_headers h
+     WHERE h.company_id = ${companyId}::uuid AND h.run_kind = 'regular' AND h.pay_frequency IN ('weekly', 'fortnightly')
+       AND h.status <> 'cancelled' AND NOT ${sql.unsafe(payRunFinalSql('h'))}
   `) as DbRow[];
   return { week: rows[0]?.week === true, anchor: rows[0]?.anchor === true };
 }
@@ -90,6 +105,9 @@ export async function setPayWeekSettings(
     const locked = await lockedFor(tx, companyId, today);
     if (locked.week && moved.some(([k]) => k !== 'fortnightAnchor')) throw new PayWeekLockedError('pay week');
     if (locked.anchor && moved.some(([k]) => k === 'fortnightAnchor')) throw new PayWeekLockedError('fortnight start');
+    const held = await heldByOpenRuns(tx, companyId);
+    if (held.week && moved.some(([k]) => k !== 'fortnightAnchor')) throw new PayWeekLockedError('pay week', true);
+    if (held.anchor && moved.some(([k]) => k === 'fortnightAnchor')) throw new PayWeekLockedError('fortnight start', true);
     await tx`
       INSERT INTO payroll_company_settings (company_id, pay_week_start_dow, pay_weekday, fortnight_anchor)
       VALUES (${companyId}::uuid, ${next.payWeekStartDow}, ${next.payWeekday}, ${next.fortnightAnchor}::date)

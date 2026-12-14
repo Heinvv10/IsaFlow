@@ -2,7 +2,8 @@
  * Wave 6 FQd: weekly and fortnightly runs through the real routes (withAuth, app_user, RLS) on two tenants. Claims:
  *  - the pay week: defaults with no row; only an owner or admin sets it; refused input writes nothing; each change is
  *    audited; a final weekly run paid this tax year fixes the start day and pay day (409 PAY_WEEK_LOCKED, nothing
- *    written) but a first fortnight start may still be set; a final fortnightly run fixes the fortnight start;
+ *    written) but a first fortnight start may still be set; a final fortnightly run fixes the fortnight start; an open
+ *    (not final) weekly run holds the start day and pay day too (409, nothing written; FW1 #1973);
  *  - a run per period: the period must start on the pay-week day (400, no row); the row carries the period dates, the
  *    pay date as run_date and the pay date's month; the same period again and an overlapping one are 409 with no row;
  *    a fortnight needs the fortnight start (400);
@@ -42,6 +43,15 @@ const putFreq = (r: R, id: string, body: unknown, o: Opts = {}) =>
 const runCount = async (r: R) => Number((await r.pool.query('SELECT count(*) FROM payroll_run_headers WHERE company_id = $1', [r.company])).rows[0]!.count);
 const settingsRow = async (r: R) => (await r.pool.query(
   'SELECT pay_week_start_dow, pay_weekday, fortnight_anchor::text AS anchor FROM payroll_company_settings WHERE company_id = $1', [r.company])).rows[0];
+async function weekByHand(r: R, startDow: number, payWeekday: number): Promise<void> {
+  const c = await r.pool.connect();
+  try {
+    await c.query('BEGIN');
+    await c.query("SELECT set_config('request.jwt.claims', json_build_object('sub', $1::text)::text, true)", [r.admin]);
+    await c.query('UPDATE payroll_company_settings SET pay_week_start_dow = $2, pay_weekday = $3 WHERE company_id = $1', [r.company, startDow, payWeekday]);
+    await c.query('COMMIT');
+  } catch (err) { await c.query('ROLLBACK'); throw err; } finally { c.release(); }
+}
 const freqOf = async (r: R, id: string) => (await r.pool.query('SELECT pay_frequency FROM payroll_employees WHERE id = $1', [id])).rows[0]!.pay_frequency;
 const makeFinal = (r: R, id: string) => r.pool.query(
   "UPDATE payroll_run_headers SET status = 'approved', approved_at = now() WHERE id = $1", [id]);
@@ -112,17 +122,22 @@ describe('a weekly run per period', () => {
     expect(res.body.data).toMatchObject({ payFrequency: 'weekly', periodStart: MON, periodEnd: want.periodEnd });
   });
 
-  it('refuses the same period again and an overlapping one (pay week changed), writing no run', async () => {
+  it('refuses the same period again and an overlapping one (pay week changed), writing no run; an open run holds the week', async () => {
     const dup = await create(a, { frequency: 'weekly', periodStart: MON });
     expect([dup.statusCode, dup.body.error?.details?.reason]).toEqual([409, 'PAY_PERIOD_EXISTS']);
     const want = resolveRunPeriod('weekly', MON, DEFAULT_PAY_WEEK);
     expect([dup.body.error?.message, dup.body.error?.details?.runId])
       .toEqual([`The run for Week ${formatDayRange(want.periodStart, want.periodEnd)} already exists.`, weekly]);
-    expect((await putWeek(a, { payWeekStartDow: 3, payWeekday: 1, fortnightAnchor: null })).statusCode).toBe(200);
+    // FW1 (#1973): the open draft holds the week (its pay date is set), so the route refuses the change, writing nothing.
+    const held = await putWeek(a, { payWeekStartDow: 3, payWeekday: 1, fortnightAnchor: null });
+    expect([held.statusCode, held.body.error?.message, await settingsRow(a)]).toEqual([409, expect.stringMatching(/^The pay week cannot change while a weekly/),
+      expect.objectContaining({ pay_week_start_dow: 1, pay_weekday: 5 })]);
+    // The overlap still guards a week changed beside a run: written by hand as the owner (the stamp trigger needs a user).
+    await weekByHand(a, 3, 1);
     const over = await create(a, { frequency: 'weekly', periodStart: WED });
     expect([over.statusCode, over.body.error?.details?.reason]).toEqual([409, 'PAY_PERIOD_OVERLAP']);
     expect(await runCount(a)).toBe(1);
-    expect((await putWeek(a, { payWeekStartDow: 1, payWeekday: 5, fortnightAnchor: null })).statusCode).toBe(200);
+    await weekByHand(a, 1, 5);
   });
 
   it('a final weekly run fixes the start and pay day (409, nothing written); a first fortnight start may still be set', async () => {

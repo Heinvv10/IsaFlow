@@ -72,6 +72,7 @@ export function lineFrequency(employee: PayrollEmployee, period: PayrollPeriod):
 export function lineFringeCadence(employee: PayrollEmployee, period: PayrollPeriod, payDate: string | null): FringeCadence {
   const frequency = lineFrequency(employee, period);
   if (frequency === 'monthly') return { frequency };
+  // Unreachable today: payDateOf falls back to period.end and createPeriodRun always sets run_date; kept as a guard.
   if (!payDate) throw new Error(`A ${frequency} run has no pay date: the vehicle's pay-day slot cannot be placed`);
   return { frequency, payDate };
 }

@@ -39,6 +39,12 @@ export function dayNumber(iso: string): number {
   return Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3])) / DAY_MS;
 }
 
+/** 1 March of the SA tax year (1 March - end February) that holds `day` ('YYYY-MM-DD'). Pure; payrollPayWeekSettings re-exports it. */
+export function taxYearStartOf(day: string): string {
+  const y = Number(day.slice(0, 4));
+  return Number(day.slice(5, 7)) >= 3 ? `${y}-03-01` : `${y - 1}-03-01`;
+}
+
 export function isoOfDay(day: number): string {
   return new Date(day * DAY_MS).toISOString().slice(0, 10);
 }

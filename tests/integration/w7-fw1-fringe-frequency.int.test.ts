@@ -10,7 +10,9 @@
  *    neither tenant's run reads the other's rows;
  *  - a 3801 component is still refused on a weekly employee (FW2), and the refused write leaves no row; a frequency change
  *    to weekly with a vehicle row is allowed, with a 3801 row refused;
- *  - a fringe benefit change is judged against a paid weekly run's own days, not its EMP201 month.
+ *  - a fringe benefit change is judged against a paid weekly run's own days, not its EMP201 month;
+ *  - an open (not final) weekly run, even last tax year's, holds the pay week and an open fortnightly run the anchor: a
+ *    one-day pay weekday move beside it would repeat or skip a vehicle pay-day slot (review #1973 L-a).
  * Each case runs in its own transaction and rolls back (w6-fqb1.helpers twoRunsInMonth).
  */
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -23,6 +25,7 @@ import { createFringeBenefit } from '@/modules/accounting/services/payroll/fring
 import { assignComponentToEmployee } from '@/modules/accounting/services/payroll/payrollEmployeeComponentService';
 import { setEmployeePayFrequency } from '@/modules/accounting/services/payroll/payrollEmployeePayFrequency';
 import { PAYROLL_CALCULATION_VERSION } from '@/modules/accounting/services/payroll/payrollCalculationVersion';
+import { setPayWeekSettings } from '@/modules/accounting/services/payroll/payrollPayWeekSettings';
 
 assertDisposable();
 const pool = new Pool({ connectionString: process.env.DATABASE_URL, max: 4 });
@@ -148,5 +151,36 @@ describe('FW1: weekly and fortnightly lines cost fringe benefits', () => {
     expect(got.afterInside).toBe(0);
     expect(got.later).toBe('written');
     expect(got.afterLater).toBe(1);
+  });
+
+  it('an open weekly run of last tax year holds the pay weekday; an open fortnightly run holds the anchor (nothing written); a cancelled run holds nothing', async () => {
+    const got = await twoRunsInMonth(pool, A, async (cl) => { c = cl; }, async () => {
+      const TODAY = '2026-03-05';
+      // The settings stamp trigger needs a session user, as withAuth sets it.
+      await c.query("SELECT set_config('request.jwt.claims', json_build_object('sub', $1::text)::text, true)", [A.user]);
+      const week = (payWeekday: number, fortnightAnchor: string | null = null) =>
+        refused(setPayWeekSettings(A.company, { payWeekStartDow: 1, payWeekday, fortnightAnchor }, actor(A), TODAY));
+      const settings = async () => (await c.query('SELECT count(*)::int AS n FROM payroll_company_settings WHERE company_id = $1', [A.company])).rows[0].n;
+      // Last tax year's last week (paid Sunday 2026-02-22), still a draft after 1 March.
+      const old = await weeklyRun(c, A, ['2026-02-16', '2026-02-22'], 2);
+      const oneDay = await week(6);
+      const anchorBesideWeekly = await week(5, '2026-03-02');
+      await c.query(`UPDATE payroll_run_headers SET status = 'cancelled' WHERE id = $1`, [old]);
+      const fortnight = String((await c.query(
+        `INSERT INTO payroll_run_headers (company_id, period_month, period_year, status, pay_frequency, period_start, period_end)
+         VALUES ($1, 3, 2026, 'calculated', 'fortnightly', '2026-03-02', '2026-03-15') RETURNING id`, [A.company])).rows[0].id);
+      const anchorHeld = await week(5, '2026-03-09');
+      const weekHeld = await week(4, '2026-03-02');
+      const rowsWhileHeld = await settings();
+      await c.query(`UPDATE payroll_run_headers SET status = 'cancelled' WHERE id = $1`, [fortnight]);
+      const afterCancel = await week(4, '2026-03-09');
+      return { oneDay, anchorBesideWeekly, anchorHeld, weekHeld, rowsWhileHeld, afterCancel };
+    });
+    const open = (what: string) => `PayWeekLockedError: The ${what} cannot change while a weekly or fortnightly run is not yet `
+      + 'approved: its pay date is already set. Approve or delete that run first.';
+    expect(got, JSON.stringify(got)).toEqual({
+      oneDay: open('pay week'), anchorBesideWeekly: 'written', anchorHeld: open('fortnight start'), weekHeld: open('pay week'),
+      rowsWhileHeld: 1, afterCancel: 'written',
+    });
   });
 });

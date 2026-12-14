@@ -32,8 +32,10 @@
  *    sum to exactly 12 x monthly, and a 53rd weekly (27th fortnightly) slot carries nil. The item keeps the monthly
  *    value and the slot (periodValue) and the line warns FRINGE_PERIOD_VALUE_UNVERIFIED: UNVERIFIED.
  *    ACCEPTED LIMITS (coordinator ruling B, #1973): the slot is the calendar's, not the employee's, so a starter whose
- *    first pay day is slot 53 (27) gets nil that period; a pay weekday moved by more than a week mid-year can repeat
- *    or skip one slot.
+ *    first pay day is slot 53 (27) gets nil that period (no WEEK_53_PAY_DAY warning: the calendar's slot 53 is not the
+ *    employee's 53rd pay day). A pay weekday moved by even ONE day mid-year can repeat or skip a slot (Sundays to
+ *    30 Aug 2026, then Saturdays: 53 pay days carry 171 230.77 on R400 000, not 168 000), so setPayWeekSettings refuses
+ *    the move while a final run of this tax year or any open weekly or fortnightly run exists (payrollPayWeekSettings).
  *  - A 3701 or 38xx component row is already the period's amount: an amount entered for a weekly employee is the week's.
  *  - A percent-of-RFI row is a rate, not an amount: rfi.costPercentOfRfi costs it on the line's own RFI (that week's or
  *    fortnight's RFI-flagged earnings), so it follows the period's pay with no conversion here.
@@ -44,7 +46,7 @@
 import { normaliseSarsCode } from './payeAnnualPayment';
 import { markNonCashEmployerBenefits } from './employerContributions';
 import { periodsInYear } from './annualisationFactor';
-import { PERIOD_DAYS } from './payFrequencyPeriods';
+import { dayNumber, PERIOD_DAYS, taxYearStartOf } from './payFrequencyPeriods';
 import type { EmployeeComponent, PayFrequency, PayrollComponent, PayrollPeriod } from './payrollTypes';
 
 /** How a line is paid, for its vehicle (FW1): monthly, or weekly / fortnightly with the run's pay date (payDateOf). */
@@ -96,8 +98,7 @@ export const FRINGE_PERIOD_VALUE_UNVERIFIED = 'FRINGE_PERIOD_VALUE_UNVERIFIED';
 
 /** The pay date's slot in its tax year (1 March to end February): floor(days since 1 March / 7 or 14) + 1. */
 export function payDaySlot(frequency: Exclude<PayFrequency, 'monthly'>, payDate: string): number {
-  const year = Number(payDate.slice(0, 4)) - (Number(payDate.slice(5, 7)) < 3 ? 1 : 0);
-  return Math.floor((dayNumber(payDate) - dayNumber(`${year}-03-01`)) / PERIOD_DAYS[frequency]) + 1;
+  return Math.floor((dayNumber(payDate) - dayNumber(taxYearStartOf(payDate))) / PERIOD_DAYS[frequency]) + 1;
 }
 
 /** A weekly / fortnightly vehicle value: the monthly value, its slot k and P (periodValue on the item). */
@@ -136,7 +137,6 @@ export function includedInPaye(amount: number, share: number): number {
 }
 
 const ymd = (y: number, m: number, d: number): string => `${y}-${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
-const dayNumber = (iso: string): number => Math.floor(Date.parse(`${iso}T00:00:00Z`) / 86_400_000);
 
 /** The days a run reads: its own dates (weekly, fortnightly), else its calendar month. */
 function periodBounds(period: PayrollPeriod): { first: string; end: string; days: number } {
