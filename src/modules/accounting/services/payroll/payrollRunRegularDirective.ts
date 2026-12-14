@@ -43,15 +43,20 @@ function toDirective(r: DbRow): RegularPayDirective | null {
   return null;
 }
 
-/** By employee id (see the header). `runId` names the run whose pay date judges; without it, the period's last day. */
+/**
+ * By employee id (see the header). `runId` names the run whose pay date judges; without it, the period's last day. The
+ * period is the run's own dates when it has them (a weekly or fortnightly run, wave 7 FW2), else its calendar month: a
+ * directive starting on the second Monday of a month is partial for that week, and fully in force for the weeks after.
+ */
 export async function loadRegularPayDirectives(
   companyId: string, employeeIds: string[], period: PayrollPeriod, runId: string | null = null,
 ): Promise<Map<string, LoadedState>> {
   if (employeeIds.length === 0) return new Map();
   const rows = (await sql`
     WITH b AS (
-      SELECT make_date(${period.year}::int, ${period.month}::int, 1) AS first_day,
-             (make_date(${period.year}::int, ${period.month}::int, 1) + INTERVAL '1 month - 1 day')::date AS last_day
+      -- A weekly or fortnightly run's own dates (wave 7 FW2), else its calendar month.
+      SELECT COALESCE(${period.start ?? null}::date, make_date(${period.year}::int, ${period.month}::int, 1)) AS first_day,
+             COALESCE(${period.end ?? null}::date, (make_date(${period.year}::int, ${period.month}::int, 1) + INTERVAL '1 month - 1 day')::date) AS last_day
     ), p AS (
       SELECT b.first_day, b.last_day, (b.first_day - 1) AS prev_last_day,
              COALESCE((SELECT h.run_date FROM payroll_run_headers h WHERE h.id = ${runId}::uuid AND h.company_id = ${companyId}::uuid), b.last_day) AS judge
@@ -113,6 +118,7 @@ export async function regularDirectiveRefusal(companyId: string, runId: string):
     WHERE company_id = ${companyId}::uuid AND employee_id = ANY(${ids}::uuid[]) AND directive_type = ANY(${types()}::text[])
     ORDER BY id FOR SHARE
   `);
+  // Only what is in force on the run's judge date decides here, so the period's bounds (month or week) do not matter.
   const now = await loadRegularPayDirectives(companyId, ids, { year: Number(lines[0]!.period_year), month: Number(lines[0]!.period_month) }, runId);
   const named = (pick: (s: LoadedState) => boolean) => lines.filter(l => { const s = now.get(String(l.employee_id)); return s != null && pick(s); });
   const overlap = named(s => s.overlapping.length > 1);

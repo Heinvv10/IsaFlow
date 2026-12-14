@@ -57,6 +57,11 @@ const EXPECTED_CASE_IDS = [
   'fw1-weekly-travel-3701-80pct-taxed',
   'fw1-weekly-vehicle-3802-35pct-80pct-taxed',
   'fw1-weekly-vehicle-slot-53-nil', // #1973 rulings: the 53rd weekly pay day carries no vehicle value
+  // FW2 (wave 7): regular-pay directives and loans on weekly / fortnightly lines, hand-computed (oracle-w7-fw2-diff.md).
+  'fw2-fortnightly-irp3b-27th',
+  'fw2-fortnightly-irp3b-30pct-with-ra',
+  'fw2-weekly-irp3b-20pct',
+  'fw2-weekly-irp3b-week-53',
   'g21-annual-bonus-statutory-table',
   'ga-emolument-attachment-capped-25pct',
   'ga-maintenance-outside-cap',

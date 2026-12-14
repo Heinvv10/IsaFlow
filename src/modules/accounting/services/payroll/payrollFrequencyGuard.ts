@@ -73,7 +73,8 @@ export async function unsupportedTerms(companyId: string, employeeIds: string[],
           ON pl.employee_id = p.id AND pl.company_id = ${companyId}::uuid AND pl.status = 'active') AS loans,
       (SELECT array_agg(DISTINCT p.employee_number) FROM people p JOIN tax_directives d
           ON d.employee_id = p.id AND d.company_id = ${companyId}::uuid AND d.status = 'approved'
-         AND d.directive_type IN ('fixed_percentage', 'fixed_amount') AND d.effective_date <= ${to}::date
+         -- FW2: an IRP3(b) percentage applies to the period's remuneration (G21 p. 15), costed at any frequency.
+         AND d.directive_type = 'fixed_amount' AND d.effective_date <= ${to}::date
          AND (d.expiry_date IS NULL OR d.expiry_date >= ${from}::date)) AS directives
   `) as DbRow[];
   return rows[0] ?? {};
@@ -86,7 +87,7 @@ function termsReasons(row: DbRow, frequency: string): RunKindReason[] {
   };
   say('a 3801 low-interest loan benefit component', row.loan_benefit);
   say('an active loan', row.loans);
-  say('a regular-pay tax directive (IRP3(b) or IRP3(c))', row.directives);
+  say('a fixed-amount tax directive (IRP3(c))', row.directives);
   return reasons;
 }
 
