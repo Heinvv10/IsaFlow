@@ -81,7 +81,7 @@ approver's); a refusal there fails and says the approver vars cannot help.
   real guard.
 - GoTrue for dev is the dev stack's OWN (`/home/hein/isaflow-dev-supabase`, Kong :7791, its own
   auth DB and JWT secret), pinned as `EXPECTED_GOTRUE_URL`; the provisioner refuses any other,
-  production's shared one (:7770) included. Slot users exist only in the dev stack. The dev
+  production's shared one (:7770) included. New slot users are created only in the dev stack; older ones may still sit in production's GoTrue (no production membership) until someone deletes them. The dev
   app holds `GOTRUE_SERVICE_ROLE_KEY` for it; `SUPABASE_SERVICE_ROLE_KEY` stays the shared
   stack's, for storage (not yet separated).
 - Setup data only, never transactions: the payroll spec needs 2027-02 empty.

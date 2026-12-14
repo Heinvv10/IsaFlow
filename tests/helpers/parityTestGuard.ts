@@ -5,7 +5,8 @@
  * the IsaFlow Supabase stack (ports 7770-7776) and not the DATABASE_URL server.
  */
 const LOOPBACK = new Set(['127.0.0.1', 'localhost', '::1', '[::1]']);
-const STACK_PORTS = [7770, 7771, 7772, 7773, 7774, 7775, 7776];
+// 7791/7792: the dev auth stack's Kong and Postgres (isaflow-dev-supabase).
+const STACK_PORTS = [7770, 7771, 7772, 7773, 7774, 7775, 7776, 7791, 7792];
 
 function hostPort(raw: string): { host: string; port: number } | null {
   try {

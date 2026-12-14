@@ -75,6 +75,12 @@ describe('the /auth/v1 proxy origin', () => {
     vi.stubEnv('GOTRUE_PROXY_ORIGIN', 'http://dev-gotrue.test:7791');
     expect(await dest()).toBe('http://dev-gotrue.test:7791/auth/v1/:path*');
   });
+  it('defaults to GOTRUE_URL without its path in dev, so an unset origin does not fall back to production\'s GoTrue', async () => {
+    vi.stubEnv('NODE_ENV', 'development');
+    vi.stubEnv('GOTRUE_PROXY_ORIGIN', '');
+    vi.stubEnv('GOTRUE_URL', 'http://dev-gotrue.test:7791/auth/v1');
+    expect(await dest()).toBe('http://dev-gotrue.test:7791/auth/v1/:path*');
+  });
   it('is ignored by a production build, so a dev .env.local in the build tree cannot redirect it', async () => {
     vi.stubEnv('NODE_ENV', 'production');
     vi.stubEnv('GOTRUE_PROXY_ORIGIN', 'http://dev-gotrue.test:7791');

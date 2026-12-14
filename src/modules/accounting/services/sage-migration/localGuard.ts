@@ -12,7 +12,8 @@
  */
 import { parse } from 'pg-connection-string';
 
-const SUPABASE_STACK_PORTS = new Set(['7770', '7771', '7772', '7773', '7774', '7775', '7776']);
+// 7791/7792: the dev auth stack's Kong and Postgres (isaflow-dev-supabase).
+const SUPABASE_STACK_PORTS = new Set(['7770', '7771', '7772', '7773', '7774', '7775', '7776', '7791', '7792']);
 const ALLOWED_DB = /^(isaflow_schema_fixture|isaflow_test|isaflow_sagemig_[a-z0-9_]+)$/;
 const URL_ENV_NAMES = ['DATABASE_URL', 'SERVICE_DATABASE_URL', 'PLATFORM_ADMIN_DATABASE_URL', 'MIGRATION_ADMIN_DATABASE_URL'] as const;
 

@@ -23,7 +23,8 @@
 import { parse } from 'pg-connection-string';
 
 /** The IsaFlow Supabase stack's published ports on velo-server — never a fixture. */
-const SUPABASE_STACK_PORTS = new Set(['7770', '7771', '7772', '7773', '7774', '7775', '7776']);
+// 7791/7792: the dev auth stack's Kong and Postgres (isaflow-dev-supabase).
+const SUPABASE_STACK_PORTS = new Set(['7770', '7771', '7772', '7773', '7774', '7775', '7776', '7791', '7792']);
 
 /** Why `raw` is not a local fixture database pg would open, or null when it is. */
 export function fixtureDbUrlProblem(raw: string | undefined, allowedDbs: readonly string[]): string | null {

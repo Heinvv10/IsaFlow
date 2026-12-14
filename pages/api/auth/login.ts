@@ -66,7 +66,7 @@ const handler: NextApiHandler = async (req, res) => {
   // A QA/test login on a server that is not dev/CI is refused as a wrong password (no standing is revealed), and counts as one.
   if (qaLoginRefused(cleanEmail) || qaLoginRefused(token.user.email ?? '')) {
     await recordFailure(cleanEmail, ip);
-    log.warn('login refused: QA account on a non-test server', { userId: token.user.id, ip }, 'Auth');
+    log.warn('login refused: QA account, and not every *DATABASE_URL of this server names isaflow_dev or isaflow_golden', { userId: token.user.id, ip }, 'Auth');
     return res.status(401).json({ success: false, error: { ...QA_LOGIN_REFUSED } });
   }
 
