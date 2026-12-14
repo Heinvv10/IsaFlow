@@ -21,6 +21,7 @@ import {
   deleteSalesOrder,
 } from '@/modules/accounting/services/ar/salesOrderService';
 import { LineValidationError } from '@/modules/accounting/services/ar/quoteService';
+import { InvoiceLineVatRefusal, InvoiceVatNotRegisteredRefusal } from '@/modules/accounting/services/ar/invoiceLineVatTypes';
 
 async function handler(req: AuthenticatedNextApiRequest, res: NextApiResponse) {
   const { companyId } = req as CompanyAuthedRequest;
@@ -49,6 +50,8 @@ async function handler(req: AuthenticatedNextApiRequest, res: NextApiResponse) {
     } catch (err) {
       if (err instanceof LineValidationError) return apiResponse.badRequest(res, err.message);
       if (err instanceof CustomerNotInCompanyError) return apiResponse.badRequest(res, err.message);
+      // Migration 1063: a line's VAT type refused (salesOrderLineVat), before any write.
+      if (err instanceof InvoiceLineVatRefusal || err instanceof InvoiceVatNotRegisteredRefusal) return apiResponse.badRequest(res, err.message, { code: err.code });
       throw err;
     }
   }
@@ -63,6 +66,8 @@ async function handler(req: AuthenticatedNextApiRequest, res: NextApiResponse) {
     } catch (err) {
       if (err instanceof LineValidationError) return apiResponse.badRequest(res, err.message);
       if (err instanceof CustomerNotInCompanyError) return apiResponse.badRequest(res, err.message);
+      // Migration 1063: a line's VAT type refused (salesOrderLineVat), before any write.
+      if (err instanceof InvoiceLineVatRefusal || err instanceof InvoiceVatNotRegisteredRefusal) return apiResponse.badRequest(res, err.message, { code: err.code });
       throw err;
     }
   }

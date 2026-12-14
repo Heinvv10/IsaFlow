@@ -9,7 +9,8 @@ import { sql } from '@/lib/neon';
 import type { DbRow } from '@/lib/neon';
 import { log } from '@/lib/logger';
 import { assertCustomerInCompany } from '../core/contactDirectoryService';
-import { calcTotals, getSalesOrder, type SalesOrder, type SalesOrderInput } from './salesOrderService';
+import { getSalesOrder, insertOrderItems, type SalesOrder, type SalesOrderInput } from './salesOrderService';
+import { priceSalesOrderItems } from './salesOrderLineVat';
 import { withSourceEditorStamp } from './sourceContentEditor';
 
 type Row = DbRow;
@@ -24,7 +25,14 @@ export async function updateSalesOrder(
   const existing = await getSalesOrder(companyId, id);
   if (!existing || existing.status !== 'draft') return null;
   await assertCustomerInCompany(companyId, input.customer_id);
-  const { subtotal, taxAmount, totalAmount } = calcTotals(input.items);
+  // Migration 1063 (salesOrderLineVat): every line priced at the order's date, a line sent without a type keeping its
+  // stored match's; an edit that leaves the lines as stored keeps them and their figures. Refused before any write.
+  const orderDate = input.order_date || existing.orderDate;
+  const priced = await priceSalesOrderItems(companyId, {
+    customerId: input.customer_id || existing.customerId, orderDate, items: input.items,
+    amountsAre: input.amounts_are ?? existing.amountsAre, stored: existing,
+  });
+  const { subtotal, tax, total, taxRate, amountsAre } = priced.header;
 
   // The row count decides whether the lines may be rewritten. The header UPDATE
   // has always been predicated on 'draft', but its count was discarded and the
@@ -36,10 +44,10 @@ export async function updateSalesOrder(
   const claimed = (await sql`
     UPDATE customer_sales_orders SET
       customer_id = ${input.customer_id || existing.customerId},
-      order_date = ${input.order_date || existing.orderDate},
+      order_date = ${orderDate},
       delivery_date = ${input.delivery_date || null},
       reference = ${input.reference || null},
-      subtotal = ${subtotal}, tax_amount = ${taxAmount}, total_amount = ${totalAmount},
+      subtotal = ${subtotal}, tax_amount = ${tax}, total_amount = ${total}, tax_rate = ${taxRate}, amounts_are = ${amountsAre},
       notes = ${input.notes || null}, internal_notes = ${input.internal_notes || null},
       updated_at = NOW()
     WHERE id = ${id}::UUID AND company_id = ${companyId}::UUID AND status = 'draft'
@@ -49,19 +57,7 @@ export async function updateSalesOrder(
 
   // Parent-verified: getSalesOrder(companyId, id) at the top of this function early-returns null for cross-tenant ids, so this sales_order_id is tenant-owned.
   await sql`DELETE FROM customer_sales_order_items WHERE sales_order_id = ${id}::UUID`;
-  for (let i = 0; i < input.items.length; i++) {
-    const item = input.items[i];
-    if (!item) continue;
-    const lineTotal = Math.round(item.quantity * item.unit_price * 100) / 100;
-    await sql`
-      INSERT INTO customer_sales_order_items (
-        sales_order_id, line_number, description, quantity, unit_price, tax_rate, line_total
-      ) VALUES (
-        ${id}::UUID, ${i + 1}, ${item.description}, ${item.quantity},
-        ${item.unit_price}, ${item.tax_rate ?? 15}, ${lineTotal}
-      )
-    `;
-  }
+  await insertOrderItems(id, input.items, priced);
   log.info('Sales order updated', { id });
   return getSalesOrder(companyId, id);
   });

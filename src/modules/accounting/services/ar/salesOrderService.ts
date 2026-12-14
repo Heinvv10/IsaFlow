@@ -6,9 +6,9 @@
 import { sql } from '@/lib/neon';
 import type { DbRow } from '@/lib/neon';
 import { log } from '@/lib/logger';
-import { LineValidationError } from './quoteService';
-import { shownPosition } from '@/lib/lineNumbers';
+import { fmtDate } from '@/lib/fmtDate';
 import { assertCustomerInCompany } from '../core/contactDirectoryService';
+import { priceSalesOrderItems, type PricedSalesOrder } from './salesOrderLineVat';
 
 // Re-export workflow functions for backward compatibility
 export { confirmSalesOrder, convertSalesOrderToInvoice } from './salesOrderWorkflowService';
@@ -25,7 +25,11 @@ export interface SalesOrderItem {
   quantity: number;
   unitPrice: number;
   taxRate: number;
+  /** The line's NET. */
   lineTotal: number;
+  /** Migration 1063: the line's VAT type and the VAT it charges; both null on a legacy (or no-VAT) line. */
+  vatType: string | null;
+  taxAmount: number | null;
 }
 
 export interface SalesOrder {
@@ -40,6 +44,10 @@ export interface SalesOrder {
   subtotal: number;
   taxAmount: number;
   totalAmount: number;
+  /** The highest line rate (a legacy order: the column default 15). */
+  taxRate: number;
+  /** Migration 1063: how the unit prices were entered; null on a legacy order (reads exclusive). */
+  amountsAre: 'exclusive' | 'inclusive' | null;
   notes: string | null;
   internalNotes: string | null;
   createdAt: string;
@@ -61,8 +69,14 @@ export interface SalesOrderInput {
   reference?: string;
   notes?: string;
   internal_notes?: string;
-  /** lineNo: the line's number on the form, when it drops blank lines before sending (see lib/lineNumbers). */
-  items: { description: string; quantity: number; unit_price: number; tax_rate?: number; lineNo?: number }[];
+  /** 'exclusive' (default; an edit: the stored mode) | 'inclusive' (salesOrderLineVat). */
+  amounts_are?: unknown;
+  /**
+   * lineNo: the line's number on the form, when it drops blank lines before sending (see lib/lineNumbers). Per line
+   * `vat_type` (standard | zero_rated | exempt) or the LEGACY `tax_rate` (the standard rate or 0), never both; on an edit
+   * `id` = the stored line's (salesOrderLineVat).
+   */
+  items: { id?: unknown; description: string; quantity: number; unit_price: number; tax_rate?: number | null; vat_type?: unknown; lineNo?: number }[];
 }
 
 function mapOrder(r: Row): SalesOrder {
@@ -71,13 +85,16 @@ function mapOrder(r: Row): SalesOrder {
     orderNumber: String(r.order_number),
     customerId: r.customer_id != null ? String(r.customer_id) : null,
     customerName: r.customer_name ? String(r.customer_name) : '',
-    orderDate: String(r.order_date),
+    // pg returns DATE as a Date: fmtDate -> YYYY-MM-DD, which an edit and a conversion price by.
+    orderDate: fmtDate(r.order_date),
     deliveryDate: r.delivery_date != null ? String(r.delivery_date) : null,
     reference: r.reference != null ? String(r.reference) : null,
     status: String(r.status),
     subtotal: Number(r.subtotal),
     taxAmount: Number(r.tax_amount),
     totalAmount: Number(r.total_amount),
+    taxRate: Number(r.tax_rate ?? 15),
+    amountsAre: r.amounts_are === 'inclusive' || r.amounts_are === 'exclusive' ? r.amounts_are : null,
     notes: r.notes != null ? String(r.notes) : null,
     internalNotes: r.internal_notes != null ? String(r.internal_notes) : null,
     createdAt: String(r.created_at),
@@ -95,6 +112,8 @@ function mapItem(r: Row): SalesOrderItem {
     unitPrice: Number(r.unit_price),
     taxRate: Number(r.tax_rate),
     lineTotal: Number(r.line_total),
+    vatType: r.vat_type != null ? String(r.vat_type) : null,
+    taxAmount: r.tax_amount != null ? Number(r.tax_amount) : null,
   };
 }
 
@@ -113,28 +132,21 @@ async function nextOrderNumber(companyId: string): Promise<string> {
   return `${prefix}${String(num).padStart(5, '0')}`;
 }
 
-export function calcTotals(items: SalesOrderInput['items']) {
-  let subtotal = 0;
-  let taxAmount = 0;
-  // W1 family (P2.1): SO lines convert into invoice lines untouched, so the
-  // same positive-quantity / non-negative-price rule applies here. calcTotals
-  // runs on every create AND update path, making it the single choke point.
-  // A line is named by its position, never its description: this message reaches error capture, and a description is customer text.
-  for (const [i, item] of (items || []).entries()) {
-    if (!(Number(item.quantity) > 0)) throw new LineValidationError(`Line ${shownPosition(item.lineNo, i + 1)}: quantity must be positive`);
-    if (Number(item.unit_price) < 0) throw new LineValidationError(`Line ${shownPosition(item.lineNo, i + 1)}: unit price cannot be negative`);
+/**
+ * The priced lines, in order (migration 1063: vat_type and tax_amount both, or neither on an untyped line). The caller
+ * has verified `orderId` is this company's order (create: just inserted; edit: getSalesOrder + the draft claim).
+ */
+export async function insertOrderItems(orderId: string, items: SalesOrderInput['items'], priced: PricedSalesOrder): Promise<void> {
+  for (const [i, item] of items.entries()) {
+    const p = priced.lines[i]!;
+    await sql`
+      INSERT INTO customer_sales_order_items (
+        sales_order_id, line_number, description, quantity, unit_price, tax_rate, line_total, tax_amount, vat_type
+      ) VALUES (
+        ${orderId}::UUID, ${i + 1}, ${item.description}, ${p.qty}, ${p.price}, ${p.taxRate}, ${p.amount}, ${p.taxAmount}, ${p.vatType}
+      )
+    `;
   }
-  for (const item of items) {
-    const lt = Math.round(item.quantity * item.unit_price * 100) / 100;
-    const lineTax = Math.round(lt * ((item.tax_rate ?? 15) / 100) * 100) / 100;
-    subtotal += lt;
-    taxAmount += lineTax;
-  }
-  return {
-    subtotal: Math.round(subtotal * 100) / 100,
-    taxAmount: Math.round(taxAmount * 100) / 100,
-    totalAmount: Math.round((subtotal + taxAmount) * 100) / 100,
-  };
 }
 
 export async function getSalesOrders(companyId: string, filters?: SalesOrderFilters): Promise<{ orders: SalesOrder[]; total: number }> {
@@ -229,38 +241,29 @@ export async function createSalesOrder(companyId: string, input: SalesOrderInput
   // R-067: before nextOrderNumber(), which writes the company's counter.
   // convertSalesOrderToInvoice copies this customer_id onto the invoice.
   await assertCustomerInCompany(companyId, input.customer_id);
+  const orderDate = input.order_date || fmtDate(new Date()); // local date: toISOString rolls back a day before 02:00 SAST
+  // Every line refusal (W1, VAT type, mode) before the counter is touched.
+  const priced = await priceSalesOrderItems(companyId, {
+    customerId: input.customer_id || null, orderDate, items: input.items, amountsAre: input.amounts_are,
+  });
+  const { subtotal, tax, total, taxRate, amountsAre } = priced.header;
   const orderNumber = await nextOrderNumber(companyId);
-  const { subtotal, taxAmount, totalAmount } = calcTotals(input.items);
-  const orderDate = input.order_date || new Date().toISOString().split('T')[0];
 
   const rows = (await sql`
     INSERT INTO customer_sales_orders (
       company_id, order_number, customer_id, order_date, delivery_date,
-      reference, subtotal, tax_amount, total_amount, notes, internal_notes, created_by
+      reference, subtotal, tax_amount, total_amount, tax_rate, amounts_are, notes, internal_notes, created_by
     ) VALUES (
       ${companyId}::UUID, ${orderNumber}, ${input.customer_id || null},
       ${orderDate}, ${input.delivery_date || null}, ${input.reference || null},
-      ${subtotal}, ${taxAmount}, ${totalAmount},
+      ${subtotal}, ${tax}, ${total}, ${taxRate}, ${amountsAre},
       ${input.notes || null}, ${input.internal_notes || null}, ${userId || null}
-    ) RETURNING *
+    ) RETURNING id
   `) as Row[];
-
-  const order = mapOrder(rows[0]!);
-  for (let i = 0; i < input.items.length; i++) {
-    const item = input.items[i];
-    if (!item) continue;
-    const lineTotal = Math.round(item.quantity * item.unit_price * 100) / 100;
-    await sql`
-      INSERT INTO customer_sales_order_items (
-        sales_order_id, line_number, description, quantity, unit_price, tax_rate, line_total
-      ) VALUES (
-        ${order.id}::UUID, ${i + 1}, ${item.description}, ${item.quantity},
-        ${item.unit_price}, ${item.tax_rate ?? 15}, ${lineTotal}
-      )
-    `;
-  }
-  log.info('Sales order created', { orderNumber, totalAmount });
-  return (await getSalesOrder(companyId, order.id))!;
+  const orderId = String(rows[0]!.id);
+  await insertOrderItems(orderId, input.items, priced);
+  log.info('Sales order created', { orderNumber, totalAmount: total });
+  return (await getSalesOrder(companyId, orderId))!;
 }
 
 export async function deleteSalesOrder(companyId: string, id: string): Promise<boolean> {
