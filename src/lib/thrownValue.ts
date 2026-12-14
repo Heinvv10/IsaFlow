@@ -36,14 +36,12 @@ export const told = (err: unknown): string => {
 };
 
 /**
- * A thrown value as rollback-log data, never throwing (#1967): an Error as `{ message }`, anything else as `{ error }` holding a
- * JSON copy of it (so a plain-object rejection keeps its fields, as the raw value used to), or its string form when it cannot be copied.
+ * A thrown value as rollback-log data, never throwing (#1967): an Error as `{ message }`, anything else as `{ error }` holding the
+ * value itself, as before. Only the reads here could throw; the logger serialises inside its own try (src/lib/logger.ts) and keeps a
+ * nested Error's message and stack, and its Bugsink forward is guarded too, so the raw value is safe to hand on.
  */
-export const loggable = (err: unknown): { message: string } | { error: unknown } => {
-  if (once(() => err instanceof Error) === true) return { message: told(err) };
-  const copy = once(() => JSON.parse(JSON.stringify(err)) as unknown);
-  return { error: copy === undefined ? told(err) : copy };
-};
+export const loggable = (err: unknown): { message: string } | { error: unknown } =>
+  once(() => err instanceof Error) === true ? { message: told(err) } : { error: err };
 
 /** A thrown value's `code` (an errno, a SQLSTATE), read inside a try: undefined when it has none or it cannot be read. */
 export const codeOf = (err: unknown): unknown => {

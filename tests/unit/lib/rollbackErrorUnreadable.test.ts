@@ -96,14 +96,18 @@ describe('what the rollback log keeps', () => {
     expect(log.error).toHaveBeenCalledWith(expect.any(String), { message: 'dup key' }, 'DB');
   });
 
-  it('a plain-object rejection keeps its fields: withTransaction and sql.transaction', async () => {
+  it('a non-Error rejection is logged as itself, nested Error and all: withTransaction and sql.transaction', async () => {
     als.enterWith(undefined as never);
-    const orig = { code: '23505', detail: 'dup key' };
+    const inner = new Error('INNER');
+    const orig = { code: '23505', detail: 'dup key', cause: inner };
     await rejection(withTransaction(async () => { throw orig; }));
     poolClient.query.mockImplementation(async (t: string) => { if (t === 'boom') throw orig; return { rows: [] }; });
     await rejection(sql.transaction([{ text: 'boom', values: [] }] as never));
     expect(log.error).toHaveBeenCalledTimes(2);
-    for (const call of vi.mocked(log.error).mock.calls) expect(call[1]).toEqual({ error: { code: '23505', detail: 'dup key' } });
+    for (const call of vi.mocked(log.error).mock.calls) {
+      expect(Object.keys(call[1] as object)).toEqual(['error']);
+      expect((call[1] as { error: unknown }).error === orig).toBe(true);
+    }
   });
 
   it('a TransactionRefusal whose message cannot be read still comes back and logs at info', async () => {
