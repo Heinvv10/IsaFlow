@@ -6,6 +6,7 @@
 
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import { Pool } from 'pg';
+import { showsFigure } from '../helpers/leakChecks';
 import { assertNotProductionDb } from '../helpers/assertNotProductionDb';
 import { ASK_AMOUNTS, dropAskScope, newAskScope, seedAskScope } from '../helpers/askScopeFixture';
 import { answerQuestion } from '@/modules/accounting/services/ask/askAnswer';
@@ -131,7 +132,7 @@ describeIfDb('Ask IsaFlow answers equal the services behind the pages, per tenan
       const a = await ask(S.A, q);
       const b = await ask(S.B, q);
       if (q !== 'how many bank transactions need allocating') expect(b.figure, q).not.toBe(a.figure);
-      for (const leak of leaks) expect(JSON.stringify(a), `${q}: B's ${leak} in A's answer`).not.toMatch(new RegExp(`(?<![\\d.])${String(leak).replace('.', '\\.')}(?![\\d])`));
+      for (const leak of leaks) expect(showsFigure(JSON.stringify(a), leak), `${q}: B's ${leak} in A's answer`).toBe(false);
     }
     expect((await ask(S.B, 'what did the last pay run cost')).figure).toBe(B.gross);
     expect((await ask(S.B, 'how much cash is in the bank')).figure).toBe(B.bankA + B.bankB);

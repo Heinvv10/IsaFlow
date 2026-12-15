@@ -85,7 +85,6 @@ const SITES: Readonly<Record<string, Readonly<Record<number, string>>>> = {
     52: 'SELECT approved_plan_hash, prepared_by::text AS prepared_by, approval_grandfathered_at',
     59: 'const preparedBy = header.prepared_by == null ? null : String(header.prepared_by);',
   },
-  [`${S}payroll/payrollApprovalService.ts`]: { 162: 'approved_by = ${approvedBy},' },
   [`${S}payroll/payrollExternalImportService.ts`]: { 59: 'payslip_count, components_present, created_by)' },
   // Wave 6 GA: payroll_garnishee_orders.created_by is TEXT, restamped by its trigger from the session user (999z).
   [`${S}payroll/payrollGarnisheeOrders.ts`]: { 141: 'payable_account_id, created_by' },
@@ -101,23 +100,15 @@ const SITES: Readonly<Record<string, Readonly<Record<number, string>>>> = {
     170: "CASE WHEN to_jsonb(h) ->> 'paid_by' IS NULL THEN NULL",
     171: "ELSE public.approval_company_member_name(h.company_id, to_jsonb(h) ->> 'paid_by') END AS paid_by_name",
   },
-  // Wave 6 OC: Cancel run stamps who cancelled it, an untyped bind (TEXT column).
-  [`${S}payroll/payrollRunCancel.ts`]: { 68: 'cancelled_by = ${userId}, cancelled_at = now()' },
+  // Wave 7 AD1: approve, calculate, reopen, mark paid and off-cycle cancel bind their actor ids in
+  // payrollRunStatusWrites.ts as ::text into migration 1063's definers (approved_by, prepared_by, paid_by, cancelled_by: TEXT).
   // Wave 6 OC: an off-cycle run's header and its employees (payroll_off_cycle_employees.created_by is TEXT, 999x).
   [`${S}payroll/payrollOffCycleRun.ts`]: {
     198: 'company_id, period_month, period_year, created_by, pay_frequency, run_kind, off_cycle_reason, period_start, period_end, run_date',
     209: 'INSERT INTO payroll_off_cycle_employees (company_id, run_id, employee_id, component_id, amount, created_by)',
   },
-  [`${S}payroll/payrollRunLock.ts`]: { 239: 'prepared_by     = ${preparedBy},' },
-  // Wave 7 MP (1053): payroll_run_headers.paid_by is TEXT; the marker's id is bound as text, never cast.
-  [`${S}payroll/payrollRunMarkPaid.ts`]: {
-    83: "SET status = 'paid', paid_by = ${actor.userId}, paid_reference = ${evidence.reference}, paid_on = ${evidence.paidOn}::date,",
-    86: 'RETURNING paid_at, paid_by, paid_reference, paid_on::text AS paid_on',
-    109: 'paidBy: written.paid_by == null ? null : String(written.paid_by),',
-  },
   // The IRP5 lump sum's payer (a tax directive payment's paid_by), an output key: not a header column.
   ['src/lib/mcp/tools/payrollSars.ts']: { 201: 'amount: l.amount, paye: l.paye, paye_code: l.payeCode, paid_by: l.paidBy,' },
-  [`${S}payroll/payrollRunReopen.ts`]: { 139: 'approved_by = NULL,          -- no longer approved; lines_confirmed_at stays (migration 718)' },
   // Wave 6 BF: payroll_bank_files.created_by is TEXT, restamped by its trigger from the session user (999h).
   [`${S}payroll/payrollBankFileService.ts`]: {
     133: 'INSERT INTO payroll_bank_files (company_id, run_id, format, layout, sha256, line_count, total_cents, action_date, run_approved_at, created_by)',

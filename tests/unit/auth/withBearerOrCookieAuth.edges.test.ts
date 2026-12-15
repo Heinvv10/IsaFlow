@@ -75,6 +75,7 @@ vi.mock('@/lib/sentry/tags', () => ({
 import { checkRateLimit } from '@/lib/rateLimit';
 import { validatePat } from '@/lib/auth/personalAccessTokens';
 import { withBearerOrCookieAuth } from '@/lib/auth/withBearerOrCookieAuth';
+import { log } from '@/lib/logger';
 
 const USER_ID = 'user-gotrue-1';
 const COMPANY_ID = '22222222-2222-2222-2222-222222222222';
@@ -190,6 +191,29 @@ describe('membership query error classification', () => {
     expect(issuedStatements()).toContain('ROLLBACK');
     expect(issuedStatements()).not.toContain('COMMIT');
     expect(h.client.release).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('membership query error with an unreadable code (#1967)', () => {
+  it('is answered 500 with ROLLBACK + release, never a 403 and never a crash in the catch', async () => {
+    membershipImpl = async () => {
+      const e = new Error('boom');
+      Object.defineProperty(e, 'code', { get() { throw new Error('code getter'); } });
+      throw e;
+    };
+    const handler = vi.fn();
+    const res = makeRes();
+    await expect(withBearerOrCookieAuth(handler)(makeReq('/api/mcp') as never, res)).resolves.toBeUndefined();
+
+    expect(res.statusCode).toBe(500);
+    expect(handler).not.toHaveBeenCalled();
+    expect(issuedStatements()).toContain('ROLLBACK');
+    expect(h.client.release).toHaveBeenCalledTimes(1);
+    // The 500 report is about the original error, not one thrown by reading its code here. (The responder's own guarded
+    // fallback may log the getter afterwards; that is deferredEnd's, not this catch's.)
+    const report = JSON.stringify(vi.mocked(log.error).mock.calls[0]?.[1]);
+    expect(report).toContain('"message":"boom"');
+    expect(report).not.toContain('code getter');
   });
 });
 

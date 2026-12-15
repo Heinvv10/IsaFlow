@@ -12,6 +12,7 @@ import { rollbackFailed } from '@/lib/rollbackFailed';
 import { logTransactionRollback } from '@/lib/transactionRefusal';
 // See ./query.ts for why als is imported statically.
 import { als, assertTxUsable, markTxUnusable } from '@/lib/als';
+import { messageOf } from '@/lib/thrownValue';
 import { getPool } from './pool';
 import { buildQuery } from './query';
 import { noteActivity, queuedSavepoint } from './savepointQueue';
@@ -155,7 +156,7 @@ async function runInSavepoint<T>(
       } catch (releaseErr) {
         log.warn(
           'RELEASE SAVEPOINT failed after a successful rollback; transaction left usable',
-          { savepoint: name, error: releaseErr instanceof Error ? releaseErr.message : String(releaseErr) },
+          { savepoint: name, error: messageOf(releaseErr) },
           'DB',
         );
       }

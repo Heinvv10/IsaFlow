@@ -22,6 +22,7 @@ import { formatMoney } from '@/lib/money/formatMoney';
 import { logAuditOrThrow } from '../core/auditTrailService';
 import { PSP_TREATMENT_KEPT, pspTreatmentsAtApproval } from './pspComponentGuard';
 import { PAYROLL_REFUSAL } from './payrollRefusalCodes';
+import { writeOffCycleBackToDraft } from './payrollRunStatusWrites';
 
 const refused = (m: string, status: 400 | 409 = 409) => new OffCycleRunRefusedError(m, status);
 
@@ -99,12 +100,8 @@ export async function setOffCycleBonusAmount(
     // Nothing costed on the old amount can be approved: back to draft and no lines FIRST (the 999x guard changes an
     // amount on a draft run only, delta L1), until it is recalculated.
     await tx`DELETE FROM payroll_run_lines WHERE run_id = ${runId}::uuid`;
-    await tx`
-      UPDATE payroll_run_headers
-         SET status = 'draft', total_gross = 0, total_taxable = 0, total_paye = 0, total_uif = 0, total_sdl = 0,
-             total_eti = 0, total_net = 0, employee_count = 0, approval_plan_hash = NULL
-       WHERE id = ${runId}::uuid AND company_id = ${companyId}::uuid
-    `;
+    // Wave 7 AD1: through payroll_run_reset_off_cycle_draft (1063): totals zeroed, the caller and the rules re-checked in SQL.
+    await writeOffCycleBackToDraft(tx, companyId, runId);
     await tx`
       UPDATE payroll_off_cycle_employees SET amount = ${amount}
        WHERE company_id = ${companyId}::uuid AND run_id = ${runId}::uuid AND employee_id = ${employeeId}::uuid
