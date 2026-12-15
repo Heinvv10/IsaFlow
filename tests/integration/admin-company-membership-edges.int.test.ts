@@ -6,6 +6,7 @@ import roleRoute from '../../pages/api/admin/users/[id]/company-role';
 import { assertDisposable, request, response } from './mfa-impersonation-postgres.helpers';
 import { signSession } from './r-032-fake-gotrue.helpers';
 import { fixtureEmail } from './helpers/fixtureEmail';
+import { suspendCaseTwinIndex } from './caseTwinIndex.helpers';
 
 assertDisposable();
 const pool = new Pool({ connectionString: process.env.DATABASE_URL, max: 6 });
@@ -45,7 +46,10 @@ async function mkUser(id: string) {
   await pool.query(`INSERT INTO users (id,email,role,is_active) VALUES ($1,$2,'viewer',true) ON CONFLICT (id) DO NOTHING`, [id, fixtureEmail(id)]);
 }
 
+let restoreIndex: () => Promise<void> = async () => {};
+// 1065's unique lower index makes a case-twin membership impossible; this suite plants one to test the defence behind it.
 beforeAll(async () => {
+  restoreIndex = await suspendCaseTwinIndex(pool);
   await pool.query(`INSERT INTO companies (id,name,created_at) VALUES ($1,$2,NOW())`, [company, `EDGE ${company}`]);
   await pool.query(`INSERT INTO users (id,email,role,is_active) VALUES ($1,$2,'super_admin',true)`, [admin, `${admin}@test.local`]);
 }, 60000);
@@ -53,6 +57,7 @@ afterAll(async () => {
   try {
     await pool.query('DELETE FROM admin_audit_log WHERE admin_user_id = $1', [admin]);
     await pool.query('DELETE FROM company_users WHERE company_id = $1', [company]);
+    await restoreIndex();
     await pool.query('DELETE FROM users WHERE id = ANY($1)', [[admin, ...users]]);
     await pool.query('DELETE FROM companies WHERE id = $1', [company]);
     await pool.query("DELETE FROM rate_limit_counters WHERE key = 'admin:127.0.0.79'");

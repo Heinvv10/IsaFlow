@@ -11,6 +11,7 @@ import { Pool } from 'pg';
 import { assertDisposableDb, isDisposableDb } from '../helpers/assertDisposableDb';
 import { updateCompanyUserRole, removeCompanyUser } from '@/modules/accounting/services/core/memberWrites';
 import { asRole, cleanup, outcome, ownersOf, roleOf, seedCompany, seedUsers } from './s0408-owner-rules.helpers';
+import { suspendCaseTwinIndex } from './caseTwinIndex.helpers';
 
 assertDisposableDb('908b seeds companies and members.');
 
@@ -22,8 +23,15 @@ describe.skipIf(!isDisposableDb(process.env.DATABASE_URL))('908b — owner rules
   let pool: Pool;
   const companies: string[] = [];
 
-  beforeAll(() => { pool = new Pool({ connectionString: process.env.DATABASE_URL, max: 6 }); });
-  afterAll(async () => { await cleanup(pool, companies); await pool.end(); });
+  let restoreIndex: () => Promise<void> = async () => {};
+  // 1065's unique lower index makes a case-twin membership impossible; this suite plants one to test the defence behind it.
+  beforeAll(async () => {
+    pool = new Pool({ connectionString: process.env.DATABASE_URL, max: 6 });
+    restoreIndex = await suspendCaseTwinIndex(pool);
+  });
+  afterAll(async () => {
+    try { await cleanup(pool, companies); await restoreIndex(); } finally { await pool.end(); }
+  });
 
   describe('A — the last owner, outside app_user', () => {
     it.each(['platform_admin', 'migration_admin'] as const)('%s cannot remove or demote the only owner (RC011)', async (role) => {

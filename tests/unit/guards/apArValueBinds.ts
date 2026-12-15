@@ -66,7 +66,7 @@ export const AP_AR_VALUE_BINDS: Readonly<Record<string, Readonly<Record<number, 
   },
   "src/modules/accounting/services/ar/recurringInvoiceService.ts": {
     108: "${taxAmount}, ${totalAmount}, ${input.paymentTerms || null}, ${userId},",
-    109: "ARRAY[${userId}]",
+    109: "ARRAY[lower(${userId})]",
   },
   "src/modules/accounting/services/ar/writeOffService.ts": {
     108: "${userId}",
