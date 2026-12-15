@@ -1,13 +1,13 @@
 /**
- * Wave 7 AD2 (W6 part 2; migration 1066; F14): app_user no longer holds UPDATE on payroll_run_headers.status or
- * approval_history, nor DELETE on the table; every other column stays writable, and the 1063 definers (owned by
- * migration_admin) still do every transition. Disposable fixture (rig -> assertDisposable), two tenants (B at 10x, a
+ * Wave 7 AD2 (W6 part 2; migration 1066; F14): app_user holds UPDATE on exactly the four payroll_run_headers columns
+ * the application writes directly (APP_WRITES), and no DELETE; the 1063 definers (owned by migration_admin) still do
+ * every transition. The breaker's direct-write and insert-status cases are in w7-ad2-breaker.int.test.ts. Disposable fixture (rig -> assertDisposable), two tenants (B at 10x, a
  * later month).
  *
  *  - privileges: information_schema.column_privileges and has_*_privilege for every runtime role;
  *  - a direct UPDATE of status or approval_history, or a DELETE, as app_user: 42501, nothing written;
- *  - an UPDATE of an allowed column still works, inside its own tenant only;
- *  - SELECT ... FOR UPDATE (and FOR NO KEY UPDATE, FOR UPDATE OF h over a join) still locks as app_user;
+ *  - an UPDATE of an APP_WRITES column still works, inside its own tenant only;
+ *  - SELECT ... FOR UPDATE (and FOR NO KEY UPDATE, FOR SHARE, FOR UPDATE OF h over a join) still locks as app_user;
  *  - every transition through its real route (withAuth runs it as app_user): calculate, approve, reopen, mark paid,
  *    regular cancel, draft delete, off-cycle amount change (back to draft) and off-cycle cancel.
  */
@@ -24,7 +24,8 @@ import { approvedRun, cleanup, type R } from './payroll-bank-file.helpers';
 import { asApp, refused, row } from './w7-ad1.helpers';
 
 const TABLE = 'public.payroll_run_headers';
-const WITHHELD = ['status', 'approval_history'];
+/** The only columns app code updates directly (census in 1066's header and the PR). */
+const APP_WRITES = ['approval_plan_hash', 'approved_taxed_employees', 'journal_entry_id', 'updated_at'];
 const RUNTIME = ['app_user', 'app_service', 'isaflow_app', 'isaflow_service'];
 
 let a: R;
@@ -51,7 +52,7 @@ afterAll(async () => {
 }, 120_000);
 
 describe('privileges (1066)', () => {
-  it('app_user holds UPDATE on every column but status and approval_history (column_privileges)', async () => {
+  it('app_user holds UPDATE on exactly the four APP_WRITES columns (column_privileges)', async () => {
     const columns = (await a.pool.query(
       `SELECT column_name AS c FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'payroll_run_headers'`,
     )).rows.map((x) => String(x.c)).sort();
@@ -59,8 +60,8 @@ describe('privileges (1066)', () => {
       `SELECT column_name AS c FROM information_schema.column_privileges
         WHERE table_schema = 'public' AND table_name = 'payroll_run_headers' AND grantee = 'app_user' AND privilege_type = 'UPDATE'`,
     )).rows.map((x) => String(x.c)).sort();
-    expect(columns).toEqual(expect.arrayContaining(WITHHELD));
-    expect(updatable).toEqual(columns.filter((c) => !WITHHELD.includes(c)));
+    expect(columns).toEqual(expect.arrayContaining(APP_WRITES));
+    expect(updatable).toEqual(APP_WRITES);
     const tableLevel = (await a.pool.query(
       `SELECT grantee, privilege_type FROM information_schema.role_table_grants
         WHERE table_schema = 'public' AND table_name = 'payroll_run_headers' AND grantee IN ('app_user', 'PUBLIC')
@@ -69,13 +70,15 @@ describe('privileges (1066)', () => {
     expect(tableLevel).toEqual([{ grantee: 'app_user', privilege_type: 'INSERT' }, { grantee: 'app_user', privilege_type: 'SELECT' }]);
   });
 
-  it('no runtime role can update status or approval_history, or delete, by any path; the definers\' owner still can', async () => {
+  it('no runtime role can update a column outside APP_WRITES, or delete, by any path; the definers\' owner still can', async () => {
     for (const role of RUNTIME) {
       const q = (await a.pool.query(
         `SELECT has_table_privilege($1, $2, 'UPDATE') AS upd, has_table_privilege($1, $2, 'DELETE') AS del,
-                has_column_privilege($1, $2, 'status', 'UPDATE') AS status, has_column_privilege($1, $2, 'approval_history', 'UPDATE') AS history`,
+                ARRAY(SELECT a.attname::text FROM pg_attribute a WHERE a.attrelid = $2::regclass AND a.attnum > 0 AND NOT a.attisdropped
+                        AND has_column_privilege($1, $2, a.attname::text, 'UPDATE') ORDER BY 1) AS cols`,
         [role, TABLE])).rows[0];
-      expect({ role, ...q }).toEqual({ role, upd: false, del: false, status: false, history: false });
+      // isaflow_app is a SET-only member of app_user: it inherits nothing.
+      expect({ role, ...q }).toEqual({ role, upd: false, del: false, cols: role === 'isaflow_app' ? [] : APP_WRITES });
     }
     const owner = (await a.pool.query(
       `SELECT has_table_privilege('migration_admin', $1, 'UPDATE') AS upd, has_table_privilege('migration_admin', $1, 'DELETE') AS del`,
@@ -130,19 +133,20 @@ describe('a direct write as app_user', () => {
     expect((await row(a, calc)).status).toBe('calculated');
   }, 240_000);
 
-  it('an allowed column still updates, in its own tenant only (RLS still binds)', async () => {
+  it('an APP_WRITES column still updates, in its own tenant only (RLS still binds)', async () => {
     const own = await a.calculatedRun(3);
     const other = await b.calculatedRun(9);
+    const set = "SET approval_plan_hash = 'ad2', journal_entry_id = journal_entry_id, approved_taxed_employees = approved_taxed_employees, updated_at = now()";
     const n = await asApp(a, async (c) => [
-      (await c.query("UPDATE payroll_run_headers SET notes = 'ad2', approval_plan_hash = approval_plan_hash, updated_at = now() WHERE id = $1", [own])).rowCount,
-      (await c.query("UPDATE payroll_run_headers SET notes = 'ad2' WHERE id = $1", [other])).rowCount,
+      (await c.query(`UPDATE payroll_run_headers ${set} WHERE id = $1`, [own])).rowCount,
+      (await c.query(`UPDATE payroll_run_headers ${set} WHERE id = $1`, [other])).rowCount,
     ]);
     expect(n).toEqual([1, 0]);
-    expect((await row(a, own)).notes).toBe('ad2');
-    expect((await row(b, other)).notes).not.toBe('ad2');
+    expect((await row(a, own)).approval_plan_hash).toBe('ad2');
+    expect((await row(b, other)).approval_plan_hash).not.toBe('ad2');
   }, 240_000);
 
-  it('SELECT ... FOR UPDATE, FOR NO KEY UPDATE and FOR UPDATE OF h over a join still lock as app_user', async () => {
+  it('SELECT ... FOR UPDATE, FOR NO KEY UPDATE, FOR SHARE and FOR UPDATE OF h over a join still lock as app_user', async () => {
     const id = await a.calculatedRun(4);
     const holder = new Client({ connectionString: process.env.DATABASE_URL });
     await holder.connect();
@@ -153,6 +157,8 @@ describe('a direct write as app_user', () => {
       await holder.query("SELECT set_config('app.current_company_id', $1, true)", [a.company]);
       expect((await holder.query('SELECT status FROM payroll_run_headers WHERE id = $1 FOR UPDATE', [id])).rows).toEqual([{ status: 'calculated' }]);
       expect((await holder.query('SELECT id FROM payroll_run_headers WHERE id = $1 FOR NO KEY UPDATE', [id])).rowCount).toBe(1);
+      expect((await holder.query('SELECT id FROM payroll_run_headers WHERE id = $1 FOR SHARE', [id])).rowCount).toBe(1);
+      expect((await holder.query('SELECT id FROM payroll_run_headers WHERE id = $1 FOR KEY SHARE', [id])).rowCount).toBe(1);
       expect((await holder.query(`SELECT h.id FROM payroll_run_headers h JOIN payroll_run_lines l ON l.run_id = h.id
                                    WHERE h.id = $1 FOR UPDATE OF h`, [id])).rowCount).toBeGreaterThan(0);
       // The lock is real: another session cannot take it.

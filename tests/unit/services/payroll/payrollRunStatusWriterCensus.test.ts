@@ -195,11 +195,31 @@ describe('pay run status writer census (AD2, 1066)', () => {
     expect(withheldWrites("UPDATE payroll_run_headers_archive SET status = 'x';", ';')).toEqual([]);
   });
 
-  it('1066 revokes UPDATE and DELETE at table level and grants back no withheld column', () => {
+  it('1066 revokes UPDATE and DELETE at table level and grants back exactly the columns the app updates directly', () => {
     const mig = source('scripts/migrations/sql/1066_payroll_run_status_revoke_direct_writes.sql').replace(/--[^\n]*/g, '');
     expect(mig).toMatch(/REVOKE UPDATE, DELETE ON public\.payroll_run_headers FROM app_user;/);
-    const allowed = /v_allowed pg_catalog\.text\[\] := ARRAY\[([^\]]*)\]/.exec(mig)?.[1]?.match(/'(\w+)'/g)?.map((q) => q.slice(1, -1)) ?? [];
-    expect(allowed.length).toBeGreaterThan(40);
-    expect(allowed.filter((c) => ['status', 'approval_history'].includes(c))).toEqual([]);
+    const granted = (/v_app_writes pg_catalog\.text\[\] := ARRAY\[([^\]]*)\]/.exec(mig)?.[1]?.match(/'(\w+)'/g) ?? [])
+      .map((q) => q.slice(1, -1)).sort();
+    // Every SET target of every app UPDATE (and ON CONFLICT DO UPDATE) of the table, alias stripped (breaker M, #1993).
+    const app = [...sourceFiles('src'), ...sourceFiles('pages')];
+    const written = new Map<string, string[]>();
+    for (const file of app) {
+      const text = source(file);
+      const stmts = [...text.matchAll(new RegExp(String.raw`UPDATE\s+${TABLE}[^\`]*`, 'gi'))].map((m) => m[0])
+        .concat([...text.matchAll(new RegExp(String.raw`INSERT\s+INTO\s+${TABLE}[^\`]*?\bDO\s+UPDATE\b([^\`]*)`, 'gi'))].map((m) => m[1]!));
+      for (const col of stmts.flatMap(setTargets).map((t) => t.replace(/^"?\w+"?\./, '').replace(/"/g, ''))) {
+        written.set(col, [...(written.get(col) ?? []), file]);
+      }
+    }
+    expect([...written.keys()].sort()).toEqual(granted);
+    expect(granted).toEqual(['approval_plan_hash', 'approved_taxed_employees', 'journal_entry_id', 'updated_at']);
+  });
+
+  it('no app INSERT of a header names status: every new run takes the default draft (1066 refuses any other)', () => {
+    const app = [...sourceFiles('src'), ...sourceFiles('pages')];
+    const inserts = app.flatMap((file) => [...source(file).matchAll(new RegExp(String.raw`INSERT\s+INTO\s+${TABLE}\s*\(([^)]*)\)`, 'gi'))]
+      .map((m) => ({ file, cols: m[1]! })));
+    expect(inserts.length).toBeGreaterThanOrEqual(3);
+    expect(inserts.filter((i) => /\bstatus\b/i.test(i.cols))).toEqual([]);
   });
 });
