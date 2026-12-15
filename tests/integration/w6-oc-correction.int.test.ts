@@ -17,6 +17,7 @@ import { rig, type Route } from './brkr.helpers';
 import { request, response } from './mfa-impersonation-postgres.helpers';
 import offCycle from '../../pages/api/payroll/runs/off-cycle';
 import amounts from '../../pages/api/payroll/runs/[id]/off-cycle-amounts';
+import { useHeaderWriter } from './helpers/headerWriterRole';
 
 // 23:15 SAST on 17 November: the minted sessions stay valid across the move to the 18th below.
 vi.useFakeTimers({ now: new Date('2026-11-17T21:15:00Z'), shouldAdvanceTime: true, toFake: ['Date'] });
@@ -33,12 +34,16 @@ const patch = async (id: string, body: Record<string, unknown>) =>
   a.call(amounts as Route, 'PATCH', `/api/payroll/runs/${id}/off-cycle-amounts`, id, {
     body: { expectedAmount: await storedAmount(id, body.employeeId), ...body },
   });
-/** A statement as app_user in this company (a write below the service, as the breaker's repro makes it). */
+/**
+ * A statement as app_user in this company (a write below the service, as the breaker's repro makes it). Since AD2 (1066)
+ * app_user itself writes no status, so it runs as HEADER_WRITER: app_user plus what 1066 revoked
+ * (helpers/headerWriterRole.ts); the snapshot rules below still bind any writer that holds those privileges.
+ */
 async function asApp(text: string, params: unknown[] = []): Promise<void> {
   const c = await a.pool.connect();
   try {
     await c.query('BEGIN');
-    await c.query('SET LOCAL ROLE app_user');
+    await useHeaderWriter(c);
     await c.query("SELECT set_config('request.jwt.claims', $1, true)", [JSON.stringify({ sub: a.admin, role: 'authenticated', aal: 'aal2' })]);
     await c.query("SELECT set_config('app.current_company_id', $1, true)", [a.company]);
     await c.query(text, params);

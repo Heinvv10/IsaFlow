@@ -18,6 +18,7 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { Pool, type PoolClient } from 'pg';
 import { isDisposableDb } from '../helpers/assertDisposableDb';
+import { HEADER_WRITER, useHeaderWriter } from './helpers/headerWriterRole';
 
 // Before any connection: these suites commit fixture rows and run the Demo wipe SQL, so they refuse any database but a
 // disposable one on this machine (an unset DATABASE_URL included: pg would fall back to the PG* environment).
@@ -67,13 +68,18 @@ afterAll(async () => {
   } finally { await su.end(); }
 });
 
-/** `fn` in one transaction as `role` (app_user gets withAuth's claims for A), always rolled back. */
+/**
+ * `fn` in one transaction as `role` (app_user gets withAuth's claims for A), always rolled back. `HEADER_WRITER` is
+ * app_user plus the status UPDATE and header DELETE AD2 (1066) revoked from it (helpers/headerWriterRole.ts), with the
+ * same claims: the 1054 rules are proven against a writer that can still reach them.
+ */
 async function as<T>(role: string, fn: (c: PoolClient) => Promise<T>): Promise<T> {
   const c = await su.connect();
   try {
     await c.query('BEGIN');
-    await c.query(`SET LOCAL ROLE ${role}`);
-    if (role === 'app_user') {
+    if (role === HEADER_WRITER) await useHeaderWriter(c);
+    else await c.query(`SET LOCAL ROLE ${role}`);
+    if (role === 'app_user' || role === HEADER_WRITER) {
       await c.query("SELECT set_config('request.jwt.claims', $1, true)", [JSON.stringify({ sub: UA, role: 'authenticated' })]);
       await c.query("SELECT set_config('app.current_company_id', $1, true)", [A]);
     }
@@ -146,7 +152,9 @@ describe('B3: an id is fixed', () => {
 
 describe('B4: clearing reopened_at does not free a once-approved run', () => {
   it('app_user clears reopened_at, and the delete is still refused', async () => {
-    await as('app_user', async (c) => {
+    // app_user itself has no DELETE since AD2 (1066); a writer that has one meets the evidence rule.
+    await expect(as('app_user', (c) => c.query('DELETE FROM payroll_run_headers WHERE id = $1', [REOPENED]))).rejects.toMatchObject({ code: '42501' });
+    await as(HEADER_WRITER, async (c) => {
       expect((await c.query('UPDATE payroll_run_headers SET reopened_at = NULL, approval_evidence_at = NULL WHERE id = $1 RETURNING approval_evidence_at',
         [REOPENED])).rows[0].approval_evidence_at).not.toBeNull();
       await expect(c.query('DELETE FROM payroll_run_headers WHERE id = $1', [REOPENED])).rejects.toThrow(EVIDENCE_REFUSED);
@@ -163,7 +171,7 @@ describe('B4: clearing reopened_at does not free a once-approved run', () => {
           '{}'::tstzmultirange, NULL) RETURNING id, approval_evidence_at`, [A, YEAR])).rows[0];
       expect(id.approval_evidence_at).not.toBeNull();
       await c.query('RESET ROLE');
-      await c.query('SET LOCAL ROLE app_user');
+      await useHeaderWriter(c); // app_user plus the DELETE AD2 (1066) revoked from it
       await c.query("SELECT set_config('request.jwt.claims', $1, true)", [JSON.stringify({ sub: UA, role: 'authenticated' })]);
       await c.query("SELECT set_config('app.current_company_id', $1, true)", [A]);
       expect((await c.query('UPDATE payroll_run_headers SET reopened_at = NULL WHERE id = $1 RETURNING approval_evidence_at',

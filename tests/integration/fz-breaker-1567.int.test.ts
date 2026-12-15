@@ -8,6 +8,7 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { Pool, type PoolClient } from 'pg';
 import { nsRole } from './fz-ns-role.helpers';
+import { useHeaderWriter } from './helpers/headerWriterRole';
 
 const su = new Pool({ connectionString: process.env.DATABASE_URL, max: 2 });
 const NS = nsRole(su);
@@ -47,8 +48,8 @@ type Who = 'app_user' | 'postgres' | 'app_user_no_claims' | 'app_user_tenant_b';
 async function as(who: Who, fn: (c: PoolClient) => Promise<unknown>): Promise<void> {
   const c = await su.connect();
   try {
-    await c.query('BEGIN');
-    await c.query(`SET LOCAL ROLE ${who === 'postgres' ? NS.name : 'app_user'}`);
+    await c.query('BEGIN'); // app_user cases: app_user + the writes AD2 (1066) revoked (helpers/headerWriterRole.ts)
+    await (who === 'postgres' ? c.query(`SET LOCAL ROLE ${NS.name}`) : useHeaderWriter(c));
     expect((await c.query("SELECT current_setting('is_superuser') AS s")).rows[0].s).toBe('off');
     if (who === 'app_user' || who === 'app_user_tenant_b') {
       await c.query("SELECT set_config('request.jwt.claims', $1, true)", [JSON.stringify({ sub: who === 'app_user' ? USER_A : USER_B, role: 'authenticated' })]);

@@ -82,6 +82,17 @@ describe('privileges (1066)', () => {
       [TABLE])).rows[0];
     expect(owner).toEqual({ upd: true, del: true });
   });
+
+  it('only the eight 1063 definers (SECURITY DEFINER, owner migration_admin) update or delete headers in any function', async () => {
+    const writers = (await a.pool.query(
+      `SELECT p.proname, p.prosecdef, pg_get_userbyid(p.proowner) AS owner FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
+        WHERE n.nspname NOT IN ('pg_catalog', 'information_schema')
+          AND p.prosrc ~* '(update\\s+(public\\.)?payroll_run_headers|delete\\s+from\\s+(public\\.)?payroll_run_headers)\\M'
+        ORDER BY 1`)).rows;
+    expect(writers).toEqual(['payroll_run_approve', 'payroll_run_cancel_off_cycle', 'payroll_run_cancel_regular', 'payroll_run_delete_draft',
+      'payroll_run_mark_paid', 'payroll_run_reopen', 'payroll_run_reset_off_cycle_draft', 'payroll_run_set_calculated']
+      .map((proname) => ({ proname, prosecdef: true, owner: 'migration_admin' })));
+  });
 });
 
 describe('a direct write as app_user', () => {
