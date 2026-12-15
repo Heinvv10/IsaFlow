@@ -64,6 +64,18 @@ describe('the auth and storage services', () => {
     }
   });
 
+  it.each(['SUPABASE_URL', 'NEXT_PUBLIC_SUPABASE_URL'])('%s (storage) may be the dev stack, with or without its storage path', (key) => {
+    expect(isTestDatabaseServer('isaflow_dev', { ...dev, [key]: STACK })).toBe(true);
+    expect(isTestDatabaseServer('isaflow_dev', { ...dev, [key]: `${STACK}/storage/v1` })).toBe(true);
+  });
+
+  it.each(['SUPABASE_URL', 'NEXT_PUBLIC_SUPABASE_URL'])('%s on loopback passes on the CI database only, and never on a stack port', (key) => {
+    const ci = { DATABASE_URL: url('isaflow_golden') };
+    expect(isTestDatabaseServer('isaflow_golden', { ...ci, [key]: 'http://127.0.0.1:41998' })).toBe(true);
+    expect(isTestDatabaseServer('isaflow_dev', { ...dev, [key]: 'http://127.0.0.1:41998' })).toBe(false);
+    for (const port of [7770, 7771, 7776, 7791, 7792]) expect(isTestDatabaseServer('isaflow_golden', { ...ci, [key]: `http://localhost:${port}` }), String(port)).toBe(false);
+  });
+
   it('GOTRUE_PROXY_ORIGIN is checked like GOTRUE_URL, and loopback never reaches the shared stack\'s port', () => {
     expect(isTestDatabaseServer('isaflow_dev', { ...dev, GOTRUE_PROXY_ORIGIN: SHARED })).toBe(false);
     expect(isTestDatabaseServer('isaflow_dev', { ...dev, GOTRUE_PROXY_ORIGIN: STACK })).toBe(true);
