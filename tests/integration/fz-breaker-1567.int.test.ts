@@ -182,6 +182,11 @@ describe('FZ breaker (A): a posted payroll journal of a final run cannot be chan
 describe('FZ breaker (A): a final run\'s figures cannot be changed', () => {
   it('B7 [app_user]: approved -> cancelled with the stamps kept, edit, -> approved is refused', async () => {
     const { run } = await finalRun();
+    const own = await su.connect(); // app_user itself: no UPDATE of status since AD2 (1066); the writer below meets the freeze
+    try {
+      await own.query('BEGIN; SET LOCAL ROLE app_user');
+      await expect(own.query("UPDATE payroll_run_headers SET status = 'cancelled' WHERE id = $1", [run])).rejects.toMatchObject({ code: '42501' });
+    } finally { await own.query('ROLLBACK'); own.release(); }
     await expect(as('app_user', async (c) => {
       await c.query("UPDATE payroll_run_headers SET status = 'cancelled' WHERE id = $1", [run]);
       await c.query('UPDATE payroll_run_lines SET net_pay = net_pay + 5000 WHERE run_id = $1', [run]);

@@ -84,11 +84,21 @@ describe('privileges (1066)', () => {
   });
 
   it('only the eight 1063 definers (SECURITY DEFINER, owner migration_admin) update or delete headers in any function', async () => {
+    // UPDATE [ONLY], DELETE FROM [ONLY], an INSERT ... ON CONFLICT DO UPDATE; schema and quotes optional (review L2).
+    const name = String.raw`("?public"?\.)?"?payroll_run_headers"?($|[^a-z0-9_"])`;
+    const writes = String.raw`(update\s+(only\s+)?|delete\s+from\s+(only\s+)?)${name}|insert\s+into\s+${name}[^;]*do\s+update`;
+    const probe = async (text: string) => (await a.pool.query('SELECT $1::text ~* $2 AS hit', [text, writes])).rows[0].hit;
+    for (const hit of ["UPDATE ONLY public.payroll_run_headers SET status = 'x'", 'DELETE FROM ONLY "payroll_run_headers" WHERE true',
+      'update public."payroll_run_headers" h set notes = 1', 'INSERT INTO payroll_run_headers (id) VALUES (p) ON CONFLICT (id) DO UPDATE SET status = 1']) {
+      expect({ hit, matched: await probe(hit) }).toEqual({ hit, matched: true });
+    }
+    for (const miss of ['UPDATE payroll_run_headers_archive SET status = 1', 'SELECT 1 FROM payroll_run_headers FOR UPDATE',
+      'INSERT INTO payroll_run_headers (id) VALUES (p) ON CONFLICT DO NOTHING']) {
+      expect({ miss, matched: await probe(miss) }).toEqual({ miss, matched: false });
+    }
     const writers = (await a.pool.query(
       `SELECT p.proname, p.prosecdef, pg_get_userbyid(p.proowner) AS owner FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
-        WHERE n.nspname NOT IN ('pg_catalog', 'information_schema')
-          AND p.prosrc ~* '(update\\s+(public\\.)?payroll_run_headers|delete\\s+from\\s+(public\\.)?payroll_run_headers)\\M'
-        ORDER BY 1`)).rows;
+        WHERE n.nspname NOT IN ('pg_catalog', 'information_schema') AND p.prosrc ~* $1 ORDER BY 1`, [writes])).rows;
     expect(writers).toEqual(['payroll_run_approve', 'payroll_run_cancel_off_cycle', 'payroll_run_cancel_regular', 'payroll_run_delete_draft',
       'payroll_run_mark_paid', 'payroll_run_reopen', 'payroll_run_reset_off_cycle_draft', 'payroll_run_set_calculated']
       .map((proname) => ({ proname, prosecdef: true, owner: 'migration_admin' })));
@@ -161,7 +171,9 @@ describe('every 1063 definer, through its route as app_user', () => {
     const id = await approvedRun(a, 5);
     expect(await row(a, id)).toMatchObject({ status: 'approved', approved_by: a.approver });
     expect((await a.api.reopen(id)).statusCode).toBe(200);
-    expect(String((await row(a, id)).approval_history)).not.toBe('{}');
+    const reopened = await row(a, id);
+    expect(reopened).toMatchObject({ status: 'calculated', approved_by: null, approved_at: null });
+    expect(String(reopened.approval_history)).not.toBe('{}');
     expect((await a.api.calculate(id)).statusCode).toBe(200);
     expect((await row(a, id)).status).toBe('calculated');
     await a.authorise(id);

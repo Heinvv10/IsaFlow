@@ -15,11 +15,11 @@ import { LEGACY_ROLE_MAP } from '@/lib/auth/companyRoles';
 import { DEFAULT_WRITE_ROLES } from '@/lib/auth/writeRoles';
 
 const source = (path: string) => readFileSync(path, 'utf8');
-function tsFiles(dir: string): string[] {
+function sourceFiles(dir: string): string[] {
   return readdirSync(dir).flatMap((name) => {
     const p = join(dir, name);
     if (name === 'node_modules') return [];
-    return statSync(p).isDirectory() ? tsFiles(p) : /\.(?:tsx?|m?js)$/.test(name) ? [p] : [];
+    return statSync(p).isDirectory() ? sourceFiles(p) : /\.(?:tsx?|m?js|sql|sh)$/.test(name) ? [p] : [];
   });
 }
 
@@ -64,20 +64,32 @@ const TRANSITIONS: Array<[string, string, string[]]> = [
   ['payroll_run_cancel_regular', 'deleteCancelledRegularRunHeader', ['payrollRunCancelRegular.ts']],
 ];
 
-/** What `text` writes that only a 1063 definer may: SET status / approval_history, a DELETE, an INSERT of history. */
+// The table as a statement may name it: ONLY, a schema, quotes ("payroll_run_headers", public."payroll_run_headers").
+const TABLE = String.raw`(?:ONLY\s+)?(?:"?public"?\.)?"?payroll_run_headers"?(?![\w"])`;
+const WITHHELD = /^(?:"?\w+"?\.)?"?(?:status|approval_history)"?$/i;
+
+/**
+ * What `text` writes that only a 1063 definer may: SET status / approval_history (an UPDATE, or an INSERT's ON CONFLICT
+ * ... DO UPDATE SET), a DELETE, an INSERT of history. `end` closes a statement: a backtick in TypeScript, ; in SQL.
+ */
 function withheldWrites(text: string, end = '`'): string[] {
   const found: string[] = [];
-  for (const m of text.matchAll(new RegExp(`UPDATE\\s+(?:public\\.)?payroll_run_headers\\b[^${end}]*`, 'gi'))) {
-    const hit = setTargets(m[0]).find((t) => /^(?:\w+\.)?(?:status|approval_history)$/i.test(t));
+  const setHit = (stmt: string) => setTargets(stmt).find((t) => WITHHELD.test(t));
+  for (const m of text.matchAll(new RegExp(String.raw`UPDATE\s+${TABLE}[^${end}]*`, 'gi'))) {
+    const hit = setHit(m[0]);
     if (hit) found.push(`SET ${hit}`);
   }
-  if (/DELETE\s+FROM\s+(?:public\.)?payroll_run_headers\b/i.test(text)) found.push('DELETE');
-  if (new RegExp(`INSERT\\s+INTO\\s+(?:public\\.)?payroll_run_headers\\b[^${end}]*\\bapproval_history\\b`, 'i').test(text)) found.push('INSERT history');
+  for (const m of text.matchAll(new RegExp(String.raw`INSERT\s+INTO\s+${TABLE}[^${end}]*?\bDO\s+UPDATE\b([^${end}]*)`, 'gi'))) {
+    const hit = setHit(m[1]!);
+    if (hit) found.push(`ON CONFLICT SET ${hit}`);
+  }
+  if (new RegExp(String.raw`DELETE\s+FROM\s+${TABLE}`, 'i').test(text)) found.push('DELETE');
+  if (new RegExp(String.raw`INSERT\s+INTO\s+${TABLE}[^${end}]*\bapproval_history\b`, 'i').test(text)) found.push('INSERT history');
   return found;
 }
 
 describe('pay run status writer census (AD1)', () => {
-  const app = [...tsFiles('src'), ...tsFiles('pages')];
+  const app = [...sourceFiles('src'), ...sourceFiles('pages')];
 
   it('no application statement sets status or approval_history on payroll_run_headers, or deletes a header', () => {
     const offenders = app.flatMap((file) => withheldWrites(source(file)).map((w) => `${file}: ${w}`));
@@ -128,22 +140,27 @@ const SCRIPT_WRITERS: Record<string, string> = {
   'scripts/seed-payroll-lines-apr-dec.ts': 'one-off Demo seed: resets a header to draft (DATABASE_URL login)',
 };
 
-/** The body each function has after every migration ran (comments dropped; a DROP FUNCTION forgets it). */
-function latestFunctionBodies(): Map<string, string> {
+/**
+ * The body each function has after `files` ran (comments dropped), walking every CREATE and DROP FUNCTION in file order,
+ * so `DROP FUNCTION IF EXISTS f; CREATE FUNCTION f` keeps f and `CREATE f; DROP f` forgets it.
+ */
+function latestFunctionBodies(files: Array<{ content: string }> = loadMigrationFiles()): Map<string, string> {
   const latest = new Map<string, string>();
-  const create = /CREATE\s+(?:OR\s+REPLACE\s+)?FUNCTION\s+([\w."]+)\s*\([\s\S]*?\$(\w*)\$([\s\S]*?)\$\2\$/gi;
+  const event = /CREATE\s+(?:OR\s+REPLACE\s+)?FUNCTION\s+([\w."]+)\s*\([\s\S]*?\$(\w*)\$([\s\S]*?)\$\2\$|DROP\s+FUNCTION\s+(?:IF\s+EXISTS\s+)?([\w."]+)/gi;
   const name = (n: string) => n.replace(/"/g, '').replace(/^public\./, '');
-  for (const file of loadMigrationFiles()) {
-    const text = file.content.replace(/--[^\n]*/g, '');
-    for (const m of text.matchAll(create)) latest.set(name(m[1]!), m[3]!);
-    for (const m of text.matchAll(/DROP\s+FUNCTION\s+(?:IF\s+EXISTS\s+)?([\w."]+)/gi)) latest.delete(name(m[1]!));
+  for (const file of files) {
+    for (const m of file.content.replace(/--[^\n]*/g, '').matchAll(event)) {
+      if (m[1]) latest.set(name(m[1]), m[3]!);
+      else latest.delete(name(m[4]!));
+    }
   }
   return latest;
 }
 
 describe('pay run status writer census (AD2, 1066)', () => {
-  it('scripts/: only the listed scripts set status or approval_history, or delete a header', () => {
-    const writers = tsFiles('scripts').filter((f) => !f.startsWith('scripts/migrations/') && withheldWrites(source(f)).length > 0);
+  it('scripts/ (TypeScript, JavaScript, SQL, shell): only the listed scripts set status or approval_history, or delete a header', () => {
+    const writers = sourceFiles('scripts').filter((f) => !f.startsWith('scripts/migrations/')
+      && withheldWrites(source(f), /\.(?:sql|sh)$/.test(f) ? ';' : '`').length > 0);
     expect(writers.sort()).toEqual(Object.keys(SCRIPT_WRITERS).sort());
   });
 
@@ -154,10 +171,28 @@ describe('pay run status writer census (AD2, 1066)', () => {
     expect(writers).toEqual(DEFINERS);
   });
 
+  it('the function walk keeps CREATE and DROP in file order (review M1)', () => {
+    const body = (n: string) => `CREATE OR REPLACE FUNCTION public.${n}() RETURNS void LANGUAGE sql AS $$ SELECT 1 $$;`;
+    const walked = latestFunctionBodies([
+      { content: `DROP FUNCTION IF EXISTS public.kept(); ${body('kept')}\n${body('gone')} DROP FUNCTION public.gone();` },
+      { content: `-- DROP FUNCTION public.kept(); a comment drops nothing\nDROP FUNCTION IF EXISTS "public"."later"(); ${body('later')}` },
+    ]);
+    expect([...walked.keys()].sort()).toEqual(['kept', 'later']);
+  });
+
   it('the function scan sees a writer: a forged invoker function that deletes a header is caught', () => {
     expect(withheldWrites('BEGIN DELETE FROM public.payroll_run_headers WHERE id = p; END', ';')).toEqual(['DELETE']);
     expect(withheldWrites("BEGIN UPDATE payroll_run_headers h SET notes = 'x', status = 'draft' WHERE h.id = p; END", ';')).toEqual(['SET status']);
     expect(withheldWrites("BEGIN UPDATE payroll_run_headers SET notes = 'x' WHERE id = p; END", ';')).toEqual([]);
+    // Review L2: UPDATE ONLY, a quoted name, ON CONFLICT ... DO UPDATE SET, DELETE FROM ONLY.
+    expect(withheldWrites("UPDATE ONLY public.payroll_run_headers SET status = 'draft' WHERE id = p;", ';')).toEqual(['SET status']);
+    expect(withheldWrites('UPDATE "payroll_run_headers" h SET "approval_history" = NULL WHERE h.id = p;', ';')).toEqual(['SET "approval_history"']);
+    expect(withheldWrites("UPDATE public.\"payroll_run_headers\" SET status = 'x';", ';')).toEqual(['SET status']);
+    expect(withheldWrites(`INSERT INTO payroll_run_headers (id, notes) VALUES ($1, 'n') ON CONFLICT (id) DO UPDATE SET notes = 'n', status = 'draft'`))
+      .toEqual(['ON CONFLICT SET status']);
+    expect(withheldWrites('INSERT INTO payroll_run_headers (id) VALUES ($1) ON CONFLICT (id) DO UPDATE SET notes = EXCLUDED.notes;', ';')).toEqual([]);
+    expect(withheldWrites('DELETE FROM ONLY "payroll_run_headers" WHERE id = p;', ';')).toEqual(['DELETE']);
+    expect(withheldWrites("UPDATE payroll_run_headers_archive SET status = 'x';", ';')).toEqual([]);
   });
 
   it('1066 revokes UPDATE and DELETE at table level and grants back no withheld column', () => {

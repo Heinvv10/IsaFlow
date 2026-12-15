@@ -192,6 +192,11 @@ describe('correcting a paid, over-paid bonus run', () => {
     expect((await a.header(run)).status).toBe('calculated');
     // Review #1679b: app_user flips the status approved -> calculated over the raised lines to refresh the snapshot.
     // The snapshot never rises (LEAST of old and new), so it stays at R5 000 and approval still refuses R80 000.
+    const own = await a.pool.connect(); // app_user itself: no UPDATE of status since AD2 (1066); asApp's writer meets the trigger
+    try {
+      await own.query('BEGIN; SET LOCAL ROLE app_user');
+      await expect(own.query("UPDATE payroll_run_headers SET status = 'approved' WHERE id = $1", [run])).rejects.toMatchObject({ code: '42501' });
+    } finally { await own.query('ROLLBACK'); own.release(); }
     for (const status of ['approved', 'calculated']) await asApp(`UPDATE payroll_run_headers SET status = $2 WHERE id = $1`, [run, status]);
     expect((await a.pool.query('SELECT off_cycle_paid_gross AS s FROM payroll_run_headers WHERE id = $1', [run])).rows[0].s).toEqual({ [mid]: 5_000 });
     const flipped = await a.api.approve(run);
