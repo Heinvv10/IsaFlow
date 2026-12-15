@@ -37,7 +37,9 @@
 --   any future one) except: a superuser; the table owner and migration_admin, and roles that inherit either (trusted
 --   restore identities by design; the definers write as migration_admin); platform_admin, left to OWN (ruling
 --   2026-12-14); and the predefined pg_* roles (a member of one is checked itself). Roles a test creates
---   (w7_ad2_header_writer) exist only after the migrations ran, so they never meet this check.
+--   (w7_ad2_header_writer) exist only after the migrations ran, so they never meet this check. Before it, the
+--   Supabase API roles (anon, authenticated, service_role, where they exist) lose UPDATE, DELETE and TRUNCATE on the
+--   table outright (ruling 2026-12-15), so a Supabase default grant is removed rather than halting the deploy.
 --
 -- WHO STILL WRITES the other columns / DELETEs a header
 --   the eight 1063 definers, owned by migration_admin, which holds SELECT, UPDATE, DELETE on the table directly (1063);
@@ -61,6 +63,18 @@
 SET LOCAL lock_timeout = '5s';
 
 REVOKE UPDATE, DELETE ON public.payroll_run_headers FROM app_user;
+
+-- The Supabase API roles never write payroll (ruling 2026-12-15): whatever Supabase's default privileges gave them on
+-- this table is revoked, each only where the role exists. A privilege another grantor gave them still halts below.
+DO $$
+DECLARE
+  v_role pg_catalog.text;
+BEGIN
+  FOREACH v_role IN ARRAY ARRAY['anon', 'authenticated', 'service_role'] LOOP
+    CONTINUE WHEN NOT EXISTS (SELECT 1 FROM pg_catalog.pg_roles WHERE rolname = v_role);
+    EXECUTE pg_catalog.format('REVOKE UPDATE, DELETE, TRUNCATE ON public.payroll_run_headers FROM %I', v_role);
+  END LOOP;
+END $$;
 
 DO $$
 DECLARE

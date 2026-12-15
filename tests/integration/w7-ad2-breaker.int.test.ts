@@ -10,6 +10,7 @@
  *  - L2: 1066's documented rollback, run in a transaction that is rolled back, gives app_user UPDATE and DELETE again
  *    and leaves app_service_policy_drift() empty (repro 04).
  */
+import { readFileSync } from 'node:fs';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { rig } from './brkr.helpers';
 import { approvedRun, cleanup, type R } from './payroll-bank-file.helpers';
@@ -99,6 +100,42 @@ describe('round 2 L1: a new run is created in the signed-in user\'s name, with n
     const n = (await a.pool.query('SELECT count(*)::int AS n FROM payroll_run_headers WHERE company_id = $1 AND period_year = 2024 AND period_month = 5', [a.company])).rows[0].n;
     expect(n).toBe(0);
   }, 240_000);
+});
+
+describe('1066 re-run: the Supabase API roles are revoked, any other role halts', () => {
+  const MIGRATION = readFileSync('scripts/migrations/sql/1066_payroll_run_status_revoke_direct_writes.sql', 'utf8');
+  /** `setup` then 1066 itself, in one transaction that is always rolled back; the error message or 'ok', and `after`. */
+  const rerun = async (setup: string, after: string) => {
+    const c = await a.pool.connect();
+    try {
+      await c.query('BEGIN');
+      await c.query(setup);
+      const outcome = await c.query(MIGRATION).then(() => 'ok', (e: { message?: string }) => String(e.message));
+      return { outcome, after: outcome === 'ok' ? (await c.query(after)).rows : [] };
+    } finally {
+      await c.query('ROLLBACK');
+      c.release();
+    }
+  };
+  const privs = (role: string) => `SELECT has_table_privilege('${role}', 'public.payroll_run_headers', 'UPDATE') AS u,
+    has_table_privilege('${role}', 'public.payroll_run_headers', 'DELETE') AS d,
+    has_table_privilege('${role}', 'public.payroll_run_headers', 'TRUNCATE') AS t,
+    has_any_column_privilege('${role}', 'public.payroll_run_headers', 'UPDATE') AS anyu`;
+
+  it('anon, authenticated and service_role granted UPDATE, DELETE, TRUNCATE before 1066: revoked, no halt', async () => {
+    for (const role of ['anon', 'authenticated', 'service_role']) {
+      const got = await rerun(`DO $$ BEGIN IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = '${role}') THEN CREATE ROLE ${role} NOLOGIN; END IF; END $$;
+        GRANT UPDATE, DELETE, TRUNCATE ON public.payroll_run_headers TO ${role}; GRANT UPDATE (notes) ON public.payroll_run_headers TO ${role}`,
+      privs(role));
+      expect({ role, ...got }).toEqual({ role, outcome: 'ok', after: [{ u: false, d: false, t: false, anyu: false }] });
+    }
+  }, 120_000);
+
+  it('any other role with such a grant still halts the migration', async () => {
+    const got = await rerun(`CREATE ROLE w7_ad2_future_pool NOLOGIN IN ROLE app_user;
+      GRANT UPDATE (approved_by) ON public.payroll_run_headers TO w7_ad2_future_pool`, 'SELECT 1');
+    expect(got.outcome).toBe('1066: w7_ad2_future_pool can still UPDATE payroll_run_headers.approved_by, which the application never writes directly');
+  }, 120_000);
 });
 
 describe('L2: the documented rollback', () => {
