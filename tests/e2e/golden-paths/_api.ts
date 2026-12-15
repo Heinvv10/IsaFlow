@@ -10,11 +10,12 @@
  * server, CI, and the production post-deploy run (the Deploy Verification company), where direct DB access is not
  * available. All state assertions go through the public API.
  */
-import { request as pwRequest, type APIRequestContext } from '@playwright/test';
+import { request as pwRequest, type APIRequestContext, type APIResponse } from '@playwright/test';
 import { existsSync } from 'fs';
 import { GOLDEN_STATE_FILE } from './_global-setup';
 import { loginGolden } from './helpers/goldenLogin';
 import { readGoldenSlot, type GoldenSlot } from './helpers/goldenSlot';
+import { CLOSE_HEADERS, healthProbe, newCallLog, trackCall } from './helpers/connectionEvidence';
 
 const CSRF_COOKIE = 'isaflow_csrf';
 const CSRF_HEADER = 'x-csrf-token';
@@ -32,10 +33,22 @@ export class ApiError extends Error {
 }
 
 export class Api {
+  private readonly callLog = newCallLog();
+  private readonly probe: () => Promise<string>;
+
   private constructor(
     public readonly ctx: APIRequestContext,
     private csrf: string,
-  ) {}
+    baseURL: string,
+  ) {
+    this.probe = healthProbe(baseURL);
+  }
+
+  /** Every call goes through here: a dropped connection fails loudly with its evidence (helpers/connectionEvidence.ts). */
+  private send(method: string, path: string, call: () => Promise<APIResponse>): Promise<APIResponse> {
+    // Playwright buffers the whole body before the call resolves (playwright-core fetch.js), so a reset mid-body rejects here too.
+    return trackCall(this.callLog, method, path, call, this.probe);
+  }
 
   /**
    * Reuses the session captured by _global-setup (one login per suite run —
@@ -45,18 +58,18 @@ export class Api {
    */
   static async login(baseURL: string): Promise<Api> {
     if (existsSync(GOLDEN_STATE_FILE)) {
-      const ctx = await pwRequest.newContext({ baseURL, storageState: GOLDEN_STATE_FILE });
+      const ctx = await pwRequest.newContext({ baseURL, storageState: GOLDEN_STATE_FILE, extraHTTPHeaders: CLOSE_HEADERS });
       const csrf = await Api.readCsrf(ctx);
-      if (csrf) return new Api(ctx, csrf);
+      if (csrf) return new Api(ctx, csrf, baseURL);
       await ctx.dispose();
     }
 
-    const ctx = await pwRequest.newContext({ baseURL });
+    const ctx = await pwRequest.newContext({ baseURL, extraHTTPHeaders: CLOSE_HEADERS });
     try {
       await loginGolden(ctx, readGoldenSlot(process.env));
       const csrf = await Api.readCsrf(ctx);
       if (!csrf) throw new Error('no isaflow_csrf cookie after login');
-      return new Api(ctx, csrf);
+      return new Api(ctx, csrf, baseURL);
     } catch (err) {
       await ctx.dispose(); // don't leak the context on lockout/bad-cred paths
       throw err;
@@ -68,12 +81,12 @@ export class Api {
    * reads or writes GOLDEN_STATE_FILE, so the suite's own session is untouched.
    */
   static async loginAs(baseURL: string, as: GoldenSlot): Promise<Api> {
-    const ctx = await pwRequest.newContext({ baseURL });
+    const ctx = await pwRequest.newContext({ baseURL, extraHTTPHeaders: CLOSE_HEADERS });
     try {
       await loginGolden(ctx, as);
       const csrf = await Api.readCsrf(ctx);
       if (!csrf) throw new Error('no isaflow_csrf cookie after login');
-      return new Api(ctx, csrf);
+      return new Api(ctx, csrf, baseURL);
     } catch (err) {
       await ctx.dispose();
       const msg = err instanceof Error ? err.message : String(err);
@@ -96,7 +109,7 @@ export class Api {
 
   /** GET returning the unwrapped `data`; throws ApiError on non-2xx/!success. */
   async get<T = any>(path: string): Promise<T> {
-    return this.unwrap('GET', path, await this.ctx.get(path));
+    return this.unwrap('GET', path, await this.send('GET', path, () => this.ctx.get(path)));
   }
 
   /** POST returning the unwrapped `data`; throws ApiError on non-2xx/!success. */
@@ -104,7 +117,7 @@ export class Api {
     return this.unwrap(
       'POST',
       path,
-      await this.ctx.post(path, { data: body, headers: { [CSRF_HEADER]: this.csrf } }),
+      await this.send('POST', path, () => this.ctx.post(path, { data: body, headers: { [CSRF_HEADER]: this.csrf } })),
     );
   }
 
@@ -113,7 +126,7 @@ export class Api {
     return this.unwrap(
       'PUT',
       path,
-      await this.ctx.put(path, { data: body, headers: { [CSRF_HEADER]: this.csrf } }),
+      await this.send('PUT', path, () => this.ctx.put(path, { data: body, headers: { [CSRF_HEADER]: this.csrf } })),
     );
   }
 
@@ -122,16 +135,16 @@ export class Api {
     return this.unwrap(
       'DELETE',
       path,
-      await this.ctx.delete(path, { data: body, headers: { [CSRF_HEADER]: this.csrf } }),
+      await this.send('DELETE', path, () => this.ctx.delete(path, { data: body, headers: { [CSRF_HEADER]: this.csrf } })),
     );
   }
 
   /** Raw POST — no envelope unwrapping, never throws. For asserting failures. */
   async postRaw(path: string, body?: unknown): Promise<{ status: number; json: any }> {
-    const res = await this.ctx.post(path, {
+    const res = await this.send('POST', path, () => this.ctx.post(path, {
       data: body,
       headers: { [CSRF_HEADER]: this.csrf },
-    });
+    }));
     return { status: res.status(), json: await res.json().catch(() => null) };
   }
 
@@ -143,13 +156,13 @@ export class Api {
     return this.unwrap(
       'POST',
       path,
-      await this.ctx.post(path, { multipart, headers: { [CSRF_HEADER]: this.csrf } }),
+      await this.send('POST', path, () => this.ctx.post(path, { multipart, headers: { [CSRF_HEADER]: this.csrf } })),
     );
   }
 
   /** Raw GET — no envelope unwrapping, never throws. */
   async getRaw(path: string): Promise<{ status: number; json: any; text: string }> {
-    const res = await this.ctx.get(path);
+    const res = await this.send('GET', path, () => this.ctx.get(path));
     const text = await res.text();
     let json: any = null;
     try {
@@ -162,7 +175,7 @@ export class Api {
 
   /** GET expecting a binary body (PDF etc.) — returns status + content-type + byte length. */
   async getBinary(path: string): Promise<{ status: number; contentType: string; bytes: number }> {
-    const res = await this.ctx.get(path);
+    const res = await this.send('GET', path, () => this.ctx.get(path));
     const buf = await res.body();
     return {
       status: res.status(),
