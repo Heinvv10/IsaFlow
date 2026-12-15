@@ -21,6 +21,7 @@ import { todayInSast } from '@/lib/saDateParser';
 import { finaliseRuns, reopenFinalRuns } from '../../scripts/lib/demoReseed/payrollFinal';
 import { txOver } from '../../scripts/lib/demoReseed/db';
 import { rig, type Res, type Route } from './brkr.helpers';
+import { useHeaderWriter } from './helpers/headerWriterRole';
 import { act, approvedRun, bank, cleanup, enable, generate, payingAccount, reason, voidNotSent, type R } from './payroll-bank-file.helpers';
 
 let a: R;
@@ -47,13 +48,16 @@ async function expectRefused(r: R, runId: string, body: unknown, status: number,
   return res;
 }
 
-/** As app_user under the tenant's RLS with a session user, as withAuth sets it. */
-async function asAppUser<T>(r: R, fn: (c: Client) => Promise<T>): Promise<T> {
+/**
+ * As app_user under the tenant's RLS with a session user, as withAuth sets it; `writer`: as w7_ad2_header_writer
+ * (app_user plus the header UPDATE 1066 took away), so a header write reaches 1053's trigger.
+ */
+async function asAppUser<T>(r: R, fn: (c: Client) => Promise<T>, writer = false): Promise<T> {
   const c = new Client({ connectionString: process.env.DATABASE_URL });
   await c.connect();
   try {
     await c.query('BEGIN');
-    await c.query('SET LOCAL ROLE app_user');
+    await (writer ? useHeaderWriter(c) : c.query('SET LOCAL ROLE app_user'));
     await c.query("SELECT set_config('request.jwt.claims', $1, true)", [JSON.stringify({ sub: r.admin, role: 'authenticated' })]);
     await c.query("SELECT set_config('app.current_company_id', $1, true)", [r.company]);
     const out = await fn(c);
@@ -209,15 +213,18 @@ describe('tenant B (10x, a later tax window) and migration 1053 as app_user', ()
   }, 180_000);
 
   it('the payment record is written once, only on a paid run, and paid_at is the clock', async () => {
+    // Since AD2 (1066) app_user updates none of these columns; 1053's trigger is proven as the header writer.
     await expect(asAppUser(b, (c) => c.query("UPDATE payroll_run_headers SET paid_reference = 'FORGED' WHERE id = $1", [bRun])))
+      .rejects.toMatchObject({ code: '42501' });
+    await expect(asAppUser(b, (c) => c.query("UPDATE payroll_run_headers SET paid_reference = 'FORGED' WHERE id = $1", [bRun]), true))
       .rejects.toThrow(/written once/);
-    await expect(asAppUser(b, (c) => c.query("UPDATE payroll_run_headers SET paid_at = '2000-01-01' WHERE id = $1", [bRun])))
+    await expect(asAppUser(b, (c) => c.query("UPDATE payroll_run_headers SET paid_at = '2000-01-01' WHERE id = $1", [bRun]), true))
       .rejects.toThrow(/written once/);
     const draft = String((await b.api.createRun(2, {}, 2027)).body.data!.id);
-    await expect(asAppUser(b, (c) => c.query("UPDATE payroll_run_headers SET paid_reference = 'X', paid_on = '2027-02-01' WHERE id = $1", [draft])))
+    await expect(asAppUser(b, (c) => c.query("UPDATE payroll_run_headers SET paid_reference = 'X', paid_on = '2027-02-01' WHERE id = $1", [draft]), true))
       .rejects.toThrow(/only written when the run is marked paid/);
-    const ok = await asAppUser(b, (c) => c.query("UPDATE payroll_run_headers SET notes = 'w7 mp' WHERE id = $1", [bRun]));
-    expect(ok.rowCount).toBe(1); // other columns of a paid run still update
+    const ok = await asAppUser(b, (c) => c.query("UPDATE payroll_run_headers SET notes = 'w7 mp' WHERE id = $1", [bRun]), true);
+    expect(ok.rowCount).toBe(1); // other columns of a paid run still update (1053 binds only the payment record)
     const constraints = (await b.pool.query(
       `SELECT conname, convalidated FROM pg_constraint WHERE conrelid = 'payroll_run_headers'::regclass
         AND conname IN ('payroll_run_headers_paid_at_set', 'payroll_run_headers_paid_reference_len') ORDER BY conname`)).rows;
