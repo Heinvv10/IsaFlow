@@ -15,6 +15,8 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { rig } from './brkr.helpers';
 import { approvedRun, cleanup, type R } from './payroll-bank-file.helpers';
 import { asApp, refused } from './w7-ad1.helpers';
+import { HEADER_WRITER, dropHeaderWriter, useHeaderWriter } from './helpers/headerWriterRole';
+import pg from 'pg';
 
 let a: R;
 
@@ -78,7 +80,7 @@ describe('round 2 L1: a new run is created in the signed-in user\'s name, with n
       VALUES ($1, $2, 2024${cols.map((_, i) => `, $${i + 3}`).join('')}) RETURNING created_by`, [a.company, month, ...Object.values(extra)]);
   }).then((r) => r.rows[0]?.created_by ?? 'NULL', (e: { code?: string; message?: string }) => `${e.code}: ${e.message}`);
   const NAMED = '23514: payroll_run_headers: a new pay run is created in the name of the signed-in user only';
-  const RECORD = '23514: payroll_run_headers: a new pay run carries no preparer or approval record';
+  const RECORD = '23514: payroll_run_headers: a new pay run carries no preparer, calculation or approval record';
 
   it('repro 06: another member as created_by is refused, so set_calculated can never take them as the preparer', async () => {
     expect(await insert({ created_by: a.approver }, 1)).toBe(NAMED);
@@ -92,9 +94,10 @@ describe('round 2 L1: a new run is created in the signed-in user\'s name, with n
     expect(anon).not.toBe('inserted');
   }, 240_000);
 
-  it('a preparer or any approval column on a new run is refused', async () => {
+  it('a preparer, any approval column or a calculation / confirmation / reopen stamp on a new run is refused (r3 V8)', async () => {
     for (const [col, v] of [['approved_by', a.approver], ['approved_at', new Date()], ['approved_plan_hash', 'forged'],
-      ['approval_grandfathered_at', new Date()], ['prepared_by', a.admin], ['approval_revision', crypto.randomUUID()]] as const) {
+      ['approval_grandfathered_at', new Date()], ['prepared_by', a.admin], ['approval_revision', crypto.randomUUID()],
+      ['calculated_at', new Date()], ['calculation_version', 99], ['lines_confirmed_at', new Date()], ['reopened_at', new Date()]] as const) {
       expect({ col, got: await insert({ created_by: a.admin, [col]: v }, 5) }).toEqual({ col, got: RECORD });
     }
     const n = (await a.pool.query('SELECT count(*)::int AS n FROM payroll_run_headers WHERE company_id = $1 AND period_year = 2024 AND period_month = 5', [a.company])).rows[0].n;
@@ -117,17 +120,53 @@ describe('1066 re-run: the Supabase API roles are revoked, any other role halts'
       c.release();
     }
   };
-  const privs = (role: string) => `SELECT has_table_privilege('${role}', 'public.payroll_run_headers', 'UPDATE') AS u,
-    has_table_privilege('${role}', 'public.payroll_run_headers', 'DELETE') AS d,
-    has_table_privilege('${role}', 'public.payroll_run_headers', 'TRUNCATE') AS t,
-    has_any_column_privilege('${role}', 'public.payroll_run_headers', 'UPDATE') AS anyu`;
+  const privs = (role: string) => `SELECT has_table_privilege('${role}', 'public.payroll_run_headers',
+      'SELECT, INSERT, UPDATE, DELETE, TRUNCATE, REFERENCES, TRIGGER') AS any_table,
+    has_any_column_privilege('${role}', 'public.payroll_run_headers', 'SELECT, INSERT, UPDATE, REFERENCES') AS any_column`;
+  const apiRole = (role: string) => `DO $$ BEGIN IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = '${role}') THEN
+    CREATE ROLE ${role} NOLOGIN NOINHERIT${role === 'service_role' ? ' BYPASSRLS' : ''}; END IF; END $$`;
 
-  it('anon, authenticated and service_role granted UPDATE, DELETE, TRUNCATE before 1066: revoked, no halt', async () => {
+  it('anon, authenticated and service_role granted ALL (Supabase\'s default) before 1066: every privilege revoked, no halt', async () => {
     for (const role of ['anon', 'authenticated', 'service_role']) {
-      const got = await rerun(`DO $$ BEGIN IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = '${role}') THEN CREATE ROLE ${role} NOLOGIN; END IF; END $$;
-        GRANT UPDATE, DELETE, TRUNCATE ON public.payroll_run_headers TO ${role}; GRANT UPDATE (notes) ON public.payroll_run_headers TO ${role}`,
+      const got = await rerun(`${apiRole(role)};
+        GRANT ALL ON public.payroll_run_headers TO ${role}; GRANT UPDATE (notes), SELECT (id) ON public.payroll_run_headers TO ${role}`,
       privs(role));
-      expect({ role, ...got }).toEqual({ role, outcome: 'ok', after: [{ u: false, d: false, t: false, anyu: false }] });
+      expect({ role, ...got }).toEqual({ role, outcome: 'ok', after: [{ any_table: false, any_column: false }] });
+    }
+  }, 120_000);
+
+  it('r3 03c: service_role neither inserts into another tenant nor attaches a trigger after 1066 (it could before)', async () => {
+    const c = await a.pool.connect();
+    const attempt = async (sql: string) => {
+      await c.query('SAVEPOINT t');
+      await c.query('SET LOCAL ROLE service_role');
+      const r = await c.query(sql).then(() => 'ok', (e: { code?: string }) => String(e.code));
+      await c.query(r === 'ok' ? 'RESET ROLE' : 'ROLLBACK TO SAVEPOINT t');
+      if (r === 'ok') await c.query('ROLLBACK TO SAVEPOINT t');
+      return r;
+    };
+    const victim = crypto.randomUUID(); // a tenant service_role is no member of (it bypasses RLS)
+    const insert = `INSERT INTO public.payroll_run_headers (company_id, period_month, period_year) VALUES ('${victim}', 11, 2023)`;
+    const trigger = `CREATE TRIGGER zz_w7_ad2_breaker BEFORE UPDATE ON public.payroll_run_headers
+      FOR EACH ROW EXECUTE FUNCTION public.payroll_run_headers_no_truncate()`;
+    try {
+      await c.query('BEGIN');
+      await c.query(`${apiRole('service_role')}; GRANT ALL ON public.payroll_run_headers TO service_role;
+        GRANT USAGE ON SCHEMA auth, app TO service_role`);
+      await c.query("INSERT INTO companies (id, name) VALUES ($1, 'W7 AD2 victim tenant')", [victim]);
+      expect({ insert: await attempt(insert), trigger: await attempt(trigger) }).toEqual({ insert: 'ok', trigger: 'ok' });
+      await c.query(MIGRATION);
+      expect({ insert: await attempt(insert), trigger: await attempt(trigger) }).toEqual({ insert: '42501', trigger: '42501' });
+    } finally {
+      await c.query('ROLLBACK');
+      c.release();
+    }
+  }, 120_000);
+
+  it('any other role holding TRIGGER, TRUNCATE or REFERENCES halts it', async () => {
+    for (const [grant, role] of [['TRIGGER', 'w7_ad2_t1'], ['TRUNCATE', 'w7_ad2_t2'], ['REFERENCES (id)', 'w7_ad2_t3']]) {
+      const got = await rerun(`CREATE ROLE ${role} NOLOGIN; GRANT ${grant} ON public.payroll_run_headers TO ${role}`, 'SELECT 1');
+      expect(got.outcome).toBe(`1066: ${role} holds TRUNCATE, TRIGGER or REFERENCES on payroll_run_headers`);
     }
   }, 120_000);
 
@@ -161,4 +200,35 @@ describe('L2: the documented rollback', () => {
     }
     expect((await a.pool.query(drift)).rows).toEqual([]);
   });
+});
+
+describe('r3 04: a writer role a killed file left in the other fixture database does not break this file\'s cleanup', () => {
+  it('the leftover (old fixed name, grant in the other database) and this file\'s own role are distinct; ours drops', async () => {
+    const LEFTOVER = 'w7_ad2_header_writer';
+    expect(HEADER_WRITER).toMatch(/^w7_ad2_header_writer_[0-9a-f]{8}$/);
+    const here = new URL(process.env.DATABASE_URL!);
+    const other = new URL(here.href);
+    other.pathname = here.pathname === '/isaflow_test' ? '/isaflow_schema_fixture' : '/isaflow_test';
+    const o = new pg.Client({ connectionString: other.href });
+    await o.connect();
+    try {
+      await o.query(`CREATE ROLE ${LEFTOVER} NOLOGIN IN ROLE app_user`);
+      await o.query(`GRANT UPDATE, DELETE ON public.payroll_run_headers TO ${LEFTOVER}`);
+      const c = await a.pool.connect();
+      try {
+        await c.query('BEGIN');
+        await useHeaderWriter(c);
+        await c.query('COMMIT'); // as a committing suite does
+        await dropHeaderWriter(c);
+        const left = (await c.query('SELECT rolname FROM pg_roles WHERE rolname IN ($1, $2) ORDER BY 1', [HEADER_WRITER, LEFTOVER])).rows;
+        expect(left).toEqual([{ rolname: LEFTOVER }]);
+      } finally {
+        c.release();
+      }
+    } finally {
+      await o.query(`DROP OWNED BY ${LEFTOVER}`);
+      await o.query(`DROP ROLE ${LEFTOVER}`);
+      await o.end();
+    }
+  }, 120_000);
 });

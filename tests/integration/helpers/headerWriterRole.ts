@@ -11,16 +11,22 @@
  * and GRANT never run as app_user). Each call creates or grants whatever the database lacks at that moment and depends
  * on no earlier suite. A concurrent creator (the cluster's other database) is tolerated.
  *
- * THE ROLE NEVER OUTLIVES THE TEST FILE. A caller that COMMITs leaves the role and its grant behind, and as a member of
+ * THE ROLE NEVER OUTLIVES THE TEST FILE, AND EACH FILE HAS ITS OWN. A caller that COMMITs leaves the role and its grant behind, and as a member of
  * app_user it would then show up in every later suite's role / grantee census on that shard (r035-n1b-rules-catalog went
  * red on GitHub for exactly this). So importing this module registers an afterAll that drops the role (DROP OWNED BY
  * first: its grant) when the importing file ends, whatever its callers did. Vitest runs after-hooks in reverse order of
  * registration, so it runs after the file's own afterAll hooks (which end its pools).
  */
+import { randomBytes } from 'node:crypto';
 import pg, { type ClientBase } from 'pg';
 import { afterAll } from 'vitest';
 
-export const HEADER_WRITER = 'w7_ad2_header_writer';
+/**
+ * Unique per test file (vitest evaluates this module once per file): a role a killed earlier file left behind, with
+ * grants in this or the cluster's other fixture database (DROP OWNED is per database), never collides with this
+ * file's own, so this file's cleanup cannot fail on it (breaker #1993 round 3, repro 04).
+ */
+export const HEADER_WRITER = `w7_ad2_header_writer_${randomBytes(4).toString('hex')}`;
 
 /** RESET ROLE, create HEADER_WRITER if needed, grant it UPDATE and DELETE on the headers, then SET LOCAL ROLE to it. */
 export async function useHeaderWriter(c: Pick<ClientBase, 'query'>): Promise<void> {

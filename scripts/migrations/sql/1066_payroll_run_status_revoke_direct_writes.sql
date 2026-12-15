@@ -14,8 +14,9 @@
 --      reseed inserts calculated runs as a NOSUPERUSER member of the owner, which is not a trusted restore; the
 --      demo-reseed suite runs it so). It also refuses there a created_by other than the signed-in user (auth.uid(),
 --      as 1063's caller checks: set_calculated accepts the creator as preparer), and a preparer or approval record
---      (prepared_by, approved_by, approved_at, approved_plan_hash, approval_grandfathered_at, approval_revision) on a
---      new run (security breaker round 2, repro 06). Every app INSERT
+--      (prepared_by, approved_by, approved_at, approved_plan_hash, approval_grandfathered_at, approval_revision) or a
+--      calculation, confirmation or reopen stamp (calculated_at, calculation_version, lines_confirmed_at, reopened_at)
+--      on a new run (security breaker rounds 2 and 3). Every app INSERT
 --      (payrollRunCreatePeriod.ts:82, payrollOffCycleRun.ts:197, payrollRunHeaders.ts:147) omits status and the
 --      approval columns, and sets created_by to the session's user id or NULL; a run reaches every other state only
 --      through a definer.
@@ -31,15 +32,21 @@
 --   No SECURITY INVOKER function updates the table (the pg_proc census in w7-ad2-revoke-status-writes). A column added
 --   later gets no UPDATE for app_user unless code writes it directly, and then it needs its own explicit GRANT and a
 --   census entry (src/modules/accounting/services/payroll/.claude.md).
---   The closing check fails the migration if ANY role, by any path (PUBLIC, another grantor, a membership,
---   pg_write_all_data), can UPDATE a column outside the list or DELETE a header, or if app_user lacks UPDATE on a
---   column inside it. Every role in pg_roles is checked (the pools, anon, authenticated, service_role, authenticator,
+--   The closing check fails the migration if any role HOLDS OR INHERITS (directly, from PUBLIC, from another grantor,
+--   through an INHERIT membership, pg_write_all_data) UPDATE on a column outside the list, DELETE, TRUNCATE, TRIGGER
+--   or REFERENCES on the table, or if app_user lacks UPDATE on a column inside it. It does not follow SET ROLE: a
+--   NOINHERIT member of the owner, migration_admin or platform_admin can SET ROLE to it and write as it; that
+--   membership graph is OWN's step-1 census (accepted limit, breaker #1993 round 3 repro 02), not a halt here, which
+--   could stop a release on a role graph nobody has read. Every role in pg_roles is checked (the pools, anon, authenticated, service_role, authenticator,
 --   any future one) except: a superuser; the table owner and migration_admin, and roles that inherit either (trusted
 --   restore identities by design; the definers write as migration_admin); platform_admin, left to OWN (ruling
 --   2026-12-14); and the predefined pg_* roles (a member of one is checked itself). Roles a test creates
---   (w7_ad2_header_writer) exist only after the migrations ran, so they never meet this check. Before it, the
---   Supabase API roles (anon, authenticated, service_role, where they exist) lose UPDATE, DELETE and TRUNCATE on the
---   table outright (ruling 2026-12-15), so a Supabase default grant is removed rather than halting the deploy.
+--   (w7_ad2_header_writer_*) exist only after the migrations ran, so they never meet this check. Before it, the
+--   Supabase API roles (anon, authenticated, service_role, where they exist) lose ALL privileges on the table
+--   (ruling 2026-12-15; round 3: INSERT let service_role, which bypasses RLS, write into any tenant, and TRIGGER let it
+--   attach a trigger that fires inside every definer). IsaFlow reads and writes the table through its pg pools only
+--   (no supabase-js or PostgREST use of it in src/, pages/ or scripts/), so they need none, SELECT included; the halt
+--   fails if any of the three keeps any privilege on it.
 --
 -- WHO STILL WRITES the other columns / DELETEs a header
 --   the eight 1063 definers, owned by migration_admin, which holds SELECT, UPDATE, DELETE on the table directly (1063);
@@ -64,15 +71,15 @@ SET LOCAL lock_timeout = '5s';
 
 REVOKE UPDATE, DELETE ON public.payroll_run_headers FROM app_user;
 
--- The Supabase API roles never write payroll (ruling 2026-12-15): whatever Supabase's default privileges gave them on
--- this table is revoked, each only where the role exists. A privilege another grantor gave them still halts below.
+-- The Supabase API roles never touch payroll (ruling 2026-12-15, round 3): whatever Supabase's default privileges gave
+-- them on this table is revoked, each only where the role exists. A privilege another grantor gave them halts below.
 DO $$
 DECLARE
   v_role pg_catalog.text;
 BEGIN
   FOREACH v_role IN ARRAY ARRAY['anon', 'authenticated', 'service_role'] LOOP
     CONTINUE WHEN NOT EXISTS (SELECT 1 FROM pg_catalog.pg_roles WHERE rolname = v_role);
-    EXECUTE pg_catalog.format('REVOKE UPDATE, DELETE, TRUNCATE ON public.payroll_run_headers FROM %I', v_role);
+    EXECUTE pg_catalog.format('REVOKE ALL ON public.payroll_run_headers FROM %I', v_role);
   END LOOP;
 END $$;
 
@@ -106,6 +113,15 @@ BEGIN
     IF pg_catalog.has_table_privilege(v_role, 'public.payroll_run_headers', 'UPDATE')
        OR pg_catalog.has_table_privilege(v_role, 'public.payroll_run_headers', 'DELETE') THEN
       RAISE EXCEPTION '1066: % can still UPDATE or DELETE payroll_run_headers as a whole', v_role;
+    END IF;
+    IF pg_catalog.has_table_privilege(v_role, 'public.payroll_run_headers', 'TRUNCATE, TRIGGER, REFERENCES')
+       OR pg_catalog.has_any_column_privilege(v_role, 'public.payroll_run_headers', 'REFERENCES') THEN
+      RAISE EXCEPTION '1066: % holds TRUNCATE, TRIGGER or REFERENCES on payroll_run_headers', v_role;
+    END IF;
+    IF v_role IN ('anon', 'authenticated', 'service_role')
+       AND (pg_catalog.has_table_privilege(v_role, 'public.payroll_run_headers', 'SELECT, INSERT, UPDATE, DELETE, TRUNCATE, REFERENCES, TRIGGER')
+         OR pg_catalog.has_any_column_privilege(v_role, 'public.payroll_run_headers', 'SELECT, INSERT, UPDATE, REFERENCES')) THEN
+      RAISE EXCEPTION '1066: the Supabase API role % keeps a privilege on payroll_run_headers', v_role;
     END IF;
     FOREACH v_col IN ARRAY v_columns LOOP
       IF v_col <> ALL (v_app_writes)
@@ -154,10 +170,14 @@ BEGIN
     RAISE EXCEPTION 'payroll_run_headers: a new pay run is created in the name of the signed-in user only'
       USING ERRCODE = 'check_violation';
   END IF;
-  -- The approval record and the preparer are written by the 1063 definers only, never on a new draft.
+  -- The approval record, the preparer and the calculation / confirmation / reopen stamps are written by the 1063
+  -- definers and the app's later steps only, never on a new draft (round 3 L2: calculated_at, calculation_version,
+  -- lines_confirmed_at, reopened_at).
   IF TG_OP = 'INSERT' AND (NEW.approved_by IS NOT NULL OR NEW.approved_at IS NOT NULL OR NEW.approved_plan_hash IS NOT NULL
-     OR NEW.approval_grandfathered_at IS NOT NULL OR NEW.prepared_by IS NOT NULL OR NEW.approval_revision IS NOT NULL) THEN
-    RAISE EXCEPTION 'payroll_run_headers: a new pay run carries no preparer or approval record'
+     OR NEW.approval_grandfathered_at IS NOT NULL OR NEW.prepared_by IS NOT NULL OR NEW.approval_revision IS NOT NULL
+     OR NEW.calculated_at IS NOT NULL OR NEW.calculation_version IS NOT NULL OR NEW.lines_confirmed_at IS NOT NULL
+     OR NEW.reopened_at IS NOT NULL) THEN
+    RAISE EXCEPTION 'payroll_run_headers: a new pay run carries no preparer, calculation or approval record'
       USING ERRCODE = 'check_violation';
   END IF;
   IF TG_OP = 'UPDATE' THEN
