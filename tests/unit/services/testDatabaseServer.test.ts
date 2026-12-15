@@ -47,8 +47,9 @@ describe('the auth and storage services', () => {
     expect(isTestDatabaseServer('isaflow_dev', { ...dev, GOTRUE_URL: `${STACK}/auth/v1` })).toBe(true);
   });
 
-  it.each(['SUPABASE_URL', 'NEXT_PUBLIC_SUPABASE_URL'])('%s (storage) may still be the shared stack until dev has its own', (key) => {
-    expect(isTestDatabaseServer('isaflow_dev', { ...dev, [key]: SHARED })).toBe(true);
+  it.each(['SUPABASE_URL', 'NEXT_PUBLIC_SUPABASE_URL'])('%s (storage) may not be production\'s shared stack either', (key) => {
+    expect(isTestDatabaseServer('isaflow_dev', { ...dev, [key]: SHARED })).toBe(false);
+    expect(isTestDatabaseServer('isaflow_dev', { ...dev, [key]: `${SHARED}/storage/v1` })).toBe(false);
   });
 
   it.each(['GOTRUE_URL', 'SUPABASE_URL', 'NEXT_PUBLIC_SUPABASE_URL'])('%s may be the dev stack, with a path, or unset', (key) => {
