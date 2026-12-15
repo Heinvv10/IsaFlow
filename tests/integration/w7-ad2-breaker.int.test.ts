@@ -5,6 +5,8 @@
  *    other column outside the four the application writes (repro 03): 42501, nothing written;
  *  - L1: app_user cannot INSERT a run in any state but draft (repro 01, A9); a trusted restore (the fixture's
  *    superuser) still can;
+ *  - round 2 L1: an INSERT names only the signed-in user as created_by and carries no preparer or approval record
+ *    (repro r2/06);
  *  - L2: 1066's documented rollback, run in a transaction that is rolled back, gives app_user UPDATE and DELETE again
  *    and leaves app_service_policy_drift() empty (repro 04).
  */
@@ -66,6 +68,37 @@ describe('L1: a new run starts as a draft', () => {
       [a.company]);
     expect(got.rows[0].status).toBe('calculated');
   });
+});
+
+describe('round 2 L1: a new run is created in the signed-in user\'s name, with no preparer or approval record', () => {
+  const insert = (extra: Record<string, unknown>, month: number) => asApp(a, (c) => {
+    const cols = Object.keys(extra);
+    return c.query(`INSERT INTO payroll_run_headers (company_id, period_month, period_year${cols.map((k) => `, ${k}`).join('')})
+      VALUES ($1, $2, 2024${cols.map((_, i) => `, $${i + 3}`).join('')}) RETURNING created_by`, [a.company, month, ...Object.values(extra)]);
+  }).then((r) => r.rows[0]?.created_by ?? 'NULL', (e: { code?: string; message?: string }) => `${e.code}: ${e.message}`);
+  const NAMED = '23514: payroll_run_headers: a new pay run is created in the name of the signed-in user only';
+  const RECORD = '23514: payroll_run_headers: a new pay run carries no preparer or approval record';
+
+  it('repro 06: another member as created_by is refused, so set_calculated can never take them as the preparer', async () => {
+    expect(await insert({ created_by: a.approver }, 1)).toBe(NAMED);
+    expect(await insert({ created_by: 'someone-else' }, 1)).toBe(NAMED);
+    expect(await insert({ created_by: a.admin }, 1)).toBe(a.admin);
+    expect(await insert({ created_by: a.admin.toUpperCase() }, 2)).toBe(a.admin.toUpperCase()); // compared as 1063 does: lower()
+    expect(await insert({}, 3)).toBe('NULL');
+    // No session user: a named creator never matches.
+    const anon = await asApp(a, (c) => c.query(`INSERT INTO payroll_run_headers (company_id, period_month, period_year, created_by)
+      VALUES ($1, 4, 2024, $2)`, [a.company, a.admin]), { user: null }).then(() => 'inserted', (e: { message?: string }) => e.message);
+    expect(anon).not.toBe('inserted');
+  }, 240_000);
+
+  it('a preparer or any approval column on a new run is refused', async () => {
+    for (const [col, v] of [['approved_by', a.approver], ['approved_at', new Date()], ['approved_plan_hash', 'forged'],
+      ['approval_grandfathered_at', new Date()], ['prepared_by', a.admin], ['approval_revision', crypto.randomUUID()]] as const) {
+      expect({ col, got: await insert({ created_by: a.admin, [col]: v }, 5) }).toEqual({ col, got: RECORD });
+    }
+    const n = (await a.pool.query('SELECT count(*)::int AS n FROM payroll_run_headers WHERE company_id = $1 AND period_year = 2024 AND period_month = 5', [a.company])).rows[0].n;
+    expect(n).toBe(0);
+  }, 240_000);
 });
 
 describe('L2: the documented rollback', () => {

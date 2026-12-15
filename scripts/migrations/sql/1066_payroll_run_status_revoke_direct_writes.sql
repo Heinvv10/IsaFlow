@@ -12,9 +12,13 @@
 --   2. payroll_run_headers_history_guard (999x) also refuses, for every identity that is not a trusted restore, an
 --      INSERT of a run in any status but 'draft', outside the Demo company (exempt from the whole guard as in 999x: its
 --      reseed inserts calculated runs as a NOSUPERUSER member of the owner, which is not a trusted restore; the
---      demo-reseed suite runs it so). Every app INSERT
---      (payrollRunCreatePeriod.ts:82, payrollOffCycleRun.ts:197, payrollRunHeaders.ts:147) omits status and gets the
---      column default 'draft'; a run reaches every other state only through a definer.
+--      demo-reseed suite runs it so). It also refuses there a created_by other than the signed-in user (auth.uid(),
+--      as 1063's caller checks: set_calculated accepts the creator as preparer), and a preparer or approval record
+--      (prepared_by, approved_by, approved_at, approved_plan_hash, approval_grandfathered_at, approval_revision) on a
+--      new run (security breaker round 2, repro 06). Every app INSERT
+--      (payrollRunCreatePeriod.ts:82, payrollOffCycleRun.ts:197, payrollRunHeaders.ts:147) omits status and the
+--      approval columns, and sets created_by to the session's user id or NULL; a run reaches every other state only
+--      through a definer.
 --
 -- THE GRANT IS MINIMAL (security breaker #1993, ruling 2026-12-15). The 1063 definers trust approved_by and
 --   prepared_by (actor checks) and the approval record (approved_plan_hash, approval_revision), so app_user must not
@@ -27,9 +31,13 @@
 --   No SECURITY INVOKER function updates the table (the pg_proc census in w7-ad2-revoke-status-writes). A column added
 --   later gets no UPDATE for app_user unless code writes it directly, and then it needs its own explicit GRANT and a
 --   census entry (src/modules/accounting/services/payroll/.claude.md).
---   The closing check fails the migration if any runtime role (app_user, app_service, isaflow_app, isaflow_service),
---   by any path (PUBLIC, another grantor, a membership, pg_write_all_data), can UPDATE a column outside the list or
---   DELETE a header, or if app_user lacks UPDATE on a column inside it.
+--   The closing check fails the migration if ANY role, by any path (PUBLIC, another grantor, a membership,
+--   pg_write_all_data), can UPDATE a column outside the list or DELETE a header, or if app_user lacks UPDATE on a
+--   column inside it. Every role in pg_roles is checked (the pools, anon, authenticated, service_role, authenticator,
+--   any future one) except: a superuser; the table owner and migration_admin, and roles that inherit either (trusted
+--   restore identities by design; the definers write as migration_admin); platform_admin, left to OWN (ruling
+--   2026-12-14); and the predefined pg_* roles (a member of one is checked itself). Roles a test creates
+--   (w7_ad2_header_writer) exist only after the migrations ran, so they never meet this check.
 --
 -- WHO STILL WRITES the other columns / DELETEs a header
 --   the eight 1063 definers, owned by migration_admin, which holds SELECT, UPDATE, DELETE on the table directly (1063);
@@ -59,6 +67,7 @@ DECLARE
   v_app_writes pg_catalog.text[] := ARRAY['journal_entry_id', 'updated_at', 'approved_taxed_employees', 'approval_plan_hash'];
   v_columns pg_catalog.text[];
   v_role pg_catalog.text;
+  v_owner pg_catalog.oid := (SELECT c.relowner FROM pg_catalog.pg_class c WHERE c.oid = 'public.payroll_run_headers'::pg_catalog.regclass);
   v_col pg_catalog.text;
 BEGIN
   SELECT pg_catalog.array_agg(a.attname::pg_catalog.text ORDER BY a.attnum) INTO v_columns
@@ -73,8 +82,13 @@ BEGIN
 
   -- Fail closed: a REVOKE by a role that is not the grantor is only a warning, and a privilege can also come from
   -- PUBLIC, another grantor or a membership. has_*_privilege sees every path.
-  FOREACH v_role IN ARRAY ARRAY['app_user', 'app_service', 'isaflow_app', 'isaflow_service'] LOOP
-    CONTINUE WHEN NOT EXISTS (SELECT 1 FROM pg_catalog.pg_roles WHERE rolname = v_role);
+  FOR v_role IN
+    SELECT r.rolname FROM pg_catalog.pg_roles r
+     WHERE NOT r.rolsuper AND r.rolname !~ '^pg_' AND r.rolname <> 'platform_admin'
+       AND NOT pg_catalog.pg_has_role(r.oid, v_owner, 'USAGE')
+       AND NOT pg_catalog.pg_has_role(r.oid, 'migration_admin', 'USAGE')
+     ORDER BY 1
+  LOOP
     IF pg_catalog.has_table_privilege(v_role, 'public.payroll_run_headers', 'UPDATE')
        OR pg_catalog.has_table_privilege(v_role, 'public.payroll_run_headers', 'DELETE') THEN
       RAISE EXCEPTION '1066: % can still UPDATE or DELETE payroll_run_headers as a whole', v_role;
@@ -116,6 +130,20 @@ BEGIN
   -- inserts). approved / paid keep 999x's refusal below. NULL-safe (the column is NOT NULL anyway).
   IF TG_OP = 'INSERT' AND NEW.status IS DISTINCT FROM 'draft' AND NEW.status NOT IN ('approved', 'paid') THEN
     RAISE EXCEPTION 'payroll_run_headers: a new pay run starts as a draft'
+      USING ERRCODE = 'check_violation';
+  END IF;
+  -- payroll_run_set_calculated accepts the run's creator as its preparer (1063), so a creator is the signed-in user:
+  -- the same claim and comparison as 1063's payroll_run_status_assert_caller / set_calculated (auth.uid(), the
+  -- request.jwt.claims sub withAuth sets; lower() both sides). NULL (no creator recorded) names nobody and passes.
+  IF TG_OP = 'INSERT' AND NEW.created_by IS NOT NULL
+     AND pg_catalog.lower(NEW.created_by) IS DISTINCT FROM pg_catalog.lower(NULLIF(auth.uid(), '')) THEN
+    RAISE EXCEPTION 'payroll_run_headers: a new pay run is created in the name of the signed-in user only'
+      USING ERRCODE = 'check_violation';
+  END IF;
+  -- The approval record and the preparer are written by the 1063 definers only, never on a new draft.
+  IF TG_OP = 'INSERT' AND (NEW.approved_by IS NOT NULL OR NEW.approved_at IS NOT NULL OR NEW.approved_plan_hash IS NOT NULL
+     OR NEW.approval_grandfathered_at IS NOT NULL OR NEW.prepared_by IS NOT NULL OR NEW.approval_revision IS NOT NULL) THEN
+    RAISE EXCEPTION 'payroll_run_headers: a new pay run carries no preparer or approval record'
       USING ERRCODE = 'check_violation';
   END IF;
   IF TG_OP = 'UPDATE' THEN
