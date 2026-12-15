@@ -111,7 +111,10 @@ for (const name of ['iPhone 14', 'Pixel 7'] as const) {
       await putJustAboveBar(date, bar);
       await date.tap();
       await date.fill('');
-      await date.pressSequentially('15', { delay: 60 }); // day of the current (locked) month
+      // A day of the current (locked) month that is never today: the field defaults to today, so typing today's own
+      // day leaves the form clean and no autosave line ever shows (failed every 15th). Day 1..28, so it exists in any month.
+      const notToday = String((Number(todayInSast().slice(8, 10)) % 28) + 1).padStart(2, '0');
+      await date.pressSequentially(notToday, { delay: 60 });
       const warning = page.getByRole('status').filter({ hasText: 'save a draft' });
       await expect(warning).toBeAttached();
       // The requirement is under 5%; the placement leaves none covered, so a few pixels short is already a failure.
