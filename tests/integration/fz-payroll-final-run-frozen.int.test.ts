@@ -10,19 +10,23 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { Pool, type PoolClient } from 'pg';
 import { rig } from './brkr.helpers';
+import { useHeaderWriter } from './helpers/headerWriterRole';
 
 let a: Awaited<ReturnType<typeof rig>>;
 let b: Awaited<ReturnType<typeof rig>>;
 const emp: string[] = [];
 const FROZEN = /final pay run/;
 
-/** One transaction as app_user under this tenant's RLS and claims. */
-async function asAppUser(company: string, sub: string, fn: (c: PoolClient) => Promise<unknown>): Promise<void> {
+/**
+ * One transaction as app_user under this tenant's RLS and claims; `writer`: as w7_ad2_header_writer instead (app_user
+ * plus the header UPDATE 1066 took away), so a header write reaches the freeze trigger it is testing.
+ */
+async function asAppUser(company: string, sub: string, fn: (c: PoolClient) => Promise<unknown>, writer = false): Promise<void> {
   const pool = new Pool({ connectionString: process.env.DATABASE_URL, max: 1 });
   const c = await pool.connect();
   try {
     await c.query('BEGIN');
-    await c.query('SET LOCAL ROLE app_user');
+    await (writer ? useHeaderWriter(c) : c.query('SET LOCAL ROLE app_user'));
     await c.query("SELECT set_config('request.jwt.claims', $1, true)", [JSON.stringify({ sub, role: 'authenticated' })]);
     await c.query("SELECT set_config('app.current_company_id', $1, true)", [company]);
     await fn(c);
@@ -42,6 +46,7 @@ async function asRole(role: string, fn: (c: PoolClient) => Promise<unknown>): Pr
   } catch (err) { await c.query('ROLLBACK'); throw err; } finally { c.release(); await pool.end(); }
 }
 const app = (fn: (c: PoolClient) => Promise<unknown>) => asAppUser(a.company, a.admin, fn);
+const writer = (fn: (c: PoolClient) => Promise<unknown>) => asAppUser(a.company, a.admin, fn, true);
 /**
  * One transaction as migration_admin with session_replication_role = replica, which skips every trigger not ENABLE
  * ALWAYS. The fixture's superuser first grants SET on that parameter (PG15+), as a hosting platform may; all of it
@@ -124,9 +129,12 @@ describe('FZ: a final run refuses money changes the app never makes', () => {
 
   it('D-1: app_user cannot move the header total and drop the journal link', async () => {
     const before = await a.header(run1);
-    await expect(app((c) => c.query('UPDATE payroll_run_headers SET total_net = total_net + 50000, journal_entry_id = NULL WHERE id = $1', [run1])))
+    // Since AD2 (1066) app_user holds no UPDATE on total_net at all; the freeze is proven as the header writer.
+    await expect(app((c) => c.query('UPDATE payroll_run_headers SET total_net = total_net + 50000 WHERE id = $1', [run1])))
+      .rejects.toMatchObject({ code: '42501' });
+    await expect(writer((c) => c.query('UPDATE payroll_run_headers SET total_net = total_net + 50000, journal_entry_id = NULL WHERE id = $1', [run1])))
       .rejects.toThrow(FROZEN);
-    await expect(app((c) => c.query('UPDATE payroll_run_headers SET total_net = total_net + 50000 WHERE id = $1', [run1]))).rejects.toThrow(FROZEN);
+    await expect(writer((c) => c.query('UPDATE payroll_run_headers SET total_net = total_net + 50000 WHERE id = $1', [run1]))).rejects.toThrow(FROZEN);
     await expect(app((c) => c.query('UPDATE payroll_run_headers SET journal_entry_id = NULL WHERE id = $1', [run1]))).rejects.toThrow(FROZEN);
     expect(await a.header(run1)).toEqual(before);
   }, 60_000);
@@ -154,8 +162,9 @@ describe('FZ: a final run refuses money changes the app never makes', () => {
   }, 120_000);
 
   it('approval stamps cannot be cleared while the run stays approved (the freeze would lapse)', async () => {
-    await expect(app((c) => c.query('UPDATE payroll_run_headers SET approved_at = NULL WHERE id = $1', [run1]))).rejects.toThrow(FROZEN);
-    await expect(app((c) => c.query('UPDATE payroll_run_headers SET approved_at = approved_at - interval \'1 day\' WHERE id = $1', [run1]))).rejects.toThrow(FROZEN);
+    await expect(app((c) => c.query('UPDATE payroll_run_headers SET approved_at = NULL WHERE id = $1', [run1]))).rejects.toMatchObject({ code: '42501' });
+    await expect(writer((c) => c.query('UPDATE payroll_run_headers SET approved_at = NULL WHERE id = $1', [run1]))).rejects.toThrow(FROZEN);
+    await expect(writer((c) => c.query('UPDATE payroll_run_headers SET approved_at = approved_at - interval \'1 day\' WHERE id = $1', [run1]))).rejects.toThrow(FROZEN);
   }, 60_000);
 
   it('a grandfathered final run (approved_at NULL) keeps its grandfather stamp and its lines', async () => {
@@ -163,8 +172,8 @@ describe('FZ: a final run refuses money changes the app never makes', () => {
     // R-035's legacy shape: approved, no approved_at, approval_grandfathered_at set; no journal linked.
     await a.pool.query('UPDATE payroll_run_headers SET approved_at = NULL, approval_grandfathered_at = now(), journal_entry_id = NULL WHERE id = $1', [grandRun]);
     const STAMPS = /approval stamps are frozen/;
-    await expect(app((c) => c.query('UPDATE payroll_run_headers SET approval_grandfathered_at = NULL WHERE id = $1', [grandRun]))).rejects.toThrow(STAMPS);
-    await expect(app((c) => c.query("UPDATE payroll_run_headers SET approval_grandfathered_at = approval_grandfathered_at - interval '1 day' WHERE id = $1", [grandRun])))
+    await expect(writer((c) => c.query('UPDATE payroll_run_headers SET approval_grandfathered_at = NULL WHERE id = $1', [grandRun]))).rejects.toThrow(STAMPS);
+    await expect(writer((c) => c.query("UPDATE payroll_run_headers SET approval_grandfathered_at = approval_grandfathered_at - interval '1 day' WHERE id = $1", [grandRun])))
       .rejects.toThrow(STAMPS);
     await expect(app((c) => c.query('UPDATE payroll_run_lines SET net_pay = net_pay + 1 WHERE run_id = $1', [grandRun])))
       .rejects.toThrow(/payroll_run_lines: a final pay run's figures are frozen/);
@@ -218,7 +227,7 @@ describe('FZ: a final run refuses money changes the app never makes', () => {
     // writes no status itself since AD2 (1066).
     await app((c) => c.query("SELECT * FROM payroll_run_mark_paid($1, $2, $3, 'FZ EFT', current_date)", [a.company, run, a.admin]));
     await expect(app((c) => c.query('UPDATE payroll_run_lines SET net_pay = 0 WHERE run_id = $1', [run]))).rejects.toThrow(FROZEN);
-    await expect(app((c) => c.query('UPDATE payroll_run_headers SET total_net = 0 WHERE id = $1', [run]))).rejects.toThrow(FROZEN);
+    await expect(writer((c) => c.query('UPDATE payroll_run_headers SET total_net = 0 WHERE id = $1', [run]))).rejects.toThrow(FROZEN);
   }, 120_000);
 
   it('tenant B\'s draft run is unaffected by tenant A\'s freeze (two tenants, 10x amounts)', async () => {
@@ -226,7 +235,7 @@ describe('FZ: a final run refuses money changes the app never makes', () => {
     const run = String(made.body.data!.id);
     expect((await b.api.calculate(run)).statusCode).toBe(200);
     await asAppUser(b.company, b.admin, (c) => c.query('UPDATE payroll_run_lines SET net_pay = net_pay WHERE run_id = $1', [run]));
-    await asAppUser(b.company, b.admin, (c) => c.query('UPDATE payroll_run_headers SET total_net = total_net WHERE id = $1', [run]));
+    await asAppUser(b.company, b.admin, (c) => c.query('UPDATE payroll_run_headers SET total_net = total_net WHERE id = $1', [run]), true);
   }, 120_000);
 });
 

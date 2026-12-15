@@ -10,7 +10,9 @@
 --      app_user keeps SELECT and INSERT. SELECT ... FOR UPDATE / FOR SHARE keeps working: it needs UPDATE on at least
 --      one column.
 --   2. payroll_run_headers_history_guard (999x) also refuses, for every identity that is not a trusted restore, an
---      INSERT of a run in any status but 'draft' (the Demo company included). Every app INSERT
+--      INSERT of a run in any status but 'draft', outside the Demo company (exempt from the whole guard as in 999x: its
+--      reseed inserts calculated runs as a NOSUPERUSER member of the owner, which is not a trusted restore; the
+--      demo-reseed suite runs it so). Every app INSERT
 --      (payrollRunCreatePeriod.ts:82, payrollOffCycleRun.ts:197, payrollRunHeaders.ts:147) omits status and gets the
 --      column default 'draft'; a run reaches every other state only through a definer.
 --
@@ -100,25 +102,21 @@ BEGIN
   END IF;
 END $$;
 
--- 999x's body, plus the draft-only INSERT rule ahead of the Demo exemption (L1, breaker #1993).
+-- 999x's body, plus the draft-only INSERT rule (L1, breaker #1993).
 CREATE OR REPLACE FUNCTION public.payroll_run_headers_history_guard() RETURNS trigger
 LANGUAGE plpgsql SECURITY INVOKER SET search_path = pg_catalog, public, pg_temp AS $$
 DECLARE
   co uuid := CASE WHEN TG_OP = 'INSERT' THEN NEW.company_id ELSE OLD.company_id END;
   added tstzmultirange;
 BEGIN
-  IF public.payroll_run_trusted_restore(TG_RELID) THEN
+  IF public.payroll_run_trusted_restore(TG_RELID) OR co = '00000000-0000-0000-0000-000000000001'::uuid THEN
     RETURN CASE WHEN TG_OP = 'DELETE' THEN OLD ELSE NEW END;
   END IF;
   -- A run reaches every state but draft through a 1063 definer (inside one, trusted_restore answers false, and none
-  -- inserts). NULL-safe: a NULL status is refused too (the column is NOT NULL anyway).
-  IF TG_OP = 'INSERT' AND NEW.status IS DISTINCT FROM 'draft'
-     AND NOT (NEW.status IN ('approved', 'paid') AND co <> '00000000-0000-0000-0000-000000000001'::uuid) THEN
+  -- inserts). approved / paid keep 999x's refusal below. NULL-safe (the column is NOT NULL anyway).
+  IF TG_OP = 'INSERT' AND NEW.status IS DISTINCT FROM 'draft' AND NEW.status NOT IN ('approved', 'paid') THEN
     RAISE EXCEPTION 'payroll_run_headers: a new pay run starts as a draft'
       USING ERRCODE = 'check_violation';
-  END IF;
-  IF co = '00000000-0000-0000-0000-000000000001'::uuid THEN
-    RETURN CASE WHEN TG_OP = 'DELETE' THEN OLD ELSE NEW END;
   END IF;
   IF TG_OP = 'UPDATE' THEN
     IF NEW.approval_history IS DISTINCT FROM OLD.approval_history THEN

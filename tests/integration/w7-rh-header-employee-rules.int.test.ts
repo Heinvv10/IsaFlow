@@ -185,6 +185,11 @@ describe('a header\'s company is fixed (so the Demo exemption reaches only rows 
       await c.query("SELECT set_config('request.jwt.claims', $1, true)", [JSON.stringify({ sub: UA, role: 'authenticated' })]);
       await c.query("SELECT set_config('app.current_company_id', $1, true)", [A]);
       await c.query('SAVEPOINT m');
+      // AD2 (1066): app_user holds no UPDATE on company_id; 1054's trigger is proven as the header writer.
+      await expect(c.query('UPDATE payroll_run_headers SET company_id = $2 WHERE id = $1', [h, DEMO])).rejects.toMatchObject({ code: '42501' });
+      await c.query('ROLLBACK TO SAVEPOINT m');
+      await useHeaderWriter(c);
+      await c.query('SAVEPOINT m');
       await expect(c.query('UPDATE payroll_run_headers SET company_id = $2 WHERE id = $1', [h, DEMO])).rejects
         .toMatchObject({ code: '23514', message: expect.stringMatching(/payroll_run_headers: a row's id and company are fixed/) });
       await c.query('ROLLBACK TO SAVEPOINT m');

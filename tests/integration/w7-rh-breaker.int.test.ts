@@ -135,7 +135,11 @@ describe('B3: an id is fixed', () => {
   it('app_user cannot rename a final header (with lines) or a once-approved one (no lines) to free its id', async () => {
     const other = crypto.randomUUID();
     for (const id of [FIN, REOPENED]) {
+      // AD2 (1066): app_user holds no UPDATE on id at all; 1054's trigger is proven as the header writer.
       await as('app_user', async (c) => {
+        await expect(c.query('UPDATE payroll_run_headers SET id = $2 WHERE id = $1', [id, other])).rejects.toMatchObject({ code: '42501' });
+      });
+      await as(HEADER_WRITER, async (c) => {
         await expect(c.query('UPDATE payroll_run_headers SET id = $2 WHERE id = $1', [id, other])).rejects
           .toMatchObject({ code: '23514', message: expect.stringMatching(FIXED) });
       });
