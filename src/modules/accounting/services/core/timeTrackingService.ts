@@ -161,7 +161,7 @@ export async function createTimeEntry(
       ${input.hours}, ${input.rate ?? null},
       ${input.billable !== false}, ${input.customerId || null}::UUID,
       ${input.notes || null},
-      CASE WHEN ${input.rate ?? null}::NUMERIC IS NOT NULL THEN ARRAY[${userId}::UUID] ELSE '{}'::UUID[] END
+      CASE WHEN ${input.rate ?? null}::NUMERIC IS NOT NULL THEN ARRAY[${userId}]::TEXT[] ELSE '{}'::TEXT[] END
     ) RETURNING *
   `) as DbRow[];
 
@@ -209,7 +209,7 @@ export async function updateTimeEntry(
           OR billable IS DISTINCT FROM COALESCE(${input.billable ?? null}::BOOLEAN, billable)
           OR (hours IS DISTINCT FROM COALESCE(${input.hours ?? null}::NUMERIC, hours)
               AND user_id IS DISTINCT FROM ${editedBy}::UUID)
-        THEN approval_add_author(content_authors, ${editedBy}::UUID) ELSE content_authors END,
+        THEN approval_add_author(content_authors, ${editedBy}) ELSE content_authors END,
       project_name = COALESCE(${input.projectName ?? null}, project_name),
       task_description = COALESCE(${input.taskDescription ?? null}, task_description),
       entry_date = COALESCE(${input.entryDate ?? null}::DATE, entry_date),

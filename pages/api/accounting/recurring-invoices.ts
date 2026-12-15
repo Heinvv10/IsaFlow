@@ -96,7 +96,7 @@ async function handler(req: AuthenticatedNextApiRequest, res: NextApiResponse) {
           content_authors = CASE WHEN ${lines}::JSONB IS NOT NULL
               AND (line_items, subtotal, tax_amount, total_amount) IS DISTINCT FROM
                   (${lines}::JSONB, ${subtotal}::NUMERIC, ${taxAmount}::NUMERIC, ${totalAmount}::NUMERIC)
-            THEN approval_add_author(content_authors, ${req.user.id}::UUID) ELSE content_authors END,
+            THEN approval_add_author(content_authors, ${req.user.id}) ELSE content_authors END,
           template_name = COALESCE(${templateName || null}, template_name),
           frequency = COALESCE(${frequency || null}, frequency),
           next_run_date = COALESCE(${nextRun.value}::DATE, next_run_date),

@@ -191,7 +191,7 @@ export async function updatePracticeEntry(
                                   OR billable IS DISTINCT FROM COALESCE(${input.billable ?? null}::BOOLEAN, billable)
                                   OR (hours IS DISTINCT FROM COALESCE(${input.hours !== undefined ? effectiveHours : null}::NUMERIC, hours)
                                       AND user_id IS DISTINCT FROM ${editedBy}::UUID)
-                             THEN approval_add_author(content_authors, ${editedBy}::UUID) ELSE content_authors END,
+                             THEN approval_add_author(content_authors, ${editedBy}) ELSE content_authors END,
       entry_date         = COALESCE(${input.entryDate ?? null}::DATE, entry_date),
       hours              = COALESCE(${input.hours !== undefined ? effectiveHours : null}, hours),
       practice_client_id = COALESCE(${input.practiceClientId ?? null}::UUID, practice_client_id),

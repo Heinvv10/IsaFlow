@@ -66,7 +66,7 @@ export const AP_AR_VALUE_BINDS: Readonly<Record<string, Readonly<Record<number, 
   },
   "src/modules/accounting/services/ar/recurringInvoiceService.ts": {
     108: "${taxAmount}, ${totalAmount}, ${input.paymentTerms || null}, ${userId},",
-    109: "ARRAY[${userId}::UUID]",
+    109: "ARRAY[${userId}]",
   },
   "src/modules/accounting/services/ar/writeOffService.ts": {
     108: "${userId}",
@@ -82,7 +82,7 @@ export const AP_AR_VALUE_BINDS: Readonly<Record<string, Readonly<Record<number, 
     195: "${reversalJournalEntryId}::UUID, ${userId})",
   },
   "src/modules/accounting/services/gl/manualJournalAuthors.ts": {
-    71: "SET content_authors = approval_add_author(je.content_authors, ${editedBy}::UUID)",
+    67: "SET content_authors = approval_add_author(je.content_authors, ${editedBy})",
   },
   "src/modules/accounting/services/gl/recurringJournalService.ts": {
     93: "${JSON.stringify(input.lines)}::JSONB, ${totalDebit}, ${userId}, ${recurringJournalAutoPosts(input.autoPost)}",
