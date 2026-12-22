@@ -76,8 +76,8 @@ describeIfDisposable('ledger column immutability, round 10 (migration 1018)', ()
   it("M2 the deferred account check finds the contra by the journal's company: a legacy line of company B in A's pair cannot move alone", async () => {
     const otherAcct = async (code: string) => String(((await sql`INSERT INTO gl_accounts (company_id, account_code, account_name, account_type, account_subtype, normal_balance, is_active, level)
       VALUES (${z.f.other.companyId}::UUID, ${code}, ${`R10 ${code}`}, 'revenue', 'operating_revenue', 'credit', true, 3) RETURNING id`) as Row[])[0]!.id);
-    const bFrom = await otherAcct(`47${randomUUID().slice(0, 4)}`);
-    const bTo = await otherAcct(`48${randomUUID().slice(0, 4)}`);
+    const bFrom = await otherAcct(`47${randomUUID().slice(0, 8)}`);
+    const bTo = await otherAcct(`48${randomUUID().slice(0, 8)}`);
     // The legacy shape, as the superuser (no 1018 rule binds it): A's O and R each carry a balanced half in company B.
     const both: Leg[] = [[z.ar, 100, 0], [z.revenue, 0, 100]];
     const o = await journal(z, both);

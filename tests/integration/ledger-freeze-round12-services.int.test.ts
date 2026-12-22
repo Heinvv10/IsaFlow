@@ -62,7 +62,7 @@ describeIfDisposable('ledger column immutability, round 12: services as the prod
 
   it('L3 an account merge and a reversal link that take two journals\' keys in opposite orders wait, they do not deadlock', async () => {
     const acct = async (name: string) => String((await one(sql`INSERT INTO gl_accounts (company_id, account_code, account_name, account_type, account_subtype, normal_balance, is_active, level)
-      VALUES (${z.f.fx.companyId}::UUID, ${`68${randomUUID().slice(0, 4)}`}, ${name}, 'expense', 'operating_expense', 'debit', true, 3) RETURNING id`)).id);
+      VALUES (${z.f.fx.companyId}::UUID, ${`68${randomUUID().slice(0, 8)}`}, ${name}, 'expense', 'operating_expense', 'debit', true, 3) RETURNING id`)).id);
     const source = await acct('R12 merge source');
     const target = await acct('R12 merge target');
     // HIGH's line is written first, so the merge's UPDATE (and, before the fix, its deferred check at COMMIT) visits

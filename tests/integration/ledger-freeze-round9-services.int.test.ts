@@ -43,7 +43,7 @@ describeIfDisposable('ledger column immutability, round 9: the real services as 
   it('M1 a merge whose reversal pair straddles a closed period is refused by name up front; nothing moves', async () => {
     const { fx } = z.f;
     const acct = async (name: string) => String((await one(sql`INSERT INTO gl_accounts (company_id, account_code, account_name, account_type, account_subtype, normal_balance, is_active, level)
-      VALUES (${fx.companyId}::UUID, ${`49${randomUUID().slice(0, 4)}`}, ${name}, 'revenue', 'operating_revenue', 'credit', true, 3) RETURNING id`)).id);
+      VALUES (${fx.companyId}::UUID, ${`49${randomUUID().slice(0, 8)}`}, ${name}, 'revenue', 'operating_revenue', 'credit', true, 3) RETURNING id`)).id);
     const source = await acct('R9 merge source');
     const target = await acct('R9 merge target');
     const pair: Leg[] = [[z.ar, 100, 0], [source, 0, 100]];
