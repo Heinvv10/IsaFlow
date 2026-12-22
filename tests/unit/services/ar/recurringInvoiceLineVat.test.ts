@@ -98,7 +98,7 @@ describe('create: each mode', () => {
     await expect(price([{ description: 'a', quantity: 1, unitPrice: 1, vatType: 'reverse_charge' }])).rejects.toBeInstanceOf(InvoiceLineVatRefusal);
   });
 
-  it('keeps a line\'s glAccountId string as the old shape carried it, and nothing else of the request', async () => {
+  it('a PRICED line takes the glAccountId string sent (the old shape carried it), and nothing else of the request', async () => {
     const p = await price([{ description: 'Fee', quantity: 1, unitPrice: 10, vatType: 'standard', glAccountId: 'acc-1', junk: 'x' }]);
     expect(p.lineItems[0]).toEqual({ description: 'Fee', quantity: 1, unitPrice: 10, vatType: 'standard', amount: 10, taxAmount: 1.5, taxRate: 15, glAccountId: 'acc-1' });
   });
@@ -173,7 +173,7 @@ describe('edit: an unchanged edit keeps the stored figures', () => {
     expect(p.keptPlan).toBeNull();
   });
 
-  it('a kept edit keeps every other stored field of a line: a glAccountId sent differently is not taken (no field edits it)', async () => {
+  it('a KEPT edit (case-only description) keeps the stored glAccountId and every other stored field, ignoring the glAccountId sent', async () => {
     const stored = { ...legacy, line_items: [{ description: 'Retainer', quantity: 1, unitPrice: 1000, glAccountId: 'g1', note: 'x' }] };
     const p = await price([{ description: 'retainer', quantity: 1, unitPrice: 1000, glAccountId: 'g2' }], { stored });
     expect(p.lineItems).toEqual([{ description: 'retainer', quantity: 1, unitPrice: 1000, glAccountId: 'g1', note: 'x' }]);
@@ -193,5 +193,15 @@ describe('edit: an unchanged edit keeps the stored figures', () => {
     expect(p.lineItems).toEqual([{ ...two.line_items[1], description: 'b' }, two.line_items[0]]);
     expect(p.keptPlan).toEqual([{ index: 1, description: 'b' }, { index: 0, description: 'A' }]);
     expect(figures(p)).toEqual({ subtotal: 300, tax: 42, total: 342, taxRate: 14, amountsAre: 'exclusive' });
+  });
+
+  it.each([[true], [false]])('a NO-VAT template (amounts_are set, untyped lines) resent unchanged is kept, whatever the registration (registered: %s)', async (registered) => {
+    db.registered = registered;
+    const noVat = { amounts_are: 'exclusive', subtotal: 30, tax_amount: 0, total_amount: 30, tax_rate: 0, line_items: [{ description: 'Fee', quantity: 3, unitPrice: 10 }] };
+    const p = await price([{ description: 'Fee', quantity: 3, unitPrice: 10 }], { stored: noVat, amountsAre: 'exclusive' });
+    expect(p.kept).toBe(true);
+    expect(p.keptPlan).toBeNull();
+    expect(figures(p)).toEqual({ subtotal: 30, tax: 0, total: 30, taxRate: 0, amountsAre: 'exclusive' });
+    expect(p.lineItems).toEqual(noVat.line_items);
   });
 });

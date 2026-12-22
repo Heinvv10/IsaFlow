@@ -15,11 +15,10 @@
  *            amounts_are 'exclusive' (set: that is what tells it from a legacy template, recurringInvoiceRunVat).
  *   date     the template's next run date: the date of the invoice it mints next.
  *   edit     an edit that leaves every line as stored keeps the stored figures, never re-priced; only the order and the
- *            descriptions sent are taken from it ("as stored" is trimmed and case-blind; see PricedTemplate): a LEGACY
- *            template (amounts_are NULL) by quoteEditLines.legacyLinesUnchanged (it stays legacy, at its own rate), a
- *            TYPED one by salesOrderLineVat.typedLinesUnchanged (so a VAT-rate change does not move a saved template;
- *            the run prices each invoice at its own date). Any other edit prices the whole template (a legacy one is
- *            typed).
+ *            descriptions sent are taken from it ("as stored" is trimmed and case-blind; see PricedTemplate), by
+ *            recurringTemplateUnchanged (the edit page's rule too): an UNTYPED template (legacy or no-VAT) stays as it is
+ *            whatever the company's registration now, a TYPED one keeps its figures across a VAT-rate change (the run
+ *            prices each invoice at its own date). Any other edit prices the whole template (an untyped one is typed).
  *
  * Every refusal is raised before the first write: InvoiceLineVatRefusal / InvoiceVatNotRegisteredRefusal (a REST 400 with
  * its code), LineValidationError for a line (W1, named by its number), the mode and the total, RecurringInvoiceEditError
@@ -29,7 +28,8 @@ import { fmtDate } from '@/lib/fmtDate';
 import type { DbRow } from '@/lib/neon';
 import { assertValidLines, LineValidationError, quoteAmountsAre } from './quoteLineChecks';
 import { priceQuoteLines, type QuoteVatLineIn } from './quoteLineTax';
-import { legacyLinesUnchanged, matchQuoteLines, typedLinesUnchanged, type StoredQuote } from './quoteEditLines';
+import { matchQuoteLines, type StoredQuote } from './quoteEditLines';
+import { templateLinesUnchanged } from './recurringTemplateUnchanged';
 import { parseTaxRate } from './recurringInvoiceEdit';
 import type { DocumentLineVatType } from './invoiceLineVatTypes';
 import type { AmountsAre } from './invoiceLineVatPricing';
@@ -123,8 +123,7 @@ export async function priceRecurringLines(companyId: string, args: {
   if (stored && args.stored) {
     const storedMode: AmountsAre | null = args.stored.amounts_are === 'inclusive' || args.stored.amounts_are === 'exclusive' ? args.stored.amounts_are : null;
     const { matches } = matchQuoteLines(lines, stored.lines, args.date);
-    const typedKept = storedMode !== null && typedLinesUnchanged(lines, stored.lines, matches, amountsAre, storedMode);
-    if (typedKept || (storedMode === null && legacyLinesUnchanged(lines, stored.lines, matches, args.amountsAre))) {
+    if (templateLinesUnchanged(lines, stored.lines, matches, amountsAre, storedMode)) {
       // The stored FIGURES are kept, never re-priced; the lines are written as SENT: their order and their descriptions
       // (an "unchanged" line matches by trimmed, case-blind description, so a retyped case or spacing is still an edit).
       const raw = storedLineItems(args.stored.line_items);

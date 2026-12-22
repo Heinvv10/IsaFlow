@@ -11,9 +11,9 @@
  * EDIT. The rule: a save that leaves the lines (and, while registered, the mode) as loaded never re-prices the template.
  * It is sent in its loaded shape: an UNTYPED template (legacy: one header rate; or no-VAT: written while the company was
  * not registered) with no types and no taxRate, a TYPED one with its stored types and mode, whatever the company's VAT
- * registration is now; the server keeps the stored figures (quoteEditLines.legacyLinesUnchanged / salesOrderLineVat.
- * typedLinesUnchanged; `untouched` asks those same functions, so page and save agree: a trimmed, case-blind description
- * change or a reorder is "unchanged"). While it is untouched the page shows those stored figures and says so (keptFigures). Any change
+ * registration is now; the server keeps the stored figures (ar/recurringTemplateUnchanged, the ONE rule `untouched` asks
+ * too, so page and save agree: a trimmed, case-blind description change or a reorder is "unchanged", a no-VAT template
+ * stays untyped). While it is untouched the page shows those stored figures and says so (keptFigures). Any change
  * sends every line's type (not registered: taxRate 0) and the template is priced at the next run date. An untyped line
  * shows the type its rate reads as (above 0 standard, else zero-rated). A SAVED line with no description is refused by
  * name, never dropped (a dropped line would re-price the template, and the run refuses it anyway).
@@ -27,7 +27,8 @@ import { isRatedDate, standardVatRatePctOn } from '@/lib/vat/standardRate';
 import { vatTotalLabel } from '@/modules/accounting/services/shared/vatLineAmounts';
 import type { TaxMode } from '@/components/accounting/customer-invoices/taxMode';
 import type { AmountsAre } from '@/modules/accounting/services/ar/invoiceLineVatPricing';
-import { legacyLinesUnchanged, matchQuoteLines, typedLinesUnchanged, type StoredQuoteVatLine } from '@/modules/accounting/services/ar/quoteEditLines';
+import { matchQuoteLines, type StoredQuoteVatLine } from '@/modules/accounting/services/ar/quoteEditLines';
+import { templateLinesUnchanged } from '@/modules/accounting/services/ar/recurringTemplateUnchanged';
 
 export interface TemplateFormLine extends VatFormLine {
   /** Carried as the template stored it (no field on the page). */
@@ -109,10 +110,10 @@ export function loadedTemplate(found: Record<string, unknown>): LoadedTemplate {
 }
 
 /**
- * Whether the server will KEEP the template as stored for the lines the page would send in its loaded shape: the server's
- * own rule (quoteEditLines: matchQuoteLines, then legacyLinesUnchanged for an untyped template or typedLinesUnchanged for a
- * typed one), so the page and the save agree on "unchanged" (a trimmed, case-blind description, a reorder). An untyped
- * line whose type was picked, or (while registered) another mode, is a change.
+ * Whether the server will KEEP the template as stored for the lines the page would send in its loaded shape: the save's
+ * own rule (ar/recurringTemplateUnchanged after quoteEditLines.matchQuoteLines), so the page and the save agree on
+ * "unchanged" (a trimmed, case-blind description, a reorder). An untyped line whose type was picked, or (while registered)
+ * another mode, is a change.
  */
 export function untouched(lines: readonly TemplateFormLine[], mode: TaxMode, loaded: LoadedTemplate | undefined, date: string): loaded is LoadedTemplate {
   if (!loaded || loaded.lines.length === 0 || (mode !== 'none' && mode !== loaded.mode)) return false;
@@ -123,12 +124,11 @@ export function untouched(lines: readonly TemplateFormLine[], mode: TaxMode, loa
     taxAmount: loaded.untyped ? null : l.storedTaxAmount ?? null, vatType: loaded.untyped ? null : asLineVatType(l.vatType),
   }));
   const plain = sent.map((l) => ({ description: l.description, quantity: l.quantity, unitPrice: l.unitPrice }));
-  if (loaded.untyped) {
-    if (sent.some((l) => l.vatType !== l.legacyType)) return false;
-    return legacyLinesUnchanged(plain, stored, matchQuoteLines(plain, stored, date).matches, 'exclusive');
-  }
-  const typed = sent.map((l, i) => ({ ...plain[i]!, vatType: asLineVatType(l.vatType) }));
-  return typedLinesUnchanged(typed, stored, matchQuoteLines(typed, stored, date).matches, loaded.amountsAre, loaded.amountsAre);
+  // The body this page would send in the loaded shape: untyped lines with no type, typed ones with theirs, the loaded mode.
+  if (loaded.untyped && sent.some((l) => l.vatType !== l.legacyType)) return false;
+  const body = loaded.untyped ? plain : sent.map((l, i) => ({ ...plain[i]!, vatType: asLineVatType(l.vatType) }));
+  const storedMode = loaded.untyped && !loaded.noVat ? null : loaded.amountsAre;
+  return templateLinesUnchanged(body, stored, matchQuoteLines(body, stored, date).matches, loaded.amountsAre, storedMode);
 }
 
 /**

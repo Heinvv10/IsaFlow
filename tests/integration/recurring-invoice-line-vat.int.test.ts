@@ -87,7 +87,7 @@ describeIfDisposable('per-line VAT on recurring invoices', () => {
     user = await createUser(pool, tokens);
     editor = await createUser(pool, tokens);
     for (const c of [f.fx.companyId, f.other.companyId]) await pool.query('INSERT INTO company_users(company_id, user_id, role) VALUES($1, $2, $3)', [c, user, 'owner']);
-    await pool.query('INSERT INTO company_users(company_id, user_id, role) VALUES($1, $2, $3)', [f.fx.companyId, editor, 'owner']);
+    for (const c of [f.fx.companyId, f.other.companyId]) await pool.query('INSERT INTO company_users(company_id, user_id, role) VALUES($1, $2, $3)', [c, editor, 'owner']);
     await pool.query("UPDATE companies SET vat_system_type = 'none', vat_period = 'none' WHERE id = $1", [f.other.companyId]);
     // The other company's no-VAT invoice posts its revenue too.
     await pool.query(`INSERT INTO gl_accounts (company_id, account_code, account_name, account_type, account_subtype, normal_balance, is_active, is_system_account)
@@ -259,6 +259,37 @@ describeIfDisposable('per-line VAT on recurring invoices', () => {
     expect(await tmpl(id)).toMatchObject({ subtotal: 1000, tax: 140, total: 1140, rate: 14, amounts_are: null });
     expect(await lineText(id)).toBe(before.replace('"Retainer"', '"RETAINER "'));
     expect(await authors(id)).toEqual([]);
+  });
+
+  it('an untouched save of a NO-VAT template writes nothing, types nothing and adds no author, registered or not', async () => {
+    const id = await create(f.other.companyId, f.other.customerId, { lineItems: [{ description: 'Fee', quantity: 3, unitPrice: 10 }] });
+    // Stored number text a rewrite through JS would change (10.00 -> 10), so "writes nothing" is visible.
+    await sql.query(`UPDATE recurring_invoices SET line_items = '[{"description": "Fee", "quantity": 3, "unitPrice": 10.00}]'::JSONB WHERE id = $1`, [id]);
+    const before = { text: await lineText(id), row: await tmpl(id) };
+    const put = () => callRoute(recurringInvoices, tokens[editor]!, f.other.companyId, 'PUT',
+      { id, amountsAre: 'exclusive', lineItems: [{ description: 'Fee', quantity: 3, unitPrice: 10 }] }, URL);
+    expect((await put()).state.statusCode).toBe(200);
+    expect(await lineText(id)).toBe(before.text);
+    expect(await authors(id)).toEqual([user]);
+    await pool.query('UPDATE companies SET vat_system_type = NULL, vat_period = NULL WHERE id = $1', [f.other.companyId]);
+    try {
+      const r = await put();
+      expect(r.state.statusCode, JSON.stringify(r.state.body)).toBe(200);
+      expect(await lineText(id)).toBe(before.text);
+      expect(await tmpl(id)).toMatchObject({ subtotal: 30, tax: 0, total: 30, rate: 0, amounts_are: 'exclusive' });
+      expect(await authors(id)).toEqual([user]);
+    } finally {
+      await pool.query("UPDATE companies SET vat_system_type = 'none', vat_period = 'none' WHERE id = $1", [f.other.companyId]);
+    }
+  });
+
+  it('a reorder of three lines is stored in exactly the order sent', async () => {
+    const id = await create(f.fx.companyId, f.fx.customerId, { lineItems: ['A', 'B', 'C'].map((d, i) => ({ description: d, quantity: 1, unitPrice: 10 * (i + 1), vatType: 'standard' })) });
+    const order = [['C', 30], ['A', 10], ['B', 20]] as const;
+    const r = await callRoute(recurringInvoices, tokens[user]!, f.fx.companyId, 'PUT',
+      { id, lineItems: order.map(([d, p]) => ({ description: d.toLowerCase(), quantity: 1, unitPrice: p, vatType: 'standard' })) }, URL);
+    expect(r.state.statusCode).toBe(200);
+    expect(((await tmpl(id)).line_items as Record<string, unknown>[]).map((l) => [l.description, l.unitPrice])).toEqual(order.map(([d, p]) => [d.toLowerCase(), p]));
   });
 
   it('the generate action answers a refusal with its message and code, writing nothing', async () => {
