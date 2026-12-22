@@ -6,7 +6,7 @@
  */
 
 import { useState, useEffect } from 'react';
-import { Loader2, Plus, Calendar, ClipboardCheck } from 'lucide-react';
+import { Loader2, Plus, Calendar, ClipboardCheck, CheckSquare, Square } from 'lucide-react';
 import { apiFetch, assertOk, apiErrorMessage } from '@/lib/apiFetch';
 import { log } from '@/lib/logger';
 import type { FiscalPeriod } from '@/modules/accounting/types/gl.types';
@@ -46,6 +46,8 @@ export function FiscalPeriodsTab() {
   const { actionLoading, bulkBusy, bulkResult, setBulkResult, closeRefusal, setCloseRefusal, runBulk, runSingle } = usePeriodActions({
     reload: loadPeriods, showSentence: setLoadError, clearSelection: () => setChecked(new Set()),
   });
+
+  const allChecked = periods.length > 0 && periods.every(p => checked.has(p.id));
 
   const toggleAll = (visiblePeriods: FiscalPeriod[]) => {
     const allIds = visiblePeriods.map(p => p.id);
@@ -147,14 +149,22 @@ export function FiscalPeriodsTab() {
             </button>
           </div>
         ) : (
-          <table className="w-full text-sm">
+          <>
+          <div className="lg:hidden px-4 py-2 border-b border-slate-200 dark:border-slate-800">
+            <button type="button" aria-pressed={allChecked} onClick={() => toggleAll(periods)}
+              className="max-lg:min-h-11 inline-flex items-center gap-2 text-sm text-slate-900 dark:text-slate-100">
+              {allChecked ? <CheckSquare className="h-4 w-4 text-teal-600" /> : <Square className="h-4 w-4" />}
+              Select all
+            </button>
+          </div>
+          <table className="table-cards w-full text-sm">
             <thead className="bg-slate-50 dark:bg-slate-800/50 border-b border-slate-200 dark:border-slate-800">
               <tr>
                 <th className="pl-5 pr-2 py-3 w-10">
                   <input
                     type="checkbox"
                     aria-label="Select all periods"
-                    checked={periods.length > 0 && periods.every(p => checked.has(p.id))}
+                    checked={allChecked}
                     ref={el => { if (el) el.indeterminate = checked.size > 0 && checked.size < periods.length; }}
                     onChange={() => toggleAll(periods)}
                     className="h-4 w-4 rounded border-slate-300 dark:border-slate-600 text-teal-600 focus:ring-teal-500 cursor-pointer"
@@ -176,14 +186,16 @@ export function FiscalPeriodsTab() {
                   className={`transition-colors cursor-pointer hover:bg-slate-50 dark:hover:bg-slate-800/30 ${selectedPeriodId === period.id ? 'bg-teal-50/50 dark:bg-teal-900/10' : ''} ${checked.has(period.id) ? 'bg-teal-50/30 dark:bg-teal-900/5' : ''}`}
                   onClick={() => setSelectedPeriodId(prev => prev === period.id ? null : period.id)}
                 >
-                  <td className="pl-5 pr-2 py-3.5" onClick={e => e.stopPropagation()}>
-                    <input
-                      type="checkbox"
-                      aria-label={`Select ${period.periodName}`}
-                      checked={checked.has(period.id)}
-                      onChange={() => toggleOne(period.id)}
-                      className="h-4 w-4 rounded border-slate-300 dark:border-slate-600 text-teal-600 focus:ring-teal-500 cursor-pointer"
-                    />
+                  <td data-label="Select" className="pl-5 pr-2 py-3.5 max-lg:items-center" onClick={e => e.stopPropagation()}>
+                    <label className="inline-flex items-center max-lg:min-h-11 max-lg:min-w-11 max-lg:justify-center">
+                      <input
+                        type="checkbox"
+                        aria-label={`Select ${period.periodName}`}
+                        checked={checked.has(period.id)}
+                        onChange={() => toggleOne(period.id)}
+                        className="h-4 w-4 rounded border-slate-300 dark:border-slate-600 text-teal-600 focus:ring-teal-500 cursor-pointer"
+                      />
+                    </label>
                   </td>
                   <td className="px-5 py-3.5 font-medium text-slate-900 dark:text-slate-100">
                     <div className="flex items-center gap-2">
@@ -196,29 +208,29 @@ export function FiscalPeriodsTab() {
                       )}
                     </div>
                   </td>
-                  <td className="px-5 py-3.5 font-mono text-amber-500 font-semibold">{period.fiscalYear}</td>
-                  <td className="px-5 py-3.5 text-slate-500 dark:text-slate-400 text-xs">{formatDisplayDate(period.startDate)}</td>
-                  <td className="px-5 py-3.5 text-slate-500 dark:text-slate-400 text-xs">{formatDisplayDate(period.endDate)}</td>
-                  <td className="px-5 py-3.5">
+                  <td data-label="Year" className="px-5 py-3.5 font-mono text-amber-500 font-semibold">{period.fiscalYear}</td>
+                  <td data-label="Start Date" className="px-5 py-3.5 text-slate-500 dark:text-slate-400 text-xs">{formatDisplayDate(period.startDate)}</td>
+                  <td data-label="End Date" className="px-5 py-3.5 text-slate-500 dark:text-slate-400 text-xs">{formatDisplayDate(period.endDate)}</td>
+                  <td data-label="Status" className="px-5 py-3.5">
                     <span className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-medium ${statusBadge(period.status)}`}>
                       {statusIcon(period.status)}{period.status}
                     </span>
                   </td>
-                  <td className="px-5 py-3.5 text-right">
+                  <td data-label="Actions" className="px-5 py-3.5 text-right">
                     <div className="flex items-center justify-end gap-1.5" onClick={e => e.stopPropagation()}>
                       {period.status === 'open' && (
                         <button onClick={() => setPending({ id: period.id, periodName: period.periodName, action: 'close' })}
                           disabled={actionLoading === period.id || isFuture}
                           title={isFuture ? 'This period has not started yet' : undefined}
-                          className="px-2.5 py-1 text-xs font-semibold rounded-lg bg-blue-50 dark:bg-blue-900/20 text-blue-600 dark:text-blue-400 hover:bg-blue-100 dark:hover:bg-blue-900/40 transition-colors disabled:opacity-40">
+                          className="px-2.5 py-1 max-lg:min-h-11 max-lg:px-4 text-xs font-semibold rounded-lg bg-blue-50 dark:bg-blue-900/20 text-blue-600 dark:text-blue-400 hover:bg-blue-100 dark:hover:bg-blue-900/40 transition-colors disabled:opacity-40">
                           {actionLoading === period.id ? <Loader2 className="h-3 w-3 animate-spin" /> : 'Close'}
                         </button>
                       )}
                       {period.status === 'closed' && (<>
                         <button onClick={() => setPending({ id: period.id, periodName: period.periodName, action: 'lock' })} disabled={actionLoading === period.id}
-                          className="px-2.5 py-1 text-xs font-semibold rounded-lg bg-red-50 dark:bg-red-900/20 text-red-600 dark:text-red-400 hover:bg-red-100 dark:hover:bg-red-900/40 transition-colors disabled:opacity-40">Lock</button>
+                          className="px-2.5 py-1 max-lg:min-h-11 max-lg:px-4 text-xs font-semibold rounded-lg bg-red-50 dark:bg-red-900/20 text-red-600 dark:text-red-400 hover:bg-red-100 dark:hover:bg-red-900/40 transition-colors disabled:opacity-40">Lock</button>
                         <button onClick={() => void runSingle(period.id, 'reopen')} disabled={actionLoading === period.id}
-                          className="px-2.5 py-1 text-xs font-semibold rounded-lg bg-emerald-50 dark:bg-emerald-900/20 text-emerald-600 dark:text-emerald-400 hover:bg-emerald-100 dark:hover:bg-emerald-900/40 transition-colors disabled:opacity-40">Reopen</button>
+                          className="px-2.5 py-1 max-lg:min-h-11 max-lg:px-4 text-xs font-semibold rounded-lg bg-emerald-50 dark:bg-emerald-900/20 text-emerald-600 dark:text-emerald-400 hover:bg-emerald-100 dark:hover:bg-emerald-900/40 transition-colors disabled:opacity-40">Reopen</button>
                       </>)}
                       {period.status === 'locked' && <span className="text-xs text-slate-500 dark:text-slate-400">Locked</span>}
                     </div>
@@ -228,6 +240,7 @@ export function FiscalPeriodsTab() {
               })}
             </tbody>
           </table>
+          </>
         )}
       </div>
 
