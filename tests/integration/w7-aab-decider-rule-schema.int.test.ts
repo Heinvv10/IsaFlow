@@ -88,7 +88,7 @@ describe('1: every function on an approval path applies the rule', () => {
 describe('2: one rule', () => {
   it('SQL and the app agree on every shape', async () => {
     const id = 'ab54a98c-eb0e-4bc0-9b01-0123456789ab';
-    const shapes = [id, id.toUpperCase(), id.replace(/-/g, ''), `{${id}}`, `${id}\n`, ` ${id}`, `${id}0`, 'sage-import-bot-1', 'admin-001', ''];
+    const shapes = [id, id.toUpperCase(), id.replace(/-/g, ''), id.replace('-', ''), `{${id}}`, `${id}\n`, ` ${id}`, `${id}0`, 'sage-import-bot-1', 'admin-001', ''];
     const { rows } = await pool.query('SELECT x, approval_id_may_decide(x) AS sql FROM unnest($1::text[]) WITH ORDINALITY u(x, n) ORDER BY n', [shapes]);
     expect(rows.map((r) => r.sql)).toEqual(shapes.map((x) => idMayDecide(x)));
     expect(rows.map((r) => r.sql)).toEqual([true, true, ...shapes.slice(2).map(() => false)]);
@@ -158,8 +158,8 @@ describe('3: the halts before any lock', () => {
     await rolledBack(async (db) => {
       const c = await member(db, 'viewer');
       await db.query('SET LOCAL session_replication_role = replica'); // rows from before the guards knew the rule
-      await db.query(`INSERT INTO supplier_bank_verifications(company_id, supplier_id, fingerprint, kind, verified_by)
-        VALUES($1, gen_random_uuid(), 'x', 'baseline', $2)`, [c, BOT]);
+      await db.query(`INSERT INTO supplier_bank_verifications(seq, company_id, supplier_id, fingerprint, kind, verified_by)
+        VALUES(0, $1, gen_random_uuid(), repeat('a', 64), 'baseline', $2)`, [c, BOT]);
       expect(await run(db)).toMatch(/decided 1 approval\(s\)/);
       await db.query(`INSERT INTO bank_rule_change_decisions(company_id, change_id, decision, decided_by)
         VALUES($1, gen_random_uuid(), 'rejected', $2), ($1, gen_random_uuid(), 'superseded', $2)`, [c, BOT]);
