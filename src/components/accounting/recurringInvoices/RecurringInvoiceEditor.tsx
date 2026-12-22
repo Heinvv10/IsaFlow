@@ -90,13 +90,17 @@ export function RecurringInvoiceEditor({ id }: { id: string }) {
         body: JSON.stringify(payload),
       });
       await assertOk(res, 'Could not save the recurring invoice - try again');
-      const saved = await res.json().catch(() => null) as { data?: { template?: unknown } } | null;
+      const saved = await res.json().catch(() => null) as { data?: { version?: unknown; template?: unknown } } | null;
       if (!mounted.current) return;
       // The save answers with the template as stored: the baseline (lines, mode, figures, version) for a next save from
-      // this page. Without it the page cannot base another save on anything: it says so and holds Save.
+      // this page. Without it the page has no baseline: it says so and holds Save, keeping the version the save answered
+      // (never none: a save with no version is not checked for someone else's change).
       const stored = saved?.data?.template;
       if (stored && typeof stored === 'object') apply(stored as Record<string, unknown>);
-      else { version.current = undefined; setSavedUnknown(true); }
+      else {
+        version.current = typeof saved?.data?.version === 'number' ? saved.data.version : undefined;
+        setSavedUnknown(true);
+      }
       try { await router.push('/accounting/recurring-invoices'); } catch (navErr) { log.warn('navigation failed', { error: navErr }, 'recurring-invoices-id'); }
     } catch (err) {
       log.error('Failed to update recurring invoice', { id, error: err }, 'recurring-edit');
@@ -141,7 +145,7 @@ export function RecurringInvoiceEditor({ id }: { id: string }) {
         </div>
       </div>
 
-      <form onSubmit={e => void handleSubmit(e)} className="px-6 py-6 max-w-4xl space-y-6">
+      <form onSubmit={e => void handleSubmit(e)} data-version={version.current ?? ''} className="px-6 py-6 max-w-4xl space-y-6">
         {savedUnknown && (
           <div role="status" className="p-3 bg-amber-500/10 border border-amber-500/30 rounded-lg text-amber-400 text-sm">
             Saved. Reload the page before editing again.

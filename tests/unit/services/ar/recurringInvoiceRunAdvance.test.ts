@@ -70,11 +70,27 @@ describe('nextRunSavepoint', () => {
     expect(Number(last.split('_').pop())).toBeLessThan(1_000_000);
   });
 
-  it('the run opens its savepoint under the next name from nextRunSavepoint, wrapped at a million', async () => {
-    while (nextRunSavepoint() !== 'recurring_invoice_gen_999999');
+  // Advances the sequence until it has just handed out `_n`; bounded, so a changed name format fails here, not by timeout.
+  const windTo = (n: number) => {
+    for (let i = 0; i <= 1_000_000; i += 1) if (nextRunSavepoint() === `recurring_invoice_gen_${n}`) return;
+    expect.fail(`nextRunSavepoint never handed out recurring_invoice_gen_${n}`);
+  };
+  const runOnce = async () => {
     written.template = template('2026-10-31', 'monthly');
     written.savepoints = [];
     await runRecurringInvoice('co', 't1', 'u1');
-    expect(written.savepoints[0]).toBe('recurring_invoice_gen_0');
+    return written.savepoints[0];
+  };
+
+  it('the run opens its savepoint under the next name from nextRunSavepoint', async () => {
+    windTo(41);
+    expect(await runOnce()).toBe('recurring_invoice_gen_42');
+    expect(await runOnce()).toBe('recurring_invoice_gen_43');
+  });
+
+  it('the run\'s savepoint names wrap at a million', async () => {
+    windTo(999_998);
+    expect(await runOnce()).toBe('recurring_invoice_gen_999999');
+    expect(await runOnce()).toBe('recurring_invoice_gen_0');
   });
 });
