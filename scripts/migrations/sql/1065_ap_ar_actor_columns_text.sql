@@ -39,7 +39,7 @@
 -- uses the sole-approver exception: an author column may hold another id in their place, here or in the previous release,
 -- so segregation of duties cannot be judged for them. Applied where every path passes: approval_request_decide,
 -- approval_company_other_members (the roster of both releases: such a member is listed with no role),
--- supplier_bank_verification_guard and bank_control_member_rank (877). tests/integration/w7-aab-decider-rule.int.test.ts
+-- supplier_bank_verification_guard and bank_control_member_rank (877). w7-aab-decider-rule-schema.int.test.ts
 -- turns red when a function that decides, or counts deciders, leaves it out; the app's half is idMayDecide.
 --
 -- users.id IS LOWER CASE (CHECK users_id_lower_case, validated): two accounts whose ids differ only in case cannot
@@ -57,7 +57,8 @@
 --
 -- LOCKS: the first two halts read without a lock. Then ACCESS EXCLUSIVE on users (its CHECK) and on each table that is
 -- rewritten (a type change rewrites); all locked up front in one LOCK before any ALTER, users first (every request reads
--- it first, so none is left holding it while it waits for a table locked here), the rest alphabetical. The 5 s lock_timeout applies to each table's wait separately, and the tables
+-- it first, so none is left holding it while it waits for a table locked here), the rest alphabetical. The 5 s
+-- lock_timeout applies to each table's wait separately, and the tables
 -- already locked stay locked meanwhile: a wait over 5 s on one table aborts the whole migration, but shorter waits add
 -- up, so the first tables can be blocked for up to about 5 s per table still to lock (19 here, then company_users).
 -- Rewrite time measured on a dev-sized clone (PR body).
@@ -68,10 +69,11 @@
 SET LOCAL lock_timeout = '5s';
 SET LOCAL statement_timeout = '300s';
 
--- BEGIN pre-lock halts (read by w7-aab-decider-rule.int.test.ts)
+-- BEGIN pre-lock halts (read by w7-aab-decider-rule-schema.int.test.ts)
 -- Before any lock or rewrite, counts only. A non-UUID user who has decided an approval, or who holds a role that can
 -- approve while their account is in good standing, would lose that authority (or leave a decision the rule forbids):
--- a person settles it first. One who cannot approve does not halt.
+-- a person settles it first. One who cannot approve does not halt. A legacy accountant or bookkeeper is stored as manager
+-- (company_users_legacy_role_normalise), so they count.
 DO $$
 DECLARE
   v_uuid CONSTANT pg_catalog.text := '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$';
