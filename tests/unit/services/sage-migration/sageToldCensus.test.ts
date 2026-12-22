@@ -17,8 +17,9 @@
  * a loose ==/!= with a primitive (=== never coerces, nor == null), a computed key or index, `${[err]}` and [err].toString(); named limit: a
  * handler bound by name and passed on (`const h = (x) => x.message; p.catch(h)`: x is never learnt as a thrown name). With every foreign
  * value snapshotted where it enters (part 2), the census guards the boundary; it is not the only defence.
- * #1988 named limits: `instanceof` and `in` of a thrown value, a property not in the list above, casts nested more than one level around a
- * later parenthesis, and a rejection handler whose parameter name is not learnt (a union-typed one, or one after a callback with nested calls).
+ * #1988 named limits: `instanceof` and `in` of a thrown value, a property not in the list above, a cast or a first `.then` callback whose
+ * parentheses nest more than one level, a destructuring with both a default and a type annotation, and a parameter whose type holds
+ * parentheses or an arrow (its name is not learnt).
  */
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join, relative } from 'node:path';
@@ -113,14 +114,16 @@ const walk = (dir: string): string[] => readdirSync(join(ROOT, dir)).flatMap((f)
 const files = [...DIRS.flatMap(walk), ...FILES];
 
 /** The thrown names of a file: the fixed list and what it binds from a catch, a rejection handler or an 'error' listener. */
+/** `.then(`'s first argument and its comma: calls inside it nested one level. */
+const THEN_OK = '\\.then(?:\\?\\.)?(?:<[^()]*>)?\\([^,()]*(?:\\((?:[^()]|\\([^()]*\\))*\\)[^,()]*)*,\\s*';
 export function thrownNames(code: string): string[] {
   const names = new Set(FIXED);
   const fn = '(?:async\\s+)?(?:function\\s*\\w*\\s*)?\\(?\\s*(\\w+)'; // `(x) =>`, `x =>`, `async (x) =>`, `function (x)`, `function f(x)`
   for (const re of [
     /\bcatch\s*\(\s*(\w+)/g,
-    new RegExp(`\\.catch\\(\\s*${fn}`, 'g'),
-    new RegExp(`\\b(?:on|once|addListener|prependListener|prependOnceListener)\\(\\s*['"\`](?:error|uncaughtException|unhandledRejection)['"\`]\\s*,\\s*${fn}`, 'g'),
-    new RegExp(`\\.then\\([^,()]*(?:\\([^)]*\\)[^,()]*)*,\\s*${fn}\\s*(?::\\s*\\w+)?\\)?\\s*(?:=>|\\{)`, 'g'),
+    new RegExp(`\\.catch(?:\\?\\.)?(?:<[^()]*>)?\\(\\s*${fn}`, 'g'),
+    new RegExp(`\\b(?:on|once|addListener|prependListener|prependOnceListener)(?:\\?\\.)?\\(\\s*['"\`](?:error|uncaughtException|unhandledRejection)['"\`]\\s*,\\s*${fn}`, 'g'),
+    new RegExp(`${THEN_OK}${fn}\\s*(?::[^()=]*)?\\)?\\s*(?::[^()={]*)?(?:=>|\\{)`, 'g'),
   ]) {
     for (const m of code.matchAll(re)) if (m[1] && !/^(?:async|function)$/.test(m[1])) names.add(m[1]);
   }
@@ -131,14 +134,15 @@ export function thrownNames(code: string): string[] {
 export function refused(line: string, names: string[]): string | null {
   const T = `(?:${names.join('|')})`;
   const props = '(?:message|code|errno|severity|cause|stack|name|status|syscall|toString|detail|constraint|where|hint|table|column|schema|routine|length)';
+  const TYPE = '(?:(?:[^()]|\\([^()]*\\))*|[^)]*)'; // a cast's type: parentheses nested one level, or anything up to the first `)`
   const forms: Array<[string, RegExp]> = [
     ['String() of it', new RegExp(`\\bString\\s*\\(\\s*\\(*\\s*(?:<[^()]*>\\s*)?(?:[^()]*\\?\\?\\s*)?${T}\\b`)],
     ['a property read of it', new RegExp(`\\b${T}\\s*!?\\s*\\??\\s*\\.\\s*${props}\\b`)],
     // `(err as X).message`: X with one level of parentheses, or anything up to the first `)`; also `(err!).message`, `(<X>err).message`
-    ['a property read through a cast', new RegExp(`\\(+\\s*(?:<[^()]*>\\s*)?${T}\\s*!?\\s*(?:as\\s+(?:(?:[^()]|\\([^()]*\\))*|[^)]*))?\\)+\\s*!?\\s*\\??\\s*\\.\\s*${props}\\b`)],
+    ['a property read through a cast', new RegExp(`\\(+\\s*(?:<(?:[^()]*|[^>]*)>\\s*)?${T}\\s*(?:!\\s*)?(?:as\\s${TYPE})?\\)+\\s*(?:!\\s*)?\\??\\s*\\.\\s*${props}\\b`)],
     ['destructuring a caught value', /\bcatch(?:\?\.)?\s*\(\s*(?:async\s*)?(?:function\s*\w*\s*)?\(?\s*[{[]/],
     ['destructuring an \'error\' listener\'s value', /\b(?:on|once|addListener|prependListener|prependOnceListener)(?:\?\.)?\(\s*['"`](?:error|uncaughtException|unhandledRejection)['"`]\s*,\s*(?:async\s*)?(?:function\s*\w*\s*)?\(\s*[{[]/],
-    ['destructuring a rejection handler\'s value', /\.then(?:\?\.)?\([^,()]*(?:\([^)]*\)[^,()]*)*,\s*(?:async\s*)?(?:function\s*\w*\s*)?\(\s*[{[]/],
+    ['destructuring a rejection handler\'s value', new RegExp(`${THEN_OK}(?:async\\s*)?(?:function\\s*\\w*\\s*)?\\(\\s*[{[]`)],
     ['a built-in Error made of it', new RegExp(`\\bnew\\s+(?:Type|Range|Syntax|Reference|Eval|URI)?Error\\(\\s*\\(*\\s*${T}\\b(?!\\s*(?:\\?\\.|\\.|\\(|\\[))`)],
     ['an array of it joined', new RegExp(`\\[[^\\]]*\\b${T}\\b[^\\]]*\\]\\s*\\.\\s*(?:join|toString|toLocaleString)\\b`)],
     // R39-1: a built-in that coerces its argument, a loose comparison with a primitive, a computed key, an array in a template
@@ -147,12 +151,12 @@ export function refused(line: string, names: string[]): string | null {
     ['a loose comparison of it', new RegExp(`\\b${T}\\s*[!=]=(?!=)\\s*(?![\\s=]|null\\b|undefined\\b)|(?<![!=])[!=]=\\s*\\(*\\s*${T}\\b`)],
     ['a computed key or index of it', new RegExp(`[\\w\\])]\\??\\.?\\[\\s*\\(*\\s*${T}\\b|\\[\\s*${T}\\s*\\]\\s*:`)],
     ['an array of it in a template', new RegExp(`\\$\\{\\s*\\[[^\\]]*\\b${T}\\b`)],
-    ['destructuring it', new RegExp(`\\}\\s*(?::[^=;]+)?=\\s*\\(?\\s*(?:<[^()]*>\\s*)?${T}\\b(?!\\s*=)`)],
-    ['bracket access of it', new RegExp(`\\b${T}\\s*(?:as\\s+[^()]*)?\\)*\\s*!?\\s*\\??\\.?\\[\\s*['"\`]`)],
+    ['destructuring it', new RegExp(`(?:\\}\\s*|\\b(?:const|let|var)\\s*\\{[^=;]*\\}\\s*:[^=;]+)=\\s*\\(?\\s*(?:<[^()]*>\\s*)?${T}\\b(?!\\s*=)`)],
+    ['bracket access of it', new RegExp(`\\b${T}\\s*(?:!\\s*)?(?:as\\s${TYPE})?\\)*\\s*(?:!\\s*)?\\??\\.?\\[\\s*['"\`]`)],
     ['JSON.stringify of it', new RegExp(`JSON\\.stringify\\(\\s*\\(*\\s*(?:<[^()]*>\\s*)?${T}\\b`)],
     ['Reflect.get of it', new RegExp(`Reflect\\.get\\(\\s*\\(?\\s*${T}\\b`)],
     ['Object.prototype.toString of it', new RegExp(`toString\\.call\\(\\s*\\(*\\s*${T}\\b`)],
-    ['string concatenation of it', new RegExp(`\\b${T}\\s*(?:as\\s+[^()]*)?\\)*\\s*\\+(?![+=])|(?:[^+]\\+|\\+=)\\s*\\(*\\s*${T}\\b(?!\\s*(?:\\?\\.|\\.|\\(|\\[))`)],
+    ['string concatenation of it', new RegExp(`\\b${T}\\s*(?:as\\s[^()]*)?\\)*\\s*\\+(?![+=])|(?:[^+]\\+|\\+=)\\s*\\(*\\s*${T}\\b(?!\\s*(?:\\?\\.|\\.|\\(|\\[))`)],
     ['a template literal of it', new RegExp(`\\$\\{\\s*\\(*\\s*${T}\\s*(?:(?:as\\s|\\?\\?)[^}]*)?\\)*\\s*\\}`)],
   ];
   for (const [what, re] of forms) if (re.test(line)) return what;
@@ -217,18 +221,29 @@ describe('the census itself (R37-4): its forms and its comment stripping', () =>
     'const m = String(x ?? err);', 'const { message }: Error = err;', "const m = (err as Error)['message'];", "const m = err!['message'];", 'const m = (err!).message;',
     'const m = (<Array<Error>>err).message;', "const m = `${err ?? 'x'}`;", "const m = (err as string) + 'x';", 'const m = JSON.stringify(<any>err);',
     'const m = Object.prototype.toString.call((err));',
+    "const m = (<typeof import('x')>err).message;", 'const m = (<(A | B)>err).message;', "const m = (err as (A | B))['message'];", "const m = (err!)['message'];",
+    'p.then((r) => f(g(r)), ({ message }) => message);',
   ];
   for (const line of caught) it(`refuses: ${line}`, () => { expect(refused(line, names)).not.toBeNull(); });
   const allowed = ['const m = told(err);', 'throw new ConnectionLostError(err, \'no-connection\');', 'const n = items.length + 1;', 'i++;',
     'const err = snapshot(raw);', 'throw new Error(told(err));', 'if (err === noAnswer) return;', 'if (err == null) return;',
-    'p.then(({ rows }) => rows);', 'p.then((x) => f(a, ({ id }) => id));', 'const { a }: B = read(err);', "if (err !== 'x') return;", 'const [a, b] = [err, 1];', 'xs.push(err);', 'if (x) [lost, by] = [err, 1];', 'const ok = Number.isFinite(raw.Total);'];
+    'p.then(({ rows }) => rows);', 'p.then((x) => f(a, ({ id }) => id));', 'const { a }: B = read(err);', 'WHERE c.id = ${componentId}::uuid AND c.company_id = e.company_id', "if (err !== 'x') return;", 'const [a, b] = [err, 1];', 'xs.push(err);', 'if (x) [lost, by] = [err, 1];', 'const ok = Number.isFinite(raw.Total);'];
   for (const line of allowed) it(`lets pass: ${line}`, () => { expect(refused(line, names)).toBeNull(); });
+  it('a long run of blanks (a stripped comment) costs no backtracking', () => {
+    const blanks = ' '.repeat(450);
+    const lines = [`f(err as ${blanks} Error, 1)`, `f(err ${blanks} , 1)`, `f((err) ${blanks} , 1)`, `p.then(${blanks} ok ${blanks})`, `const { a } ${blanks} : B`];
+    const cpu = process.cpuUsage(); // CPU time, not the clock: a loaded machine must not fail this
+    for (const line of lines) refused(line, names);
+    expect(process.cpuUsage(cpu).user / 1000).toBeLessThan(400);
+  });
   it('learns the names a file binds (R38-5): async and function handlers, double quotes, once, process events', () => {
     const learnt = thrownNames([
       'p.catch(async (a1) => a1);', 'p.catch(function (a2) { return a2; });', 'p.then(ok, async (a3) => a3);', 'p.then(ok, function (a4) {});',
       'c.on("error", (a5) => a5);', "c.once('error', (a6) => a6);", "process.on('uncaughtException', (a7) => a7);", 'p.catch(a8 => a8);',
+      'p.catch?.((b1) => b1);', "c.on?.('error', (b2) => b2);", 'p.catch<void>((b3) => b3);', 'p.then(ok, (b4: unknown): string => b4);',
+      'p.then((r) => f(g(r)), (b5: A | B) => b5);', 'p.then(ok, (b6: Array<Error>) => b6);',
     ].join('\n'));
-    for (const n of ['a1', 'a2', 'a3', 'a4', 'a5', 'a6', 'a7', 'a8']) expect(learnt).toContain(n);
+    for (const n of ['a1', 'a2', 'a3', 'a4', 'a5', 'a6', 'a7', 'a8', 'b1', 'b2', 'b3', 'b4', 'b5', 'b6']) expect(learnt).toContain(n);
   });
   it('a regex literal opens no comment and no string (R38-5)', () => {
     expect(stripComments('const r = /^\\/*x/; const m = String(err); // */').includes('String(err)')).toBe(true);
