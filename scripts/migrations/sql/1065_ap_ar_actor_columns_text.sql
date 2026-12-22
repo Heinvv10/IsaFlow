@@ -56,7 +56,7 @@
 -- the arrays ::text[] and stamps through approval_add_author(col, $1::UUID) (the (text[], uuid) overload) or a NULL-or-
 -- column CASE; proved on this schema in tests/integration/w7-aab-previous-release.int.test.ts.
 --
--- LOCKS: the first two halts read without a lock. Then ACCESS EXCLUSIVE on users (its CHECK) and on each table that is
+-- LOCKS: the data halts below read without a lock. Then ACCESS EXCLUSIVE on users (its CHECK) and on each table that is
 -- rewritten (a type change rewrites); all locked up front in one LOCK before any ALTER, users first (every request reads
 -- it first, so none is left holding it while it waits for a table locked here), the rest alphabetical. The 5 s
 -- lock_timeout applies to each table's wait separately, and the tables
