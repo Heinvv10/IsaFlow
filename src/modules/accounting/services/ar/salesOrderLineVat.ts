@@ -62,7 +62,8 @@ export async function priceSalesOrderItems(companyId: string, args: {
   }));
   const stored = args.stored ? storedOrderOf(args.stored) : undefined;
   if (stored && args.stored) {
-    const { matches } = matchQuoteLines(lines, stored.lines, args.orderDate);
+    // customer_sales_order_items.quantity is numeric(12,4): a line saved before 1064 can hold four places (0.3333).
+    const { matches } = matchQuoteLines(lines, stored.lines, args.orderDate, 4);
     if (typedLinesUnchanged(lines, stored.lines, matches, amountsAre, args.stored.amountsAre)) {
       return {
         lines: matches.map((m) => ({
@@ -74,7 +75,7 @@ export async function priceSalesOrderItems(companyId: string, args: {
     }
   }
   const { refs: _refs, ...priced } = await priceQuoteLines(companyId, {
-    clientId: args.customerId, quoteDate: args.orderDate, lines, amountsAre, stored, document: 'sales order',
+    clientId: args.customerId, quoteDate: args.orderDate, lines, amountsAre, stored, document: 'sales order', quantityPlaces: 4,
   });
   return priced;
 }

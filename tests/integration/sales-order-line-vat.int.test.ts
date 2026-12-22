@@ -178,6 +178,18 @@ describeIfDisposable('per-line VAT on sales orders', () => {
     expect(await invHead(inv)).toMatchObject({ subtotal: 100, tax: 14, total: 114, amounts_are: null });
   });
 
+  it('a line stored at four places (0.3333, before 1064) edited to 0.33 is a change: written, not kept as stored', async () => {
+    const o = await inTx(f.fx, () => createSalesOrder(f.fx.companyId, { customer_id: f.fx.customerId, order_date: '2026-11-11', items: [
+      { description: 'Hours', quantity: 1, unit_price: 300, vat_type: 'standard' },
+    ] }, f.fx.userId));
+    await sql`UPDATE customer_sales_order_items SET quantity = 0.3333, line_total = 99.99, tax_amount = 15 WHERE sales_order_id = ${o.id}::UUID`;
+    await sql`UPDATE customer_sales_orders SET subtotal = 99.99, tax_amount = 15, total_amount = 114.99 WHERE id = ${o.id}::UUID`;
+    await inTx(f.fx, () => updateSalesOrder(f.fx.companyId, o.id,
+      { customer_id: f.fx.customerId, order_date: '2026-11-11', items: [{ description: 'Hours', quantity: 0.33, unit_price: 300, vat_type: 'standard' }] }, f.fx.userId));
+    const [line] = (await sql`SELECT quantity::FLOAT8 AS q, line_total::FLOAT8 AS net FROM customer_sales_order_items WHERE sales_order_id = ${o.id}::UUID`) as { q: number; net: number }[];
+    expect(line).toEqual({ q: 0.33, net: 99 });
+  });
+
   it('another company\'s order is not read', async () => {
     const o = await inTx(f.fx, () => createSalesOrder(f.fx.companyId, { customer_id: f.fx.customerId, order_date: '2026-11-11', items: [
       { description: 'Mine', quantity: 1, unit_price: 10, vat_type: 'standard' },

@@ -6,8 +6,9 @@
  * Quantity and price are compared as EXACT decimals rounded the way they are stored (half away from zero:
  * shared/functionalAmounts, the arithmetic the pricing uses), never by float formatting: (1.005).toFixed(2) is "1.00"
  * while the price stores as 1.01. The price to the cent (every unit_price is numeric(15,2)); the quantity to the places
- * the CALLER's table stores: 2 for quotes, sales orders (priced to two places), recurring templates, customer invoices and
- * purchase orders, 4 for supplier bills (supplier_invoice_items.quantity numeric(12,4)). A value that is not a number
+ * the CALLER's rows hold: 2 for quotes, customer invoices and purchase orders (numeric(10,2) / numeric(15,2)); 4 for
+ * sales orders (numeric(12,4): new lines are priced to two, lines from before 1064 can hold four), recurring templates
+ * (JSON: a legacy template holds what its caller sent) and supplier bills (numeric(12,4)). A value that is not a number
  * keys as such and matches no number.
  *
  * Pure: safe in a client bundle.

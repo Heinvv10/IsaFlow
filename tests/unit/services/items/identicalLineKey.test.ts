@@ -44,4 +44,10 @@ describe('quoteEditLines (quotes, sales orders, recurring templates) through the
       [stored('s1', 'Widget'), stored('s3', 'Other')], '2026-11-11');
     expect(m.matches.map((x) => x?.identical)).toEqual([false, true]);
   });
+
+  it('at four places (sales orders, recurring templates): a stored 0.3333 is not a sent 0.33', () => {
+    const m = (q: 2 | 4) => matchQuoteLines([{ description: 'Widget', quantity: 0.33, unitPrice: 1 }], [{ ...stored('s1', 'Widget'), quantity: 0.3333 }], '2026-11-11', q);
+    expect(m(4).matches[0]?.identical).toBe(false);
+    expect(m(2).matches[0]?.identical).toBe(true);
+  });
 });
