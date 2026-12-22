@@ -30,6 +30,19 @@ Last updated: 2026-04-19 · 643 commits on `master` · 144 migrations (000 → 3
 
 ---
 
+## 2026-12-15 — Dev Storage Separation, Golden Path Fixes (z14, z39)
+
+**CI / Dev Environment**
+
+- Dev storage now scoped to the dev stack; refuses the shared stack's storage URL; storage URL tests added (#1994)
+
+**CI / Golden Paths**
+
+- z14 test budget raised to 180 s to cover observed 90 s+ runs on a healthy chunk; timeout comments corrected (#1989)
+- z39 types a day that is never today, fixing the daily flake on the 15th (#1992)
+
+---
+
 ## 2026-12-14 — Payroll FW1 Fringe Benefits, Sage PO Draft Import, Dev GoTrue Separation
 
 **Payroll — Wave 7 / FW1**
