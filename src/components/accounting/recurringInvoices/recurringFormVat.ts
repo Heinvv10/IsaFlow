@@ -14,8 +14,8 @@
  * registration is now; the server keeps the stored figures (ar/recurringTemplateUnchanged, the ONE rule `untouched` asks
  * too, so page and save agree: a trimmed, case-blind description change or a reorder is "unchanged", a no-VAT template
  * stays untyped). While it is untouched the page shows those stored figures and says so (keptFigures). Any change
- * sends every line's type (not registered: taxRate 0) and the template is priced at the next run date. An untyped line
- * shows the type its rate reads as (above 0 standard, else zero-rated). A SAVED line with no description is refused by
+ * sends every line's type (not registered: taxRate 0) and the template is priced at the next run date. A legacy line
+ * shows the type its rate reads as (above 0 standard, else zero-rated); a no-VAT line shows none until one is picked. A SAVED line with no description is refused by
  * name, never dropped (a dropped line would re-price the template, and the run refuses it anyway).
  *
  * Pure: safe in a client bundle.
@@ -82,6 +82,9 @@ const isUntyped = (found: Record<string, unknown>): boolean =>
 /** A template's stored lines as the edit page starts them (see the header). */
 export function templateFormLines(found: Record<string, unknown>): TemplateFormLine[] {
   const untyped = isUntyped(found);
+  // A no-VAT template (written while not registered) shows NO type: what was saved is "no VAT", not zero-rated, so a
+  // company registered since must pick each line's type (zero-rated included) for the save to type the template.
+  const noVat = untyped && loadedAmountsAre(found) !== null;
   const legacyType: LineVatType = Number(found.taxRate ?? found.tax_rate ?? 0) > 0 ? 'standard' : 'zero_rated';
   return storedLines(found).map((l) => {
     const own = untyped ? null : asLineVatType(l.vatType);
@@ -89,7 +92,8 @@ export function templateFormLines(found: Record<string, unknown>): TemplateFormL
     return {
       key: `rt${++seq}`, description: String(l.description ?? ''), quantity: Number(l.quantity ?? 1),
       unitPrice: Number(l.unitPrice ?? l.unit_price ?? 0), stored: true,
-      ...(own ? { vatType: own, storedRate: Number(l.taxRate), storedTaxAmount: Number(l.taxAmount) } : untyped ? { vatType: legacyType, legacyType } : {}),
+      ...(own ? { vatType: own, storedRate: Number(l.taxRate), storedTaxAmount: Number(l.taxAmount) }
+        : noVat ? { vatType: null } : untyped ? { vatType: legacyType, legacyType } : {}),
       ...(typeof account === 'string' && account !== '' ? { glAccountId: account } : {}),
     };
   });
@@ -125,10 +129,10 @@ export function untouched(lines: readonly TemplateFormLine[], mode: TaxMode, loa
   }));
   const plain = sent.map((l) => ({ description: l.description, quantity: l.quantity, unitPrice: l.unitPrice }));
   // The body this page would send in the loaded shape: untyped lines with no type, typed ones with theirs, the loaded mode.
-  if (loaded.untyped && sent.some((l) => l.vatType !== l.legacyType)) return false;
+  // An untyped line keeps the type it loaded with (a legacy line its rate's, a no-VAT line none); any other is a pick.
+  if (loaded.untyped && sent.some((l) => l.vatType !== (l.legacyType ?? null))) return false;
   const body = loaded.untyped ? plain : sent.map((l, i) => ({ ...plain[i]!, vatType: asLineVatType(l.vatType) }));
-  const storedMode = loaded.untyped && !loaded.noVat ? null : loaded.amountsAre;
-  return templateLinesUnchanged(body, stored, matchQuoteLines(body, stored, date).matches, loaded.amountsAre, storedMode);
+  return templateLinesUnchanged(body, stored, matchQuoteLines(body, stored, date).matches, loaded.amountsAre, loaded.amountsAre);
 }
 
 /**
@@ -143,13 +147,15 @@ export function templateLinesBody(lines: readonly TemplateFormLine[], mode: TaxM
     const held = lines.findIndex((l) => l.description.trim() !== '' && followsUnknownDefault(l, true));
     if (held >= 0) return { problem: `Pick a VAT type for line ${held + 1}: the customer's VAT default could not be read.` };
   }
-  const held = heldVatLines(lines, mode, types, date, 'next run');
+  const keep = untouched(lines, mode, opts.loaded, date);
+  // Kept as stored: its lines are sent in their loaded shape, so the VAT-type holds do not apply (a no-VAT line has none).
+  const held = heldVatLines(lines, keep ? 'none' : mode, types, date, 'next run');
   if ('problem' in held) return held;
   const line = (l: TemplateFormLine, lineNo: number) => ({
     description: l.description, quantity: l.quantity, unitPrice: l.unitPrice, lineNo, ...(l.glAccountId ? { glAccountId: l.glAccountId } : {}),
   });
-  if (untouched(lines, mode, opts.loaded, date)) {
-    const { untyped, amountsAre } = opts.loaded;
+  if (keep) {
+    const { untyped, amountsAre } = opts.loaded!;
     const type = (l: TemplateFormLine) => asLineVatType(l.vatType);
     return { body: { amountsAre, lineItems: held.kept.map(({ l, lineNo }) => ({ ...line(l, lineNo), ...(!untyped && type(l) ? { vatType: type(l)! } : {}) })) } };
   }
@@ -185,7 +191,7 @@ export function keptFigures(a: { loaded: LoadedTemplate | undefined; lines: read
   const rate = isRatedDate(a.date) ? ` (${standardVatRatePctOn(a.date)}% on ${a.date})` : '';
   const notice = `The lines are unchanged, so the template keeps its stored figures (total ${formatMoney(f.total)}) when saved, not the `
     + `figures the lines would price to now${rate}. Edit a line to re-price the template.`
-    + (blocked ? ' It was saved without VAT, before this company registered for VAT, so it will not run until each line has a VAT type.' : '')
+    + (blocked ? ' It was saved without VAT, before this company registered for VAT, so it will not run until you pick each line\'s VAT type (zero-rated included) and save.' : '')
     + (deregistered ? ' It charges VAT, but this company is no longer registered for VAT, so it will not run: edit the template and save it without VAT.' : '');
   return { figures: { subtotal: f.subtotal, tax: f.tax, total: f.total, vatLabel: vatTotalLabel({ subtotal: f.subtotal, ratePct: f.rate, vat: f.tax }) }, notice };
 }

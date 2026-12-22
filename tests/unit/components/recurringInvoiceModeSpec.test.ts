@@ -71,7 +71,9 @@ describe('an edit', () => {
   it('loads a legacy or no-VAT line as the type its rate reads as, and a typed line with its own type and rate', () => {
     expect(templateFormLines(legacyRow)[0]).toMatchObject({ vatType: 'standard', legacyType: 'standard', stored: true });
     expect(templateFormLines({ ...legacyRow, taxRate: 0 })[0]).toMatchObject({ vatType: 'zero_rated', legacyType: 'zero_rated' });
-    expect(templateFormLines(noVatRow)[0]).toMatchObject({ vatType: 'zero_rated', legacyType: 'zero_rated', stored: true });
+    // A no-VAT template's line shows NO type ("Choose…"): picking any type, zero-rated included, is the change that types it.
+    expect(templateFormLines(noVatRow)[0]).toMatchObject({ vatType: null, stored: true });
+    expect(templateFormLines(noVatRow)[0]!.legacyType).toBeUndefined();
     expect(templateFormLines(typedRow)[0]).toMatchObject({ vatType: 'standard', storedRate: 14, stored: true });
     expect(templateFormLines(typedRow)[0]!.legacyType).toBeUndefined();
     expect(loadedTemplate(legacyRow)).toMatchObject({ untyped: true, noVat: false, mode: 'exclusive', figures: { subtotal: 1000, tax: 140, total: 1140, rate: 14 } });
@@ -128,6 +130,18 @@ describe('an edit', () => {
     expect(keptFigures({ loaded: exempt, lines: exempt.lines, mode: 'none', types: lineVatTypes(exempt.lines, null), date: DATE })?.notice ?? '').not.toMatch(/will not run/);
   });
 
+  it('a no-VAT template of a company now registered: untouched it is kept (no type asked); a picked type, zero-rated too, types it', () => {
+    const two = { ...noVatRow, subtotal: 50, totalAmount: 50, lineItems: [{ description: 'Fee', quantity: 3, unitPrice: 10 }, { description: 'Export', quantity: 1, unitPrice: 20 }] };
+    expect(edit(two)).toEqual({ amountsAre: 'exclusive', lineItems: [{ description: 'Fee', quantity: 3, unitPrice: 10, lineNo: 1 }, { description: 'Export', quantity: 1, unitPrice: 20, lineNo: 2 }] });
+    expect(edit(two, (l) => l.map((x) => ({ ...x, vatType: 'zero_rated' }))).lineItems.map((x) => x.vatType)).toEqual(['zero_rated', 'zero_rated']);
+    const loaded = loadedTemplate(two);
+    const one = [{ ...loaded.lines[0]!, vatType: 'zero_rated' }, loaded.lines[1]!];
+    const out = templateLinesBody(one, 'exclusive', lineVatTypes(one, null), DATE, { loaded });
+    expect('problem' in out && out.problem).toMatch(/VAT type/);
+    // Not registered: the same template, untouched, is kept as it is.
+    expect(edit(two, undefined, 'none')).toEqual({ amountsAre: 'exclusive', lineItems: [{ description: 'Fee', quantity: 3, unitPrice: 10, lineNo: 1 }, { description: 'Export', quantity: 1, unitPrice: 20, lineNo: 2 }] });
+  });
+
   it('a saved line with no description is refused by name, never silently dropped; a new blank line is still dropped', () => {
     const blankSaved = { ...legacyRow, lineItems: [...legacyRow.lineItems, { description: '', quantity: 1, unitPrice: 0 }] };
     const loaded = loadedTemplate(blankSaved);
@@ -152,7 +166,7 @@ describe('an edit', () => {
     expect(at(typedRow)?.figures.total).toBe(114);
     expect(at({ ...legacyRow, taxRate: 15, taxAmount: 150, totalAmount: 1150 })).toBeNull(); // shown = stored: nothing to say
     expect(at({ ...legacyRow, taxRate: 15, taxAmount: 150, totalAmount: 1150 }, undefined, 'none')?.figures.total).toBe(1150);
-    expect(at(noVatRow)?.notice).toMatch(/saved without VAT.*will not run until/);
+    expect(at(noVatRow)?.notice).toMatch(/saved without VAT.*will not run until you pick each line's VAT type/);
   });
 });
 

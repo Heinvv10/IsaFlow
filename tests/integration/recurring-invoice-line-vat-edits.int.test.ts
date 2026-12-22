@@ -120,4 +120,23 @@ describeIfDisposable('per-line VAT on recurring invoices: edits', () => {
     expect(r.state.statusCode).toBe(200);
     expect(((await tmpl(id)).line_items as Record<string, unknown>[]).map((l) => [l.description, l.unitPrice])).toEqual(order.map(([d, p]) => [d.toLowerCase(), p]));
   });
+
+  it('a no-VAT template of a company now registered is TYPED by a save naming each line zero-rated, and then runs', async () => {
+    const id = await create(f.other.companyId, f.other.customerId, { lineItems: [{ description: 'Export', quantity: 3, unitPrice: 10 }] });
+    await pool.query('UPDATE companies SET vat_system_type = NULL, vat_period = NULL WHERE id = $1', [f.other.companyId]);
+    try {
+      const put = await callRoute(recurringInvoices, tokens[editor]!, f.other.companyId, 'PUT',
+        { id, amountsAre: 'exclusive', lineItems: [{ description: 'Export', quantity: 3, unitPrice: 10, vatType: 'zero_rated' }] }, URL);
+      expect(put.state.statusCode, JSON.stringify(put.state.body)).toBe(200);
+      expect(await tmpl(id)).toMatchObject({ subtotal: 30, tax: 0, total: 30, rate: 0, amounts_are: 'exclusive' });
+      expect(((await tmpl(id)).line_items as Record<string, unknown>[])[0]).toMatchObject({ vatType: 'zero_rated', taxAmount: 0, amount: 30 });
+      await due(id);
+      const run = await inTx(f.other, () => runRecurringInvoice(f.other.companyId, id, f.other.userId));
+      const items = (await sql.query('SELECT vat_type, amount::FLOAT8 AS amount, tax_amount::FLOAT8 AS tax FROM customer_invoice_items WHERE invoice_id = $1::UUID', [run.invoiceId])) as Record<string, unknown>[];
+      expect(items).toEqual([{ vat_type: 'zero_rated', amount: 30, tax: 0 }]);
+      expect(await invHead(run.invoiceId)).toMatchObject({ total: 30, amounts_are: 'exclusive', status: 'approved' });
+    } finally {
+      await pool.query("UPDATE companies SET vat_system_type = 'none', vat_period = 'none' WHERE id = $1", [f.other.companyId]);
+    }
+  });
 });

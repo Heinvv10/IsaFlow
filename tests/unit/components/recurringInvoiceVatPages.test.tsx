@@ -203,4 +203,13 @@ describe('edit recurring invoice', () => {
     await screen.findByDisplayValue('Retainer');
     expect(screen.getByText(/charges VAT, but this company is no longer registered for VAT, so it will not run/)).toBeTruthy();
   });
+
+  it('a no-VAT template of a company now registered shows no type until one is picked; picking zero-rated sends it', async () => {
+    template = { ...base, amountsAre: 'exclusive', taxRate: 0, subtotal: 30, taxAmount: 0, totalAmount: 30, lineItems: [{ description: 'Retainer', quantity: 3, unitPrice: 10 }] };
+    await open();
+    expect(screen.getByText(/will not run until you pick each line's VAT type/)).toBeTruthy();
+    await pickOption('VAT type, line 1', /Zero-rated/);
+    await submit(/Save Changes/);
+    expect((await sentWith('PUT')).lineItems[0]).toMatchObject({ vatType: 'zero_rated' });
+  });
 });
