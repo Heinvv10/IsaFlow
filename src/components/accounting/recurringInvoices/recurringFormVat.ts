@@ -149,6 +149,8 @@ export function templateLinesBody(lines: readonly TemplateFormLine[], mode: TaxM
   }
   const keep = untouched(lines, mode, opts.loaded, date);
   // Kept as stored: its lines are sent in their loaded shape, so the VAT-type holds do not apply (a no-VAT line has none).
+  // The date holds still do: a registered company's next run date must have a VAT rate, kept or not.
+  if (keep && mode !== 'none' && date && !isRatedDate(date)) return { problem: 'The next run date is before VAT began: enter a later date' };
   const held = heldVatLines(lines, keep ? 'none' : mode, types, date, 'next run');
   if ('problem' in held) return held;
   const line = (l: TemplateFormLine, lineNo: number) => ({

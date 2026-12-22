@@ -208,6 +208,7 @@ describe('edit recurring invoice', () => {
     template = { ...base, amountsAre: 'exclusive', taxRate: 0, subtotal: 30, taxAmount: 0, totalAmount: 30, lineItems: [{ description: 'Retainer', quantity: 3, unitPrice: 10 }] };
     await open();
     expect(screen.getByText(/will not run until you pick each line's VAT type/)).toBeTruthy();
+    expect(screen.getByRole('combobox', { name: 'VAT type, line 1' }).textContent).toBe('Choose…');
     await pickOption('VAT type, line 1', /Zero-rated/);
     await submit(/Save Changes/);
     expect((await sentWith('PUT')).lineItems[0]).toMatchObject({ vatType: 'zero_rated' });

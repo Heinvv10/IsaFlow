@@ -142,6 +142,15 @@ describe('an edit', () => {
     expect(edit(two, undefined, 'none')).toEqual({ amountsAre: 'exclusive', lineItems: [{ description: 'Fee', quantity: 3, unitPrice: 10, lineNo: 1 }, { description: 'Export', quantity: 1, unitPrice: 20, lineNo: 2 }] });
   });
 
+  it('a kept save skips only the VAT-type holds: a registered company still cannot keep a next run date before VAT began', () => {
+    const pre = (mode: TaxMode) => {
+      const loaded = loadedTemplate(typedRow);
+      return templateLinesBody(loaded.lines, mode, lineVatTypes(loaded.lines, null), '1990-01-01', { loaded });
+    };
+    expect(pre('exclusive')).toEqual({ problem: 'The next run date is before VAT began: enter a later date' });
+    expect('body' in pre('none')).toBe(true);
+  });
+
   it('a saved line with no description is refused by name, never silently dropped; a new blank line is still dropped', () => {
     const blankSaved = { ...legacyRow, lineItems: [...legacyRow.lineItems, { description: '', quantity: 1, unitPrice: 0 }] };
     const loaded = loadedTemplate(blankSaved);
