@@ -137,9 +137,10 @@ export async function priceRecurringLines(companyId: string, args: {
     }
   }
   // A NO-VAT template (saved untyped while the company was not registered) of a company registered since: what it was
-  // saved as is "no VAT", not a type, so a changed edit must name each line's type (or the old header taxRate). Filling
-  // one in from the stored 0% line (zero-rated) would bill VAT-free what the run refuses to (recurringInvoiceRunVat).
-  if (args.stored?.amounts_are != null && stored?.lines.every((l) => l.vatType == null) && headerRate === undefined
+  // saved as is "no VAT", not a type, so a changed edit must name each line's vatType. Filling one in, from the stored 0%
+  // line or from a header taxRate (0 from a page that read the company as not registered), would bill VAT-free what the
+  // run refuses to (recurringInvoiceRunVat). A legacy template's header taxRate still types its lines, as documented.
+  if (args.stored?.amounts_are != null && stored?.lines.every((l) => l.vatType == null)
     && lines.some((l) => !given(l.vatType)) && (await invoiceVatParties(companyId, args.clientId)).registered) {
     throw new InvoiceLineVatRefusal('This template was saved without VAT, before this company registered for VAT: '
       + 'pick each line\'s VAT type (vatType: standard, zero_rated or exempt) and save it again.');
@@ -169,17 +170,21 @@ export const editPricingDate = (nextRun: { value: string | null }, stored: DbRow
  * JSON elements rewritten in SQL, each entry's stored element `i` with only its `description` replaced by `d`, in the
  * order of each entry's place `o` (ORDER BY p.o: the order the plan is serialised in is never relied on), so every other
  * field keeps its stored text. A double-encoded legacy row (line_items a JSON string) has no elements to keep: it is
- * written as `fallback`, the parsed lines. Company-scoped; the caller holds the template row lock.
+ * written as `fallback`, the parsed lines. Bumps and returns the version. Company-scoped; the caller holds the row lock.
  */
 export async function rearrangeTemplateLines(
   companyId: string, id: string, plan: readonly { o: number; i: number; d: string }[], fallback: string | null,
-): Promise<void> {
-  await sql`
+): Promise<number | null> {
+  // It IS the edit's write to the lines, so it bumps the version in the same statement (the edit's own UPDATE does not
+  // when it rearranges): migration 1068's trigger judges a line write by whether it bumps the version.
+  const rows = (await sql`
     UPDATE recurring_invoices SET line_items = CASE
       WHEN jsonb_typeof(line_items) <> 'array' THEN COALESCE(${fallback}::JSONB, line_items)
       ELSE (SELECT jsonb_agg(jsonb_set(line_items -> p.i, '{description}', to_jsonb(p.d)) ORDER BY p.o)
             FROM jsonb_to_recordset(${JSON.stringify(plan)}::JSONB) AS p(o INT, i INT, d TEXT))
-    END
+    END, version = version + 1
     WHERE id = ${id}::UUID AND company_id = ${companyId}::UUID
-  `;
+    RETURNING version
+  `) as DbRow[];
+  return rows[0] ? Number(rows[0].version) : null;
 }

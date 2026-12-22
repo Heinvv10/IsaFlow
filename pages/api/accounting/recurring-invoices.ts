@@ -16,7 +16,7 @@
  * `version` (the template's, as loaded): an edit based on an older one is a 409 RECURRING_INVOICE_EDIT_CONFLICT; a body
  * without it is accepted (API callers). A TYPED template's lines sent with no vatType, no amountsAre and no taxRate (a page
  * from before per-line VAT) is a 409 RECURRING_INVOICE_PAGE_OUTDATED. A NO-VAT template of a company registered since needs
- * each changed line's vatType (400 INVOICE_LINE_VAT_REFUSED). A line's quantity and unitPrice must be numbers.
+ * each changed line's vatType, a header taxRate included (400 INVOICE_LINE_VAT_REFUSED). The PUT answers the new version. A line's quantity and unitPrice must be numbers.
  */
 
 import type { NextApiResponse } from 'next';
@@ -26,7 +26,7 @@ import { apiResponse } from '@/lib/apiResponse';
 import { withAuth, type AuthenticatedNextApiRequest, type CompanyAuthedRequest, withWriteAccess} from '@/lib/auth';
 import { withCsrf } from '@/lib/auth/withCsrf';
 import { log } from '@/lib/logger';
-import { sql } from '@/lib/neon';
+import { sql, type DbRow } from '@/lib/neon';
 import {
   assertEditDatesConsistent,
   parseDescriptionEdit,
@@ -120,7 +120,7 @@ async function handler(req: AuthenticatedNextApiRequest, res: NextApiResponse) {
       const price = write === 'price';
       // R-035 PR4 review F1: an edit that changes what the template bills makes the editor an author of every invoice it
       // mints from now on. A kept edit (an order, a description's case or spacing) bills the same: no author.
-      await sql`
+      const updated = (await sql`
         UPDATE recurring_invoices SET
           content_authors = CASE WHEN ${price}::BOOLEAN
               AND (line_items, subtotal, tax_amount, total_amount, amounts_are) IS DISTINCT FROM
@@ -138,16 +138,20 @@ async function handler(req: AuthenticatedNextApiRequest, res: NextApiResponse) {
           tax_amount = CASE WHEN ${price}::BOOLEAN THEN ${priced?.tax ?? null}::NUMERIC ELSE tax_amount END,
           total_amount = CASE WHEN ${price}::BOOLEAN THEN ${priced?.total ?? null}::NUMERIC ELSE total_amount END,
           amounts_are = CASE WHEN ${price}::BOOLEAN THEN ${priced?.amountsAre ?? null}::TEXT ELSE amounts_are END,
-          version = version + 1,
+          -- A rearrange bumps it in its own statement, with the lines it writes (rearrangeTemplateLines).
+          version = CASE WHEN ${write === 'rearrange'}::BOOLEAN THEN version ELSE version + 1 END,
           updated_at = NOW()
         WHERE id = ${id}::UUID AND company_id = ${companyId} AND status IN ('active', 'paused')
-      `;
+        RETURNING version
+      `) as DbRow[];
+      let newVersion = updated[0] ? Number(updated[0].version) : null;
       // A kept re-order / description edit: the stored elements rewritten in place (recurringInvoiceLineVat), in this request.
       if (write === 'rearrange') {
-        await rearrangeTemplateLines(companyId, id, priced!.keptPlan!.map((p, o) => ({ o, i: p.index, d: p.description })), lines);
+        newVersion = await rearrangeTemplateLines(companyId, id, priced!.keptPlan!.map((p, o) => ({ o, i: p.index, d: p.description })), lines);
       }
       log.info('Recurring invoice updated', { id });
-      return apiResponse.success(res, { updated: true });
+      // The new version: the page bases its next save on it.
+      return apiResponse.success(res, { updated: true, version: newVersion });
     } catch (err) {
       if (err instanceof RecurringInvoiceEditConflict) return apiResponse.conflict(res, err.message, { code: err.code });
       const refused = refusal(err);

@@ -16,6 +16,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import type { Pool } from 'pg';
 import { sql } from '@/lib/neon';
 import { runRecurringInvoice } from '@/modules/accounting/services/ar/recurringInvoiceRun';
+import { rearrangeTemplateLines } from '@/modules/accounting/services/ar/recurringInvoiceLineVat';
 import recurringInvoices from '../../pages/api/accounting/recurring-invoices';
 import { isDisposableDb } from '../helpers/assertDisposableDb';
 import { inTx } from './helpers/l1FifoFixture';
@@ -55,6 +56,33 @@ describeIfDisposable('per-line VAT on recurring invoices: what an edit must be b
     } finally {
       await pool.query("UPDATE companies SET vat_system_type = 'none', vat_period = 'none' WHERE id = $1", [f.other.companyId]);
     }
+  });
+
+  it('a no-VAT template of a company registered since: a header taxRate (0 from a stale page) with untyped lines is refused too', async () => {
+    const id = await create(f.other.companyId, f.other.customerId, { lineItems: [{ description: 'Fee', quantity: 1, unitPrice: 100 }] });
+    const before = await lineText(id);
+    await pool.query('UPDATE companies SET vat_system_type = NULL, vat_period = NULL WHERE id = $1', [f.other.companyId]);
+    try {
+      const r = await put(f.other.companyId, { id, taxRate: 0, lineItems: [{ description: 'Fee', quantity: 2, unitPrice: 100 }] });
+      expect(r.state.statusCode).toBe(400);
+      expect(body(r).error?.details?.code).toBe('INVOICE_LINE_VAT_REFUSED');
+      expect(await lineText(id)).toBe(before);
+    } finally {
+      await pool.query("UPDATE companies SET vat_system_type = 'none', vat_period = 'none' WHERE id = $1", [f.other.companyId]);
+    }
+  });
+
+  it('a PUT answers the new version; the kept-edit rewrite of a partly typed row passes the trigger and bumps it', async () => {
+    const id = await create(f.fx.companyId, f.fx.customerId, { lineItems: [std(100), { ...std(50), description: 'Second' }] });
+    const r = await put(f.fx.companyId, { id, version: await version(id), templateName: 'Renamed' });
+    expect((r.state.body as { data?: { version?: number } }).data?.version).toBe(await version(id));
+    // A row with one typed and one untyped line (no writer makes one; the trigger must not trap the rewrite of it).
+    await pool.query(`UPDATE recurring_invoices SET line_items = jsonb_set(line_items, '{1}', (line_items -> 1) - 'vatType' - 'taxAmount' - 'amount' - 'taxRate'),
+      version = version + 1 WHERE id = $1`, [id]);
+    const v = await version(id);
+    await inTx(f.fx, () => rearrangeTemplateLines(f.fx.companyId, id, [{ o: 0, i: 1, d: 'Second' }, { o: 1, i: 0, d: 'Retainer' }], null));
+    expect(((await tmpl(id)).line_items as Record<string, unknown>[]).map((l) => l.description)).toEqual(['Second', 'Retainer']);
+    expect(await version(id)).toBe(v + 1);
   });
 
   it('a typed template saved by an out-of-date page (no types, no mode) is a 409; the same write in SQL is refused by the trigger', async () => {

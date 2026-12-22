@@ -210,10 +210,13 @@ describe('edit: an unchanged edit keeps the stored figures', () => {
     const err = await price([{ description: 'Fee', quantity: 2, unitPrice: 100 }], { stored: noVat, amountsAre: 'exclusive' }).catch((e: unknown) => e);
     expect(err).toBeInstanceOf(InvoiceLineVatRefusal);
     expect((err as Error).message).toMatch(/saved without VAT.*pick each line's VAT type/);
-    // Each line typed: accepted and typed as asked; the old header taxRate is an explicit choice too.
+    // Each line typed: accepted and typed as asked.
     const typedNow = await price([{ description: 'Fee', quantity: 2, unitPrice: 100, vatType: 'standard' }], { stored: noVat, amountsAre: 'exclusive' });
     expect(typedNow).toMatchObject({ kept: false, tax: 30, total: 230 });
-    expect((await price([{ description: 'Fee', quantity: 2, unitPrice: 100 }], { stored: noVat, taxRate: 15 })).tax).toBe(30);
+    // A header taxRate (0 from a page that read the company as not registered, or any other) does not type them either.
+    for (const taxRate of [0, 15]) {
+      await expect(price([{ description: 'Fee', quantity: 2, unitPrice: 100 }], { stored: noVat, taxRate })).rejects.toBeInstanceOf(InvoiceLineVatRefusal);
+    }
     // Still not registered: untyped, no VAT.
     db.registered = false;
     expect(await price([{ description: 'Fee', quantity: 2, unitPrice: 100 }], { stored: noVat, amountsAre: 'exclusive' })).toMatchObject({ tax: 0, total: 200 });
