@@ -22,7 +22,8 @@ async function open(page: Page, path: string, density: 'comfortable' | 'compact'
   await page.addInitScript(([k, d, t]) => {
     try { localStorage.setItem(k, d); localStorage.setItem('accounting-theme', t); } catch { /* storage blocked */ }
   }, [KEY, density, theme]);
-  await page.goto(path, { waitUntil: 'domcontentloaded' });
+  // Its own limit: the bank-transactions warm-up lifts that test's limit to 240 s, and a load this slow must still fail.
+  await page.goto(path, { waitUntil: 'domcontentloaded', timeout: 60_000 });
   await expect(page.locator('html')).toHaveAttribute('data-density', density);
 }
 

@@ -133,6 +133,8 @@ export interface WarmOptions {
   /** One deadline for the whole list, under the hook's own timeout, so a stuck route fails naming itself and not as a bare hook timeout. */
   totalMs?: number;
   intervalMs?: number;
+  /** Told of a route that compiled but answered the app's own JSON 5xx: warm, so not a failure, but worth seeing. */
+  onServerError?: (route: WarmRoute, a: Answer) => void;
 }
 
 /** `timeoutMs` is what is left of the route's budget: the request must not outlive it. */
@@ -140,7 +142,7 @@ type Getter = (path: string, timeoutMs: number) => Promise<Answer>;
 
 /** Requests every route in order, polling each until it is warm; throws naming the route and its last answer. GET only. */
 export async function warmUntilHealthy(routes: readonly WarmRoute[], get: Getter, opts: WarmOptions = {}): Promise<void> {
-  const { perRouteMs = 60_000, totalMs = 200_000, intervalMs = 1_000 } = opts;
+  const { perRouteMs = 60_000, totalMs = 200_000, intervalMs = 1_000, onServerError } = opts;
   const allDeadline = Date.now() + totalMs;
   for (const route of routes) {
     const deadline = Math.min(Date.now() + perRouteMs, allDeadline);
@@ -148,7 +150,10 @@ export async function warmUntilHealthy(routes: readonly WarmRoute[], get: Getter
     for (;;) {
       try {
         const a = await get(route.path, Math.max(1_000, deadline - Date.now()));
-        if (isWarm(route, a)) break;
+        if (isWarm(route, a)) {
+          if (a.status >= 500) onServerError?.(route, a);
+          break;
+        }
         last = `${a.status} ${a.contentType}`;
         if (isSessionProblem(a)) throw new Error(`warm-up ${route.path}: ${last} (the golden session is not valid)`);
       } catch (err) {
@@ -166,10 +171,12 @@ export function shouldWarm(env: NodeJS.ProcessEnv = process.env): boolean {
   return env.GOLDEN_SKIP_A11Y !== '1';
 }
 
-/** Call from test.beforeAll: warms `routes` on the dev server under test with the golden session. */
+/** Call from test.beforeAll, or first in a test: warms `routes` on the dev server under test with the golden session. */
 export async function warmDevRoutes(routes: readonly WarmRoute[], opts: WarmOptions = {}): Promise<void> {
   if (!shouldWarm()) return;
-  test.setTimeout(240_000); // the hook, not a test: up to thirty cold compiles, longer than the config's 90 s timeout; warmUntilHealthy's own 200 s deadline stays under it
+  // The limit of the running hook, or of the whole test when called inside one (which then needs limits of its own on what
+  // follows): up to thirty cold compiles outlast the config's 90 s. warmUntilHealthy's own 200 s deadline stays under it.
+  test.setTimeout(240_000);
   const { baseURL, storageState } = test.info().project.use;
   if (!storageState) throw new Error('dev-route warm-up needs the golden session (use.storageState); refusing to warm up unauthenticated');
   const ctx = await pwRequest.newContext({ baseURL, storageState });
@@ -178,7 +185,13 @@ export async function warmDevRoutes(routes: readonly WarmRoute[], opts: WarmOpti
     await warmUntilHealthy(routes, async (path, timeoutMs) => {
       const res = await ctx.get(path, { timeout: timeoutMs, maxRedirects: 0 });
       return { status: res.status(), contentType: res.headers()['content-type'] ?? '' };
-    }, opts);
+    }, {
+      onServerError: (route, a) => {
+        console.log(`[warm-up] ${route.path}: ${a.status} (not fatal)`);
+        test.info().annotations.push({ type: 'warm-up', description: `${route.path}: ${a.status}` });
+      },
+      ...opts,
+    });
   } finally {
     await ctx.dispose();
   }

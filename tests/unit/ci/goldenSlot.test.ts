@@ -121,7 +121,17 @@ describe('loginGolden', () => {
     await loginGolden(ctx, null);
     expect(calls.map((c) => `${c.method} ${c.url}`)).toEqual(['post /api/auth/login', 'get /accounting']);
     expect(calls[0]!.options!.data).toEqual({ email: 'admin@example.test', password: 'pw' });
-    expect(calls[1]!.options?.timeout, 'the first compile of a fresh dev server outlasts the 30 s default').toBeGreaterThan(60_000);
+  });
+
+  it('gives the first page 120 s on a dev server, and 30 s in the production verify, where nothing compiles', async () => {
+    const pageTimeout = async (skipA11y: string): Promise<number | undefined> => {
+      vi.stubEnv('GOLDEN_SKIP_A11Y', skipA11y);
+      const { ctx, calls } = fakeCtx();
+      await loginGolden(ctx, SLOT);
+      return calls.find((c) => c.url === '/accounting')!.options?.timeout;
+    };
+    expect(await pageTimeout('')).toBe(120_000);
+    expect(await pageTimeout('1')).toBe(30_000);
   });
 
   it('with a slot logs in as the slot user, switches company with the CSRF token and proves the switch', async () => {
