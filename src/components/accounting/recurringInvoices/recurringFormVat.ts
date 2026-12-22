@@ -140,11 +140,12 @@ export function untouched(lines: readonly TemplateFormLine[], mode: TaxMode, loa
 }
 
 /**
- * The lines part of the body Create / Save sends, or the sentence saying why there is none yet (nothing is sent).
+ * The lines part of the body Create / Save sends (`kept`: in the loaded shape, an untouched save), or the sentence saying
+ * why there is none yet (nothing is sent).
  * `loaded`: on an edit, the template as loaded. `defaultUnknown`: the customer's VAT default could not be read.
  */
 export function templateLinesBody(lines: readonly TemplateFormLine[], mode: TaxMode, types: readonly LineVatTypeOrNone[], date: string,
-  opts: { loaded?: LoadedTemplate; defaultUnknown?: boolean } = {}): { body: TemplateLinesBody } | { problem: string } {
+  opts: { loaded?: LoadedTemplate; defaultUnknown?: boolean } = {}): { body: TemplateLinesBody; kept: boolean } | { problem: string } {
   const blankSaved = lines.findIndex((l) => l.stored && !described(l));
   if (blankSaved >= 0) return { problem: `Line ${blankSaved + 1} was saved without a description: give it one, or remove the line.` };
   if (mode !== 'none' && opts.defaultUnknown) {
@@ -162,9 +163,10 @@ export function templateLinesBody(lines: readonly TemplateFormLine[], mode: TaxM
   });
   if (keep) {
     const { untyped, amountsAre } = opts.loaded!;
-    return { body: { amountsAre, lineItems: held.kept.map(({ l, type, lineNo }) => ({ ...line(l, lineNo), ...(!untyped && type ? { vatType: type } : {}) })) } };
+    return { kept: true, body: { amountsAre, lineItems: held.kept.map(({ l, type, lineNo }) => ({ ...line(l, lineNo), ...(!untyped && type ? { vatType: type } : {}) })) } };
   }
   return {
+    kept: false,
     body: {
       amountsAre: held.amountsAre,
       // Not registered (as the page read it): no taxRate, and `noVat` says the form priced no VAT, so a company that

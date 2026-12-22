@@ -43,13 +43,16 @@ export function useRecurringTemplateLoad(id: string) {
   const [loadError, setLoadError] = useState('');
   const loadedDates = useRef<EditDates>({ nextRunDate: '', endDate: '' });
 
-  // One read of the template; `live()` false drops a response that lands after unmount (or a superseded read).
-  const read = useCallback((live: () => boolean) => apiFetch('/api/accounting/recurring-invoices')
+  // One read of the template by id; `live()` false drops a response that lands after unmount (StrictMode's second effect
+  // or a page left meanwhile). `quiet`: the re-read after a save, best-effort: a failure there shows no load error (the
+  // caller keeps what it saved). Answers whether the template was read.
+  const read = useCallback((live: () => boolean, quiet = false): Promise<boolean> => apiFetch(`/api/accounting/recurring-invoices?id=${encodeURIComponent(id)}`)
     .then(async r => { await assertOk(r, 'Could not load the recurring invoice - try again'); return r.json(); })
     .then((json: { data?: { items?: Record<string, unknown>[] } }) => {
-      if (!live()) return;
+      if (!live()) return false;
       const found = json.data?.items?.find(i => i.id === id);
-      if (!found) { setLoadError('Recurring invoice not found'); return; }
+      if (!found) { if (!quiet) setLoadError('Recurring invoice not found'); return false; }
+      setLoadError('');
       const loadedT = loadedTemplate(found);
       const rows = loadedT.lines;
       loadedDates.current = {
@@ -68,11 +71,13 @@ export function useRecurringTemplateLoad(id: string) {
       original.current = rows.length > 0 ? loadedT : undefined;
       version.current = Number.isSafeInteger(found.version) ? Number(found.version) : undefined;
       setLoaded(true);
+      return true;
     })
     .catch(err => {
-      if (!live()) return;
+      if (!live()) return false;
       log.error('Failed to load recurring invoice', { id, error: err }, 'recurring-edit');
-      setLoadError(apiErrorMessage(err, 'Could not load the recurring invoice - try again'));
+      if (!quiet) setLoadError(apiErrorMessage(err, 'Could not load the recurring invoice - try again'));
+      return false;
     }), [id]);
 
   useEffect(() => {
@@ -87,7 +92,7 @@ export function useRecurringTemplateLoad(id: string) {
   // version), so a second save from this page is judged against the first save, not against the first load.
   const mounted = useRef(true);
   useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
-  const reload = useCallback(() => read(() => mounted.current), [read]);
+  const reload = useCallback(() => read(() => mounted.current, true), [read]);
 
   return { form, setForm, lines, setLines, taxMode, setTaxMode, original, version, loading, loaded, loadError, loadedDates, reload };
 }

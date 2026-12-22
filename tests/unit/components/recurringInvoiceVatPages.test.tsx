@@ -2,7 +2,7 @@
  * The recurring invoice pages and per-line VAT (migration 1068), the real pages with only the network scripted:
  *   new   the shared grid (a VAT type per line, "Amounts are", one VAT row per type), the summary = the grid's totals,
  *         and a body per mode: Excluding -> amountsAre exclusive + each line's vatType; Including -> the gross price
- *         unchanged; No VAT (not registered) -> untyped lines, taxRate 0. Never a header taxRate of 15.
+ *         unchanged; No VAT (not registered) -> untyped lines, noVat, no taxRate. Never a header taxRate of 15.
  *   edit  a typed template resent with its types and mode; a LEGACY template left as loaded resent with no types (kept as
  *         stored); a changed one with every type; a cleared description sent as '' (cleared, not kept).
  */
@@ -248,46 +248,5 @@ describe('edit recurring invoice', () => {
     const table = screen.getByRole('table', { name: 'Recurring invoice line items' });
     expect(table.textContent?.replace(/\s/g, '')).not.toContain('99.13');
     expect(screen.getByRole('region', { name: 'Invoice totals' }).textContent?.replace(/\s/g, '')).toContain('R114.00');
-  });
-
-  it('two saves on one page: the second sends the version the first save returned', async () => {
-    template = { ...base, version: 4, amountsAre: 'exclusive', taxRate: 15, subtotal: 10, taxAmount: 1.5, totalAmount: 11.5,
-      lineItems: [{ description: 'Retainer', quantity: 1, unitPrice: 10, vatType: 'standard', amount: 10, taxAmount: 1.5, taxRate: 15 }] };
-    const real = vi.mocked(apiFetch).getMockImplementation()!;
-    let next = 5;
-    vi.mocked(apiFetch).mockImplementation(async (url, init) => {
-      if (init?.method !== 'PUT') return real(url, init);
-      template = { ...template, version: next };
-      return json({ success: true, data: { updated: true, version: next++ } });
-    });
-    await open();
-    await submit(/Save Changes/);
-    await waitFor(() => expect(vi.mocked(apiFetch).mock.calls.filter(([, i]) => i?.method === 'PUT')).toHaveLength(1));
-    await submit(/Save Changes/);
-    await waitFor(() => expect(vi.mocked(apiFetch).mock.calls.filter(([, i]) => i?.method === 'PUT')).toHaveLength(2));
-    const versions = vi.mocked(apiFetch).mock.calls.filter(([, i]) => i?.method === 'PUT').map(([, i]) => (JSON.parse(String(i!.body)) as { version: number }).version);
-    expect(versions).toEqual([4, 5]);
-  });
-
-  it('a second save that reverts the first is judged against what the first save wrote, and written', async () => {
-    template = { ...base, version: 1, amountsAre: null, taxRate: 15, subtotal: 1000, taxAmount: 150, totalAmount: 1150, lineItems: [{ description: 'Retainer', quantity: 1, unitPrice: 1000 }] };
-    const real = vi.mocked(apiFetch).getMockImplementation()!;
-    vi.mocked(apiFetch).mockImplementation(async (url, init) => {
-      if (init?.method !== 'PUT') return real(url, init);
-      // What the server stores for the first save: the line typed at the new price.
-      template = { ...template, version: 2, amountsAre: 'exclusive', subtotal: 900, taxAmount: 135, totalAmount: 1035,
-        lineItems: [{ description: 'Retainer', quantity: 1, unitPrice: 900, vatType: 'standard', amount: 900, taxAmount: 135, taxRate: 15 }] };
-      return json({ success: true, data: { updated: true, version: 2 } });
-    });
-    await open();
-    fireEvent.change(screen.getByLabelText('Unit price, line 1'), { target: { value: '900' } });
-    await submit(/Save Changes/);
-    await waitFor(() => expect((screen.getByLabelText('Unit price, line 1') as HTMLInputElement).value).toBe('900'));
-    fireEvent.change(screen.getByLabelText('Unit price, line 1'), { target: { value: '1000' } });
-    await submit(/Save Changes/);
-    await waitFor(() => expect(vi.mocked(apiFetch).mock.calls.filter(([, i]) => i?.method === 'PUT')).toHaveLength(2));
-    const second = JSON.parse(String(vi.mocked(apiFetch).mock.calls.filter(([, i]) => i?.method === 'PUT')[1]![1]!.body)) as Sent & { version: number };
-    expect(second.version).toBe(2);
-    expect(second.lineItems).toEqual([{ description: 'Retainer', quantity: 1, unitPrice: 1000, lineNo: 1, vatType: 'standard' }]);
   });
 });

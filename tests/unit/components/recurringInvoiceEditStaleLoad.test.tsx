@@ -36,7 +36,7 @@ beforeEach(() => {
   vi.mocked(apiFetch).mockReset();
   vi.mocked(apiFetch).mockImplementation(async (url: unknown, init?: RequestInit) => {
     if (init?.method === 'PUT') return ok({});
-    if (!String(url).endsWith('recurring-invoices')) return ok([]);
+    if (!String(url).includes('recurring-invoices?id=')) return ok([]);
     return new Promise<Resp>(resolve => { listCalls.push(resolve); });
   });
 });

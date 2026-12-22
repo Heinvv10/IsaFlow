@@ -41,7 +41,7 @@ beforeEach(() => {
       template = { ...template, ...('nextRunDate' in sent ? { nextRunDate: sent.nextRunDate } : {}), ...('endDate' in sent ? { endDate: sent.endDate } : {}) };
       return ok({});
     }
-    return ok(String(url).endsWith('recurring-invoices') ? { items: [template] } : []);
+    return ok(String(url).includes('recurring-invoices?id=') ? { items: [template] } : []);
   });
 });
 afterEach(cleanup);

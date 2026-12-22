@@ -20,6 +20,7 @@ import { datePayload, endBeforeNextRefused } from './recurringEditDates';
 import { useRecurringTemplateLoad } from './useRecurringTemplateLoad';
 import { useRecurringVatLines } from './useRecurringVatLines';
 import { keptFigures, templateLinesBody } from './recurringFormVat';
+import { savedBaseline } from './recurringSavedBaseline';
 
 interface Customer { id: string; name?: string; company_name?: string }
 
@@ -91,9 +92,12 @@ export function RecurringInvoiceEditor({ id }: { id: string }) {
       // The version this save made: a second save from this page (navigation below can fail) is based on it.
       const saved = await res.json().catch(() => null) as { data?: { version?: unknown } } | null;
       if (!mounted.current) return;
-      // The saved template is the new baseline (lines, mode, figures) for a second save from this page, and the version
-      // the save answered its basis (kept even if the re-read fails).
-      await reload();
+      // The saved template is the new baseline (lines, mode, figures) for a second save from this page: re-read, or, if
+      // that fails, what this save wrote (no load error: the save went through); the version the save answered is its basis.
+      if (!(await reload())) {
+        original.current = savedBaseline({ loaded: original.current, kept: built.kept, lines, types: vat.types, mode: vat.mode, date: form.nextRunDate });
+        setLines(original.current.lines);
+      }
       if (typeof saved?.data?.version === 'number') version.current = saved.data.version;
       loadedDates.current = { nextRunDate: form.nextRunDate, endDate: form.endDate };
       try { await router.push('/accounting/recurring-invoices'); } catch (navErr) { log.warn('navigation failed', { error: navErr }, 'recurring-invoices-id'); }

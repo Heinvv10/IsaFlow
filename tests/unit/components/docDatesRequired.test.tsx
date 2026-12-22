@@ -74,7 +74,7 @@ describe('recurring-journals: an untouched empty First Run Date', () => {
 describe('recurring-invoices/[id]: a template loaded without a next run date', () => {
   it('is refused at submit with a message, and nothing is saved', async () => {
     route.query = { id: 'ri-1' };
-    respond = (u) => (u.endsWith('recurring-invoices') ? invoiceItem({ nextRunDate: null }) : undefined);
+    respond = (u) => (u.includes('recurring-invoices?id=') ? invoiceItem({ nextRunDate: null }) : undefined);
     render(<RecurringInvoiceEdit />);
     await screen.findByDisplayValue('Fee');
     expect(box('Next Run Date').value).toBe('');
@@ -142,7 +142,7 @@ describe('recurring-invoices/new: End Date before the First Run Date', () => {
 describe('recurring-invoices/[id]: End Date before the Next Run Date', () => {
   const load = async (): Promise<void> => {
     route.query = { id: 'ri-1' };
-    respond = (u) => (u.endsWith('recurring-invoices') ? invoiceItem({ nextRunDate: '2031-12-01', endDate: '2032-01-01' }) : undefined);
+    respond = (u) => (u.includes('recurring-invoices?id=') ? invoiceItem({ nextRunDate: '2031-12-01', endDate: '2032-01-01' }) : undefined);
     render(<RecurringInvoiceEdit />);
     await screen.findByDisplayValue('Fee');
   };

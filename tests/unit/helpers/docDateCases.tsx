@@ -76,7 +76,7 @@ export const cases: DateCase[] = [
     open: async () => { await click(/^edit$/i); },
     fields: [{ label: 'Order Date', name: 'orderDate' }, { label: 'Expected Delivery', name: 'expectedDeliveryDate' }] },
   { page: 'recurring-invoices/[id]', element: <RecurringInvoiceEdit />, query: { id: 'ri-1' },
-    respond: (u) => (u.endsWith('recurring-invoices') ? { items: [{ id: 'ri-1', templateName: 'T', clientId: 'c1', frequency: 'monthly', nextRunDate: '2026-11-01', lineItems: [] }] } : undefined),
+    respond: (u) => (u.includes('recurring-invoices?id=') ? { items: [{ id: 'ri-1', templateName: 'T', clientId: 'c1', frequency: 'monthly', nextRunDate: '2026-11-01', lineItems: [] }] } : undefined),
     fields: [{ label: 'Next Run Date', name: 'nextRunDate' }, { label: 'End Date', name: 'endDate' }] },
   { page: 'document-capture/[docId]', element: <DocCapture />, query: { docId: 'doc-1' },
     respond: (u) => (u.includes('document-capture?id=doc-1') ? { id: 'doc-1', status: 'pending', readState: 'done', documentDate: '2026-10-01', extractedData: null, vendorName: 'V' } : undefined),
