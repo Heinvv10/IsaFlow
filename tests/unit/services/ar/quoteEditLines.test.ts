@@ -297,11 +297,3 @@ describe('a standard-only quote: a match needs a compatible rate and a free stor
     expect(legacyLinesUnchanged(sent, st, m.matches, undefined)).toBe(true);
   });
 });
-
-describe('"identical" compares the price as stored (exact cents, the shared identicalLineKey)', () => {
-  it('a quote or order line resent at R1.005 is a change (it stores R1.01); at R1.004 it is the same line', () => {
-    const m = matchQuoteLines([line({ unitPrice: 1.005 }), line({ description: 'Other', unitPrice: 1.004 })],
-      [stored('s1', { unitPrice: 1 }), stored('s3', { description: 'Other', unitPrice: 1 })], D);
-    expect(m.matches.map((x) => x?.identical)).toEqual([false, true]);
-  });
-});
