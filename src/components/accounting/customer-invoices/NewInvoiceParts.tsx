@@ -23,9 +23,10 @@ export function KeptDraftOffer({ savedAt, disabled, onRestore, onDiscard }: { sa
 /** Dismiss moves the focus to the action bar, so it does not fall to the body with the notice. */
 export function UnansweredCreateNotice({ sent, onDismiss }: { sent: readonly { sentAt: number }[]; onDismiss: () => void }) {
   const times = sent.map((s) => new Date(s.sentAt).toLocaleString('en-ZA', { dateStyle: 'medium', timeStyle: 'short' })).join('; ');
+  const many = sent.length > 1;
   return (
     <div role="alert" className="p-3 bg-amber-50 dark:bg-amber-900/20 rounded-xl border border-amber-200 dark:border-amber-800 text-amber-800 dark:text-amber-300 text-sm flex flex-wrap items-center gap-2">
-      <AlertCircle className="h-4 w-4 flex-shrink-0" />Sent to be created, no answer yet: {times}. The invoice may already exist: check the invoice list before creating it again.
+      <AlertCircle className="h-4 w-4 flex-shrink-0" />No confirmation received for {many ? `${sent.length} invoices` : 'the invoice'} sent to be created: {times}. {many ? 'The invoices' : 'The invoice'} may already exist: check the invoice list before creating {many ? 'them' : 'it'} again.
       <span className="ml-auto flex gap-3 text-xs font-semibold">
         <Link href="/accounting/customer-invoices" className="underline">Invoice list</Link>
         <button type="button" onClick={(e) => { e.currentTarget.closest<HTMLElement>('[role="group"]')?.focus(); onDismiss(); }}>Dismiss</button>

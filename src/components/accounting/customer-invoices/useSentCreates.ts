@@ -1,7 +1,8 @@
 /**
  * Creates sent from this device and not yet answered. Each has its own mark (id and time sent) that only that create's
- * own answer or Dismiss removes: what a later create answers says nothing about an earlier one. A mark the storage
- * refuses is held in memory, so this page still says it. The id is a UUID made per create.
+ * own answer or Dismiss removes: what a later create answers says nothing about an earlier one. The page that sent a
+ * create with no answer also holds it in memory, so it warns even when the mark is gone (dismissed or signed out in
+ * another tab, or refused by the storage). The id is a UUID made per create.
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { v4 as uuid } from 'uuid';
@@ -9,13 +10,14 @@ import { readSentCreates, removeInvoiceDraft, sentCreatePrefix, writeInvoiceDraf
 
 export function useSentCreates(key: string | null) {
   const out = useRef(new Set<string>()); // this page's creates still waiting: not reported here
-  const unkept = useRef(new Map<string, number>()); // marks the storage refused
+  const held = useRef(new Map<string, { sentAt: number; owner: string | null }>()); // sent here, no answer
   const [unanswered, setUnanswered] = useState<SentCreate[]>([]);
 
   const refresh = useCallback(() => {
-    const kept = key ? readSentCreates(key) : [];
-    const held = [...unkept.current].map(([id, sentAt]) => ({ id, sentAt }));
-    setUnanswered([...kept, ...held].filter((c) => !out.current.has(c.id)).sort((a, b) => a.sentAt - b.sentAt));
+    const all = new Map((key ? readSentCreates(key) : []).map((c) => [c.id, c.sentAt]));
+    for (const [id, c] of held.current) if (c.owner === key) all.set(id, c.sentAt);
+    const shown = [...all].filter(([id]) => !out.current.has(id)).map(([id, sentAt]) => ({ id, sentAt }));
+    setUnanswered(shown.sort((a, b) => a.sentAt - b.sentAt));
   }, [key]);
   useEffect(() => {
     refresh();
@@ -24,7 +26,7 @@ export function useSentCreates(key: string | null) {
   }, [refresh]);
 
   const forget = useCallback((id: string) => {
-    unkept.current.delete(id);
+    held.current.delete(id);
     if (key) removeInvoiceDraft(sentCreatePrefix(key) + id);
   }, [key]);
   /** Marks a create as sent; `settle` takes whether the app answered it (created or refused). */
@@ -32,10 +34,11 @@ export function useSentCreates(key: string | null) {
     const id = uuid(); // not crypto.randomUUID: that is missing on a plain-http origin
     const sentAt = Date.now();
     out.current.add(id);
-    if (!key || !writeInvoiceDraft(sentCreatePrefix(key) + id, { data: true, savedAt: sentAt }, since)) unkept.current.set(id, sentAt);
+    if (key) writeInvoiceDraft(sentCreatePrefix(key) + id, { data: true, savedAt: sentAt }, since);
     const settle = (answered: boolean) => {
       out.current.delete(id);
       if (answered) forget(id);
+      else held.current.set(id, { sentAt, owner: key });
       refresh();
     };
     return { id, settle };

@@ -255,6 +255,20 @@ describe('each create has its own mark', () => {
     expect(tab.current.unanswered).toHaveLength(1);
   });
 
+  it('dismissed in another tab while still out, then lost: this page still says it', async () => {
+    let lose!: () => void;
+    answerCreates(() => new Promise<Response>((_, reject) => { lose = () => reject(new TypeError('Failed to fetch')); }));
+    await open();
+    await fill();
+    await create();
+    const other = otherTab();
+    act(() => { other.current.dismissUnanswered(); });
+    lose();
+    await settle();
+    expect(within(actionBar()).getByRole('alert').textContent).toMatch(NOTICE);
+    expect(within(actionBar()).getByRole('alert').textContent).not.toMatch(/invoices/); // one create, said once
+  });
+
   it('a full storage still says it on this page', async () => {
     const write = vi.spyOn(window.localStorage, 'setItem').mockImplementation(() => { throw new DOMException('full', 'QuotaExceededError'); });
     answerCreates(dropped);
