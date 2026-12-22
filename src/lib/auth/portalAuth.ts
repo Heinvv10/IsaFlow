@@ -11,6 +11,7 @@ import { listLiveCompanies } from '@/lib/auth/liveCompanies';
 import { sql } from '@/lib/neon';
 import { log } from '@/lib/logger';
 import type { PortalSession } from '@/modules/accounting/services/afs/afsTypes';
+import { isInstance, messageProp } from '@/lib/thrownValue';
 
 export type PortalApiRequest = NextApiRequest & { portalSession: PortalSession };
 
@@ -66,7 +67,7 @@ export function withPortalAuth(handler: PortalHandler): NextApiHandler {
     } catch (err) {
       log.error(
         'Portal auth middleware error',
-        err instanceof Error ? { message: err.message } : { err },
+        isInstance(err, Error) ? { message: messageProp(err) } : { err },
         'portalAuth',
       );
       return res.status(500).json({

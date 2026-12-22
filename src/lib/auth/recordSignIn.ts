@@ -23,6 +23,7 @@
 import { signInStampPool } from '@/lib/auth/signInStampPool';
 import { rollbackFailed } from '@/lib/rollbackFailed';
 import { log } from '@/lib/logger';
+import { messageOf } from '@/lib/thrownValue';
 
 /** A second sign-in inside this window is the same visit (double submit, 2FA retry): stamped once. */
 export const SIGN_IN_THROTTLE_MINUTES = 5;
@@ -79,6 +80,6 @@ export async function recordSignInSafely(userId: string, via: string): Promise<v
   try {
     await recordSignIn(userId);
   } catch (err) {
-    log.warn('sign-in not recorded', { userId, via, message: err instanceof Error ? err.message : String(err) }, 'Auth');
+    log.warn('sign-in not recorded', { userId, via, message: messageOf(err) }, 'Auth');
   }
 }

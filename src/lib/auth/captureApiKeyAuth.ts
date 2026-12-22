@@ -10,6 +10,7 @@ import { log } from '@/lib/logger';
 import { LIVE_COMPANY_SQL } from './companyMembership';
 import { isActiveUserAccount, type UserAccountRow } from './userAccountStatus';
 import { canWrite } from './writeRoles';
+import { messageOf } from '@/lib/thrownValue';
 
 /** The role a legacy key (no recorded creator) acts with. */
 const LEGACY_KEY_ROLE = 'manager';
@@ -133,7 +134,7 @@ export async function validateCaptureApiKey(
   `.catch((err: unknown) =>
     log.warn(
       'captureApiKey: failed to update last_used_at',
-      { err: err instanceof Error ? err.message : String(err) },
+      { err: messageOf(err) },
       'capture-api-key',
     ),
   );

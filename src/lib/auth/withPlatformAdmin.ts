@@ -15,6 +15,7 @@ import { setTenantTags, sanitizeRoute } from '@/lib/sentry/tags';
 import { getAppPool, getPlatformAdminPool } from './withPlatformAdmin.pools';
 import { isActiveUserAccount, SUSPENDED_ACCOUNT_ERROR, type UserAccountRow } from './userAccountStatus';
 import { auditFailedAdminRequest, type AdminFailureReason } from './adminFailureAudit';
+import { messageOf } from '@/lib/thrownValue';
 
 export interface PlatformAdminRequest extends NextApiRequest {
   user: { id: string; email?: string; claims: Record<string, unknown> };
@@ -60,7 +61,7 @@ export function withPlatformAdmin(handler: Handler): NextApiHandler {
       if (respondIfAuthUnavailable(res, err, 'withPlatformAdmin')) return;
       log.warn(
         'withPlatformAdmin: invalid token',
-        { message: err instanceof Error ? err.message : String(err) },
+        { message: messageOf(err) },
         'Auth'
       );
       clearCookiesForRefusedToken(res, err);

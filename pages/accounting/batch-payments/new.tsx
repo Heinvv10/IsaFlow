@@ -101,7 +101,7 @@ export default function NewBatchPaymentPage() {
         />
 
         <form onSubmit={handleSubmit} className="p-6 xl:p-8">
-          <div className="max-w-6xl mx-auto flex gap-6 items-start">
+          <div className="max-w-6xl mx-auto flex flex-col lg:flex-row gap-6 items-stretch lg:items-start">
             {/* Left column */}
             <div className="flex-1 min-w-0 space-y-5">
               {error && (
@@ -137,7 +137,7 @@ export default function NewBatchPaymentPage() {
               </div>
 
               {/* Invoices to Pay */}
-              <div className={`${card} overflow-hidden`}>
+              <div className={`${card} overflow-hidden max-lg:overflow-x-auto`}>
                 <div className="px-5 py-4 border-b border-slate-100 dark:border-slate-800 flex items-center justify-between">
                   <h3 className="text-sm font-semibold text-slate-900 dark:text-white flex items-center gap-2">
                     <span className="w-5 h-5 rounded bg-amber-500/10 flex items-center justify-center text-amber-500 text-xs font-bold">2</span>
@@ -201,7 +201,7 @@ export default function NewBatchPaymentPage() {
             </div>
 
             {/* Right column — sticky summary */}
-            <div className="w-72 shrink-0">
+            <div className="w-full lg:w-72 shrink-0">
               <div className="sticky top-6">
                 <div className={`${card} p-5`}>
                   <div className="flex items-center gap-2 mb-5">

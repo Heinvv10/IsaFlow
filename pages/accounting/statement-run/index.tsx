@@ -129,7 +129,7 @@ export default function StatementRunPage() {
         {/* Header */}
         <div className="border-b border-[var(--ff-border-light)] bg-[var(--ff-bg-secondary)]">
           <div className="px-6 py-4">
-            <div className="flex items-center justify-between">
+            <div className="flex items-center justify-between max-lg:flex-wrap max-lg:gap-3">
               <div className="flex items-center gap-3">
                 <div className="p-2 rounded-lg bg-purple-500/10">
                   <FileText className="h-6 w-6 text-purple-500" />
@@ -143,7 +143,7 @@ export default function StatementRunPage() {
                   </p>
                 </div>
               </div>
-              <div className="flex items-center gap-2">
+              <div className="flex items-center gap-2 max-lg:w-full max-lg:flex-wrap">
                 <button
                   onClick={() => {
                     if (selected.size === 0) return;
@@ -163,7 +163,7 @@ export default function StatementRunPage() {
                       ? `${selected.size - emailCount} selected have no email`
                       : undefined
                   }
-                  className="inline-flex items-center gap-2 px-4 py-2 bg-brand-600 text-white rounded-lg hover:bg-brand-700 text-sm font-medium disabled:opacity-50 transition-colors"
+                  className="inline-flex items-center gap-2 max-lg:min-h-11 max-lg:flex-auto max-lg:justify-center px-4 py-2 bg-brand-600 text-white rounded-lg hover:bg-brand-700 text-sm font-medium disabled:opacity-50 transition-colors"
                 >
                   {isSending ? (
                     <>
@@ -180,7 +180,7 @@ export default function StatementRunPage() {
                 <button
                   onClick={handleGenerate}
                   disabled={selected.size === 0 || isGenerating || isSending}
-                  className="inline-flex items-center gap-2 px-4 py-2 bg-purple-600 text-white rounded-lg hover:bg-purple-700 text-sm font-medium disabled:opacity-50 transition-colors"
+                  className="inline-flex items-center gap-2 max-lg:min-h-11 max-lg:flex-auto max-lg:justify-center px-4 py-2 bg-purple-600 text-white rounded-lg hover:bg-purple-700 text-sm font-medium disabled:opacity-50 transition-colors"
                 >
                   {isGenerating ? (
                     <><Loader2 className="h-4 w-4 animate-spin" /> Generating...</>

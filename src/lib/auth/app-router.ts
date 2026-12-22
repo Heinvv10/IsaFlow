@@ -15,6 +15,7 @@ import { verifyToken } from './gotrue';
 import { ACCESS_COOKIE } from './cookies';
 import { requireActiveAccount } from './requireActiveAccount';
 import { AuthUpstreamUnavailableError, AUTH_RETRY_AFTER_SECS } from './authUpstream';
+import { isInstance } from '@/lib/thrownValue';
 
 export type AppRouterUser = {
   id: string;
@@ -62,7 +63,7 @@ export async function getUserFromRequest(req: NextRequest): Promise<AppRouterUse
       claims: claims as Record<string, unknown>,
     };
   } catch (err) {
-    if (err instanceof AuthUpstreamUnavailableError) throw err;
+    if (isInstance(err, AuthUpstreamUnavailableError)) throw err;
     return null;
   }
 }
@@ -82,7 +83,7 @@ export async function requireAuth(
   try {
     user = await getUserFromRequest(req);
   } catch (err) {
-    if (!(err instanceof AuthUpstreamUnavailableError)) throw err;
+    if (!isInstance(err, AuthUpstreamUnavailableError)) throw err;
     return [null, NextResponse.json({ error: 'Sign-in is temporarily unavailable' }, {
       status: 503, headers: { 'Retry-After': String(AUTH_RETRY_AFTER_SECS) },
     })];

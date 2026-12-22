@@ -175,7 +175,7 @@ export default function StaffRatesPage() {
             )}
 
             {/* Rate history */}
-            <div className="rounded-xl border border-[var(--ff-border-primary)] overflow-hidden mb-6">
+            <div className="rounded-xl border border-[var(--ff-border-primary)] overflow-hidden max-lg:overflow-x-auto mb-6">
               <table className="w-full">
                 <thead className="border-b border-[var(--ff-border-primary)] bg-[var(--ff-bg-secondary)]">
                   <tr>

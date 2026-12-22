@@ -5,6 +5,7 @@
 // Postgres outage does not log every user out. Both refuse the request.
 import type { NextApiResponse } from 'next';
 import { log } from '@/lib/logger';
+import { UNREADABLE, isInstance, messageProp, once } from '@/lib/thrownValue';
 
 /** Bound on one GoTrue exchange, body included. Unbounded, an outage hangs every request. */
 export const AUTH_UPSTREAM_TIMEOUT_MS = 5_000;
@@ -37,7 +38,7 @@ export function isAuthUnavailableStatus(status: number): boolean {
 }
 
 function describe(err: unknown): string {
-  return err instanceof Error ? `${err.name}: ${err.message}` : String(err);
+  return once(() => (err instanceof Error ? `${err.name}: ${err.message}` : String(err))) ?? UNREADABLE;
 }
 
 /**
@@ -79,19 +80,22 @@ export async function readAuthUpstreamJson(what: string, res: Response): Promise
 export async function respondToAuthOutage(
   res: NextApiResponse, err: unknown, source: string, refund: () => Promise<unknown>,
 ): Promise<boolean> {
-  if (!(err instanceof AuthUpstreamUnavailableError)) return false;
+  if (!isInstance(err, AuthUpstreamUnavailableError)) return false;
   try {
     await refund();
   } catch (refundErr) {
     log.warn(`${source}: refund after auth outage failed`, { message: describe(refundErr) }, 'Auth');
   }
-  return respondIfAuthUnavailable(res, err, source);
+  return answerUnavailable(res, err, source); // classified once, above: a refund is always followed by the 503
 }
 
 /** Answers 503 + Retry-After when `err` is an outage. Never touches a cookie. */
 export function respondIfAuthUnavailable(res: NextApiResponse, err: unknown, source: string): boolean {
-  if (!(err instanceof AuthUpstreamUnavailableError)) return false;
-  log.warn(`${source}: auth provider unavailable`, { message: err.message }, 'Auth');
+  return isInstance(err, AuthUpstreamUnavailableError) && answerUnavailable(res, err, source);
+}
+
+function answerUnavailable(res: NextApiResponse, err: unknown, source: string): true {
+  log.warn(`${source}: auth provider unavailable`, { message: messageProp(err) }, 'Auth');
   res.setHeader('Retry-After', String(AUTH_RETRY_AFTER_SECS));
   res.status(503).json({ success: false, error: { ...AUTH_UNAVAILABLE_ERROR } });
   return true;
