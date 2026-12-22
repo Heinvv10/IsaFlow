@@ -186,7 +186,7 @@ export default function AdminWebhooksPage() {
         </div>
 
         {/* Table */}
-        <div className="bg-slate-100 dark:bg-gray-800 border border-gray-300 dark:border-gray-700 rounded-xl overflow-hidden">
+        <div className="bg-slate-100 dark:bg-gray-800 border border-gray-300 dark:border-gray-700 rounded-xl overflow-hidden max-lg:overflow-x-auto">
           <table className="w-full text-sm">
             <thead>
               <tr className="border-b border-gray-300 dark:border-gray-700 bg-gray-100 dark:bg-gray-800/80">

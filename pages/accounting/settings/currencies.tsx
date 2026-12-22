@@ -77,7 +77,7 @@ export default function CurrenciesPage() {
               <p className="text-sm text-[var(--ff-text-secondary)] mb-4">
                 {currencies.length} {currencies.length === 1 ? 'currency' : 'currencies'} available
               </p>
-              <div className="rounded-xl border border-[var(--ff-border-light)] overflow-hidden">
+              <div className="rounded-xl border border-[var(--ff-border-light)] overflow-hidden max-lg:overflow-x-auto">
                 <table className="w-full text-sm">
                   <thead>
                     <tr className="border-b border-[var(--ff-border-light)] bg-[var(--ff-bg-secondary)]">

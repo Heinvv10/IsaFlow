@@ -114,7 +114,7 @@ function DirectCashFlowSection({ report }: { report: CashFlowDirectReport }) {
   return (
     <section className="mb-8">
       <SectionHeading>Statement of Cash Flows — Direct Method</SectionHeading>
-      <div className="rounded-lg border border-slate-300 dark:border-slate-700 overflow-hidden">
+      <div className="rounded-lg border border-slate-300 dark:border-slate-700 overflow-hidden max-lg:overflow-x-auto">
         <table className="w-full text-sm border-collapse" data-density-exempt>
           <thead>
             <tr className="bg-slate-200 dark:bg-slate-700">

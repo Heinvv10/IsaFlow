@@ -63,7 +63,7 @@ export function NetcashResolveForm({ submissionId, status, lastPoll, onResolved,
   }
 
   return (
-    <div className="max-w-xl space-y-2 rounded-lg border border-[var(--ff-border-primary)] bg-[var(--ff-bg-secondary)] p-3 text-left text-xs">
+    <div className="max-w-xl max-lg:max-w-[calc(100vw-7rem)] space-y-2 rounded-lg border border-[var(--ff-border-primary)] bg-[var(--ff-bg-secondary)] p-3 text-left text-xs">
       {wasAccepted && (
         <div className="space-y-1 rounded-md border border-red-500/40 bg-red-500/10 p-2 text-red-400">
           <p className="font-medium">
