@@ -169,7 +169,7 @@ export default function NewSupplierCreditNotePage() {
                     <Plus className="h-3 w-3" /> Add Line
                   </button>
                 </div>
-                <div className="rounded-xl border border-slate-200 dark:border-slate-800 overflow-hidden m-3">
+                <div className="rounded-xl border border-slate-200 dark:border-slate-800 overflow-hidden max-lg:overflow-x-auto m-3">
                   <table className="w-full text-sm">
                     <thead className="bg-slate-50 dark:bg-slate-800/60">
                       <tr>

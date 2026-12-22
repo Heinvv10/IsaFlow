@@ -215,7 +215,7 @@ export default function CustomerPaymentDetailPage() {
               {/* Allocations */}
               <div>
                 <h2 className="text-lg font-semibold text-[var(--ff-text-primary)] mb-3">Invoice Allocations</h2>
-                <div className="bg-[var(--ff-bg-secondary)] rounded-lg border border-[var(--ff-border-light)] overflow-hidden">
+                <div className="bg-[var(--ff-bg-secondary)] rounded-lg border border-[var(--ff-border-light)] overflow-hidden max-lg:overflow-x-auto">
                   <table className="w-full text-sm">
                     <thead>
                       <tr className="border-b border-[var(--ff-border-light)]">

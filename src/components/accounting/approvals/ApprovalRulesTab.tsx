@@ -92,7 +92,7 @@ export function ApprovalRulesTab({ rules, loaded, actorRole, onChanged }: Props)
         </div>
       )}
 
-      <div className="bg-[var(--ff-surface-primary)] border border-[var(--ff-border-primary)] rounded-xl overflow-hidden">
+      <div className="bg-[var(--ff-surface-primary)] border border-[var(--ff-border-primary)] rounded-xl overflow-hidden max-lg:overflow-x-auto">
         <table className="w-full text-sm">
           <thead>
             <tr className="bg-[var(--ff-bg-secondary)]">

@@ -230,7 +230,7 @@ export function ClientRateOverrides({ clientId }: Props) {
           </p>
         </div>
       ) : (
-        <div className="rounded-lg border border-[var(--ff-border-primary)] overflow-hidden bg-[var(--ff-bg-secondary)]">
+        <div className="rounded-lg border border-[var(--ff-border-primary)] overflow-hidden max-lg:overflow-x-auto bg-[var(--ff-bg-secondary)]">
           <table className="w-full text-sm">
             <thead>
               <tr className="border-b border-[var(--ff-border-primary)] bg-[var(--ff-bg-tertiary)]">
