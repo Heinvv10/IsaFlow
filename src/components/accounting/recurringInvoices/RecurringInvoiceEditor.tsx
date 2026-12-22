@@ -43,9 +43,9 @@ export function RecurringInvoiceEditor({ id }: { id: string }) {
     mounted.current = true;
     return () => { mounted.current = false; };
   }, []);
-  const { form, setForm, lines, setLines, taxMode, setTaxMode, original, version, loading, loaded, loadError, loadedDates } = useRecurringTemplateLoad(id);
+  const { form, setForm, lines, setLines, taxMode, setTaxMode, original, version, loading, loaded, loadError, loadedDates, reload } = useRecurringTemplateLoad(id);
   const vat = useRecurringVatLines({ clientId: form.clientId, date: form.nextRunDate, lines, setLines, taxMode, setTaxMode });
-  const built = templateLinesBody(lines, vat.mode, vat.types, form.nextRunDate, { loaded: original.current, defaultUnknown: vat.defaultUnknown, edit: true });
+  const built = templateLinesBody(lines, vat.mode, vat.types, form.nextRunDate, { loaded: original.current, defaultUnknown: vat.defaultUnknown });
   const kept = keptFigures({ loaded: original.current, lines, mode: vat.mode, types: vat.types, date: form.nextRunDate });
 
   useEffect(() => {
@@ -90,8 +90,11 @@ export function RecurringInvoiceEditor({ id }: { id: string }) {
       await assertOk(res, 'Could not save the recurring invoice - try again');
       // The version this save made: a second save from this page (navigation below can fail) is based on it.
       const saved = await res.json().catch(() => null) as { data?: { version?: unknown } } | null;
-      if (typeof saved?.data?.version === 'number') version.current = saved.data.version;
       if (!mounted.current) return;
+      // The saved template is the new baseline (lines, mode, figures) for a second save from this page, and the version
+      // the save answered its basis (kept even if the re-read fails).
+      await reload();
+      if (typeof saved?.data?.version === 'number') version.current = saved.data.version;
       loadedDates.current = { nextRunDate: form.nextRunDate, endDate: form.endDate };
       try { await router.push('/accounting/recurring-invoices'); } catch (navErr) { log.warn('navigation failed', { error: navErr }, 'recurring-invoices-id'); }
     } catch (err) {

@@ -104,6 +104,21 @@ describe('create: each mode', () => {
   });
 });
 
+describe('noVat: the form priced with no VAT (it read the company as not registered)', () => {
+  it('a company registered now is refused, never typed from the stale read', async () => {
+    const err = await price([{ description: 'Fee', quantity: 1, unitPrice: 10 }], { noVat: true }).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(InvoiceLineVatRefusal);
+    expect((err as Error).message).toMatch(/now registered for VAT: reload the page and pick each line's VAT type/);
+  });
+  it('still not registered: untyped, no VAT', async () => {
+    db.registered = false;
+    expect(await price([{ description: 'Fee', quantity: 3, unitPrice: 10 }], { noVat: true })).toMatchObject({ tax: 0, total: 30, amountsAre: 'exclusive' });
+  });
+  it('the API shape with a header taxRate and no noVat is unchanged (0 types the lines zero-rated)', async () => {
+    expect((await price([{ description: 'Fee', quantity: 1, unitPrice: 10 }], { taxRate: 0 })).lineItems[0]).toMatchObject({ vatType: 'zero_rated' });
+  });
+});
+
 describe('edit: an unchanged edit keeps the stored figures', () => {
   // Priced at 14% (2018) and stored; the edit is dated in 15%.
   const typed = {

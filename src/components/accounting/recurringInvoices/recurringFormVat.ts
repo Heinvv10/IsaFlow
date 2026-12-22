@@ -5,8 +5,8 @@
  *
  *   Excluding VAT  the typed price, amountsAre 'exclusive', each line's vatType, never a taxRate;
  *   Including VAT  the typed (gross) price UNCHANGED, amountsAre 'inclusive', each line's vatType;
- *   No VAT         (a company not registered for VAT) untyped lines, 'exclusive', taxRate 0 (a new template; an edit sends
- *                  none, so a registration since the page loaded is judged by the server, not by a stale read).
+ *   No VAT         (a company not registered for VAT) untyped lines, 'exclusive', no taxRate and `noVat: true` (a company
+ *                  registered since the page loaded is refused by the server, never typed from a stale read).
  * A line with no type of its own takes the customer's default chain (formVat.lineVatType), never forced standard.
  *
  * EDIT. The rule: a save that leaves the lines (and, while registered, the mode) as loaded never re-prices the template.
@@ -15,7 +15,7 @@
  * registration is now; the server keeps the stored figures (ar/recurringTemplateUnchanged, the ONE rule `untouched` asks
  * too, so page and save agree: a trimmed, case-blind description change or a reorder is "unchanged", a no-VAT template
  * stays untyped). While it is untouched the page shows those stored figures and says so (keptFigures). Any change
- * sends every line's type (not registered: taxRate 0) and the template is priced at the next run date. A legacy line
+ * sends every line's type (not registered: none, with noVat) and the template is priced at the next run date. A legacy line
  * shows the type its rate reads as (above 0 standard, else zero-rated); a no-VAT line shows none until one is picked. A SAVED line with no description is refused by
  * name, never dropped (a dropped line would re-price the template, and the run refuses it anyway).
  *
@@ -44,7 +44,7 @@ export interface TemplateFormLine extends VatFormLine {
 }
 
 export interface TemplateLinePayload { description: string; quantity: number; unitPrice: number; lineNo: number; vatType?: LineVatType; glAccountId?: string }
-export interface TemplateLinesBody { amountsAre: AmountsAre; lineItems: TemplateLinePayload[]; taxRate?: 0 }
+export interface TemplateLinesBody { amountsAre: AmountsAre; lineItems: TemplateLinePayload[]; noVat?: true }
 
 /** A template as the edit page loaded it: its lines, mode and stored figures. */
 export interface LoadedTemplate {
@@ -136,16 +136,15 @@ export function untouched(lines: readonly TemplateFormLine[], mode: TaxMode, loa
   // An untyped line keeps the type it loaded with (a legacy line its rate's, a no-VAT line none); any other is a pick.
   if (loaded.untyped && sent.some((l) => l.vatType !== (l.legacyType ?? null))) return false;
   const body = loaded.untyped ? plain : shown.map(({ type }, i) => ({ ...plain[i]!, vatType: type }));
-  return templateLinesUnchanged(body, stored, matchQuoteLines(body, stored, date).matches, loaded.amountsAre, loaded.amountsAre);
+  return templateLinesUnchanged(body, stored, matchQuoteLines(body, stored, date, 4).matches, loaded.amountsAre, loaded.amountsAre);
 }
 
 /**
  * The lines part of the body Create / Save sends, or the sentence saying why there is none yet (nothing is sent).
- * `loaded`: on an edit, the template as loaded; `edit`: this is an edit (even of a template loaded with no lines).
- * `defaultUnknown`: the customer's VAT default could not be read.
+ * `loaded`: on an edit, the template as loaded. `defaultUnknown`: the customer's VAT default could not be read.
  */
 export function templateLinesBody(lines: readonly TemplateFormLine[], mode: TaxMode, types: readonly LineVatTypeOrNone[], date: string,
-  opts: { loaded?: LoadedTemplate; defaultUnknown?: boolean; edit?: boolean } = {}): { body: TemplateLinesBody } | { problem: string } {
+  opts: { loaded?: LoadedTemplate; defaultUnknown?: boolean } = {}): { body: TemplateLinesBody } | { problem: string } {
   const blankSaved = lines.findIndex((l) => l.stored && !described(l));
   if (blankSaved >= 0) return { problem: `Line ${blankSaved + 1} was saved without a description: give it one, or remove the line.` };
   if (mode !== 'none' && opts.defaultUnknown) {
@@ -168,9 +167,9 @@ export function templateLinesBody(lines: readonly TemplateFormLine[], mode: TaxM
   return {
     body: {
       amountsAre: held.amountsAre,
-      // Not registered: a NEW template says so with taxRate 0. An EDIT sends none: the registration the page read may be
-      // stale, and the server decides what an untyped line means from the company's registration now.
-      ...(mode === 'none' && !opts.edit && !opts.loaded ? { taxRate: 0 as const } : {}),
+      // Not registered (as the page read it): no taxRate, and `noVat` says the form priced no VAT, so a company that
+      // registered since the page loaded is refused by the server, never typed from a stale read.
+      ...(mode === 'none' ? { noVat: true as const } : {}),
       lineItems: held.kept.map(({ l, type, lineNo }) => ({ ...line(l, lineNo), ...(mode !== 'none' && type ? { vatType: type } : {}) })),
     },
   };

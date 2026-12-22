@@ -35,7 +35,12 @@ beforeEach(() => {
   template = base;
   vi.mocked(apiFetch).mockReset();
   vi.mocked(apiFetch).mockImplementation(async (url: unknown, init?: RequestInit) => {
-    if (init?.method === 'PUT') return ok({});
+    if (init?.method === 'PUT') {
+      // As the server stores it: the page re-reads the template after a save and compares its next save against it.
+      const sent = JSON.parse(String(init.body)) as Record<string, unknown>;
+      template = { ...template, ...('nextRunDate' in sent ? { nextRunDate: sent.nextRunDate } : {}), ...('endDate' in sent ? { endDate: sent.endDate } : {}) };
+      return ok({});
+    }
     return ok(String(url).endsWith('recurring-invoices') ? { items: [template] } : []);
   });
 });

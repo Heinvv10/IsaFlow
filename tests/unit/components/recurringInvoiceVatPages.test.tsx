@@ -98,14 +98,15 @@ describe('new recurring invoice', () => {
     expect((await sentWith('POST')).lineItems.map((l) => l.vatType)).toEqual(['standard', 'exempt']);
   });
 
-  it('No VAT (company not registered): no VAT, untyped lines, taxRate 0', async () => {
+  it('No VAT (company not registered): no VAT, untyped lines, no taxRate and noVat (a registration since is refused by the server)', async () => {
     page(<NewRecurringInvoicePage />, 'none');
     await fillNew('3', '10');
     expect([summary('VAT'), summary('Total per Run')]).toEqual(['0.00', '30.00']);
     expect(screen.queryByLabelText('VAT type, line 1')).toBeNull();
     await submit(/Create Recurring Invoice/);
     const b = await sentWith('POST');
-    expect(b).toMatchObject({ amountsAre: 'exclusive', taxRate: 0 });
+    expect(b).toMatchObject({ amountsAre: 'exclusive', noVat: true });
+    expect('taxRate' in b).toBe(false);
     expect(b.lineItems[0]!.vatType).toBeUndefined();
   });
 });
@@ -254,8 +255,11 @@ describe('edit recurring invoice', () => {
       lineItems: [{ description: 'Retainer', quantity: 1, unitPrice: 10, vatType: 'standard', amount: 10, taxAmount: 1.5, taxRate: 15 }] };
     const real = vi.mocked(apiFetch).getMockImplementation()!;
     let next = 5;
-    vi.mocked(apiFetch).mockImplementation(async (url, init) => (init?.method === 'PUT'
-      ? json({ success: true, data: { updated: true, version: next++ } }) : real(url, init)));
+    vi.mocked(apiFetch).mockImplementation(async (url, init) => {
+      if (init?.method !== 'PUT') return real(url, init);
+      template = { ...template, version: next };
+      return json({ success: true, data: { updated: true, version: next++ } });
+    });
     await open();
     await submit(/Save Changes/);
     await waitFor(() => expect(vi.mocked(apiFetch).mock.calls.filter(([, i]) => i?.method === 'PUT')).toHaveLength(1));
@@ -263,5 +267,27 @@ describe('edit recurring invoice', () => {
     await waitFor(() => expect(vi.mocked(apiFetch).mock.calls.filter(([, i]) => i?.method === 'PUT')).toHaveLength(2));
     const versions = vi.mocked(apiFetch).mock.calls.filter(([, i]) => i?.method === 'PUT').map(([, i]) => (JSON.parse(String(i!.body)) as { version: number }).version);
     expect(versions).toEqual([4, 5]);
+  });
+
+  it('a second save that reverts the first is judged against what the first save wrote, and written', async () => {
+    template = { ...base, version: 1, amountsAre: null, taxRate: 15, subtotal: 1000, taxAmount: 150, totalAmount: 1150, lineItems: [{ description: 'Retainer', quantity: 1, unitPrice: 1000 }] };
+    const real = vi.mocked(apiFetch).getMockImplementation()!;
+    vi.mocked(apiFetch).mockImplementation(async (url, init) => {
+      if (init?.method !== 'PUT') return real(url, init);
+      // What the server stores for the first save: the line typed at the new price.
+      template = { ...template, version: 2, amountsAre: 'exclusive', subtotal: 900, taxAmount: 135, totalAmount: 1035,
+        lineItems: [{ description: 'Retainer', quantity: 1, unitPrice: 900, vatType: 'standard', amount: 900, taxAmount: 135, taxRate: 15 }] };
+      return json({ success: true, data: { updated: true, version: 2 } });
+    });
+    await open();
+    fireEvent.change(screen.getByLabelText('Unit price, line 1'), { target: { value: '900' } });
+    await submit(/Save Changes/);
+    await waitFor(() => expect((screen.getByLabelText('Unit price, line 1') as HTMLInputElement).value).toBe('900'));
+    fireEvent.change(screen.getByLabelText('Unit price, line 1'), { target: { value: '1000' } });
+    await submit(/Save Changes/);
+    await waitFor(() => expect(vi.mocked(apiFetch).mock.calls.filter(([, i]) => i?.method === 'PUT')).toHaveLength(2));
+    const second = JSON.parse(String(vi.mocked(apiFetch).mock.calls.filter(([, i]) => i?.method === 'PUT')[1]![1]!.body)) as Sent & { version: number };
+    expect(second.version).toBe(2);
+    expect(second.lineItems).toEqual([{ description: 'Retainer', quantity: 1, unitPrice: 1000, lineNo: 1, vatType: 'standard' }]);
   });
 });

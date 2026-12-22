@@ -236,6 +236,8 @@ export interface RecurringInvoiceCreateInput {
   taxRate?: number;
   /** 'exclusive' (default) | 'inclusive'. */
   amountsAre?: unknown;
+  /** The form priced it with no VAT (it read the company as not registered): refused if the company is registered now. */
+  noVat?: unknown;
   paymentTerms?: string;
 }
 

@@ -79,7 +79,7 @@ export async function createRecurringInvoice(companyId: string,
   // Migration 1068 (recurringInvoiceLineVat): every line typed and priced at the first run date, the invoice contract's
   // rules (vatType per line, or the legacy taxRate: the standard rate or 0), W1 line checks first. Refused before any write.
   const priced = await priceRecurringLines(companyId, {
-    clientId: input.clientId, date: dates.nextRunDate, lines: input.lineItems, taxRate: input.taxRate, amountsAre: input.amountsAre,
+    clientId: input.clientId, date: dates.nextRunDate, lines: input.lineItems, taxRate: input.taxRate, amountsAre: input.amountsAre, noVat: input.noVat,
   });
 
   const rows = (await sql`

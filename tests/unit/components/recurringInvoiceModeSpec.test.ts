@@ -34,8 +34,8 @@ describe('the body per mode', () => {
     expect(body([line('Day', 3, 10, 'standard')], 'inclusive')).toEqual({ amountsAre: 'inclusive', lineItems: [{ description: 'Day', quantity: 3, unitPrice: 10, lineNo: 1, vatType: 'standard' }] });
   });
 
-  it('No VAT: untyped lines, exclusive, taxRate 0', () => {
-    expect(body([line('Fee', 3, 10)], 'none')).toEqual({ amountsAre: 'exclusive', taxRate: 0, lineItems: [{ description: 'Fee', quantity: 3, unitPrice: 10, lineNo: 1 }] });
+  it('No VAT: untyped lines, exclusive, no taxRate, noVat (the page read the company as not registered)', () => {
+    expect(body([line('Fee', 3, 10)], 'none')).toEqual({ amountsAre: 'exclusive', noVat: true, lineItems: [{ description: 'Fee', quantity: 3, unitPrice: 10, lineNo: 1 }] });
   });
 
   it('a line with no type of its own follows the customer default (an exempt customer\'s line is sent exempt)', () => {
@@ -99,8 +99,9 @@ describe('an edit', () => {
     // server, never by a rate from a stale read; only a new template is sent with taxRate 0.
     const changedNone = edit(legacyRow, (l) => [{ ...l[0]!, unitPrice: 900 }], 'none');
     expect('taxRate' in changedNone).toBe(false);
+    expect(changedNone).toMatchObject({ noVat: true });
     expect(changedNone.lineItems[0]!.vatType).toBeUndefined();
-    expect(body([line('Fee', 1, 10)], 'none')).toMatchObject({ taxRate: 0 });
+    expect('taxRate' in body([line('Fee', 1, 10)], 'none')).toBe(false);
   });
 
   it('a TYPED template is sent with its types; left as loaded while not registered, with its stored types and mode', () => {
