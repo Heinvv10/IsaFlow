@@ -11,6 +11,7 @@
  * Nothing is written.
  */
 import { test, expect, type Page } from '@playwright/test';
+import { BANK_TRANSACTIONS_ROUTES, warmDevRoutes } from './helpers/warmDevRoutes';
 import { guardDevTarget } from '../helpers/devTarget';
 
 guardDevTarget(test);
@@ -21,7 +22,8 @@ async function open(page: Page, path: string, density: 'comfortable' | 'compact'
   await page.addInitScript(([k, d, t]) => {
     try { localStorage.setItem(k, d); localStorage.setItem('accounting-theme', t); } catch { /* storage blocked */ }
   }, [KEY, density, theme]);
-  await page.goto(path, { waitUntil: 'domcontentloaded' });
+  // Its own limit: the bank-transactions warm-up lifts that test's limit to 240 s, and a load this slow must still fail.
+  await page.goto(path, { waitUntil: 'domcontentloaded', timeout: 60_000 });
   await expect(page.locator('html')).toHaveAttribute('data-density', density);
 }
 
@@ -52,6 +54,7 @@ test.describe('Table density and P&L grid', () => {
 
   for (const [name, path] of [['bank transaction', '/accounting/bank-transactions'], ['employee', '/payroll/employees']] as const) {
     test(`${name} rows shrink in compact`, async ({ page }) => {
+      if (path === '/accounting/bank-transactions') await warmDevRoutes(BANK_TRANSACTIONS_ROUTES); // its cold compiles outlast the 30 s row wait
       await open(page, path, 'comfortable');
       const comfortable = await firstRowHeight(page);
       await pickDensity(page, /^Compact/);

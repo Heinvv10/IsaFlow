@@ -53,7 +53,7 @@ const upload = (f: BankCompany, csv: string) => callRoute(bulkCommit as never, t
 }, '/api/accounting/bank-transactions-bulk-commit');
 
 const agentImport = (f: BankCompany, csv: string) => inRequest(pool, f.c, user, () => importStatementForAgent({
-  companyId: f.c, bankAccountId: f.bank, fileType: 'csv', content: csv, statementDate: '2026-09-30', bankFormat: 'generic',
+  companyId: f.c, bankAccountId: f.bank, fileType: 'csv', content: csv, statementDate: '2026-09-30', bankFormat: 'generic', confirmUnchecked: true, // no balance column
 }));
 
 describe('WP2-2: one statement imported twice at once lands once', () => {

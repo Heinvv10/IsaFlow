@@ -14,12 +14,16 @@
 import { expect, test } from '@playwright/test';
 import { expectNoSeriousA11yViolations, expectScreenClean, openScreen, SETUP_GUIDE_BUTTON } from './helpers/axe';
 import { A11Y_SCREENS, A11Y_SHELL_KEYS } from './helpers/a11yScreens';
+import { BANK_TRANSACTIONS_ROUTES, warmDevRoutes } from './helpers/warmDevRoutes';
 import { guardDevTarget } from '../helpers/devTarget';
 
 guardDevTarget(test);
 
 for (const screen of A11Y_SCREENS) {
   test(`a11y: ${screen.name} (${screen.path})`, async ({ page }) => {
+    // Its cold compiles alone took 25-30 s on a hosted runner, against openScreen's 30 s. Here and not in a beforeAll: the screens
+    // before it run for about a minute, and next dev drops a route nobody asked for in 60 s.
+    if (screen.path === '/accounting/bank-transactions') await warmDevRoutes(BANK_TRANSACTIONS_ROUTES);
     await openScreen(page, screen);
     await expectScreenClean(page, screen);
   });
