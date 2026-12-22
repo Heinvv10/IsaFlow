@@ -18,7 +18,8 @@
  * interest as deduction, fringe as SARS 3801 income).
  */
 
-import { assertFrequencyTermsAssignable, LOANS_NOT_SUPPORTED } from './payrollFrequencyGuard';
+import { assertFrequencyTermsAssignable } from './payrollFrequencyGuard';
+import { LOANS_NOT_SUPPORTED } from './payrollFrequencyTerms';
 import { sql, withTransaction } from '@/lib/neon';
 import type { DbRow } from '@/lib/neon';
 import { log } from '@/lib/logger';

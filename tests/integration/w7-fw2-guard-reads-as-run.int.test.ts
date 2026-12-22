@@ -15,7 +15,7 @@ import { assertDisposable } from './mfa-impersonation-postgres.helpers';
 import { dropTenants, seedTenant, twoRunsInMonth, type Tenant } from './w6-fqb1.helpers';
 import { line, seedWeekly, weeklyRun } from './w6-fqc.helpers';
 import { calculatePayrollRun } from '@/modules/accounting/services/payroll/payrollRunService';
-import { unsupportedTerms } from '@/modules/accounting/services/payroll/payrollFrequencyGuard';
+import { unsupportedTerms } from '@/modules/accounting/services/payroll/payrollFrequencyTerms';
 import { readRunComponents, shareEmployeesOf } from '@/modules/accounting/services/payroll/payrollRecurringShareRead';
 import { setEmployeePayFrequency } from '@/modules/accounting/services/payroll/payrollEmployeePayFrequency';
 
