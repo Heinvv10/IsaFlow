@@ -151,6 +151,17 @@ describe('an edit', () => {
     expect('body' in pre('none')).toBe(true);
   });
 
+  it('a line is compared by the type the grid SHOWS: a saved zero-rated line replaced by a new one an exempt customer types exempt is a change', () => {
+    const zr = { ...typedRow, taxRate: 0, taxAmount: 0, totalAmount: 100,
+      lineItems: [{ description: 'Old', quantity: 1, unitPrice: 100, vatType: 'zero_rated', amount: 100, taxAmount: 0, taxRate: 0 }] };
+    const loaded = loadedTemplate(zr);
+    const fresh = [{ ...blankTemplateLine(), description: 'Old', quantity: 1, unitPrice: 100 }];
+    expect(untouched(fresh, 'exclusive', loaded, DATE, lineVatTypes(fresh, 'exempt'))).toBe(false);
+    expect(untouched(fresh, 'exclusive', loaded, DATE, lineVatTypes(fresh, 'zero_rated'))).toBe(true);
+    const out = templateLinesBody(fresh, 'exclusive', lineVatTypes(fresh, 'exempt'), DATE, { loaded });
+    expect('body' in out && out.body.lineItems[0]!.vatType).toBe('exempt');
+  });
+
   it('a saved line with no description is refused by name, never silently dropped; a new blank line is still dropped', () => {
     const blankSaved = { ...legacyRow, lineItems: [...legacyRow.lineItems, { description: '', quantity: 1, unitPrice: 0 }] };
     const loaded = loadedTemplate(blankSaved);
