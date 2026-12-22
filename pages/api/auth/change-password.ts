@@ -8,6 +8,7 @@ import { rotateSessionRevokingOthers } from '@/lib/auth/sessionRevocation';
 import { setAuthCookies, parseCookies, REMEMBER_ME_COOKIE } from '@/lib/auth/cookies';
 import { withRateLimit } from '@/lib/rateLimit';
 import { log } from '@/lib/logger';
+import { isInstance, messageOf, once } from '@/lib/thrownValue';
 import { refuseImpersonatedSession } from '@/lib/auth/impersonationGuard';
 
 const handler: NextApiHandler = async (req, res) => {
@@ -45,7 +46,7 @@ const handler: NextApiHandler = async (req, res) => {
   try {
     await adminUpdateUser(user.id, { password: newPassword });
   } catch (err) {
-    if (!(err instanceof AuthUpstreamUnavailableError)) throw err;
+    if (!isInstance(err, AuthUpstreamUnavailableError)) throw err;
     // D9: the outcome is UNKNOWN — GoTrue may have saved the password and lost the reply. Fail safe: the new
     // password signs in only if the change landed, and then the other sessions are revoked as below.
     try {
@@ -53,7 +54,7 @@ const handler: NextApiHandler = async (req, res) => {
     } catch (probeErr) {
       // Only GoTrue's definite "invalid credentials" says the change has not landed YET, and GoTrue may still apply
       // an update it timed out on: neither answer promises that nothing changed.
-      const rejected = probeErr instanceof GoTrueSignInError && probeErr.credentialsRejected;
+      const rejected = once(() => probeErr instanceof GoTrueSignInError && probeErr.credentialsRejected) === true;
       log.warn('change-password: update outcome unknown', { userId: user.id, newPasswordRejected: rejected }, 'Auth');
       res.setHeader('Retry-After', String(AUTH_RETRY_AFTER_SECS));
       return res.status(503).json({ success: false, error: rejected
@@ -82,7 +83,7 @@ const handler: NextApiHandler = async (req, res) => {
     // when a stale session might still be live.
     log.error(
       'change-password: session revocation failed after password update',
-      { userId: user.id, message: err instanceof Error ? err.message : String(err) },
+      { userId: user.id, message: messageOf(err) },
       'Auth',
     );
     return res.status(500).json({

@@ -86,12 +86,15 @@ export async function respondToAuthOutage(
   } catch (refundErr) {
     log.warn(`${source}: refund after auth outage failed`, { message: describe(refundErr) }, 'Auth');
   }
-  return respondIfAuthUnavailable(res, err, source);
+  return answerUnavailable(res, err, source); // classified once, above: a refund is always followed by the 503
 }
 
 /** Answers 503 + Retry-After when `err` is an outage. Never touches a cookie. */
 export function respondIfAuthUnavailable(res: NextApiResponse, err: unknown, source: string): boolean {
-  if (!isInstance(err, AuthUpstreamUnavailableError)) return false;
+  return isInstance(err, AuthUpstreamUnavailableError) && answerUnavailable(res, err, source);
+}
+
+function answerUnavailable(res: NextApiResponse, err: unknown, source: string): true {
   log.warn(`${source}: auth provider unavailable`, { message: messageProp(err) }, 'Auth');
   res.setHeader('Retry-After', String(AUTH_RETRY_AFTER_SECS));
   res.status(503).json({ success: false, error: { ...AUTH_UNAVAILABLE_ERROR } });

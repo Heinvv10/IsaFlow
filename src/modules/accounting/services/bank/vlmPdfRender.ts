@@ -23,7 +23,7 @@ import { accessSync, constants, mkdtempSync, rmSync } from 'fs';
 import { tmpdir } from 'os';
 import { join } from 'path';
 import { log } from '@/lib/logger';
-import { isInstance, messageOf, messageProp, told } from '@/lib/thrownValue';
+import { UNREADABLE, isInstance, messageOf, messageProp, once, told } from '@/lib/thrownValue';
 
 const RENDER_TIMEOUT_MS = 30_000;
 const MAX_PNG_BYTES = 20 * 1024 * 1024;
@@ -73,7 +73,7 @@ export async function renderPdfPage(pdfBuffer: Buffer, page: number): Promise<st
     const detail = { page, bytes: pdfBuffer.length, error: messageOf(err) };
     // No gs/prlimit at all is an outage (every scan falls back), not one bad file.
     if (isInstance(err, ConfinementUnavailable)) {
-      log.error('PDF render unavailable: AppArmor profile could not be applied', { ...detail, profile: err.profile }, 'vlm-pdf-render');
+      log.error('PDF render unavailable: AppArmor profile could not be applied', { ...detail, profile: once(() => err.profile) ?? UNREADABLE }, 'vlm-pdf-render');
     } else if (isInstance(err, RenderUnavailable)) log.error('PDF render unavailable: gs or prlimit not found', detail, 'vlm-pdf-render');
     else log.warn('PDF render failed', detail, 'vlm-pdf-render');
   }

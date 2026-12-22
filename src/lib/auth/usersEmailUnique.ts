@@ -1,4 +1,3 @@
-import { once } from '@/lib/thrownValue';
 /**
  * users.email is unique twice over: users_email_key (exact text) and, since migration 999,
  * users_email_lower_key (lower(btrim(email))), so `X@y` and `x@y` cannot be two profiles.
@@ -7,6 +6,8 @@ import { once } from '@/lib/thrownValue';
  *
  * Writers store lower(btrim(email)); rows written before 999 keep the case they had.
  */
+import { once } from '@/lib/thrownValue';
+
 const USERS_EMAIL_UNIQUE: ReadonlySet<string> = new Set(['users_email_key', 'users_email_lower_key']);
 
 /** True when `err` is a unique violation on one of users.email's two keys. */

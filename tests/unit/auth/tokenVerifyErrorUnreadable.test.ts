@@ -121,6 +121,27 @@ describe('the classifiers and helpers never throw, and still answer a readable v
   });
 });
 
+describe('respondToAuthOutage classifies once', () => {
+  it.each(HOSTILE)('%s: not an outage, no refund, nothing answered', async (_label, make) => {
+    const refund = vi.fn(async () => undefined);
+    const { res, answer } = fakeRes();
+    expect(await respondToAuthOutage(res, make(), 'x', refund)).toBe(false);
+    expect(refund).not.toHaveBeenCalled();
+    expect(answer.status).toBe(0);
+  });
+  it('a value that is an outage only the first time it is asked: refunded once AND answered 503', async () => {
+    let asked = 0;
+    const flips = new Proxy(new AuthUpstreamUnavailableError('down'), {
+      getPrototypeOf(t) { asked += 1; if (asked > 1) throw new Error('second ask'); return Reflect.getPrototypeOf(t); },
+    });
+    const refund = vi.fn(async () => undefined);
+    const { res, answer } = fakeRes();
+    expect(await respondToAuthOutage(res, flips, 'x', refund)).toBe(true);
+    expect(refund).toHaveBeenCalledTimes(1);
+    expect(answer.status).toBe(503);
+  });
+});
+
 describe("the pool 'error' listeners outside src/lib", () => {
   /** Runs `use` with every pool's connect refused; returns the 'error' listeners it registered. */
   async function listeners(use: () => unknown): Promise<Array<(e: unknown) => void>> {

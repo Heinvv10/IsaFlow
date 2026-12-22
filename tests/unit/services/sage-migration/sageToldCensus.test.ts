@@ -29,7 +29,7 @@ const DIRS = ['src/modules/accounting/services/sage-migration', 'scripts/sage-mi
 const FILES = ['src/lib/rollbackFailed.ts', 'src/lib/mcp/registry.ts', 'src/lib/afterCommit.ts', 'src/lib/thrownValue.ts',
   // #1967, #1988: the rollback paths and the pool/client/child-process 'error' listeners outside those trees.
   'src/lib/als.ts', 'src/lib/transactionRefusal.ts', 'src/lib/rateLimitPool.ts', 'src/lib/mcp/uploadAdminPool.ts',
-  'pages/api/auth/verify-email.ts', 'scripts/_pg.ts', 'src/modules/accounting/services/bank/vlmPdfRender.ts'];
+  'pages/api/auth/verify-email.ts', 'pages/api/auth/login.ts', 'pages/api/auth/change-password.ts', 'scripts/_pg.ts', 'src/modules/accounting/services/bank/vlmPdfRender.ts'];
 const FIXED = ['err', 'e', 'error', 'reason', 'cause', 'raw', 'lost', 'failure', 'waited', 'lookupFailure', 'unlockFailure', 'rollback'];
 /** Where a census is allowed to read a thrown value bare: the readers themselves. */
 const READERS = new Set(['src/lib/thrownValue.ts', 'src/modules/accounting/services/sage-migration/sageTold.ts']);
@@ -46,6 +46,11 @@ const ALLOW: Array<[string, string, string]> = [
   ['src/lib/auth/inviteAccount.ts', 'throw new AuthUpstreamUnavailableError(`gotrue factor check failed: ${once(() => String(err.status)) ?? UNREADABLE}`, { cause: err });', 'GotrueMfaError, checked on the line before; read inside once()'],
   ['src/lib/auth/loginAsRecord.ts', "log.error(`end of Login-as (${reason}): ${step} failed`, { message: messageOf(err) }, 'Auth');", 'reason: a string parameter (why the Login-as ended), not a thrown value'],
   ['src/lib/auth/passwordResetEmail.ts', 'super(`Password reset email could not be sent: ${reason}`);', "reason: a string parameter (sendEmail's result), not a thrown value"],
+  ['src/lib/auth/gotrueErrors.ts', "return once(() => err instanceof GoTrueLogoutError && err.status === 403 && err.errorCode === 'session_not_found') === true;", 'read inside once(): a throw gives false'],
+  ['src/lib/auth/employeePortalAuth.ts', 'SELECT e.status, e.end_date', 'SQL text: e is a table alias'],
+  ['src/lib/auth/withPlatformAdmin.ts', 'if (failure && !unusable) await auditFailedAdminRequest(req, claims!.sub, failure.status, failure.reason, adminClient);', "failure: the wrapper's own { status, reason } record, not a thrown value"],
+  ['src/lib/auth/withPlatformAdmin.ts', 'if (failure && unusable) await auditFailedAdminRequest(req, claims!.sub, failure.status, failure.reason);', "failure: the wrapper's own { status, reason } record, not a thrown value"],
+  ['pages/api/auth/login.ts', "res.setHeader('Retry-After', String(failure.retryAfterSecs));", "failure: recordFailure's lockout answer, not a thrown value"],
   ['src/lib/auth/sessionHeartbeat.ts', 'const n = Number(raw);', 'raw: a localStorage string, not a thrown value'],
 ];
 
@@ -123,12 +128,13 @@ export function thrownNames(code: string): string[] {
 /** What a line does with a thrown name that is refused (round 37's forms), or null. */
 export function refused(line: string, names: string[]): string | null {
   const T = `(?:${names.join('|')})`;
-  const props = '(?:message|code|errno|severity|cause|stack|name|toString|detail|constraint|where|hint|table|column|schema|routine|length)';
+  const props = '(?:message|code|errno|severity|cause|stack|name|status|syscall|toString|detail|constraint|where|hint|table|column|schema|routine|length)';
   const forms: Array<[string, RegExp]> = [
     ['String() of it', new RegExp(`\\bString\\(\\s*\\(*\\s*${T}\\b`)],
     ['a property read of it', new RegExp(`\\b${T}\\s*!?\\s*\\??\\s*\\.\\s*${props}\\b`)],
-    ['a property read through a cast', new RegExp(`\\(+\\s*(?:<[^>]*>\\s*)?${T}\\s*(?:as\\s+[^)]*)?\\)+\\s*!?\\s*\\??\\s*\\.\\s*${props}\\b`)],
-    ['destructuring a caught value', /\bcatch\s*\(\s*[{[]/],
+    ['a property read through a cast', new RegExp(`\\(+\\s*(?:<[^>]*>\\s*)?${T}\\s*(?:as\\s+(?:[^()]|\\([^()]*\\))*)?\\)+\\s*!?\\s*\\??\\s*\\.\\s*${props}\\b`)],
+    ['destructuring a caught value', /\bcatch\s*\(\s*(?:async\s*)?(?:function\s*\w*\s*)?\(?\s*[{[]/],
+    ['destructuring a handler\'s value', /\b(?:on|once|addListener|prependListener|prependOnceListener)\(\s*['"`](?:error|uncaughtException|unhandledRejection)['"`]\s*,\s*(?:async\s*)?(?:function\s*\w*\s*)?\(\s*[{[]|\.then\(.*,\s*(?:async\s*)?(?:function\s*\w*\s*)?\(\s*[{[][^()]*\)\s*(?:=>|\{)/],
     ['a built-in Error made of it', new RegExp(`\\bnew\\s+(?:Type|Range|Syntax|Reference|Eval|URI)?Error\\(\\s*\\(*\\s*${T}\\b(?!\\s*(?:\\?\\.|\\.|\\(|\\[))`)],
     ['an array of it joined', new RegExp(`\\[[^\\]]*\\b${T}\\b[^\\]]*\\]\\s*\\.\\s*(?:join|toString|toLocaleString)\\b`)],
     // R39-1: a built-in that coerces its argument, a loose comparison with a primitive, a computed key, an array in a template
@@ -137,9 +143,9 @@ export function refused(line: string, names: string[]): string | null {
     ['a loose comparison of it', new RegExp(`\\b${T}\\s*[!=]=(?!=)\\s*(?![\\s=]|null\\b|undefined\\b)|(?<![!=])[!=]=\\s*\\(*\\s*${T}\\b`)],
     ['a computed key or index of it', new RegExp(`[\\w\\])]\\??\\.?\\[\\s*\\(*\\s*${T}\\b|\\[\\s*${T}\\s*\\]\\s*:`)],
     ['an array of it in a template', new RegExp(`\\$\\{\\s*\\[[^\\]]*\\b${T}\\b`)],
-    ['destructuring it', new RegExp(`\\}\\s*=\\s*\\(?\\s*${T}\\b(?!\\s*=)`)],
+    ['destructuring it', new RegExp(`\\}\\s*=\\s*\\(?\\s*(?:<[^>]*>\\s*)?${T}\\b(?!\\s*=)`)],
     ['bracket access of it', new RegExp(`\\b${T}\\s*\\??\\.?\\[\\s*['"\`]`)],
-    ['JSON.stringify of it', new RegExp(`JSON\\.stringify\\(\\s*${T}\\b`)],
+    ['JSON.stringify of it', new RegExp(`JSON\\.stringify\\(\\s*\\(*\\s*${T}\\b`)],
     ['Reflect.get of it', new RegExp(`Reflect\\.get\\(\\s*\\(?\\s*${T}\\b`)],
     ['Object.prototype.toString of it', new RegExp(`toString\\.call\\(\\s*${T}\\b`)],
     ['string concatenation of it', new RegExp(`\\b${T}\\s*\\)*\\s*\\+(?![+=])|(?:[^+]\\+|\\+=)\\s*\\(*\\s*${T}\\b(?!\\s*(?:\\?\\.|\\.|\\(|\\[))`)],
@@ -154,6 +160,7 @@ describe('rounds 36-37: every thrown value the code does not own is read through
     expect(files.filter((f) => f.startsWith('src/modules')).length).toBeGreaterThan(30);
     expect(files.filter((f) => f.startsWith('scripts')).length).toBeGreaterThanOrEqual(8);
     expect(files).toContain('src/lib/rollbackFailed.ts');
+    expect(files).toEqual(expect.arrayContaining(['src/lib/auth/withAuth.ts', 'src/lib/auth/cookies.ts', 'src/lib/neon/transaction.ts', 'src/lib/neon/sql.ts'])); // #1988
     expect(files).toEqual(expect.arrayContaining(['src/lib/mcp/registry.ts', 'src/lib/afterCommit.ts', 'src/lib/thrownValue.ts'])); // B38 (c), R39r-5
     expect([...READERS].every((f) => files.includes(f))).toBe(true); // every reader is a file the census knows (it is skipped as the reader)
   });
@@ -198,11 +205,14 @@ describe('the census itself (R37-4): its forms and its comment stripping', () =>
     'const n = Number(err);', 'const n = parseInt(err, 10);', 'const u = encodeURIComponent(err);', "const s = 'a'.concat(err);",
     "const s = 'x'.replace('y', err);", "if (err == 'x') return;", "if ('x' != err) return;", 'const o = { [err]: 1 };', 'const v = table[err];',
     'const s = `${[err]}`;', 'const s = [err].toString();', 'const n = (err as string).length;',
+    // #1988
+    'p.catch(({ message }) => message);', 'p.catch(async ({ message }) => message);', "pool.on('error', ({ message }) => message);", 'p.then(ok, ({ message }) => message);',
+    'const { message } = <Error>err;', 'const m = JSON.stringify((err));', 'const c = (err as { f(): void; code: string }).code;', 'const s = err.status;', 'const s = (err as { syscall?: string }).syscall;',
   ];
   for (const line of caught) it(`refuses: ${line}`, () => { expect(refused(line, names)).not.toBeNull(); });
   const allowed = ['const m = told(err);', 'throw new ConnectionLostError(err, \'no-connection\');', 'const n = items.length + 1;', 'i++;',
     'const err = snapshot(raw);', 'throw new Error(told(err));', 'if (err === noAnswer) return;', 'if (err == null) return;',
-    "if (err !== 'x') return;", 'const [a, b] = [err, 1];', 'xs.push(err);', 'if (x) [lost, by] = [err, 1];', 'const ok = Number.isFinite(raw.Total);'];
+    'p.then(({ rows }) => rows);', "if (err !== 'x') return;", 'const [a, b] = [err, 1];', 'xs.push(err);', 'if (x) [lost, by] = [err, 1];', 'const ok = Number.isFinite(raw.Total);'];
   for (const line of allowed) it(`lets pass: ${line}`, () => { expect(refused(line, names)).toBeNull(); });
   it('learns the names a file binds (R38-5): async and function handlers, double quotes, once, process events', () => {
     const learnt = thrownNames([

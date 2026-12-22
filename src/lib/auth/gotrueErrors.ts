@@ -2,7 +2,6 @@
 // GoTrue's typed failures (moved out of gotrue.ts to keep it under 300 lines; re-exported there).
 import { once } from '@/lib/thrownValue';
 
-
 /** A non-OK verdict from the password grant. `credentialsRejected`: GoTrue's definite "wrong email or password". */
 export class GoTrueSignInError extends Error {
   readonly credentialsRejected: boolean;
