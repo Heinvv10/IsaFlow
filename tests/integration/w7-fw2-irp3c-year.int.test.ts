@@ -95,9 +95,12 @@ describe('FW2: an IRP3(c) tax year on weekly and fortnightly runs', () => {
       const june26 = await at('2026-06-26');
       // The first line under D2, paid 17 July (slot 20): its own slot alone.
       const july17 = await at('2026-07-17');
+      // Slot 21 skipped for both employees: each catches up from its own last line, under its own directive.
+      const july31 = await at('2026-07-31');
       return {
         lastYear: await payeOf(lastYear, big), march: await payeOf(march, big), june5: await payeOf(june5, big), cancelledJune12,
         june26: await payeOf(june26, big), july17: await payeOf(july17, big), youngJune26: await payeOf(june26, young),
+        july31: [await payeOf(july31, big), await payeOf(july31, young)],
       };
     });
     // C(x) = round2(30 000 x / 52). March, paid 13 March: slot 2, no earlier line this tax year: C(2) - C(1).
@@ -110,5 +113,7 @@ describe('FW2: an IRP3(c) tax year on weekly and fortnightly runs', () => {
     expect(got.july17).toBe(1153.84); // R5 000 a month: C(20) - C(19) = 23 076.92 - 21 923.08
     // R1 000 a month, first line on 12 June cancelled: 26 June is the first that counts. C(17) - C(16) = 3 923.08 - 3 692.31.
     expect(got.youngJune26).toBe(230.77);
+    // C(22) - C(20): 25 384.62 - 23 076.92 at R5 000 a month; 5 076.92 - 4 615.38 at R1 000.
+    expect(got.july31).toEqual([2307.7, 461.54]);
   }, 120_000);
 });

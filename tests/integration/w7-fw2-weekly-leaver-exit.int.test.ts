@@ -103,6 +103,17 @@ describe('FW2: a leaver on a weekly run taxed under a directive', () => {
     expect((await runLine(pool, run, f.employee))?.paye).toBe(1500);
   });
 
+  it('after the exit the leave date may move while it stays before the week and on or before the directive\'s end', async () => {
+    const { f, d } = await weekly('FW2 leaver moves');
+    await ok(reopenRun(f, await approvedWeek(f, '2026-06-08')));
+    await ok(leaves(f, '2026-06-05'));
+    await ok(patchDirective(f, d, { expiry_date: '2026-06-10' }));
+    await ok(leaves(f, '2026-06-07'));
+    const inside = await leaves(f, '2026-06-08');
+    expect(inside.statusCode).toBe(409);
+    expect(inside.body.error?.message).toContain('before the 8–14 Jun 2026 payroll run it taxed');
+  });
+
   it('a week that starts in May and is paid in June: an employee who worked its first days keeps the directive over it', async () => {
     const { f, d } = await weekly('FW2 leaver May June');
     // Saturday to Friday weeks: 30 May to 5 June, paid Friday 5 June, declared in June.

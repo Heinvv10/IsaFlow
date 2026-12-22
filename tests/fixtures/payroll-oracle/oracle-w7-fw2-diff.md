@@ -1,6 +1,6 @@
 # Oracle diff: wave-7 FW2 (W22 part 2, regular-pay directives on weekly / fortnightly lines, PAYROLL_CALCULATION_VERSION 24)
 
-One row per case. "Before" is master `95a60d9847` (version 23): every payroll service file this
+One row per case. "Before" is master `b1eec71218` (version 23): every payroll service file this
 branch changes, and `oracleInput.ts`, checked out from it over this branch's fixtures; "after" is this branch (version 24). Figures are `runCase`'s;
 only the asserted fields are printed. Delta = the sum over the asserted fields of |after − before|, in cents (n/a where
 a side threw). "Expected warnings" is the case's `expectedWarnings` (— = absent, not asserted). `expected` is never
