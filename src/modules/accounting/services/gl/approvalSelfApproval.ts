@@ -37,7 +37,7 @@ export interface SoleApproverSelfApproval {
 }
 
 export interface SoleApproverFacts {
-  /** Company roles of every OTHER member in good standing who may decide (idMayDecide), now. */
+  /** Company roles of every OTHER member in good standing who may approve (idMayDecide), now. */
   otherRoles: string[];
   /** A roster snapshot was taken at request time and the live roster still equals it. */
   rosterUnchanged: boolean;

@@ -18,7 +18,7 @@
 import { bankRuleApproverRole } from '../gl/approvalEnforcement';
 import { actorRank, ID_MAY_NOT_DECIDE, idMayDecide, requiredRank } from '../gl/approvalRank';
 import { ownCompanyRole } from '../ap/supplierBankBaseline';
-import { BANK_CONTROL_FLOOR, BankControlError, isHumanSession, isSoleAtFloor, otherActiveMembers, rosterSnapshot } from './bankControlRefusal';
+import { BANK_CONTROL_FLOOR, BankControlError, isHumanSession, otherActiveMembers, rosterSnapshot } from './bankControlRefusal';
 
 const holds = (role: string | undefined | null, level: string) => role != null && actorRank(role) >= requiredRank(level);
 
@@ -40,40 +40,41 @@ function requiredRole(f: Facts, proposedBy: string): string {
   return !someoneElseHolds && proposerHolds ? BANK_CONTROL_FLOOR : f.approverRole;
 }
 
-/** Throws BankControlError unless the facts' user may decide; `sole`: no OTHER active member reaches the floor. */
-function judge(f: Facts, proposedBy: string, sole: boolean): void {
-  if (!idMayDecide(f.userId)) throw new BankControlError('APPROVER_ROLE_REQUIRED', ID_MAY_NOT_DECIDE);
+/** Throws BankControlError unless the facts' user may take `decision` on `proposedBy`'s change. */
+function judge(f: Facts, proposedBy: string, decision: 'approve' | 'reject'): void {
+  // A rejection applies nothing, so only the role checks govern it (idMayDecide).
+  if (decision === 'approve' && !idMayDecide(f.userId)) throw new BankControlError('APPROVER_ROLE_REQUIRED', ID_MAY_NOT_DECIDE);
   const role = requiredRole(f, proposedBy);
   if (!holds(f.ownRole, role)) {
     throw new BankControlError('APPROVER_ROLE_REQUIRED',
       `Deciding a bank-rule change needs the ${role} role or above — the role that approves manual journals.`);
   }
-  if (f.userId === proposedBy && !sole) {
+  // Sole: no OTHER active member reaches the floor.
+  if (f.userId === proposedBy && f.others.some((m) => holds(m.role, BANK_CONTROL_FLOOR))) {
     throw new BankControlError('PROPOSER_MAY_NOT_DECIDE',
       'You proposed this change, so another member with the approver role must approve or reject it.');
   }
 }
 
 /**
- * Throws unless `userId` may decide `proposedBy`'s change; returns the roster
+ * Throws unless `userId` may take `decision` on `proposedBy`'s change; returns the roster
  * snapshot when they may only as the sole approver (their own change), else null.
  */
-export async function assertMayDecide(companyId: string, proposedBy: string, userId: string): Promise<unknown> {
+export async function assertMayDecide(companyId: string, proposedBy: string, userId: string,
+  decision: 'approve' | 'reject'): Promise<unknown> {
   const f = await approverFacts(companyId, userId);
-  const own = userId === proposedBy;
-  judge(f, proposedBy, own && await isSoleAtFloor(companyId, userId));
-  return own ? rosterSnapshot(companyId, userId) : null;
+  judge(f, proposedBy, decision);
+  return userId === proposedBy ? rosterSnapshot(companyId, userId) : null;
 }
 
-/** For a listing: whether this viewer may decide a change by `proposedBy` (own session, and the policy passes). A hint; the POST decides. */
+/** For a listing: whether this viewer may decide (at least reject) a change by `proposedBy`, in their own session. A hint; the POST decides. */
 export async function decideHint(companyId: string, userId: string): Promise<(proposedBy: string) => boolean> {
   const f = await approverFacts(companyId, userId);
   const human = await isHumanSession();
-  const sole = !f.others.some((m) => holds(m.role, BANK_CONTROL_FLOOR));
   return (proposedBy) => {
     if (!human) return false;
     try {
-      judge(f, proposedBy, sole);
+      judge(f, proposedBy, 'reject');
       return true;
     } catch (err) {
       if (err instanceof BankControlError) return false;

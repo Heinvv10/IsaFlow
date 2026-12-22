@@ -35,6 +35,7 @@ import { assertVatGateClear, VatGateBlockedError } from '@/modules/accounting/se
 import { allocateTransaction } from '@/modules/accounting/services/bank/bankAllocationService';
 import { dropFixture, inTx, seedBankTx, seedFixture, type Fixture } from './helpers/l1FifoFixture';
 import { assertNotProductionDb } from '../helpers/assertNotProductionDb';
+import { isDisposableDb } from '../helpers/assertDisposableDb';
 
 const DATABASE_URL = process.env.DATABASE_URL;
 const describeIfDb = DATABASE_URL ? describe : describe.skip;
@@ -163,9 +164,8 @@ describeIfDb('VAT-gaps item 1: link a document to a posted journal', () => {
 
   // Item 5 (VAT-gaps review): users.id is VARCHAR(255), not uuid — linked_by/
   // unlinked_by must be TEXT (migration 707) and bound as plain text, or an
-  // actor id that is not UUID-shaped (a Sage import bot, a legacy account)
-  // fails to link at all.
-  it('links and unlinks as a user whose id is a non-UUID string', async () => {
+  // actor id that is not UUID-shaped cannot link. Throwaway databases only (a stopped run leaves the user).
+  it.skipIf(!isDisposableDb(DATABASE_URL))('links and unlinks as a user whose id is a non-UUID string', async () => {
     const botUserId = `sage-import-bot-${fx.tag}`.toLowerCase(); // users.id is lower case (1065)
     await sql`INSERT INTO users (id, email, role, is_active) VALUES (${botUserId}, ${`${botUserId}@test.local`}, 'admin', true)`;
     try {

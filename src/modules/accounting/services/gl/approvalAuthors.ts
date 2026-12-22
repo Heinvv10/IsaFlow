@@ -158,7 +158,7 @@ export async function contentAuthorRefusal(companyId: string, decidedBy: string,
 }
 
 /**
- * The id to add to a time entry's content_authors, or null for a user who may decide nothing (idMayDecide). The list only
+ * The id to add to a time entry's content_authors, or null for a user who may approve nothing (idMayDecide). The list only
  * says who may not approve, so they need not be on it, and the previous release casts it to uuid[] on a copy: one such
  * id would fail every later copy of the entry there.
  */

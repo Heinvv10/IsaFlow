@@ -142,8 +142,9 @@ export async function assertMayDecide(
   // needs no approver authority.
   if (row.is_self === true && decision === 'rejected') return null;
 
-  // One rule for every document type, before any other (migration 1065 refuses the same in SQL).
-  if (!idMayDecide(decidedBy)) throw new ApprovalDecisionError('APPROVER_ROLE_REQUIRED', ID_MAY_NOT_DECIDE);
+  // One rule for every document type, before any other (migration 1065 refuses the same in SQL). A rejection releases
+  // nothing, so it goes on to the role checks.
+  if (decision === 'approved' && !idMayDecide(decidedBy)) throw new ApprovalDecisionError('APPROVER_ROLE_REQUIRED', ID_MAY_NOT_DECIDE);
 
   // The demand RATCHETS: the higher of the role the request was raised under
   // (`required_role`, migration 669) and the bound rule's role today.

@@ -1,12 +1,12 @@
 /**
  * Wave 7 AAb (migration 1065): the schema half of the decider rule (behaviour: w7-aab-decider-rule.int.test.ts).
  *
- *  1. The catalogue: every function that decides an approval, or ranks or lists the members who could, applies
+ *  1. The catalogue: every function that approves, or ranks or lists the members who could, applies
  *     approval_id_may_decide, or is named below with the reason it need not. A new one turns this red.
  *  2. The SQL rule and the app's idMayDecide give one answer.
- *  3. The halts before any lock (replayed from the 1065 file, in rolled-back transactions): a decision by, or an
- *     approving role held by, a user whose id is not UUID-shaped; a user id with a capital. Counts, never ids. A user
- *     who cannot approve does not halt.
+ *  3. The halts before any lock (replayed from the 1065 file, in rolled-back transactions): an active member who can
+ *     approve today and whose id is not UUID-shaped; supplier bank details in use on such a user's verification; a user
+ *     id with a capital. Counts and the fix, never ids. Nobody else halts, and the fix each message names clears it.
  *  4. users.id is lower case: a second account differing only in case is refused, so an id stored lowered (a
  *     requester who left, a supplier's bank-details setter) can never name another person.
  */
@@ -48,7 +48,6 @@ describe('1: every function on an approval path applies the rule', () => {
     approval_request_rebind: `stores the snapshot; ${VIA_ROSTER}`,
     approval_list_member_name: 'finds a name, no role',
     bank_rule_supersede_pending: 'closes a proposal another change overtook, nobody decides',
-    bank_rule_decision_guard: `ranks the decider by bank_control_member_rank; ${VIA_ROSTER}`,
     approval_enforcement_bank_baseline: 'writes through supplier_bank_verification_guard',
     approval_enforcement_set: SETTINGS,
     approval_rule_assert_may_demand: SETTINGS,
@@ -56,7 +55,7 @@ describe('1: every function on an approval path applies the rule', () => {
     approval_rule_may_weaken: SETTINGS,
     approval_rule_update: SETTINGS,
   };
-  const APPLY = ['approval_company_other_members', 'approval_request_decide', 'bank_control_member_rank', 'supplier_bank_verification_guard'];
+  const APPLY = ['approval_company_other_members', 'approval_request_decide', 'bank_rule_decision_guard', 'supplier_bank_verification_guard'];
 
   it('or is named with its reason', async () => {
     const { rows } = await pool.query(`
@@ -110,14 +109,14 @@ describe('3: the halts before any lock', () => {
       await db.query('ROLLBACK TO SAVEPOINT h');
     }
   }
-  const member = async (db: PoolClient, role: string, set = '') => {
+  const member = async (db: PoolClient, role: string, id = BOT) => {
     const c = crypto.randomUUID();
     await db.query("INSERT INTO companies(id,name) VALUES($1,'w7 halt')", [c]);
-    await db.query("INSERT INTO users(id,email,role,is_active) VALUES($1,$2,'admin',true)", [BOT, `${BOT}@example.invalid`]);
-    if (set) await db.query(`UPDATE users SET ${set} WHERE id = $1`, [BOT]);
-    await db.query('INSERT INTO company_users(company_id,user_id,role) VALUES($1,$2,$3)', [c, BOT, role]);
+    await db.query("INSERT INTO users(id,email,role,is_active) VALUES($1,$2,'admin',true)", [id, `${id}@example.invalid`]);
+    await db.query('INSERT INTO company_users(company_id,user_id,role) VALUES($1,$2,$3)', [c, id, role]);
     return c;
   };
+  const APPROVER = /^23514 1065: 1 active membership\(s\) that can approve .* Fix: deactivate those users, or make those memberships viewer/;
 
   it('come before the first LOCK, ALTER, CREATE and function', () => {
     const code = FILE.replace(/^\s*--.*$/gm, (l) => ' '.repeat(l.length));
@@ -125,45 +124,74 @@ describe('3: the halts before any lock', () => {
     expect(code.match(/\bNOT VALID\b/)).toBeNull();
   });
 
-  it.each(['owner', 'admin', 'manager'])('an active %s whose id is not UUID-shaped halts it, by count', async (role) => {
+  it.each(['owner', 'admin', 'manager'])('an active %s whose id is not UUID-shaped halts it, by count; each fix it names clears it', async (role) => {
     await rolledBack(async (db) => {
       expect(await run(db)).toBe('ok');
-      await member(db, role);
+      const c = await member(db, role);
       const message = await run(db);
-      expect(message).toMatch(/^23514 1065: .*decided 0 approval\(s\) and hold 1 active membership\(s\)/);
+      expect(message).toMatch(APPROVER);
       expect(message).not.toContain(BOT);
-    });
-  });
-
-  it.each([['a viewer', 'viewer', ''], ['a suspended owner', 'owner', "status = 'suspended', suspended_at = now()"],
-    ['an inactive owner', 'owner', 'is_active = false']])('%s does not', async (_who, role, set) => {
-    await rolledBack(async (db) => {
-      await member(db, role, set);
+      await db.query('UPDATE users SET is_active = false WHERE id = $1', [BOT]);
+      expect(await run(db)).toBe('ok');
+      await db.query('UPDATE users SET is_active = true WHERE id = $1', [BOT]);
+      expect(await run(db)).toMatch(APPROVER);
+      await db.query("UPDATE company_users SET role = 'viewer' WHERE company_id = $1", [c]);
       expect(await run(db)).toBe('ok');
     });
   });
 
-  it.each([['an approval by such a user', 'approved', 'other', 1], ['a rejection by such a user', 'rejected', 'other', 1],
-    ['a self-approval by such a user', 'approved', BOT, 1], ['but not a withdrawal', 'rejected', BOT, 0]])('%s halts it', async (_what, status, requester, n) => {
+  it('a manager whose Approve is withheld does not halt it, until a module grants it back', async () => {
     await rolledBack(async (db) => {
-      const c = await member(db, 'viewer');
-      await db.query(`INSERT INTO approval_requests(company_id, document_type, document_id, requested_by, required_role, status, decided_by, decided_at)
-        VALUES($1,'supplier_invoice',$2,$3,'owner',$4,$5,now())`,
-      [c, crypto.randomUUID(), requester === BOT ? BOT : crypto.randomUUID(), status, BOT]);
-      expect(await run(db)).toMatch(n === 1 ? /decided 1 approval\(s\) and hold 0/ : /^ok$/);
+      const c = await member(db, 'accountant'); // stored as a manager, Approve withheld (1010c)
+      expect((await db.query('SELECT role, approve_withheld AS w FROM company_users WHERE company_id = $1', [c])).rows).toEqual([{ role: 'manager', w: true }]);
+      expect(await run(db)).toBe('ok');
+      await db.query("INSERT INTO company_user_permissions(company_id, user_id, module_key, can_approve) VALUES($1,$2,'suppliers',true)", [c, BOT]);
+      expect(await run(db)).toMatch(APPROVER);
     });
   });
 
-  it('a bank-details verification and a bank-rule decision by such a user halt it', async () => {
+  it.each([['a viewer', 'viewer', ''], ['an owner with a UUID', 'owner', ''],
+    ['a suspended owner', 'owner', "UPDATE users SET suspended_at = now() WHERE id = $1"],
+    ['an owner of another status', 'owner', "UPDATE users SET status = 'suspended' WHERE id = $1"],
+    ["a suspended company's owner", 'owner', "UPDATE companies SET status = 'suspended' WHERE id = (SELECT company_id FROM company_users WHERE user_id = $1)"],
+    ['a platform admin with no membership', 'owner', 'DELETE FROM company_users WHERE user_id = $1'],
+  ])('%s does not', async (who, role, change) => {
+    await rolledBack(async (db) => {
+      await member(db, role, who.endsWith('UUID') ? crypto.randomUUID() : BOT);
+      if (who.startsWith('a platform')) await db.query("UPDATE users SET role = 'super_admin' WHERE id = $1", [BOT]);
+      if (change) await db.query(change, [BOT]);
+      expect(await run(db)).toBe('ok');
+    });
+  });
+
+  it("supplier bank details in use on such a user's verification halt it; once another account verifies, they do not", async () => {
     await rolledBack(async (db) => {
       const c = await member(db, 'viewer');
-      await db.query('SET LOCAL session_replication_role = replica'); // rows from before the guards knew the rule
-      await db.query(`INSERT INTO supplier_bank_verifications(company_id, supplier_id, fingerprint, kind, verified_by)
-        VALUES($1, gen_random_uuid(), repeat('a', 64), 'baseline', $2)`, [c, BOT]);
-      expect(await run(db)).toMatch(/decided 1 approval\(s\)/);
-      await db.query(`INSERT INTO bank_rule_change_decisions(company_id, change_id, decision, decided_by)
-        VALUES($1, gen_random_uuid(), 'rejected', $2), ($1, gen_random_uuid(), 'superseded', $2)`, [c, BOT]);
-      expect(await run(db)).toMatch(/decided 2 approval\(s\)/);
+      await db.query('SET LOCAL session_replication_role = replica'); // rows from before the guard knew the rule
+      const s = (await db.query("INSERT INTO suppliers(company_id, name, bank_name, bank_account_number) VALUES($1,'w7 halt','FNB','62000001') RETURNING id", [c])).rows[0].id;
+      const verify = (by: string) => db.query(`INSERT INTO supplier_bank_verifications(company_id, supplier_id, fingerprint, kind, verified_by)
+        SELECT company_id, id, supplier_bank_fingerprint(bank_name, bank_account_number, bank_branch_code, bank_account_type, bank_account_holder), 'baseline', $2
+          FROM suppliers WHERE id = $1`, [s, by]);
+      await verify(BOT);
+      const message = await run(db);
+      expect(message).toMatch(/^23514 1065: 1 supplier\(s\) have bank details in use .* Fix: have another approver re-enter and verify/);
+      expect(message).not.toContain(BOT);
+      await db.query("UPDATE suppliers SET bank_account_number = '62000002' WHERE id = $1", [s]);
+      expect(await run(db)).toBe('ok'); // no longer the details in use
+      await verify(crypto.randomUUID());
+      await db.query("UPDATE suppliers SET bank_account_number = '62000001' WHERE id = $1", [s]);
+      await verify(crypto.randomUUID());
+      expect(await run(db)).toBe('ok');
+    });
+  });
+
+  it("such a user's finished decisions do not: no later step judges them again", async () => {
+    await rolledBack(async (db) => {
+      const c = await member(db, 'viewer');
+      await db.query('SET LOCAL session_replication_role = replica');
+      await db.query(`INSERT INTO bank_rule_change_decisions(company_id, change_id, decision, decided_by, rule_id)
+        VALUES($1, gen_random_uuid(), 'approved', $2, gen_random_uuid())`, [c, BOT]);
+      expect(await run(db)).toBe('ok');
     });
   });
 
@@ -173,7 +201,7 @@ describe('3: the halts before any lock', () => {
       const id = crypto.randomUUID().replace(/^./, 'A');
       await db.query("INSERT INTO users(id,email,role,is_active) VALUES($1,$2,'viewer',true)", [id, `${id}@example.invalid`]);
       const message = await run(db);
-      expect(message).toMatch(/^23514 1065: 1 user id\(s\) hold a capital letter/);
+      expect(message).toMatch(/^23514 1065: 1 user id\(s\) hold a capital letter.* Fix: move those accounts/);
       expect(message).not.toContain(id);
     });
   });

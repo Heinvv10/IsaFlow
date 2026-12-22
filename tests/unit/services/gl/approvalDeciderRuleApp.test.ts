@@ -1,6 +1,6 @@
 /**
- * idMayDecide beyond approval_requests: approving a tax directive, importing open documents past enforcement on one's own
- * rank, and the sole-approver exception of the bank controls. A user whose id is not UUID-shaped decides nothing there
+ * idMayDecide beyond approval_requests: approving a tax directive, undoing a leaver exit, importing open documents past enforcement on one's own
+ * rank, and the sole-approver exception of the bank controls. A user whose id is not UUID-shaped approves nothing there
  * either, and counts as nobody's other approver. (Requests: approvalDecisionAuthority; SQL: w7-aab-decider-rule.)
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -16,6 +16,7 @@ import { isSoleAtFloor } from '@/modules/accounting/services/bank/bankControlRef
 import { assertMayImportOpenBills } from '@/modules/accounting/services/gl/approvalGateExempt';
 import { ID_MAY_NOT_DECIDE } from '@/modules/accounting/services/gl/approvalRank';
 import { anotherApproverBlocks, approversAtCreate, judgeDirectiveApprover } from '@/modules/accounting/services/payroll/taxDirectiveApprover';
+import { judgeLeaverExitUndo } from '@/modules/accounting/services/payroll/taxDirectiveLeaverUndo';
 
 const A = '00000000-0000-4000-8000-00000000000a';
 const B = '00000000-0000-4000-8000-00000000000b';
@@ -46,12 +47,26 @@ describe('a tax directive', () => {
   });
 });
 
+describe('undoing a leaver exit', () => {
+  const directive = { id: 'd', employeeId: 'e', effectiveDate: '2026-03-01', expiryDate: '2026-03-01' };
+
+  it.each([['such a user', BOT], ['a missing actor', '']])('is refused to %s before anything is read', async (_who, actor) => {
+    await expect(judgeLeaverExitUndo('c', directive, '2027-02-28', actor)).rejects.toMatchObject({ code: 'TAX_DIRECTIVE_SELF_APPROVAL', message: ID_MAY_NOT_DECIDE });
+    expect(sql).not.toHaveBeenCalled();
+  });
+
+  it('goes on to the exit for a UUID-shaped approver', async () => {
+    answers([]);
+    await expect(judgeLeaverExitUndo('c', directive, '2027-02-28', A)).rejects.toThrow(/none is in effect on this directive/);
+  });
+});
+
 describe('importing open documents past enforcement', () => {
   it('needs an importer who may decide: an owner may, an owner of the other id shape may not', async () => {
     answers([{ role: 'owner' }]);
     await expect(assertMayImportOpenBills('c', A)).resolves.toBeUndefined();
     answers([{ role: 'owner' }]);
-    await expect(assertMayImportOpenBills('c', BOT)).rejects.toThrow(/needs the owner role or above.*this account cannot decide approvals/);
+    await expect(assertMayImportOpenBills('c', BOT)).rejects.toThrow(/needs the owner role or above.*this account cannot approve/);
   });
 });
 

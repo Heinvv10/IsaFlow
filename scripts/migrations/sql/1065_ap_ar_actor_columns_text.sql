@@ -34,13 +34,14 @@
 -- company_users gains a unique index on (company_id, lower(user_id)) (the migration halts first if twins exist), and
 -- approval_add_author(text[], text) appends an id lowered, so author and setter arrays hold one spelling per person.
 --
--- WHO MAY DECIDE, one rule for every document type: approval_id_may_decide (new). A user whose id is not UUID-shaped
--- creates and edits, but decides nothing (they may withdraw their own request), is nobody's eligible approver and never
--- uses the sole-approver exception: an author column may hold another id in their place, here or in the previous release,
--- so segregation of duties cannot be judged for them. Applied where every path passes: approval_request_decide,
--- approval_company_other_members (the roster of both releases: such a member is listed with no role),
--- supplier_bank_verification_guard and bank_control_member_rank (877). w7-aab-decider-rule-schema.int.test.ts
--- turns red when a function that decides, or counts deciders, leaves it out; the app's half is idMayDecide.
+-- WHO MAY APPROVE, one rule for every document type: approval_id_may_decide (new). A user whose id is not UUID-shaped
+-- creates and edits, but approves nothing, is nobody's eligible approver and never uses the sole-approver exception: an
+-- author column may hold another id in their place, here or in the previous release, so segregation of duties cannot be
+-- judged for them. A rejection or a withdrawal releases nothing: the role checks alone govern it. Applied where every
+-- path passes: approval_request_decide, approval_company_other_members (the roster of both releases: such a member is
+-- listed with no role), supplier_bank_verification_guard and bank_rule_decision_guard (877).
+-- w7-aab-decider-rule-schema.int.test.ts turns red when a function that approves, or counts approvers, leaves it out;
+-- the app's half is idMayDecide.
 --
 -- users.id IS LOWER CASE (CHECK users_id_lower_case, validated): two accounts whose ids differ only in case cannot
 -- exist, so an id stored lowered (requester, author, setter) names one person, past members included. Every writer
@@ -70,38 +71,49 @@ SET LOCAL lock_timeout = '5s';
 SET LOCAL statement_timeout = '300s';
 
 -- BEGIN pre-lock halts (read by w7-aab-decider-rule-schema.int.test.ts)
--- Before any lock or rewrite, counts only. A non-UUID user who has decided an approval, or who holds a role that can
--- approve while their account is in good standing, would lose that authority (or leave a decision the rule forbids):
--- a person settles it first. One who cannot approve does not halt. A legacy accountant or bookkeeper is stored as manager
--- (company_users_legacy_role_normalise), so they count.
+-- Before any lock or rewrite, counts only, each with its fix. A person settles these first:
+--   1. An active member who can approve today and whose id is not UUID-shaped: 1065 takes that away. "Can approve" is
+--      what approval asks: an account in good standing (isActiveUserAccount), a company that is live, the role owner or
+--      admin, or manager unless Approve is withheld and no module grants it back (permissionService.memberMay). A
+--      platform admin approves nothing without such a membership.
+--   2. Supplier bank details in use on such a user's verification. 1065 leaves it standing, and each payment reads it.
+--      Their other approvals need no halt: approval_requests.decided_by is uuid until 1065, so it holds none of them,
+--      and an approved bank rule or tax directive is not judged again.
+--   3. A user id with a capital (users_id_lower_case, below).
 DO $$
 DECLARE
   v_uuid CONSTANT pg_catalog.text := '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$';
-  v_decisions pg_catalog.int8;
   v_approvers pg_catalog.int8;
+  v_verified pg_catalog.int8;
   v_capitals pg_catalog.int8;
 BEGIN
-  SELECT (SELECT pg_catalog.count(*) FROM public.approval_requests ar
-           -- not a withdrawal (one's own request, rejected)
-           WHERE (ar.status = 'approved' OR (ar.status = 'rejected'
-                  AND pg_catalog.lower(ar.decided_by::pg_catalog.text) <> pg_catalog.lower(ar.requested_by::pg_catalog.text)))
-             AND pg_catalog.lower(ar.decided_by::pg_catalog.text) !~ v_uuid)
-       + (SELECT pg_catalog.count(*) FROM public.supplier_bank_verifications v WHERE pg_catalog.lower(v.verified_by::pg_catalog.text) !~ v_uuid)
-       + (SELECT pg_catalog.count(*) FROM public.bank_rule_change_decisions d
-           WHERE d.decision IN ('approved', 'rejected') AND pg_catalog.lower(d.decided_by::pg_catalog.text) !~ v_uuid)
-    INTO v_decisions;
   SELECT pg_catalog.count(*) INTO v_approvers
-    FROM public.company_users cu JOIN public.users u ON u.id = cu.user_id
+    FROM public.company_users cu
+    JOIN public.users u ON u.id = cu.user_id
+    JOIN public.companies c ON c.id = cu.company_id
    WHERE pg_catalog.lower(cu.user_id) !~ v_uuid
-     AND cu.role IN ('super_admin', 'owner', 'system', 'admin', 'manager')
-     AND u.is_active IS TRUE AND u.suspended_at IS NULL AND COALESCE(pg_catalog.lower(u.status), 'active') = 'active';
-  IF v_decisions > 0 OR v_approvers > 0 THEN
-    RAISE EXCEPTION '1065: users whose id is not UUID-shaped have decided % approval(s) and hold % active membership(s) with a role that can approve; from 1065 on such a user decides nothing. Give those memberships to a normal account and review those decisions, then deploy again.',
-      v_decisions, v_approvers USING ERRCODE = '23514';
+     AND u.is_active IS TRUE AND u.suspended_at IS NULL AND COALESCE(pg_catalog.lower(u.status), 'active') = 'active'
+     AND c.status IS DISTINCT FROM 'suspended' AND c.status IS DISTINCT FROM 'deleted' AND c.suspended_at IS NULL
+     AND (cu.role IN ('owner', 'admin') OR (cu.role = 'manager' AND (cu.approve_withheld IS NOT TRUE OR EXISTS (
+           SELECT 1 FROM public.company_user_permissions p
+            WHERE p.company_id = cu.company_id AND p.user_id = cu.user_id AND p.can_approve IS TRUE))));
+  IF v_approvers > 0 THEN
+    RAISE EXCEPTION '1065: % active membership(s) that can approve belong to users whose id is not UUID-shaped, and from 1065 on such a user approves nothing. Fix: deactivate those users, or make those memberships viewer, then deploy again.',
+      v_approvers USING ERRCODE = '23514';
+  END IF;
+  SELECT pg_catalog.count(*) INTO v_verified
+    FROM public.suppliers s
+    JOIN LATERAL (SELECT v.verified_by FROM public.supplier_bank_verifications v
+                   WHERE v.company_id = s.company_id AND v.supplier_id = s.id ORDER BY v.seq DESC LIMIT 1) latest ON true
+   WHERE s.deleted_at IS NULL AND pg_catalog.lower(latest.verified_by) !~ v_uuid
+     AND public.supplier_bank_verified(s.company_id, s.id);
+  IF v_verified > 0 THEN
+    RAISE EXCEPTION '1065: % supplier(s) have bank details in use that were verified by a user whose id is not UUID-shaped. Fix: have another approver re-enter and verify those bank details, then deploy again.',
+      v_verified USING ERRCODE = '23514';
   END IF;
   SELECT pg_catalog.count(*) INTO v_capitals FROM public.users u WHERE u.id <> pg_catalog.lower(u.id);
   IF v_capitals > 0 THEN
-    RAISE EXCEPTION '1065: % user id(s) hold a capital letter, which users_id_lower_case refuses; move or retire those accounts, then deploy again.',
+    RAISE EXCEPTION '1065: % user id(s) hold a capital letter, which users_id_lower_case refuses. Fix: move those accounts to a lower-case id or delete them, then deploy again.',
       v_capitals USING ERRCODE = '23514';
   END IF;
 END $$;
@@ -117,7 +129,7 @@ LOCK TABLE public.users, public.accounting_adjustments, public.approval_requests
 -- Validated at once (no NOT VALID: an existing row with a capital would then refuse every later update of itself).
 ALTER TABLE public.users ADD CONSTRAINT users_id_lower_case CHECK (id::text = pg_catalog.lower(id::text));
 
--- The one rule on who may decide (see the header): a UUID-shaped id, in any case. No data, so PUBLIC may call it, as
+-- The one rule on who may approve (see the header): a UUID-shaped id, in any case. No data, so PUBLIC may call it, as
 -- 877's rank ladder: the guard triggers below run as whichever role writes.
 CREATE OR REPLACE FUNCTION public.approval_id_may_decide(p_user_id pg_catalog.text)
  RETURNS pg_catalog.bool
@@ -501,7 +513,7 @@ BEGIN
     RAISE EXCEPTION 'approval_company_other_members: cannot see the caller''s own membership in this company'
       USING ERRCODE = '42501';
   END IF;
-  -- A member who may decide nothing (approval_id_may_decide) is listed with no role, so no reader counts them as an
+  -- A member who may approve nothing (approval_id_may_decide) is listed with no role, so no reader counts them as an
   -- approver, the previous release's included.
   RETURN QUERY
     SELECT cu.user_id::pg_catalog.text, CASE WHEN public.approval_id_may_decide(cu.user_id::pg_catalog.text) THEN cu.role::pg_catalog.text END, u.is_active, u.status::pg_catalog.text, u.suspended_at
@@ -681,18 +693,97 @@ BEGIN
 END
 $$;
 
--- 877's rank of a member, as its decision guard reads the decider: none for an id that may decide nothing.
-CREATE OR REPLACE FUNCTION public.bank_control_member_rank(p_company_id uuid, p_user text)
- RETURNS integer
- LANGUAGE sql
- STABLE
- SET search_path TO 'pg_catalog', 'public', 'pg_temp'
+-- 877's decision guard, unchanged but for the approval_id_may_decide check (a rejection keeps its role check alone).
+CREATE OR REPLACE FUNCTION public.bank_rule_decision_guard() RETURNS trigger
+LANGUAGE plpgsql
+SET search_path = pg_catalog, public, pg_temp
 AS $$
-  SELECT COALESCE((
-    SELECT COALESCE(public.bank_control_rank(cu.role::pg_catalog.text), 0)
-    FROM public.company_users cu JOIN public.users u ON u.id = cu.user_id
-    WHERE cu.company_id = p_company_id AND cu.user_id = p_user AND public.approval_id_may_decide(p_user)
-      AND u.is_active IS TRUE AND u.suspended_at IS NULL AND COALESCE(pg_catalog.lower(u.status), 'active') = 'active'), -1)
+DECLARE
+  ch RECORD;
+  required pg_catalog.text;
+  own_rank pg_catalog.int4;
+  only_proposer pg_catalog.bool;
+BEGIN
+  NEW.decided_at := pg_catalog.now();
+  SELECT c.* INTO ch FROM public.bank_rule_changes c WHERE c.id = NEW.change_id AND c.company_id = NEW.company_id;
+  IF NOT FOUND THEN
+    RAISE EXCEPTION 'bank_rule_change_decisions: change % not found in company %', NEW.change_id, NEW.company_id
+      USING ERRCODE = '23503';
+  END IF;
+  IF ch.status <> 'pending' OR EXISTS (SELECT 1 FROM public.bank_rule_change_decisions d WHERE d.change_id = ch.id) THEN
+    RAISE EXCEPTION 'bank_rule_change_decisions: change % is not awaiting a decision', ch.id USING ERRCODE = '23514';
+  END IF;
+  IF NEW.decision = 'approved' AND NOT public.approval_id_may_decide(NEW.decided_by) THEN
+    RAISE EXCEPTION 'bank_rule_change_decisions: % cannot approve', NEW.decided_by USING ERRCODE = '23514';
+  END IF;
+  IF NEW.decision = 'superseded' THEN
+    -- Only because another change to the same rule landed in this transaction.
+    IF ch.rule_id IS NULL OR NOT EXISTS (
+      SELECT 1 FROM public.bank_rule_changes c2
+      WHERE c2.company_id = ch.company_id AND c2.rule_id = ch.rule_id AND c2.id <> ch.id
+        AND (c2.proposed_at = pg_catalog.now() OR EXISTS (
+          SELECT 1 FROM public.bank_rule_change_decisions d2
+          WHERE d2.change_id = c2.id AND d2.decision = 'approved' AND d2.decided_at = pg_catalog.now()))
+    ) THEN
+      RAISE EXCEPTION 'bank_rule_change_decisions: a change is superseded only by another change to its rule'
+        USING ERRCODE = '23514';
+    END IF;
+    RETURN NEW;
+  END IF;
+  -- Approve or reject: a person in good standing holding the approver role
+  -- (bank_rule_approver_role, raised by a manual_journal rule) — or, when only
+  -- the proposer holds a raised role, the admin floor (bankRuleApprovers.ts's
+  -- fallback: otherwise the change could never be decided). The roster is
+  -- approval_company_other_members, which answers only for the caller.
+  required := public.bank_rule_approver_role(NEW.company_id);
+  own_rank := public.bank_control_member_rank(NEW.company_id, NEW.decided_by);
+  IF public.bank_control_rank(required) > public.bank_control_rank('admin') THEN
+    WITH everyone AS (
+      SELECT m.user_id, COALESCE(public.bank_control_rank(m.role), 0) AS rank
+      FROM public.approval_company_other_members(NEW.company_id, NEW.decided_by) m
+      WHERE m.is_active IS TRUE AND m.suspended_at IS NULL AND COALESCE(pg_catalog.lower(m.status), 'active') = 'active'
+      UNION ALL SELECT NEW.decided_by, own_rank)
+    SELECT NOT EXISTS (SELECT 1 FROM everyone e WHERE e.user_id <> ch.proposed_by AND e.rank >= public.bank_control_rank(required))
+       AND EXISTS (SELECT 1 FROM everyone e WHERE e.user_id = ch.proposed_by AND e.rank >= public.bank_control_rank(required))
+      INTO only_proposer;
+    IF only_proposer THEN required := 'admin'; END IF;
+  END IF;
+  IF own_rank < public.bank_control_rank(required) THEN
+    RAISE EXCEPTION 'bank_rule_change_decisions: % does not hold the % role or above, in good standing, in this company',
+      NEW.decided_by, required USING ERRCODE = '23514';
+  END IF;
+  -- Not the proposer — except as the sole approver, recorded with the roster.
+  IF NEW.decided_by = ch.proposed_by THEN
+    IF NEW.roster_snapshot IS DISTINCT FROM public.approval_roster_snapshot(NEW.company_id, NEW.decided_by) THEN
+      RAISE EXCEPTION 'bank_rule_change_decisions: the proposer of a change cannot decide it (roster_snapshot is not the company roster now)'
+        USING ERRCODE = '23514';
+    END IF;
+    IF NOT public.bank_control_sole_at_floor(NEW.roster_snapshot) THEN
+      RAISE EXCEPTION 'bank_rule_change_decisions: another active member could decide, so the proposer cannot'
+        USING ERRCODE = '23514';
+    END IF;
+  ELSIF NEW.roster_snapshot IS NOT NULL THEN
+    RAISE EXCEPTION 'bank_rule_change_decisions: a roster is recorded only for a sole approver' USING ERRCODE = '23514';
+  END IF;
+  IF NEW.decision = 'approved' THEN
+    IF ch.kind = 'create' THEN
+      IF NEW.rule_id IS NULL OR EXISTS (SELECT 1 FROM public.bank_categorisation_rules r WHERE r.id = NEW.rule_id) THEN
+        RAISE EXCEPTION 'bank_rule_change_decisions: an approved creation names the new id of the rule it creates'
+          USING ERRCODE = '23514';
+      END IF;
+    ELSE
+      IF NEW.rule_id IS DISTINCT FROM ch.rule_id THEN
+        RAISE EXCEPTION 'bank_rule_change_decisions: an approval names the rule its change is to' USING ERRCODE = '23514';
+      END IF;
+      -- Stale: the rule moved since the change was proposed.
+      IF ch.before IS DISTINCT FROM public.bank_rule_current(ch.company_id, ch.rule_id) THEN
+        RAISE EXCEPTION 'bank_rule_change_decisions: rule % changed since this change was proposed', ch.rule_id
+          USING ERRCODE = '23514';
+      END IF;
+    END IF;
+  END IF;
+  RETURN NEW;
+END
 $$;
 
 -- The definers: 1050's raise and decide, 872's rebind, writing the actor as text (see the header). CREATE OR REPLACE
@@ -886,10 +977,10 @@ BEGIN
 
   -- Rejecting your own request is a withdrawal: no authority needed.
   IF NOT (v_is_self AND p_decision = 'rejected') THEN
-    -- The one rule for every document type (see the header), before any other: no approval, no rejection of another's
-    -- request, no sole-approver exception.
-    IF NOT public.approval_id_may_decide(v_decided_by) THEN
-      RAISE EXCEPTION 'This account can create and edit documents but cannot decide approvals; another member with the approver role must decide.'
+    -- The one rule for every document type (see the header), before any other: no approval of anyone's request, so no
+    -- sole-approver exception either. A rejection goes on to the role checks below.
+    IF p_decision = 'approved' AND NOT public.approval_id_may_decide(v_decided_by) THEN
+      RAISE EXCEPTION 'This account can create and edit documents but cannot approve; another member with the approver role must approve.'
         USING ERRCODE = 'RA002';
     END IF;
 

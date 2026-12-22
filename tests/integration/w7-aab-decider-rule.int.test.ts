@@ -1,15 +1,16 @@
 /**
- * Wave 7 AAb (migration 1065): who may decide, one rule for every document type (approval_id_may_decide in SQL,
- * idMayDecide in the app). A user whose id is not UUID-shaped creates and edits, but decides nothing (they may withdraw
- * their own request), is nobody's eligible approver and never uses the sole-approver exception.
+ * Wave 7 AAb (migration 1065): who may approve, one rule for every document type (approval_id_may_decide in SQL,
+ * idMayDecide in the app). A user whose id is not UUID-shaped creates and edits, but approves nothing, is nobody's
+ * eligible approver and never uses the sole-approver exception. They may reject, as their role allows, and withdraw.
  *
  *  1. Every type that can be raised for approval, through the route and through the SQL function the previous release
- *     calls: refused to such a member with nothing changed; a UUID-shaped owner approves.
+ *     calls: such a member's approval is refused with nothing changed, a UUID-shaped owner approves; and their
+ *     rejection stands, on both. A platform admin with no membership approves nothing.
  *  2. A company whose only other owner is such a member answers exactly as a company with no other owner.
  *  3. The only owner being such a member: refused their own request, with a plain sentence; they may withdraw it.
  *  4. A UUID written without dashes is not UUID-shaped, however the previous release stored it as a maker.
  *  5. Supplier bank details and bank rules, which count and rank members the same way.
- * The migration's halts, the users.id CHECK and the function catalogue: w7-aab-decider-rule-schema.int.test.ts.
+ * The halts, the users.id CHECK and the function catalogue: w7-aab-decider-rule-schema.int.test.ts.
  */
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { Pool } from 'pg';
@@ -33,8 +34,7 @@ const pool = new Pool({ connectionString: process.env.DATABASE_URL });
 const tokens: Record<string, string> = {};
 const companies: string[] = [];
 const BOT = `sage-import-bot-w7rule-${Date.now()}`;
-/** A UUID without its dashes: a uuid column takes it and gives back the dashed form. */
-const BARE = crypto.randomUUID().replace(/-/g, '');
+const BARE = crypto.randomUUID().replace(/-/g, ''); // a uuid column takes it and gives back the dashed form
 let owner: string, checker: string;
 
 beforeAll(async () => {
@@ -107,19 +107,49 @@ describe('1: every document type', () => {
   it('is planted here: a new enforceable type needs its own case', () =>
     expect(Object.keys(PLANT).sort()).toEqual([...ENFORCEABLE_DOCUMENT_TYPES].sort()));
 
-  it.each(Object.keys(PLANT))('%s: such a member neither approves nor rejects; a UUID-shaped owner approves', async (type) => {
+  it.each(Object.keys(PLANT))('%s: such a member cannot approve, a UUID-shaped owner can; such a member may reject', async (type) => {
     const { c, id } = await PLANT[type]!([[owner, 'owner'], [checker, 'owner'], [BOT, 'owner']], owner);
     await plantRule(pool, c, 'owner', { documentType: type, name: 'w7 rule' });
     const r = await raise(owner, c, type, id);
     const [before, audited] = [await requestRow(pool, r.id), await auditRows(c)];
     refusedPlainly(await approve(BOT, c, r));
-    refusedPlainly(await post(BOT, c, { action: 'reject', requestId: r.id }));
     expect(await decideSql(BOT, c, r, 'approved')).toBe('RA002');
-    expect(await decideSql(BOT, c, r, 'rejected')).toBe('RA002');
+    expect(await decideSql(BOT, c, r, 'rejected')).toBe('ok'); // rolled back
     expect([await requestRow(pool, r.id), await auditRows(c)]).toEqual([before, audited]);
     const ok = await approve(checker, c, r);
     expect(ok.state.statusCode, JSON.stringify(ok.state.body)).toBe(200);
     expect(await requestRow(pool, r.id)).toMatchObject({ status: 'approved', decided_by: checker });
+    const again = await PLANT[type]!([[owner, 'owner'], [BOT, 'owner'], [checker, 'viewer']], owner);
+    await plantRule(pool, again.c, 'owner', { documentType: type, name: 'w7 rule' });
+    const other = await raise(owner, again.c, type, again.id);
+    expect((await post(BOT, again.c, { action: 'reject', requestId: other.id })).state.statusCode).toBe(200);
+    expect(await requestRow(pool, other.id)).toMatchObject({ status: 'rejected', decided_by: BOT });
+  });
+
+  it('the role checks still govern a rejection: a manager of that id shape cannot reject what demands an owner', async () => {
+    const { c, id } = await PLANT.supplier_invoice!([[owner, 'owner'], [BOT, 'manager']], owner);
+    await plantRule(pool, c, 'owner', { name: 'w7 rule' });
+    const r = await raise(owner, c, 'supplier_invoice', id);
+    const refused = await post(BOT, c, { action: 'reject', requestId: r.id });
+    expect([refused.state.statusCode, messageOf(refused)]).toEqual([403, 'This approval requires the owner role']);
+    expect(await decideSql(BOT, c, r, 'rejected')).toBe('RA002');
+  });
+
+  it.each(['such an id', 'a UUID-shaped id'])('a platform admin with no membership approves nothing (%s)', async (shape) => {
+    const admin = shape === 'such an id' ? `${BOT}-platform` : crypto.randomUUID();
+    await pool.query("INSERT INTO users(id,email,role,is_active) VALUES($1,$2,'super_admin',true)", [admin, `${admin}@example.invalid`]);
+    try {
+      tokens[admin] = await sign(admin);
+      const { c, id } = await PLANT.supplier_invoice!([[owner, 'owner'], [checker, 'owner']], owner);
+      await plantRule(pool, c, 'owner', { name: 'w7 rule' });
+      const r = await raise(owner, c, 'supplier_invoice', id);
+      expect((await approve(admin, c, r)).state.statusCode).toBe(403);
+      // The SQL function answers a non-member with no row, as for a request that does not exist.
+      expect(await asRole(pool, 'app_user', c, { sub: admin }, async (cl) => (await decideFn(cl, c, r.id, 'approved', admin, r.digest)).rowCount)).toBe(0);
+      expect((await requestRow(pool, r.id))?.status).toBe('pending');
+    } finally {
+      await pool.query('DELETE FROM users WHERE id = $1', [admin]);
+    }
   });
 });
 
@@ -128,7 +158,7 @@ describe('1: a pay run', () => {
   beforeAll(async () => { r = await rig('w7rule'); await r.setup(); await r.employee(20000); }, 90000);
   afterAll(() => r.teardown());
 
-  it('such a member neither approves nor rejects; the approver approves', async () => {
+  it('such a member cannot approve; the approver can', async () => {
     await pool.query("INSERT INTO company_users(company_id,user_id,role) VALUES($1,$2,'owner')", [r.company, BOT]);
     try {
       const run = String((await r.api.createRun(5)).body.data!.id);
@@ -139,7 +169,6 @@ describe('1: a pay run', () => {
       const request = { id: String(raised.body.data!.id), digest: String(raised.body.data!.documentDigest) };
       refusedPlainly(await approve(BOT, r.company, request));
       expect(await decideSql(BOT, r.company, request, 'approved')).toBe('RA002');
-      expect((await requestRow(pool, request.id))?.status).toBe('pending');
       const ok = await r.call(approvalRequests as Route, 'POST', '/api/accounting/approval-requests', undefined,
         { user: r.approver, body: { action: 'approve', requestId: request.id, expectedDigest: request.digest } });
       expect(ok.statusCode, JSON.stringify(ok.body)).toBe(200);
@@ -241,17 +270,31 @@ describe('5: supplier bank details and bank rules', () => {
     expect((await verificationsOf(pool, s)).at(-1)).toMatchObject({ kind: 'self_verified', verified_by: owner });
   });
 
-  it('a bank rule: such an owner neither decides nor counts, so the only other owner decides their own proposal', async () => {
+  it('a bank rule: such an owner neither approves nor counts, so the only other owner approves their own proposal; such an owner may reject', async () => {
     const r = ruleRoutes(tokens);
     const f = await journalCompany(pool, [[owner, 'owner'], [BOT, 'owner']], companies);
     await enforceRules(pool, f.c, owner);
     const created = await r.create(owner, f.c, { glAccountId: f.expA, autoCreateEntry: true });
     const change = dataOf<{ changeId: string }>(created).changeId;
-    expect((await r.changes(BOT, f.c))[0]).toMatchObject({ id: change, canDecide: false });
     refusedPlainly(await r.decide(BOT, f.c, change, 'approve'));
-    refusedPlainly(await r.decide(BOT, f.c, change, 'reject'));
-    const rank = await pool.query('SELECT bank_control_member_rank($1, $2) AS bot, bank_control_member_rank($1, $3) AS own', [f.c, BOT, owner]);
-    expect(rank.rows[0]).toEqual({ bot: -1, own: 7 });
+    // The guard alone, as the previous release reaches it: an approval refused, a rejection taken (rolled back).
+    const decideRow = (decision: string) => outcome(asRole(pool, 'app_user', f.c, { sub: BOT }, async (cl) => cl.query(
+      `INSERT INTO bank_rule_change_decisions (company_id, change_id, decision, decided_by, rule_id)
+       VALUES ($1, $2, $3, $4, CASE WHEN $3 = 'approved' THEN gen_random_uuid() END)`, [f.c, change, decision, BOT])));
+    expect([await decideRow('approved'), await decideRow('rejected')]).toEqual(['23514', 'ok']);
     expect((await r.decide(owner, f.c, change, 'approve')).state.statusCode).toBe(200);
+
+    const second = dataOf<{ changeId: string }>(await r.create(owner, f.c, { glAccountId: f.expA, autoCreateEntry: true, ruleName: 'w7 second' })).changeId;
+    expect((await r.changes(BOT, f.c)).find((x) => x.id === second)).toMatchObject({ canDecide: true });
+    expect((await r.decide(BOT, f.c, second, 'reject')).state.statusCode).toBe(200);
+  });
+
+  it('a bank rule: the only owner, being such a member, withdraws their own proposal but cannot approve it', async () => {
+    const r = ruleRoutes(tokens);
+    const f = await journalCompany(pool, [[BOT, 'owner'], [checker, 'manager']], companies);
+    await enforceRules(pool, f.c, owner);
+    const change = dataOf<{ changeId: string }>(await r.create(BOT, f.c, { glAccountId: f.expA, autoCreateEntry: true })).changeId;
+    refusedPlainly(await r.decide(BOT, f.c, change, 'approve'));
+    expect((await r.decide(BOT, f.c, change, 'reject')).state.statusCode).toBe(200);
   });
 });

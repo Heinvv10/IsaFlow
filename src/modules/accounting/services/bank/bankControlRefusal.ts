@@ -62,7 +62,7 @@ export async function isHumanSession(): Promise<boolean> {
 type Member = { user_id: string; role: string; is_active: boolean | null; status: string | null; suspended_at: string | null };
 
 /**
- * The OTHER active members of the company who may decide (idMayDecide; the roster R-035 Q2 judges on),
+ * The OTHER active members of the company who may approve (idMayDecide; the roster R-035 Q2 judges on),
  * through the SECURITY DEFINER approval_company_other_members, which answers
  * only for the request's own user and company.
  */
@@ -74,7 +74,7 @@ export async function otherActiveMembers(companyId: string, userId: string): Pro
   return rows.filter((m) => idMayDecide(String(m.user_id)) && isActiveUserAccount(m)).map((m) => ({ userId: String(m.user_id), role: String(m.role) }));
 }
 
-/** R-035 Q2 on the admin floor: no OTHER active member of the company reaches admin. Never for an id that may not decide. */
+/** R-035 Q2 on the admin floor: no OTHER active member of the company reaches admin. Never for an id that may not approve. */
 export async function isSoleAtFloor(companyId: string, userId: string): Promise<boolean> {
   if (!idMayDecide(userId)) return false;
   const others = await otherActiveMembers(companyId, userId);

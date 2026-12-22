@@ -47,7 +47,7 @@ export async function judgeDirectiveApprover(companyId: string, id: string, appr
 export async function anotherApproverBlocks(companyId: string, actorId: string, roster: readonly string[]): Promise<boolean> {
   // The company's other members through the R-035 definer (users is RLS-scoped to oneself: a plain join sees nobody),
   // in good standing (isActiveUserAccount: active, not suspended).
-  // A member who may decide nothing (idMayDecide) blocks nobody, now or on the recorded roster.
+  // A member who may approve nothing (idMayDecide) blocks nobody, now or on the recorded roster.
   const others = ((await sql`
     SELECT m.user_id, m.role, m.is_active, m.status, m.suspended_at FROM approval_company_other_members(${companyId}::uuid, ${actorId}::text) m
   `) as Array<{ user_id: string; role: string; is_active: boolean | null; status: string | null; suspended_at: string | null }>).filter(m => idMayDecide(String(m.user_id)));

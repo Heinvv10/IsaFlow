@@ -248,9 +248,16 @@ describe('assertMayDecide — sole-approver self-approval', () => {
 describe('assertMayDecide — an id that is not UUID-shaped (idMayDecide, migration 1065)', () => {
   const BOT = 'import-bot-1';
 
-  it.each(['approved', 'rejected'] as const)("another's request %s: refused, whatever the role", async (decision) => {
+  it("another's request: no approval, whatever the role", async () => {
     row({ approver_role: 'admin', decider_role: 'owner' });
-    await expect(decide(decision, BOT)).rejects.toMatchObject({ code: 'APPROVER_ROLE_REQUIRED', message: ID_MAY_NOT_DECIDE });
+    await expect(decide('approved', BOT)).rejects.toMatchObject({ code: 'APPROVER_ROLE_REQUIRED', message: ID_MAY_NOT_DECIDE });
+  });
+
+  it("another's request: a rejection, as the role allows", async () => {
+    row({ approver_role: 'admin', decider_role: 'owner' });
+    await expect(decide('rejected', BOT)).resolves.toBeNull();
+    row({ approver_role: 'owner', decider_role: 'manager' });
+    await expect(decide('rejected', BOT)).rejects.toMatchObject({ code: 'APPROVER_ROLE_REQUIRED', message: 'This approval requires the owner role' });
   });
 
   it('their own request: never the sole-approver exception, but a withdrawal', async () => {

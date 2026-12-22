@@ -50,7 +50,7 @@ export class ApprovalImportAuthorityError extends Error {
   constructor(actorRole: string | null, ruleRole: string, documentType: ImportedDocumentType = 'supplier_invoice', mayDecide = true) {
     const { approvals, documents } = IMPORTED[documentType];
     super(`${approvals} approvals are enforced, so importing open (unpaid) ${documents} needs the ${ruleRole} role or above `
-      + `— the strictest active approval rule — and ${mayDecide ? `you hold ${actorRole ?? 'no role in this company'}` : 'this account cannot decide approvals'}. `
+      + `— the strictest active approval rule — and ${mayDecide ? `you hold ${actorRole ?? 'no role in this company'}` : 'this account cannot approve'}. `
       + `Ask a ${ruleRole} to run the import, or import only fully paid ${documents}.`);
     this.name = 'ApprovalImportAuthorityError';
   }
@@ -66,7 +66,7 @@ export async function assertMayImportOpenBills(companyId: string, userId: string
     SELECT role FROM company_users WHERE company_id = ${companyId}::UUID AND user_id = ${userId}
   `) as { role: string | null }[];
   const role = member?.role ?? null;
-  // The importer's own rank stands in for an approver here, so the importer must be one who may decide.
+  // The importer's own rank stands in for an approver here, so the importer must be one who may approve.
   const mayDecide = idMayDecide(userId);
   if (mayDecide && role !== null && actorRank(role) >= requiredRank(ruleRole)) return;
   log.warn('Import of open bills refused past approval enforcement', { companyId, userId, role, ruleRole, documentType }, 'accounting');
