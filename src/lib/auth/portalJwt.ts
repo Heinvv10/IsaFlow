@@ -2,6 +2,7 @@
 import { SignJWT, jwtVerify } from 'jose';
 import { log } from '@/lib/logger';
 import type { PortalSession } from '@/modules/accounting/services/afs/afsTypes';
+import { messageOf } from '@/lib/thrownValue';
 
 const PORTAL_TOKEN_EXPIRY = '8h';
 
@@ -58,7 +59,7 @@ export async function verifyPortalToken(token: string): Promise<PortalSession | 
   } catch (err) {
     log.warn(
       'Portal token verification failed',
-      { error: err instanceof Error ? err.message : String(err) },
+      { error: messageOf(err) },
       'portalJwt',
     );
     return null;

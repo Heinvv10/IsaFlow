@@ -6,12 +6,14 @@
  *
  * Writers store lower(btrim(email)); rows written before 999 keep the case they had.
  */
+import { once } from '@/lib/thrownValue';
+
 const USERS_EMAIL_UNIQUE: ReadonlySet<string> = new Set(['users_email_key', 'users_email_lower_key']);
 
 /** True when `err` is a unique violation on one of users.email's two keys. */
 export function isUsersEmailTaken(err: unknown): boolean {
   const pgErr = err as { code?: string; constraint?: string } | null | undefined;
-  return pgErr?.code === '23505' && USERS_EMAIL_UNIQUE.has(pgErr.constraint ?? '');
+  return once(() => pgErr?.code === '23505' && USERS_EMAIL_UNIQUE.has(pgErr.constraint ?? '')) === true;
 }
 
 /**

@@ -8,6 +8,7 @@
 import { createHmac } from 'crypto';
 import { SignJWT, jwtVerify } from 'jose';
 import { log } from '@/lib/logger';
+import { messageOf } from '@/lib/thrownValue';
 
 export const EMPLOYEE_PORTAL_COOKIE = 'employee_portal_session';
 export const EMPLOYEE_PORTAL_TTL_SECS = 8 * 60 * 60;
@@ -41,7 +42,7 @@ export async function verifyEmployeePortalToken(token: string): Promise<Employee
     if (typeof sub !== 'string' || typeof cid !== 'string' || typeof eid !== 'string' || !Number.isInteger(sv)) return null;
     return { accessId: sub, companyId: cid, employeeId: eid, sessionVersion: sv as number };
   } catch (err) {
-    log.warn('Employee portal token refused', { error: err instanceof Error ? err.message : String(err) }, 'employeePortalJwt');
+    log.warn('Employee portal token refused', { error: messageOf(err) }, 'employeePortalJwt');
     return null;
   }
 }

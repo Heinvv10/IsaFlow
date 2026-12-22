@@ -7,6 +7,7 @@ import { parseCookies, clearAuthCookies, clearCookiesForRefusedToken, ACCESS_COO
 import { log } from '@/lib/logger';
 import { sql } from '@/lib/neon';
 import { isActiveUserAccount, SUSPENDED_ACCOUNT_ERROR, type UserAccountRow } from './userAccountStatus';
+import { messageOf } from '@/lib/thrownValue';
 
 export interface UserAuthedRequest extends NextApiRequest {
   user: { id: string; email?: string; claims: Record<string, unknown> };
@@ -33,7 +34,7 @@ export function withUserAuth(handler: Handler): NextApiHandler {
     } catch (err) {
       // D9: GoTrue could not answer. Not a verdict on the token: 503, cookies kept.
       if (respondIfAuthUnavailable(res, err, 'withUserAuth')) return;
-      log.warn('withUserAuth: invalid token', { message: err instanceof Error ? err.message : String(err) }, 'Auth');
+      log.warn('withUserAuth: invalid token', { message: messageOf(err) }, 'Auth');
       clearCookiesForRefusedToken(res, err);
       return res.status(401).json({ success: false, error: { code: 'INVALID_TOKEN', message: 'Invalid or expired token' } });
     }

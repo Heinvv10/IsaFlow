@@ -54,7 +54,7 @@ describe('R37-1: rollbackError never throws, whatever the ROLLBACK rejects with'
   for (const [what, make] of hostileValues) {
     it(`${what}: an Error, never a throw (one whose message reads; R38-6: an Error whose message is not a string, itself)`, async () => {
       const thrown = make();
-      const e = await rollbackError({ query: async () => { throw thrown; } }, 'test');
+      const e = (await rollbackError({ query: async () => { throw thrown; } }, 'test'))?.failed;
       expect(e).toBeInstanceOf(Error);
       if (what === 'an Error whose message is a hostile object') expect(e).toBe(thrown);
       else expect(typeof (e as Error).message).toBe('string');
@@ -62,7 +62,7 @@ describe('R37-1: rollbackError never throws, whatever the ROLLBACK rejects with'
   }
   it('a readable Error is handed on as it is (its code and class kept for the other callers)', async () => {
     const real = Object.assign(new Error('terminating connection'), { code: '57P01' });
-    expect(await rollbackError({ query: async () => { throw real; } }, 'test')).toBe(real);
+    expect((await rollbackError({ query: async () => { throw real; } }, 'test'))?.failed).toBe(real);
   });
 });
 

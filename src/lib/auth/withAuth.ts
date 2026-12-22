@@ -19,6 +19,7 @@ import { settleQuotaCharges } from '@/lib/rateLimitQuota';
 import { isActiveUserAccount, SUSPENDED_ACCOUNT_ERROR, MISSING_PROFILE_ERROR } from './userAccountStatus';
 import { deferEnd, answerThrow, replayEnd, answerCommitFailed, reportFinalizeFailure, type DeferredEnd } from './deferredEnd';
 import { normalizeCompanyRole } from './companyRoles';
+import { messageOf } from '@/lib/thrownValue';
 
 // Re-exported so every existing `import { withRole } from '@/lib/auth/withAuth'`
 // keeps working; the implementation moved to withRole.ts (300-line ceiling).
@@ -75,7 +76,7 @@ export function withAuth(handler: Handler): NextApiHandler {
       const outcome = authenticatePrintToken(token, requestPath, activeCompanyId, req.method);
       if (outcome.kind === 'rejected') {
         if (outcome.clearCookies) {
-          log.warn('withAuth: invalid token', { message: err instanceof Error ? err.message : String(err) }, 'Auth');
+          log.warn('withAuth: invalid token', { message: messageOf(err) }, 'Auth');
           clearCookiesForRefusedToken(res, err);
         } else {
           // A genuine print token bound elsewhere — AppLayout's own background
@@ -214,9 +215,9 @@ export function withAuth(handler: Handler): NextApiHandler {
       if (handlerFailed) {
         // Nothing is meant to commit, so the handler's own answer stands even if this ROLLBACK
         // fails: the connection is then destroyed and the server discards the transaction (R-176).
-        const rollbackErr = await rollbackError(client, 'withAuth');
-        unusable = rollbackErr !== null;
-        if (rollbackErr) reportFinalizeFailure(req, res, rollbackErr, { ...finalizeCtx, handlerFailed, connectionDestroyed: true });
+        const rollback = await rollbackError(client, 'withAuth');
+        unusable = rollback !== null;
+        if (rollback) reportFinalizeFailure(req, res, rollback.failed, { ...finalizeCtx, handlerFailed, connectionDestroyed: true });
         // Rolled back for rollbackOnly under a <5xx answer: that answer would claim a write that did not land.
         if (ctx.rollbackOnly && res.statusCode < 500) { answerCommitFailed(res, flush); return; }
       } else {

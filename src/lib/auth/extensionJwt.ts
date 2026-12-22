@@ -20,6 +20,7 @@
 
 import { SignJWT, jwtVerify } from 'jose';
 import { log } from '@/lib/logger';
+import { messageOf } from '@/lib/thrownValue';
 
 export interface ExtensionTokenPayload {
   userId: string;
@@ -89,7 +90,7 @@ export async function verifyExtensionToken(token: string): Promise<ExtensionToke
       const result = extractPayload(payload);
       if (result) return result;
     } catch (err) {
-      log.debug('JWT key attempt failed', { envKey, error: err instanceof Error ? err.message : String(err) }, 'extensionJwt');
+      log.debug('JWT key attempt failed', { envKey, error: messageOf(err) }, 'extensionJwt');
     }
   }
 

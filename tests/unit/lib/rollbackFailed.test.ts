@@ -39,7 +39,7 @@ describe('rollbackFailed', () => {
 
   it('rollbackError hands back the error itself, or null', async () => {
     const boom = new Error('connection reset');
-    await expect(rollbackError({ query: async () => { throw boom; } }, 'owner')).resolves.toBe(boom);
+    expect((await rollbackError({ query: async () => { throw boom; } }, 'owner'))?.failed).toBe(boom);
     await expect(rollbackError({ query: async () => ({}) }, 'owner')).resolves.toBeNull();
   });
 
@@ -168,14 +168,31 @@ describe('R38-6: an Error whose message is not a string', () => {
       const real = new DriverError('x');
       Object.defineProperty(real, 'message', { value: message });
       vi.mocked(log.error).mockClear();
-      expect(await rollbackError({ query: async () => { throw real; } }, 'owner')).toBe(real);
+      expect((await rollbackError({ query: async () => { throw real; } }, 'owner'))?.failed).toBe(real);
       expect(logged()[0]![1]).toEqual({ message: String(message) });
     }
   });
   it('one whose message cannot be coerced: still itself, the log says it cannot be read', async () => {
     const real = new Error('x');
     Object.defineProperty(real, 'message', { value: { toString: () => { throw new Error('injected'); } } });
-    expect(await rollbackError({ query: async () => { throw real; } }, 'owner')).toBe(real);
+    expect((await rollbackError({ query: async () => { throw real; } }, 'owner'))?.failed).toBe(real);
     expect(logged()[0]![1]).toEqual({ message: 'ROLLBACK failed with a value whose message cannot be read' });
+  });
+});
+
+describe('#1988: an error a promise would read as a thenable is still a failed ROLLBACK', () => {
+  const values: Array<[string, () => Error]> = [
+    ['a throwing `then` getter', () => Object.defineProperty(new Error('x'), 'then', { get() { throw new Error('reading then threw'); } })],
+    ['a Proxy that throws from its second read', () => {
+      let reads = 0;
+      return new Proxy(new Error('x'), { get(t, k) { reads += 1; if (reads > 1) throw new Error('second read'); return Reflect.get(t, k); } });
+    }],
+    ['a `then` that answers null', () => Object.assign(new Error('x'), { then(ok: (v: null) => void) { ok(null); } })],
+    ['a `then` that never settles', () => Object.assign(new Error('x'), { then() { /* never */ } })],
+  ];
+  it.each(values)('%s', async (_label, make) => {
+    const query = () => Promise.reject(make());
+    expect(await rollbackFailed({ query }, 'owner')).toBe(true);
+    expect((await rollbackError({ query }, 'owner'))?.failed).toBeInstanceOf(Error);
   });
 });

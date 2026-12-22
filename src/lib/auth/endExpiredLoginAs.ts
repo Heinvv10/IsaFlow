@@ -4,6 +4,7 @@ import { clearAuthCookies } from './cookies';
 import { clearImpersonationCookies } from './impersonation-cookies';
 import { endLoginAsWithoutRestore, loginAsPartiesOfToken, revokeLoginAsSession } from './loginAsRecord';
 import { log } from '@/lib/logger';
+import { messageOf } from '@/lib/thrownValue';
 
 /**
  * A Login-as session whose proof has run out, refused at /api/auth/refresh. Ends it
@@ -18,7 +19,7 @@ export async function endExpiredLoginAs(res: NextApiResponse, accessToken: strin
   try {
     parties = await loginAsPartiesOfToken(accessToken);
   } catch (err) {
-    log.error('end of expired Login-as: session record lookup failed', { message: err instanceof Error ? err.message : String(err) }, 'Auth');
+    log.error('end of expired Login-as: session record lookup failed', { message: messageOf(err) }, 'Auth');
   }
   const revoke = () => revokeLoginAsSession(accessToken, 'proof_expired');
   if (parties) await endLoginAsWithoutRestore({ parties, stashId, reason: 'proof_expired', revoke });

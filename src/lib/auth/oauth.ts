@@ -22,6 +22,7 @@ import { log } from '@/lib/logger';
 import type { PoolClient } from 'pg';
 import { migrationAdminPool, migrationAdminTx } from './migrationAdminPool';
 import { assertNotImpersonating } from './impersonationGuard';
+import { messageOf } from '@/lib/thrownValue';
 
 type Row = Record<string, unknown>;
 
@@ -544,7 +545,7 @@ export async function validateOauthAccessToken(
   void updateLastUsed(r.id as string, ip).catch((err) =>
     log.warn(
       'OAuth: failed to update last_used_at',
-      { err: err instanceof Error ? err.message : String(err) },
+      { err: messageOf(err) },
       'oauth',
     ),
   );
