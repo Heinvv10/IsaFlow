@@ -5,7 +5,7 @@
  */
 
 import type { BankCsvParseResult } from '../types/bank.types';
-import { parseCsvLines, parseAmount, normalizeDate, readBalanceCell, isNoiseRow } from './bankCsvParserUtils';
+import { parseCsvLines, parseAmount, normalizeDate, readBalanceCell, isNoiseRow, headerLine } from './bankCsvParserUtils';
 
 // ── Standard Bank ─────────────────────────────────────────────────────────────
 // Columns: Date, Description, Debit, Credit, Balance
@@ -19,7 +19,7 @@ export function parseStandardBankStatement(csv: string): BankCsvParseResult {
   };
 
   const lines = parseCsvLines(csv);
-  if (lines.length <= 1) return result;
+  const txLines: number[] = [];
 
   for (let i = 1; i < lines.length; i++) {
     const fields = lines[i]!;
@@ -50,6 +50,7 @@ export function parseStandardBankStatement(csv: string): BankCsvParseResult {
       amount = 0;
     }
 
+    txLines.push(i);
     result.transactions.push({
       transactionDate: date,
       amount,
@@ -58,6 +59,10 @@ export function parseStandardBankStatement(csv: string): BankCsvParseResult {
     });
   }
 
+  result.csvRead = {
+    lines, txLines, from: 1, header: headerLine(lines, txLines[0], 0), positional: true,
+    date: (cell) => normalizeDate(cell, 'dd/mm/yyyy'), dateColumn: 0, amountColumns: [2, 3], balanceColumn: 4, minCells: 4, descriptionColumns: [1],
+  };
   return result;
 }
 
@@ -73,7 +78,7 @@ export function parseNedbankStatement(csv: string): BankCsvParseResult {
   };
 
   const lines = parseCsvLines(csv);
-  if (lines.length <= 1) return result;
+  const txLines: number[] = [];
 
   for (let i = 1; i < lines.length; i++) {
     const fields = lines[i]!;
@@ -102,6 +107,7 @@ export function parseNedbankStatement(csv: string): BankCsvParseResult {
       amount = 0;
     }
 
+    txLines.push(i);
     result.transactions.push({
       transactionDate: date,
       valueDate: valueDate || undefined,
@@ -111,6 +117,10 @@ export function parseNedbankStatement(csv: string): BankCsvParseResult {
     });
   }
 
+  result.csvRead = {
+    lines, txLines, from: 1, header: headerLine(lines, txLines[0], 0), positional: true,
+    date: (cell) => normalizeDate(cell, 'yyyy-mm-dd'), dateColumn: 0, amountColumns: [3, 4], balanceColumn: 5, minCells: 5, descriptionColumns: [2],
+  };
   return result;
 }
 
@@ -126,7 +136,7 @@ export function parseCapitecStatement(csv: string): BankCsvParseResult {
   };
 
   const lines = parseCsvLines(csv);
-  if (lines.length <= 1) return result;
+  const txLines: number[] = [];
 
   for (let i = 1; i < lines.length; i++) {
     const fields = lines[i]!;
@@ -157,6 +167,7 @@ export function parseCapitecStatement(csv: string): BankCsvParseResult {
       amount = 0;
     }
 
+    txLines.push(i);
     result.transactions.push({
       transactionDate: date,
       amount,
@@ -165,5 +176,9 @@ export function parseCapitecStatement(csv: string): BankCsvParseResult {
     });
   }
 
+  result.csvRead = {
+    lines, txLines, from: 1, header: headerLine(lines, txLines[0], 0), positional: true,
+    date: (cell) => normalizeDate(cell, 'dd/mm/yyyy'), dateColumn: 0, amountColumns: [2, 3], balanceColumn: 4, minCells: 4, descriptionColumns: [1],
+  };
   return result;
 }

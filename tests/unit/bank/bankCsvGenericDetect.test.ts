@@ -205,7 +205,7 @@ describe('parseStatement — a file that yields nothing is an error, not an impo
     // system failure and refunds. A bad file the agent sent is not a system
     // failure, and the agent needs the message.
     await expect(
-      parseStatement({ fileType: 'csv', csvContent: PLAIN, bankFormat: 'fnb' }),
+      parseStatement({ fileType: 'csv', csvContent: PLAIN, bankFormat: 'capitec' }),
     ).rejects.toBeInstanceOf(StatementNotImportableError);
   });
 

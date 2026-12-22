@@ -65,6 +65,19 @@ const upload = async (content: string, statementDate: string, bankFormat: string
   return (res.state.body as { data: { batchId: string } }).data.batchId;
 };
 
+/** A CSV the amount check refuses: 400 with `message`, and no batch written. */
+const refusedUpload = async (content: string, statementDate: string, bankFormat: string, message: RegExp) => {
+  const batches = async () => (await pool.query('SELECT count(*)::INT AS n FROM bank_import_batches WHERE company_id = $1', [f.c])).rows[0]!.n as number;
+  const before = await batches();
+  const res = await callRoute(bulkCommit as never, tokens[a]!, f.c, 'POST', {
+    bankAccountId: f.bank, bulkImportId: crypto.randomUUID(), bulkSequence: 1, filename: 'stmt.csv', fileType: 'csv',
+    statementDate, csvContent: content, bankFormat,
+  }, '/api/accounting/bank-transactions-bulk-commit');
+  expect(res.state.statusCode, JSON.stringify(res.state.body)).toBe(400);
+  expect(JSON.stringify(res.state.body)).toMatch(message);
+  expect(await batches()).toBe(before);
+};
+
 const agentImport = async (fileType: string, content: string, statementDate: string, bankFormat?: string) => {
   const res = await mcp(a, f.c, 'import_bank_statement', {
     bank_account_id: f.bank, file_type: fileType, content, statement_date: statementDate,
@@ -94,9 +107,8 @@ describe('statement balances on every import batch', () => {
     expect(await stored(id)).toEqual({ opening: null, closing: null, source: 'not_in_file', lines: 2 });
   });
 
-  it('(d) an FNB CSV with one balance off by R1: NULL figures, unverified', async () => {
-    const id = await upload(fnbCsv('D', '06', { breakBalance: true }), '2026-06-30', 'fnb');
-    expect(await stored(id)).toEqual({ opening: null, closing: null, source: 'unverified', lines: 4 });
+  it('(d) an FNB CSV with one balance off by R1 is refused: nothing is stored', async () => {
+    await refusedUpload(fnbCsv('D', '06', { breakBalance: true }), '2026-06-30', 'fnb', /do not add up at line 3\./);
   });
 
   it('(e) agent import, MT940: the printed :60F: opening and :62F: closing, signed', async () => {
@@ -156,11 +168,10 @@ describe('statement balances on every import batch', () => {
     expect(await stored(id)).toEqual({ opening: '1000.00', closing: '1060.00', source: 'running_balance', lines: 2 });
   });
 
-  it('(l) round 2 repro: a generic CSV whose last row has a bad date imports the rest, and stores no figure', async () => {
+  it('(l) a generic CSV whose last row has a bad date is refused whole: nothing is stored', async () => {
     const csv = ['Date,Description,Amount,Balance', '2026-12-10,L ONE,100.00,1100.00', '2026-12-11,L TWO,100.00,1200.00',
       '31/31/2026,L THREE,100.00,1300.00'].join('\n');
-    const id = await upload(csv, '2026-12-31', 'generic');
-    expect(await stored(id)).toEqual({ opening: null, closing: null, source: 'unverified', lines: 2 });
+    await refusedUpload(csv, '2026-12-31', 'generic', /Line 4 could not be read/);
   });
 
   it('(h) extension feed (ingestBankBatch): not_in_file', async () => {
