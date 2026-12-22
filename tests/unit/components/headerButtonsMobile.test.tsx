@@ -36,6 +36,10 @@ describe.each([
       const actions = btn.parentElement as Element;
       expect(cls(actions)).toEqual(expect.arrayContaining(['max-lg:w-full', 'max-lg:flex-wrap']));
       expect(cls(actions.parentElement as Element)).toEqual(expect.arrayContaining(['max-lg:flex-wrap', 'max-lg:gap-3']));
+      // desktop guard: none of the wrap/width tokens may appear unprefixed
+      for (const t of ['flex-auto', 'justify-center', 'min-h-11']) expect(cls(btn)).not.toContain(t);
+      for (const t of ['w-full', 'flex-wrap']) expect(cls(actions)).not.toContain(t);
+      expect(cls(actions.parentElement as Element)).not.toContain('flex-wrap');
     }
   });
 });
