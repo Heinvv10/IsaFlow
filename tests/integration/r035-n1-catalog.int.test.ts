@@ -75,10 +75,8 @@ const WRITERS = [
 /**
  * The writers exactly as migration 872 creates them (raise and decide as 1050,
  * W18, re-created them: the actor id is lowered once, case twins refused; 1065,
- * AAb, re-created raise, rebind and decide on TEXT actors, decide comparing lowered and refusing an id that may not
- * decide). A change to any of these
- * bodies is a change to who may write an approval: re-review N1 (the decide,
- * roles, raise, parity and forgery suites), then update the pin to
+ * AAb, re-created raise, rebind and decide on TEXT actors, decide under approval_id_may_decide). A change to a body is
+ * a change to who may write an approval: re-review N1 (the decide, roles, raise, parity, forgery suites), then pin
  * `SELECT md5(prosrc) FROM pg_proc WHERE oid = to_regprocedure('public.<writer>')`.
  */
 const PINNED: Record<string, { md5: string; result: string }> = {
