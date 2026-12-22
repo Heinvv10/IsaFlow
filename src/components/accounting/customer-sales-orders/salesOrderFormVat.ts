@@ -9,7 +9,7 @@
  * customer's lines are sent as that, never forced standard. The modal never sends tax_rate 15.
  *
  * EDIT (a draft order): each stored line keeps its `id` and is sent with its stored type, so an edit that changes
- * nothing keeps the stored figures (salesOrderLineVat.typedLinesUnchanged). A LEGACY line (no stored type) shows the
+ * nothing keeps the stored figures (quoteEditLines.typedLinesUnchanged). A LEGACY line (no stored type) shows the
  * type its rate reads as (above 0 standard, else zero-rated) and is sent WITHOUT a type while it is left at that, so a
  * notes-only edit of a legacy order keeps its lines as stored (legacyLinesUnchanged); picking another type sends it.
  *

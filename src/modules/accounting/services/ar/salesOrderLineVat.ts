@@ -15,8 +15,8 @@
  *   edit     an edit that leaves every line as stored keeps the stored lines and figures, never re-priced (unit_price is
  *            numeric(15,2), so a re-price is not guaranteed to land on the figures a quote converted with, and the rate
  *            on a moved date is not the one the customer accepted): a LEGACY order by quoteEditLines.legacyLinesUnchanged
- *            (priceQuoteLines), a TYPED one by typedLinesUnchanged below (same count, each identical to its match, no
- *            other type named, the mode unchanged). Any other edit prices the whole order (a legacy one is typed).
+ *            (priceQuoteLines), a TYPED one by quoteEditLines.typedLinesUnchanged (re-exported below; same count, each
+ *            identical to its match, no other type named, the mode unchanged). Any other edit prices the whole order (a legacy one is typed).
  *
  * Every refusal is raised before the first write: InvoiceLineVatRefusal / InvoiceVatNotRegisteredRefusal (a REST 400
  * with its code), LineValidationError for a line (W1), the mode and the total.
