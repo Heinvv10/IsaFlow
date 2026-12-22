@@ -203,9 +203,9 @@ export function withExtensionToken(handler: Handler): NextApiHandler {
       if (handlerFailed) {
         // Nothing is meant to commit, so the handler's own answer stands even if this ROLLBACK
         // fails: the connection is then destroyed and the server discards the transaction (R-176).
-        const rollbackErr = await rollbackError(client, 'withExtensionToken');
-        unusable = rollbackErr !== null;
-        if (rollbackErr) reportFinalizeFailure(req, res, rollbackErr, { ...finalizeCtx, handlerFailed, connectionDestroyed: true, component: 'extensionAuth' });
+        const rollback = await rollbackError(client, 'withExtensionToken');
+        unusable = rollback !== null;
+        if (rollback) reportFinalizeFailure(req, res, rollback.failed, { ...finalizeCtx, handlerFailed, connectionDestroyed: true, component: 'extensionAuth' });
       } else {
         try {
           await client.query('COMMIT');

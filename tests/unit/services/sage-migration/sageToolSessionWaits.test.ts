@@ -19,7 +19,7 @@ vi.mock('@/lib/afterCommit', () => ({ runOwnedContext: (ctx: never, fn: () => un
 /** A query as a tool issues it: through the request context's client. */
 const toolQuery = (text: string) => als.ctx!.client.query(text);
 vi.mock('@/lib/rollbackFailed', () => {
-  const rollbackError = async (c: { query: (t: string) => Promise<unknown> }) => c.query('ROLLBACK').then(() => null, (e: unknown) => e as Error);
+  const rollbackError = async (c: { query: (t: string) => Promise<unknown> }) => c.query('ROLLBACK').then(() => null, (e: unknown) => ({ failed: e as Error }));
   return { rollbackError, rollbackFailed: async (c: { query: (t: string) => Promise<unknown> }) => (await rollbackError(c)) !== null };
 });
 

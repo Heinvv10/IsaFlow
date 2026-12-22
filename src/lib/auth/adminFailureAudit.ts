@@ -15,6 +15,7 @@ import { log } from '@/lib/logger';
 import { getClientIp } from '@/lib/rateLimit';
 import { sanitizeRoute } from '@/lib/sentry/tags';
 import { getPlatformAdminPool } from './withPlatformAdmin.pools';
+import { messageOf } from '@/lib/thrownValue';
 
 type Queryable = { query: (text: string, values: unknown[]) => Promise<unknown> };
 
@@ -59,7 +60,7 @@ export async function auditFailedAdminRequest(
     );
   } catch (err) {
     log.error('withPlatformAdmin: the failed admin request could not be audited', {
-      adminUserId, ...details, message: err instanceof Error ? err.message : String(err),
+      adminUserId, ...details, message: messageOf(err),
     }, 'Auth');
   }
 }

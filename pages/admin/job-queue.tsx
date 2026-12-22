@@ -176,7 +176,7 @@ export default function JobQueuePage() {
 
         {/* Header */}
         <div className="border-b border-gray-300 dark:border-gray-700 bg-slate-100 dark:bg-gray-800 px-6 py-4">
-          <div className="flex items-center justify-between">
+          <div className="flex items-center justify-between max-lg:flex-wrap max-lg:gap-3">
             <div className="flex items-center gap-3">
               <div className="p-2 rounded-lg bg-blue-500/10">
                 <Zap className="h-5 w-5 text-blue-400" />
@@ -189,10 +189,10 @@ export default function JobQueuePage() {
                 </p>
               </div>
             </div>
-            <div className="flex items-center gap-2">
+            <div className="flex items-center gap-2 max-lg:w-full max-lg:flex-wrap">
               <button
                 onClick={() => setConfirmDeleteOld(true)} disabled={deletingOld}
-                className="flex items-center gap-2 px-3 py-2 text-sm text-red-400 hover:text-red-300 border border-red-700/50 hover:border-red-600 rounded-lg transition-colors disabled:opacity-50"
+                className="flex items-center gap-2 max-lg:min-h-11 max-lg:flex-auto max-lg:justify-center px-3 py-2 text-sm text-red-400 hover:text-red-300 border border-red-700/50 hover:border-red-600 rounded-lg transition-colors disabled:opacity-50"
                 title="Delete completed/cancelled/failed jobs older than 30 days"
               >
                 {deletingOld ? <Loader2 className="h-4 w-4 animate-spin" /> : <Trash2 className="h-4 w-4" />}
@@ -200,7 +200,7 @@ export default function JobQueuePage() {
               </button>
               <button
                 onClick={load} disabled={loading}
-                className="flex items-center gap-2 px-3 py-2 text-sm text-gray-700 dark:text-gray-300 hover:text-white border border-gray-600 rounded-lg transition-colors disabled:opacity-50"
+                className="flex items-center gap-2 max-lg:min-h-11 max-lg:flex-auto max-lg:justify-center px-3 py-2 text-sm text-gray-700 dark:text-gray-300 hover:text-white border border-gray-600 rounded-lg transition-colors disabled:opacity-50"
               >
                 <RefreshCw className={`h-4 w-4 ${loading ? 'animate-spin' : ''}`} />
                 Refresh

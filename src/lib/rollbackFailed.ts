@@ -54,7 +54,10 @@ function readable(value: unknown): [Error, string] {
 }
 
 /**
- * Rolls a transaction back and returns the error if that FAILED, else null (R-176). Never throws.
+ * Rolls a transaction back and returns `{ failed: error }` if that FAILED, else null (R-176). Never throws.
+ *
+ * The error is boxed, never returned bare (#1988): resolving a promise with a value reads its `then`, so an error whose `then` throws
+ * would escape here, and one with a `then` of its own could hang the owner or answer null, a failed ROLLBACK read as a success.
  *
  * A ROLLBACK that has not answered within ROLLBACK_TIMEOUT_MS counts as failed and is abandoned.
  * Its promise stays handled, so a late rejection (the destroyed connection ends it with
@@ -63,7 +66,7 @@ function readable(value: unknown): [Error, string] {
  * On a failure the caller is about to destroy the connection, which does not stop a statement
  * still running on the server, so the backend is asked to cancel it first (cancelBackend).
  */
-export async function rollbackError(client: Rollbackable, source: string): Promise<Error | null> {
+export async function rollbackError(client: Rollbackable, source: string): Promise<{ failed: Error } | null> {
   let timer: ReturnType<typeof setTimeout> | undefined;
   const bound = boundMs;
   const noAnswer = new Error(`ROLLBACK did not answer within ${bound}ms`);
@@ -97,7 +100,7 @@ export async function rollbackError(client: Rollbackable, source: string): Promi
     warnedNoCancel = true;
     log.warn(`${source}: cannot cancel the backend of a connection that stopped answering; its statement runs on`, {}, 'DB');
   }
-  return error;
+  return { failed: error };
 }
 
 /**

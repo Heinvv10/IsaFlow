@@ -329,7 +329,7 @@ export default function PersonalTokensPage() {
           ) : tokens.length === 0 ? (
             <p className="text-sm text-slate-500 py-2">No tokens yet for this company.</p>
           ) : (
-            <div className="rounded-lg overflow-hidden border border-[rgba(255,255,255,0.06)]">
+            <div className="rounded-lg overflow-hidden max-lg:overflow-x-auto border border-[rgba(255,255,255,0.06)]">
               <table className="w-full text-sm">
                 <thead>
                   <tr className="bg-white/5 border-b border-[rgba(255,255,255,0.06)]">
