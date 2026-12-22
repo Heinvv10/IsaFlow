@@ -32,6 +32,7 @@ import { sql, withSavepoint } from '@/lib/neon';
 import { als } from '@/lib/als';
 import { log } from '@/lib/logger';
 import { actorRank, requiredRank } from './approvalAuthority';
+import { idMayDecide } from './approvalRank';
 import { isEnforced, strictestActiveRuleRole } from './approvalEnforcement';
 import { bankLineIsEvidenced } from '../ap/bankLinePaymentGate';
 
@@ -46,10 +47,10 @@ const IMPORTED: Record<ImportedDocumentType, { approvals: string; documents: str
 /** An import of open bills or invoices past enforcement, by a role below the strictest rule. Routes answer 403. */
 export class ApprovalImportAuthorityError extends Error {
   readonly code = 'IMPORT_APPROVAL_AUTHORITY_REQUIRED';
-  constructor(actorRole: string | null, ruleRole: string, documentType: ImportedDocumentType = 'supplier_invoice') {
+  constructor(actorRole: string | null, ruleRole: string, documentType: ImportedDocumentType = 'supplier_invoice', mayDecide = true) {
     const { approvals, documents } = IMPORTED[documentType];
     super(`${approvals} approvals are enforced, so importing open (unpaid) ${documents} needs the ${ruleRole} role or above `
-      + `— the strictest active approval rule — and you hold ${actorRole ?? 'no role in this company'}. `
+      + `— the strictest active approval rule — and ${mayDecide ? `you hold ${actorRole ?? 'no role in this company'}` : 'this account cannot decide approvals'}. `
       + `Ask a ${ruleRole} to run the import, or import only fully paid ${documents}.`);
     this.name = 'ApprovalImportAuthorityError';
   }
@@ -65,9 +66,11 @@ export async function assertMayImportOpenBills(companyId: string, userId: string
     SELECT role FROM company_users WHERE company_id = ${companyId}::UUID AND user_id = ${userId}
   `) as { role: string | null }[];
   const role = member?.role ?? null;
-  if (role !== null && actorRank(role) >= requiredRank(ruleRole)) return;
+  // The importer's own rank stands in for an approver here, so the importer must be one who may decide.
+  const mayDecide = idMayDecide(userId);
+  if (mayDecide && role !== null && actorRank(role) >= requiredRank(ruleRole)) return;
   log.warn('Import of open bills refused past approval enforcement', { companyId, userId, role, ruleRole, documentType }, 'accounting');
-  throw new ApprovalImportAuthorityError(role, ruleRole, documentType);
+  throw new ApprovalImportAuthorityError(role, ruleRole, documentType, mayDecide);
 }
 
 export interface ApprovalGateImporter {

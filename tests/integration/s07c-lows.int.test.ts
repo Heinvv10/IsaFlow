@@ -18,7 +18,9 @@ import { getDbPool } from '@/lib/neon';
 import { migrationAdminPool } from '@/lib/auth/migrationAdminPool';
 import { callRoute, userRow } from './s07-users-privilege-columns.helpers';
 import { CRON, attempt, callCron, fixture, newIds, setup, teardown } from './s07b-app-pool-login-role.helpers';
-import { suspendCaseTwinIndex } from './caseTwinIndex.helpers';
+import { allowCapitalUserIds, suspendCaseTwinIndex } from './caseTwinIndex.helpers';
+
+allowCapitalUserIds();
 
 const ids = newIds();
 const prefix = crypto.randomUUID().slice(0, 8);

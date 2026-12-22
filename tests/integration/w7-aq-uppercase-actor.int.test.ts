@@ -13,7 +13,9 @@ import { Pool } from 'pg';
 import { assertDisposable } from './mfa-impersonation-postgres.helpers';
 import { cleanupPr2 } from './r035-pr2.helpers';
 import { asRole, decideFn, n1Users, outcome, pendingBill, raiseFn, requestRow } from './r035-n1.helpers';
-import { suspendCaseTwinIndex } from './caseTwinIndex.helpers';
+import { allowCapitalUserIds, suspendCaseTwinIndex } from './caseTwinIndex.helpers';
+
+allowCapitalUserIds();
 
 assertDisposable();
 const pool = new Pool({ connectionString: process.env.DATABASE_URL });

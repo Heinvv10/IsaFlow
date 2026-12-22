@@ -13,6 +13,9 @@ import { readFileSync } from 'node:fs';
 import { afterAll, describe, expect, it } from 'vitest';
 import { Pool, type PoolClient } from 'pg';
 import { assertDisposable } from './mfa-impersonation-postgres.helpers';
+import { allowCapitalUserIds } from './caseTwinIndex.helpers';
+
+allowCapitalUserIds();
 
 assertDisposable();
 const pool = new Pool({ connectionString: process.env.DATABASE_URL });

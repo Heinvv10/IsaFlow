@@ -6,7 +6,9 @@ import roleRoute from '../../pages/api/admin/users/[id]/company-role';
 import { assertDisposable, request, response } from './mfa-impersonation-postgres.helpers';
 import { signSession } from './r-032-fake-gotrue.helpers';
 import { fixtureEmail } from './helpers/fixtureEmail';
-import { suspendCaseTwinIndex } from './caseTwinIndex.helpers';
+import { allowCapitalUserIds, suspendCaseTwinIndex } from './caseTwinIndex.helpers';
+
+allowCapitalUserIds();
 
 assertDisposable();
 const pool = new Pool({ connectionString: process.env.DATABASE_URL, max: 6 });

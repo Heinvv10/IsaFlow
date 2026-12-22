@@ -22,6 +22,9 @@ import { createRecurringInvoice } from '@/modules/accounting/services/ar/recurri
 import { runRecurringInvoice } from '@/modules/accounting/services/ar/recurringInvoiceRun';
 import { clearSystemAccountCache } from '@/modules/accounting/services/gl/systemAccountResolver';
 import { rig } from './brkr.helpers';
+import { allowCapitalUserIds } from './caseTwinIndex.helpers';
+
+allowCapitalUserIds();
 
 const TABLES = ['supplier_invoices', 'supplier_payments', 'customer_payments', 'credit_notes', 'recurring_invoices',
   'customer_write_offs', 'accounting_adjustments', 'supplier_payment_batches', 'recurring_journals', 'vat_adjustments'];

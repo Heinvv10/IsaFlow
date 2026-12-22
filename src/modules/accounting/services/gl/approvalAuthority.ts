@@ -11,7 +11,7 @@ import { sql } from '@/lib/neon';
 import { soleApproverFacts, SOLE_APPROVER, type SoleApproverSelfApproval } from './approvalSelfApproval';
 import { contentAuthorRefusal } from './approvalAuthors';
 import { currentSessionActor } from '@/lib/auth/impersonationSessions';
-import { requiredRank, actorRank } from './approvalRank';
+import { requiredRank, actorRank, idMayDecide, ID_MAY_NOT_DECIDE } from './approvalRank';
 
 export type ApprovalDecisionErrorCode =
   | 'SELF_APPROVAL_FORBIDDEN' | 'APPROVER_ROLE_REQUIRED' | 'IMPERSONATION_FORBIDDEN';
@@ -141,6 +141,9 @@ export async function assertMayDecide(
   // The rank check below is skipped with it, for the same reason: a withdrawal
   // needs no approver authority.
   if (row.is_self === true && decision === 'rejected') return null;
+
+  // One rule for every document type, before any other (migration 1065 refuses the same in SQL).
+  if (!idMayDecide(decidedBy)) throw new ApprovalDecisionError('APPROVER_ROLE_REQUIRED', ID_MAY_NOT_DECIDE);
 
   // The demand RATCHETS: the higher of the role the request was raised under
   // (`required_role`, migration 669) and the bound rule's role today.

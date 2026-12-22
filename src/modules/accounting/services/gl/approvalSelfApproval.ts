@@ -11,6 +11,7 @@
 
 import { sql } from '@/lib/neon';
 import { isActiveUserAccount } from '@/lib/auth/userAccountStatus';
+import { idMayDecide } from './approvalRank';
 
 /** The marker of a sole-approver self-approval, in the audit rows (migration 872 writes the same literal in SQL). */
 export const SOLE_APPROVER = 'sole_approver' as const;
@@ -36,7 +37,7 @@ export interface SoleApproverSelfApproval {
 }
 
 export interface SoleApproverFacts {
-  /** Company roles of every OTHER member in good standing, now. */
+  /** Company roles of every OTHER member in good standing who may decide (idMayDecide), now. */
   otherRoles: string[];
   /** A roster snapshot was taken at request time and the live roster still equals it. */
   rosterUnchanged: boolean;
@@ -67,7 +68,7 @@ export async function soleApproverFacts(companyId: string, requestId: string, us
             AND ar.approver_roster = approval_roster_snapshot(${companyId}::UUID, ${userId}::TEXT)) AS roster_unchanged,
            COALESCE((
              SELECT jsonb_agg(jsonb_build_object(
-                      'role', m.role, 'is_active', m.is_active, 'status', m.status, 'suspended_at', m.suspended_at))
+                      'user_id', m.user_id, 'role', m.role, 'is_active', m.is_active, 'status', m.status, 'suspended_at', m.suspended_at))
              FROM approval_company_other_members(${companyId}::UUID, ${userId}::TEXT) m
            ), '[]'::jsonb) AS others
     FROM approval_requests ar
@@ -75,13 +76,13 @@ export async function soleApproverFacts(companyId: string, requestId: string, us
   `) as { roster: unknown; roster_unchanged: boolean | null; others: MemberRow[] }[];
   const row = rows[0];
   return {
-    otherRoles: (row?.others ?? []).filter((m) => isActiveUserAccount(m)).map((m) => String(m.role)),
+    otherRoles: (row?.others ?? []).filter((m) => idMayDecide(m.user_id) && isActiveUserAccount(m)).map((m) => String(m.role)),
     rosterUnchanged: row?.roster_unchanged === true,
     roster: row?.roster ?? null,
   };
 }
 
-type MemberRow = { role: string; is_active: boolean | null; status: string | null; suspended_at: string | null };
+type MemberRow = { user_id: string; role: string; is_active: boolean | null; status: string | null; suspended_at: string | null };
 
 /*
  * The distinct marker — an `approve` audit row on the request whose metadata

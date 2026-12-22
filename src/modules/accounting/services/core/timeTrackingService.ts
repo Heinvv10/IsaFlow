@@ -8,6 +8,7 @@ import { log } from '@/lib/logger';
 import { assertCustomerInCompany } from './contactDirectoryService';
 import type { DbRow } from '@/types/db';
 import { assertNotImpersonating } from '@/lib/auth/impersonationGuard';
+import { timeEntryAuthor } from '../gl/approvalAuthors';
 
 /** An edit the operator asked for that this path refuses, with the reason (R-120). */
 export class TimeEntryEditRefusal extends Error {
@@ -209,7 +210,7 @@ export async function updateTimeEntry(
           OR billable IS DISTINCT FROM COALESCE(${input.billable ?? null}::BOOLEAN, billable)
           OR (hours IS DISTINCT FROM COALESCE(${input.hours ?? null}::NUMERIC, hours)
               AND lower(user_id::TEXT) IS DISTINCT FROM lower(${editedBy}::TEXT))
-        THEN approval_add_author(content_authors, ${editedBy}) ELSE content_authors END,
+        THEN approval_add_author(content_authors, ${timeEntryAuthor(editedBy)}) ELSE content_authors END,
       project_name = COALESCE(${input.projectName ?? null}, project_name),
       task_description = COALESCE(${input.taskDescription ?? null}, task_description),
       entry_date = COALESCE(${input.entryDate ?? null}::DATE, entry_date),

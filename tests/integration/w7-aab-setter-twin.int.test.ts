@@ -19,6 +19,9 @@ import { assertDisposable } from './mfa-impersonation-postgres.helpers';
 import { createUser, sign } from './r035-approval.helpers';
 import { cleanupPr5, plantSupplier } from './r035-pr5.helpers';
 import { bankCompany, bankRoutes, verificationsOf } from './supplier-bank-verification.helpers';
+import { allowCapitalUserIds } from './caseTwinIndex.helpers';
+
+allowCapitalUserIds();
 
 assertDisposable();
 const pool = new Pool({ connectionString: process.env.DATABASE_URL });

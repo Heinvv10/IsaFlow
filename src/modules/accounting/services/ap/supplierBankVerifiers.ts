@@ -26,7 +26,7 @@
 import { sql } from '@/lib/neon';
 import { isActiveUserAccount } from '@/lib/auth/userAccountStatus';
 import { SUPPLIER_BANK_VERIFIER_FLOOR } from '../gl/approvalEnforcement';
-import { actorRank, requiredRank } from '../gl/approvalRank';
+import { actorRank, ID_MAY_NOT_DECIDE, idMayDecide, requiredRank } from '../gl/approvalRank';
 import { isVerifyingSession, ownCompanyRole, SupplierBankVerificationError } from './supplierBankBaseline';
 import { bankDetailsSetters } from './supplierPaymentAuthors';
 
@@ -41,7 +41,7 @@ async function facts(companyId: string, supplierId: string, userId: string, ownR
   const others = ((await sql`
     SELECT m.user_id, m.role, m.is_active, m.status, m.suspended_at
     FROM approval_company_other_members(${companyId}::UUID, ${userId}::TEXT) m
-  `) as Member[]).filter((m) => isActiveUserAccount(m));
+  `) as Member[]).filter((m) => idMayDecide(String(m.user_id)) && isActiveUserAccount(m));
   const everyone = [...others.map((m) => ({ id: String(m.user_id), role: String(m.role) })), { id: userId, role: ownRole }];
   const holds = (role: string | undefined, level: string) => role !== undefined && actorRank(role) >= requiredRank(level);
   const nonSetterHoldsRole = everyone.some((m) => !isSetter(m.id) && holds(m.role, verifierRole));
@@ -75,6 +75,7 @@ export async function assertMayVerify(companyId: string, supplierId: string, use
 }
 
 async function judge(companyId: string, userId: string, ownRole: string, f: Facts): Promise<{ roster: unknown } | null> {
+  if (!idMayDecide(userId)) throw new SupplierBankVerificationError('VERIFIER_ROLE_REQUIRED', ID_MAY_NOT_DECIDE);
   if (actorRank(ownRole) < requiredRank(f.required)) {
     throw new SupplierBankVerificationError('VERIFIER_ROLE_REQUIRED',
       `Verifying these bank details needs the ${f.required} role or above — the role that approves supplier payments.`);

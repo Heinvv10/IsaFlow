@@ -29,6 +29,9 @@ import { duplicatePracticeEntry } from '@/modules/accounting/services/practice/p
 import { updatePracticeEntry } from '@/modules/accounting/services/practice/practiceTimeEntryService';
 import { updateTimeEntry } from '@/modules/accounting/services/core/timeTrackingService';
 import { rig } from './brkr.helpers';
+import { allowCapitalUserIds } from './caseTwinIndex.helpers';
+
+allowCapitalUserIds();
 
 let r: Awaited<ReturnType<typeof rig>>;
 beforeAll(async () => { r = await rig('w7-aab-breaker'); await r.setup(); }, 60000);
@@ -180,19 +183,24 @@ describe.each(SCHEMAS)('AAb breaker (%s)', (schema) => {
       const own = await duplicatePracticeEntry(r.company, src, '2026-01-07', logger);
       expect(await authorsOf('time_entries', own.id)).toEqual([editor]);
       if (!text) return;
-      // A copier whose id is not UUID-shaped (only a text[] column can hold it).
-      const bot = `Import-Bot-${copier}`;
+      // A copier whose id is not UUID-shaped may decide nothing, so the list leaves them out: the previous release casts
+      // it to uuid[] when anyone copies the entry again (its statement, run on each entry below).
+      const oldCopy = async (entry: string) => (await c.query(`SELECT CASE WHEN $1::UUID IS DISTINCT FROM $2::UUID
+        THEN approval_add_author($3::UUID[], $1::UUID) ELSE $3::UUID[] END::text[] AS s`,
+      [logger, logger, await authorsOf('time_entries', entry)])).rows[0].s;
+      const bot = `import-bot-${copier}`;
       await c.query("INSERT INTO users(id,email,role,is_active) VALUES($1,$2,'admin',true)", [bot, `${copier}-bot@example.invalid`]);
       const botCopy = await duplicatePracticeEntry(r.company, src, '2026-01-08', bot);
-      expect(await authorsOf('time_entries', botCopy.id)).toEqual([editor, bot.toLowerCase()]);
+      expect(await authorsOf('time_entries', botCopy.id)).toEqual([editor]);
+      expect(await oldCopy(botCopy.id)).toEqual([editor]);
       // The same account changing the hours of someone else's entry.
       await updatePracticeEntry(r.company, src, { hours: 3 }, bot);
-      expect(await authorsOf('time_entries', src)).toEqual([editor, bot.toLowerCase()]);
+      expect(await oldCopy(src)).toEqual([editor]);
       // And through the time-tracking service, on an entry that is not a practice one.
       const plain = (await c.query(`INSERT INTO time_entries (company_id, user_id, entry_date, hours, status, task_description)
         VALUES ($1, $2, '2026-01-09', 2, 'draft', 'brk') RETURNING id`, [r.company, logger])).rows[0].id as string;
       await updateTimeEntry(r.company, plain, { hours: 3 }, bot);
-      expect(await authorsOf('time_entries', plain)).toEqual([bot.toLowerCase()]);
+      expect(await oldCopy(plain)).toEqual([]);
     });
   });
 });

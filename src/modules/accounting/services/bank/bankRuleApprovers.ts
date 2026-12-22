@@ -16,7 +16,7 @@
  *    from the caller.
  */
 import { bankRuleApproverRole } from '../gl/approvalEnforcement';
-import { actorRank, requiredRank } from '../gl/approvalRank';
+import { actorRank, ID_MAY_NOT_DECIDE, idMayDecide, requiredRank } from '../gl/approvalRank';
 import { ownCompanyRole } from '../ap/supplierBankBaseline';
 import { BANK_CONTROL_FLOOR, BankControlError, isHumanSession, isSoleAtFloor, otherActiveMembers, rosterSnapshot } from './bankControlRefusal';
 
@@ -42,6 +42,7 @@ function requiredRole(f: Facts, proposedBy: string): string {
 
 /** Throws BankControlError unless the facts' user may decide; `sole`: no OTHER active member reaches the floor. */
 function judge(f: Facts, proposedBy: string, sole: boolean): void {
+  if (!idMayDecide(f.userId)) throw new BankControlError('APPROVER_ROLE_REQUIRED', ID_MAY_NOT_DECIDE);
   const role = requiredRole(f, proposedBy);
   if (!holds(f.ownRole, role)) {
     throw new BankControlError('APPROVER_ROLE_REQUIRED',

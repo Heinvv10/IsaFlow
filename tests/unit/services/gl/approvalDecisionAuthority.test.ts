@@ -28,13 +28,14 @@ vi.mock('@/lib/neon', () => {
 vi.mock('@/lib/auth/impersonationSessions', () => ({ currentSessionActor: async () => 'self' }));
 
 import { sql } from '@/lib/neon';
+import { ID_MAY_NOT_DECIDE } from '@/modules/accounting/services/gl/approvalRank';
 import { assertMayDecide, ApprovalDecisionError } from '@/modules/accounting/services/gl/approvalAuthority';
 
 const sqlMock = sql as unknown as MockedFunction<() => Promise<unknown[]>>;
 
 const COMPANY = 'company-1';
 const REQUEST = 'request-1';
-const DECIDER = 'decider-1';
+const DECIDER = '00000000-0000-4000-8000-000000000001';
 
 /** One pending request, its resolved rule, and the decider's membership row. */
 const row = (over: { approver_role?: unknown; decider_role?: unknown; is_self?: boolean; enforced?: boolean } = {}) => {
@@ -52,19 +53,19 @@ const row = (over: { approver_role?: unknown; decider_role?: unknown; is_self?: 
 const ROSTER = { requester_role: 'owner', others: [] };
 
 /** soleApproverFacts' one row: the colleagues now, and whether the request-time roster still holds. */
-const otherMembers = (members: { role: string; is_active?: boolean; suspended_at?: string | null }[],
+const otherMembers = (members: { user_id?: string; role: string; is_active?: boolean; suspended_at?: string | null }[],
   rosterUnchanged = true) => {
   sqlMock.mockResolvedValueOnce([{
     roster: ROSTER,
     roster_unchanged: rosterUnchanged,
     others: members.map((m) => ({
-      role: m.role, is_active: m.is_active ?? true, status: null, suspended_at: m.suspended_at ?? null,
+      user_id: m.user_id ?? '00000000-0000-4000-8000-000000000002', role: m.role, is_active: m.is_active ?? true, status: null, suspended_at: m.suspended_at ?? null,
     })),
   }]);
 };
 
-const decide = (decision: 'approved' | 'rejected' = 'approved') =>
-  assertMayDecide(COMPANY, REQUEST, DECIDER, decision);
+const decide = (decision: 'approved' | 'rejected' = 'approved', by = DECIDER) =>
+  assertMayDecide(COMPANY, REQUEST, by, decision);
 
 describe('assertMayDecide — decider rank fallback', () => {
   beforeEach(() => { vi.clearAllMocks(); });
@@ -241,5 +242,28 @@ describe('assertMayDecide — sole-approver self-approval', () => {
   it('returns null for an ordinary decision by someone else', async () => {
     row({ approver_role: 'admin', decider_role: 'owner' });
     await expect(decide('approved')).resolves.toBeNull();
+  });
+});
+
+describe('assertMayDecide — an id that is not UUID-shaped (idMayDecide, migration 1065)', () => {
+  const BOT = 'import-bot-1';
+
+  it.each(['approved', 'rejected'] as const)("another's request %s: refused, whatever the role", async (decision) => {
+    row({ approver_role: 'admin', decider_role: 'owner' });
+    await expect(decide(decision, BOT)).rejects.toMatchObject({ code: 'APPROVER_ROLE_REQUIRED', message: ID_MAY_NOT_DECIDE });
+  });
+
+  it('their own request: never the sole-approver exception, but a withdrawal', async () => {
+    row({ is_self: true, approver_role: 'owner', decider_role: 'owner' });
+    otherMembers([]);
+    await expect(decide('approved', BOT)).rejects.toMatchObject({ code: 'APPROVER_ROLE_REQUIRED', message: ID_MAY_NOT_DECIDE });
+    row({ is_self: true, approver_role: 'owner', decider_role: 'owner' });
+    await expect(decide('rejected', BOT)).resolves.toBeNull();
+  });
+
+  it('as the only colleague of the rank: not counted, so the requester is the sole approver', async () => {
+    row({ is_self: true, approver_role: 'owner', decider_role: 'owner' });
+    otherMembers([{ user_id: BOT, role: 'owner' }]);
+    await expect(decide('approved')).resolves.toMatchObject({ selfApproval: 'sole_approver' });
   });
 });

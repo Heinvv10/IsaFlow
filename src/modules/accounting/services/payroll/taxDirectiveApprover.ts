@@ -14,20 +14,22 @@ import { sql } from '@/lib/neon';
 import type { DbRow } from '@/lib/neon';
 import { DEFAULT_WRITE_ROLES } from '@/lib/auth/writeRoles';
 import { isActiveUserAccount } from '@/lib/auth/userAccountStatus';
+import { ID_MAY_NOT_DECIDE, idMayDecide } from '@/modules/accounting/services/gl/approvalRank';
 import { logAuditOrThrow } from '@/modules/accounting/services/core/auditTrailService';
 
 export class TaxDirectiveSelfApprovalError extends Error {
   readonly code = 'TAX_DIRECTIVE_SELF_APPROVAL';
-  constructor() {
-    super('You captured this directive, so you cannot approve it yourself while another owner, admin or manager could. To proceed: '
+  constructor(message = 'You captured this directive, so you cannot approve it yourself while another owner, admin or manager could. To proceed: '
       + 'ask another owner, admin or manager to approve it; or, if nobody else can any more (the member who could approve it when it '
-      + 'was captured has left or been removed), cancel this directive and create it again, so that today\'s members are recorded.');
+      + 'was captured has left or been removed), cancel this directive and create it again, so that today\'s members are recorded.') {
+    super(message);
     this.name = 'TaxDirectiveSelfApprovalError';
   }
 }
 
 /** Whether `approverId` approving directive `id` is a self-approval; throws when another member could approve instead. */
 export async function judgeDirectiveApprover(companyId: string, id: string, approverId: string): Promise<{ selfApproval: boolean }> {
+  if (!idMayDecide(approverId)) throw new TaxDirectiveSelfApprovalError(ID_MAY_NOT_DECIDE);
   const row = ((await sql`
     SELECT requested_by::text AS requested_by, approvers_at_create FROM tax_directives WHERE company_id = ${companyId}::uuid AND id = ${id}::uuid
   `) as DbRow[])[0];
@@ -45,14 +47,15 @@ export async function judgeDirectiveApprover(companyId: string, id: string, appr
 export async function anotherApproverBlocks(companyId: string, actorId: string, roster: readonly string[]): Promise<boolean> {
   // The company's other members through the R-035 definer (users is RLS-scoped to oneself: a plain join sees nobody),
   // in good standing (isActiveUserAccount: active, not suspended).
-  const others = (await sql`
+  // A member who may decide nothing (idMayDecide) blocks nobody, now or on the recorded roster.
+  const others = ((await sql`
     SELECT m.user_id, m.role, m.is_active, m.status, m.suspended_at FROM approval_company_other_members(${companyId}::uuid, ${actorId}::text) m
-  `) as Array<{ user_id: string; role: string; is_active: boolean | null; status: string | null; suspended_at: string | null }>;
+  `) as Array<{ user_id: string; role: string; is_active: boolean | null; status: string | null; suspended_at: string | null }>).filter(m => idMayDecide(String(m.user_id)));
   const writers: readonly string[] = DEFAULT_WRITE_ROLES;
   // Roster as of the act (L-a): anyone who could approve then still blocks while their account is active, whatever their role
   // now; one whose membership was REMOVED since cannot be seen at all, so a removal counts as a demotion and blocks too (the
   // creator captures the directive again to start from today's roster).
-  const atCreate = new Set(roster.map(u => u.toLowerCase()));
+  const atCreate = new Set(roster.filter(idMayDecide).map(u => u.toLowerCase()));
   const present = new Set(others.map(m => String(m.user_id).toLowerCase()));
   const blocks = (m: (typeof others)[number]) => isActiveUserAccount(m) && (writers.includes(String(m.role)) || atCreate.has(String(m.user_id).toLowerCase()));
   const removedSince = [...atCreate].some(u => !present.has(u));
@@ -91,5 +94,5 @@ export async function approversAtCreate(companyId: string, creatorId: string): P
         FROM company_users cu WHERE cu.company_id = ${companyId}::uuid AND lower(cu.user_id) <> ${creatorId.toLowerCase()}
       `) as Array<{ user_id: string; role: string; is_active: boolean | null; status: string | null; suspended_at: string | null }>;
   const writers: readonly string[] = DEFAULT_WRITE_ROLES;
-  return members.filter(m => writers.includes(String(m.role)) && isActiveUserAccount(m)).map(m => String(m.user_id)).sort();
+  return members.filter(m => idMayDecide(String(m.user_id)) && writers.includes(String(m.role)) && isActiveUserAccount(m)).map(m => String(m.user_id)).sort();
 }

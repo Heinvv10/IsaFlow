@@ -10,7 +10,9 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import companyUsers from '../../pages/api/accounting/company-users';
 import approvalRequests from '../../pages/api/accounting/approval-requests';
 import { rig, type Route } from './brkr.helpers';
-import { suspendCaseTwinIndex } from './caseTwinIndex.helpers';
+import { allowCapitalUserIds, suspendCaseTwinIndex } from './caseTwinIndex.helpers';
+
+allowCapitalUserIds();
 
 let r: Awaited<ReturnType<typeof rig>>;
 let month = 0;

@@ -6,6 +6,7 @@ import {
   validateClientCategoryWorkItem,
   createPracticeEntry,
 } from './practiceTimeEntryService';
+import { timeEntryAuthor } from '../gl/approvalAuthors';
 import { mapEntry } from './practiceTimeEntryMap';
 import type { PracticeTimeEntry } from './practiceTimeEntryTypes';
 import { roundHours, lineTotalFor, PracticeEntryRefusal } from './practiceTimeEntryTypes';
@@ -188,7 +189,7 @@ export async function duplicatePracticeEntry(
       ${appliedRate}, ${lineTotal}, ${appliedRate}, ${lineTotal},
       'recurring', 'draft', ${jobId}::UUID,
       (SELECT CASE WHEN lower(${copiedBy}::TEXT) IS DISTINCT FROM lower(${String(src.user_id)}::TEXT)
-                   THEN approval_add_author(s.content_authors, ${copiedBy}) ELSE s.content_authors END
+                   THEN approval_add_author(s.content_authors, ${timeEntryAuthor(copiedBy)}) ELSE s.content_authors END
        FROM time_entries s WHERE s.id = ${id}::UUID AND s.company_id = ${companyId}::UUID)
     ) RETURNING *
   `) as DbRow[]).catch((err: unknown) => rethrowJobFkAsRefusal(err, jobId));

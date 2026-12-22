@@ -1,29 +1,23 @@
 /**
- * Wave 7 AAb (migration 1065), review fixes round 3: who may approve a document whose author list can hold an id other
- * than its maker's own. approval_request_decide refuses such a type (customer invoice, manual journal, supplier payment,
- * payment batch) to an approver whose id is not UUID-shaped; the list itself is derived by
- * tests/unit/guards/approvalMakerIdCensus.test.ts.
+ * Wave 7 AAb (migration 1065): makers and deciders of each id shape. An author column can hold an id other than its
+ * maker's own when that id is not UUID-shaped, so such a user decides no approval (every type: w7-aab-decider-rule).
  *
  *  1. A manual journal through the real routes (create, raise, decide, post), for a maker of each id shape: the maker
  *     never approves or posts it, no refused request changes a row, and a UUID-shaped checker approves and posts it.
  *  2. The same document written and decided by the previous release's own statements (AAb part 1, 95a60d9847), verbatim
- *     but for the parameter markers: that release runs on this schema too.
- *  3. Every type on the list, through the route: refused to the one id shape, approved by the other; rejecting stays open.
- *  4. The refusal covers the approver's own request as well (the sole-approver exception).
- *  5. The author columns still uuid are the ones the census names.
- *  6. A pay run's preparer is matched in any case (its author list is read as stored, not through approval_add_author).
+ *     but for the parameter markers: that release runs on this schema too. Likewise a supplier payment.
+ *  3. A pay run's preparer is matched in any case (its author list is read as stored, not through approval_add_author).
  */
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { Pool } from 'pg';
 import journalEntries from '../../pages/api/accounting/journal-entries';
 import approvalRequests from '../../pages/api/accounting/approval-requests';
-import { authorColumns, refusedTypes, UUID_AUTHOR_COLUMNS } from '../unit/guards/approvalMakerIds';
+import { ID_MAY_NOT_DECIDE } from '@/modules/accounting/services/gl/approvalRank';
 import { assertDisposable } from './mfa-impersonation-postgres.helpers';
 import { callRoute, createUser, plantRule, sign } from './r035-approval.helpers';
 import { dataOf, messageOf } from './r035-pr2.helpers';
-import { enforceInvoices, invoiceCompany, invoiceRoutes, plantInvoice } from './r035-pr4.helpers';
-import { enforcePay, payCompany, payRoutes, plantBatch, plantPayment, plantSupplier } from './r035-pr5.helpers';
-import { cleanupPr6, enforceJournals, journalCompany, journalRoutes, journalRule, plantJournal } from './r035-pr6.helpers';
+import { enforcePay, payCompany, payRoutes, plantSupplier } from './r035-pr5.helpers';
+import { cleanupPr6, enforceJournals, journalCompany, journalRoutes, journalRule } from './r035-pr6.helpers';
 import { asRole, decideFn, outcome, requestRow } from './r035-n1.helpers';
 import { rig, type Route } from './brkr.helpers';
 
@@ -33,7 +27,6 @@ const tokens: Record<string, string> = {};
 const companies: string[] = [];
 const BOT = `sage-import-bot-w7shape-${Date.now()}`;
 const NIL = '00000000-0000-0000-0000-000000000000';
-const REFUSED = /This account cannot approve a customer invoice, a journal or a supplier payment; another member must approve it\./;
 let owner: string, checker: string, uuidMaker: string;
 
 beforeAll(async () => {
@@ -85,7 +78,7 @@ describe.each([['UUID-shaped', () => uuidMaker], ['not UUID-shaped', () => BOT]]
     const before = await rowsOf(f.c);
     const refused = await r.decide(pool, maker, f.c, requestId);
     expect(refused.state.statusCode, JSON.stringify(refused.state.body)).toBe(403);
-    expect(messageOf(refused)).toMatch(maker === BOT ? REFUSED : /you authored the content it covers/);
+    expect(messageOf(refused)).toMatch(maker === BOT ? ID_MAY_NOT_DECIDE : /you authored the content it covers/);
     expect((await r.post(maker, f.c, journal)).state.statusCode).toBe(409);
     expect(await rowsOf(f.c)).toBe(before);
 
@@ -168,86 +161,9 @@ describe('a supplier payment written by the previous release', () => {
     const before = await rowsOf(c);
     const refused = await r.decide(pool, BOT, c, requestId);
     expect(refused.state.statusCode, JSON.stringify(refused.state.body)).toBe(403);
-    expect(messageOf(refused)).toMatch(REFUSED);
+    expect(messageOf(refused)).toBe(ID_MAY_NOT_DECIDE);
     expect(await rowsOf(c)).toBe(before);
     expect((await r.decide(pool, checker, c, requestId)).state.statusCode).toBe(200);
-  });
-});
-
-/** Per refused type: a company of owner, checker and BOT, a document made by `owner`, and the way to raise it. */
-const PLANT: Record<string, () => Promise<{ c: string; id: string }>> = {
-  customer_invoice: async () => {
-    const c = await invoiceCompany(pool, [[owner, 'owner'], [checker, 'owner'], [BOT, 'owner']], companies);
-    await enforceInvoices(pool, c, owner);
-    return { c, id: (await plantInvoice(pool, c, owner)).id };
-  },
-  manual_journal: async () => {
-    const f = await journalCompany(pool, [[owner, 'owner'], [checker, 'owner'], [BOT, 'owner']], companies);
-    await enforceJournals(pool, f.c, owner);
-    return { c: f.c, id: await plantJournal(pool, f, owner) };
-  },
-  supplier_payment: async () => {
-    const { company: c, bank } = await payCompany(pool, [[owner, 'owner'], [checker, 'owner'], [BOT, 'owner']], companies);
-    await enforcePay(pool, c, 'supplier_payment', owner);
-    return { c, id: (await plantPayment(pool, c, owner, bank)).id };
-  },
-  payment_batch: async () => {
-    const { company: c, bank } = await payCompany(pool, [[owner, 'owner'], [checker, 'owner'], [BOT, 'owner']], companies);
-    await enforcePay(pool, c, 'payment_batch', owner);
-    return { c, id: (await plantBatch(pool, c, owner, bank)).id };
-  },
-};
-
-describe('every type on the list', () => {
-  const post = (user: string, c: string, body: Record<string, unknown>) =>
-    callRoute(approvalRequests, tokens[user]!, c, 'POST', body, '/api/accounting/approval-requests');
-
-  it('is planted below', () => expect(Object.keys(PLANT).sort()).toEqual(refusedTypes()));
-
-  it.each(Object.keys(PLANT))('%s: refused to an id that is not UUID-shaped, which may still reject; a UUID-shaped owner approves', async (type) => {
-    const { c, id } = await PLANT[type]!();
-    await plantRule(pool, c, 'owner', { documentType: type, name: 'w7 shape' });
-    const raise = async (by: string) => {
-      const res = await post(by, c, { action: 'request', documentType: type, documentId: id });
-      expect(res.state.statusCode, JSON.stringify(res.state.body)).toBe(200);
-      return idOf(res);
-    };
-    const first = await raise(owner);
-    const before = await rowsOf(c);
-    const refused = await post(BOT, c, { action: 'approve', requestId: first, expectedDigest: await digestOf(first) });
-    expect(refused.state.statusCode, JSON.stringify(refused.state.body)).toBe(403);
-    expect(messageOf(refused)).toMatch(REFUSED);
-    expect(await rowsOf(c)).toBe(before);
-    expect((await post(BOT, c, { action: 'reject', requestId: first })).state.statusCode).toBe(200);
-    const second = await raise(owner);
-    const ok = await post(checker, c, { action: 'approve', requestId: second, expectedDigest: await digestOf(second) });
-    expect(ok.state.statusCode, JSON.stringify(ok.state.body)).toBe(200);
-    expect(await requestRow(pool, second)).toMatchObject({ status: 'approved', decided_by: checker });
-  });
-
-  it('the refusal covers the only owner approving their own request; they may withdraw it', async () => {
-    const f = await journalCompany(pool, [[BOT, 'owner'], [checker, 'viewer']], companies);
-    await journalRule(plantRule, pool, f.c);
-    await enforceJournals(pool, f.c, BOT);
-    const journal = await plantJournal(pool, f, checker);
-    const r = journalRoutes(tokens);
-    const requestId = idOf(await r.raise(BOT, f.c, journal));
-    const before = await rowsOf(f.c);
-    const refused = await r.decide(pool, BOT, f.c, requestId);
-    expect(refused.state.statusCode, JSON.stringify(refused.state.body)).toBe(403);
-    expect(messageOf(refused)).toMatch(REFUSED);
-    expect(await rowsOf(f.c)).toBe(before);
-    expect((await r.decide(pool, BOT, f.c, requestId, 'reject')).state.statusCode).toBe(200);
-  });
-});
-
-describe('the author columns', () => {
-  it('still uuid are the ones the census names', async () => {
-    const all = [...new Set([...authorColumns().values()].flat())];
-    const { rows } = await pool.query(`SELECT table_name || '.' || column_name AS c, udt_name FROM information_schema.columns
-      WHERE table_schema = 'public' AND table_name || '.' || column_name = ANY($1)`, [all]);
-    expect(rows).toHaveLength(all.length);
-    expect(rows.filter((r) => String(r.udt_name).endsWith('uuid')).map((r) => r.c).sort()).toEqual([...UUID_AUTHOR_COLUMNS].sort());
   });
 });
 

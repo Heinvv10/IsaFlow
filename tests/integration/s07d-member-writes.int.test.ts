@@ -14,7 +14,9 @@ import { updateCompanyUserRole, removeCompanyUser } from '@/modules/accounting/s
 import { OwnerProtectedError, ownerLockKey } from '@/modules/accounting/services/core/ownerLock';
 import { fixture, newIds, setup, teardown } from './s07b-app-pool-login-role.helpers';
 import { fixtureEmail } from './helpers/fixtureEmail';
-import { suspendCaseTwinIndex } from './caseTwinIndex.helpers';
+import { allowCapitalUserIds, suspendCaseTwinIndex } from './caseTwinIndex.helpers';
+
+allowCapitalUserIds();
 
 const ids = newIds();
 const companies: string[] = [];

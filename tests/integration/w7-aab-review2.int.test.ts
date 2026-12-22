@@ -4,9 +4,8 @@
  *  1. The member acting is the session's own id, exactly. Case is folded only to compare people, so a user whose id
  *     differs from a member's only in case is not that member.
  *  2. A sole approver stored with upper-case letters approves their own request: the audit row names their stored id.
- *  3. The previous build (rolled back onto this schema) keeps only UUID-shaped template authors, so a decider whose id
- *     is not UUID-shaped never approves a customer invoice or a manual journal, the two documents a template mints (the
- *     whole list of such types: w7-aab-approver-id-shape).
+ *  3. The previous build (rolled back onto this schema) keeps only UUID-shaped template authors; the dropped editor of a
+ *     template never approves what it mints (the rule for every type: w7-aab-decider-rule).
  *  4. The approval list names a member whose stored id has upper-case letters.
  *  5. A NULL element in an author array hides no other author.
  */
@@ -19,6 +18,9 @@ import { dataOf, enforce, postableCompany, routes } from './r035-pr2.helpers';
 import { enforceInvoices, invoiceCompany, invoiceRoutes, plantInvoice } from './r035-pr4.helpers';
 import { cleanupPr6, enforceJournals, journalCompany, journalRoutes, journalRule, plantJournal } from './r035-pr6.helpers';
 import { asRole, decideFn, outcome, raiseFn, rebindFn, requestRow } from './r035-n1.helpers';
+import { allowCapitalUserIds } from './caseTwinIndex.helpers';
+
+allowCapitalUserIds();
 
 assertDisposable();
 const pool = new Pool({ connectionString: process.env.DATABASE_URL });
@@ -28,7 +30,7 @@ const users: string[] = [];
 const STAMP = Date.now();
 const BOT = `sage-import-bot-rv2-${STAMP}`;
 /** A member stored with upper-case letters, and a different user, no member, whose id is its lower-case spelling. */
-const MIXED = `Mixed-Rv2-${STAMP}`;
+const MIXED = crypto.randomUUID().toUpperCase();
 const LOWER = MIXED.toLowerCase();
 
 async function namedUser(id: string, first: string): Promise<void> {

@@ -5,8 +5,8 @@
  *
  *  1. Every column 1065 names is text / text[] (information_schema), and the defaults are '{}'::text[].
  *  2. A non-UUID session id writes and compares on each of the nine AP/AR tables' actor columns (vat_adjustments has
- *     been TEXT since 999w) and on approval_requests, through the real routes: it creates and edits a bill, raises its
- *     approval, decides another's, and approves a bill (approved_by), and is refused as an author of its own content.
+ *     been TEXT since 999w) and on approval_requests, through the real routes: it creates a bill, raises an approval and
+ *     books a bill whose approval another member decided (approved_by). It decides none (w7-aab-decider-rule).
  *  3. An upper-case spelling of a UUID maker is the maker: refused as an approver (RA001 in SQL, the route's
  *     contentAuthorRefusal in TypeScript), though the column stores the spelling it was given.
  *  4. The old colour (AAb part 1) runs on this schema: w7-aab-previous-release.int.test.ts.
@@ -16,11 +16,14 @@
  */
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { Pool } from 'pg';
+import { ID_MAY_NOT_DECIDE } from '@/modules/accounting/services/gl/approvalRank';
 import { assertDisposable } from './mfa-impersonation-postgres.helpers';
 import { createUser, plantBill, plantRule, sign } from './r035-approval.helpers';
 import { cleanupPr2, dataOf, enforce, messageOf, postableCompany, routes } from './r035-pr2.helpers';
 import { asRole, decideFn, outcome, rebindFn, requestRow } from './r035-n1.helpers';
-import { suspendCaseTwinIndex } from './caseTwinIndex.helpers';
+import { allowCapitalUserIds, suspendCaseTwinIndex } from './caseTwinIndex.helpers';
+
+allowCapitalUserIds();
 
 assertDisposable();
 const pool = new Pool({ connectionString: process.env.DATABASE_URL });
@@ -29,7 +32,7 @@ const tokens: Record<string, string> = {};
 const users: string[] = [];
 const BOT = `sage-import-bot-w7aab-${Date.now()}`;
 /** A sole member whose stored id has upper-case letters (no case twin): acts like anyone else (security round L2). */
-const MIXED = `Mixed-Bot-w7aab-${Date.now()}`;
+const MIXED = crypto.randomUUID().toUpperCase();
 
 const TEXT_COLUMNS: Record<string, string[]> = {
   supplier_invoices: ['created_by', 'approved_by'], supplier_payments: ['created_by', 'approved_by'],
@@ -132,28 +135,27 @@ describe('a non-UUID session id writes and compares (W20)', () => {
     }
   });
 
-  it('on approval_requests and the documents, through the routes: edit, raise, decide, approve; an author is refused', async () => {
+  it('on approval_requests and the documents, through the routes: edit, raise, approve the bill; deciding is refused', async () => {
     const c = await company([[a, 'owner'], [b, 'owner'], [BOT, 'owner']]);
     // The bot made the bill (created_by); b raised it: the bot may not approve it, a may.
     const own = await pendingFor(c, BOT, b);
     const refused = await routes(tokens).decide(pool, BOT, c, own.requestId);
     expect(refused.state.statusCode).toBe(403);
-    expect(messageOf(refused)).toMatch(/authored the content/);
+    expect(messageOf(refused)).toBe(ID_MAY_NOT_DECIDE);
     expect((await requestRow(pool, own.requestId))?.status).toBe('pending');
     const ok = await routes(tokens).decide(pool, a, c, own.requestId);
     expect(ok.state.statusCode).toBe(200);
     expect(await requestRow(pool, own.requestId)).toMatchObject({ status: 'approved', decided_by: a, requested_by: b });
-    // The bot raises a request (requested_by) and decides another's (decided_by), each stored as given.
+    // The bot raises a request (requested_by), stored as given.
     const second = await plantBill(pool, c, a);
     const raised = await routes(tokens).raise(BOT, c, second.id);
     expect(raised.state.statusCode).toBe(200);
     const reqId = dataOf<{ id: string }>(raised).id;
     expect(await requestRow(pool, reqId)).toMatchObject({ status: 'pending', requested_by: BOT });
     const third = await plantBill(pool, c, a);
-    const thirdReq = dataOf<{ id: string }>(await routes(tokens).raise(b, c, third.id)).id;
-    expect((await routes(tokens).decide(pool, BOT, c, thirdReq)).state.statusCode).toBe(200);
-    expect(await requestRow(pool, thirdReq)).toMatchObject({ status: 'approved', decided_by: BOT });
-    // The approved bill: the bot approves it (supplier_invoices.approved_by), found by an equality compare.
+    const thirdReq = dataOf<{ id: string }>(await routes(tokens).raise(a, c, third.id)).id;
+    expect((await routes(tokens).decide(pool, b, c, thirdReq)).state.statusCode).toBe(200);
+    // Its approval decided by `b`, the bill itself is booked by the bot (supplier_invoices.approved_by), found by an equality compare.
     const approved = await routes(tokens).approveBill(BOT, c, third.id);
     expect(approved.state.statusCode).toBe(200);
     const { rows } = await pool.query('SELECT id FROM supplier_invoices WHERE company_id = $1 AND approved_by = $2', [c, BOT]);

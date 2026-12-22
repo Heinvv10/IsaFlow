@@ -166,7 +166,7 @@ describeIfDb('VAT-gaps item 1: link a document to a posted journal', () => {
   // actor id that is not UUID-shaped (a Sage import bot, a legacy account)
   // fails to link at all.
   it('links and unlinks as a user whose id is a non-UUID string', async () => {
-    const botUserId = `sage-import-bot-${fx.tag}`;
+    const botUserId = `sage-import-bot-${fx.tag}`.toLowerCase(); // users.id is lower case (1065)
     await sql`INSERT INTO users (id, email, role, is_active) VALUES (${botUserId}, ${`${botUserId}@test.local`}, 'admin', true)`;
     try {
       const je = await manualVatJournal(30);
