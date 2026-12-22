@@ -139,3 +139,30 @@ describe('other formats', () => {
     expect([parsed.transactions.length, parsed.unchecked, parsed.checkNote]).toEqual([1, undefined, undefined]);
   });
 });
+
+describe('a cell longer than any figure is not read as one', () => {
+  const long = `1.00${'0'.repeat(60)}`;
+  it('refuses it as an amount', async () => {
+    expect(await refusal(withAmount(long), 'generic')).toContain('Line 2');
+  });
+  it('gives no verdict when it is a balance', async () => {
+    const parsed = await parse(j(G, `2026-12-01,A,-10.00,${long}`, '2026-12-02,B,-10.00,4990.00'), 'generic');
+    expect([parsed.unchecked, parsed.transactions.map((t) => t.balance)]).toEqual([true, [undefined, 4990]]);
+  });
+  it('leaves a footer with long text in the figure columns a footer', async () => {
+    const parsed = await parse(j(H, S1, S2, `End,of,${'x'.repeat(60)},${'1'.repeat(60)},`), 'standard_bank');
+    expect([parsed.transactions.length, parsed.unchecked]).toEqual([2, undefined]);
+  });
+});
+
+describe('what is reported once, and days that print no balance', () => {
+  it('reports a line with no amount once when the parser already reported it', async () => {
+    const parsed = await parse(j(F, '2026/12/01,A,-10.00,990.00,r', '2026/12/02,x,,,r'), 'fnb');
+    expect(parsed.errors.map((e) => e.row)).toEqual([3]);
+  });
+  const later = (last: string) => j(G, '2026-12-01,A,-10,990', '2026-12-02,C,-30,940', '2026-12-02,B,-20,970', '2026-12-03,D,-5,', `2026-12-04,E,-10,${last}`);
+  it('carries a reordered day\'s close over a day with no balance', async () => {
+    expect((await parse(later('925'), 'generic')).unchecked).toBe(true);
+    await refusal(later('920'), 'generic');
+  });
+});

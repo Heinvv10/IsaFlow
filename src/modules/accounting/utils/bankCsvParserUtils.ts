@@ -118,7 +118,7 @@ export function readBalanceCell(result: BankCsvParseResult, fields: string[], in
   const raw = fields[index]!;
   const cell = raw.trim().replace(/^["']|["']$/g, '').trim();
   if (cell === '' || cell === '-') return undefined; // a lone dash is how some exports print an empty cell
-  const value = PLAIN_NUMBER.test(cell) ? parseAmount(cell) : null;
+  const value = cell.length <= 40 && PLAIN_NUMBER.test(cell) ? parseAmount(cell) : null; // no balance is longer
   if (value === null) {
     result.balancesUnverifiable ??= `row ${row}: balance "${cell.slice(0, 30)}" is not a plain number`;
     return undefined;

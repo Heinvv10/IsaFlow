@@ -22,8 +22,10 @@ const TWO_ACCOUNTS = 'This file seems to hold more than one account. Import the 
 
 /** A plain number as the parsers read it in full. No part of it can match the same text two ways at length. */
 const PLAIN = /^[+-]?[\s\u00A0]*(?:(?:(?:\d{1,3}(?:[\s\u00A0,]\d{3})+|\d+)(?:\.\d{1,2}0*|,\d{2})?)|\.\d{1,2}0*)$/;
-/** A figure with more than two decimals. */
-const TOO_FINE = /^[+-]?[\s\u00A0]*[\d\s\u00A0,]*\d\.\d{2}\d*[1-9]\d*$/;
+/** A figure and its decimals. One class before the point, so there is one way to match. */
+const DECIMALS = /^[+\-\d\s\u00A0,]*\.(\d+)$/;
+/** No amount or balance is longer: such a cell is unreadable, and no pattern runs on it. */
+const LONGEST_FIGURE = 40;
 /** Looks like money, readable or not. */
 const MONEYISH = /^[\sRZA$()+.,-]*\d[\d\s.,()+-]*(?:dr|cr)?\.?$/i;
 const TOTAL_LINE = /^totals?\b/i;
@@ -31,10 +33,13 @@ const BALANCE_LINE = /^(?:(opening|closing|available) balance|(?:balance )?(brou
 const BALANCE_NAME = /balance|saldo/i;
 
 const refuse = (what: string): never => { throw new StatementNotImportableError(`${what} ${AGAIN}`); };
-const bare = (cell: string | undefined) => {
-  const text = (cell ?? '').replace(/^["']|["']$/g, '').trim();
+const bare = (cell = '') => {
+  if (cell.length > LONGEST_FIGURE) return cell;
+  const text = cell.replace(/^["']|["']$/g, '').trim();
   return text === '-' ? '' : text;
 };
+const fitsFigure = (text: string, pattern: RegExp) => text.length <= LONGEST_FIGURE && pattern.test(text);
+const tooFine = (text: string) => /[1-9]/.test(DECIMALS.exec(text)?.[1]?.slice(2) ?? '');
 const quoted = (text: string) => `"${text.slice(0, 30)}"`;
 
 /** The column whose header names it as a balance; null when the file has none, or the layout reads another column. */
@@ -63,7 +68,7 @@ function namesMatch(read: CsvRead): boolean {
 
 function checkAmountCells(read: CsvRead, fields: string[], line: number): void {
   const cells = read.amountColumns.map((c) => bare(fields[c]));
-  const bad = cells.find((c) => c !== '' && !PLAIN.test(c));
+  const bad = cells.find((c) => c !== '' && !fitsFigure(c, PLAIN));
   if (bad !== undefined) refuse(`Line ${line}: the amount ${quoted(bad)} is not a plain number.`);
   if (cells.length < 2) return;
   const [debit, credit] = cells.map((c) => parseAmount(c) ?? 0);
@@ -92,8 +97,8 @@ function readLines(result: BankCsvParseResult, read: CsvRead, csv: string, colum
   const balanceOf = (fields: string[], line: number): number | null => {
     const cell = column === null ? '' : bare(fields[column]);
     if (cell === '') return null;
-    if (PLAIN.test(cell)) return toCents(parseAmount(cell));
-    if (TOO_FINE.test(cell)) refuse(`Line ${line}: the balance ${quoted(cell)} has more than two decimals.`);
+    if (fitsFigure(cell, PLAIN)) return toCents(parseAmount(cell));
+    if (cell.length <= LONGEST_FIGURE && tooFine(cell)) refuse(`Line ${line}: the balance ${quoted(cell)} has more than two decimals.`);
     found.unreadable = true;
     return null;
   };
@@ -133,7 +138,7 @@ function readLines(result: BankCsvParseResult, read: CsvRead, csv: string, colum
     }
     if (i < read.header) { // titles and summaries above the header
       if (error !== undefined && fields.length >= read.minCells
-        && (date !== null || read.amountColumns.some((c) => MONEYISH.test(fields[c] ?? '')))) refuse(unread);
+        && (date !== null || read.amountColumns.some((c) => fitsFigure(fields[c] ?? '', MONEYISH)))) refuse(unread);
       return;
     }
     const label = fields.map((c) => BALANCE_LINE.exec(c)).find(Boolean);
@@ -146,7 +151,7 @@ function readLines(result: BankCsvParseResult, read: CsvRead, csv: string, colum
         (kind === 'opening' || kind === 'brought' ? found.opening : found.closing).push(balance);
       } else if (!fields.some((c) => TOTAL_LINE.test(c))) {
         const figures = [...read.amountColumns, ...(read.balanceColumn === null ? [] : [read.balanceColumn]), ...(column === null ? [] : [column])];
-        if (oddQuote || figures.some((c) => MONEYISH.test(bare(fields[c])))) refuse(unread);
+        if (oddQuote || figures.some((c) => fitsFigure(bare(fields[c]), MONEYISH))) refuse(unread);
       }
       return;
     }
@@ -179,7 +184,8 @@ function walk(order: Entry[], sign: number) {
 
 /** Each day as one step, in any order within the day: -1 when the days join, else where the first day that does not starts. */
 function failingDay(order: Entry[], sign: number): number {
-  let closes: number[] | null = null; // what the day before can have closed at
+  let closes: Set<number> | null = null; // what the last day that printed could have closed at
+  let moved = 0; // cents since then
   for (let start = 0, end = 0; start < order.length; start = end) {
     let sum = 0;
     let gaps = false;
@@ -190,14 +196,14 @@ function failingDay(order: Entry[], sign: number): number {
       if (balance === null) gaps = true;
       else printed.add(balance);
     }
-    let next: number[] | null = closes === null ? null : closes.map((c) => c + sign * sum);
-    if (printed.size > 0) {
-      const met: number[] = next === null ? [...printed] : next.filter((c) => printed.has(c));
-      if (next === null) next = gaps ? null : met;
-      else if (met.length > 0) next = met;
-      else if (!gaps) return start; // with a blank balance, the day's close may be one that is not printed
-    }
-    closes = next;
+    moved += sign * sum;
+    if (printed.size === 0) continue;
+    // Per day, work in proportion to that day's lines, whatever the size of `closes`.
+    const met: number[] = closes === null ? [] : [...printed].map((b) => b - moved).filter((c) => closes!.has(c));
+    if (met.length > 0) closes = new Set(met);
+    else if (closes === null) {
+      if (!gaps) { closes = printed; moved = 0; }
+    } else if (!gaps) return start; // with a blank balance, the day's close may be one that is not printed
   }
   return -1;
 }
@@ -221,9 +227,10 @@ export function checkStatementAmounts(result: BankCsvParseResult, csv = ''): Ver
   if (result.transactions.length === 0 && noAmount.size === 0) return {}; // an empty period: nothing to check
 
   const dropped = new Set([...noAmount.values()]);
+  const reported = new Set(result.errors.map((e) => e.row));
   const rows: Verdict = noAmount.size === 0 ? {} : {
     transactions: result.transactions.filter((_, k) => !dropped.has(k)),
-    errors: [...result.errors, ...[...noAmount.keys()].filter((i) => !result.errors.some((e) => e.row === i + 1))
+    errors: [...result.errors, ...[...noAmount.keys()].filter((i) => !reported.has(i + 1))
       .map((i) => ({ row: i + 1, error: 'No amount' }))],
   };
   if (rows.transactions?.length === 0 && result.transactions.length > 0) refuse('No line in this file has an amount.');
