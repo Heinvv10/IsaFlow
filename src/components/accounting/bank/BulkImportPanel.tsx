@@ -13,7 +13,7 @@ import { runWithConcurrency } from '@/lib/bulkUpload/concurrencyQueue';
 import { findCrossFileDuplicates } from '@/lib/bulkUpload/crossFileDedup';
 import { BankAccountSelector, type BankAccountOption } from './BankAccountSelector';
 import { allImported, BulkImportFileRow, type BulkImportRowState } from './BulkImportFileRow';
-import { ALL_IMPORTED_LINE, uncheckedLine, type BulkPreviewResponse } from './bulkImportTypes';
+import { allImportedLine, uncheckedLine, type BulkPreviewResponse } from './bulkImportTypes';
 import { localISODate } from '@/lib/dateUtils';
 import { commitStatement, type DroppedPickLine } from './commitStatement';
 import { warningMessages } from '@/lib/warningMessages';
@@ -164,7 +164,8 @@ export function BulkImportPanel({ initialAccountId }: { initialAccountId?: strin
         duplicatesVsDb: data.duplicatesVsDb,
         dateRange: data.dateRange,
         // A file with nothing new says only that; an unchecked one has its comparison in place of the note.
-        importNotes: allImported(data) ? [ALL_IMPORTED_LINE] : data.uncheckedFile ? undefined : data.notes,
+        importNotes: allImported(data) ? [allImportedLine(data.totalParsed, data.warnings?.length ?? 0)] : data.uncheckedFile ? undefined : data.notes,
+        unreadLines: allImported(data) && data.warnings?.length ? data.warnings : undefined,
         compareNote: data.uncheckedFile && !allImported(data) ? uncheckedLine(data.uncheckedFile, data.duplicatesVsDb) : undefined,
         // Stash hashes on a non-rendered field via index by row id.
         ...(data.rowHashes ? { _rowHashes: data.rowHashes } as unknown as Partial<BulkImportRowState> : {}),
@@ -174,7 +175,9 @@ export function BulkImportPanel({ initialAccountId }: { initialAccountId?: strin
   }
 
   function markPreviewFailed(rowId: string, err: unknown) {
-    setRows(prev => prev.map(r => r.id === rowId ? { ...r, phase: 'previewed', accountMatch: 'parse_error', errorMessage: apiErrorMessage(err, 'Could not preview this file - try again') } : r));
+    // Nothing an earlier reading of the file said stands beside the failure.
+    const cleared = { totalParsed: undefined, duplicatesVsDb: undefined, importNotes: undefined, compareNote: undefined, unreadLines: undefined };
+    setRows(prev => prev.map(r => r.id === rowId ? { ...r, ...cleared, phase: 'previewed', accountMatch: 'parse_error', errorMessage: apiErrorMessage(err, 'Could not preview this file - try again') } : r));
   }
 
   function annotateCrossFileDedup(currentRows: BulkImportRowState[]): BulkImportRowState[] {

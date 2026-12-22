@@ -42,6 +42,8 @@ export interface BulkImportRowState {
   importNotes?: string[];
   /** What to compare before importing a file that could not be checked. */
   compareNote?: string;
+  /** The preview's unreadable lines, shown when the file has nothing new. */
+  unreadLines?: string[];
 }
 
 /** Every line of the file is in the account already, so there is nothing to import. */
@@ -88,7 +90,7 @@ function StatusPill({ row }: { row: BulkImportRowState }) {
     return <Pill icon={<AlertCircle className="h-3 w-3" />} text="Failed" tone="danger" />;
   }
   if (allImported(row)) {
-    return <Pill icon={<AlertTriangle className="h-3 w-3" />} text="Already imported" tone="warn" />;
+    return <Pill icon={<AlertTriangle className="h-3 w-3" />} text={row.unreadLines ? 'Nothing new' : 'Already imported'} tone="warn" />;
   }
   // previewed → derive from accountMatch
   switch (row.accountMatch) {
@@ -128,7 +130,8 @@ function Pill({ icon, text, tone }: {
 export function BulkImportFileRow({ row, onRemove, onRetry }: BulkImportFileRowProps) {
   const isTerminalSuccess = row.phase === 'imported' || row.phase === 'skipped';
   const showRemove = !isTerminalSuccess && row.phase !== 'previewing' && row.phase !== 'committing';
-  const showRetry = row.phase === 'failed' || row.accountMatch === 'parse_error';
+  const checkAgain = row.phase === 'previewed' && allImported(row); // the stored lines may have changed since
+  const showRetry = row.phase === 'failed' || row.accountMatch === 'parse_error' || checkAgain;
 
   return (
     <li className="flex flex-col gap-2 rounded-lg border border-[var(--ff-border)] bg-[var(--ff-bg-secondary)] px-3 py-2.5">
@@ -154,7 +157,8 @@ export function BulkImportFileRow({ row, onRemove, onRetry }: BulkImportFileRowP
               type="button"
               onClick={() => onRetry(row.id)}
               className="rounded p-1 text-[var(--ff-text-muted)] hover:bg-[var(--ff-bg-tertiary)] hover:text-[var(--ff-text-primary)]"
-              aria-label="Retry parse"
+              aria-label={checkAgain ? 'Check again' : 'Retry parse'}
+              title={checkAgain ? 'Check again' : undefined}
             >
               <RotateCw className="h-3.5 w-3.5" />
             </button>
@@ -201,6 +205,7 @@ export function BulkImportFileRow({ row, onRemove, onRetry }: BulkImportFileRowP
         </div>
       )}
       {row.importWarnings && <ImportWarningsNote warnings={row.importWarnings} />}
+      {row.unreadLines && <ImportWarningsNote warnings={row.unreadLines} heading="Lines that could not be read" />}
       {row.importNotes?.map((note) => <p key={note} role="status" className="pl-6 text-xs text-[var(--ff-text-muted)]">{note}</p>)}
       {row.droppedPicks && <DroppedPicksList lines={row.droppedPicks} />}
 

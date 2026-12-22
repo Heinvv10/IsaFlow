@@ -21,7 +21,12 @@ export interface BulkPreviewResponse {
   uncheckedFile?: FileTotals;
 }
 
-export const ALL_IMPORTED_LINE = 'All lines in this file are already imported.';
+/** What a file with nothing new says. `unread`: its lines the preview could not read, which the file may still hold. */
+export const allImportedLine = (readable: number, unread: number) => {
+  if (unread === 0) return 'All lines in this file are already imported.';
+  const stored = readable === 1 ? 'The line that could be read is' : `The ${readable} lines that could be read are`;
+  return `${stored} already imported. ${unread} ${unread === 1 ? 'line' : 'lines'} could not be read.`;
+};
 
 /** The preview's line for such a file. `alreadyImported`: the file's lines the account holds, left out of the totals. */
 export const uncheckedLine = ({ newLines, totalIn, totalOut }: FileTotals, alreadyImported: number) => {
