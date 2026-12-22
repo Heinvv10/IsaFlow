@@ -9,7 +9,7 @@
  *     approval, decides another's, and approves a bill (approved_by), and is refused as an author of its own content.
  *  3. An upper-case spelling of a UUID maker is the maker: refused as an approver (RA001 in SQL, the route's
  *     contentAuthorRefusal in TypeScript), though the column stores the spelling it was given.
- *  4. The old colour (AAb part 1) runs on this schema: its exact author-array statements and the uuid[] overload.
+ *  4. The old colour (AAb part 1) runs on this schema: w7-aab-previous-release.int.test.ts.
  *  5. A stored requester is canonical (lower-case): rebind lowers a mixed-case requester, refuses an id the company
  *     holds under two spellings (RA009, as raise does), and the insert guard refuses a requester that is not exactly
  *     lower(subject). A SOLE member stored with upper-case letters is no twin: it raises, rebinds and decides.
@@ -174,37 +174,6 @@ describe('an upper-case spelling of a UUID maker is the maker (AAa breaker input
     expect(messageOf(route)).toMatch(/authored the content/);
     expect((await requestRow(pool, f.requestId))?.status).toBe('pending');
     expect((await routes(tokens).decide(pool, a, c, f.requestId)).state.statusCode).toBe(200);
-  });
-});
-
-describe('the old colour (AAb part 1) runs on this schema', () => {
-  it("its author-array statements, verbatim, and the uuid[] overload a practice copy calls", async () => {
-    const c = await company([[a, 'owner']]);
-    const client = await pool.connect();
-    try {
-      await client.query('BEGIN');
-      const supplier = (await client.query("INSERT INTO suppliers(company_id,name) VALUES($1,'aab old') RETURNING id", [c])).rows[0].id;
-      // supplierPaymentAuthors.recordBankDetailsSetter (part 1), a re-point then an append.
-      for (const [repointed, by] of [[true, a], [false, m]] as const) {
-        await client.query(`UPDATE suppliers SET bank_details_setters = approval_add_author(CASE WHEN $1 THEN NULL ELSE bank_details_setters END,
-          $2::UUID) WHERE id = $3::UUID AND company_id = $4::UUID`, [repointed, by, supplier, c]);
-      }
-      expect((await client.query('SELECT bank_details_setters AS s FROM suppliers WHERE id = $1', [supplier])).rows[0].s).toEqual([a, m]);
-      // supplierInvoiceContentEditor / manualJournalApproval (part 1): approval_add_author(col, $1::UUID).
-      const bill = await plantBill(client, c, a);
-      await client.query('UPDATE supplier_invoices SET content_authors = approval_add_author(content_authors, $1::UUID) WHERE id = $2', [m, bill.id]);
-      expect((await client.query('SELECT content_authors AS s FROM supplier_invoices WHERE id = $1', [bill.id])).rows[0].s).toEqual([m]);
-      // recurringInvoiceService (part 1): ARRAY[$1::UUID] into content_authors; practiceTimeEntryWorkflow: the uuid[] overload.
-      const r = await client.query(`SELECT ARRAY[$1::UUID]::text[] AS lit, approval_add_author($2::UUID[], $1::UUID)::text[] AS copy`, [a, `{${m}}`]);
-      expect(r.rows[0]).toEqual({ lit: [a], copy: [m, a] });
-      // customerInvoiceUpstreamAuthors / manualJournalAuthors (part 1): the author read as lower-case text.
-      const read = await client.query(`SELECT lower(x) AS author FROM suppliers s, unnest(s.bank_details_setters::TEXT[] || ARRAY[NULL::text]) x
-        WHERE s.id = $1 AND x ~* '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'`, [supplier]);
-      expect(read.rows.map((x) => x.author).sort()).toEqual([a, m].sort());
-    } finally {
-      await client.query('ROLLBACK');
-      client.release();
-    }
   });
 });
 

@@ -5,7 +5,8 @@
  *     differs from a member's only in case is not that member.
  *  2. A sole approver stored with upper-case letters approves their own request: the audit row names their stored id.
  *  3. The previous build (rolled back onto this schema) keeps only UUID-shaped template authors, so a decider whose id
- *     is not UUID-shaped never approves a customer invoice or a manual journal, the two documents a template mints.
+ *     is not UUID-shaped never approves a customer invoice or a manual journal, the two documents a template mints (the
+ *     whole list of such types: w7-aab-approver-id-shape).
  *  4. The approval list names a member whose stored id has upper-case letters.
  *  5. A NULL element in an author array hides no other author.
  */

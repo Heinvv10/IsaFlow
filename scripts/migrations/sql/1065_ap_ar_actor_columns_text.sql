@@ -16,7 +16,8 @@
 --     refuse a non-UUID maker.
 -- Functions: approval_add_author gains (text[], text) and (text[], uuid); the (uuid[], uuid) original stays for the old
 -- colour. approval_document_authors, its _pre_payroll_951 branch and approval_supplier_payment_authors return text[]
--- (DROP + CREATE: a return type cannot be replaced; grants restored as they were). raise / rebind / decide (SECURITY
+-- (DROP + CREATE: a return type cannot be replaced). They are granted to app_user and revoked from PUBLIC: for
+-- approval_supplier_payment_authors that is tighter than before (PUBLIC could execute it). raise / rebind / decide (SECURITY
 -- DEFINER, 930 rows re-registered below) write the actor as text; decide compares the stored requester, past
 -- requesters and authors lowered (AAa breaker input a: rows written before this are lower-case uuid text, and a mixed-
 -- case id must not slip past authors.has). raise and rebind store the requester lowered (872's uuid cast did) and
@@ -28,8 +29,8 @@
 -- approval_company_other_members (a definer, re-registered), approval_roster_snapshot and decide. So a sole member
 -- stored with an upper-case letter acts, and a user whose id differs from a member's only in case is not that member.
 -- Case is folded only to compare people (requester, past requesters, authors, setters). decide writes the member's
--- stored id to audit_log (which references users.id), and refuses an approval of a customer invoice or manual journal
--- by an id that is not UUID-shaped (see there). 876's verification guard and 881's switch-on baseline match a setter
+-- stored id to audit_log (which references users.id), and refuses an approval of a customer invoice, manual journal,
+-- supplier payment or payment batch by an id that is not UUID-shaped (see there). 876's verification guard and 881's switch-on baseline match a setter
 -- by lower(). approval_list_member_name (new) names the lower-case requester / decider of a mixed-case member.
 -- company_users gains a unique index on (company_id, lower(user_id)) (the migration halts first if twins exist), and
 -- approval_add_author(text[], text) appends an id lowered, so author and setter arrays hold one spelling per person.
@@ -41,10 +42,12 @@
 --
 -- OLD COLOUR = AAb part 1 (#1970, LIVE before this is queued): every actor write binds untyped, compares col::text, reads
 -- the arrays ::text[] and stamps through approval_add_author(col, $1::UUID) (the (text[], uuid) overload) or a NULL-or-
--- column CASE; proved on this schema in tests/integration/w7-aab-actor-columns-text.int.test.ts ('old colour' tests).
+-- column CASE; proved on this schema in tests/integration/w7-aab-previous-release.int.test.ts.
 --
 -- LOCKS: ACCESS EXCLUSIVE on each table while it is rewritten (a type change rewrites); all locked up front in one
--- LOCK, alphabetical, under a 5 s lock_timeout, so a contended table aborts the whole migration before any ALTER.
+-- LOCK, alphabetical, before any ALTER. The 5 s lock_timeout applies to each table's wait separately, and the tables
+-- already locked stay locked meanwhile: a wait over 5 s on one table aborts the whole migration, but shorter waits add
+-- up, so the first tables can be blocked for up to about 5 s per table still to lock (18 here, then company_users).
 -- Rewrite time measured on a dev-sized clone (PR body).
 --
 -- Rollback: code only (scripts/rollback-deploy.sh); the previous release (AAb part 1) runs on this schema. The columns
@@ -198,7 +201,7 @@ $$;
 GRANT EXECUTE ON FUNCTION public.approval_add_author(pg_catalog.text[], pg_catalog.text) TO app_user;
 GRANT EXECUTE ON FUNCTION public.approval_add_author(pg_catalog.text[], pg_catalog.uuid) TO app_user;
 
--- Return types change: dropped and re-created (bodies 923 / 951 / 999w, on text), grants as they were.
+-- Return types change: dropped and re-created (bodies 923 / 951 / 999w, on text); grants below (see the header).
 -- The three call one another in a cycle (supplier payment -> document authors -> pre-951 -> supplier payment), so their
 -- bodies are checked at first call, not at CREATE; the integration suite calls every branch.
 SET LOCAL check_function_bodies = off;
@@ -813,6 +816,17 @@ BEGIN
     v_enforced := EXISTS (SELECT 1 FROM public.approval_enforcement ae
                           WHERE ae.company_id = v_row.company_id AND ae.document_type = v_row.document_type);
 
+    -- These types read an author column that is still uuid, or that this release or the previous one (which runs on this
+    -- schema too) may fill with an id other than the maker's own when that id is not UUID-shaped. So such an id approves
+    -- none of them, its own request included, as before 1065; it may still reject. The list is derived and pinned by
+    -- tests/unit/guards/approvalMakerIdCensus.test.ts.
+    IF p_decision = 'approved'
+       AND v_row.document_type IN ('customer_invoice', 'manual_journal', 'payment_batch', 'supplier_payment')
+       AND v_decided_by !~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' THEN
+      RAISE EXCEPTION 'This account cannot approve a customer invoice, a journal or a supplier payment; another member must approve it.'
+        USING ERRCODE = 'RA002';
+    END IF;
+
     -- contentAuthorRefusal: an author of the content never approves.
     IF p_decision = 'approved' AND NOT v_is_self THEN
       v_live_authors := public.approval_document_authors(v_row.company_id, v_row.document_type, v_row.document_id);
@@ -824,15 +838,6 @@ BEGIN
       ELSIF EXISTS (SELECT 1 FROM pg_catalog.unnest(v_live_authors || COALESCE(v_row.content_authors, '{}'::pg_catalog.text[])) x(id)
                    WHERE pg_catalog.lower(x.id) = v_decided_by) THEN
         RAISE EXCEPTION 'You cannot approve this request: you authored the content it covers.' USING ERRCODE = 'RA001';
-      END IF;
-      -- A customer invoice or manual journal may be minted from a template, and the previous release (this schema,
-      -- rolled back to) keeps only UUID-shaped template authors: an editor with another kind of id is then missing from
-      -- the authors, on documents that outlive the rollback. Such an id approves neither (it could approve nothing
-      -- before 1065). The pattern is that release's own filter.
-      IF v_row.document_type IN ('customer_invoice', 'manual_journal')
-         AND v_decided_by !~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' THEN
-        RAISE EXCEPTION 'This account cannot approve a customer invoice or a journal; another member must approve it.'
-          USING ERRCODE = 'RA002';
       END IF;
     END IF;
 
