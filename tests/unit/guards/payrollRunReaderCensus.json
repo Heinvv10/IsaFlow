@@ -407,7 +407,7 @@
    {"line":47,"text":"SELECT 1 FROM payroll_employee_components nxt","class":"S","owner":"FQc","why":"FQc converted (R, F2), moved from payrollComponentService (FW2 round 1): once-offs from the run's first day (periodStart), read on its last day; a monthly run reads its month"}
   ],
   "src/modules/accounting/services/payroll/directiveSlotTaken.ts": [
-   {"line":53,"text":"FROM payroll_run_headers h","class":"S","owner":"FQb1","why":"FW2 round 1: other non-cancelled weekly/fortnightly runs' directive lines in one tax year, by pay date (run_date, else period_end); slot judged per run"}
+   {"line":59,"text":"FROM payroll_run_headers h","class":"S","owner":"FQb1","why":"FW2 round 1: other non-cancelled weekly/fortnightly runs' directive lines in one tax year, by pay date (run_date, else period_end); slot judged per run"}
   ],
   "src/modules/accounting/services/payroll/vehicleSlotHeld.ts": [
    {"line":55,"text":"FROM payroll_run_headers h","class":"S","owner":"FQb1","why":"FW1 round 3: other non-cancelled weekly/fortnightly runs' vehicle lines in one tax year, by pay date (run_date, else period_end); slot judged per run"}

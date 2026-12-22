@@ -1,13 +1,11 @@
 /**
- * Wave 7 FW2, on real Postgres: a weekly or fortnightly IRP3(c) tax year totals twelve monthly amounts whatever its pay
- * days (coordinator ruling, review round 1). A line withholds C(min(k, P)) - C(min(p, P)): k its pay date's slot, p the
- * slot of the employee's latest earlier non-cancelled line under the same directive in the tax year, or k - 1 without
- * one. R2 500 a month is R30 000.00 a year. Every run is costed by calculatePayrollRun, in pay-date order:
- *  - the pay day moves at the year's end so a slot is skipped (weekly 52, fortnightly 26) or falls twice; both directions;
- *  - recalculating older runs, once later ones exist, leaves each line and the year as they were;
- *  - an earlier line counts only under the same directive, in the same tax year, on a run that is not cancelled, and of
- *    the same employee (two weekly employees with a directive each on the same runs).
- * Each case runs in its own transaction and rolls back (w6-fqb1.helpers twoRunsInMonth).
+ * Wave 7 FW2, on real Postgres: the pay-day slots a weekly or fortnightly IRP3(c) line covers (coordinator ruling, review
+ * round 1 as revised; directiveSlotTaken.ts). A line covers its own pay date's slot k and any slot after its immediately
+ * preceding period's slot, less every slot another line covers, and withholds C(s) - C(s - 1) for each. R2 500 a month:
+ *  - a year paid in every period is R30 000.00 when the pay day moves so a slot is skipped or falls twice, both frequencies;
+ *  - a week calculated late, a repeated slot in either order, a period without a line, a cancelled run, a stored line
+ *    without slots, a line capped at its cash, and the employee's, directive's and tax year's own lines only.
+ * Every run is costed by calculatePayrollRun. Each case runs in its own transaction and rolls back (w6-fqb1.helpers).
  */
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { Pool, type PoolClient } from 'pg';
@@ -43,15 +41,34 @@ const payeOf = async (id: string, employee: string) => Number((await c.query(
 const directive = (employee: string, amount: number, effective: string, expiry: string | null) => insertDirective(
   c as unknown as Pool, A.company, employee, { type: 'fixed_amount', amount, effective, expiry });
 
-/** Pay days `count` from `first`, then one more run for `last`'s days: the year the reviewer totalled. */
+/** What a line withheld and the slots it stored. */
+async function lineOf(id: string, employee: string): Promise<{ paye: number; slots: number[] | null }> {
+  const r = (await c.query(
+    `SELECT paye::float8 AS paye, (SELECT v->'directive'->'slots' FROM jsonb_array_elements(validation_results) v
+       WHERE v->>'code' = 'PAYE_OUTSIDE_TABLES') AS slots
+       FROM payroll_run_lines WHERE run_id = $1 AND employee_id = $2`, [id, employee])).rows[0];
+  return { paye: Number(r.paye), slots: r.slots ?? null };
+}
+const calc = async (id: string): Promise<string> => { await calculatePayrollRun(id, A.company); return id; };
+/** The Monday to Sunday week ending `sunday`, paid that day or on `payDate`. */
+const week = (sunday: string, payDate = sunday) => run('weekly', payDate, [plus(sunday, -6), sunday]);
+/** One case: `big` (R6 000 a week) under a directive from 1 March 2026, and `young` (R1 500). */
+const inCase = <T>(amount: number | null, fn: (p: { big: string; young: string }) => Promise<T>): Promise<T> =>
+  twoRunsInMonth(pool, A, async (cl) => { c = cl; }, async () => {
+    const people = await seedWeekly(c, A);
+    if (amount != null) await directive(people.big, amount, '2026-03-01', null);
+    return fn(people);
+  });
+
+/** Pay days `count` from `first`, then the next period, paid on `last.payDate`: the year the reviewer totalled. */
 interface Year { frequency: Frequency; first: string; count: number; last: { payDate: string; days: [string, string] } }
 const YEARS: Array<[string, Year]> = [
   ['weekly, slot 52 skipped (51 Mondays, then Sunday 28 February)',
-    { frequency: 'weekly', first: '2026-03-02', count: 51, last: { payDate: '2027-02-28', days: ['2027-02-22', '2027-02-28'] } }],
+    { frequency: 'weekly', first: '2026-03-02', count: 51, last: { payDate: '2027-02-28', days: ['2027-02-16', '2027-02-22'] } }],
   ['weekly, slot 52 twice (52 Sundays, then Monday 22 February)',
     { frequency: 'weekly', first: '2026-03-01', count: 52, last: { payDate: '2027-02-22', days: ['2027-02-22', '2027-02-28'] } }],
   ['fortnightly, slot 26 skipped (25 Saturdays, then Sunday 28 February)',
-    { frequency: 'fortnightly', first: '2026-03-14', count: 25, last: { payDate: '2027-02-28', days: ['2027-02-15', '2027-02-28'] } }],
+    { frequency: 'fortnightly', first: '2026-03-14', count: 25, last: { payDate: '2027-02-28', days: ['2027-02-14', '2027-02-27'] } }],
   ['fortnightly, slot 26 twice (26 Sundays, then Monday 15 February)',
     { frequency: 'fortnightly', first: '2026-03-01', count: 26, last: { payDate: '2027-02-15', days: ['2027-02-15', '2027-02-28'] } }],
 ];
@@ -70,50 +87,102 @@ describe('FW2: an IRP3(c) tax year on weekly and fortnightly runs', () => {
       const lines = async () => Promise.all(runs.map((id) => payeOf(id, big)));
       const first = await lines();
       for (const i of [0, 9, y.count - 1]) await calculatePayrollRun(runs[i]!, A.company);
-      return { first, again: await lines() };
+      return { first, again: await lines(), last: (await lineOf(runs.at(-1)!, big)).slots };
     });
     expect(cents(got.first.reduce((a, b) => a + b, 0))).toBe(30000);
     expect(got.again).toEqual(got.first);
+    const P = y.frequency === 'weekly' ? 52 : 26;
+    expect(got.last).toEqual(y.count === P ? [] : [P]);
   }, 300_000);
 
-  it('an earlier line counts only for its own employee and directive, in its own tax year, on a run not cancelled', async () => {
-    const got = await twoRunsInMonth(pool, A, async (cl) => { c = cl; }, async () => {
-      const { big, young } = await seedWeekly(c, A);
-      // The last week of 2025/26 under its own directive; then D1 to 30 June and D2 from 1 July.
+  // C(x) = round2(30 000 x / 52). Slot 10 is Sunday 3 May to Saturday 9 May 2026, slot 11 from 10 May, slot 12 from 17 May.
+  const [S10, S11, S12] = [{ paye: 576.92, slots: [10] }, { paye: 576.92, slots: [11] }, { paye: 576.93, slots: [12] }];
+  const NIL = { paye: 0, slots: [] };
+
+  it.each([[[0, 1, 2]], [[0, 2, 1]]])('three weeks calculated in the order %j: each covers its own slot, recalculated in any order', async (order) => {
+    const got = await inCase(2500, async ({ big }) => {
+      const weeks = [await week('2026-05-03'), await week('2026-05-10'), await week('2026-05-17')];
+      const seen: unknown[] = [];
+      for (const turn of [order, [0, 1, 2], [2, 1, 0]]) {
+        for (const i of turn) await calc(weeks[i]!);
+        seen.push(await Promise.all(weeks.map((id) => lineOf(id, big))));
+      }
+      return seen;
+    });
+    expect(got).toEqual([[S10, S11, S12], [S10, S11, S12], [S10, S11, S12]]);
+  }, 120_000);
+
+  it.each([['the earlier week first', [0, 1], [S11, NIL]], ['the later week first', [1, 0], [NIL, S11]]] as const)(
+    'two weeks paid in slot 11, %s: one line covers it, whichever is recalculated', async (_name, order, expected) => {
+      const got = await inCase(2500, async ({ big }) => {
+        const weeks = [await week('2026-05-10'), await week('2026-05-17', '2026-05-11')];
+        const seen: unknown[] = [];
+        for (const turn of [order, [0], [1], [1], [0]]) {
+          for (const i of turn) await calc(weeks[i]!);
+          seen.push(await Promise.all(weeks.map((id) => lineOf(id, big))));
+        }
+        return seen;
+      });
+      expect(got).toEqual(Array.from({ length: 5 }, () => expected));
+    }, 120_000);
+
+  it('a period without a line is not caught up, even when the pay day moved after it; another employee paid in it is', async () => {
+    const got = await inCase(2500, async ({ big, young }) => {
+      await directive(young, 1000, '2026-03-01', null);
+      await calc(await week('2026-05-03'));
+      const absent = await calc(await week('2026-05-10'));
+      await c.query('DELETE FROM payroll_run_lines WHERE run_id = $1 AND employee_id = $2', [absent, big]);
+      const moved = await calc(await week('2026-05-17', '2026-05-24')); // slot 13
+      const next = await calc(await week('2026-05-24', '2026-05-31')); // slot 14
+      return [await lineOf(moved, big), await lineOf(next, big), await lineOf(moved, young)];
+    });
+    // big: slots 11 and 12 stay uncovered. young, R1 000 a month: C(13) - C(11) = 3 000.00 - 2 538.46.
+    expect(got).toEqual([{ paye: 576.92, slots: [13] }, { paye: 576.92, slots: [14] }, { paye: 461.54, slots: [12, 13] }]);
+  }, 120_000);
+
+  it('a cancelled run frees its slots', async () => {
+    const got = await inCase(2500, async ({ big }) => {
+      const first = await calc(await week('2026-05-10'));
+      await c.query("UPDATE payroll_run_headers SET status = 'cancelled' WHERE id = $1", [first]);
+      const next = await calc(await week('2026-05-17', '2026-05-11')); // slot 11 again
+      return [await lineOf(first, big), await lineOf(next, big)];
+    });
+    expect(got).toEqual([S11, S11]);
+  }, 120_000);
+
+  it('a stored line without slots covers its own pay date\'s slot', async () => {
+    const got = await inCase(2500, async ({ big }) => {
+      const old = await calc(await week('2026-05-10'));
+      await c.query(
+        `UPDATE payroll_run_lines SET validation_results = (SELECT jsonb_agg(v #- '{directive,slots}') FROM jsonb_array_elements(validation_results) v)
+          WHERE run_id = $1`, [old]);
+      const repeat = await calc(await week('2026-05-17', '2026-05-11')); // slot 11 again
+      const skip = await calc(await week('2026-05-24')); // slot 13, after a period paid in slot 11
+      return [await lineOf(old, big), await lineOf(repeat, big), await lineOf(skip, big)];
+    });
+    expect(got).toEqual([{ paye: 576.92, slots: null }, NIL, { paye: 1153.85, slots: [12, 13] }]);
+  }, 120_000);
+
+  it('a line capped at the cash it pays still covers its slots', async () => {
+    const got = await inCase(60_000, async ({ big }) => {
+      const capped = await calc(await week('2026-05-10'));
+      return [await lineOf(capped, big), await lineOf(await calc(await week('2026-05-17', '2026-05-11')), big)];
+    });
+    expect(got).toEqual([{ paye: 5940, slots: [11] }, NIL]); // R6 000 less R60 UIF; one slot of R60 000 a month is R13 846.15
+  }, 120_000);
+
+  it('only lines under the same directive and in the same tax year count', async () => {
+    const got = await inCase(null, async ({ big }) => {
       await directive(big, 2500, '2025-03-01', '2026-02-28');
       await directive(big, 2500, '2026-03-01', '2026-06-30');
       await directive(big, 5000, '2026-07-01', null);
-      const at = async (payDate: string) => { const id = await run('weekly', payDate); await calculatePayrollRun(id, A.company); return id; };
-      const lastYear = await at('2026-02-20');
-      const march = await at('2026-03-13');
-      // Paid 26 June (slot 17) after 5 June (slot 14): slots 15, 16 and 17.
-      const june5 = await at('2026-06-05');
-      await directive(young, 1000, '2026-06-06', null);
-      const june12 = await at('2026-06-12');
-      const cancelledJune12 = await payeOf(june12, big);
-      await c.query("UPDATE payroll_run_headers SET status = 'cancelled' WHERE id = $1", [june12]);
-      const june26 = await at('2026-06-26');
-      // The first line under D2, paid 17 July (slot 20): its own slot alone.
-      const july17 = await at('2026-07-17');
-      // Slot 21 skipped for both employees: each catches up from its own last line, under its own directive.
-      const july31 = await at('2026-07-31');
-      return {
-        lastYear: await payeOf(lastYear, big), march: await payeOf(march, big), june5: await payeOf(june5, big), cancelledJune12,
-        june26: await payeOf(june26, big), july17: await payeOf(july17, big), youngJune26: await payeOf(june26, young),
-        july31: [await payeOf(july31, big), await payeOf(july31, young)],
-      };
+      const lastYear = await calc(await week('2026-02-22', '2026-02-27')); // slot 52 of 2025/26
+      const march = await calc(await week('2026-03-01', '2026-03-08')); // slot 2: slot 1 stays uncovered (a known limit)
+      const june = await calc(await week('2026-06-28')); // slot 18
+      const july = await calc(await week('2026-07-05', '2026-07-12')); // slot 20, the first under the new directive
+      return [(await lineOf(lastYear, big)).slots, await lineOf(march, big), await lineOf(june, big), await lineOf(july, big)];
     });
-    // C(x) = round2(30 000 x / 52). March, paid 13 March: slot 2, no earlier line this tax year: C(2) - C(1).
-    expect(got.march).toBe(576.93);
-    expect(got.lastYear).toBeGreaterThan(0);
-    // 5 June, slot 14, after slot 2: C(14) - C(2) = 8 076.92 - 1 153.85 = 6 923.07, capped at R6 000 less R60 UIF.
-    expect(got.june5).toBe(5940);
-    expect(got.cancelledJune12).toBe(576.93); // C(15) - C(14) = 8 653.85 - 8 076.92
-    expect(got.june26).toBe(1730.77); // C(17) - C(14) = 9 807.69 - 8 076.92: the cancelled 12 June run does not count
-    expect(got.july17).toBe(1153.84); // R5 000 a month: C(20) - C(19) = 23 076.92 - 21 923.08
-    // R1 000 a month, first line on 12 June cancelled: 26 June is the first that counts. C(17) - C(16) = 3 923.08 - 3 692.31.
-    expect(got.youngJune26).toBe(230.77);
-    // C(22) - C(20): 25 384.62 - 23 076.92 at R5 000 a month; 5 076.92 - 4 615.38 at R1 000.
-    expect(got.july31).toEqual([2307.7, 461.54]);
+    // R5 000 a month: C(20) - C(19) = 23 076.92 - 21 923.08.
+    expect(got).toEqual([[52], { paye: 576.93, slots: [2] }, { paye: 576.93, slots: [18] }, { paye: 1153.84, slots: [20] }]);
   }, 120_000);
 });

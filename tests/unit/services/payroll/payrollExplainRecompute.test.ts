@@ -98,14 +98,16 @@ describe('lines the oracle does not cover recompute too', () => {
 
   // FW2: the slots a weekly or fortnightly fixed amount covers, stated so the figure recomputes from them.
   it.each([
-    ['weekly, an ordinary slot', 'weekly', '2026-06-12', null, 576.93, [15, 14, 52], 'Pay-day slot 15 of 52'],
-    ['weekly, two skipped slots caught up', 'weekly', '2026-06-26', 14, 1730.77, [17, 14, 52], 'Pay-day slots 15 to 17 of 52'],
-    ['fortnightly, a slot already taken', 'fortnightly', '2027-02-15', 26, 0, [26, 26, 26], 'Pay-day slot 26 of 26'],
-  ] as const)('a fixed amount %s: the steps state the month, the slots and the figure', (_n, frequency, payDate, after, paye, slots, note) => {
-    const state = directiveAtFrequency({ current: fixed(2_500), ended: null }, frequency, payDate, after);
+    ['weekly, an ordinary slot', 'weekly', '2026-06-12', [15], 576.93, 'Pay-day slot 15 of 52'],
+    ['weekly, two slots', 'weekly', '2026-06-26', [16, 17], 1153.84, 'Pay-day slots 16 and 17 of 52'],
+    ['weekly, slots apart', 'weekly', '2026-06-26', [14, 15, 17], 1730.77, 'Pay-day slots 14, 15 and 17 of 52'],
+    ['fortnightly, a slot another line covers', 'fortnightly', '2027-02-15', [], 0, 'None of the year\'s 26 pay-day slots'],
+  ] as const)('a fixed amount %s: the steps state the month, the slots and the figure', (_n, frequency, payDate, slots, paye, note) => {
+    const state = directiveAtFrequency({ current: fixed(2_500), ended: null }, frequency, payDate, slots);
     const l = calculatePayrollLine({ ...line({ components: [earning('3601', 6_000)] }), regularPayDirective: state });
     const step = (key: string) => l.explanations.paye.steps.find(s => s.key === `paye.regularDirective.${key}`);
-    expect(['slotsTo', 'slotsBefore', 'slotsInYear'].map(k => step(k)?.amount)).toEqual(slots);
+    expect(l.explanations.paye.steps.filter(s => s.key.startsWith('paye.regularDirective.slot.')).map(s => s.amount)).toEqual(slots);
+    expect(step('slotsInYear')?.amount).toBe(frequency === 'weekly' ? 52 : 26);
     expect(step('monthly')?.amount).toBe(2_500);
     expect(step('fixed')).toMatchObject({ amount: paye, status: 'unverified', note: expect.stringContaining(note) });
     expect(l.paye.monthlyPaye).toBe(paye);

@@ -1,15 +1,15 @@
 /**
  * directiveAtFrequency (wave 7 FW2, coordinator ruling (a)): on a weekly or fortnightly line an IRP3(c) fixed amount,
  * stored monthly, is its pay date's slot share of the year (fringeBenefits.monthlyValueAtSlot, the FW1 vehicle's spread:
- * slot k of P carries C(min(k, P)) - C(min(p, P)), C(x) = round2(monthly x 12 x x / P), p the slot of the employee's latest
- * earlier line under the directive, else k - 1: round 1 ruling, directiveSlotTaken.ts); a monthly line, an IRP3(b)
+ * slot s of P carries C(s) - C(s - 1), C(x) = round2(monthly x 12 x x / P), for each slot the line covers: its own unless
+ * directiveSlotTaken.slotsToCover says otherwise, round 1 ruling as revised); a monthly line, an IRP3(b)
  * percentage and no directive are unchanged. G21 (2027) Rev 1 p. 16-17 states no per-period figure: UNVERIFIED, warned.
  */
 import { describe, expect, it } from 'vitest';
 import {
   capDirectivePaye, directiveAtFrequency, directiveStateResults, regularPayDirectivePaye, type RegularPayDirective,
 } from '@/modules/accounting/services/payroll/directiveRegularPay';
-import { latestEarlierSlot, type DirectiveLineElsewhere } from '@/modules/accounting/services/payroll/directiveSlotTaken';
+import { slotsToCover, type DirectiveLineElsewhere } from '@/modules/accounting/services/payroll/directiveSlotTaken';
 
 const fixed = (amount: number): RegularPayDirective => ({ id: 'd', number: '99', type: 'fixed_amount', rate: null, fixedAmount: amount, endsOn: '2027-02-28', effectiveDate: '2026-03-01' });
 const pct: RegularPayDirective = { id: 'p', number: null, type: 'fixed_percentage', rate: 0.2, fixedAmount: null, endsOn: '2027-02-28', effectiveDate: '2026-03-01' };
@@ -18,7 +18,7 @@ describe('directiveAtFrequency', () => {
   it('weekly: paid Sunday 8 March 2026 is slot 2 of 52; R2 500 a month gives C(2) - C(1) = 1 153.85 - 576.92 = 576.93', () => {
     const d = directiveAtFrequency({ current: fixed(2500), ended: null }, 'weekly', '2026-03-08').current!;
     expect(d.fixedAmount).toBe(576.93);
-    expect(d.type === 'fixed_amount' && d.periodValue).toEqual({ monthly: 2500, periodsInYear: 52, slot: 2, after: 1 });
+    expect(d.type === 'fixed_amount' && d.periodValue).toEqual({ monthly: 2500, periodsInYear: 52, slot: 2, slots: [2] });
   });
 
   it('fortnightly: paid 15 March 2026 is slot 2 of 26: 2 307.69 - 1 153.85 = 1 153.84', () => {
@@ -83,45 +83,69 @@ describe('directiveAtFrequency', () => {
   });
 });
 
-describe('the slots a weekly or fortnightly IRP3(c) line takes after an earlier line (round 1 ruling)', () => {
-  const at = (payDate: string, after: number | null, frequency: 'weekly' | 'fortnightly' = 'weekly') =>
-    directiveAtFrequency({ current: fixed(2500), ended: null }, frequency, payDate, after).current!;
-  const said = (d: RegularPayDirective) => regularPayDirectivePaye(d, { periodic: 5000, annual: 0, tablesAnnualPayment: 0 }).results
-    .find((r) => r.code === 'DIRECTIVE_FIXED_AMOUNT_PER_PERIOD')!.message;
+describe('the slots a weekly or fortnightly IRP3(c) line covers (round 1 ruling, revised)', () => {
+  const at = (payDate: string, slots: number[], frequency: 'weekly' | 'fortnightly' = 'weekly') =>
+    directiveAtFrequency({ current: fixed(2500), ended: null }, frequency, payDate, slots).current!;
+  const paid = (d: RegularPayDirective) => regularPayDirectivePaye(d, { periodic: 5000, annual: 0, tablesAnnualPayment: 0 }).results;
+  const said = (d: RegularPayDirective) => paid(d).find((r) => r.code === 'DIRECTIVE_FIXED_AMOUNT_PER_PERIOD')!.message;
 
-  it('a skipped slot is caught up, on the last pay day of the year too, and the message says so', () => {
-    const d = at('2027-02-28', 51); // slot 53 after slot 51: C(52) - C(51) = 30 000 - 29 423.08
+  it('withholds C(s) - C(s - 1) for each slot, names them, and stores them on the line', () => {
+    const d = at('2027-02-28', [52]); // paid in slot 53: C(52) - C(51) = 30 000 - 29 423.08
     expect(d.fixedAmount).toBe(576.92);
-    expect(said(d)).toMatch(/pay-day slot 52 carries R\s?576\.92\./);
-    expect(said(d)).not.toContain('carries nil');
-    const two = at('2026-03-20', 1); // slot 3 after slot 1: C(3) - C(1) = 1 730.77 - 576.92
+    expect(said(d)).toMatch(/slot 52 carries R\s?576\.92\. The pay day moved since the last period, so slot 52, which no other run covers, is withheld here\./);
+    const two = at('2026-03-20', [2, 3]); // C(3) - C(1) = 1 730.77 - 576.92
     expect(two.fixedAmount).toBe(1153.85);
-    expect(said(two)).toMatch(/pay-day slots 2 to 3 carry R\s?1[\s,]?153\.85\. The last run under this directive took slot 1, so the skipped slot is caught up here\./);
-    expect(at('2027-02-28', 25, 'fortnightly').fixedAmount).toBe(1153.85); // slot 27 after 25: 30 000 - 28 846.15
+    expect(said(two)).toMatch(/slots 2 and 3 carry R\s?1[\s,]?153\.85\. The pay day moved since the last period, so slot 2, which/);
+    const apart = at('2026-03-27', [2, 4]); // (C(2) - C(1)) + (C(4) - C(3)) = 576.93 + 576.92: slot 3 is another line's
+    expect(apart.fixedAmount).toBe(1153.85);
+    expect(said(apart)).toMatch(/slots 2 and 4 carry/);
+    expect(at('2027-02-28', [26], 'fortnightly').fixedAmount).toBe(1153.85); // 30 000 - 28 846.15
+    expect(paid(apart).find((r) => r.code === 'PAYE_OUTSIDE_TABLES')!.directive).toMatchObject({ id: 'd', fixedAmount: 1153.85, slots: [2, 4] });
   });
 
-  it('a slot an earlier line took is nil, and the message says which', () => {
-    const d = at('2027-02-22', 52);
+  it('a slot another line covers is nil, and the message says which', () => {
+    const d = at('2027-02-22', []);
     expect(d.fixedAmount).toBe(0);
-    expect(said(d)).toContain('An earlier run already took pay-day slot 52, so this one carries nil.');
-    expect(at('2027-02-28', 52).fixedAmount).toBe(0);
-    expect(said(at('2027-02-28', 52))).toContain('This is pay day 53 of a year of 52');
-    expect(at('2027-02-28', 53).fixedAmount).toBe(0);
+    expect(said(d)).toContain('Another run already covers slot 52, so this one carries nil.');
+    expect(said(at('2027-02-28', []))).toContain('This is pay day 53 of a year of 52');
+    expect(paid(d).find((r) => r.code === 'PAYE_OUTSIDE_TABLES')!.directive).toMatchObject({ slots: [] });
   });
 
-  const line = (payDate: string, over: Partial<DirectiveLineElsewhere> = {}): DirectiveLineElsewhere =>
-    ({ employeeId: 'e', directiveId: 'd', frequency: 'weekly', payDate, periodStart: payDate, runId: 'r', ...over });
+  it('a monthly line and a percentage store no slots', () => {
+    for (const d of [fixed(2500), pct]) expect(paid(d)[0]!.directive).not.toHaveProperty('slots');
+  });
 
-  it('latestEarlierSlot: the latest line paid before this run, under the same directive, frequency and tax year', () => {
-    const own = { payDate: '2026-06-26', periodStart: '2026-06-20', runId: 'own' };
-    const lines = [line('2026-06-05'), line('2026-06-12'), line('2026-07-03')];
-    expect(latestEarlierSlot(lines, 'd', 'weekly', own)).toBe(15); // 12 June; 3 July is later
-    expect(latestEarlierSlot([line('2026-07-03')], 'd', 'weekly', own)).toBeNull();
-    expect(latestEarlierSlot([line('2026-06-12', { directiveId: 'x' })], 'd', 'weekly', own)).toBeNull();
-    expect(latestEarlierSlot([line('2026-06-12', { frequency: 'fortnightly' })], 'd', 'weekly', own)).toBeNull();
-    expect(latestEarlierSlot([line('2026-02-27')], 'd', 'weekly', own)).toBeNull();
-    // Paid on the same day: the earlier period is the earlier run.
-    expect(latestEarlierSlot([line('2026-06-26', { periodStart: '2026-06-13' })], 'd', 'weekly', own)).toBe(17);
-    expect(latestEarlierSlot([line('2026-06-26', { periodStart: '2026-06-27' })], 'd', 'weekly', own)).toBeNull();
+  const line = (periodEnd: string, payDate = periodEnd, over: Partial<DirectiveLineElsewhere> = {}): DirectiveLineElsewhere =>
+    ({ employeeId: 'e', directiveId: 'd', frequency: 'weekly', payDate, periodEnd, slots: null, ...over });
+  // Saturday 20 to Friday 26 June 2026: paid 26 June it is slot 17, 28 June slot 18.
+  const cover = (lines: DirectiveLineElsewhere[], payDate = '2026-06-26', periodStart = '2026-06-20') =>
+    slotsToCover(lines, 'd', 'weekly', { payDate, periodStart });
+
+  it('slotsToCover: its own slot, and those after the immediately preceding period\'s', () => {
+    expect(cover([])).toEqual([17]);
+    expect(cover([line('2026-06-19')])).toEqual([17]); // slot 16, the period before
+    expect(cover([line('2026-06-19')], '2026-06-28')).toEqual([17, 18]);
+    expect(cover([line('2026-06-19', '2026-06-12')])).toEqual([16, 17]); // paid in slot 15
+    expect(cover([line('2026-06-12')])).toEqual([17]); // a period without a line between
+    expect(cover([line('2026-06-18')], '2026-06-28')).toEqual([18]); // a day between
+    expect(cover([line('2026-06-19', '2026-07-03')])).toEqual([17]); // the period before, paid after this one
+  });
+
+  it('slotsToCover: less every slot another line covers, earlier or later', () => {
+    expect(cover([line('2026-07-03', '2026-06-26')])).toEqual([]); // a later line's own slot, none stored
+    expect(cover([line('2026-07-03', '2026-07-03', { slots: [17, 18] })])).toEqual([]);
+    expect(cover([line('2026-06-19', '2026-06-12'), line('2026-06-05', '2026-06-05', { slots: [16] })])).toEqual([17]);
+    expect(cover([line('2026-06-19', '2026-06-26', { slots: [] })])).toEqual([17]); // it shares slot 17 but covers none
+    expect(cover([line('2026-07-03', '2026-06-26', { directiveId: 'x' })])).toEqual([17]);
+    expect(cover([line('2026-07-03', '2026-06-26', { frequency: 'fortnightly' })])).toEqual([17]);
+    expect(cover([line('2025-06-27', '2025-06-27', { slots: [17] })])).toEqual([17]); // another tax year
+  });
+
+  it('slotsToCover: a pay day past slot 52 or 26 covers none of its own', () => {
+    const last = (lines: DirectiveLineElsewhere[]) => cover(lines, '2027-02-28', '2027-02-16');
+    expect(last([])).toEqual([]);
+    expect(last([line('2027-02-15')])).toEqual([52]);
+    expect(last([line('2027-02-15', '2027-02-22')])).toEqual([]);
+    expect(slotsToCover([], 'd', 'fortnightly', { payDate: '2027-02-28', periodStart: '2027-02-15' })).toEqual([]);
   });
 });

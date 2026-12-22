@@ -53,8 +53,8 @@
  *    percentage applies to the period's remuneration before deductions (PAYE-GEN-01-G21 (2027) Rev 1 p. 15), judged on the
  *    run's own dates (a window starting or ending inside the week is partial; DIRECTIVE_ENDED looks at the day before the
  *    period); an IRP3(c) amount (stored monthly; G21 p. 16-17 states no per-period figure) is spread over the year's 52 / 26
- *    pay-day slots by the run's pay date as the FW1 vehicle is, from the slot of the employee's latest earlier line under
- *    the directive (a skipped slot is caught up, a repeated one nil: directiveSlotTaken), and the line warns
+ *    pay-day slots by the run's pay date as the FW1 vehicle is: a line covers its own slot and any the pay day jumped over
+ *    since the period before, less those another line covers (directiveSlotTaken; stored as directive.slots), and warns
  *    DIRECTIVE_FIXED_AMOUNT_PER_PERIOD (UNVERIFIED; coordinator ruling (a)) (W22, wave 7 FW2).
  */
 export const PAYROLL_CALCULATION_VERSION = 24;

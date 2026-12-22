@@ -6,7 +6,7 @@
  */
 import { formatMoney } from '@/lib/money/formatMoney';
 import { pct, sourceFor, type ExplainSource, type ExplainStep } from './payrollExplainTypes';
-import { slotsTaken, type DirectivePeriodValue, type RegularPayDirective } from './directiveRegularPay';
+import { slotShare, type DirectivePeriodValue, type RegularPayDirective } from './directiveRegularPay';
 
 const G21 = 'https://www.sars.gov.za/wp-content/uploads/Ops/Guides/PAYE-GEN-01-G21-Guide-for-Employers-iro-Employees-Tax-for-2027-External-Guide.pdf';
 const SOURCE: ExplainSource = {
@@ -32,10 +32,11 @@ function slotSteps(v: DirectivePeriodValue): ExplainStep[] {
   return [
     { key: 'paye.regularDirective.monthly', label: 'Directed PAYE a month', amount: v.monthly },
     { key: 'paye.regularDirective.slotsInYear', label: 'Pay-day slots in the tax year', amount: P, unit: 'count' },
-    { key: 'paye.regularDirective.slotsTo', label: 'Slots up to this pay day', amount: Math.min(v.slot, P), unit: 'count' },
-    { key: 'paye.regularDirective.slotsBefore', label: 'Slots taken before it', amount: Math.min(v.after, P), unit: 'count' },
+    ...v.slots.map((s): ExplainStep => ({ key: `paye.regularDirective.slot.${s}`, label: 'Pay-day slot this line covers', amount: s, unit: 'count' })),
   ];
 }
+
+const sentence = (text: string): string => text.charAt(0).toUpperCase() + text.slice(1);
 
 export function directivePayeSteps(input: DirectiveExplainInput, taxYear: number): ExplainStep[] {
   const { directive: d } = input;
@@ -58,9 +59,9 @@ export function directivePayeSteps(input: DirectiveExplainInput, taxYear: number
       ...(d.periodValue ? slotSteps(d.periodValue) : []),
       { key: 'paye.regularDirective.fixed', label: 'Directed PAYE a period', amount: d.fixedAmount, status: 'unverified',
         note: d.periodValue
-          ? `Pay-day ${slotsTaken(d.periodValue)} of ${d.periodValue.periodsInYear}'s share of ${formatMoney(d.periodValue.monthly)} a month (twelve months spread over the year's pay days; UNVERIFIED).`
+          ? `${sentence(slotShare(d.periodValue))} of ${formatMoney(d.periodValue.monthly)} a month (twelve months spread over the year's pay days; UNVERIFIED).`
           : 'Read as per monthly period: the SARS guide does not say (UNVERIFIED).',
-        ...(d.periodValue ? { formula: 'Twelve months × slots up to this pay day ÷ slots in the year, less the same for the slots taken before (each rounded to the cent)' } : {}) },
+        ...(d.periodValue ? { formula: 'For each slot covered: twelve months × slot ÷ slots in the year, less the same for the slot before it (each rounded to the cent)' } : {}) },
       { key: 'paye.regularDirective.regular', label: 'PAYE on regular pay', amount: input.regular, formula: 'The directed amount when regular pay was paid, else nil' },
       { key: 'paye.regularDirective.annual', label: 'PAYE on annual payments, from the tables', amount: input.annual, status: 'unverified' },
     );

@@ -114,19 +114,18 @@ export function payDaySlot(frequency: Exclude<PayFrequency, 'monthly'>, payDate:
 }
 
 /**
- * A monthly figure's share on the pay-day slot of `payDate` (the vehicle, FW1; an IRP3(c) amount, FW2): slot k of P
- * carries C(min(k, P)) - C(min(p, P)), C(x) = round2(monthly x 12 x x / P), where p (`after`) is the slot the year is
- * already spread to: `lastSlot`, else k - 1. So the year's P slots sum to exactly 12 x monthly and a slot past P (a 53rd
- * weekly / 27th fortnightly pay day) is nil (rulings, #1973). Only the IRP3(c) amount passes a `lastSlot`.
+ * A monthly figure's share on the pay-day slot k of `payDate` (the vehicle, FW1), or on the `slots` given (an IRP3(c)
+ * amount, FW2: directiveSlotTaken.slotsToCover). Slot s of P carries C(min(s, P)) - C(min(s - 1, P)), C(x) =
+ * round2(monthly x 12 x x / P), so the year's P slots sum to exactly 12 x monthly and a slot past P (a 53rd weekly / 27th
+ * fortnightly pay day) is nil (rulings, #1973).
  */
 export function monthlyValueAtSlot(
-  monthly: number, frequency: Exclude<PayFrequency, 'monthly'>, payDate: string, lastSlot: number | null = null,
-): { amount: number; periodsInYear: number; slot: number; after: number } {
+  monthly: number, frequency: Exclude<PayFrequency, 'monthly'>, payDate: string, slots?: readonly number[],
+): { amount: number; periodsInYear: number; slot: number } {
   const P = periodsInYear(frequency);
   const slot = payDaySlot(frequency, payDate);
-  const after = lastSlot ?? slot - 1;
   const C = (x: number): number => round2((monthly * 12 * Math.min(Math.max(x, 0), P)) / P);
-  return { amount: round2(C(slot) - C(after)), periodsInYear: P, slot, after };
+  return { amount: round2((slots ?? [slot]).reduce((sum, s) => sum + C(s) - C(s - 1), 0)), periodsInYear: P, slot };
 }
 
 /** A weekly / fortnightly vehicle value: the monthly value, its slot k and P, and the run already holding k (periodValue on the item). */
