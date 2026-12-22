@@ -99,7 +99,8 @@ describe("an import's run is the system user's", () => {
       [f.c, sup.id, f.expA, a]);
     const imported = await callRoute(bulkCommit as never, tokens[a]!, f.c, 'POST', {
       bankAccountId: f.bank, bulkImportId: crypto.randomUUID(), bulkSequence: 1, filename: 'sept.csv', fileType: 'csv',
-      statementDate: '2026-09-30', bankFormat: 'generic', csvContent: 'Date,Description,Amount\n2026-09-08,Acmeprov Holdings,-500.00',
+      statementDate: '2026-09-30', bankFormat: 'generic',
+      csvContent: 'Date,Description,Amount,Balance\n2026-09-08,Opening balance,,10000.00\n2026-09-08,Acmeprov Holdings,-500.00,9500.00',
     }, '/api/accounting/bank-transactions-bulk-commit');
     expect(imported.state.statusCode, JSON.stringify(imported.state.body)).toBe(200);
     const { rows: [r] } = await pool.query('SELECT id, created_by::TEXT AS by FROM bank_auto_post_runs WHERE company_id = $1', [f.c]);

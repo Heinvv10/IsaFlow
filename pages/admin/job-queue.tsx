@@ -209,7 +209,7 @@ export default function JobQueuePage() {
           </div>
 
           {/* Status Tabs */}
-          <div className="flex gap-1 mt-4">
+          <div className="flex gap-1 mt-4 max-lg:overflow-x-auto">
             {STATUS_TABS.map(tab => (
               <button
                 key={tab} onClick={() => setActiveTab(tab)}

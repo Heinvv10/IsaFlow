@@ -165,7 +165,7 @@ export default function RecurringInvoicesPage() {
             ))}
           </div>
 
-          <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 overflow-hidden shadow-sm">
+          <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 overflow-hidden max-lg:overflow-x-auto shadow-sm">
             {loading ? (
               <div className="p-16 flex items-center justify-center"><Loader2 className="h-6 w-6 animate-spin text-slate-500 dark:text-slate-400" /></div>
             ) : filtered.length === 0 ? (

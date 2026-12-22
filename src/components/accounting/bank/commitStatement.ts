@@ -12,9 +12,9 @@ export interface DroppedPickLine {
  * Commit one statement of a bulk import (bank-transactions-bulk-commit). Returns
  * the route's answer and, separately: the bank lines whose auto-post could not
  * apply a predicted cost centre (`autoPost.warnings`), for the caller to report
- * once for the whole run; and the import's own problems (`data.warnings`: a
- * failed auto-post, a parse error), for the file's row. The two are never mixed
- * — "Posted — <error>" would read a problem as a success.
+ * once for the whole run; the import's own problems (`data.warnings`: a
+ * failed auto-post, a parse error) and its notes (`data.notes`, not problems), for
+ * the file's row. They are never mixed — "Posted — <error>" would read a problem as a success.
  */
 export async function commitStatement(args: {
   bankAccountId: string;
@@ -23,7 +23,7 @@ export async function commitStatement(args: {
   statementDate: string;
   applyBankRules: boolean;
   collected: CollectedFile;
-}): Promise<{ data: BulkCommitResponse; dropped: DroppedPickLine[]; importWarnings: string[] }> {
+}): Promise<{ data: BulkCommitResponse; dropped: DroppedPickLine[]; importWarnings: string[]; importNotes: string[] }> {
   const { collected } = args;
   const res = await apiFetch('/api/accounting/bank-transactions-bulk-commit', {
     method: 'POST',
@@ -42,12 +42,13 @@ export async function commitStatement(args: {
   await assertOk(res, 'Could not import this statement - try again');
   const json = await res.json();
   // One reading of the answer for all: the status, the dropped picks and the import's own warnings come from one object.
-  const data = (json?.data ?? json) as BulkCommitResponse & { autoPost?: { warnings?: unknown }; warnings?: unknown };
+  const data = (json?.data ?? json) as BulkCommitResponse & { autoPost?: { warnings?: unknown }; warnings?: unknown; notes?: unknown };
   const imported = data?.status === 'imported';
   return {
     data,
     dropped: imported ? droppedLines(data.autoPost?.warnings) : [],
     importWarnings: imported ? warningMessages(data.warnings) : [],
+    importNotes: imported ? warningMessages(data.notes) : [],
   };
 }
 
