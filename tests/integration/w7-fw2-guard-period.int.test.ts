@@ -1,86 +1,21 @@
 /**
  * Wave 7 FW2 (review round 2), through the real routes: what the pay-frequency guard asks for can always be done, and a
  * component row is judged on the days the run would really pay.
- *  - a hand-entered 3804 a run of the version before this one paid as cash: the next week is refused naming the day, the
+ *  - a hand-entered 3804 on the line of a run approved before this version: the next week is refused naming the day, the
  *    row is ended on that day (the paid week's own last day, not its month's), and the week is calculated and approved;
  *    fortnightly too. That paid week, reopened, is recalculated and approved while later weeks stay as they are;
  *  - a move from monthly to weekly pay on 1 March, February approved, weeks from Saturday: the writer names a day that works,
- *    and the week of 28 February pays nothing of the rows February already paid to their last day, saying so on the line;
+ *    and the week of 28 February pays nothing of the rows February already paid to their last day, saying so on the line; to
+ *    fortnightly pay too, with and without a fortnight start; February reopened after it, the week says to approve it again;
  *  - a move inside a month (10 June): the writer and the week it falls in ask for the same day.
  * The pay-frequency route reads today's date, so the clock alone is set for that call.
  */
-import { afterAll, describe, expect, it, vi } from 'vitest';
-import { rig, type Res, type Route } from './brkr.helpers';
-import { cleanup, type R } from './pe-payslip-email.helpers';
-import runs from '../../pages/api/payroll/runs';
-import straddleRoute from '../../pages/api/payroll/runs/[id]/frequency-change';
-import payWeekRoute from '../../pages/api/payroll/settings/pay-week';
-import frequencyRoute from '../../pages/api/payroll/employees/[id]/pay-frequency';
-import componentsRoute from '../../pages/api/payroll/employees/[id]/components';
-import { PAYROLL_CALCULATION_VERSION } from '@/modules/accounting/services/payroll/payrollCalculationVersion';
+import { describe, expect, it } from 'vitest';
+import {
+  acknowledge, create, end, february, fixture, lineOf, move, ok, paidBefore, payWeek, result, said, week,
+} from './w7-fw2-guard-period.helpers';
 
-const made: R[] = [];
-afterAll(async () => { vi.useRealTimers(); for (const r of made) await cleanup(r); });
-
-const said = (r: Res) => String(r.body.error?.message ?? r.body.message ?? '');
-interface Fixture { r: R; employee: string; salaryRow: string; row: (code: string, amount: number, from: string) => Promise<string> }
-
-async function fixture(label: string, frequency: string, salary: number): Promise<Fixture> {
-  const r = await rig(label);
-  made.push(r);
-  await r.setup();
-  const { employee, salaryRow } = await r.employee(salary);
-  await r.pool.query('UPDATE payroll_employees SET pay_frequency = $2 WHERE id = $1', [employee, frequency]);
-  const row = async (code: string, amount: number, from: string) => {
-    const comp = String((await r.pool.query(
-      `INSERT INTO payroll_components (company_id, name, sars_source_code, component_type) VALUES ($1, $2, $3, $4) RETURNING id`,
-      [r.company, `Component ${code}`, code, code.startsWith('4') ? 'deduction' : 'earning'])).rows[0]!.id);
-    return String((await r.pool.query(
-      'INSERT INTO payroll_employee_components (employee_id, component_id, amount, effective_from) VALUES ($1, $2, $3, $4::date) RETURNING id',
-      [employee, comp, amount, from])).rows[0]!.id);
-  };
-  return { r, employee, salaryRow, row };
-}
-async function create(r: R, body: Record<string, unknown>): Promise<string> {
-  const res = await r.call(runs as Route, 'POST', '/api/payroll/runs', undefined, { body });
-  if (res.statusCode !== 201) throw new Error(`create: ${res.statusCode} ${JSON.stringify(res.body)}`);
-  return String(res.body.data!.id);
-}
-const ok = (r: Res) => expect(r.statusCode, JSON.stringify(r.body)).toBe(200);
-const end = (f: Fixture, aid: string, effectiveTo: string) => f.r.call(
-  (async (req: never, res: never) => { (req as { query: Record<string, unknown> }).query.aid = aid; return (componentsRoute as Route)(req, res); }) as Route,
-  'DELETE', `/api/payroll/employees/${f.employee}/components?aid=${aid}`, f.employee, { body: { effectiveTo } });
-const payWeek = (r: R, body: Record<string, unknown>) => r.call(payWeekRoute as Route, 'PUT', '/api/payroll/settings/pay-week', undefined, { body });
-/** The move to weekly pay (or `payFrequency`), as the owner or admin makes it on `day`. */
-async function move(f: Fixture, day: string, payFrequency = 'weekly'): Promise<Res> {
-  vi.useFakeTimers({ now: new Date(`${day}T10:00:00Z`), toFake: ['Date'] });
-  try {
-    return await f.r.call(frequencyRoute as Route, 'PUT', `/api/payroll/employees/${f.employee}/pay-frequency`, f.employee, { body: { payFrequency } });
-  } finally { vi.useRealTimers(); }
-}
-const lineOf = async (f: Fixture, run: string) => (await f.r.pool.query(
-  `SELECT gross_pay::float8 AS gross, component_breakdown AS items, validation_results AS results FROM payroll_run_lines WHERE run_id = $1 AND employee_id = $2`,
-  [run, f.employee])).rows[0] as { gross: number; items: Array<{ sarsSourceCode: string; amount: number }>; results: Array<{ code: string; severity: string; message: string }> };
-const result = (l: { results: Array<{ code: string; message: string }> }, code: string) => l.results.find((x) => x.code === code)?.message ?? null;
-
-/**
- * A run approved by the engine before this one, which paid a 3804 row out as cash: calculated and approved through the
- * routes under a code this engine also pays as cash, then the code and the version put as that engine left them.
- */
-async function paidBefore(f: Fixture, body: Record<string, unknown>, componentRow: string, approve = true): Promise<string> {
-  const code = (c: string) => f.r.pool.query(
-    'UPDATE payroll_components SET sars_source_code = $2 WHERE id = (SELECT component_id FROM payroll_employee_components WHERE id = $1)', [componentRow, c]);
-  await code('3713');
-  const run = await create(f.r, body);
-  ok(await f.r.api.calculate(run));
-  if (approve) ok(await f.r.api.approve(run));
-  await code('3804');
-  await f.r.pool.query(`UPDATE payroll_run_lines SET component_breakdown = replace(component_breakdown::text, '"3713"', '"3804"')::jsonb WHERE run_id = $1`, [run]);
-  await f.r.pool.query('UPDATE payroll_run_headers SET calculation_version = $2 WHERE id = $1', [run, PAYROLL_CALCULATION_VERSION - 1]);
-  return run;
-}
-
-describe('FW2: a fringe benefit the version before paid as cash', () => {
+describe('FW2: a hand-entered fringe benefit on a run approved before', () => {
   it.each([
     ['weekly', { frequency: 'weekly', periodStart: '2026-06-06' }, { frequency: 'weekly', periodStart: '2026-06-13' }, '13 Jun 2026', '2026-06-12'],
     ['fortnightly', { frequency: 'fortnightly', periodStart: '2026-06-06' }, { frequency: 'fortnightly', periodStart: '2026-06-20' }, '20 Jun 2026', '2026-06-19'],
@@ -139,37 +74,33 @@ describe('FW2: a fringe benefit the version before paid as cash', () => {
       expect((await lineOf(f, run)).gross).toBe(6200);
     }
     expect((await f.r.header(july)).status).toBe('approved');
-    // Calculated by the version before but never approved: it declared nothing, so it is refused as a new one is.
+    // Never approved: it declared nothing, so it is refused as a new one is.
     const three = await paidBefore(f, { frequency: 'weekly', periodStart: '2026-06-20' }, benefit, false);
     expect((await f.r.api.calculate(three)).statusCode).toBe(400);
   }, 180_000);
 });
 
 describe('FW2: a move from monthly to weekly pay', () => {
-  const february = async (f: Fixture) => {
-    const run = await create(f.r, { month: 2, year: 2026 });
-    ok(await f.r.api.calculate(run));
-    ok(await f.r.api.approve(run));
-  };
-  const week = (r: R) => create(r, { frequency: 'weekly', periodStart: '2026-02-28' });
-  const acknowledge = (f: Fixture, run: string) =>
-    f.r.call(straddleRoute as Route, 'POST', `/api/payroll/runs/${run}/frequency-change`, run, { body: { employeeId: f.employee } });
-
   // `component` is ended as the writer says, on the last day February paid; the week of 28 February to 6 March follows.
-  it.each([['3804', 'a hand-entered fringe benefit'], ['3801', 'a 3801 loan benefit']])(
-    'on 1 March with a %s row: the day the writer names works, and the week that starts on 28 February is approved', async (code, what) => {
-      const f = await fixture(`fw2-move-${code}`, 'monthly', 20000);
+  // Fortnightly is asked for before the fortnight start is set, and after it.
+  it.each([
+    ['3804', 'weekly', null, 'a hand-entered fringe benefit'], ['3801', 'weekly', null, 'a 3801 loan benefit'],
+    ['3804', 'fortnightly', null, 'a hand-entered fringe benefit'], ['3801', 'fortnightly', '2026-02-28', 'a 3801 loan benefit'],
+  ])(
+    'on 1 March with a %s row, to %s pay (fortnight start %s): the day the writer names works, and the period that starts on 28 February is approved', async (code, frequency, anchor, what) => {
+      const f = await fixture(`fw2-move-${code}-${frequency}`, 'monthly', 20000);
       const benefit = await f.row(code, 300, '2025-03-01');
       const medical = await f.row('4005', 50, '2025-03-01');
-      ok(await payWeek(f.r, { payWeekStartDow: 6, payWeekday: 5, fortnightAnchor: null }));
+      ok(await payWeek(f.r, { payWeekStartDow: 6, payWeekday: 5, fortnightAnchor: anchor }));
       await february(f);
-      const refused = await move(f, '2026-03-01');
+      const refused = await move(f, '2026-03-01', frequency);
       expect(refused.statusCode).toBe(400);
       expect(said(refused)).toMatch(new RegExp(`${what}.*End it first \\(its last day no later than 28 Feb 2026\\)`));
       for (const row of [benefit, medical]) ok(await end(f, row, '2026-02-28'));
-      ok(await move(f, '2026-03-01'));
+      ok(await move(f, '2026-03-01', frequency));
+      if (frequency === 'fortnightly') ok(await payWeek(f.r, { payWeekStartDow: 6, payWeekday: 5, fortnightAnchor: '2026-02-28' }));
       await f.r.pool.query('UPDATE payroll_employee_components SET amount = 5000 WHERE id = $1', [f.salaryRow]);
-      const run = await week(f.r);
+      const run = await create(f.r, { frequency, periodStart: '2026-02-28' });
       const straddle = await f.r.api.calculate(run); // 28 February is on both runs
       expect([straddle.statusCode, said(straddle)]).toEqual([409, expect.stringContaining('28 Feb 2026')]);
       ok(await acknowledge(f, run));
@@ -190,6 +121,38 @@ describe('FW2: a move from monthly to weekly pay', () => {
       expect(line.results.filter((x) => x.severity === 'error')).toEqual([]);
       ok(await f.r.api.approve(run));
     }, 240_000);
+
+  it('February reopened after the move: the week says how to approve it again, not to end the benefit, and what it says works', async () => {
+    const f = await fixture('fw2-move-reopened', 'monthly', 20000);
+    ok(await payWeek(f.r, { payWeekStartDow: 6, payWeekday: 5, fortnightAnchor: null }));
+    const benefit = await f.row('3804', 300, '2026-01-01');
+    const feb = await february(f);
+    ok(await end(f, benefit, '2026-02-28'));
+    ok(await move(f, '2026-03-01'));
+    const run = await week(f.r);
+    ok(await f.r.api.reopen(feb));
+    const refused = await f.r.api.calculate(run);
+    expect([refused.statusCode, said(refused)]).toEqual([400, expect.stringContaining("Component 3804 was paid by the monthly run for 2026-02 until that run was reopened: change the employee back to monthly pay, approve that run again")]);
+    expect(said(refused)).not.toContain('end it');
+    // February is not approved while the employee is paid weekly.
+    const moved = await f.r.api.preview(feb);
+    expect([moved.statusCode, said(moved)]).toEqual([409, expect.stringContaining("not paid at the run's frequency")]);
+    ok(await move(f, '2026-03-01', 'monthly'));
+    // Its own refusal says the rest: the benefit's end date was set after it was calculated.
+    expect(JSON.stringify((await f.r.api.preview(feb)).body.data)).toContain('Recalculate this run, then approve it.');
+    // Still monthly, February still reopened: the writer says the same.
+    const early = await move(f, '2026-03-01');
+    expect([early.statusCode, said(early)]).toEqual([400, expect.stringMatching(/Component 3804 was paid by the monthly run for 2026-02 until that run was reopened\. Approve it again first/)]);
+    ok(await f.r.api.calculate(feb));
+    expect((await lineOf(f, feb)).gross).toBe(20300);
+    ok(await f.r.api.approve(feb));
+    ok(await move(f, '2026-03-01'));
+    ok(await acknowledge(f, run));
+    ok(await f.r.api.calculate(run));
+    const line = await lineOf(f, run);
+    expect(line.items.map((i) => i.sarsSourceCode)).toEqual(['3601']);
+    expect(result(line, 'COMPONENT_PAID_AT_OLD_FREQUENCY')).toContain('Component 3804');
+  }, 240_000);
 
   it('a salary row February paid to its last day is not paid again; one still running is, and is refused if it is a cash benefit', async () => {
     const f = await fixture('fw2-move-salary', 'monthly', 20000);

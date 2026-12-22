@@ -163,6 +163,7 @@ export async function recurringRowsNeedingProRata(
   }
   // Round 4: two live recurring rows of one component overlapping in the period are both paid for the shared days.
   for (const o of await overlappingRecurringRows(companyId, employeeIds, periodStart, last)) {
+    if (o.ids.some((id) => leftOut.has(id))) continue; // one the run leaves out is not paid beside the other
     out.push({ employeeId: o.employeeId, employeeNumber: o.employeeNumber, componentName: o.componentName, edge: 'overlap', from: o.from, to: o.to });
   }
   return out;

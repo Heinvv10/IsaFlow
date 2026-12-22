@@ -130,7 +130,7 @@ export async function judgeRegularDirectiveChange(
       const later = await regularDirectiveUsesAfter(companyId, row.id, change.expiry_date);
       const leaver = end != null && change.expiry_date >= end && later.every(u => end < u.firstDay);
       if (!leaver) {
-        throw new TaxDirectiveWindowError(`${label} taxed the ${used.period} payroll run (paid ${used.judgeDate}): the expiry date cannot be before that, `
+        throw new TaxDirectiveWindowError(`${label} taxed the ${used.period} payroll run (paid ${used.payDate}${used.judgeDate === used.payDate ? '' : `, for the pay day ${used.judgeDate}`}): the expiry date cannot be before that, `
           + 'unless the employee left before that period: then it may end on or after their leave date.');
       }
       leaverExitPeriods = later.map(u => u.period);

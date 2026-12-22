@@ -158,7 +158,9 @@ export interface ValidationResult {
   psp?: { entity: PspEntityType; rate: number };
   /** PAYE_OUTSIDE_TABLES with treatment 'directive' only: the IRP3(b)/(c) directive applied (the approval gate compares it). */
   directive?: { id: string; number: string | null; type: RegularPayDirectiveType; rate: number | null; fixedAmount: number | null;
-    /** The 52nds of the tax year a weekly or fortnightly IRP3(c) line covers (FW2, directiveSlotTaken). */ units?: number[] };
+    /** The 52nds of the tax year a weekly or fortnightly IRP3(c) line covers (FW2, directiveSlotTaken). */ units?: number[];
+    /** On a weekly or fortnightly line, every directive applied, the pay date's own first, each with the last pay day it was applied for; `id` then names none (APPLIED_PER_PAY_DAY). */
+    applied?: Array<{ id: string; number: string | null; on: string }> };
   /** DEDUCTIONS_EXCEED_PAY only: net pay before the floor at nil, negative. */
   rawNet?: number;
   /** LOAN_DEDUCTION_MISSING only: the loan numbers whose instalment was not taken. */

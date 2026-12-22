@@ -161,7 +161,7 @@ describe('M3: a leaver\'s last run of the month closes ETI for them', () => {
   });
 });
 
-describe('M5: every assignment writer refuses a 3801 row for a weekly employee (and, since FW2, any 38xx paid as cash)', () => {
+describe('M5: every assignment writer refuses a 3801 row for a weekly employee (and, since FW2, any 38xx outside NON_CASH_WHEN_ASSIGNED)', () => {
   const fringe = (t: Tenant) => c.query(
     `INSERT INTO payroll_components (company_id, name, sars_source_code, component_type) VALUES ($1, 'Loan benefit', '3801', 'earning') RETURNING id`,
     [t.company]).then((r) => String(r.rows[0].id));

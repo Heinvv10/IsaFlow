@@ -1,7 +1,6 @@
 /**
- * Wave 7 FW2, on real Postgres, two tenants: a hand-assigned 38xx earning the engine does not mark non-cash (every code but
- * 3810, 3817, 3825 and 3828; employerContributions.NON_CASH_WHEN_ASSIGNED) would be paid out in net pay, so it is refused
- * for a weekly or fortnightly employee:
+ * Wave 7 FW2, on real Postgres, two tenants: a hand-assigned 38xx earning outside NON_CASH_WHEN_ASSIGNED (employerContributions:
+ * 3810, 3817, 3825 and 3828) is refused for a weekly or fortnightly employee:
  *  - calculate: tenant A's weekly run with a stored R100 of 3804 (then of 3802) names the employee and writes no line. So
  *    does a recurring 3804, or 3801, that a pay package cut on the Wednesday (superseded_at): the run would still pay its
  *    share to the cut. A row that starts after the week, a cancelled row, a once-off a package cut and a 38xx deduction do
@@ -9,7 +8,7 @@
  *  - tenant B's fortnightly run at 10x, a later window (August), with a R1 000 3810 calculates: gross stays the R60 000 salary (the benefit
  *    is taxed, not paid), and tenant A's 3804 does not refuse it;
  *  - assignment: 3804 and 3802 are refused before the write, a 3810 is written;
- *  - a move from monthly to weekly is refused with a 3804, and with a loan benefit beside it names both.
+ *  - a move from monthly to weekly or fortnightly pay is refused with a 3804, and with a loan benefit beside it names both.
  * Each case runs in its own transaction and rolls back (w6-fqb1.helpers twoRunsInMonth).
  */
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -40,7 +39,7 @@ const row = async (employee: string, comp: string, amount: number, from = '2026-
 const outcome = (p: Promise<unknown>) => p.then(() => 'ok', (e: unknown) => (e as Error).message);
 const CASH = "would be paid out as cash, so it can't be given on weekly or fortnightly pay yet";
 
-describe('FW2: a 38xx that would be paid out as cash is refused on weekly and fortnightly pay', () => {
+describe('FW2: a 38xx outside NON_CASH_WHEN_ASSIGNED is refused on weekly and fortnightly pay', () => {
   it('calculate refuses tenant A\'s stored 3804 and 3802, naming the employee, with no line; tenant B\'s 3810 calculates and is not paid', async () => {
     const got = await twoRunsInMonth(pool, A, async (cl) => { c = cl; }, async () => {
       const a = await seedWeekly(c, A);
@@ -116,17 +115,21 @@ describe('FW2: a 38xx that would be paid out as cash is refused on weekly and fo
     const got = await twoRunsInMonth(pool, A, async (cl) => { c = cl; }, async () => {
       const id = String((await c.query(`INSERT INTO payroll_employees (company_id, employee_number, first_name, last_name, start_date, date_of_birth, tax_number, pay_frequency)
         VALUES ($1, 'FW2-M1', 'Mia', 'Meals', '2020-01-01', '1985-01-01', '0123456789', 'monthly') RETURNING id`, [A.company])).rows[0].id);
-      const move = () => outcome(setEmployeePayFrequency(A.company, id, 'weekly', actor(A), true, '2026-03-01'));
+      const move = (to: 'weekly' | 'fortnightly' = 'weekly') => outcome(setEmployeePayFrequency(A.company, id, to, actor(A), true, '2026-03-01'));
       await row(id, await component(A, '3804'), 100);
       const cash = await move();
+      const fortnight = await move('fortnightly');
       await row(id, await component(A, '3801'), 100);
       const both = await move();
-      return { cash, both, frequency: (await c.query('SELECT pay_frequency FROM payroll_employees WHERE id = $1', [id])).rows[0].pay_frequency };
+      return { cash, fortnight, both, bothFortnight: await move('fortnightly'), frequency: (await c.query('SELECT pay_frequency FROM payroll_employees WHERE id = $1', [id])).rows[0].pay_frequency };
     });
     const benefit = `Mia Meals has a hand-entered fringe benefit (a 38xx code) that ${CASH}.`;
     expect(got).toEqual({
       cash: `${benefit} End it first (its last day no later than 22 Feb 2026), or keep Mia Meals monthly.`,
+      // No fortnight start is set: the earlier of the two weeks it could start in, from Monday 16 February.
+      fortnight: `${benefit} End it first (its last day no later than 15 Feb 2026), or keep Mia Meals monthly.`,
       both: `Mia Meals has a 3801 loan benefit, and loans aren't supported for weekly or fortnightly pay yet. ${benefit} End them first (their last day no later than 22 Feb 2026), or keep Mia Meals monthly.`,
+      bothFortnight: `Mia Meals has a 3801 loan benefit, and loans aren't supported for weekly or fortnightly pay yet. ${benefit} End them first (their last day no later than 15 Feb 2026), or keep Mia Meals monthly.`,
       frequency: 'monthly',
     });
   });

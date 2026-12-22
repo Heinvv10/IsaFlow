@@ -49,7 +49,7 @@
  *    (SARS PAYE-GEN-01-G02 Rev 16 p. 9: the vehicle "accrues monthly"; no per-period figure is stated); a 3701 / 38xx row
  *    and a percent-of-RFI row are already the period's amount (G02 p. 5-6: accrued at the intervals cash pay is) (W22, wave 7 FW1).
  * 24: weekly and fortnightly lines take regular-pay directives (FW2 lifts the directives clause; loans and a 3801 stay refused, Hein ruling C,
- *    and a hand-assigned 38xx earning the engine would pay out as cash is refused, payrollFrequencyGuard): an IRP3(b)
+ *    and a hand-assigned 38xx earning outside NON_CASH_WHEN_ASSIGNED is refused, payrollFrequencyGuard): an IRP3(b)
  *    percentage applies to the period's remuneration before deductions (PAYE-GEN-01-G21 (2027) Rev 1 p. 15), judged on the
  *    run's own dates (a window starting or ending inside the week is partial; DIRECTIVE_ENDED looks at the day before the
  *    period); an IRP3(c) amount (stored monthly; G21 p. 16-17 states no per-period figure) is spread over the year's 52 / 26

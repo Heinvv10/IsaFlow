@@ -3,7 +3,7 @@
  */
 import { describe, expect, it } from 'vitest';
 import {
-  DEFAULT_PAY_WEEK, RunPeriodRefused, dayNumber, isoDow, judgePayWeekSettings, periodsAround, resolveRunPeriod,
+  DEFAULT_PAY_WEEK, RunPeriodRefused, dayNumber, isoDow, judgePayWeekSettings, periodStartOn, periodsAround, resolveRunPeriod,
 } from '@/modules/accounting/services/payroll/payrollPayWeek';
 
 const FORTNIGHT = { ...DEFAULT_PAY_WEEK, fortnightAnchor: '2026-03-02' };
@@ -57,6 +57,27 @@ describe('resolveRunPeriod', () => {
     for (const bad of ['2026-02-30', '26-11-16', '2019-12-30', '2026-11-16T00:00', 20261116, null, undefined]) {
       expect(() => resolveRunPeriod('weekly', bad, DEFAULT_PAY_WEEK), String(bad)).toThrow(RunPeriodRefused);
     }
+  });
+});
+
+describe('periodStartOn', () => {
+  // Sunday 1 March 2026: its Monday week starts on 23 February.
+  it('a week starts on the pay-week day on or before the day', () => {
+    expect(periodStartOn('weekly', '2026-03-01', DEFAULT_PAY_WEEK)).toBe('2026-02-23');
+    expect(periodStartOn('weekly', '2026-03-01', { ...DEFAULT_PAY_WEEK, payWeekStartDow: 6 })).toBe('2026-02-28');
+    expect(periodStartOn('weekly', '2026-02-23', DEFAULT_PAY_WEEK)).toBe('2026-02-23');
+  });
+
+  it('a fortnight starts on the anchor\'s 14-day step, before the anchor too', () => {
+    expect(periodStartOn('fortnightly', '2026-03-01', FORTNIGHT)).toBe('2026-02-16');
+    expect(periodStartOn('fortnightly', '2026-03-15', FORTNIGHT)).toBe('2026-03-02');
+    expect(periodStartOn('fortnightly', '2026-03-16', FORTNIGHT)).toBe('2026-03-16');
+  });
+
+  it('a fortnight with no anchor: the earlier of the two weeks it could start in, whichever anchor is set later', () => {
+    expect(periodStartOn('fortnightly', '2026-03-01', DEFAULT_PAY_WEEK)).toBe('2026-02-16');
+    const either = ['2026-02-16', '2026-02-23'].map((fortnightAnchor) => periodStartOn('fortnightly', '2026-03-01', { ...DEFAULT_PAY_WEEK, fortnightAnchor }));
+    expect(either).toEqual(['2026-02-16', '2026-02-23']);
   });
 });
 

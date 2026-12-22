@@ -6,9 +6,9 @@
  *    schedule is a wave 8 item. 400, naming the employees. Fringe benefits (a vehicle or travel record, a 3810, a 3817 /
  *    3825 / 3828, a 3701, a percent-of-RFI fund row) are costed per period since wave 7 FW1 (engine 23;
  *    fringeBenefits.ts), regular-pay directives (IRP3(b)/(c)) since FW2 (engine 24; directiveRegularPay.ts).
- *  - Any other 38xx earning assigned by hand (a 3802 included: the vehicle belongs on the employee profile): the engine
- *    marks only NON_CASH_WHEN_ASSIGNED non-cash, so the line would pay the benefit out as cash (wave 7 FW2). 400, except
- *    on a reopened run that paid it so before. Which rows count, and the wording of both: payrollFrequencyTerms.ts.
+ *  - Any other 38xx earning assigned by hand (a 3802 included: the vehicle belongs on the employee profile), that
+ *    is every one outside NON_CASH_WHEN_ASSIGNED: not costed at these frequencies (wave 7 FW2). 400, except on a reopened
+ *    run whose approved line carried it. Which rows count, and the wording of both: payrollFrequencyTerms.ts.
  *  - An off-cycle run at a weekly or fortnightly frequency: off-cycle runs are monthly only (coordinator ruling, review
  *    #1575 M1; OC). 400. payrollRunOrder's key relies on it: a monthly off-cycle run never sits among a month's weeks.
  *  - A run whose EMP201 month is not its pay date's month: employees' tax is declared for the month it is deducted in
@@ -182,7 +182,7 @@ export async function refuseMixedFrequencyYear(companyId: string, frequency: Pay
 }
 
 /**
- * Where a term a weekly or fortnightly run cannot cost is written (a loan, a 3801 component, a 38xx paid as cash; FW2 lifted
+ * Where a term a weekly or fortnightly run cannot cost is written (a loan, a 3801 component, a 38xx outside NON_CASH_WHEN_ASSIGNED; FW2 lifted
  * directives): refused before the write, `why` completing the sentence, when the employee is not monthly. No-op for a monthly employee.
  */
 export async function assertFrequencyTermsAssignable(companyId: string, employeeId: string, why: string, db: TxSql = sql): Promise<void> {
@@ -197,7 +197,7 @@ export async function assertFrequencyTermsAssignable(companyId: string, employee
 
 /**
  * A component assignment, by any writer (assignComponentToEmployee, applyPackageToEmployee, the batch post, the pay-run
- * grid, the date edit; review #1575 M5): a 3801 and any other 38xx earning the engine would pay out as cash are refused.
+ * grid, the date edit; review #1575 M5): a 3801 and any other 38xx earning outside NON_CASH_WHEN_ASSIGNED are refused.
  * A 3810, a 3817 / 3825 / 3828, a 3701 and a percent-of-RFI row are costed per period since FW1 (W22 part 1).
  */
 export async function assertComponentAssignableAtFrequency(

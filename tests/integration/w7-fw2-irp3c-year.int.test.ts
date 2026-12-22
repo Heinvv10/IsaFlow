@@ -3,7 +3,7 @@
  * rounds 1 and 2; directiveSlotTaken.ts). A line covers its own pay date's slot k and any slot after its immediately
  * preceding period's slot, less every slot another line covers, and withholds C(s) - C(s - 1) for each; it stores them in
  * 52nds of the year (a fortnightly slot is two). Replaced directives and frequencies: w7-fw2-irp3c-units. R2 500 a month:
- *  - a year paid in every period is R30 000.00 when the pay day moves so a slot is skipped or falls twice, both frequencies;
+ *  - R30 000.00 for the year when the pay day moves inside it so a slot is skipped or falls twice, both frequencies;
  *  - a week calculated late, a repeated slot in either order, a period without a line, a cancelled run, a stored line
  *    without slots, a line capped at its cash, and the employee's and tax year's own lines only;
  *  - a pay day that moves at 1 March: slot 1 is covered by the first line when the period before was paid in the old tax

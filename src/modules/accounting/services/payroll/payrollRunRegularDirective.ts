@@ -12,7 +12,8 @@
  * - `overlapping` (two or more in force) and `invalid` (in force with no rate or amount above nil, a row written outside
  *   the route): none applies, the line carries an error and approval refuses.
  *
- * The calculation stores what it applied on the line (PAYE_OUTSIDE_TABLES, treatment 'directive', `directive.id`).
+ * The calculation stores what it applied on the line (PAYE_OUTSIDE_TABLES, treatment 'directive', `directive.id`; on a
+ * weekly or fortnightly line `directive.applied`, directiveRegularPay.appliedDirectiveId).
  * Approval refuses (`regular_directive_changed`) a run whose line names another directive than the one in force now, or
  * none where one is; `regular_directive_overlap` / `regular_directive_invalid`; and `recalculate_required` a weekly or
  * fortnightly run whose fixed-amount lines would now cover other pay-day slots (wave 7 FW2, directiveSlotLoad). The rows are read FOR SHARE
@@ -25,7 +26,7 @@ import { withBoundedLockWait } from './payrollRunLock';
 import { PAYE_OUTSIDE_TABLES } from './taxStatusTreatment';
 import { REGULAR_PAY_DIRECTIVE_TYPES } from './taxDirectiveKinds';
 import { directiveEndsOnSql } from './taxDirectiveOverlap';
-import { DIRECTIVE_FOR_CONTRACTOR, type RegularPayDirective, type RegularPayDirectiveState } from './directiveRegularPay';
+import { appliedDirectiveId, DIRECTIVE_FOR_CONTRACTOR, type RegularPayDirective, type RegularPayDirectiveState } from './directiveRegularPay';
 import type { PayrollJournalNote } from './payrollJournalBuilder';
 import { dateColumnOf, runPeriodOf } from './payrollFrequency';
 import { directiveSlotsRefusal, type StoredDirectiveLine } from './directiveSlotLoad';
@@ -153,7 +154,7 @@ export async function regularDirectiveRefusal(companyId: string, runId: string):
         + 'Restore the employee\'s tax status (employee profile, Work terms); or, for a run never approved, cancel the directive. Then recalculate.',
     };
   }
-  const changed = lines.filter(l => ((l.applied as { id?: string } | null)?.id ?? null) !== (now.get(String(l.employee_id))?.current?.id ?? null));
+  const changed = lines.filter(l => appliedDirectiveId(l.applied as StoredDirectiveLine['stored']) !== (now.get(String(l.employee_id))?.current?.id ?? null));
   if (changed.length === 0) return slotsRefusal(companyId, runId, lines, now);
   return {
     code: 'regular_directive_changed',

@@ -59,6 +59,8 @@ export async function getEmployeeComponents(
    * passes its own start, so each run of a month pays only the once-offs dated in its own period, each once.
    */
   periodStart?: string,
+  /** False: also the rows a weekly or fortnightly run leaves out (payrollPaidAtOldFrequency asks what a past run's rows come to). */
+  leavesOut = periodStart !== undefined,
 ): Promise<EmployeeComponent[]> {
   const rows = (await sql`
     SELECT
@@ -71,7 +73,7 @@ export async function getEmployeeComponents(
     JOIN payroll_employees pe ON pe.id = pec.employee_id
     WHERE pec.employee_id = ${employeeId}::uuid
       AND pe.company_id = ${companyId}::uuid
-      AND ${sql.unsafe(lastDayRowSql(periodStart ?? `${asOf.slice(0, 8)}01`, asOf, periodStart !== undefined))}
+      AND ${sql.unsafe(lastDayRowSql(periodStart ?? `${asOf.slice(0, 8)}01`, asOf, leavesOut))}
     ORDER BY pc.component_type, pc.name
   `) as Row[];
 
@@ -93,7 +95,7 @@ export async function getEmployeeComponents(
  * payrollRunRowsSql.endedRowSql, shared with the pay-frequency guard.
  */
 export async function recurringEarningsEndedInPeriod(
-  employeeId: string, companyId: string, periodStart: string, asOf: string, leaverRowAnyDay: boolean,
+  employeeId: string, companyId: string, periodStart: string, asOf: string, leaverRowAnyDay: boolean, leavesOut = leaverRowAnyDay,
 ): Promise<EmployeeComponent[]> {
   const rows = (await sql`
     SELECT
@@ -105,7 +107,7 @@ export async function recurringEarningsEndedInPeriod(
     JOIN payroll_components pc ON pc.id = pec.component_id AND pc.company_id = ${companyId}::uuid
     JOIN payroll_employees pe ON pe.id = pec.employee_id AND pe.company_id = ${companyId}::uuid
     WHERE pec.employee_id = ${employeeId}::uuid
-      AND ${sql.unsafe(endedRowSql(periodStart, asOf, leaverRowAnyDay))}
+      AND ${sql.unsafe(endedRowSql(periodStart, asOf, leaverRowAnyDay, leavesOut))}
     ORDER BY pc.name, pec.effective_from
   `) as Row[];
   return rows.map(mapEmployeeComponent);

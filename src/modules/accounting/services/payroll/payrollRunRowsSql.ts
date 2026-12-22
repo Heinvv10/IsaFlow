@@ -16,30 +16,74 @@ const day = (iso: string): string => {
 /** An active component, and a row that was not cancelled (it ends before it starts). */
 const LIVE_ROW_SQL = 'pc.is_active = TRUE AND (pec.effective_to IS NULL OR pec.effective_to >= pec.effective_from)';
 
+/** What the old run's stored line paid for the row's component (nil when it did not pay it). */
+const PAID_SQL = `COALESCE((SELECT sum((i->>'amount')::numeric)
+            FROM jsonb_array_elements(CASE WHEN jsonb_typeof(old_line.component_breakdown) = 'array' THEN old_line.component_breakdown ELSE '[]'::jsonb END) i
+           WHERE i->>'componentId' = pec.component_id::text), 0)`;
+
+/** The days of an ended row from `from` on. */
+const dueFromSql = (from: string): string => `GREATEST(pec.effective_from, ${day(from)})`;
+
 /**
- * A row that ended, every day of which from `from` on was paid by ONE final regular run at another frequency than
- * `frequency` (an SQL expression; the employee's own by default) whose stored line has the row's component on it: a weekly or fortnightly run
- * does not pay it again in the period the two share (wave 7 FW2, review round 2). A row with no end is never one.
+ * The final regular runs at another frequency than `frequency` that paid the employee for any of an ended row's days from
+ * `from` on (FROM and WHERE; aliases `old_run`, `old_line`): the ONE set both the predicate below and the amounts on the line
+ * (leftOutRunsSql) are judged on, together. The line keeps the component, not the row: a row they skipped beside another of the
+ * same component counts, and the line then warns with both amounts.
+ */
+const oldRunsSql = (from: string, frequency: string, runs = payRunFinalSql('old_run')): string => `payroll_run_headers old_run JOIN payroll_run_lines old_line ON old_line.run_id = old_run.id
+         WHERE old_run.company_id = pe.company_id AND old_line.employee_id = pec.employee_id AND old_run.run_kind = 'regular'
+           AND ${runs} AND old_run.pay_frequency <> ${frequency}
+           AND old_run.period_start <= pec.effective_to AND old_run.period_end >= ${dueFromSql(from)}`;
+
+/** Whether those runs together cover every day of an ended row from `from` on, and paid something for it (a HAVING condition). */
+const coveredSql = (from: string): string => `sum(${PAID_SQL}) <> 0
+           AND CASE WHEN pec.effective_to >= ${dueFromSql(from)}
+                    THEN range_agg(daterange(old_run.period_start, old_run.period_end, '[]')) @> daterange(${dueFromSql(from)}, pec.effective_to, '[]')
+                    ELSE FALSE END`;
+
+/**
+ * An ended row whose days from `from` on those runs together already covered, every one of them, and paid something for
+ * (`frequency`: an SQL expression, the employee's own by default): a weekly or fortnightly run does not pay it again in the
+ * days they share (wave 7 FW2, review rounds 2 and 3), whether they paid all of it or part (payrollPaidAtOldFrequency says
+ * which). A row with no end is never one, nor one with a day on no final run. EXISTS, so never null; CASE, because a range that
+ * ends before it starts is an error and this may be asked of a row that ended before `from`.
  */
 const paidAtOldFrequencySql = (from: string, frequency = 'pe.pay_frequency'): string => `EXISTS (
-        SELECT 1 FROM payroll_run_headers old_run JOIN payroll_run_lines old_line ON old_line.run_id = old_run.id
-         WHERE old_run.company_id = pe.company_id AND old_line.employee_id = pec.employee_id AND old_run.run_kind = 'regular'
-           AND ${payRunFinalSql('old_run')} AND old_run.pay_frequency <> ${frequency}
-           AND old_run.period_start <= GREATEST(pec.effective_from, ${day(from)}) AND old_run.period_end >= pec.effective_to
-           AND CASE WHEN jsonb_typeof(old_line.component_breakdown) = 'array'
-             THEN old_line.component_breakdown @> jsonb_build_array(jsonb_build_object('componentId', pec.component_id::text)) ELSE FALSE END)`;
+        SELECT 1 FROM ${oldRunsSql(from, frequency)}
+        HAVING ${coveredSql(from)})`;
+
+/** A run approved before and reopened: not final now, and not cancelled. */
+const REOPENED_SQL = `(NOT ${payRunFinalSql('old_run')} AND old_run.status <> 'cancelled'
+            AND (old_run.reopened_at IS NOT NULL OR NOT isempty(COALESCE(old_run.approval_history, '{}'::tstzmultirange))))`;
+
+/**
+ * For an ended row that is due only because a run at the old frequency is reopened: those reopened runs (as runPeriodLabel
+ * reads a run), when they and the final ones together cover the row as above. Else null.
+ */
+export const reopenedOldRunsSql = (from: string, frequency = 'pe.pay_frequency'): string => `(
+        SELECT jsonb_agg(jsonb_build_object('pay_frequency', old_run.pay_frequency, 'period_year', old_run.period_year, 'period_month', old_run.period_month,
+                 'period_start', to_char(old_run.period_start, 'YYYY-MM-DD'), 'period_end', to_char(old_run.period_end, 'YYYY-MM-DD'))
+                 ORDER BY old_run.period_start) FILTER (WHERE NOT ${payRunFinalSql('old_run')})
+          FROM ${oldRunsSql(from, frequency, `(${payRunFinalSql('old_run')} OR ${REOPENED_SQL})`)}
+        HAVING ${coveredSql(from)})`;
+
+/** For a left-out row: those runs, and what each one's line paid for the component. */
+export const leftOutRunsSql = (periodStart: string): string => `SELECT old_run.pay_frequency, old_run.period_year, old_run.period_month,
+               to_char(old_run.period_start, 'YYYY-MM-DD') AS run_start, to_char(old_run.period_end, 'YYYY-MM-DD') AS run_end,
+               ${PAID_SQL}::float8 AS paid
+          FROM ${oldRunsSql(periodStart, 'pe.pay_frequency')}`;
 
 /** The rows a weekly or fortnightly run starting on `periodStart` leaves out for that reason (payrollPaidAtOldFrequency lists them). */
 export const leftOutRowSql = (periodStart: string): string => `(
       ${LIVE_ROW_SQL} AND pec.effective_to >= ${day(periodStart)} AND (pec.is_recurring OR pec.effective_from >= ${day(periodStart)})
       AND ${paidAtOldFrequencySql(periodStart)})`;
 
-/** `ownDates`: a weekly or fortnightly run (it has its own dates). The rows the last-day reader returns on `asOf` for a run starting on `periodStart` (getEmployeeComponents says why each). */
-export function lastDayRowSql(periodStart: string, asOf: string, ownDates: boolean): string {
+/** `leavesOut`: a weekly or fortnightly run (it has its own dates), which leaves out what a run at the old frequency covered. The rows the last-day reader returns on `asOf` for a run starting on `periodStart` (getEmployeeComponents says why each). */
+export function lastDayRowSql(periodStart: string, asOf: string, leavesOut: boolean): string {
   // A replaced once-off is read only when its successor is apportioned in this run (#1901 R8).
   const replacedApportioned = onceOffSuccessorApportionedSql(periodStart, asOf);
   return `(
-      ${LIVE_ROW_SQL}${ownDates ? `\n      AND NOT ${paidAtOldFrequencySql(periodStart)}` : ''}
+      ${LIVE_ROW_SQL}${leavesOut ? `\n      AND NOT ${paidAtOldFrequencySql(periodStart)}` : ''}
       AND pec.effective_from <= ${day(asOf)}
       AND (
         pec.effective_to IS NULL OR pec.effective_to >= ${day(asOf)}
@@ -76,10 +120,10 @@ export function lastDayRowSql(periodStart: string, asOf: string, ownDates: boole
     )`;
 }
 
-/** The rows the ended-rows reader returns for the run [periodStart, asOf] (recurringEarningsEndedInPeriod says why each). */
-export function endedRowSql(periodStart: string, asOf: string, leaverRowAnyDay: boolean): string {
+/** The rows the ended-rows reader returns for the run [periodStart, asOf] (recurringEarningsEndedInPeriod says why each). `leavesOut`: not those a run at the old frequency covered. */
+export function endedRowSql(periodStart: string, asOf: string, leaverRowAnyDay: boolean, leavesOut = leaverRowAnyDay): string {
   return `(
-      ${LIVE_ROW_SQL}${leaverRowAnyDay ? `\n      AND NOT ${paidAtOldFrequencySql(periodStart)}` : ''}
+      ${LIVE_ROW_SQL}${leavesOut ? `\n      AND NOT ${paidAtOldFrequencySql(periodStart)}` : ''}
       AND pec.is_recurring = TRUE
       AND pc.component_type = 'earning'
       AND pec.quantity IS NULL AND pec.percent_of_rfi IS NULL AND pec.db_member_category_factor IS NULL

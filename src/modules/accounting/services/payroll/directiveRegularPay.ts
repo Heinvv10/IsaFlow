@@ -23,9 +23,11 @@
  * - whether an IRP3(c) amount is per payment or per year: read as per monthly period; on a weekly or fortnightly line
  *   (wave 7 FW2, coordinator ruling (a)) the monthly amount is spread over the tax year's pay-day slots as a vehicle
  *   is, by directiveAtFrequency: a line withholds the 52nds of the year it covers (directiveSlotTaken: its pay date's slot
- *   and any the pay day jumped over since the period before, less those another line holds). A tax year with a line for
- *   every period from 1 March, under an IRP3(c) throughout, totals twelve monthly amounts. A period without a line is not
+ *   and any the pay day jumped over since the period before, less those another line holds). A tax year whose lines cover
+ *   all 52 totals twelve monthly amounts, never more. It totals less when a slot is left out: a period without a line is not
  *   caught up, so an employee whose first period starts after 1 March and is paid in slot 2 or later has slot 1 left out;
+ *   and when a pay-day or frequency change at 1 March moves the last period's pay date into the next tax year, the old year
+ *   has one slot fewer (the pay date decides the tax year, and the old year has no later line to withhold it);
  * - an annual payment (3605) paid under a FIXED-AMOUNT directive: the tables tax it, on this period alone;
  * - the first table month after a directive ends: its months stay out of the year to date (payrollYearToDate, as a flat
  *   month), so the tables restart on the months they taxed;
@@ -37,7 +39,7 @@ import { formatMoney } from '@/lib/money/formatMoney';
 import { PAYE_OUTSIDE_TABLES } from './taxStatusTreatment';
 import { payDaySlot } from './fringeBenefits';
 import { periodsInYear } from './annualisationFactor';
-import { amountOfUnits, ownSlot, slotWords, unitsPerSlot, type CoveredUnit, type SlotFrequency, type SlotsCovered } from './directiveSlotTaken';
+import { amountOfUnits, ownSlot, slotWords, unitsPerSlot, type AppliedDirective, type CoveredUnit, type SlotFrequency, type SlotsCovered } from './directiveSlotTaken';
 import type { PayFrequency, ValidationResult } from './payrollTypes';
 
 interface DirectiveIdentity {
@@ -47,6 +49,8 @@ interface DirectiveIdentity {
   endsOn: string;
   /** YYYY-MM-DD. */
   effectiveDate: string;
+  /** A weekly or fortnightly line only (FW2): every directive it applies, this one first (directiveAtFrequency). */
+  applied?: readonly AppliedDirective[];
 }
 /** A figure-less row never reaches here: the loader reports it as invalid (payrollRunRegularDirective). */
 export type RegularPayDirective = DirectiveIdentity & (
@@ -78,9 +82,22 @@ const pct = (rate: number): string => `${round2(rate * 100)}%`;
 /** Its number when one was captured, else a plain name: never the row id. */
 const label = (d: { number: string | null }): string => (d.number?.trim() ? `SARS directive ${d.number.trim()}` : 'the SARS directive');
 
+/**
+ * Stored as `directive.id` on a weekly or fortnightly line, whose directives are in `applied` (FW2). The release before
+ * calculation version 24 accepts a higher version and knows no pay-day slots, so it must not approve such a line: it compares
+ * this field with the directive in force, and a text no directive has as its id is refused there whether one is in force or not
+ * ("recalculate this run"); its recalculation then refuses the directive at these frequencies. Never leave the field out:
+ * it would pass there once the directive is cancelled.
+ */
+export const APPLIED_PER_PAY_DAY = 'see applied';
+
+/** The id of the directive in force on the pay date a stored line was calculated under, or null. */
+export const appliedDirectiveId = (stored: { id?: string; applied?: readonly AppliedDirective[] } | null): string | null =>
+  stored?.applied?.[0]?.id ?? stored?.id ?? null;
+
 /** The figures of a directive as stored on the line's result (the approval gate and the year to date read the code; directiveSlotLoad the units). */
 const recorded = (d: RegularPayDirective): NonNullable<ValidationResult['directive']> => ({
-  id: d.id, number: d.number, type: d.type, rate: d.rate, fixedAmount: d.fixedAmount,
+  ...(d.applied ? { id: APPLIED_PER_PAY_DAY, applied: [...d.applied] } : { id: d.id }), number: d.number, type: d.type, rate: d.rate, fixedAmount: d.fixedAmount,
   ...(d.type === 'fixed_amount' && d.periodValue ? { units: d.periodValue.units.map((u) => u.unit) } : {}),
 });
 
@@ -142,18 +159,21 @@ export function regularPayDirectivePaye(d: RegularPayDirective, line: {
 /**
  * The directive a weekly or fortnightly line applies (FW2, coordinator ruling (a)): an IRP3(c)'s monthly amount becomes
  * the share of the year of what the line `covers` (directiveSlotTaken.slotsToCover; by default its pay date's own slot),
- * the monthly amount and units kept on `periodValue`. A monthly line, an IRP3(b) percentage (applied to the period's own
- * remuneration, G21 p. 15) and no directive are unchanged.
+ * the monthly amount and units kept on `periodValue`. An IRP3(b) percentage stays as it is (applied to the period's own
+ * remuneration, G21 p. 15). Both carry every directive they apply (`applied`), which approval records. A monthly line and no
+ * directive are unchanged.
  */
 export function directiveAtFrequency(
   state: RegularPayDirectiveState, frequency: PayFrequency, payDate: string | null, covers?: SlotsCovered,
 ): RegularPayDirectiveState {
   const d = state.current;
-  if (frequency === 'monthly' || !d || d.type !== 'fixed_amount') return state;
-  if (!payDate) throw new Error(`A ${frequency} line has no pay date: a fixed-amount directive's pay-day slot cannot be placed`);
-  const { units, assumed } = covers ?? ownSlot(frequency, payDate, d.fixedAmount);
+  if (frequency === 'monthly' || !d) return state;
+  if (!payDate) throw new Error(`A ${frequency} line has no pay date: its directive's pay day cannot be placed`);
+  const own = { id: d.id, number: d.number, on: payDate };
+  if (d.type !== 'fixed_amount') return { ...state, current: { ...d, applied: [own] } };
+  const { units, assumed, earlier = [] } = covers ?? ownSlot(frequency, payDate, d.fixedAmount);
   const periodValue = { monthly: d.fixedAmount, periodsInYear: periodsInYear(frequency), slot: payDaySlot(frequency, payDate), units, ...(assumed.length > 0 ? { assumed } : {}) };
-  return { ...state, current: { ...d, fixedAmount: amountOfUnits(units), periodValue } };
+  return { ...state, current: { ...d, fixedAmount: amountOfUnits(units), periodValue, applied: [own, ...earlier] } };
 }
 
 /** The frequency of a period value: P is 52 or 26. */

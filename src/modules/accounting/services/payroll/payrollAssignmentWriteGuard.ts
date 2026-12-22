@@ -6,7 +6,7 @@
  * and passes them in (`paid`), and names the employee in a refusal (`named`: a batch holds many).
  * Package apply cuts the overlapping rows first (payPackageSupersede), so it skips the overlap (`overlap: false`).
  * Wave 6 FQc (review #1575 M5): first, for a weekly or fortnightly employee, a 3801 loan benefit row or (wave 7 FW2) any other
- * 38xx earning a run would pay out as cash (3810, 3817 / 3825 / 3828, 3701 and percent-of-RFI rows are assignable; payrollFrequencyGuard.refuseComponentAtFrequency), before any write.
+ * 38xx earning outside NON_CASH_WHEN_ASSIGNED (3810, 3817 / 3825 / 3828, 3701 and percent-of-RFI rows are assignable; payrollFrequencyGuard.refuseComponentAtFrequency), before any write.
  */
 import type { DbRow, TxSql } from '@/lib/neon';
 import { fmtDate } from '@/lib/fmtDate';

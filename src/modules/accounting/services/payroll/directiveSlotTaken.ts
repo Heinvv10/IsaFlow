@@ -42,10 +42,17 @@ export type EmployeeLine = PaidLine | MonthlyLine;
 export type AmountOn = (day: string) => number | null;
 export interface CoveredUnit { unit: number; monthly: number }
 /** What a line covers, ascending, and the units left to a line that stored none (taken as withheld there). */
-export interface SlotsCovered { units: CoveredUnit[]; assumed: number[] }
+export interface SlotsCovered { units: CoveredUnit[]; assumed: number[]; /** The directives other than the pay date's own that they fall under (directiveSlotLoad). */ earlier?: AppliedDirective[] }
+/** A directive a line applies, and the last pay day it applies it for (its last slot's, or the line's own pay date). */
+export interface AppliedDirective { id: string; number: string | null; on: string }
 
 const upTo = (from: number, to: number): number[] => Array.from({ length: Math.max(0, to - from + 1) }, (_, i) => from + i);
 const lastUnit = (r: PaidRun): number => payDaySlot(r.frequency, r.payDate) * unitsPerSlot(r.frequency);
+/** The pay day of the slot holding `unit`: the run's own less a period for each slot back. */
+export function slotDayOf(run: PaidRun, unit: number): string {
+  const back = payDaySlot(run.frequency, run.payDate) - Math.ceil(unit / unitsPerSlot(run.frequency));
+  return isoOfDay(dayNumber(run.payDate) - back * PERIOD_DAYS[run.frequency]);
+}
 const yearOf = (r: RegularRun): string => taxYearStartOf(r.payDate);
 const hasSlot = <T extends RegularRun>(l: T): l is T & { frequency: SlotFrequency } => l.frequency !== 'monthly';
 
@@ -61,15 +68,13 @@ function followsLastYear(run: PaidRun, lines: readonly RegularRun[]): boolean {
 function candidates(run: PaidRun, lines: readonly RegularRun[], amountOn: AmountOn): CoveredUnit[] {
   if (amountOn(run.payDate) === null) return [];
   const size = unitsPerSlot(run.frequency);
-  const own = payDaySlot(run.frequency, run.payDate);
   const ownFirst = lastUnit(run) - size + 1;
   const thisYear = lines.filter(hasSlot).filter((l) => dayNumber(l.periodEnd) === dayNumber(run.periodStart) - 1 && yearOf(l) === yearOf(run)).map(lastUnit);
   let first = ownFirst;
   if (thisYear.length > 0) first = Math.min(Math.max(...thisYear) + 1, ownFirst);
   else if (followsLastYear(run, lines)) first = 1;
   return upTo(first, Math.min(lastUnit(run), UNITS)).flatMap((unit) => {
-    const back = own - Math.ceil(unit / size);
-    const monthly = amountOn(isoOfDay(dayNumber(run.payDate) - back * PERIOD_DAYS[run.frequency]));
+    const monthly = amountOn(slotDayOf(run, unit));
     return monthly === null ? [] : [{ unit, monthly }];
   });
 }
@@ -102,7 +107,7 @@ export function ownSlot(frequency: SlotFrequency, payDate: string, monthly: numb
   return { units: candidates(run, [], () => monthly), assumed: [] };
 }
 
-/** The PAYE of the covered units: C(u) - C(u - 1) each, C(x) = round2(12 x monthly x x / 52), so a year's 52 are 12 x monthly. */
+/** The PAYE of the covered units: C(u) - C(u - 1) each, C(x) = round2(12 x monthly x x / 52), so all 52 units add up to 12 x monthly. */
 export function amountOfUnits(units: readonly CoveredUnit[]): number {
   const round2 = (n: number): number => Math.round(n * 100) / 100;
   const C = (monthly: number, x: number): number => round2((monthly * 12 * x) / UNITS);
@@ -115,11 +120,11 @@ export function amountOfUnits(units: readonly CoveredUnit[]): number {
  */
 export function leftToFinalLine(
   run: PaidRun, own: { fixed: boolean; units: readonly number[] }, lines: readonly EmployeeLine[], amountOn: AmountOn,
-): { line: PaidLine; units: number[] } | null {
+): { line: PaidLine; units: CoveredUnit[] } | null {
   const line = lines.filter(hasSlot).find((l) => l.runId !== run.runId && l.final && l.fixed && l.units !== null && dayNumber(l.periodStart) === dayNumber(run.periodEnd) + 1);
   if (!line) return null;
   const withRun: EmployeeLine[] = [...lines.filter((l) => l.runId !== run.runId), { ...run, ...own, final: false }];
-  const units = slotsToCover(line, withRun, amountOn).units.map((u) => u.unit).filter((u) => !line.units!.includes(u));
+  const units = slotsToCover(line, withRun, amountOn).units.filter((u) => !line.units!.includes(u.unit));
   return units.length > 0 ? { line, units } : null;
 }
 

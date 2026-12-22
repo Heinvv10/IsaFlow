@@ -7,7 +7,7 @@ import { loadFringeBenefitsByEmployee, loadVehicleBenefitComponent } from './fri
 import { loadVehicleLinesElsewhere, slotHolder, type VehicleLineElsewhere } from './vehicleSlotHeld';
 import { loadLineSlots, type LineSlots } from './directiveSlotLoad';
 import { markNonCashEmployerBenefits } from './employerContributions';
-import { leftOutWarnings, rowsPaidAtOldFrequency } from './payrollPaidAtOldFrequency';
+import { leftOutResults, rowsPaidAtOldFrequency } from './payrollPaidAtOldFrequency';
 import { paidAsCashMoved, paidAsCashWarnings } from './payrollFrequencyTerms';
 import { PayFrequencyRefusedError } from './payrollFrequencyGuard';
 import { costPercentOfRfi } from './rfi';
@@ -59,7 +59,7 @@ export async function prepareRunComponents(args: {
     // W29 (review #1901 M2): a share beside a once-off earning is recorded on the line; approval needs an acknowledgement.
     terminationWarnings.push(...shareBesideOnceOffResults(read));
     if (period.start && !onlySeverance) moved.push(...await paidAsCashMoved(companyId, runId, employee, read));
-    if (period.start && !onlySeverance) terminationWarnings.push(...leftOutWarnings(leftOut?.get(employee.id)), ...paidAsCashWarnings(read));
+    if (period.start && !onlySeverance) terminationWarnings.push(...await leftOutResults(companyId, employee, leftOut?.get(employee.id)), ...paidAsCashWarnings(read));
     const components = onlySeverance
       ? await severanceOnlyComponents(companyId, runId, employee, period, terminationWarnings)
       // A weekly or fortnightly run (it has its own dates, wave 6 FQc) costs no termination pay-outs: refused on the line.
@@ -78,7 +78,7 @@ export async function prepareRunComponents(args: {
       regularPayDirective: directiveAtFrequency(directives.get(employee.id) ?? { current: null, ended: null }, lineFrequency(employee, period), payDate, covers),
     });
   }
-  // FW2: a reopened run's 38xx paid as cash, now at another amount: refused before the first write.
+  // FW2: a reopened run's hand-entered 38xx, now at another amount: refused before the first write.
   if (moved.length > 0) throw new PayFrequencyRefusedError(400, moved);
   return prepared;
 }

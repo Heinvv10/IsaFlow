@@ -1,6 +1,6 @@
 /**
  * Wave 7 FW2 (review round 2), on real Postgres: an IRP3(c)'s year is counted in 52nds, for the employee and the tax year,
- * whichever directive or frequency each line was under (directiveSlotTaken.ts). R2 500 a month is R30 000 a year:
+ * whichever directive or frequency each line was under (directiveSlotTaken.ts). R2 500 a month is R30 000 over all 52:
  *  - a directive replaced when the pay day changes, in both directions, weekly and fortnightly, at another amount, with
  *    days between the two, and at 1 March;
  *  - weekly to fortnightly and back during the year, the first pay day on and off a whole fortnight;
@@ -190,7 +190,7 @@ describe('FW2: a run corrected after a later one was calculated', () => {
   it('a later run already approved keeps its line, and the corrected line says the slot is not withheld', async () => {
     const got = await corrected(true);
     expect(got.line).toEqual({ paye: 576.93, units: [2] });
-    expect(got.warned).toMatch(/slot 1.*8 Mar 2026.*[Rr]eopen/);
+    expect(got.warned).toMatch(/slot 1 is not withheld on any run: R\s?576[.,]92\..*8 Mar 2026.*[Rr]eopen/);
     expect(got.february).toBeNull();
   }, 120_000);
 
@@ -205,7 +205,7 @@ describe('FW2: a run corrected after a later one was calculated', () => {
       return [await lineOf(first, big), await lineOf(moved, big), await said(first, big, NOT_WITHHELD)];
     });
     expect(got.slice(0, 2)).toEqual([{ paye: 576.92, units: [11] }, { paye: 576.92, units: [13] }]);
-    expect(got[2]).toMatch(/slot 12 .*24 May 2026.*[Rr]eopen/);
+    expect(got[2]).toMatch(/slot 12 is not withheld on any run: R\s?576[.,]93\..*24 May 2026.*[Rr]eopen/);
   }, 120_000);
 
   it('a directive cancelled for a skipped slot is seen too', async () => {

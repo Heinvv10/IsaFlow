@@ -49,20 +49,25 @@ export async function assertFrequencyChangeAllowed(companyId: string, employeeId
 }
 
 /**
- * Where a move to weekly or fortnightly pay starts (wave 7 FW2, review round 2): the first day of the pay period holding the
- * day after the last one a final run at the old frequency paid, else `asAt`. The first run at the new frequency starts there,
- * so the terms are judged from it, as that run will. `lastDay`: the last day a component row that run cannot cost may have: the
- * old frequency's last paid day (that run then leaves the row out, paidAtOldFrequencySql), else the day before `from`.
+ * Where a move to weekly or fortnightly pay starts (wave 7 FW2, review rounds 2 and 3): the first day of the pay period holding
+ * the day after the last one a final run at the old frequency paid, else `asAt`. The first run at the new frequency starts
+ * there, so the terms are judged from it, as that run will. `lastDay`: the last day a component row that run cannot cost may
+ * have: up to it the old frequency's final runs together cover every day from `from` on (that run then leaves the row out,
+ * paidAtOldFrequencySql), else the day before `from`. `unpaid`: the first day they jump over before their last one, or null.
  */
 export async function firstPeriodAt(
   companyId: string, employeeId: string, to: 'weekly' | 'fortnightly', asAt: string,
-): Promise<{ from: string; lastDay: string }> {
-  const rows = (await sql`
-    SELECT to_char(max(h.period_end), 'YYYY-MM-DD') AS paid_to FROM payroll_run_lines l JOIN payroll_run_headers h ON h.id = l.run_id
+): Promise<{ from: string; lastDay: string; unpaid: string | null }> {
+  const paid = ((await sql`
+    SELECT to_char(h.period_start, 'YYYY-MM-DD') AS start, to_char(h.period_end, 'YYYY-MM-DD') AS stop
+      FROM payroll_run_lines l JOIN payroll_run_headers h ON h.id = l.run_id
      WHERE h.company_id = ${companyId}::uuid AND l.employee_id = ${employeeId}::uuid AND h.run_kind = 'regular' AND h.pay_frequency <> ${to}
        AND ${sql.unsafe(payRunFinalSql('h'))}
-  `) as DbRow[];
-  const paidTo = rows[0]?.paid_to == null ? null : String(rows[0].paid_to);
-  const from = periodStartOn(to, paidTo ? isoOfDay(dayNumber(paidTo) + 1) : asAt, await readPayWeekSettings(companyId));
-  return { from, lastDay: paidTo ?? isoOfDay(dayNumber(from) - 1) };
+     ORDER BY h.period_start
+  `) as DbRow[]).map((r) => ({ start: dayNumber(String(r.start)), stop: dayNumber(String(r.stop)) }));
+  const paidTo = paid.length > 0 ? Math.max(...paid.map((r) => r.stop)) : null;
+  const from = periodStartOn(to, paidTo === null ? asAt : isoOfDay(paidTo + 1), await readPayWeekSettings(companyId));
+  let next = dayNumber(from);
+  for (const r of paid) if (r.start <= next && r.stop >= next) next = r.stop + 1;
+  return { from, lastDay: isoOfDay(next - 1), unpaid: paidTo !== null && next <= paidTo ? isoOfDay(next) : null };
 }

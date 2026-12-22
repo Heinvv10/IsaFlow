@@ -63,7 +63,7 @@ async function lineOf(runId: string, employee: string): Promise<Line> {
     `SELECT paye::float8 AS paye, ARRAY(SELECT v->>'code' FROM jsonb_array_elements(validation_results) v) AS codes,
             (SELECT v->>'message' FROM jsonb_array_elements(validation_results) v
               WHERE v->>'code' = 'DIRECTIVE_FIXED_AMOUNT_PER_PERIOD' LIMIT 1) AS "perPeriod",
-            (SELECT v->'directive'->>'id' FROM jsonb_array_elements(validation_results) v
+            (SELECT v->'directive'->'applied'->0->>'id' FROM jsonb_array_elements(validation_results) v
               WHERE v->>'code' = 'PAYE_OUTSIDE_TABLES' AND v->>'treatment' = 'directive' LIMIT 1) AS applied
        FROM payroll_run_lines WHERE run_id = $1 AND employee_id = $2`, [runId, employee])).rows[0] as Line;
 }
@@ -91,7 +91,7 @@ describe('FW2: an IRP3(b) directive on weekly and fortnightly lines', () => {
       await calculatePayrollRun(runB, B.company);
       const cross = Number((await c.query(
         `SELECT count(*) FROM payroll_run_lines l
-          WHERE l.run_id = $1 AND EXISTS (SELECT 1 FROM jsonb_array_elements(l.validation_results) v WHERE v->'directive'->>'id' = $2)`,
+          WHERE l.run_id = $1 AND EXISTS (SELECT 1 FROM jsonb_array_elements(l.validation_results) v WHERE strpos(v->>'directive', $2) > 0)`,
         [runB, id])).rows[0].count);
       return { id, idB, weeks, b: await lineOf(runB, b.big), cross };
     });
