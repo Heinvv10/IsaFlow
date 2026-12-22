@@ -29,7 +29,7 @@ if (!DATABASE_URL || DATABASE_URL.includes('dummy.neon.tech')) {
 
 const CA = '00000000-0000-0000-0000-0000000053aa';
 const CB = '00000000-0000-0000-0000-0000000053bb';
-const UA = 'ws3-share-user-A';
+const UA = 'ws3-share-user-a';
 const CTX = { ip: '203.0.113.9', userAgent: 'vitest' };
 const PARAMS = { type: 'board', from: '2026-03-01', to: '2026-08-31' } as const;
 

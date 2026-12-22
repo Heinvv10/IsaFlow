@@ -8,7 +8,7 @@ if (!DATABASE_URL) throw new Error('DATABASE_URL required');
 describe('RLS tenant write isolation', () => {
   let admin: Pool;
   const CA = '00000000-0000-0000-0000-00000000caaa';
-  const UA = 'phase2-iso-user-A';
+  const UA = 'phase2-iso-user-a';
   const CB = '00000000-0000-0000-0000-00000000cbbb'; // A is NOT a member of CB
 
   beforeAll(async () => {

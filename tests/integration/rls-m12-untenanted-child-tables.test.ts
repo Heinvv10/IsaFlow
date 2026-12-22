@@ -16,8 +16,8 @@ if (!DATABASE_URL) throw new Error('DATABASE_URL required');
 
 const CA = '0c100000-0000-0000-0000-000000000001';
 const CB = '0c200000-0000-0000-0000-000000000002';
-const UA = 'ws4b-m12-user-A';
-const UB = 'ws4b-m12-user-B';
+const UA = 'ws4b-m12-user-a';
+const UB = 'ws4b-m12-user-b';
 const GA = 'a1100000-0000-0000-0000-000000000001';
 const GB = 'a1200000-0000-0000-0000-000000000002';
 const BT_A = 'b7100000-0000-0000-0000-000000000001';

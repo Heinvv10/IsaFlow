@@ -13,8 +13,8 @@ describe('RLS tenant read isolation', () => {
   let admin: Pool;
   const CA = '00000000-0000-0000-0000-00000000caaa';
   const CB = '00000000-0000-0000-0000-00000000cbbb';
-  const UA = 'phase2-iso-user-A';
-  const UB = 'phase2-iso-user-B';
+  const UA = 'phase2-iso-user-a';
+  const UB = 'phase2-iso-user-b';
 
   beforeAll(async () => {
     admin = new Pool({ connectionString: DATABASE_URL, max: 2 });
