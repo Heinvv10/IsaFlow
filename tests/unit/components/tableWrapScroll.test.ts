@@ -17,6 +17,9 @@ function tsxFiles(dir: string): string[] {
   });
 }
 
+/** A bare or max-lg: overflow-x-auto/scroll. A `lg:` or `md:` prefix does not count: it would still clip on a phone. */
+const SCROLLS_BELOW_LG = /(^|[\s"'`])(max-lg:)?overflow-x-(auto|scroll)/;
+
 function clippedWrappers(src: string): string[] {
   const lines = src.split('\n');
   const bad: string[] = [];
@@ -25,7 +28,7 @@ function clippedWrappers(src: string): string[] {
     let j = i - 1;
     while (j >= 0 && !lines[j]!.trim()) j--;
     const w = lines[j]!;
-    if (w.includes('<div') && w.includes('overflow-hidden') && !w.includes('overflow-x-auto') && !w.includes('overflow-x-scroll')) {
+    if (w.includes('<div') && w.includes('overflow-hidden') && !SCROLLS_BELOW_LG.test(w)) {
       bad.push(`line ${j + 1}: ${w.trim().slice(0, 100)}`);
     }
   });
@@ -40,7 +43,16 @@ describe('wide tables in overflow-hidden cards scroll sideways below lg', () => 
     expect(offenders).toEqual([]);
   });
 
-  it('the exemption list only names files that still exist', () => {
-    for (const f of EXEMPT) expect(statSync(f).isFile()).toBe(true);
+  it('every exemption still has a clipped table (drop it from EXEMPT once the file is fixed)', () => {
+    for (const f of EXEMPT) expect(clippedWrappers(readFileSync(f, 'utf8')).length).toBeGreaterThan(0);
+  });
+
+  it('flags a bad wrapper and accepts the good ones', () => {
+    const wrap = (cls: string) => `<div className="${cls}">\n  <table className="w-full">`;
+    expect(clippedWrappers(wrap('rounded-lg overflow-hidden'))).toHaveLength(1);
+    expect(clippedWrappers(wrap('rounded-lg overflow-hidden lg:overflow-x-auto'))).toHaveLength(1);
+    expect(clippedWrappers(wrap('rounded-lg overflow-hidden max-lg:overflow-x-auto'))).toHaveLength(0);
+    expect(clippedWrappers(wrap('rounded-lg overflow-x-auto'))).toHaveLength(0);
+    expect(clippedWrappers('<div className="overflow-hidden">\n<table className="table-cards w-full">')).toHaveLength(0);
   });
 });
