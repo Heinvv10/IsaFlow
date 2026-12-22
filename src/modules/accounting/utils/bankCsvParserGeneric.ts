@@ -131,12 +131,15 @@ export function parseHeaderMappedCsv(
   };
 
   const lines = parseCsvLines(csv);
-  if (lines.length <= 1) return result;
+  if (lines.length === 0) return result;
 
   const headerRow = findHeaderRow(lines, options.legacyMarker);
-  const columns = mapCsvColumns(lines[headerRow]!) ?? options.fallbackColumns;
+  const mapped = mapCsvColumns(lines[headerRow]!);
+  const columns = mapped ?? options.fallbackColumns;
   if (!columns) return result;
   const needed = Math.max(columns.date, columns.amount, ...columns.descriptions) + 1;
+
+  const txLines: number[] = [];
 
   for (let i = headerRow + 1; i < lines.length; i++) {
     const fields = lines[i]!;
@@ -180,9 +183,15 @@ export function parseHeaderMappedCsv(
       if (balance !== undefined) tx.balance = balance;
     }
 
+    txLines.push(i);
     result.transactions.push(tx);
   }
 
+  result.csvRead = {
+    lines, txLines, from: headerRow + 1, header: headerRow, positional: !mapped,
+    date: normalizeDateFlexible, dateColumn: columns.date, amountColumns: [columns.amount],
+    balanceColumn: columns.balance, minCells: needed,
+  };
   return result;
 }
 

@@ -88,6 +88,19 @@ export function isNoiseRow(fields: string[]): boolean {
   return first === 'total' || first === 'totals' || first === 'closing balance';
 }
 
+/**
+ * The header of a fixed-position layout: the last line above the first transaction that says "date" in the date column
+ * and names a money column. -1 when there is none.
+ */
+export function headerLine(lines: string[][], firstTx: number | undefined, dateColumn: number): number {
+  for (let i = (firstTx ?? lines.length) - 1; i >= 0; i--) {
+    const fields = lines[i]!;
+    if (/date/i.test(fields[dateColumn] ?? '')
+      && fields.some((f) => /debit|credit|amount|balance|money (in|out)|withdraw|deposit/i.test(f))) return i;
+  }
+  return -1;
+}
+
 // A plain number as SA exports print one: an optional leading sign, digits (optionally grouped by space, NBSP or
 // comma), and an optional decimal part ('.' + 1-2 digits, or ',' + exactly 2, as parseAmount reads it).
 const PLAIN_NUMBER = /^[+-]?(?:\d{1,3}(?:[\s\u00A0,]\d{3})+|\d+)(?:\.\d{1,2}|,\d{2})?$/;

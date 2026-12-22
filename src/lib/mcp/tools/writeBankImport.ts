@@ -137,6 +137,7 @@ export const importBankStatementTool: McpTool = {
         date_range: result.dateRange,
         net_total: result.netTotal,
         parse_errors: result.parseErrors,
+        ...(result.warnings ? { warnings: result.warnings } : {}),
       });
       // Nothing was written — every row was already present. The description
       // tells the agent re-sending is safe, so it must also be free; charging

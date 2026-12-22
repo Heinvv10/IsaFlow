@@ -6,7 +6,7 @@
  */
 
 import type { BankCsvParseResult } from '../types/bank.types';
-import { parseCsvLines, parseAmount, normalizeDate, readBalanceCell, isNoiseRow } from './bankCsvParserUtils';
+import { parseCsvLines, parseAmount, normalizeDate, readBalanceCell, isNoiseRow, headerLine } from './bankCsvParserUtils';
 
 export function parseFNBStatement(csv: string): BankCsvParseResult {
   const result: BankCsvParseResult = {
@@ -16,7 +16,7 @@ export function parseFNBStatement(csv: string): BankCsvParseResult {
   };
 
   const lines = parseCsvLines(csv);
-  if (lines.length <= 1) return result;
+  const txLines: number[] = [];
 
   for (let i = 1; i < lines.length; i++) {
     const fields = lines[i]!;
@@ -38,6 +38,7 @@ export function parseFNBStatement(csv: string): BankCsvParseResult {
       continue;
     }
 
+    txLines.push(i);
     result.transactions.push({
       transactionDate: date,
       amount,
@@ -47,5 +48,9 @@ export function parseFNBStatement(csv: string): BankCsvParseResult {
     });
   }
 
+  result.csvRead = {
+    lines, txLines, from: 1, header: headerLine(lines, txLines[0], 0), positional: true,
+    date: (cell) => normalizeDate(cell, 'yyyy/mm/dd'), dateColumn: 0, amountColumns: [2], balanceColumn: 3, minCells: 3,
+  };
   return result;
 }

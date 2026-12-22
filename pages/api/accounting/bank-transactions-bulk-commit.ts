@@ -70,6 +70,7 @@ import { compareBankAccountNumbers } from '@/modules/accounting/utils/bankAccoun
 import { existingStatementHashes, statementLineHash } from '@/modules/accounting/services/bank/bankStatementDedupe';
 import { dateRangeOf } from '@/modules/accounting/services/bank/bankStatementDateRange';
 import { lockBankAccountIngest } from '@/modules/accounting/services/bank/bankIngestLock';
+import { StatementNotImportableError } from '@/modules/accounting/services/bank/bankStatementImportErrors';
 import type { BankCsvParseResult } from '@/modules/accounting/types/bank.types';
 
 export const config = {
@@ -137,6 +138,7 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
     });
   } catch (err) {
     log.warn('Bulk commit parse failed', { error: err, filename }, 'accounting-api');
+    if (err instanceof StatementNotImportableError) return apiResponse.badRequest(res, err.message); // says what to do
     return apiResponse.badRequestFromError(res, err, 'Failed to parse statement');
   }
 
@@ -229,7 +231,7 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
     // #1656 (round 3): the import's outflow auto-post and the optional rule pass post journals: they run only for a person with
     // Banking Approve; the import itself (the lines, the transfer links) lands either way.
     const mayPost = await mayApprove(companyId, authReq.user.id, 'banking');
-    // census-exempt(importParsedTransactions, posting): the import lands for anyone who may write; its auto-post sweep is skipped (skipAutoPost: !mayPost) without Banking Approve. bankBulkCommitAutoPost.test
+    // census-exempt(importParsedTransactions, posting): the import lands for anyone who may write; its auto-post sweep is skipped (skipAutoPost) without Banking Approve. bankBulkCommitAutoPost.test
     const result = await importParsedTransactions(
       companyId,
       filteredResult,
@@ -237,7 +239,7 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
       statementDate,
       {
         sourceFilename: filename,
-        skipAutoPost: !mayPost,
+        skipAutoPost: !mayPost || parseResult.unchecked === true, // nor from a file the amount check gave no verdict on
         ...uploadProvenance(authReq.user?.id, { pdfBase64, csvContent }), // who, channel upload, the uploaded bytes' hash
         bulkContext: {
           bulkImportId,
@@ -249,7 +251,7 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
     );
 
     // The optional rule pass, in its own savepoint; a failure is logged and the import still lands (bankBulkCommitRules).
-    const rules = applyBankRules === true && mayPost
+    const rules = applyBankRules === true && mayPost && !parseResult.unchecked
       ? await applyRulesAfterBulkFile(companyId, bankAccountId, authReq.user.id, filename)
       : { applied: 0, skippedLocked: 0 };
     const appliedRuleCount = rules.applied;
@@ -276,7 +278,7 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
       autoPostSkippedLocked: ruleLinesSkippedLocked,
       // Non-fatal problems the import swallowed (a failed transfer link or auto-post),
       // reported so the user is not told the import was clean.
-      warnings: result.errors.map((e) => e.error),
+      warnings: [...(parseResult.checkNote ? [parseResult.checkNote] : []), ...result.errors.map((e) => e.error)],
       autoPost: { warnings: result.autoPostWarnings ?? [] }, // dropped cost-centre picks, per bank line
     });
   } catch (insertErr) {

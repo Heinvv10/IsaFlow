@@ -32,6 +32,28 @@ export interface StatementBalances {
   asAt: string | null;
 }
 
+/** CSV only: what the parser itself read, so the amount check never looks for rows or a header a second time. */
+export interface CsvRead {
+  /** Every line of the file, as the parser split it. */
+  lines: string[][];
+  /** The line of each transaction, in the order of `transactions`. */
+  txLines: number[];
+  /** The first line the parser reads as data; those before it are its header and titles. */
+  from: number;
+  /** The header line; -1 when the parser recognised none. */
+  header: number;
+  /** True when the columns are fixed positions, not found by header name. */
+  positional: boolean;
+  /** The parser's own reading of a date cell. */
+  date: (cell: string) => string | null;
+  dateColumn: number;
+  /** One signed amount column, or [debit, credit]. */
+  amountColumns: number[];
+  balanceColumn: number | null;
+  /** A data line with fewer cells than this cannot be read. */
+  minCells: number;
+}
+
 export interface BankCsvParseResult {
   transactions: ParsedBankTransaction[];
   errors: Array<{ row: number; error: string }>;
@@ -57,6 +79,11 @@ export interface BankCsvParseResult {
   balancesUnverifiable?: string;
   /** Set by parseStatement from the raw parse (deriveStatementBalances); importParsedTransactions writes it. */
   statementBalances?: StatementBalances;
+  csvRead?: CsvRead;
+  /** Set by parseStatement: the balances give no verdict on the amounts, so nothing is posted from this import. */
+  unchecked?: boolean;
+  /** Set by parseStatement: a note from the amount check, shown with the import result. */
+  checkNote?: string;
   /**
    * Account number extracted from the statement (PDFs only, when the parser
    * can find it in the header). Normalised — no spaces, dashes, or other

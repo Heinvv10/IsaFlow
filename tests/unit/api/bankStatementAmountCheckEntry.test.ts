@@ -1,0 +1,128 @@
+/**
+ * The CSV amount check on every way in (bulk preview, bulk commit, MCP import and its dry run): a refused file is
+ * not written, charged or posted; a file with no verdict is imported and nothing is posted from it.
+ */
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import type { NextApiRequest, NextApiResponse } from 'next';
+
+vi.mock('@/lib/logger', () => ({ log: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() } }));
+vi.mock('@/lib/auth', () => ({ withAuth: (h: unknown) => h, withWriteAccess: (h: unknown) => h }));
+vi.mock('@/lib/auth/withCsrf', () => ({ withCsrf: (h: unknown) => h }));
+vi.mock('@/lib/api-error-handler', () => ({ withErrorHandler: (h: unknown) => h }));
+vi.mock('@/lib/rateLimit', () => ({ checkRateLimit: vi.fn(async () => true) }));
+vi.mock('@/lib/afterCommit', () => ({ runAfterCommit: vi.fn(), runAfterRollback: vi.fn() }));
+vi.mock('@/lib/neon', () => ({ sql: vi.fn(async () => []), withSavepoint: vi.fn(async (_n: string, f: () => unknown) => f()), withTransaction: vi.fn() }));
+vi.mock('@/lib/billing/getCompanyPlan', () => ({ getCompanyPlan: vi.fn(async () => ({ planCode: 'payg' })) }));
+vi.mock('@/modules/billing/services/flowWalletService', () => ({
+  deductFlows: vi.fn(), refundFlows: vi.fn(), triggerAutoTopup: vi.fn(), recalculateNudge: vi.fn(async () => undefined), InsufficientFlowsError: class extends Error {},
+}));
+vi.mock('@/modules/accounting/services/bank/bankAccountGuard', () => ({
+  assertBankAccountInCompany: vi.fn(async () => ({ bankAccountNumber: '123', accountName: 'Bank' })), isBankAccountGuardRefusal: () => false,
+}));
+vi.mock('@/modules/accounting/services/bank/bankStatementDedupe', () => ({ existingStatementHashes: vi.fn(async () => new Set()), statementLineHash: vi.fn(() => 'h') }));
+vi.mock('@/modules/accounting/services/bank/bankIngestLock', () => ({ lockBankAccountIngest: vi.fn(async () => undefined) }));
+vi.mock('@/modules/accounting/services/bank/bankImportService', () => ({
+  importParsedTransactions: vi.fn(async () => ({ batchId: 'b1', transactionCount: 2, errors: [] })), uploadProvenance: vi.fn(() => ({})),
+}));
+vi.mock('@/modules/accounting/services/bank/bankBulkCommitRules', () => ({ applyRulesAfterBulkFile: vi.fn(async () => ({ applied: 1, skippedLocked: 0 })) }));
+vi.mock('@/modules/accounting/services/core/approvePermission', async (orig) => ({ ...(await orig<object>()), mayApprove: vi.fn(async () => true) }));
+vi.mock('@/lib/mcp/audit', () => ({ hashArgs: vi.fn(() => 'hash'), recordToolCall: vi.fn(), acquireIdempotencyLock: vi.fn(), findIdempotentReplay: vi.fn(async () => ({ status: 'none' })) }));
+vi.mock('@/lib/mcp/moduleFence', async (orig) => ({ ...(await orig<object>()), moduleFenceRefusal: vi.fn(async () => null) }));
+vi.mock('@/lib/mcp/flowMetering', () => ({ debitForTool: vi.fn(async () => ({ ok: true, handle: { code: 'bank.import', cost: 1 } })), refundForTool: vi.fn() }));
+
+import { sql } from '@/lib/neon';
+import { deductFlows } from '@/modules/billing/services/flowWalletService';
+import { lockBankAccountIngest } from '@/modules/accounting/services/bank/bankIngestLock';
+import { importParsedTransactions } from '@/modules/accounting/services/bank/bankImportService';
+import { applyRulesAfterBulkFile } from '@/modules/accounting/services/bank/bankBulkCommitRules';
+import { McpRegistry } from '@/lib/mcp/registry';
+import { refundForTool } from '@/lib/mcp/flowMetering';
+import { importBankStatementTool } from '@/lib/mcp/tools/writeBankImport';
+import type { McpToolContext } from '@/lib/mcp/types';
+import commit from '../../../pages/api/accounting/bank-transactions-bulk-commit';
+import preview from '../../../pages/api/accounting/bank-transactions-bulk-preview';
+
+const C = '11111111-1111-4111-8111-111111111111';
+const A = '22222222-2222-4222-8222-222222222222';
+const B = '33333333-3333-4333-8333-333333333333';
+const G = 'Date,Description,Amount,Balance';
+const BAD = `${G}\n2026-12-01,A,-10.00,990.00\n2026-12-02,B,-10.00,500.00`;
+const GOOD = `${G}\n2026-12-01,A,-10.00,990.00\n2026-12-02,B,-10.00,980.00`;
+const UNCHECKED = `${G}\n2026-12-01,A,-10.00,\n2026-12-02,B,-10.00,`;
+const NOTE = 'The first line could not be checked, because the file has no opening balance.';
+type Answer = { statusCode: number; sent: { data: Record<string, never>; error: { message: string } } };
+
+async function post(handler: (req: NextApiRequest, res: NextApiResponse) => unknown, body: Record<string, unknown>): Promise<Answer> {
+  const req = { method: 'POST', query: {}, headers: {}, companyId: C, user: { id: 'u-1' }, body: { bankAccountId: A, filename: 's.csv', fileType: 'csv', ...body } };
+  const res = { statusCode: 0, sent: undefined as never, setHeader() { return this; }, status(c: number) { this.statusCode = c; return this; }, json(p: never) { this.sent = p; return this; } };
+  await handler(req as unknown as NextApiRequest, res as unknown as NextApiResponse);
+  return res;
+}
+const commitFile = (csvContent: string) => post(commit, { bulkImportId: B, bulkSequence: 1, statementDate: '2026-12-31', csvContent, applyBankRules: true });
+
+async function agentImport(content: string, dryRun = false) {
+  const registry = new McpRegistry();
+  registry.register(importBankStatementTool);
+  const ctx = { userId: 'u-1', companyId: C, companyRole: 'owner', scopes: ['write:bank-tx'], tokenJti: 't', oauthAppId: null } as McpToolContext;
+  const res = await registry.call('import_bank_statement',
+    { bank_account_id: A, file_type: 'csv', content, statement_date: '2026-12-31', bank_format: 'generic', idempotency_key: 'k', dry_run: dryRun }, ctx);
+  const text = res.content[0]!.text;
+  return { isError: res.isError === true, text, body: res.isError ? null : JSON.parse(text) as { warnings?: string[]; imported: number } };
+}
+
+function nothingWritten() {
+  expect(lockBankAccountIngest).not.toHaveBeenCalled();
+  expect(deductFlows).not.toHaveBeenCalled();
+  expect(importParsedTransactions).not.toHaveBeenCalled();
+  expect(applyRulesAfterBulkFile).not.toHaveBeenCalled();
+}
+const options = () => vi.mocked(importParsedTransactions).mock.calls[0]![4] as { skipAutoPost?: boolean };
+
+beforeEach(() => { vi.clearAllMocks(); });
+
+describe('a refused file', () => {
+  const MESSAGE = /do not add up between line 2 and line 3\..*Export the full statement from the bank again/;
+  it('bulk preview shows the message and writes nothing', async () => {
+    const res = await post(preview, { csvContent: BAD });
+    expect(res.sent.data).toMatchObject({ accountMatch: 'parse_error', totalParsed: 0, mismatchReason: expect.stringMatching(MESSAGE) });
+    expect(sql).not.toHaveBeenCalled();
+    nothingWritten();
+  });
+  it('bulk commit, with no preview, refuses with the message before the lock, the charge and the write', async () => {
+    const res = await commitFile(BAD);
+    expect([res.statusCode, res.sent.error.message]).toEqual([400, expect.stringMatching(MESSAGE)]);
+    nothingWritten();
+  });
+  it.each([false, true])('MCP import (dry run %s) refuses with the message, refunds the debit and writes nothing', async (dryRun) => {
+    const res = await agentImport(BAD, dryRun);
+    expect([res.isError, res.text]).toEqual([true, expect.stringMatching(MESSAGE)]);
+    expect(refundForTool).toHaveBeenCalledOnce();
+    nothingWritten();
+  });
+});
+
+describe('a file with no verdict', () => {
+  it('bulk commit imports it, posts nothing and runs no bank rules', async () => {
+    const res = await commitFile(UNCHECKED);
+    expect(res.sent.data).toMatchObject({ status: 'imported', appliedRules: 0, warnings: [] });
+    expect(options().skipAutoPost).toBe(true);
+    expect(applyRulesAfterBulkFile).not.toHaveBeenCalled();
+  });
+  it('MCP imports it with auto-posting skipped', async () => {
+    expect((await agentImport(UNCHECKED)).body!.imported).toBe(2);
+    expect(options().skipAutoPost).toBe(true);
+  });
+});
+
+describe('a checked file with no opening balance', () => {
+  it('bulk commit posts as before and says the first line was not checked', async () => {
+    const res = await commitFile(GOOD);
+    expect(res.sent.data).toMatchObject({ status: 'imported', appliedRules: 1, warnings: [NOTE] });
+    expect(options().skipAutoPost).toBe(false);
+  });
+  it.each([false, true])('MCP (dry run %s) says so in warnings', async (dryRun) => {
+    const res = await agentImport(GOOD, dryRun);
+    expect(res.body!.warnings).toEqual([NOTE]);
+    if (!dryRun) expect(options().skipAutoPost).toBeFalsy();
+  });
+});
