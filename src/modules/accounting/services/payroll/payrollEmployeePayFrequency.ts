@@ -12,8 +12,8 @@
  *         tax year), or a non-cancelled run of another frequency that already pays the employee this month (409
  *         PAY_PERIOD_OVERLAP);
  *       - weekly or fortnightly: unsupportedTerms, the terms calculate cannot cost (a 3801 loan benefit component, an
- *         active loan), in force from today (400; Hein rulings §0a.11 and C). Fringe benefits are costed per period
- *         since wave 7 FW1, regular-pay directives since FW2.
+ *         active loan, a hand-entered 38xx that would be paid out as cash), in force from today (400; Hein rulings
+ *         §0a.11 and C). Other fringe benefits are costed per period since wave 7 FW1, regular-pay directives since FW2.
  * Each change writes one audit_log `update` row; the value already on file writes nothing.
  */
 import { sql, withTransaction } from '@/lib/neon';
@@ -21,7 +21,7 @@ import type { DbRow } from '@/lib/neon';
 import { logAuditOrThrow } from '@/modules/accounting/services/core/auditTrailService';
 import { lockCompanyPayrollForComponentChange } from './payrollCompanyLock';
 import { payFrequencyOf } from './payrollFrequency';
-import { isPayFrequencyRefused, LOANS_NOT_SUPPORTED, PayFrequencyRefusedError, unsupportedTerms } from './payrollFrequencyGuard';
+import { CASH_BENEFIT_NOT_SUPPORTED, isPayFrequencyRefused, LOANS_NOT_SUPPORTED, PayFrequencyRefusedError, unsupportedTerms } from './payrollFrequencyGuard';
 import { assertFrequencyChangeAllowed } from './payrollFrequencyChange';
 import { employeeName } from './payrollFrequencyStraddle';
 import { todaySast } from './payrollPayWeekSettings';
@@ -37,7 +37,7 @@ export class EmployeePayFrequencyForbidden extends Error {
 
 const has = (v: unknown) => Array.isArray(v) && v.length > 0;
 
-/** unsupportedTerms' row in plain words: 'a 3801 loan benefit', 'an active loan'. */
+/** unsupportedTerms' loan terms in plain words: 'a 3801 loan benefit', 'an active loan'. */
 function termsWords(row: DbRow): string[] {
   return [has(row.loan_benefit) && 'a 3801 loan benefit', has(row.loans) && 'an active loan']
     .filter((x): x is string => typeof x === 'string');
@@ -80,10 +80,15 @@ export async function setEmployeePayFrequency(
     }
     if (frequency !== 'monthly') {
       // The terms calculate cannot cost (FQc's unsupportedTerms, the same check), said for this employee.
-      const what = termsWords(await unsupportedTerms(companyId, [employeeId], today, OPEN_END));
-      if (what.length > 0) {
-        throw new PayFrequencyRefusedError(400, [{ clause: 'frequency_terms', detail: `${name} has ${what.join(' and ')}, and ${LOANS_NOT_SUPPORTED}. `
-          + `End ${what.length > 1 ? 'them' : 'it'} first, or keep ${name} ${old}.` }], 'PAY_FREQUENCY_REFUSED', true);
+      const terms = await unsupportedTerms(companyId, [employeeId], today, OPEN_END);
+      const loans = termsWords(terms);
+      const why = [
+        ...(loans.length > 0 ? [`${name} has ${loans.join(' and ')}, and ${LOANS_NOT_SUPPORTED}.`] : []),
+        ...(has(terms.cash_benefit) ? [`${name} has a hand-entered fringe benefit (a 38xx code) that ${CASH_BENEFIT_NOT_SUPPORTED}.`] : []),
+      ];
+      if (why.length > 0) {
+        throw new PayFrequencyRefusedError(400, [{ clause: 'frequency_terms', detail: `${why.join(' ')} `
+          + `End ${loans.length + (has(terms.cash_benefit) ? 1 : 0) > 1 ? 'them' : 'it'} first, or keep ${name} ${old}.` }], 'PAY_FREQUENCY_REFUSED', true);
       }
     }
     await tx`

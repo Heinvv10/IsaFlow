@@ -121,7 +121,7 @@ describe('what a weekly run refuses this wave (payrollFrequencyGuard)', () => {
       const run = await weeklyRun(c, A, WEEKS[0]);
       const calc = await calculatePayrollRun(run, A.company).then(() => null, (e: unknown) => e as { code?: string; status?: number; message: string });
       const lines = Number((await c.query('SELECT COUNT(*) FROM payroll_run_lines WHERE run_id = $1', [run])).rows[0].count);
-      // A 3801 (the loan benefit) is the one fringe code a weekly employee still cannot be given (Hein ruling C, FW2).
+      // A 3801 (the loan benefit) is refused with loans (Hein ruling C, FW2); a 38xx paid as cash: w7-fw2-cash-fringe-frequency.
       const medical = String((await c.query(
         `INSERT INTO payroll_components (company_id, name, sars_source_code, component_type) VALUES ($1, 'Loan benefit', '3801', 'earning') RETURNING id`,
         [A.company])).rows[0].id);

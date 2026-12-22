@@ -149,7 +149,7 @@ export async function assignComponentToEmployee(
     await lockCompanyPayrollForComponentChange(tx, companyId);
     await assertEmployeeInCompany(employeeId, companyId);
     await assertComponentInCompany(componentId, companyId);
-    await assertComponentAssignableAtFrequency(companyId, employeeId, componentId); // wave 6 FQc, §0a.11 (FW1: a 3801 only)
+    await assertComponentAssignableAtFrequency(companyId, employeeId, componentId); // wave 6 FQc, §0a.11 (a 3801, or a 38xx paid as cash)
     await judgeFundAssignment(tx, companyId, componentId);
     // DBF before RF: a factor beside a percentage is refused as that pair, whatever the percentage says.
     if (dbMemberCategoryFactor !== null) await judgeDbFactor(tx, companyId, componentId, { factor: dbMemberCategoryFactor, percentOfRfi, amount, isRecurring });

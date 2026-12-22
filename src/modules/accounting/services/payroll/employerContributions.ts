@@ -36,9 +36,17 @@
  */
 import { normaliseSarsCode } from './payeAnnualPayment';
 import { isEmployerFundBenefitCode } from './retirementFund';
+import { EMPLOYER_FUND_BENEFIT_CODES } from './retirementFundCodes';
 import type { EmployeeComponent, ValidationResult } from './payrollTypes';
 
 export const EMPLOYER_MEDICAL_FRINGE_CODE = '3810';
+
+/**
+ * The 38xx earnings markNonCashEmployerBenefits marks non-cash when they are assigned by hand. Any other hand-assigned
+ * 38xx reaches the calculator as cash and is paid out in net pay, so a weekly or fortnightly employee is refused one
+ * (payrollFrequencyGuard, wave 7 FW2); payFrequencyGuardCodes.test.ts checks this list against the engine code by code.
+ */
+export const NON_CASH_WHEN_ASSIGNED: readonly string[] = [EMPLOYER_MEDICAL_FRINGE_CODE, ...EMPLOYER_FUND_BENEFIT_CODES];
 
 export function isEmployerMedicalFringeCode(code: string | null | undefined): boolean {
   return normaliseSarsCode(code) === EMPLOYER_MEDICAL_FRINGE_CODE;

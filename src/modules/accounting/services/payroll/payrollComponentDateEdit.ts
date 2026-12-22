@@ -110,7 +110,7 @@ export async function changeAssignmentDates(
       WHERE pec.id = ${assignmentId}::uuid
     `) as DbRow[])[0];
     if (!target) return false;
-    // Wave 6 FQc (review #1575 M5): new dates on a row a weekly or fortnightly run cannot cost (since FW1, a 3801) are refused too. Ending or
+    // Wave 6 FQc (review #1575 M5): new dates on a row a weekly or fortnightly run cannot cost (a 3801, or a 38xx paid as cash) are refused too. Ending or
     // cancelling one is not: that is how such a row is taken off the employee.
     if (change.kind === 'edit') {
       await refuseComponentAtFrequency(tx, companyId, String(target.employee_id), String(target.component_id));
