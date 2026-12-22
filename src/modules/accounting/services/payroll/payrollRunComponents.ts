@@ -5,7 +5,7 @@ import { isoOfDate } from './payFrequencyPeriods';
 import { applyFringeBenefits, FringeBenefitConfigError, selectBenefit, type FringeCadence } from './fringeBenefits';
 import { loadFringeBenefitsByEmployee, loadVehicleBenefitComponent } from './fringeBenefitService';
 import { loadVehicleLinesElsewhere, slotHolder, type VehicleLineElsewhere } from './vehicleSlotHeld';
-import { loadDirectiveLinesElsewhere, slotsToCover, type DirectiveLineElsewhere } from './directiveSlotTaken';
+import { loadDirectiveLinesElsewhere, slotsToCover, type DirectiveLineElsewhere, type SlotsCovered } from './directiveSlotTaken';
 import { markNonCashEmployerBenefits } from './employerContributions';
 import { costPercentOfRfi } from './rfi';
 import { costDefinedBenefitFund } from './definedBenefitFund';
@@ -46,12 +46,12 @@ export async function prepareRunComponents(args: {
   const elsewhere = payDate && period.start ? await loadVehicleLinesElsewhere(companyId, runId, payDate, withVehicle) : new Map<string, VehicleLineElsewhere[]>();
   // FW2: the lines other runs already taxed under a fixed-amount directive this tax year, so each slot is withheld once.
   const fixedAmount = [...directives].filter(([, s]) => s.current?.type === 'fixed_amount').map(([id]) => id);
-  const taxed = payDate && period.start ? await loadDirectiveLinesElsewhere(companyId, runId, payDate, fixedAmount) : new Map<string, DirectiveLineElsewhere[]>();
-  const slots = (employee: PayrollEmployee): number[] | undefined => {
+  const taxed = payDate && period.start ? await loadDirectiveLinesElsewhere(companyId, runId, { payDate, periodStart: period.start }, fixedAmount) : new Map<string, DirectiveLineElsewhere[]>();
+  const slots = (employee: PayrollEmployee): SlotsCovered | undefined => {
     const frequency = lineFrequency(employee, period);
     const current = directives.get(employee.id)?.current;
     if (frequency === 'monthly' || !current || !payDate || !period.start) return undefined;
-    return slotsToCover(taxed.get(employee.id) ?? [], current.id, frequency, { payDate, periodStart: period.start });
+    return slotsToCover(taxed.get(employee.id) ?? [], current, frequency, { payDate, periodStart: period.start });
   };
   for (const { employee, severanceOnly: onlySeverance } of population) {
     const terminationWarnings: ValidationResult[] = [];

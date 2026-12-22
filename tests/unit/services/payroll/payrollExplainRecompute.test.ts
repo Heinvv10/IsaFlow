@@ -103,7 +103,7 @@ describe('lines the oracle does not cover recompute too', () => {
     ['weekly, slots apart', 'weekly', '2026-06-26', [14, 15, 17], 1730.77, 'Pay-day slots 14, 15 and 17 of 52'],
     ['fortnightly, a slot another line covers', 'fortnightly', '2027-02-15', [], 0, 'None of the year\'s 26 pay-day slots'],
   ] as const)('a fixed amount %s: the steps state the month, the slots and the figure', (_n, frequency, payDate, slots, paye, note) => {
-    const state = directiveAtFrequency({ current: fixed(2_500), ended: null }, frequency, payDate, slots);
+    const state = directiveAtFrequency({ current: fixed(2_500), ended: null }, frequency, payDate, { slots: [...slots], assumed: [] });
     const l = calculatePayrollLine({ ...line({ components: [earning('3601', 6_000)] }), regularPayDirective: state });
     const step = (key: string) => l.explanations.paye.steps.find(s => s.key === `paye.regularDirective.${key}`);
     expect(l.explanations.paye.steps.filter(s => s.key.startsWith('paye.regularDirective.slot.')).map(s => s.amount)).toEqual(slots);

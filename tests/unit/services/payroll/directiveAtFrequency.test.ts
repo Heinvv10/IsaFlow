@@ -84,8 +84,8 @@ describe('directiveAtFrequency', () => {
 });
 
 describe('the slots a weekly or fortnightly IRP3(c) line covers (round 1 ruling, revised)', () => {
-  const at = (payDate: string, slots: number[], frequency: 'weekly' | 'fortnightly' = 'weekly') =>
-    directiveAtFrequency({ current: fixed(2500), ended: null }, frequency, payDate, slots).current!;
+  const at = (payDate: string, slots: number[], frequency: 'weekly' | 'fortnightly' = 'weekly', assumed: number[] = []) =>
+    directiveAtFrequency({ current: fixed(2500), ended: null }, frequency, payDate, { slots, assumed }).current!;
   const paid = (d: RegularPayDirective) => regularPayDirectivePaye(d, { periodic: 5000, annual: 0, tablesAnnualPayment: 0 }).results;
   const said = (d: RegularPayDirective) => paid(d).find((r) => r.code === 'DIRECTIVE_FIXED_AMOUNT_PER_PERIOD')!.message;
 
@@ -111,6 +111,14 @@ describe('the slots a weekly or fortnightly IRP3(c) line covers (round 1 ruling,
     expect(paid(d).find((r) => r.code === 'PAYE_OUTSIDE_TABLES')!.directive).toMatchObject({ slots: [] });
   });
 
+  it('a slot left to a line that stored none is named, whether or not this line withholds another', () => {
+    const none = said(at('2026-03-20', [], 'weekly', [3]));
+    expect(none).toContain("This one carries nil. Another run's line under this directive stored no slots, so slot 3 is taken as withheld there, never twice.");
+    expect(none).not.toContain('Another run already covers');
+    expect(said(at('2026-03-20', [3], 'weekly', [2]))).toMatch(/slot 3 carries .* so slot 2 is taken as withheld there/);
+    expect(said(at('2026-03-20', [3]))).not.toContain('stored no slots');
+  });
+
   it('a monthly line and a percentage store no slots', () => {
     for (const d of [fixed(2500), pct]) expect(paid(d)[0]!.directive).not.toHaveProperty('slots');
   });
@@ -118,8 +126,9 @@ describe('the slots a weekly or fortnightly IRP3(c) line covers (round 1 ruling,
   const line = (periodEnd: string, payDate = periodEnd, over: Partial<DirectiveLineElsewhere> = {}): DirectiveLineElsewhere =>
     ({ employeeId: 'e', directiveId: 'd', frequency: 'weekly', payDate, periodEnd, slots: null, ...over });
   // Saturday 20 to Friday 26 June 2026: paid 26 June it is slot 17, 28 June slot 18.
+  const d = { id: 'd', effectiveDate: '2026-03-01' };
   const cover = (lines: DirectiveLineElsewhere[], payDate = '2026-06-26', periodStart = '2026-06-20') =>
-    slotsToCover(lines, 'd', 'weekly', { payDate, periodStart });
+    slotsToCover(lines, d, 'weekly', { payDate, periodStart }).slots;
 
   it('slotsToCover: its own slot, and those after the immediately preceding period\'s', () => {
     expect(cover([])).toEqual([17]);
@@ -146,6 +155,31 @@ describe('the slots a weekly or fortnightly IRP3(c) line covers (round 1 ruling,
     expect(last([])).toEqual([]);
     expect(last([line('2027-02-15')])).toEqual([52]);
     expect(last([line('2027-02-15', '2027-02-22')])).toEqual([]);
-    expect(slotsToCover([], 'd', 'fortnightly', { payDate: '2027-02-28', periodStart: '2027-02-15' })).toEqual([]);
+    expect(slotsToCover([], d, 'fortnightly', { payDate: '2027-02-28', periodStart: '2027-02-15' }).slots).toEqual([]);
+  });
+
+  it('slotsToCover: a line without slots is taken to cover every slot since the line paid before it, and is reported', () => {
+    const at17 = (lines: DirectiveLineElsewhere[]) => slotsToCover(lines, d, 'weekly', { payDate: '2026-06-26', periodStart: '2026-06-20' });
+    const later = line('2026-07-10'); // slot 19
+    expect(at17([line('2026-06-12', '2026-06-12', { slots: [15] }), later])).toEqual({ slots: [], assumed: [17] });
+    expect(at17([later])).toEqual({ slots: [17], assumed: [] }); // no line before it: its own slot alone
+    expect(at17([later, line('2026-07-03', '2026-07-03', { slots: [17, 18] })])).toEqual({ slots: [], assumed: [] }); // a stored slot is a fact
+  });
+
+  // The first period of 2026/27: Monday 2 to Sunday 8 March, paid 8 March (slot 2) after a period paid on 28 February.
+  const start = (over: Partial<DirectiveLineElsewhere> = {}, payDate = '2026-03-08', effectiveDate = '2026-03-01') =>
+    slotsToCover([line('2026-03-01', '2026-02-28', over)], { id: 'd', effectiveDate }, 'weekly', { payDate, periodStart: '2026-03-02' }).slots;
+
+  it('slotsToCover: the period before was paid in the previous tax year: from slot 1, where the directive was in force', () => {
+    expect(start()).toEqual([1, 2]);
+    expect(start({ directiveId: 'x' })).toEqual([1, 2]);
+    expect(start({ directiveId: null })).toEqual([1, 2]);
+    expect(start({}, '2026-03-07')).toEqual([1]);
+    expect(start({ frequency: 'fortnightly' })).toEqual([2]);
+    expect(start({ periodEnd: '2026-02-28' })).toEqual([2]);
+    expect(start({}, '2026-03-08', '2026-03-02')).toEqual([2]); // not in force on 1 March, slot 1's pay date
+    expect(start({}, '2026-03-15', '2026-03-08')).toEqual([2, 3]); // in force on 8 March, not on 1 March
+    expect(start({}, '2026-03-15')).toEqual([1, 2, 3]);
+    expect(start({ payDate: '2026-03-01', directiveId: 'x' })).toEqual([2]); // paid this tax year under another directive
   });
 });

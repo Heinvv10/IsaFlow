@@ -6,7 +6,7 @@
  */
 import { formatMoney } from '@/lib/money/formatMoney';
 import { pct, sourceFor, type ExplainSource, type ExplainStep } from './payrollExplainTypes';
-import { slotShare, type DirectivePeriodValue, type RegularPayDirective } from './directiveRegularPay';
+import { assumedNote, slotShare, type DirectivePeriodValue, type RegularPayDirective } from './directiveRegularPay';
 
 const G21 = 'https://www.sars.gov.za/wp-content/uploads/Ops/Guides/PAYE-GEN-01-G21-Guide-for-Employers-iro-Employees-Tax-for-2027-External-Guide.pdf';
 const SOURCE: ExplainSource = {
@@ -59,7 +59,7 @@ export function directivePayeSteps(input: DirectiveExplainInput, taxYear: number
       ...(d.periodValue ? slotSteps(d.periodValue) : []),
       { key: 'paye.regularDirective.fixed', label: 'Directed PAYE a period', amount: d.fixedAmount, status: 'unverified',
         note: d.periodValue
-          ? `${sentence(slotShare(d.periodValue))} of ${formatMoney(d.periodValue.monthly)} a month (twelve months spread over the year's pay days; UNVERIFIED).`
+          ? `${sentence(slotShare(d.periodValue))} of ${formatMoney(d.periodValue.monthly)} a month (twelve months spread over the year's pay days; UNVERIFIED).${assumedNote(d.periodValue)}`
           : 'Read as per monthly period: the SARS guide does not say (UNVERIFIED).',
         ...(d.periodValue ? { formula: 'For each slot covered: twelve months × slot ÷ slots in the year, less the same for the slot before it (each rounded to the cent)' } : {}) },
       { key: 'paye.regularDirective.regular', label: 'PAYE on regular pay', amount: input.regular, formula: 'The directed amount when regular pay was paid, else nil' },
