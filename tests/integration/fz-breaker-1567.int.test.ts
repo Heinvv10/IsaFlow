@@ -8,6 +8,7 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { Pool, type PoolClient } from 'pg';
 import { nsRole } from './fz-ns-role.helpers';
+import { useHeaderWriter } from './helpers/headerWriterRole';
 
 const su = new Pool({ connectionString: process.env.DATABASE_URL, max: 2 });
 const NS = nsRole(su);
@@ -47,8 +48,8 @@ type Who = 'app_user' | 'postgres' | 'app_user_no_claims' | 'app_user_tenant_b';
 async function as(who: Who, fn: (c: PoolClient) => Promise<unknown>): Promise<void> {
   const c = await su.connect();
   try {
-    await c.query('BEGIN');
-    await c.query(`SET LOCAL ROLE ${who === 'postgres' ? NS.name : 'app_user'}`);
+    await c.query('BEGIN'); // app_user cases: app_user + the writes AD2 (1066) revoked (helpers/headerWriterRole.ts)
+    await (who === 'postgres' ? c.query(`SET LOCAL ROLE ${NS.name}`) : useHeaderWriter(c));
     expect((await c.query("SELECT current_setting('is_superuser') AS s")).rows[0].s).toBe('off');
     if (who === 'app_user' || who === 'app_user_tenant_b') {
       await c.query("SELECT set_config('request.jwt.claims', $1, true)", [JSON.stringify({ sub: who === 'app_user' ? USER_A : USER_B, role: 'authenticated' })]);
@@ -181,6 +182,11 @@ describe('FZ breaker (A): a posted payroll journal of a final run cannot be chan
 describe('FZ breaker (A): a final run\'s figures cannot be changed', () => {
   it('B7 [app_user]: approved -> cancelled with the stamps kept, edit, -> approved is refused', async () => {
     const { run } = await finalRun();
+    const own = await su.connect(); // app_user itself: no UPDATE of status since AD2 (1066); the writer below meets the freeze
+    try {
+      await own.query('BEGIN; SET LOCAL ROLE app_user');
+      await expect(own.query("UPDATE payroll_run_headers SET status = 'cancelled' WHERE id = $1", [run])).rejects.toMatchObject({ code: '42501' });
+    } finally { await own.query('ROLLBACK'); own.release(); }
     await expect(as('app_user', async (c) => {
       await c.query("UPDATE payroll_run_headers SET status = 'cancelled' WHERE id = $1", [run]);
       await c.query('UPDATE payroll_run_lines SET net_pay = net_pay + 5000 WHERE run_id = $1', [run]);
