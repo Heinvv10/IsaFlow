@@ -21,12 +21,17 @@ export interface BulkPreviewResponse {
   uncheckedFile?: FileTotals;
 }
 
-/** The preview's line for such a file. */
-export const uncheckedLine = ({ newLines, totalIn, totalOut }: FileTotals) => (newLines === 0
-  ? 'All lines in this file are already imported.'
-  : `These amounts could not be checked against balances. ${newLines} new ${newLines === 1 ? 'line' : 'lines'} in this file, `
-    + `${formatCurrency(totalIn)} in, ${formatCurrency(totalOut)} out. Compare the totals with your statement.`
-    + ' This import will not post anything automatically.');
+export const ALL_IMPORTED_LINE = 'All lines in this file are already imported.';
+
+/** The preview's line for such a file. `alreadyImported`: the file's lines the account holds, left out of the totals. */
+export const uncheckedLine = ({ newLines, totalIn, totalOut }: FileTotals, alreadyImported: number) => {
+  const lines = newLines === 1 ? 'line' : 'lines';
+  const compare = alreadyImported > 0
+    ? `These totals cover the new ${lines} only. Before you import, compare them with the ${lines} on your statement not imported yet.`
+    : 'Before you import, compare these totals with your statement.';
+  return `These amounts could not be checked against balances. ${newLines} new ${lines} in this file, `
+    + `${formatCurrency(totalIn)} in, ${formatCurrency(totalOut)} out. ${compare} This import will not post anything automatically.`;
+};
 
 export interface BulkCommitResponse {
   filename: string;

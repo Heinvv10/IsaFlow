@@ -40,7 +40,12 @@ export interface BulkImportRowState {
   importWarnings?: string[];
   /** What the user should know about this file's import that is not a problem with it. */
   importNotes?: string[];
+  /** What to compare before importing a file that could not be checked. */
+  compareNote?: string;
 }
+
+/** Every line of the file is in the account already, so there is nothing to import. */
+export const allImported = (row: Pick<BulkImportRowState, 'totalParsed' | 'duplicatesVsDb'>) => !!row.totalParsed && row.duplicatesVsDb === row.totalParsed;
 
 interface BulkImportFileRowProps {
   row: BulkImportRowState;
@@ -81,6 +86,9 @@ function StatusPill({ row }: { row: BulkImportRowState }) {
   }
   if (phase === 'failed') {
     return <Pill icon={<AlertCircle className="h-3 w-3" />} text="Failed" tone="danger" />;
+  }
+  if (allImported(row)) {
+    return <Pill icon={<AlertTriangle className="h-3 w-3" />} text="Already imported" tone="warn" />;
   }
   // previewed → derive from accountMatch
   switch (row.accountMatch) {
@@ -186,6 +194,12 @@ export function BulkImportFileRow({ row, onRemove, onRetry }: BulkImportFileRowP
         </div>
       )}
 
+      {row.compareNote && row.phase !== 'imported' && row.phase !== 'skipped' && (
+        <div role="status" className="flex items-start gap-2 rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-sm text-amber-700 dark:text-amber-300">
+          <AlertTriangle className="mt-0.5 h-4 w-4 flex-shrink-0" aria-hidden />
+          <p>{row.compareNote}</p>
+        </div>
+      )}
       {row.importWarnings && <ImportWarningsNote warnings={row.importWarnings} />}
       {row.importNotes?.map((note) => <p key={note} role="status" className="pl-6 text-xs text-[var(--ff-text-muted)]">{note}</p>)}
       {row.droppedPicks && <DroppedPicksList lines={row.droppedPicks} />}

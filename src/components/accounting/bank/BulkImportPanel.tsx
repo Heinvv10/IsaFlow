@@ -12,8 +12,8 @@ import {
 import { runWithConcurrency } from '@/lib/bulkUpload/concurrencyQueue';
 import { findCrossFileDuplicates } from '@/lib/bulkUpload/crossFileDedup';
 import { BankAccountSelector, type BankAccountOption } from './BankAccountSelector';
-import { BulkImportFileRow, type BulkImportRowState } from './BulkImportFileRow';
-import { uncheckedLine, type BulkPreviewResponse } from './bulkImportTypes';
+import { allImported, BulkImportFileRow, type BulkImportRowState } from './BulkImportFileRow';
+import { ALL_IMPORTED_LINE, uncheckedLine, type BulkPreviewResponse } from './bulkImportTypes';
 import { localISODate } from '@/lib/dateUtils';
 import { commitStatement, type DroppedPickLine } from './commitStatement';
 import { warningMessages } from '@/lib/warningMessages';
@@ -73,12 +73,12 @@ export function BulkImportPanel({ initialAccountId }: { initialAccountId?: strin
     for (const r of rows) {
       if (r.phase === 'previewing' || r.phase === 'committing') inFlight++;
       else if (r.phase === 'previewed') {
-        if (r.accountMatch === 'match' || r.accountMatch === 'inconclusive') ready++;
-        else blocking++;
+        if (r.accountMatch !== 'match' && r.accountMatch !== 'inconclusive') blocking++;
+        else if (!allImported(r)) ready++;
       }
     }
     const inconclusiveCount = rows.filter(
-      r => r.phase === 'previewed' && r.accountMatch === 'inconclusive',
+      r => r.phase === 'previewed' && r.accountMatch === 'inconclusive' && !allImported(r),
     ).length;
     return { ready, blocking, inFlight, inconclusiveCount };
   }, [rows]);
@@ -163,7 +163,9 @@ export function BulkImportPanel({ initialAccountId }: { initialAccountId?: strin
         totalParsed: data.totalParsed,
         duplicatesVsDb: data.duplicatesVsDb,
         dateRange: data.dateRange,
-        importNotes: data.uncheckedFile ? [uncheckedLine(data.uncheckedFile)] : data.notes,
+        // A file with nothing new says only that; an unchecked one has its comparison in place of the note.
+        importNotes: allImported(data) ? [ALL_IMPORTED_LINE] : data.uncheckedFile ? undefined : data.notes,
+        compareNote: data.uncheckedFile && !allImported(data) ? uncheckedLine(data.uncheckedFile, data.duplicatesVsDb) : undefined,
         // Stash hashes on a non-rendered field via index by row id.
         ...(data.rowHashes ? { _rowHashes: data.rowHashes } as unknown as Partial<BulkImportRowState> : {}),
       };
@@ -265,7 +267,7 @@ export function BulkImportPanel({ initialAccountId }: { initialAccountId?: strin
     if (!bankAccountId) return;
     const eligible = rows.filter(r =>
       r.phase === 'previewed' &&
-      (r.accountMatch === 'match' || r.accountMatch === 'inconclusive'),
+      (r.accountMatch === 'match' || r.accountMatch === 'inconclusive') && !allImported(r),
     );
     if (eligible.length === 0) return;
 
@@ -419,8 +421,8 @@ export function BulkImportPanel({ initialAccountId }: { initialAccountId?: strin
 
       {stats.inconclusiveCount > 0 && bankAccount && (
         <div className="rounded-lg border border-sky-500/30 bg-sky-500/5 px-3 py-2 text-xs text-sky-400">
-          {stats.inconclusiveCount} file{stats.inconclusiveCount === 1 ? '' : 's'} have no
-          {' '}embedded account number — they&apos;ll be imported into{' '}
+          {stats.inconclusiveCount} {stats.inconclusiveCount === 1 ? 'file has' : 'files have'} no
+          {' '}embedded account number. {stats.inconclusiveCount === 1 ? 'It' : 'They'} will be imported into{' '}
           <span className="font-medium">{bankAccount.accountName}</span>.
         </div>
       )}
@@ -467,7 +469,8 @@ export function BulkImportPanel({ initialAccountId }: { initialAccountId?: strin
             Run bank rules against the imported transactions
             <span className="mt-0.5 block text-xs text-[var(--ff-text-muted)]">
               Suggest-only rules attach a category. Auto-post rules also create
-              and post a journal entry. Set per rule on the Rules page.
+              and post a journal entry. Set per rule on the Rules page. Rules do not
+              run on a file whose amounts could not be checked against balances.
             </span>
           </span>
         </label>

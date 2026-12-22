@@ -241,3 +241,21 @@ describe('the totals count only the lines an import would store', () => {
       .toEqual({ new_lines: 0, total_in: 0, total_out: 0, next_step: expect.stringMatching(/already imported/) });
   });
 });
+
+describe('MCP says when to compare, and what the totals of a partly imported file cover', () => {
+  const texts = async () => [(await agentImport(TWO)).text, (await agentImport(TWO, true)).body!.unchecked_file as { next_step: string }] as const;
+  it('a wholly new file: compare with the statement before importing', async () => {
+    const [refusal, dry] = await texts();
+    for (const say of [refusal, dry.next_step]) {
+      expect(say).toContain('ask them, before you import, to compare these totals with their statement.');
+      expect(say).not.toContain('only.');
+    }
+  });
+  it('a partly imported file: the new lines only', async () => {
+    stored('Deposit');
+    const [refusal, dry] = await texts();
+    for (const say of [refusal, dry.next_step]) {
+      expect(say).toContain('These totals cover the new line only: ask them, before you import, to compare them with the line on their statement not imported yet.');
+    }
+  });
+});
