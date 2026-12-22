@@ -158,8 +158,8 @@ describe('3: the halts before any lock', () => {
     await rolledBack(async (db) => {
       const c = await member(db, 'viewer');
       await db.query('SET LOCAL session_replication_role = replica'); // rows from before the guards knew the rule
-      await db.query(`INSERT INTO supplier_bank_verifications(seq, company_id, supplier_id, fingerprint, kind, verified_by)
-        VALUES(0, $1, gen_random_uuid(), repeat('a', 64), 'baseline', $2)`, [c, BOT]);
+      await db.query(`INSERT INTO supplier_bank_verifications(company_id, supplier_id, fingerprint, kind, verified_by)
+        VALUES($1, gen_random_uuid(), repeat('a', 64), 'baseline', $2)`, [c, BOT]);
       expect(await run(db)).toMatch(/decided 1 approval\(s\)/);
       await db.query(`INSERT INTO bank_rule_change_decisions(company_id, change_id, decision, decided_by)
         VALUES($1, gen_random_uuid(), 'rejected', $2), ($1, gen_random_uuid(), 'superseded', $2)`, [c, BOT]);
