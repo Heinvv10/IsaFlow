@@ -51,6 +51,7 @@ describe('assertComponentAssignableAtFrequency', () => {
     const says = (code: string) => assertComponentAssignableAtFrequency('c', 'e', 'k', db(code, 'weekly')).then(() => '', (e: Error) => e.message);
     expect(await says('3804')).toBe("Employee E1 is paid weekly, and a hand-entered fringe benefit (code 3804) would be paid out as cash, so it can't be given on weekly or fortnightly pay yet.");
     expect(await says('3802')).toContain('Record the vehicle on the employee profile instead.');
+    expect(await says('3801')).toBe("Employee E1 is paid weekly, and loans aren't supported for weekly or fortnightly pay yet, a 3801 low-interest loan benefit included.");
   });
   it('a 38xx deduction pays nothing out, so it is not refused', async () => {
     expect(await outcome('3804', 'weekly', 'deduction')).toBe('ok');
