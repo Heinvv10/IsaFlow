@@ -28,7 +28,7 @@ import { randomBytes } from 'node:crypto';
 import pg, { type ClientBase } from 'pg';
 import { afterAll, beforeAll } from 'vitest';
 import { log } from '@/lib/logger';
-import { isDisposableDb } from '../../helpers/assertDisposableDb';
+import { assertLocalFixtureDbUrl } from '../fixtureDbGuard';
 
 /**
  * Unique per test file (vitest evaluates this module once per file): a role a killed earlier file left behind, with
@@ -102,11 +102,8 @@ export async function dropLeftoverHeaderWriters(
 }
 
 export async function withSuperuser(fn: (c: pg.Client) => Promise<unknown>): Promise<void> {
-  // Before connecting: these hooks run ahead of any rig()'s own check. An unset URL is refused too (pg would fall back
-  // to the PG* variables).
-  if (!isDisposableDb()) {
-    throw new Error('Refusing to run: DATABASE_URL is not a disposable database on this machine (headerWriterRole).');
-  }
+  // Before connecting: these hooks run ahead of any rig()'s own check. Read as pg reads it (fixtureDbGuard).
+  assertLocalFixtureDbUrl('DATABASE_URL', process.env.DATABASE_URL, ['isaflow_schema_fixture', 'isaflow_test']);
   const c = new pg.Client({ connectionString: process.env.DATABASE_URL });
   await c.connect();
   try {
