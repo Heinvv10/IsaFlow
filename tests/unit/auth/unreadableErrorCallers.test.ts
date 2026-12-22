@@ -8,11 +8,11 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { NextApiRequest, NextApiResponse } from 'next';
-import type pg from 'pg';
+import pg from 'pg';
 
 const m = vi.hoisted(() => ({
   signIn: vi.fn(), adminUpdateUser: vi.fn(), listFactors: vi.fn(), rotate: vi.fn(), recordFailure: vi.fn(), refund: vi.fn(),
-  verifyPortalToken: vi.fn(), spawn: vi.fn(), log: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() },
+  verifyPortalToken: vi.fn(), spawn: vi.fn(), adminGetUser: vi.fn(), consume: vi.fn(), findConsumed: vi.fn(), sql: vi.fn(), log: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() },
 }));
 type Actual = () => Promise<Record<string, unknown>>;
 vi.mock('@/lib/logger', () => ({ log: m.log }));
@@ -28,10 +28,13 @@ vi.mock('@/lib/auth/impersonationGuard', async (o: Actual) => ({ ...(await o()),
 vi.mock('@/lib/rateLimit', async (o: Actual) => ({
   ...(await o()), withRateLimit: (h: unknown) => h, chargeRateLimit: async () => ({ admitted: true, windowStart: 1 }), refundRateLimit: m.refund,
 }));
-vi.mock('@/lib/neon', async (o: Actual) => ({ ...(await o()), sql: vi.fn(async () => []) }));
+vi.mock('@/lib/neon', async (o: Actual) => ({ ...(await o()), sql: m.sql }));
+vi.mock('@/lib/auth/gotrueAdminUser', async (o: Actual) => ({ ...(await o()), adminGetUser: m.adminGetUser }));
+vi.mock('@/lib/auth/emailVerificationService', async (o: Actual) => ({ ...(await o()), consumeEmailVerificationToken: m.consume, findConsumedVerification: m.findConsumed }));
 
 const login = (await import('../../../pages/api/auth/login')).default;
 const changePassword = (await import('../../../pages/api/auth/change-password')).default;
+const verifyEmail = (await import('../../../pages/api/auth/verify-email')).default;
 const { withPortalAuth } = await import('@/lib/auth/portalAuth');
 const { accountHasVerifiedFactor } = await import('@/lib/auth/inviteAccount');
 const { GotrueMfaError } = await import('@/lib/auth/gotrue-mfa');
@@ -63,6 +66,7 @@ async function run(handler: unknown, body: unknown, extra: object = {}) {
 beforeEach(() => {
   vi.resetAllMocks();
   m.recordFailure.mockResolvedValue({ locked: false });
+  m.sql.mockResolvedValue([]);
 });
 afterEach(() => { vi.unstubAllEnvs(); vi.useRealTimers(); });
 
@@ -99,6 +103,36 @@ describe.each(VALUES)('%s', (_label, make) => {
   it('change-password: a failed revocation is reported, 500', async () => {
     m.rotate.mockRejectedValue(make());
     expect(await run(changePassword, change)).toMatchObject({ status: 500, body: { error: { code: 'SESSION_REVOKE_FAILED' } } });
+  });
+
+  /** verify-email with a client that answers everything; returns what it threw (boxed) or answered, and how the client was released. */
+  async function runVerifyEmail() {
+    vi.stubEnv('MIGRATION_ADMIN_DATABASE_URL', 'postgres://127.0.0.1:1/x');
+    const release = vi.fn();
+    const connect = vi.spyOn(pg.Pool.prototype, 'connect').mockImplementation((async () => ({ query: async () => ({ rows: [] }), release })) as never);
+    try {
+      const got = await run(verifyEmail, { token: 'a'.repeat(64) }).then((a) => ({ answered: a.status as number | null, threw: [] as unknown[] }), (e: unknown) => ({ answered: null, threw: [e] }));
+      return { ...got, release };
+    } finally { connect.mockRestore(); }
+  }
+  it('verify-email: a refused user look-up is rethrown as it is, the client released once', async () => {
+    const err = make();
+    m.consume.mockResolvedValue({ gotrueUserId: 'u1', pending: { email: 'a@b.test' } });
+    m.adminGetUser.mockImplementation(async () => { throw err; });
+    const { threw, release } = await runVerifyEmail();
+    expect(threw).toHaveLength(1);
+    expect(Object.is(threw[0], err)).toBe(true);
+    expect(release.mock.calls).toEqual([[false]]);
+  });
+  it('verify-email: a refused confirmation on the retry path is rethrown as it is', async () => {
+    const err = make();
+    m.consume.mockResolvedValue(null);
+    m.findConsumed.mockResolvedValue({ gotrueUserId: 'u1' });
+    m.sql.mockResolvedValue([{ company_id: 'c1' }]);
+    m.adminUpdateUser.mockImplementation(async () => { throw err; });
+    const { threw } = await runVerifyEmail();
+    expect(threw).toHaveLength(1);
+    expect(Object.is(threw[0], err)).toBe(true);
   });
 
   it('withPortalAuth: 500, handler not run', async () => {
@@ -146,7 +180,7 @@ describe.each(VALUES)('%s', (_label, make) => {
       m.spawn.mockImplementation(() => {
         const stdin = Object.assign(new EventEmitter(), { end: () => undefined });
         const gs = Object.assign(new EventEmitter(), { stdin, stdout: new EventEmitter(), stderr: new EventEmitter(), kill: () => true });
-        setImmediate(() => { stdin.emit('error', make()); gs.emit('error', make()); gs.emit('close', 1, null); });
+        setImmediate(() => { stdin.emit('error', make()); gs.emit('error', make()); gs.stdout.emit('data', Buffer.from('\x89PNG', 'latin1')); gs.emit('close', 0, null); }); // only the 'error' fails it
         return gs;
       });
       expect(await renderPdfPage(pdf, 1)).toBeNull();

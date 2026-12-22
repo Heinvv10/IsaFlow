@@ -215,9 +215,9 @@ export function withAuth(handler: Handler): NextApiHandler {
       if (handlerFailed) {
         // Nothing is meant to commit, so the handler's own answer stands even if this ROLLBACK
         // fails: the connection is then destroyed and the server discards the transaction (R-176).
-        const rollbackErr = await rollbackError(client, 'withAuth');
-        unusable = rollbackErr !== null;
-        if (rollbackErr) reportFinalizeFailure(req, res, rollbackErr, { ...finalizeCtx, handlerFailed, connectionDestroyed: true });
+        const rollback = await rollbackError(client, 'withAuth');
+        unusable = rollback !== null;
+        if (rollback) reportFinalizeFailure(req, res, rollback.failed, { ...finalizeCtx, handlerFailed, connectionDestroyed: true });
         // Rolled back for rollbackOnly under a <5xx answer: that answer would claim a write that did not land.
         if (ctx.rollbackOnly && res.statusCode < 500) { answerCommitFailed(res, flush); return; }
       } else {

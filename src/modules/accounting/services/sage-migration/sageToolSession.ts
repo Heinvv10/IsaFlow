@@ -147,7 +147,7 @@ export async function withToolSession<T>(
   // B37-1: whatever its ROLLBACK does (rejects with anything, throws), it fails as a snapshot, and a failure marks the connection unusable.
   const rollBack = async (): Promise<Error | null> => {
     ending = true;
-    try { const e = await rollbackError(client, 'sage-migration'); return e === null ? null : snapshot(e); } catch (raw) { return snapshot(raw); }
+    try { const e = await rollbackError(client, 'sage-migration'); return e === null ? null : snapshot(e.failed); } catch (raw) { return snapshot(raw); }
   };
   let fnStarted = false; // R25-6: only a request whose work ran can have writes still held
   let committed = false;

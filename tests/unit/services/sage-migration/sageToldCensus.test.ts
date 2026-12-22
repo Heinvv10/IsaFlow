@@ -17,6 +17,8 @@
  * a loose ==/!= with a primitive (=== never coerces, nor == null), a computed key or index, `${[err]}` and [err].toString(); named limit: a
  * handler bound by name and passed on (`const h = (x) => x.message; p.catch(h)`: x is never learnt as a thrown name). With every foreign
  * value snapshotted where it enters (part 2), the census guards the boundary; it is not the only defence.
+ * #1988 named limits: `instanceof` and `in` of a thrown value, a property not in the list above, casts nested more than one level around a
+ * later parenthesis, and a rejection handler whose parameter name is not learnt (a union-typed one, or one after a callback with nested calls).
  */
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join, relative } from 'node:path';
@@ -130,11 +132,13 @@ export function refused(line: string, names: string[]): string | null {
   const T = `(?:${names.join('|')})`;
   const props = '(?:message|code|errno|severity|cause|stack|name|status|syscall|toString|detail|constraint|where|hint|table|column|schema|routine|length)';
   const forms: Array<[string, RegExp]> = [
-    ['String() of it', new RegExp(`\\bString\\(\\s*\\(*\\s*${T}\\b`)],
+    ['String() of it', new RegExp(`\\bString\\s*\\(\\s*\\(*\\s*(?:<[^()]*>\\s*)?(?:[^()]*\\?\\?\\s*)?${T}\\b`)],
     ['a property read of it', new RegExp(`\\b${T}\\s*!?\\s*\\??\\s*\\.\\s*${props}\\b`)],
-    ['a property read through a cast', new RegExp(`\\(+\\s*(?:<[^>]*>\\s*)?${T}\\s*(?:as\\s+(?:[^()]|\\([^()]*\\))*)?\\)+\\s*!?\\s*\\??\\s*\\.\\s*${props}\\b`)],
-    ['destructuring a caught value', /\bcatch\s*\(\s*(?:async\s*)?(?:function\s*\w*\s*)?\(?\s*[{[]/],
-    ['destructuring a handler\'s value', /\b(?:on|once|addListener|prependListener|prependOnceListener)\(\s*['"`](?:error|uncaughtException|unhandledRejection)['"`]\s*,\s*(?:async\s*)?(?:function\s*\w*\s*)?\(\s*[{[]|\.then\(.*,\s*(?:async\s*)?(?:function\s*\w*\s*)?\(\s*[{[][^()]*\)\s*(?:=>|\{)/],
+    // `(err as X).message`: X with one level of parentheses, or anything up to the first `)`; also `(err!).message`, `(<X>err).message`
+    ['a property read through a cast', new RegExp(`\\(+\\s*(?:<[^()]*>\\s*)?${T}\\s*!?\\s*(?:as\\s+(?:(?:[^()]|\\([^()]*\\))*|[^)]*))?\\)+\\s*!?\\s*\\??\\s*\\.\\s*${props}\\b`)],
+    ['destructuring a caught value', /\bcatch(?:\?\.)?\s*\(\s*(?:async\s*)?(?:function\s*\w*\s*)?\(?\s*[{[]/],
+    ['destructuring an \'error\' listener\'s value', /\b(?:on|once|addListener|prependListener|prependOnceListener)(?:\?\.)?\(\s*['"`](?:error|uncaughtException|unhandledRejection)['"`]\s*,\s*(?:async\s*)?(?:function\s*\w*\s*)?\(\s*[{[]/],
+    ['destructuring a rejection handler\'s value', /\.then(?:\?\.)?\([^,()]*(?:\([^)]*\)[^,()]*)*,\s*(?:async\s*)?(?:function\s*\w*\s*)?\(\s*[{[]/],
     ['a built-in Error made of it', new RegExp(`\\bnew\\s+(?:Type|Range|Syntax|Reference|Eval|URI)?Error\\(\\s*\\(*\\s*${T}\\b(?!\\s*(?:\\?\\.|\\.|\\(|\\[))`)],
     ['an array of it joined', new RegExp(`\\[[^\\]]*\\b${T}\\b[^\\]]*\\]\\s*\\.\\s*(?:join|toString|toLocaleString)\\b`)],
     // R39-1: a built-in that coerces its argument, a loose comparison with a primitive, a computed key, an array in a template
@@ -143,13 +147,13 @@ export function refused(line: string, names: string[]): string | null {
     ['a loose comparison of it', new RegExp(`\\b${T}\\s*[!=]=(?!=)\\s*(?![\\s=]|null\\b|undefined\\b)|(?<![!=])[!=]=\\s*\\(*\\s*${T}\\b`)],
     ['a computed key or index of it', new RegExp(`[\\w\\])]\\??\\.?\\[\\s*\\(*\\s*${T}\\b|\\[\\s*${T}\\s*\\]\\s*:`)],
     ['an array of it in a template', new RegExp(`\\$\\{\\s*\\[[^\\]]*\\b${T}\\b`)],
-    ['destructuring it', new RegExp(`\\}\\s*=\\s*\\(?\\s*(?:<[^>]*>\\s*)?${T}\\b(?!\\s*=)`)],
-    ['bracket access of it', new RegExp(`\\b${T}\\s*\\??\\.?\\[\\s*['"\`]`)],
-    ['JSON.stringify of it', new RegExp(`JSON\\.stringify\\(\\s*\\(*\\s*${T}\\b`)],
+    ['destructuring it', new RegExp(`\\}\\s*(?::[^=;]+)?=\\s*\\(?\\s*(?:<[^()]*>\\s*)?${T}\\b(?!\\s*=)`)],
+    ['bracket access of it', new RegExp(`\\b${T}\\s*(?:as\\s+[^()]*)?\\)*\\s*!?\\s*\\??\\.?\\[\\s*['"\`]`)],
+    ['JSON.stringify of it', new RegExp(`JSON\\.stringify\\(\\s*\\(*\\s*(?:<[^()]*>\\s*)?${T}\\b`)],
     ['Reflect.get of it', new RegExp(`Reflect\\.get\\(\\s*\\(?\\s*${T}\\b`)],
-    ['Object.prototype.toString of it', new RegExp(`toString\\.call\\(\\s*${T}\\b`)],
-    ['string concatenation of it', new RegExp(`\\b${T}\\s*\\)*\\s*\\+(?![+=])|(?:[^+]\\+|\\+=)\\s*\\(*\\s*${T}\\b(?!\\s*(?:\\?\\.|\\.|\\(|\\[))`)],
-    ['a template literal of it', new RegExp(`\\$\\{\\s*\\(*\\s*${T}\\s*(?:as\\s+[^}]*)?\\)*\\s*\\}`)],
+    ['Object.prototype.toString of it', new RegExp(`toString\\.call\\(\\s*\\(*\\s*${T}\\b`)],
+    ['string concatenation of it', new RegExp(`\\b${T}\\s*(?:as\\s+[^()]*)?\\)*\\s*\\+(?![+=])|(?:[^+]\\+|\\+=)\\s*\\(*\\s*${T}\\b(?!\\s*(?:\\?\\.|\\.|\\(|\\[))`)],
+    ['a template literal of it', new RegExp(`\\$\\{\\s*\\(*\\s*${T}\\s*(?:(?:as\\s|\\?\\?)[^}]*)?\\)*\\s*\\}`)],
   ];
   for (const [what, re] of forms) if (re.test(line)) return what;
   return null;
@@ -208,11 +212,16 @@ describe('the census itself (R37-4): its forms and its comment stripping', () =>
     // #1988
     'p.catch(({ message }) => message);', 'p.catch(async ({ message }) => message);', "pool.on('error', ({ message }) => message);", 'p.then(ok, ({ message }) => message);',
     'const { message } = <Error>err;', 'const m = JSON.stringify((err));', 'const c = (err as { f(): void; code: string }).code;', 'const s = err.status;', 'const s = (err as { syscall?: string }).syscall;',
+    'const m = (err as (A | (B & C))).message;', 'p.then(ok, ({ message }: Error): string => message);', 'p.then((r) => f(r), ({ code = f() }) => code);',
+    'p.catch?.(({ message }) => message);', "pool.on?.('error', ({ message }) => message);", 'const m = String (err);', 'const m = String(<unknown>err);',
+    'const m = String(x ?? err);', 'const { message }: Error = err;', "const m = (err as Error)['message'];", "const m = err!['message'];", 'const m = (err!).message;',
+    'const m = (<Array<Error>>err).message;', "const m = `${err ?? 'x'}`;", "const m = (err as string) + 'x';", 'const m = JSON.stringify(<any>err);',
+    'const m = Object.prototype.toString.call((err));',
   ];
   for (const line of caught) it(`refuses: ${line}`, () => { expect(refused(line, names)).not.toBeNull(); });
   const allowed = ['const m = told(err);', 'throw new ConnectionLostError(err, \'no-connection\');', 'const n = items.length + 1;', 'i++;',
     'const err = snapshot(raw);', 'throw new Error(told(err));', 'if (err === noAnswer) return;', 'if (err == null) return;',
-    'p.then(({ rows }) => rows);', "if (err !== 'x') return;", 'const [a, b] = [err, 1];', 'xs.push(err);', 'if (x) [lost, by] = [err, 1];', 'const ok = Number.isFinite(raw.Total);'];
+    'p.then(({ rows }) => rows);', 'p.then((x) => f(a, ({ id }) => id));', 'const { a }: B = read(err);', "if (err !== 'x') return;", 'const [a, b] = [err, 1];', 'xs.push(err);', 'if (x) [lost, by] = [err, 1];', 'const ok = Number.isFinite(raw.Total);'];
   for (const line of allowed) it(`lets pass: ${line}`, () => { expect(refused(line, names)).toBeNull(); });
   it('learns the names a file binds (R38-5): async and function handlers, double quotes, once, process events', () => {
     const learnt = thrownNames([
