@@ -15,6 +15,7 @@ import {
 } from './passwordResetService';
 import { sendEmail } from '@/modules/accounting/services/core/emailService';
 import { emailLayout, emailContentRow, ctaButton } from '@/lib/email-templates-shared';
+import { messageOf } from '@/lib/thrownValue';
 
 export class PasswordResetEmailNotSentError extends Error {
   constructor(reason: string) {
@@ -67,7 +68,7 @@ export async function sendPasswordResetEmail(userId: string, email: string): Pro
       await supersedePasswordResetTokens(userId, tokenHash);
     } catch (err) {
       log.error('Password reset sent, but superseding older links failed', {
-        userId, error: err instanceof Error ? err.message : String(err),
+        userId, error: messageOf(err),
       }, 'passwordResetEmail');
     }
   });

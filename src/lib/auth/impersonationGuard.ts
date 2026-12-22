@@ -20,6 +20,7 @@ import { apiResponse, ErrorCode } from '@/lib/apiResponse';
 import type { NextApiRequest } from 'next';
 import { currentSessionActor, sessionActorOfToken } from './impersonationSessions';
 import { parseCookies, ACCESS_COOKIE } from './cookies';
+import { codeOf, isInstance, told } from '@/lib/thrownValue';
 
 export class ImpersonationForbiddenError extends Error {
   // A literal, not a const reference: tests/unit/mcp/typedRefusalReachesAgent's
@@ -43,8 +44,8 @@ export async function assertNotImpersonating(): Promise<void> {
  * true when it answered, for a route's catch to `return` on.
  */
 export function respondIfImpersonationForbidden(res: NextApiResponse, err: unknown): boolean {
-  if (!(err instanceof ImpersonationForbiddenError)) return false;
-  apiResponse.error(res, ErrorCode.FORBIDDEN, err.message, { reason: err.code });
+  if (!isInstance(err, ImpersonationForbiddenError)) return false;
+  apiResponse.error(res, ErrorCode.FORBIDDEN, told(err), { reason: codeOf(err) });
   return true;
 }
 

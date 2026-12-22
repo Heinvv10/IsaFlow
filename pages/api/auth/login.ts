@@ -11,6 +11,7 @@ import { isActiveUserAccount, SUSPENDED_ACCOUNT_ERROR, type UserAccountRow } fro
 import { pickInitialCompanyId } from '@/lib/auth/liveCompanies';
 import { recordSignInSafely } from '@/lib/auth/recordSignIn';
 import { log } from '@/lib/logger';
+import { isInstance, messageProp } from '@/lib/thrownValue';
 import { qaLoginRefused, QA_LOGIN_REFUSED } from '@/lib/auth/qaAccountGate';
 
 const handler: NextApiHandler = async (req, res) => {
@@ -51,7 +52,7 @@ const handler: NextApiHandler = async (req, res) => {
     // attempt is handed back. (An outage AFTER a successful signIn, at listFactors, keeps its charge.)
     if (await respondToAuthOutage(res, err, 'login', () => refundRateLimit(`login:email:${cleanEmail}`, 1, emailCharge.windowStart))) return;
     const failure = await recordFailure(cleanEmail, ip);
-    log.info('login failed', { email, message: err instanceof Error ? err.message : 'unknown', locked: failure.locked }, 'Auth');
+    log.info('login failed', { email, message: isInstance(err, Error) ? messageProp(err) : 'unknown', locked: failure.locked }, 'Auth');
     if (failure.locked) {
       res.setHeader('Retry-After', String(failure.retryAfterSecs));
       log.warn('account locked', { email: cleanEmail, ip, retryAfter: failure.retryAfterSecs }, 'Auth');
@@ -104,8 +105,8 @@ const handler: NextApiHandler = async (req, res) => {
     const factors = await listFactors(token.access_token);
     verified = factors.totp.filter((f) => f.status === 'verified');
   } catch (err) {
-    log.error('login: listFactors failed — failing closed', { message: err instanceof Error ? err.message : 'unknown' }, 'Auth');
-    if (err instanceof GotrueMfaError) {
+    log.error('login: listFactors failed — failing closed', { message: isInstance(err, Error) ? messageProp(err) : 'unknown' }, 'Auth');
+    if (isInstance(err, GotrueMfaError)) {
       return res.status(503).json({ success: false, error: { code: 'MFA_CHECK_UNAVAILABLE', message: 'Sign-in temporarily unavailable. Please try again.' } });
     }
     return res.status(503).json({ success: false, error: { code: 'MFA_CHECK_UNAVAILABLE', message: 'Sign-in temporarily unavailable. Please try again.' } });

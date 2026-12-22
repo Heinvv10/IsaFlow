@@ -10,6 +10,7 @@ import { impersonationPartiesOf } from './impersonationSessions';
 import { sql, withTransaction } from '@/lib/neon';
 import { log } from '@/lib/logger';
 import { deleteEndedStashes, purgeExpiredStashes } from '@/modules/admin/services/userImpersonationService';
+import { messageOf } from '@/lib/thrownValue';
 
 export interface LoginAsParties { actorUserId: string; targetUserId: string }
 /** A recorded Login-as session: its parties and its verified GoTrue `session_id`. */
@@ -22,7 +23,7 @@ export interface LoginAsSession extends LoginAsParties { sessionId: string }
 export interface LoginAsEndKey { sessionId?: string; stashId?: string }
 
 const noteFailure = (reason: string, step: string, err: unknown) =>
-  log.error(`end of Login-as (${reason}): ${step} failed`, { message: err instanceof Error ? err.message : String(err) }, 'Auth');
+  log.error(`end of Login-as (${reason}): ${step} failed`, { message: messageOf(err) }, 'Auth');
 
 /**
  * The recorded Login-as session `accessToken` belongs to (its verified `session_id`), or null for an ordinary

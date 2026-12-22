@@ -19,7 +19,7 @@ vi.mock('@/lib/rollbackFailed', () => {
   const rollbackError = async (c: { query: (t: string) => Promise<unknown> }) => {
     const t = (globalThis as { __sageRollbackThrows?: () => unknown }).__sageRollbackThrows;
     if (t) throw t();
-    return c.query('ROLLBACK').then(() => null, (e: unknown) => e as Error);
+    return c.query('ROLLBACK').then(() => null, (e: unknown) => ({ failed: e as Error }));
   };
   return { rollbackError, rollbackFailed: async (c: { query: (t: string) => Promise<unknown> }) => (await rollbackError(c)) !== null };
 });

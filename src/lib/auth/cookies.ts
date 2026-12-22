@@ -1,6 +1,7 @@
 import { clearImpersonationCookies, clearImpersonationProofCookie } from './impersonation-cookies';
 // src/lib/auth/cookies.ts
 import type { NextApiRequest, NextApiResponse } from 'next';
+import { codeOf } from '@/lib/thrownValue';
 
 export const ACCESS_COOKIE = 'sb-access-token';
 export const REFRESH_COOKIE = 'sb-refresh-token';
@@ -113,7 +114,7 @@ export function setAuthCookies(
  * Any other refusal clears everything.
  */
 export function clearCookiesForRefusedToken(res: NextApiResponse, err: unknown): void {
-  if ((err as { code?: unknown } | null)?.code !== 'ERR_JWT_EXPIRED') {
+  if (codeOf(err) !== 'ERR_JWT_EXPIRED') {
     clearAuthCookies(res);
     return;
   }
