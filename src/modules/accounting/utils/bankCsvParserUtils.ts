@@ -126,12 +126,15 @@ export interface DebitCreditColumns {
  * the width when the file has no recognisable header, and lets a header leave those columns unnamed.
  */
 export function refuseMisalignedRows(lines: string[][], columns: number, money?: DebitCreditColumns): void {
-  // A header is only one with data below it, so a footer is never taken for it.
-  const header = lines.findIndex((l, i) => isColumnHeader(l) && lines.slice(i + 1).some(hasDateCell));
+  // A header is only one with data below it, so a footer is never taken for it. One pass each: a file can be very long.
+  let lastData = lines.length - 1;
+  while (lastData >= 0 && !hasDateCell(lines[lastData]!)) lastData--;
+  const header = lines.findIndex((l, i) => i < lastData && isColumnHeader(l));
   let width: number;
   if (header === -1) {
     const firstData = lines.findIndex(hasDateCell);
-    width = Math.max(columns, ...lines.slice(0, Math.max(firstData, 0)).map(namedWidth));
+    // Folded, not spread into Math.max: an argument per line overflows the stack on a long file.
+    width = lines.slice(0, Math.max(firstData, 0)).reduce((widest, l) => Math.max(widest, namedWidth(l)), columns);
   } else {
     const cells = lines[header]!;
     width = Math.max(namedWidth(cells), Math.min(cells.length, columns));

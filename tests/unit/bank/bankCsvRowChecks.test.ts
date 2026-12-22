@@ -4,6 +4,7 @@
  */
 import { describe, it, expect } from 'vitest';
 import { parseStatement } from '@/modules/accounting/services/bank/bankStatementParseService';
+import { parseCsvLines, refuseMisalignedRows } from '@/modules/accounting/utils/bankCsvParserUtils';
 import { StatementNotImportableError } from '@/modules/accounting/services/bank/bankStatementImportErrors';
 import type { BankFormat } from '@/modules/accounting/types/bank.types';
 
@@ -129,6 +130,27 @@ describe('the refusal message', () => {
   it('is raised on auto-detected formats too', async () => {
     await refusal([header, bad]);
     await refusal(['Date,Description,Amount,Balance', '2026-12-01,Rent,-1,234.50,5000.00']);
+  });
+});
+
+describe('long files', () => {
+  const headerLike = Array<string>(5000).fill('Date,Amount,,,');
+  const row = '01/12/2026,Rent,1.00,,9.00';
+
+  it('many header-like lines and no dated row: nothing to refuse', () => {
+    expect(() => refuseMisalignedRows(parseCsvLines(headerLike.join('\n')), 5)).not.toThrow();
+  });
+
+  it('many header-like lines with a dated row after them: the first one is the header', () => {
+    const lines = ['Date,Description,Debit,Credit,Balance,Branch', ...headerLike];
+    expect(() => refuseMisalignedRows(parseCsvLines([...lines, `${row},Sandton`].join('\n')), 5)).not.toThrow();
+    expect(() => refuseMisalignedRows(parseCsvLines([...lines, `${row},Sandton,x`].join('\n')), 5))
+      .toThrow(/row 5002 has values past/i);
+  });
+
+  it('a very long run of lines above the first dated row is still checked', () => {
+    const lines = parseCsvLines(`${'note\n'.repeat(300_000)}${row},extra`);
+    expect(() => refuseMisalignedRows(lines, 5)).toThrow(StatementNotImportableError);
   });
 });
 
