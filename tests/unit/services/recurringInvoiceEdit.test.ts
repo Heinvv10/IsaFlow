@@ -11,6 +11,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   assertEditDatesConsistent,
+  nextPutSavepoint,
   parseDescriptionEdit,
   parseEndDateEdit,
   parseNextRunDateEdit,
@@ -171,5 +172,17 @@ describe('RecurringInvoiceLockTimeoutError', () => {
 
   it('keeps the run wording by default', () => {
     expect(new RecurringInvoiceLockTimeoutError('ri-1').message).toMatch(/being run by another request/);
+  });
+});
+
+describe('nextPutSavepoint', () => {
+  it('names are sequenced, valid identifiers, and wrap below a million', () => {
+    const valid = /^[a-zA-Z_][a-zA-Z0-9_]{0,30}$/;
+    const first = nextPutSavepoint();
+    expect(nextPutSavepoint()).not.toBe(first);
+    let last = '';
+    for (let i = 0; i < 1_000_001; i += 1) last = nextPutSavepoint();
+    expect(last).toMatch(valid);
+    expect(Number(last.split('_').pop())).toBeLessThan(1_000_000);
   });
 });

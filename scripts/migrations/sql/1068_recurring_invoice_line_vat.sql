@@ -27,10 +27,11 @@
 --                                   nothing else (not a run, not a pause): the edit page sends the version it loaded and
 --                                   a save from an older one is refused (recurringInvoiceEditBasis), so a stale page
 --                                   cannot write its lines over someone else's save.
---   trg_recurring_invoices_typed_lines_kept  BEFORE UPDATE OF line_items: refuses an update that CHANGES the lines to
---                                   ones of which NONE carries a VAT type, over a template whose stored lines carry them,
+--   trg_recurring_invoices_typed_lines_kept  BEFORE UPDATE OF line_items: refuses an update that CHANGES the lines so
+--                                   that any line carries no VAT type, over a template whose stored lines carry them,
 --                                   keeping amounts_are as it was and NOT bumping the version (a line_items listed in a SET
---                                   but left as it was is not judged). That is the write of code from before this migration
+--                                   but left as it was is not judged). Every edit of the new code bumps the version in the
+--                                   statement that writes its lines. That is the write of code from before this migration
 --                                   (its edit knows neither the types nor the version): the colour still serving it during
 --                                   a deploy, or after a code-only rollback. It would read typed figures as one header
 --                                   rate. The new code's edits bump the version; the run and a customer merge do not
@@ -102,7 +103,7 @@ BEGIN
      AND NEW.version IS NOT DISTINCT FROM OLD.version
      AND jsonb_path_exists(OLD.line_items, '$[*] ? (exists(@.vatType))')
      AND jsonb_typeof(NEW.line_items) = 'array'
-     AND NOT jsonb_path_exists(NEW.line_items, '$[*] ? (exists(@.vatType))') THEN
+     AND jsonb_path_exists(NEW.line_items, '$[*] ? (!exists(@.vatType))') THEN
     RAISE EXCEPTION 'recurring invoice % has lines with VAT types; this write carries none and is not a current edit: reload and edit it again', OLD.id
       USING ERRCODE = '23514', CONSTRAINT = 'recurring_invoices_typed_lines_kept';
   END IF;

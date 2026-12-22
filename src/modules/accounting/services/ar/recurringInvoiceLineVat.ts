@@ -30,7 +30,7 @@ import { assertValidLines, LineValidationError, quoteAmountsAre } from './quoteL
 import { priceQuoteLines, type QuoteVatLineIn } from './quoteLineTax';
 import { matchQuoteLines, type StoredQuote } from './quoteEditLines';
 import { templateLinesUnchanged } from './recurringTemplateUnchanged';
-import { parseTaxRate } from './recurringInvoiceEdit';
+import { parseTaxRate, RecurringInvoiceEditError } from './recurringInvoiceEdit';
 import { InvoiceLineVatRefusal, type DocumentLineVatType } from './invoiceLineVatTypes';
 import { invoiceVatParties } from './invoiceLineVatDefaults';
 import type { AmountsAre } from './invoiceLineVatPricing';
@@ -114,6 +114,11 @@ export async function priceRecurringLines(companyId: string, args: {
 }): Promise<PricedTemplate> {
   if (!Array.isArray(args.lines) || args.lines.length === 0) throw new LineValidationError('Add at least one line item');
   const sent = args.lines.map(rec);
+  // noVat is a flag: true, false or absent. With it the form priced no VAT, so it sends no rate and no type with it.
+  if (given(args.noVat) && typeof args.noVat !== 'boolean') throw new RecurringInvoiceEditError('noVat must be true or false');
+  if (args.noVat === true && (given(args.taxRate) || sent.some((l) => given(l.vatType)))) {
+    throw new RecurringInvoiceEditError('noVat (priced with no VAT) cannot be sent with a taxRate or a line\'s vatType');
+  }
   const headerRate = given(args.taxRate) ? parseTaxRate(args.taxRate) : undefined;
   await assertValidLines(companyId, sent.map((l) => ({ description: l.description, quantity: l.quantity, unitPrice: l.unitPrice, lineNo: l.lineNo })));
   const amountsAre = quoteAmountsAre(args.amountsAre);
@@ -178,19 +183,21 @@ export const editPricingDate = (nextRun: { value: string | null }, stored: DbRow
  * JSON elements rewritten in SQL, each entry's stored element `i` with only its `description` replaced by `d`, in the
  * order of each entry's place `o` (ORDER BY p.o: the order the plan is serialised in is never relied on), so every other
  * field keeps its stored text. A double-encoded legacy row (line_items a JSON string) has no elements to keep: it is
- * written as `fallback`, the parsed lines. Company-scoped; the caller holds the row lock (and bumped the version).
+ * written as `fallback`, the parsed lines. Bumps the version and answers it. Company-scoped; the caller holds the row lock.
  */
 export async function rearrangeTemplateLines(
   companyId: string, id: string, plan: readonly { o: number; i: number; d: string }[], fallback: string | null,
-): Promise<void> {
-  // Not a version bump: the edit's own UPDATE made it (one per edit). Migration 1068's trigger lets this through: the
-  // elements it writes keep their VAT types, and it judges only a write that leaves none.
-  await sql`
+): Promise<number | null> {
+  // The edit's one version bump is made here, with the lines (the PUT's own UPDATE leaves it for a rearrange): migration
+  // 1068's trigger judges a line write that does not bump the version.
+  const rows = (await sql`
     UPDATE recurring_invoices SET line_items = CASE
       WHEN jsonb_typeof(line_items) <> 'array' THEN COALESCE(${fallback}::JSONB, line_items)
       ELSE (SELECT jsonb_agg(jsonb_set(line_items -> p.i, '{description}', to_jsonb(p.d)) ORDER BY p.o)
             FROM jsonb_to_recordset(${JSON.stringify(plan)}::JSONB) AS p(o INT, i INT, d TEXT))
-    END
+    END, version = version + 1
     WHERE id = ${id}::UUID AND company_id = ${companyId}::UUID
-  `;
+    RETURNING version
+  `) as DbRow[];
+  return rows[0] ? Number(rows[0].version) : null;
 }

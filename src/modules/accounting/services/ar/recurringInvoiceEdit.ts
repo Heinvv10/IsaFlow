@@ -135,3 +135,14 @@ export function parseDescriptionEdit(body: Record<string, unknown>): { provided:
   if (typeof raw !== 'string') throw new RecurringInvoiceEditError('description must be text or null');
   return { provided: true, value: raw.trim() === '' ? null : raw };
 }
+
+let putSeq = 0;
+
+/**
+ * The name of the savepoint a template edit (recurring-invoices PUT) writes under: sequenced, never a constant (a
+ * re-declared name shadows the live one), and wrapped below a million so it stays a valid identifier (src/lib/neon's).
+ */
+export function nextPutSavepoint(): string {
+  putSeq = (putSeq + 1) % 1_000_000;
+  return `recurring_invoice_put_${putSeq}`;
+}

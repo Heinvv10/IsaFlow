@@ -98,14 +98,21 @@ describeIfDisposable('per-line VAT on recurring invoices: what an edit must be b
       await reorder(f.other.companyId, id, [{ description: 'OTHER', quantity: 1, unitPrice: 50 }, { description: 'Fee', quantity: 1, unitPrice: 100 }]);
       expect(await descriptions(id)).toEqual(['OTHER', 'Fee']);
     });
-    it('the rewrite helper on a partly typed row passes the trigger and leaves the version to the edit', async () => {
+    it('the rewrite helper on a partly typed row bumps the version (the edit\'s one bump) and so passes the trigger', async () => {
       const id = await create(f.fx.companyId, f.fx.customerId, { lineItems: [std(100), { ...std(50), description: 'Second' }] });
       await pool.query(`UPDATE recurring_invoices SET line_items = jsonb_set(line_items, '{1}', (line_items -> 1) - 'vatType' - 'taxAmount' - 'amount' - 'taxRate'),
         version = version + 1 WHERE id = $1`, [id]);
       const v = await version(id);
       await inTx(f.fx, () => rearrangeTemplateLines(f.fx.companyId, id, [{ o: 0, i: 1, d: 'Second' }, { o: 1, i: 0, d: 'Retainer' }], null));
       expect(await descriptions(id)).toEqual(['Second', 'Retainer']);
-      expect(await version(id)).toBe(v);
+      expect(await version(id)).toBe(v + 1);
+    });
+    it('a write from before 1068 that keeps the typed lines and adds an untyped one (no version bump) is refused', async () => {
+      const id = await create(f.fx.companyId, f.fx.customerId, { lineItems: [std(100)] });
+      const before = await lineText(id);
+      await expect(pool.query(`UPDATE recurring_invoices SET line_items = line_items || '[{"description": "Added", "quantity": 1, "unitPrice": 10}]'::JSONB,
+        subtotal = subtotal + 10, total_amount = total_amount + 10 WHERE id = $1`, [id])).rejects.toMatchObject({ code: '23514' });
+      expect(await lineText(id)).toBe(before);
     });
   });
 
@@ -120,6 +127,25 @@ describeIfDisposable('per-line VAT on recurring invoices: what an edit must be b
     const ok = await post(f.other.companyId, f.other.customerId);
     expect(ok.state.statusCode, JSON.stringify(ok.state.body)).toBe(200);
     expect(await tmpl(String(body(ok).data!.id))).toMatchObject({ tax: 0, amounts_are: 'exclusive' });
+  });
+
+  it('a changed edit with noVat (page read the company as not registered) of a company registered now is refused', async () => {
+    const id = await create(f.fx.companyId, f.fx.customerId, { lineItems: [std(100)] });
+    const before = await lineText(id);
+    const r = await put(f.fx.companyId, { id, amountsAre: 'exclusive', noVat: true, lineItems: [{ description: 'Retainer', quantity: 2, unitPrice: 100 }] });
+    expect(r.state.statusCode).toBe(400);
+    expect(body(r).error?.details?.code).toBe('INVOICE_LINE_VAT_REFUSED');
+    expect(await lineText(id)).toBe(before);
+  });
+
+  it('GET ?id= reads one template of this company only (another company\'s id or a non-uuid: none)', async () => {
+    const id = await create(f.fx.companyId, f.fx.customerId, { lineItems: [std(100)] });
+    const get = (companyId: string, q: string) => callRoute(recurringInvoices, tokens[user]!, companyId, 'GET', undefined, URL, { id: q });
+    const items = (r: Awaited<ReturnType<typeof get>>) => (r.state.body as { data?: { items?: { id: string; version: number }[] } }).data?.items ?? [];
+    expect(items(await get(f.fx.companyId, id)).map((i) => i.id)).toEqual([id]);
+    expect(items(await get(f.fx.companyId, id))[0]!.version).toBe(await version(id));
+    expect(items(await get(f.other.companyId, id))).toEqual([]);
+    expect(items(await get(f.fx.companyId, 'not-a-uuid'))).toEqual([]);
   });
 
   it('a typed template saved by an out-of-date page (no types, no mode) is a 409; the same write in SQL is refused by the trigger', async () => {

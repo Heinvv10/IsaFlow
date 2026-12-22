@@ -1,6 +1,6 @@
 /**
  * Recurring Invoices API
- * GET  — list recurring invoices
+ * GET  — list recurring invoices (?id= one template, in the same { items, total } shape)
  * POST — create recurring invoice
  * PUT  — edit a recurring invoice
  *
@@ -30,6 +30,7 @@ import { log } from '@/lib/logger';
 import { sql, withSavepoint, type DbRow } from '@/lib/neon';
 import {
   assertEditDatesConsistent,
+  nextPutSavepoint,
   parseDescriptionEdit,
   parseEndDateEdit,
   parseNextRunDateEdit,
@@ -46,9 +47,6 @@ import {
   createRecurringInvoice,
 } from '@/modules/accounting/services/ar/recurringInvoiceService';
 
-/** Savepoint names are sequenced, never a constant (a re-declared name shadows the live one). */
-let putSeq = 0;
-
 /** A refusal raised before any write, answered 400 with its message (and its code, for a VAT refusal). */
 function refusal(err: unknown): { message: string; details?: { code: string } } | null {
   if (err instanceof InvoiceLineVatRefusal || err instanceof InvoiceVatNotRegisteredRefusal) return { message: err.message, details: { code: err.code } };
@@ -60,8 +58,10 @@ async function handler(req: AuthenticatedNextApiRequest, res: NextApiResponse) {
   const { companyId } = req as CompanyAuthedRequest;
 
   if (req.method === 'GET') {
-    const { status, clientId, limit, offset } = req.query;
+    const { id, status, clientId, limit, offset } = req.query;
     const result = await getRecurringInvoices(companyId, {
+      // ?id= reads one template (the edit page), in the list's { items, total } shape.
+      id: typeof id === 'string' ? id : undefined,
       status: status as string,
       clientId: clientId as string,
       limit: limit ? Number(limit) : undefined,
@@ -126,7 +126,7 @@ async function handler(req: AuthenticatedNextApiRequest, res: NextApiResponse) {
       // mints from now on. A kept edit (an order, a description's case or spacing) bills the same: no author.
       // One savepoint for both writes: a failed line rewrite takes the edit's other changes with it (the 4xx below
       // COMMITs whatever is left, so nothing of a half-made edit may be).
-      const newVersion = await withSavepoint(`recurring_invoice_put_${++putSeq}`, async () => {
+      const newVersion = await withSavepoint(nextPutSavepoint(), async () => {
         const updated = (await sql`
           UPDATE recurring_invoices SET
             content_authors = CASE WHEN ${price}::BOOLEAN
@@ -145,14 +145,15 @@ async function handler(req: AuthenticatedNextApiRequest, res: NextApiResponse) {
             tax_amount = CASE WHEN ${price}::BOOLEAN THEN ${priced?.tax ?? null}::NUMERIC ELSE tax_amount END,
             total_amount = CASE WHEN ${price}::BOOLEAN THEN ${priced?.total ?? null}::NUMERIC ELSE total_amount END,
             amounts_are = CASE WHEN ${price}::BOOLEAN THEN ${priced?.amountsAre ?? null}::TEXT ELSE amounts_are END,
-            version = version + 1,
+            -- Bumped by the statement that writes the lines: a rearrange's own (rearrangeTemplateLines), else this one.
+            version = CASE WHEN ${write === 'rearrange'}::BOOLEAN THEN version ELSE version + 1 END,
             updated_at = NOW()
           WHERE id = ${id}::UUID AND company_id = ${companyId} AND status IN ('active', 'paused')
           RETURNING version
         `) as DbRow[];
         // A kept re-order / description edit: the stored elements rewritten in place (recurringInvoiceLineVat), in this request.
         if (write === 'rearrange') {
-          await rearrangeTemplateLines(companyId, id, priced!.keptPlan!.map((p, o) => ({ o, i: p.index, d: p.description })), lines);
+          return rearrangeTemplateLines(companyId, id, priced!.keptPlan!.map((p, o) => ({ o, i: p.index, d: p.description })), lines);
         }
         return updated[0] ? Number(updated[0].version) : null;
       });

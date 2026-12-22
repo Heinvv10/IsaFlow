@@ -4,6 +4,7 @@
  */
 
 import { sql } from '@/lib/neon';
+import { UUID_RE } from '@/lib/validation';
 import { fmtDate } from '@/lib/fmtDate';
 import type { DbRow } from '@/lib/neon';
 import { log } from '@/lib/logger';
@@ -22,6 +23,8 @@ type Row = DbRow;
 export async function getRecurringInvoices(companyId: string, filters?: {
   status?: string;
   clientId?: string;
+  /** One template by id (the edit page's read: never limited to the first page of the list). */
+  id?: string;
   limit?: number;
   offset?: number;
 }): Promise<{ items: RecurringInvoice[]; total: number }> {
@@ -30,6 +33,16 @@ export async function getRecurringInvoices(companyId: string, filters?: {
   let rows: Row[];
   let countRows: Row[];
 
+  if (filters?.id !== undefined) {
+    const id = filters.id;
+    // A value that is not a uuid is no template (not a 22P02 500).
+    rows = UUID_RE.test(id) ? (await sql`
+      SELECT ri.*, c.name AS client_name
+      FROM recurring_invoices ri LEFT JOIN customers c ON c.id = ri.client_id AND c.company_id = ri.company_id
+      WHERE ri.company_id = ${companyId} AND ri.id = ${id}::UUID
+    `) as Row[] : [];
+    return { items: rows.map(mapRow), total: rows.length };
+  }
   if (filters?.clientId) {
     rows = (await sql`
       SELECT ri.*, c.name AS client_name

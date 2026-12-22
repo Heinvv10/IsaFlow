@@ -114,6 +114,15 @@ describe('noVat: the form priced with no VAT (it read the company as not registe
     db.registered = false;
     expect(await price([{ description: 'Fee', quantity: 3, unitPrice: 10 }], { noVat: true })).toMatchObject({ tax: 0, total: 30, amountsAre: 'exclusive' });
   });
+  it.each([['true'], [1], [{}]])('a noVat that is not true or false (%j) is refused', async (noVat) => {
+    await expect(price([{ description: 'Fee', quantity: 1, unitPrice: 10 }], { noVat })).rejects.toBeInstanceOf(RecurringInvoiceEditError);
+  });
+  it('noVat with a taxRate or a line\'s vatType is refused (the page never sends both)', async () => {
+    db.registered = false;
+    await expect(price([{ description: 'Fee', quantity: 1, unitPrice: 10 }], { noVat: true, taxRate: 0 })).rejects.toThrow(/cannot be sent with a taxRate/);
+    await expect(price([{ description: 'Fee', quantity: 1, unitPrice: 10, vatType: 'exempt' }], { noVat: true })).rejects.toBeInstanceOf(RecurringInvoiceEditError);
+    expect((await price([{ description: 'Fee', quantity: 1, unitPrice: 10 }], { noVat: false })).tax).toBe(0);
+  });
   it('the API shape with a header taxRate and no noVat is unchanged (0 types the lines zero-rated)', async () => {
     expect((await price([{ description: 'Fee', quantity: 1, unitPrice: 10 }], { taxRate: 0 })).lineItems[0]).toMatchObject({ vatType: 'zero_rated' });
   });

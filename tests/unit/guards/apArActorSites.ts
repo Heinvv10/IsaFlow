@@ -122,8 +122,8 @@ export const AP_AR_SITES: Readonly<Record<string, Readonly<Record<number, string
     43: "status, notes, created_by",
   },
   "src/modules/accounting/services/ar/recurringInvoiceService.ts": {
-    89: "total_amount, amounts_are, payment_terms, created_by, content_authors",
-    143: "createdBy: String(row.created_by),",
+    102: "total_amount, amounts_are, payment_terms, created_by, content_authors",
+    156: "createdBy: String(row.created_by),",
   },
   "src/modules/accounting/services/ar/writeOffService.ts": {
     104: "company_id, client_id, invoice_id, amount, reason, write_off_date, created_by",
@@ -197,7 +197,7 @@ export const AP_AR_UUID_AUTHOR_EXEMPT: Readonly<Record<string, Readonly<Record<n
     61: "UPDATE customer_invoices SET content_authors = approval_add_author(content_authors, ${author}::UUID)",
   },
   "src/modules/accounting/services/ar/recurringInvoiceService.ts": {
-    96: "ARRAY[${userId}::UUID]",
+    109: "ARRAY[${userId}::UUID]",
   },
   "src/modules/accounting/services/gl/manualJournalAuthors.ts": {
     71: "SET content_authors = approval_add_author(je.content_authors, ${editedBy}::UUID)",
