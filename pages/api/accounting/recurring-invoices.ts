@@ -30,7 +30,7 @@ import {
   parseNextRunDateEdit,
   RecurringInvoiceEditError,
 } from '@/modules/accounting/services/ar/recurringInvoiceEdit';
-import { editPricingDate, priceRecurringLines } from '@/modules/accounting/services/ar/recurringInvoiceLineVat';
+import { editPricingDate, priceRecurringLines, rearrangeTemplateLines } from '@/modules/accounting/services/ar/recurringInvoiceLineVat';
 import { LineValidationError } from '@/modules/accounting/services/ar/quoteLineChecks';
 import { InvoiceLineVatRefusal, InvoiceVatNotRegisteredRefusal } from '@/modules/accounting/services/ar/invoiceLineVatTypes';
 import { CustomerNotInCompanyError } from '@/modules/accounting/services/core/contactDirectoryService';
@@ -106,13 +106,10 @@ async function handler(req: AuthenticatedNextApiRequest, res: NextApiResponse) {
       });
       // What the edit writes to the lines (recurringInvoiceLineVat.PricedTemplate): 'price' = lines and figures as priced;
       // 'rearrange' = a kept edit that only re-orders lines or retypes a description's case / spacing: the STORED JSON
-      // elements, in the order sent, with only `description` replaced (in SQL, so every other field keeps its stored
-      // text); nothing (no lineItems, or a kept edit that changed nothing) = line_items untouched, byte for byte.
+      // elements, in the order sent, with only `description` replaced (rearrangeTemplateLines, in SQL, so every other field
+      // keeps its stored text); nothing (no lineItems, or a kept edit that changed nothing) = line_items untouched.
       const write = priced === null ? 'none' : !priced.kept ? 'price' : priced.keptPlan ? 'rearrange' : 'none';
       const lines = write === 'none' ? null : JSON.stringify(priced!.lineItems);
-      // `o` is each line's place in the order sent: the order written is ORDER BY p.o (an aggregate's input order is not
-      // guaranteed without it), `i` the stored element it takes.
-      const plan = write === 'rearrange' ? JSON.stringify(priced!.keptPlan!.map((p, o) => ({ o, i: p.index, d: p.description }))) : null;
       const price = write === 'price';
       // R-035 PR4 review F1: an edit that changes what the template bills makes the editor an author of every invoice it
       // mints from now on. A kept edit (an order, a description's case or spacing) bills the same: no author.
@@ -128,14 +125,7 @@ async function handler(req: AuthenticatedNextApiRequest, res: NextApiResponse) {
           next_run_date = COALESCE(${nextRun.value}::DATE, next_run_date),
           end_date = CASE WHEN ${endDate.provided}::BOOLEAN THEN ${endDate.value}::DATE ELSE end_date END,
           description = CASE WHEN ${description.provided}::BOOLEAN THEN ${description.value} ELSE description END,
-          line_items = CASE
-            WHEN ${price}::BOOLEAN THEN ${lines}::JSONB
-            WHEN ${plan}::JSONB IS NULL THEN line_items
-            -- A double-encoded legacy row (a JSON string) has no elements to keep: it is written as the parsed lines.
-            WHEN jsonb_typeof(line_items) <> 'array' THEN ${lines}::JSONB
-            ELSE (SELECT jsonb_agg(jsonb_set(line_items -> p.i, '{description}', to_jsonb(p.d)) ORDER BY p.o)
-                  FROM jsonb_to_recordset(${plan}::JSONB) AS p(o INT, i INT, d TEXT))
-          END,
+          line_items = CASE WHEN ${price}::BOOLEAN THEN ${lines}::JSONB ELSE line_items END,
           tax_rate = CASE WHEN ${price}::BOOLEAN THEN ${priced?.taxRate ?? null}::NUMERIC ELSE tax_rate END,
           subtotal = CASE WHEN ${price}::BOOLEAN THEN ${priced?.subtotal ?? null}::NUMERIC ELSE subtotal END,
           tax_amount = CASE WHEN ${price}::BOOLEAN THEN ${priced?.tax ?? null}::NUMERIC ELSE tax_amount END,
@@ -144,6 +134,10 @@ async function handler(req: AuthenticatedNextApiRequest, res: NextApiResponse) {
           updated_at = NOW()
         WHERE id = ${id}::UUID AND company_id = ${companyId} AND status IN ('active', 'paused')
       `;
+      // A kept re-order / description edit: the stored elements rewritten in place (recurringInvoiceLineVat), in this request.
+      if (write === 'rearrange') {
+        await rearrangeTemplateLines(companyId, id, priced!.keptPlan!.map((p, o) => ({ o, i: p.index, d: p.description })), lines);
+      }
       log.info('Recurring invoice updated', { id });
       return apiResponse.success(res, { updated: true });
     } catch (err) {

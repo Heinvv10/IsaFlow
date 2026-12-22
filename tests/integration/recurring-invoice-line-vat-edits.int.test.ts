@@ -14,6 +14,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import type { Pool } from 'pg';
 import { sql } from '@/lib/neon';
 import { runRecurringInvoice } from '@/modules/accounting/services/ar/recurringInvoiceRun';
+import { rearrangeTemplateLines } from '@/modules/accounting/services/ar/recurringInvoiceLineVat';
 import recurringInvoices from '../../pages/api/accounting/recurring-invoices';
 import { isDisposableDb } from '../helpers/assertDisposableDb';
 import { inTx } from './helpers/l1FifoFixture';
@@ -138,5 +139,12 @@ describeIfDisposable('per-line VAT on recurring invoices: edits', () => {
     } finally {
       await pool.query("UPDATE companies SET vat_system_type = 'none', vat_period = 'none' WHERE id = $1", [f.other.companyId]);
     }
+  });
+
+  it('the kept-edit rewrite takes the order from each entry\'s place `o`, never from the order the plan is serialised in', async () => {
+    const id = await create(f.fx.companyId, f.fx.customerId, { lineItems: ['A', 'B', 'C'].map((d, i) => ({ description: d, quantity: 1, unitPrice: 10 * (i + 1), vatType: 'standard' })) });
+    // Serialised B-first, A, C; the places say C (stored 2) first, then A (0), then B (1).
+    await inTx(f.fx, () => rearrangeTemplateLines(f.fx.companyId, id, [{ o: 2, i: 1, d: 'b' }, { o: 1, i: 0, d: 'a' }, { o: 0, i: 2, d: 'c' }], null));
+    expect(((await tmpl(id)).line_items as Record<string, unknown>[]).map((l) => [l.description, l.unitPrice])).toEqual([['c', 30], ['a', 10], ['b', 20]]);
   });
 });

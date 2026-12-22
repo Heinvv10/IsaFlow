@@ -18,31 +18,47 @@ const c = (): RecurringVatCtx => { if (!ctx) throw new Error('setupRecurringVat 
 
 export const URL = '/api/accounting/recurring-invoices';
 
+/**
+ * Seeds the fixture. Each part is recorded the moment it exists (ctx), so a setup that fails partway is cleaned up by
+ * teardownRecurringVat as far as it got, here (re-throwing the cause) or by the suite's afterAll: no leaked companies,
+ * users or Pool.
+ */
 export async function setupRecurringVat(): Promise<RecurringVatCtx> {
-  const f = await seedLineRevenue(process.env.DATABASE_URL!);
   const pool = new Pool({ connectionString: process.env.DATABASE_URL });
   const tokens: Record<string, string> = {};
-  const user = await createUser(pool, tokens);
-  const editor = await createUser(pool, tokens);
-  for (const u of [user, editor]) {
-    for (const co of [f.fx.companyId, f.other.companyId]) await pool.query('INSERT INTO company_users(company_id, user_id, role) VALUES($1, $2, $3)', [co, u, 'owner']);
+  const partial: Partial<RecurringVatCtx> & { pool: Pool; tokens: Record<string, string> } = { pool, tokens };
+  ctx = partial as RecurringVatCtx;
+  try {
+    const f = await seedLineRevenue(process.env.DATABASE_URL!);
+    partial.f = f;
+    partial.user = await createUser(pool, tokens);
+    partial.editor = await createUser(pool, tokens);
+    for (const u of [partial.user, partial.editor]) {
+      for (const co of [f.fx.companyId, f.other.companyId]) await pool.query('INSERT INTO company_users(company_id, user_id, role) VALUES($1, $2, $3)', [co, u, 'owner']);
+    }
+    await pool.query("UPDATE companies SET vat_system_type = 'none', vat_period = 'none' WHERE id = $1", [f.other.companyId]);
+    // The other company's no-VAT invoice posts its revenue too.
+    await pool.query(`INSERT INTO gl_accounts (company_id, account_code, account_name, account_type, account_subtype, normal_balance, is_active, is_system_account)
+                      VALUES ($1, '4000', $2, 'revenue', 'default_revenue', 'credit', true, true)`, [f.other.companyId, `Sales ${f.other.tag}`]);
+    return partial as RecurringVatCtx;
+  } catch (err) {
+    await teardownRecurringVat();
+    throw err;
   }
-  await pool.query("UPDATE companies SET vat_system_type = 'none', vat_period = 'none' WHERE id = $1", [f.other.companyId]);
-  // The other company's no-VAT invoice posts its revenue too.
-  await pool.query(`INSERT INTO gl_accounts (company_id, account_code, account_name, account_type, account_subtype, normal_balance, is_active, is_system_account)
-                    VALUES ($1, '4000', $2, 'revenue', 'default_revenue', 'credit', true, true)`, [f.other.companyId, `Sales ${f.other.tag}`]);
-  ctx = { f, pool, tokens, user, editor };
-  return ctx;
 }
 
+/** Removes whatever setupRecurringVat got as far as creating; safe to call twice. */
 export async function teardownRecurringVat(): Promise<void> {
   if (!ctx) return;
   const { f, pool, user, editor } = ctx;
-  for (const co of [f.fx.companyId, f.other.companyId]) await sql`DELETE FROM recurring_invoices WHERE company_id = ${co}::UUID`;
-  for (const u of [user, editor]) await pool.query('DELETE FROM company_users WHERE user_id = $1', [u]);
-  await pool.end();
-  await dropLineRevenue(f);
   ctx = null;
+  try {
+    if (f) for (const co of [f.fx.companyId, f.other.companyId]) await sql`DELETE FROM recurring_invoices WHERE company_id = ${co}::UUID`;
+    for (const u of [user, editor]) if (u) await pool.query('DELETE FROM company_users WHERE user_id = $1', [u]);
+    if (f) await dropLineRevenue(f);
+  } finally {
+    await pool.end();
+  }
 }
 
 const fig = 'unit_price::FLOAT8 AS price, amount::FLOAT8 AS amount, tax_amount::FLOAT8 AS tax, tax_rate::FLOAT8 AS rate, vat_type, line_position';

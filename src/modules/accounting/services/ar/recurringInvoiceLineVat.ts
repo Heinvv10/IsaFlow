@@ -25,7 +25,7 @@
  * for a header taxRate that is not a rate.
  */
 import { fmtDate } from '@/lib/fmtDate';
-import type { DbRow } from '@/lib/neon';
+import { sql, type DbRow } from '@/lib/neon';
 import { assertValidLines, LineValidationError, quoteAmountsAre } from './quoteLineChecks';
 import { priceQuoteLines, type QuoteVatLineIn } from './quoteLineTax';
 import { matchQuoteLines, type StoredQuote } from './quoteEditLines';
@@ -156,3 +156,23 @@ export async function priceRecurringLines(companyId: string, args: {
 /** The date an edit prices at: the next run date it leaves (the body's, else the stored one). */
 export const editPricingDate = (nextRun: { value: string | null }, stored: DbRow): string =>
   nextRun.value ?? fmtDate(stored.next_run_date as Date | string);
+
+/**
+ * A kept edit that only re-orders lines or retypes a description's case / spacing (PricedTemplate.keptPlan): the STORED
+ * JSON elements rewritten in SQL, each entry's stored element `i` with only its `description` replaced by `d`, in the
+ * order of each entry's place `o` (ORDER BY p.o: the order the plan is serialised in is never relied on), so every other
+ * field keeps its stored text. A double-encoded legacy row (line_items a JSON string) has no elements to keep: it is
+ * written as `fallback`, the parsed lines. Company-scoped; the caller holds the template row lock.
+ */
+export async function rearrangeTemplateLines(
+  companyId: string, id: string, plan: readonly { o: number; i: number; d: string }[], fallback: string | null,
+): Promise<void> {
+  await sql`
+    UPDATE recurring_invoices SET line_items = CASE
+      WHEN jsonb_typeof(line_items) <> 'array' THEN COALESCE(${fallback}::JSONB, line_items)
+      ELSE (SELECT jsonb_agg(jsonb_set(line_items -> p.i, '{description}', to_jsonb(p.d)) ORDER BY p.o)
+            FROM jsonb_to_recordset(${JSON.stringify(plan)}::JSONB) AS p(o INT, i INT, d TEXT))
+    END
+    WHERE id = ${id}::UUID AND company_id = ${companyId}::UUID
+  `;
+}
