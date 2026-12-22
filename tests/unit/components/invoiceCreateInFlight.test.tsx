@@ -241,7 +241,7 @@ describe('each create has its own mark', () => {
     let sent!: ReturnType<typeof other.current.sending>;
     act(() => { sent = other.current.sending(); });
     storageChanged();
-    expect(screen.getByRole('alert').textContent).toMatch(/10:05/);
+    expect(screen.getByRole('alert').textContent).toContain('04 Mar 2026, 10:05');
     expect(other.current.unanswered).toHaveLength(0); // its own create, still out
     act(() => { sent.settle(true); });
     storageChanged();

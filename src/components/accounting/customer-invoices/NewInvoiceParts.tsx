@@ -7,6 +7,7 @@ import { useEffect, useRef, type ReactNode, type RefObject } from 'react';
 import Link from 'next/link';
 import { AlertCircle, ArrowLeft, FileText, Info, Loader2, Send } from 'lucide-react';
 import { formatSavedAgo } from '@/components/ui/AutosaveStatus';
+import { formatDisplayDateTime } from '@/utils/dateFormat';
 
 export function KeptDraftOffer({ savedAt, disabled, onRestore, onDiscard }: { savedAt: number; disabled: boolean; onRestore: () => void; onDiscard: () => void }) {
   return (
@@ -22,7 +23,7 @@ export function KeptDraftOffer({ savedAt, disabled, onRestore, onDiscard }: { sa
 
 /** Dismiss moves the focus to the action bar, so it does not fall to the body with the notice. */
 export function UnansweredCreateNotice({ sent, onDismiss }: { sent: readonly { sentAt: number }[]; onDismiss: () => void }) {
-  const times = sent.map((s) => new Date(s.sentAt).toLocaleString('en-ZA', { dateStyle: 'medium', timeStyle: 'short' })).join('; ');
+  const times = sent.map((s) => formatDisplayDateTime(new Date(s.sentAt))).join('; ');
   const many = sent.length > 1;
   return (
     <div role="alert" className="p-3 bg-amber-50 dark:bg-amber-900/20 rounded-xl border border-amber-200 dark:border-amber-800 text-amber-800 dark:text-amber-300 text-sm flex flex-wrap items-center gap-2">
