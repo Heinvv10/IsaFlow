@@ -47,7 +47,7 @@ describeIfDisposable('ledger column immutability, round 14: account rows before 
     z = await seedFreeze();
     acct = async (name) => String((await one(sql`INSERT INTO gl_accounts (company_id, account_code, account_name, account_type, account_subtype,
         normal_balance, is_active, level)
-      VALUES (${z.f.fx.companyId}::UUID, ${`69${randomUUID().slice(0, 4)}`}, ${name}, 'expense', 'operating_expense', 'debit', true, 3) RETURNING id`)).id);
+      VALUES (${z.f.fx.companyId}::UUID, ${`69${randomUUID().slice(0, 8)}`}, ${name}, 'expense', 'operating_expense', 'debit', true, 3) RETURNING id`)).id);
   }, 240000);
   afterAll(async () => { if (z) await dropFreeze(z); }, 120000);
 
