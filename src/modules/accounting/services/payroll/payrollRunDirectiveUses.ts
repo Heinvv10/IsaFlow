@@ -10,7 +10,7 @@
  *   the first write) when a recorded (employee, directive) of that run would not be applied again: the employee left the
  *   run's population, became an independent contractor, or the directive is not the one in force for the period. A
  *   directive legitimately shortened stays in force for every run it taxed (the expiry guard), so it never trips this.
- *   One exit (round 4 L2): an employee who really left BEFORE the taxed period (end date before its first day), whose
+ *   One exit (round 4 L2): an employee who really left BEFORE the taxed run's period (end date before its period_start), whose
  *   directive was ended at the leave date (the expiry guard allows that only for such a leaver), may leave the run: no
  *   line is left for the tables to tax. The exit holds only while the end date does: assertEndDateKeepsDirectiveExits
  *   refuses (409) an end-date change that would leave such a run taxed without its directive (security review, round 4).
@@ -20,6 +20,8 @@ import { sql } from '@/lib/neon';
 import type { DbRow, TxSql } from '@/lib/neon';
 import { PAYE_OUTSIDE_TABLES } from './taxStatusTreatment';
 import { directiveEndsOnSql } from './taxDirectiveOverlap';
+import { runPayDateSql } from './payrollRunOrder';
+import { runPeriodKey, runPeriodLabel } from './payrollRunPeriodLabel';
 import type { RegularPayDirectiveState } from './directiveRegularPay';
 import type { PayrollEmployee } from './payrollTypes';
 
@@ -36,7 +38,7 @@ export async function recordRegularDirectiveUses(tx: TxSql, companyId: string, r
   await tx`
     INSERT INTO payroll_run_directive_uses (company_id, run_id, employee_id, directive_id, period_year, period_month, judge_date)
     SELECT DISTINCT h.company_id, l.run_id, l.employee_id, d.id, h.period_year, h.period_month,
-           COALESCE(h.run_date, (make_date(h.period_year, h.period_month, 1) + INTERVAL '1 month - 1 day')::date)
+           ${runPayDateSql('h')}
     FROM payroll_run_lines l
     JOIN payroll_run_headers h ON h.id = l.run_id AND h.company_id = ${companyId}::uuid
     CROSS JOIN LATERAL jsonb_array_elements(CASE WHEN jsonb_typeof(l.validation_results) = 'array' THEN l.validation_results ELSE '[]'::jsonb END) v
@@ -46,16 +48,17 @@ export async function recordRegularDirectiveUses(tx: TxSql, companyId: string, r
   `;
 }
 
-/** The latest recorded use of the directive: its run's period (YYYY-MM) and judge date, else null. */
+/** The latest recorded use of the directive: its run (runPeriodLabel) and judge date, else null. */
 export async function regularDirectiveLatestUse(companyId: string, directiveId: string): Promise<{ period: string; judgeDate: string } | null> {
   const r = ((await sql`
-    SELECT period_year, period_month, judge_date::text AS judge
-    FROM payroll_run_directive_uses
-    WHERE company_id = ${companyId}::uuid AND directive_id = ${directiveId}::uuid
-    ORDER BY judge_date DESC
+    SELECT h.period_year, h.period_month, h.pay_frequency, h.period_start, h.period_end, u.judge_date::text AS judge
+    FROM payroll_run_directive_uses u
+    JOIN payroll_run_headers h ON h.id = u.run_id AND h.company_id = u.company_id
+    WHERE u.company_id = ${companyId}::uuid AND u.directive_id = ${directiveId}::uuid
+    ORDER BY u.judge_date DESC
     LIMIT 1
   `) as DbRow[])[0];
-  return r ? { period: `${String(r.period_year)}-${String(r.period_month).padStart(2, '0')}`, judgeDate: String(r.judge) } : null;
+  return r ? { period: runPeriodLabel(r), judgeDate: String(r.judge) } : null;
 }
 
 /** Refuse the recalculation of an ever-approved run that would not apply a recorded directive again (see the header). */
@@ -68,9 +71,10 @@ export async function assertRunKeepsItsDirectives(
     SELECT u.employee_id, u.directive_id, d.directive_number, e.employee_number,
            -- Ended at the leave date of an employee who left BEFORE this taxed period: the leaver may leave the run.
            (d.status = 'approved' AND ${directiveEndsOnSql('d')} < u.judge_date AND e.end_date IS NOT NULL
-            AND e.end_date < make_date(u.period_year, u.period_month, 1)
+            AND e.end_date < h.period_start
             AND ${directiveEndsOnSql('d')} >= e.end_date) AS ended_at_leave
     FROM payroll_run_directive_uses u
+    JOIN payroll_run_headers h ON h.id = u.run_id AND h.company_id = u.company_id
     JOIN tax_directives d ON d.id = u.directive_id AND d.company_id = u.company_id
     JOIN payroll_employees e ON e.id = u.employee_id AND e.company_id = u.company_id
     WHERE u.company_id = ${companyId}::uuid AND u.run_id = ${runId}::uuid
@@ -93,15 +97,21 @@ export async function assertRunKeepsItsDirectives(
   );
 }
 
-/** The recorded uses of a directive judged after `date`: each run's first day (YYYY-MM-DD) and period (YYYY-MM). */
-export async function regularDirectiveUsesAfter(companyId: string, directiveId: string, date: string): Promise<Array<{ firstDay: string; period: string }>> {
+/** A run a directive taxed: its id, its own first day (YYYY-MM-DD), and its name for the audit row (runPeriodKey) and for people. */
+export interface DirectiveUse { runId: string; firstDay: string; period: string; label: string; status: string }
+
+/** The recorded uses of a directive judged after `date`, in the order of the runs' first days. */
+export async function regularDirectiveUsesAfter(companyId: string, directiveId: string, date: string): Promise<DirectiveUse[]> {
   const rows = (await sql`
-    SELECT make_date(period_year, period_month, 1)::text AS first_day, period_year, period_month
-    FROM payroll_run_directive_uses
-    WHERE company_id = ${companyId}::uuid AND directive_id = ${directiveId}::uuid AND judge_date > ${date}::date
-    ORDER BY first_day
+    SELECT h.id, h.status, h.period_start::text AS first_day, h.period_year, h.period_month, h.pay_frequency, h.period_start, h.period_end
+    FROM payroll_run_directive_uses u
+    JOIN payroll_run_headers h ON h.id = u.run_id AND h.company_id = u.company_id
+    WHERE u.company_id = ${companyId}::uuid AND u.directive_id = ${directiveId}::uuid AND u.judge_date > ${date}::date
+    ORDER BY h.period_start, h.id
   `) as DbRow[];
-  return rows.map(r => ({ firstDay: String(r.first_day), period: `${String(r.period_year)}-${String(r.period_month).padStart(2, '0')}` }));
+  return rows.map(r => ({
+    runId: String(r.id), firstDay: String(r.first_day), period: runPeriodKey(r), label: runPeriodLabel(r), status: String(r.status),
+  }));
 }
 
 export class EmployeeEndDateDirectiveError extends Error {
@@ -119,9 +129,10 @@ export class EmployeeEndDateDirectiveError extends Error {
  */
 export async function assertEndDateKeepsDirectiveExits(db: TxSql, companyId: string, employeeId: string, newEnd: string): Promise<void> {
   const rows = (await db`
-    SELECT d.directive_number, d.id AS directive_id, u.period_year, u.period_month,
-           make_date(u.period_year, u.period_month, 1)::text AS first_day, (${directiveEndsOnSql('d')})::text AS ends_on
+    SELECT d.directive_number, d.id AS directive_id, h.period_year, h.period_month, h.pay_frequency, h.period_start, h.period_end,
+           h.period_start::text AS first_day, (${directiveEndsOnSql('d')})::text AS ends_on
     FROM payroll_run_directive_uses u
+    JOIN payroll_run_headers h ON h.id = u.run_id AND h.company_id = u.company_id
     JOIN tax_directives d ON d.id = u.directive_id AND d.company_id = u.company_id
     WHERE u.company_id = ${companyId}::uuid AND u.employee_id = ${employeeId}::uuid
       AND d.status = 'approved' AND ${directiveEndsOnSql('d')} < u.judge_date
@@ -131,7 +142,7 @@ export async function assertEndDateKeepsDirectiveExits(db: TxSql, companyId: str
   const r = broken[0]!;
   throw new EmployeeEndDateDirectiveError(
     `SARS directive ${String(r.directive_number ?? r.directive_id)} was ended on ${String(r.ends_on)}, before the `
-    + `${String(r.period_year)}-${String(r.period_month).padStart(2, '0')} payroll run it taxed, because this employee left before that period. `
+    + `${runPeriodLabel(r)} payroll run it taxed, because this employee left before that period. `
     + 'To correct the leave date: with that run reopened, have a payroll approver restore the directive\'s expiry to what it was '
     + 'before the exit, then change the end date and recalculate the run.',
   );

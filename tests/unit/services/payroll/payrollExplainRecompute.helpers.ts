@@ -60,6 +60,12 @@ function recomputePaye(fig: FigureExplanation): number {
       regular = round2(r.amt('paye.regularDirective.rate') * r.amt('paye.regularDirective.base'));
       annual = round2(r.amt('paye.regularDirective.rate') * r.amt('paye.regularDirective.annualBase'));
     } else {
+      if (r.has('paye.regularDirective.monthly')) {
+        // FW2: a weekly or fortnightly line's fixed amount, from the monthly one and the pay-day slots the steps state.
+        const share = (slots: number) => round2((r.amt('paye.regularDirective.monthly') * 12 * slots) / r.amt('paye.regularDirective.slotsInYear'));
+        expect(cents(r.amt('paye.regularDirective.fixed')))
+          .toBe(cents(Math.max(0, share(r.amt('paye.regularDirective.slotsTo')) - share(r.amt('paye.regularDirective.slotsBefore')))));
+      }
       regular = r.amt('paye.regularDirective.base') > 0 ? r.amt('paye.regularDirective.fixed') : 0;
       annual = r.amt('paye.regularDirective.annual');
     }

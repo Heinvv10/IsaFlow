@@ -24,6 +24,7 @@ import { payFrequencyOf } from './payrollFrequency';
 import { CASH_BENEFIT_NOT_SUPPORTED, isPayFrequencyRefused, LOANS_NOT_SUPPORTED, PayFrequencyRefusedError, unsupportedTerms } from './payrollFrequencyGuard';
 import { assertFrequencyChangeAllowed } from './payrollFrequencyChange';
 import { employeeName } from './payrollFrequencyStraddle';
+import { formatDay } from './payrollPayWeek';
 import { todaySast } from './payrollPayWeekSettings';
 import type { PayFrequency, UnsupportedValue } from './payrollTypesRun';
 import type { EmployeeEmailActor } from './payrollEmployeeEmail';
@@ -42,9 +43,6 @@ function termsWords(row: DbRow): string[] {
   return [has(row.loan_benefit) && 'a 3801 loan benefit', has(row.loans) && 'an active loan']
     .filter((x): x is string => typeof x === 'string');
 }
-
-/** The last day the terms check looks to: terms in force on or after today, whenever they end. */
-const OPEN_END = '9999-12-31';
 
 /** This company's employee's frequency; undefined when the employee is not this company's. */
 export async function readEmployeePayFrequency(companyId: string, employeeId: string): Promise<PayFrequency | UnsupportedValue | undefined> {
@@ -80,15 +78,18 @@ export async function setEmployeePayFrequency(
     }
     if (frequency !== 'monthly') {
       // The terms calculate cannot cost (FQc's unsupportedTerms, the same check), said for this employee.
-      const terms = await unsupportedTerms(companyId, [employeeId], today, OPEN_END);
+      const terms = await unsupportedTerms(companyId, [employeeId], { from: today });
       const loans = termsWords(terms);
       const why = [
         ...(loans.length > 0 ? [`${name} has ${loans.join(' and ')}, and ${LOANS_NOT_SUPPORTED}.`] : []),
         ...(has(terms.cash_benefit) ? [`${name} has a hand-entered fringe benefit (a 38xx code) that ${CASH_BENEFIT_NOT_SUPPORTED}.`] : []),
       ];
       if (why.length > 0) {
-        throw new PayFrequencyRefusedError(400, [{ clause: 'frequency_terms', detail: `${why.join(' ')} `
-          + `End ${loans.length + (has(terms.cash_benefit) ? 1 : 0) > 1 ? 'them' : 'it'} first, or keep ${name} ${old}.` }], 'PAY_FREQUENCY_REFUSED', true);
+        const many = loans.length + (has(terms.cash_benefit) ? 1 : 0) > 1;
+        // A component row still in force today is still read, so "end it" says by when; a loan is settled, not dated.
+        const by = has(terms.cash_benefit) || has(terms.loan_benefit) ? ` (${many ? 'their' : 'its'} last day before ${formatDay(today)})` : '';
+        throw new PayFrequencyRefusedError(400, [{ clause: 'frequency_terms',
+          detail: `${why.join(' ')} End ${many ? 'them' : 'it'} first${by}, or keep ${name} ${old}.` }], 'PAY_FREQUENCY_REFUSED', true);
       }
     }
     await tx`

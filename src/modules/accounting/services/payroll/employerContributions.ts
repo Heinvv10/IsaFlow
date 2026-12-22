@@ -45,6 +45,8 @@ export const EMPLOYER_MEDICAL_FRINGE_CODE = '3810';
  * The 38xx earnings markNonCashEmployerBenefits marks non-cash when they are assigned by hand. Any other hand-assigned
  * 38xx reaches the calculator as cash and is paid out in net pay, so a weekly or fortnightly employee is refused one
  * (payrollFrequencyGuard, wave 7 FW2); payFrequencyGuardCodes.test.ts checks this list against the engine code by code.
+ * One exception the list does not show: a 3817 / 3825 / 3828 row migration 975 found (`employer_fund_as_cash`) keeps its
+ * cash treatment at every frequency. It is paid in cash, not refused, and its line warns EMPLOYER_FUND_KEPT_AS_CASH.
  */
 export const NON_CASH_WHEN_ASSIGNED: readonly string[] = [EMPLOYER_MEDICAL_FRINGE_CODE, ...EMPLOYER_FUND_BENEFIT_CODES];
 

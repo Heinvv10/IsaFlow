@@ -16,6 +16,8 @@
  *    C(16) - C(15) = 9 230.77 - 8 653.85 = 576.92; the period's last day would give slot 15, 576.93); tenant B
  *    fortnightly, R5 000 a month, paid 16 August (slot 13 of 26): C(13) - C(12) = 30 000 - 27 692.31 = 2 307.69. Each
  *    line warns DIRECTIVE_FIXED_AMOUNT_PER_PERIOD naming its slot;
+ *  - stored headers the app does not write (a pay date after the week, or none): calculate, approval and the recorded use
+ *    judge the same day, the pay date else the run's last day;
  *  - a 3801 loan benefit already on a weekly employee is refused at calculate with loans (Hein ruling C), before any line.
  * Each case runs in its own transaction and rolls back (w6-fqb1.helpers twoRunsInMonth).
  */
@@ -27,6 +29,8 @@ import { seedWeekly, weeklyRun } from './w6-fqc.helpers';
 import { calculatePayrollRun } from '@/modules/accounting/services/payroll/payrollRunService';
 import { createTaxDirective } from '@/modules/accounting/services/payroll/taxDirectiveService';
 import { regularDirectiveRefusal } from '@/modules/accounting/services/payroll/payrollRunRegularDirective';
+import { recordRegularDirectiveUses } from '@/modules/accounting/services/payroll/payrollRunDirectiveUses';
+import { sql, type TxSql } from '@/lib/neon';
 
 assertDisposable();
 const pool = new Pool({ connectionString: process.env.DATABASE_URL, max: 4 });
@@ -141,6 +145,28 @@ describe('FW2: an IRP3(b) directive on weekly and fortnightly lines', () => {
     expect(got.a.perPeriod).toContain('pay-day slot 16 carries R');
     expect([got.b.applied, got.b.paye]).toEqual([got.idB, 2307.69]);
     expect(got.b.perPeriod).toContain('pay-day slot 13 carries R');
+  });
+
+  it('stored headers: calculate and approval judge one date and one window (a pay date after the week; none at all)', async () => {
+    const costed = async (effective: string, days: readonly [string, string], runDate: string | null) => twoRunsInMonth(
+      pool, A, async (cl) => { c = cl; }, async () => {
+        const a = await seedWeekly(c, A);
+        const id = await directive(A, a.big, 0.25, effective);
+        const run = await weeklyRun(c, A, days);
+        await c.query('UPDATE payroll_run_headers SET run_date = $2::date WHERE id = $1', [run, runDate]);
+        await calculatePayrollRun(run, A.company);
+        const { applied, paye } = await lineOf(run, a.big);
+        await recordRegularDirectiveUses(sql as unknown as TxSql, A.company, run);
+        const judged = (await c.query('SELECT judge_date::text AS d FROM payroll_run_directive_uses WHERE run_id = $1', [run])).rows.map((r) => r.d);
+        return { applied: applied === id, paye, refusal: await regularDirectiveRefusal(A.company, run), judged };
+      });
+    const tables = 840.23; // R6 000 a week on the tables
+    // Paid Monday 15 June for the week to 12 June, a directive from the 15th: in force on the pay date, so it applies.
+    expect(await costed('2026-06-15', ['2026-06-06', '2026-06-12'], '2026-06-15')).toEqual({ applied: true, paye: 1500, refusal: null, judged: ['2026-06-15'] });
+    // No pay date: judged on the run's last day, never the month's.
+    expect(await costed('2026-06-20', ['2026-06-06', '2026-06-12'], null)).toEqual({ applied: false, paye: tables, refusal: null, judged: [] });
+    expect(await costed('2026-06-08', ['2026-05-30', '2026-06-05'], null)).toEqual({ applied: false, paye: tables, refusal: null, judged: [] });
+    expect(await costed('2026-06-08', ['2026-06-06', '2026-06-12'], null)).toEqual({ applied: true, paye: 1500, refusal: null, judged: ['2026-06-12'] });
   });
 
   it('a 3801 row already on a weekly employee: calculate refuses, naming the employee, and writes no line (ruling C)', async () => {

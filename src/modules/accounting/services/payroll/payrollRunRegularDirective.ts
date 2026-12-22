@@ -2,8 +2,9 @@
  * The regular-pay directive (IRP3(b) / IRP3(c)) a run applies to each employee, and the approval check that it still
  * does (wave 5 DR). Every query is scoped by company_id.
  *
- * The JUDGE DATE is the run's pay date (payroll_run_headers.run_date) when it has one, else the period's last day (the
- * day a severance directive is read on, payrollSeveranceDirective). In force = approved, effective on or before the judge
+ * The JUDGE DATE is the run's pay date (payrollRunOrder.runPayDateSql: run_date, else the last day of the run's own period;
+ * a monthly run's is its month's, the day a severance directive is read on, payrollSeveranceDirective). Calculate,
+ * approval, the recorded use and the retroactive check all judge on it. In force = approved, effective on or before the judge
  * date and ending (expiry, else the tax year's end: G21 p. 15, taxDirectiveOverlap.directiveEndsOnSql) on or after it.
  * - `partial`: a window that starts or ends inside the period, applied (in force on the judge date) or not: warned
  *   (DIRECTIVE_PARTIAL_PERIOD), never silent.
@@ -25,6 +26,9 @@ import { REGULAR_PAY_DIRECTIVE_TYPES } from './taxDirectiveKinds';
 import { directiveEndsOnSql } from './taxDirectiveOverlap';
 import { DIRECTIVE_FOR_CONTRACTOR, type RegularPayDirective, type RegularPayDirectiveState } from './directiveRegularPay';
 import type { PayrollJournalNote } from './payrollJournalBuilder';
+import { runPeriodOf } from './payrollFrequency';
+import { runPayDateSql } from './payrollRunOrder';
+import { runPeriodLabel } from './payrollRunPeriodLabel';
 import type { PayrollPeriod } from './payrollTypes';
 
 const types = (): string[] => [...REGULAR_PAY_DIRECTIVE_TYPES];
@@ -75,6 +79,8 @@ export async function loadRegularPayDirectives(
            (d.effective_date <= p.prev_last_day AND d.ends_on >= p.prev_last_day AND d.ends_on < p.judge) AS ended
     FROM d CROSS JOIN p
     WHERE (d.effective_date <= p.last_day AND d.ends_on >= p.first_day)
+       -- In force on a pay date outside the period (a stored header; createPeriodRun pays inside it).
+       OR (d.effective_date <= p.judge AND d.ends_on >= p.judge)
        OR (d.effective_date <= p.prev_last_day AND d.ends_on >= p.prev_last_day AND d.ends_on < p.judge)
     ORDER BY d.employee_id, d.effective_date, d.id
   `) as DbRow[];
@@ -101,7 +107,7 @@ export async function loadRegularPayDirectives(
 /** The approval gate's refusal for the run's regular-pay directives, or null (see the header). */
 export async function regularDirectiveRefusal(companyId: string, runId: string): Promise<PayrollJournalNote | null> {
   const lines = (await sql`
-    SELECT l.employee_id, e.employee_number, h.period_year, h.period_month,
+    SELECT l.employee_id, e.employee_number, h.period_year, h.period_month, h.pay_frequency, h.period_start, h.period_end,
            (SELECT v->'directive'->>'id' FROM jsonb_array_elements(CASE WHEN jsonb_typeof(l.validation_results) = 'array' THEN l.validation_results ELSE '[]'::jsonb END) v
              WHERE v->>'code' = ${PAYE_OUTSIDE_TABLES} AND v->>'treatment' = 'directive' LIMIT 1) AS applied,
            COALESCE(l.validation_results @> ${JSON.stringify([{ code: DIRECTIVE_FOR_CONTRACTOR }])}::jsonb, false) AS contractor_directive
@@ -118,8 +124,8 @@ export async function regularDirectiveRefusal(companyId: string, runId: string):
     WHERE company_id = ${companyId}::uuid AND employee_id = ANY(${ids}::uuid[]) AND directive_type = ANY(${types()}::text[])
     ORDER BY id FOR SHARE
   `);
-  // Only what is in force on the run's judge date decides here, so the period's bounds (month or week) do not matter.
-  const now = await loadRegularPayDirectives(companyId, ids, { year: Number(lines[0]!.period_year), month: Number(lines[0]!.period_month) }, runId);
+  // The run's own period, as calculate reads it: its last day is the judge date of a run without a pay date.
+  const now = await loadRegularPayDirectives(companyId, ids, runPeriodOf(lines[0]!), runId);
   const named = (pick: (s: LoadedState) => boolean) => lines.filter(l => { const s = now.get(String(l.employee_id)); return s != null && pick(s); });
   const overlap = named(s => s.overlapping.length > 1);
   if (overlap.length > 0) {
@@ -162,13 +168,13 @@ export async function regularDirectiveRefusal(companyId: string, runId: string):
 const everApproved = (declarable: string[]) => sql`(h.status = ANY(${declarable}::text[]) OR h.approved_at IS NOT NULL OR h.reopened_at IS NOT NULL
   OR (h.approval_history IS NOT NULL AND NOT isempty(h.approval_history)))`;
 
-/** The first run ever approved (YYYY-MM) this employee was paid in whose judge date falls in [from, to], else null. */
+/** The first run ever approved (runPeriodLabel) this employee was paid in whose judge date falls in [from, to], else null. */
 export async function declarableRunInWindow(
-  companyId: string, employeeId: string, from: string, to: string, exceptPeriods: string[] = [],
+  companyId: string, employeeId: string, from: string, to: string, exceptRuns: string[] = [],
 ): Promise<string | null> {
   const declarable: string[] = [...EMP201_DECLARABLE_STATUSES];
   const rows = (await sql`
-    SELECT h.period_year, h.period_month
+    SELECT h.period_year, h.period_month, h.pay_frequency, h.period_start, h.period_end
     FROM payroll_run_headers h
     WHERE h.company_id = ${companyId}::uuid AND ${everApproved(declarable)}
       -- Paid in it: a line now, or (reopened, the lines rewritten since) taxed by an earlier approved version
@@ -176,11 +182,11 @@ export async function declarableRunInWindow(
       AND (EXISTS (SELECT 1 FROM payroll_run_lines l WHERE l.run_id = h.id AND l.employee_id = ${employeeId}::uuid) OR ${employeeId}::uuid = ANY(COALESCE(h.approved_taxed_employees, '{}'::uuid[]))
         OR (h.reopened_at IS NOT NULL AND h.approved_taxed_employees IS NULL)
         OR EXISTS (SELECT 1 FROM payroll_run_directive_uses u WHERE u.company_id = h.company_id AND u.run_id = h.id AND u.employee_id = ${employeeId}::uuid))
-      AND COALESCE(h.run_date, (make_date(h.period_year, h.period_month, 1) + INTERVAL '1 month - 1 day')::date) BETWEEN ${from}::date AND ${to}::date
-      -- 'YYYY-MM' periods the caller owns (the leaver-exit undo: the reopened runs the exit named).
-      AND to_char(make_date(h.period_year, h.period_month, 1), 'YYYY-MM') <> ALL(${exceptPeriods}::text[])
-    ORDER BY h.period_year, h.period_month
+      AND ${runPayDateSql('h')} BETWEEN ${from}::date AND ${to}::date
+      -- The runs the caller owns (the leaver-exit undo: the reopened runs the exit named).
+      AND h.id <> ALL(${exceptRuns}::uuid[])
+    ORDER BY h.period_year, h.period_month, h.period_start
     LIMIT 1
   `) as DbRow[];
-  return rows[0] ? `${String(rows[0].period_year)}-${String(rows[0].period_month).padStart(2, '0')}` : null;
+  return rows[0] ? runPeriodLabel(rows[0]) : null;
 }

@@ -83,10 +83,10 @@ describe('FW2: a 38xx that would be paid out as cash is refused on weekly and fo
       await row(a.big, await component(A, '3804', 'deduction'), 1);
       return { with3804, calcB, lineB, with3802, cutMidWeek, allowed: await outcome(calculatePayrollRun(run, A.company)), lineA: await line(c, run, a.big) };
     });
-    for (const [message, lines] of [got.with3804, got.with3802, got.cutMidWeek[0]!]) {
-      expect(message).toBe(`Refused: employees FQC-BIG have a hand-entered fringe benefit (a 38xx code) that ${CASH}: end it, and record a company vehicle on the employee profile.`);
-      expect(lines).toBe(0);
-    }
+    const refused = `Refused: employees FQC-BIG have a hand-entered fringe benefit (a 38xx code) that ${CASH}: end it before this pay period starts on 6 Jun 2026`;
+    for (const cash of [got.with3804, got.cutMidWeek[0]!]) expect(cash).toEqual([`${refused}.`, 0]);
+    // The vehicle advice is for a 3802 alone (review round 1).
+    expect(got.with3802).toEqual([`${refused}, and record the company vehicle (3802) of FQC-BIG on the employee profile.`, 0]);
     expect(got.cutMidWeek[1]).toEqual(["Refused: employees FQC-BIG have a 3801 low-interest loan benefit component, and loans aren't supported for weekly or fortnightly pay yet.", 0]);
     expect(got.calcB).toBe('ok');
     expect(got.lineB.gross).toBe(60000);
@@ -125,8 +125,8 @@ describe('FW2: a 38xx that would be paid out as cash is refused on weekly and fo
     });
     const benefit = `Mia Meals has a hand-entered fringe benefit (a 38xx code) that ${CASH}.`;
     expect(got).toEqual({
-      cash: `${benefit} End it first, or keep Mia Meals monthly.`,
-      both: `Mia Meals has a 3801 loan benefit, and loans aren't supported for weekly or fortnightly pay yet. ${benefit} End them first, or keep Mia Meals monthly.`,
+      cash: `${benefit} End it first (its last day before 1 Mar 2026), or keep Mia Meals monthly.`,
+      both: `Mia Meals has a 3801 loan benefit, and loans aren't supported for weekly or fortnightly pay yet. ${benefit} End them first (their last day before 1 Mar 2026), or keep Mia Meals monthly.`,
       frequency: 'monthly',
     });
   });

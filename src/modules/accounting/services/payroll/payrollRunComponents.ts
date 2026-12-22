@@ -5,6 +5,7 @@ import { isoOfDate } from './payFrequencyPeriods';
 import { applyFringeBenefits, FringeBenefitConfigError, selectBenefit, type FringeCadence } from './fringeBenefits';
 import { loadFringeBenefitsByEmployee, loadVehicleBenefitComponent } from './fringeBenefitService';
 import { loadVehicleLinesElsewhere, slotHolder, type VehicleLineElsewhere } from './vehicleSlotHeld';
+import { latestEarlierSlot, loadDirectiveLinesElsewhere, type DirectiveLineElsewhere } from './directiveSlotTaken';
 import { markNonCashEmployerBenefits } from './employerContributions';
 import { costPercentOfRfi } from './rfi';
 import { costDefinedBenefitFund } from './definedBenefitFund';
@@ -43,6 +44,15 @@ export async function prepareRunComponents(args: {
   // FW1 round 3: the vehicle lines other runs already carry this tax year, so a pay-day slot is never carried twice.
   const withVehicle = population.map((p) => p.employee.id).filter((id) => (benefits.get(id) ?? []).some((b) => b.kind === 'company_vehicle'));
   const elsewhere = payDate && period.start ? await loadVehicleLinesElsewhere(companyId, runId, payDate, withVehicle) : new Map<string, VehicleLineElsewhere[]>();
+  // FW2: the lines other runs already taxed under a fixed-amount directive this tax year, so each slot is withheld once.
+  const fixedAmount = [...directives].filter(([, s]) => s.current?.type === 'fixed_amount').map(([id]) => id);
+  const taxed = payDate && period.start ? await loadDirectiveLinesElsewhere(companyId, runId, payDate, fixedAmount) : new Map<string, DirectiveLineElsewhere[]>();
+  const lastSlot = (employee: PayrollEmployee): number | null => {
+    const frequency = lineFrequency(employee, period);
+    const current = directives.get(employee.id)?.current;
+    if (frequency === 'monthly' || !current || !payDate || !period.start) return null;
+    return latestEarlierSlot(taxed.get(employee.id) ?? [], current.id, frequency, { payDate, periodStart: period.start, runId });
+  };
   for (const { employee, severanceOnly: onlySeverance } of population) {
     const terminationWarnings: ValidationResult[] = [];
     // W29: a recurring earning starting or ending inside employment is paid its share of the period (payrollRecurringShareRead).
@@ -61,8 +71,9 @@ export async function prepareRunComponents(args: {
       components: onlySeverance ? components
         : withRfiCosted(withFringe(components, benefits.get(employee.id) ?? [], vehicleComponent, period, terminationWarnings,
           lineFringeCadence(employee, period, payDate, elsewhere.get(employee.id))), terminationWarnings),
-      // FW2: a weekly or fortnightly line's IRP3(c) is its pay date's slot share of the monthly amount (ruling (a)).
-      regularPayDirective: directiveAtFrequency(directives.get(employee.id) ?? { current: null, ended: null }, lineFrequency(employee, period), payDate),
+      // FW2: a weekly or fortnightly line's IRP3(c) is the share of the year from the slot last withheld to up to its pay date's (ruling (a)).
+      regularPayDirective: directiveAtFrequency(directives.get(employee.id) ?? { current: null, ended: null }, lineFrequency(employee, period), payDate,
+        lastSlot(employee)),
     });
   }
   return prepared;

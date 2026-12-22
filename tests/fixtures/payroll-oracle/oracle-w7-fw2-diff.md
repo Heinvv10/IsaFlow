@@ -14,8 +14,9 @@ reduce the base, and the 53rd weekly / 27th fortnightly pay day) already give th
 percentage applies to the period's own remuneration (G21 (2027) Rev 1 p. 15), so for IRP3(b) FW2 is the guard lift and
 the directive window on the run's own dates (`w7-fw2-directives-frequency.int.test.ts`), not a figure change. The four
 IRP3(c) cases move from the monthly R2 500 deducted every week or fortnight (before) to its pay-day slot share (after,
-coordinator ruling (a): slot k of P carries C(min(k, P)) − C(min(k − 1, P)), C(x) = round2(monthly × 12 × x / P), the
-FW1 vehicle's spread; nil on the 53rd weekly / 27th fortnightly pay day). They are UNVERIFIED (`unverified.json`: G21
+coordinator ruling (a): slot k of P carries C(min(k, P)) − C(min(p, P)), C(x) = round2(monthly × 12 × x / P), p the slot of
+the latest earlier line under the directive, k − 1 here: a case has no other run; nil on the 53rd weekly / 27th fortnightly
+pay day after the 52nd / 26th). They are UNVERIFIED (`unverified.json`: G21
 p. 16-17 states no per-period figure for a fixed amount) and assert `DIRECTIVE_FIXED_AMOUNT_PER_PERIOD`;
 `payrollOracle.test` also asserts each one's whole tax year (every pay day at its weekday) at exactly 12 × the monthly
 amount. No loan or 3801 case: both stay refused on weekly and fortnightly pay (Hein ruling C; wave 8). No `knownGaps.json` change.

@@ -32,7 +32,8 @@ import type { PayFrequency, PayrollPeriod } from './payrollTypes';
 import { dateColumnOf, payFrequencyOf, runPeriodOf } from './payrollFrequency';
 import { payrollRunReadDate } from './payrollRunReadDate';
 import { employeeName, frequencyStraddles, straddleReasons } from './payrollFrequencyStraddle';
-import { formatDayRange } from './payrollPayWeek';
+import { formatDay, formatDayRange } from './payrollPayWeek';
+import { anyRunRowSql, weeklyRunRowSql } from './payrollRunRowsSql';
 
 export class PayFrequencyRefusedError extends Error {
   constructor(
@@ -57,26 +58,27 @@ const LOAN_BENEFIT_CODE = '3801';
 
 const names = (v: unknown): string => (Array.isArray(v) ? v.map(String).join(', ') : '');
 
+/** The rows judged: those a run for [from, readDate] reads, or (no readDate) those any run starting on or after `from` can. */
+export interface TermsWindow { from: string; readDate?: string }
+
 /**
  * The employees (of `employeeIds`, this company's) with terms a weekly or fortnightly run cannot cost, in the window:
  * by kind, their employee numbers. Also the pay-frequency writer's terms check (wave 6 FQd, coordinator ruling: the
- * writer refuses exactly what calculate refuses).
+ * writer refuses exactly what calculate refuses). The rows are the run's own (payrollRunRowsSql, its readers' predicate).
  */
-export async function unsupportedTerms(companyId: string, employeeIds: string[], from: string, to: string): Promise<DbRow> {
+export async function unsupportedTerms(companyId: string, employeeIds: string[], window: TermsWindow): Promise<DbRow> {
+  const read = window.readDate ? weeklyRunRowSql(window.from, window.readDate) : anyRunRowSql(window.from);
   const rows = (await sql`
     WITH people AS (
       SELECT e.id, e.employee_number FROM payroll_employees e
        WHERE e.company_id = ${companyId}::uuid AND e.id = ANY(${employeeIds}::uuid[])
     ), held AS (
-      -- The assigned rows a run in the window can pay, as its readers read them (readRunComponents). A recurring row a pay
-      -- package cut (superseded_at) still pays its share up to the cut, so it counts; a cut once-off and a cancelled row do not.
       SELECT p.employee_number, pc.component_type, regexp_replace(pc.sars_source_code, '\\s', '', 'g') AS code
         FROM people p
-        JOIN payroll_employee_components c ON c.employee_id = p.id
-        JOIN payroll_components pc ON pc.id = c.component_id AND pc.company_id = ${companyId}::uuid
-       WHERE c.effective_from <= ${to}::date AND (c.effective_to IS NULL OR c.effective_to >= ${from}::date)
-         AND (c.effective_to IS NULL OR c.effective_to >= c.effective_from)
-         AND (c.superseded_at IS NULL OR c.is_recurring IS NOT FALSE)
+        JOIN payroll_employees pe ON pe.id = p.id AND pe.company_id = ${companyId}::uuid
+        JOIN payroll_employee_components pec ON pec.employee_id = p.id
+        JOIN payroll_components pc ON pc.id = pec.component_id AND pc.company_id = ${companyId}::uuid
+       WHERE ${sql.unsafe(read)}
     )
     SELECT
       -- FW1 lifted the fringe clause, FW2 the directives clause; a 3801 component is the loan benefit, refused with loans.
@@ -85,6 +87,7 @@ export async function unsupportedTerms(companyId: string, employeeIds: string[],
       (SELECT array_agg(DISTINCT employee_number) FROM held
         WHERE component_type = 'earning' AND code ~ '^38[0-9]{2}$' AND code <> ALL(${[LOAN_BENEFIT_CODE, ...NON_CASH_WHEN_ASSIGNED]}::text[])
       ) AS cash_benefit,
+      (SELECT array_agg(DISTINCT employee_number) FROM held WHERE component_type = 'earning' AND code = ${VEHICLE_CODE}) AS vehicle_benefit,
       (SELECT array_agg(DISTINCT p.employee_number) FROM people p JOIN payroll_loans pl
           ON pl.employee_id = p.id AND pl.company_id = ${companyId}::uuid AND pl.status = 'active') AS loans
   `) as DbRow[];
@@ -96,7 +99,7 @@ export const LOANS_NOT_SUPPORTED = "loans aren't supported for weekly or fortnig
 /** Every refusal of a hand-entered 38xx the engine would pay out as cash says this (wave 7 FW2). */
 export const CASH_BENEFIT_NOT_SUPPORTED = "would be paid out as cash, so it can't be given on weekly or fortnightly pay yet";
 
-function termsReasons(row: DbRow): RunKindReason[] {
+function termsReasons(row: DbRow, periodStart: string): RunKindReason[] {
   const reasons: RunKindReason[] = [];
   const say = (what: string, v: unknown) => {
     if (names(v)) reasons.push({ clause: 'frequency_terms', detail: `employees ${names(v)} have ${what}, and ${LOANS_NOT_SUPPORTED}` });
@@ -105,7 +108,8 @@ function termsReasons(row: DbRow): RunKindReason[] {
   say('an active loan', row.loans);
   if (names(row.cash_benefit)) {
     reasons.push({ clause: 'frequency_terms', detail: `employees ${names(row.cash_benefit)} have a hand-entered fringe benefit (a 38xx code) that `
-      + `${CASH_BENEFIT_NOT_SUPPORTED}: end it, and record a company vehicle on the employee profile` });
+      + `${CASH_BENEFIT_NOT_SUPPORTED}: end it before this pay period starts on ${formatDay(periodStart)}`
+      + (names(row.vehicle_benefit) ? `, and record the company vehicle (${VEHICLE_CODE}) of ${names(row.vehicle_benefit)} on the employee profile` : '') });
   }
   return reasons;
 }
@@ -210,7 +214,7 @@ export async function assertFrequencyCostable(
       throw new PayFrequencyRefusedError(409, [{ clause: 'emp201_month', detail: `its pay date ${payDate} is not in its EMP201 month `
         + `${period.year}-${String(period.month).padStart(2, '0')}: a ${frequency} run is declared in the month it is paid (Fourth Schedule para 2(1))` }]);
     }
-    const reasons = termsReasons(await unsupportedTerms(companyId, employeeIds, period.start, period.end));
+    const reasons = termsReasons(await unsupportedTerms(companyId, employeeIds, { from: period.start, readDate: payrollRunReadDate(period) }), period.start);
     if (reasons.length > 0) throw new PayFrequencyRefusedError(400, reasons);
   }
   // A mid-year change first: no acknowledgement of a straddle can make it payable (payrollFrequencyStraddle).

@@ -254,9 +254,8 @@
    {"line":66,"text":"FROM payroll_run_headers h","class":"S","owner":"FQb1","why":"months with a paid run (any run of the month counts)"}
   ],
   "src/modules/accounting/services/payroll/payrollComponentService.ts": [
-   {"line":68,"text":"FROM payroll_employee_components pec","class":"S","owner":"FQc","why":"FQc converted (R, F2): once-offs from the run's first day (periodStart), read on its last day; a monthly run passes neither and reads its month"},
-   {"line":95,"text":"SELECT 1 FROM payroll_employee_components nxt","class":"S","owner":"FQc","why":"FQc converted (R, F2): once-offs from the run's first day (periodStart), read on its last day; a monthly run passes neither and reads its month"},
-   {"line":129,"text":"FROM payroll_employee_components pec","class":"S","owner":"PRA","why":"W29 recurringEarningsEndedInPeriod: rows ending from the run's own first day (periodStart, periodBoundsOf) to the day before its last; weekly and monthly alike"}
+   {"line":69,"text":"FROM payroll_employee_components pec","class":"S","owner":"FQc","why":"FQc converted (R, F2): once-offs from the run's first day (periodStart), read on its last day; a monthly run passes neither and reads its month"},
+   {"line":103,"text":"FROM payroll_employee_components pec","class":"S","owner":"PRA","why":"W29 recurringEarningsEndedInPeriod: rows ending from the run's own first day (periodStart, periodBoundsOf) to the day before its last; weekly and monthly alike"}
   ],
   "src/modules/accounting/services/payroll/payrollEmp201Paye.ts": [
    {"line":15,"text":"FROM   payroll_run_headers","class":"S","owner":"FQb1","why":"FQb1 converted (R): EMP201 PAYE summed per month over every run (was a header per month in a Map; EMP501 reconciliation and year-end)"},
@@ -283,10 +282,10 @@
    {"line":44,"text":"JOIN payroll_run_headers h ON h.id = a.entity_id AND h.company_id = ${companyId}::uuid","class":"S","owner":"FQb1","why":"FQd (breaker #1622 M-F): every acknowledged pay-frequency change at one frequency, with its run's dates and finality (one audit row each)"}
   ],
   "src/modules/accounting/services/payroll/payrollFrequencyGuard.ts": [
-   {"line":75,"text":"JOIN payroll_employee_components c ON c.employee_id = p.id","class":"S","owner":"FQc","why":"EXISTS: an employee holds a row the frequency cannot cost in the run's window"},
-   {"line":135,"text":"FROM payroll_run_headers h","class":"S","owner":"FQc","why":"EXISTS-style list: other regular runs of the frequency whose dates overlap this run's (review #1575 G6), any number a month"},
-   {"line":177,"text":"JOIN payroll_run_headers h ON h.id = l.run_id","class":"S","owner":"FQc","why":"an employee's lines on runs of ANOTHER frequency whose dates overlap this run's (review #1575 r4), any number a month"},
-   {"line":226,"text":"JOIN payroll_run_headers h ON h.id = l.run_id","class":"S","owner":"FQc","why":"EXISTS over the tax year's final lines at another frequency (any number of runs a month)"}
+   {"line":79,"text":"JOIN payroll_employee_components pec ON pec.employee_id = p.id","class":"S","owner":"FQc","why":"EXISTS: an employee holds a row the frequency cannot cost in the run's window"},
+   {"line":139,"text":"FROM payroll_run_headers h","class":"S","owner":"FQc","why":"EXISTS-style list: other regular runs of the frequency whose dates overlap this run's (review #1575 G6), any number a month"},
+   {"line":181,"text":"JOIN payroll_run_headers h ON h.id = l.run_id","class":"S","owner":"FQc","why":"an employee's lines on runs of ANOTHER frequency whose dates overlap this run's (review #1575 r4), any number a month"},
+   {"line":230,"text":"JOIN payroll_run_headers h ON h.id = l.run_id","class":"S","owner":"FQc","why":"EXISTS over the tax year's final lines at another frequency (any number of runs a month)"}
   ],
   "src/modules/accounting/services/payroll/payrollFrequencyStraddle.ts": [
    {"line":71,"text":"JOIN payroll_run_headers h ON h.id = l.run_id","class":"S","owner":"FQb1","why":"FQd (breaker #1622 M2): each employee's last final regular run at another frequency (DISTINCT ON, by period_end): where the old frequency stopped paying"},
@@ -389,16 +388,26 @@
    {"line":211,"text":"FROM payroll_run_headers h","class":"S","owner":"FQc","why":"FQc converted (R): the run's own dates (h.period_start / h.period_end; a monthly run's month, 999a)"}
   ],
   "src/modules/accounting/services/payroll/payrollRunDirectiveUses.ts": [
-   {"line":37,"text":"INSERT INTO payroll_run_directive_uses (company_id, run_id, employee_id, directive_id, period_year, period_month, judge_date)","class":"S","owner":"FQb1","why":"per run (unique run, employee, directive); judge date falls back to the month end (regular directives on weekly refused, §0a.11)"},
-   {"line":41,"text":"JOIN payroll_run_headers h ON h.id = l.run_id AND h.company_id = ${companyId}::uuid","class":"S","owner":"FQb1","why":"by run id"},
-   {"line":53,"text":"FROM payroll_run_directive_uses","class":"S","owner":"FQb1","why":"latest by judge_date; the period is a label"},
-   {"line":73,"text":"FROM payroll_run_directive_uses u","class":"S","owner":"FQb1","why":"by run id"},
-   {"line":100,"text":"FROM payroll_run_directive_uses","class":"S","owner":"FQb1","why":"uses after a date; months are labels"},
-   {"line":124,"text":"FROM payroll_run_directive_uses u","class":"S","owner":"FQb1","why":"uses of one employee"}
+   {"line":39,"text":"INSERT INTO payroll_run_directive_uses (company_id, run_id, employee_id, directive_id, period_year, period_month, judge_date)","class":"S","owner":"FQb1","why":"per run (unique run, employee, directive); judge date is the run's pay date, else its own last day (runPayDateSql)"},
+   {"line":43,"text":"JOIN payroll_run_headers h ON h.id = l.run_id AND h.company_id = ${companyId}::uuid","class":"S","owner":"FQb1","why":"by run id"},
+   {"line":55,"text":"FROM payroll_run_directive_uses u","class":"S","owner":"FQb1","why":"latest by judge_date; the run is a label (runPeriodLabel)"},
+   {"line":56,"text":"JOIN payroll_run_headers h ON h.id = u.run_id AND h.company_id = u.company_id","class":"S","owner":"FQb1","why":"by run id (the label)"},
+   {"line":76,"text":"FROM payroll_run_directive_uses u","class":"S","owner":"FQb1","why":"by run id"},
+   {"line":77,"text":"JOIN payroll_run_headers h ON h.id = u.run_id AND h.company_id = u.company_id","class":"S","owner":"FQb1","why":"by run id (its own period_start)"},
+   {"line":107,"text":"FROM payroll_run_directive_uses u","class":"S","owner":"FQb1","why":"uses after a date, each by its own run"},
+   {"line":108,"text":"JOIN payroll_run_headers h ON h.id = u.run_id AND h.company_id = u.company_id","class":"S","owner":"FQb1","why":"by run id (its own period_start; the label)"},
+   {"line":134,"text":"FROM payroll_run_directive_uses u","class":"S","owner":"FQb1","why":"uses of one employee, each by its own run"},
+   {"line":135,"text":"JOIN payroll_run_headers h ON h.id = u.run_id AND h.company_id = u.company_id","class":"S","owner":"FQb1","why":"by run id (its own period_start; the label)"}
   ],
   "src/modules/accounting/services/payroll/payrollPayWeekSettings.ts": [
    {"line":58,"text":"FROM payroll_run_headers h","class":"S","owner":"FQb1","why":"FQd: any final weekly/fortnightly regular run paid this tax year: the pay-week lock"},
    {"line":70,"text":"FROM payroll_run_headers h","class":"S","owner":"FQb1","why":"FW1: any open (not final, not cancelled) weekly/fortnightly regular run of any year: an EXISTS holding the pay week"}
+  ],
+  "src/modules/accounting/services/payroll/payrollRunRowsSql.ts": [
+   {"line":47,"text":"SELECT 1 FROM payroll_employee_components nxt","class":"S","owner":"FQc","why":"FQc converted (R, F2), moved from payrollComponentService (FW2 round 1): once-offs from the run's first day (periodStart), read on its last day; a monthly run reads its month"}
+  ],
+  "src/modules/accounting/services/payroll/directiveSlotTaken.ts": [
+   {"line":53,"text":"FROM payroll_run_headers h","class":"S","owner":"FW2","why":"FW2 round 1: other non-cancelled weekly/fortnightly runs' directive lines in one tax year, by pay date (run_date, else period_end); slot judged per run"}
   ],
   "src/modules/accounting/services/payroll/vehicleSlotHeld.ts": [
    {"line":55,"text":"FROM payroll_run_headers h","class":"S","owner":"FQb1","why":"FW1 round 3: other non-cancelled weekly/fortnightly runs' vehicle lines in one tax year, by pay date (run_date, else period_end); slot judged per run"}
@@ -484,10 +493,10 @@
    {"line":183,"text":"JOIN payroll_run_headers h ON h.id = l.run_id","class":"S","owner":"FQb1","why":"by run id (DBF db_fund_unsettled)"}
   ],
   "src/modules/accounting/services/payroll/payrollRunRegularDirective.ts": [
-   {"line":57,"text":"COALESCE((SELECT h.run_date FROM payroll_run_headers h WHERE h.id = ${runId}::uuid AND h.company_id = ${companyId}::uuid), b.last_day) AS judge","class":"S","owner":"FQb1","why":"by run id (run_date)"},
-   {"line":104,"text":"JOIN payroll_run_headers h ON h.id = l.run_id AND h.company_id = ${companyId}::uuid","class":"S","owner":"FQb1","why":"by run id"},
-   {"line":166,"text":"FROM payroll_run_headers h","class":"S","owner":"FQb1","why":"first month paid in a window (any run of it); a label"},
-   {"line":172,"text":"OR EXISTS (SELECT 1 FROM payroll_run_directive_uses u WHERE u.company_id = h.company_id AND u.run_id = h.id AND u.employee_id = ${employeeId}::uuid))","class":"S","owner":"FQb1","why":"directive uses by run id"}
+   {"line":66,"text":"COALESCE((SELECT h.run_date FROM payroll_run_headers h WHERE h.id = ${runId}::uuid AND h.company_id = ${companyId}::uuid), b.last_day) AS judge","class":"S","owner":"FQb1","why":"by run id (run_date)"},
+   {"line":115,"text":"JOIN payroll_run_headers h ON h.id = l.run_id AND h.company_id = ${companyId}::uuid","class":"S","owner":"FQb1","why":"by run id"},
+   {"line":178,"text":"FROM payroll_run_headers h","class":"S","owner":"FQb1","why":"first run paid in a window, by its pay date (runPayDateSql); a label"},
+   {"line":184,"text":"OR EXISTS (SELECT 1 FROM payroll_run_directive_uses u WHERE u.company_id = h.company_id AND u.run_id = h.id AND u.employee_id = ${employeeId}::uuid))","class":"S","owner":"FQb1","why":"directive uses by run id"}
   ],
   "src/modules/accounting/services/payroll/payrollRunReopen.ts": [
    {"line":137,"text":"UPDATE payroll_run_headers h","class":"S","owner":"FQb1","why":"write by run id"}
@@ -582,9 +591,6 @@
    {"line":130,"text":"FROM payroll_run_headers prh","class":"S","owner":"FQb1","why":"FQb1 converted (R, review #1507 B4/B4b/B4c): the estimate counts every other calculated/approved/paid run of the month with this run (SDLA s4(b)); FQd (review #1622): at least a weekly/fortnightly run x 52/26 beside the month's other runs"},
    {"line":204,"text":"FROM payroll_run_headers me","class":"S","owner":"FQb1","why":"FQd (review #1622, SDL catch-up): this run by id, for its month"},
    {"line":205,"text":"JOIN payroll_run_headers o ON o.company_id = me.company_id AND o.period_year = me.period_year","class":"S","owner":"FQb1","why":"FQd (review #1622, SDL catch-up): the month's other costed runs (any frequency or kind): liable before, and the final ones' leviable and SDL to catch up"}
-  ],
-  "src/modules/accounting/services/payroll/taxDirectiveLeaverUndo.ts": [
-   {"line":147,"text":"SELECT h.period_year, h.period_month FROM payroll_run_headers h","class":"S","owner":"FQb1","why":"months with a declarable run; labels"}
   ],
   "src/modules/accounting/services/payroll/taxDirectivePaidGuard.ts": [
    {"line":42,"text":"LEFT JOIN payroll_run_headers h ON h.id = tdp.payroll_run_id AND h.company_id = tdp.company_id","class":"S","owner":"FQb1","why":"by run id"}

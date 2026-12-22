@@ -38,7 +38,7 @@ const NON_ACTOR_UUID_BINDS: ReadonlySet<string> = new Set([
   // company
   'companyId', 'ctx.companyId', 'evt.companyId', 'opts.companyId', 'companyIds',
   // payroll runs, employees, leave
-  'runId', 'opts.runId', 'scope.runId', 'excludeRunId', 'runIds', 'employeeId', 'employeeIds', 'input.employeeId', 'ins.employeeId',
+  'runId', 'opts.runId', 'scope.runId', 'excludeRunId', 'runIds', 'exceptRuns', 'employeeId', 'employeeIds', 'input.employeeId', 'ins.employeeId',
   'scope.employeeId', 'filters.employeeId ?? null', 'movedEnd', 'input.leaveTypeId', 'importId',
   // tax directives, UIF, SARS submissions
   'directiveId', 'directive.id', 'l.directiveId', 'filter.directiveId ?? null', 'onlyStandalone', 'standaloneIds',

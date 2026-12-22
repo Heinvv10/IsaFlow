@@ -22,10 +22,10 @@
  * UNVERIFIED (each carries a warning on the line; G21 is silent):
  * - whether an IRP3(c) amount is per payment or per year: read as per monthly period; on a weekly or fortnightly line
  *   (wave 7 FW2, coordinator ruling (a)) the monthly amount is spread over the tax year's pay-day slots as a vehicle
- *   is (fringeBenefits.monthlyValueAtSlot: slot k of P carries C(min(k, P)) - C(min(k - 1, P)), C(x) =
- *   round2(monthly x 12 x x / P); a 53rd weekly / 27th fortnightly pay day carries nil), by directiveAtFrequency.
- *   ACCEPTED LIMIT: no slot-held check (unlike the vehicle): two runs paid on one slot each withhold its share, which
- *   over-withholds PAYE, corrected on assessment; it never under-declares;
+ *   is, by directiveAtFrequency: a pay date in slot k of P withholds C(min(k, P)) - C(min(p, P)), C(x) =
+ *   round2(monthly x 12 x x / P), p the slot of the employee's latest earlier line under the same directive in the tax
+ *   year (directiveSlotTaken), k - 1 when there is none. A skipped slot is caught up and a repeated one is nil (ruling,
+ *   review round 1), so a tax year under one directive totals twelve monthly amounts;
  * - an annual payment (3605) paid under a FIXED-AMOUNT directive: the tables tax it, on this period alone;
  * - the first table month after a directive ends: its months stay out of the year to date (payrollYearToDate, as a flat
  *   month), so the tables restart on the months they taxed;
@@ -54,8 +54,8 @@ export type RegularPayDirective = DirectiveIdentity & (
       periodValue?: DirectivePeriodValue }
 );
 
-/** The monthly IRP3(c) amount the directive states, and the pay-day slot k of P a weekly or fortnightly line takes (FW2). */
-export interface DirectivePeriodValue { monthly: number; periodsInYear: number; slot: number }
+/** The monthly IRP3(c) amount the directive states, the pay-day slot k of P a weekly or fortnightly line falls in, and the slot withheld to before it (FW2). */
+export interface DirectivePeriodValue { monthly: number; periodsInYear: number; slot: number; after: number }
 
 /** What the run reads for one employee (payrollRunRegularDirective.loadRegularPayDirectives). */
 export interface RegularPayDirectiveState {
@@ -104,7 +104,7 @@ export function regularPayDirectivePaye(d: RegularPayDirective, line: {
     regular = paysRegular ? d.fixedAmount : 0;
     annualPayment = line.annual > 0 ? round2(line.tablesAnnualPayment) : 0;
     how = !paysRegular ? 'nil: no regular remuneration was paid this period to deduct the fixed amount from'
-      : d.periodValue ? `${formatMoney(d.fixedAmount)}, pay-day slot ${d.periodValue.slot} of ${d.periodValue.periodsInYear}'s share of the fixed `
+      : d.periodValue ? `${formatMoney(d.fixedAmount)}, pay-day ${slotsTaken(d.periodValue)} of ${d.periodValue.periodsInYear}'s share of the fixed `
         + `${formatMoney(d.periodValue.monthly)} a month it directs (IRP3(c), G21 p. 16-17)`
       : `the fixed ${formatMoney(d.fixedAmount)} it directs (IRP3(c), G21 p. 16-17)`;
   }
@@ -136,25 +136,41 @@ export function regularPayDirectivePaye(d: RegularPayDirective, line: {
 
 /**
  * The directive a weekly or fortnightly line applies (FW2, coordinator ruling (a)): an IRP3(c)'s monthly amount becomes
- * its pay date's slot share (monthlyValueAtSlot), the monthly amount and slot kept on `periodValue`. A monthly line, an
- * IRP3(b) percentage (applied to the period's own remuneration, G21 p. 15) and no directive are unchanged.
+ * share of the year from `lastSlot` (the slot of the employee's latest earlier line under it, directiveSlotTaken; null:
+ * none, so its own slot alone) up to its pay date's slot, the monthly amount and slots kept on `periodValue`. A monthly
+ * line, an IRP3(b) percentage (applied to the period's own remuneration, G21 p. 15) and no directive are unchanged.
  */
-export function directiveAtFrequency(state: RegularPayDirectiveState, frequency: PayFrequency, payDate: string | null): RegularPayDirectiveState {
+export function directiveAtFrequency(
+  state: RegularPayDirectiveState, frequency: PayFrequency, payDate: string | null, lastSlot: number | null = null,
+): RegularPayDirectiveState {
   const d = state.current;
   if (frequency === 'monthly' || !d || d.type !== 'fixed_amount') return state;
   if (!payDate) throw new Error(`A ${frequency} line has no pay date: a fixed-amount directive's pay-day slot cannot be placed`);
-  const v = monthlyValueAtSlot(d.fixedAmount, frequency, payDate);
-  return { ...state, current: { ...d, fixedAmount: v.amount, periodValue: { monthly: d.fixedAmount, periodsInYear: v.periodsInYear, slot: v.slot } } };
+  const v = monthlyValueAtSlot(d.fixedAmount, frequency, payDate, lastSlot);
+  return { ...state, current: { ...d, fixedAmount: v.amount, periodValue: { monthly: d.fixedAmount, periodsInYear: v.periodsInYear, slot: v.slot, after: v.after } } };
 }
 
-/** DIRECTIVE_FIXED_AMOUNT_PER_PERIOD on a weekly or fortnightly line (FW2): the slot, the year's spread and, past P, why nil. */
+/** The slots of the year a line withholds for: 'slot 15', 'slots 15 to 17', or its own slot when it withholds none. */
+export function slotsTaken(v: DirectivePeriodValue): string {
+  const [first, last] = [Math.min(v.after, v.periodsInYear) + 1, Math.min(v.slot, v.periodsInYear)];
+  return first > last ? `slot ${v.slot}` : first === last ? `slot ${last}` : `slots ${first} to ${last}`;
+}
+
+/** DIRECTIVE_FIXED_AMOUNT_PER_PERIOD on a weekly or fortnightly line (FW2): the slots, the year's spread, and why it is nil or more than one slot. */
 function fixedAmountPeriodMessage(d: RegularPayDirective, v: DirectivePeriodValue): string {
   const pays = v.periodsInYear === 52 ? 'weekly' : 'fortnightly';
-  const past = v.slot > v.periodsInYear
-    ? ` This is pay day ${v.slot} of a year of ${v.periodsInYear}: the twelve months are already spread over the first ${v.periodsInYear}, so it carries nil.`
-    : '';
+  const P = v.periodsInYear;
+  const skipped = Math.min(v.slot, P) - v.after - 1 + (v.slot > P ? 1 : 0);
+  let why = '';
+  if (v.after >= P && v.slot > P) {
+    why = ` This is pay day ${v.slot} of a year of ${P}: the twelve months are already spread over the first ${P}, so it carries nil.`;
+  } else if (v.after >= v.slot) {
+    why = ` An earlier run already took pay-day slot ${v.slot}, so this one carries nil.`;
+  } else if (skipped > 0) {
+    why = ` The last run under this directive took slot ${v.after}, so the skipped slot${skipped > 1 ? 's are' : ' is'} caught up here.`;
+  }
   return `UNVERIFIED: ${label(d)} directs ${formatMoney(v.monthly)} a month. On a ${pays} line it is spread over the tax year's ${v.periodsInYear} `
-    + `pay days by pay date, so the year totals twelve months: pay-day slot ${v.slot} carries ${formatMoney(d.fixedAmount ?? 0)}.${past} `
+    + `pay days by pay date, so the year totals twelve months: pay-day ${slotsTaken(v)} ${slotsTaken(v).startsWith('slots') ? 'carry' : 'carries'} ${formatMoney(d.fixedAmount ?? 0)}.${why} `
     + 'The SARS guide (G21 p. 16-17) states no per-period figure for a fixed-amount directive: check the directive\'s wording.';
 }
 
