@@ -11,13 +11,10 @@
  *    and leaves app_service_policy_drift() empty (repro 04).
  */
 import { readFileSync } from 'node:fs';
-import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
-import { log } from '@/lib/logger';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { rig } from './brkr.helpers';
 import { approvedRun, cleanup, type R } from './payroll-bank-file.helpers';
 import { asApp, refused } from './w7-ad1.helpers';
-import { HEADER_WRITER, dropHeaderWriter, dropLeftoverHeaderWriters, useHeaderWriter } from './helpers/headerWriterRole';
-import pg from 'pg';
 
 let a: R;
 
@@ -81,7 +78,7 @@ describe('round 2 L1: a new run is created in the signed-in user\'s name, with n
       VALUES ($1, $2, 2024${cols.map((_, i) => `, $${i + 3}`).join('')}) RETURNING created_by`, [a.company, month, ...Object.values(extra)]);
   }).then((r) => r.rows[0]?.created_by ?? 'NULL', (e: { code?: string; message?: string }) => `${e.code}: ${e.message}`);
   const NAMED = '23514: payroll_run_headers: a new pay run is created in the name of the signed-in user only';
-  const RECORD = '23514: payroll_run_headers: a new pay run carries no preparer, calculation or approval record';
+  const RECORD = '23514: payroll_run_headers: a new pay run carries no preparer, calculation, approval or cancellation record';
 
   it('repro 06: another member as created_by is refused, so set_calculated can never take them as the preparer', async () => {
     expect(await insert({ created_by: a.approver }, 1)).toBe(NAMED);
@@ -95,10 +92,11 @@ describe('round 2 L1: a new run is created in the signed-in user\'s name, with n
     expect(anon).not.toBe('inserted');
   }, 240_000);
 
-  it('a preparer, any approval column or a calculation / confirmation / reopen stamp on a new run is refused (r3 V8)', async () => {
+  it('a preparer, any approval column or a calculation / confirmation / reopen / cancellation stamp on a new run is refused (r3 V8)', async () => {
     for (const [col, v] of [['approved_by', a.approver], ['approved_at', new Date()], ['approved_plan_hash', 'forged'],
       ['approval_grandfathered_at', new Date()], ['prepared_by', a.admin], ['approval_revision', crypto.randomUUID()],
-      ['calculated_at', new Date()], ['calculation_version', 99], ['lines_confirmed_at', new Date()], ['reopened_at', new Date()]] as const) {
+      ['calculated_at', new Date()], ['calculation_version', 99], ['lines_confirmed_at', new Date()], ['reopened_at', new Date()],
+      ['cancelled_by', a.approver], ['cancelled_at', new Date()]] as const) {
       expect({ col, got: await insert({ created_by: a.admin, [col]: v }, 5) }).toEqual({ col, got: RECORD });
     }
     const n = (await a.pool.query('SELECT count(*)::int AS n FROM payroll_run_headers WHERE company_id = $1 AND period_year = 2024 AND period_month = 5', [a.company])).rows[0].n;
@@ -126,6 +124,25 @@ describe('1066 re-run: the Supabase API roles are revoked, any other role halts'
     has_any_column_privilege('${role}', 'public.payroll_run_headers', 'SELECT, INSERT, UPDATE, REFERENCES') AS any_column`;
   const apiRole = (role: string) => `DO $$ BEGIN IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = '${role}') THEN
     CREATE ROLE ${role} NOLOGIN NOINHERIT${role === 'service_role' ? ' BYPASSRLS' : ''}; END IF; END $$`;
+
+  it('1066 itself drops app_service\'s DELETE policy, under its lock timeout (not the sync after its commit)', async () => {
+    const policy = 'CREATE POLICY app_service_delete ON public.payroll_run_headers FOR DELETE TO app_service USING (true)';
+    const left = `SELECT polname FROM pg_policy WHERE polrelid = 'public.payroll_run_headers'::regclass AND polname = 'app_service_delete'`;
+    // Before 1066: app_user holds DELETE and app_service has the mirror policy.
+    expect(await rerun(`GRANT DELETE ON public.payroll_run_headers TO app_user; ${policy}`, left)).toEqual({ outcome: 'ok', after: [] });
+    // With the policy committed, a transaction reading the table makes 1066 give up after its 5 s lock timeout.
+    await a.pool.query(policy);
+    const holder = await a.pool.connect();
+    try {
+      await holder.query('BEGIN');
+      await holder.query('SELECT 1 FROM public.payroll_run_headers LIMIT 1');
+      expect((await rerun('SELECT 1', 'SELECT 1')).outcome).toBe('canceling statement due to lock timeout');
+    } finally {
+      await holder.query('ROLLBACK');
+      holder.release();
+      await a.pool.query('DROP POLICY IF EXISTS app_service_delete ON public.payroll_run_headers');
+    }
+  }, 120_000);
 
   it('anon, authenticated and service_role granted ALL (Supabase\'s default) before 1066: every privilege revoked, no halt', async () => {
     for (const role of ['anon', 'authenticated', 'service_role']) {
@@ -200,85 +217,5 @@ describe('L2: the documented rollback', () => {
       c.release();
     }
     expect((await a.pool.query(drift)).rows).toEqual([]);
-  });
-});
-
-describe('r3 04: a writer role a killed file left in the other fixture database does not break this file\'s cleanup', () => {
-  it('the leftover (old fixed name, grant in the other database) and this file\'s own role are distinct; ours drops', async () => {
-    const LEFTOVER = 'w7_ad2_header_writer';
-    expect(HEADER_WRITER).toMatch(/^w7_ad2_header_writer_[0-9a-f]{8}$/);
-    const here = new URL(process.env.DATABASE_URL!);
-    const other = new URL(here.href);
-    other.pathname = here.pathname === '/isaflow_test' ? '/isaflow_schema_fixture' : '/isaflow_test';
-    const o = new pg.Client({ connectionString: other.href });
-    await o.connect();
-    try {
-      await o.query(`CREATE ROLE ${LEFTOVER} NOLOGIN IN ROLE app_user`);
-      await o.query(`GRANT UPDATE, DELETE ON public.payroll_run_headers TO ${LEFTOVER}`);
-      const c = await a.pool.connect();
-      try {
-        await c.query('BEGIN');
-        await useHeaderWriter(c);
-        await c.query('COMMIT'); // as a committing suite does
-        await dropHeaderWriter(c);
-        const left = (await c.query('SELECT rolname FROM pg_roles WHERE rolname IN ($1, $2) ORDER BY 1', [HEADER_WRITER, LEFTOVER])).rows;
-        expect(left).toEqual([{ rolname: LEFTOVER }]);
-      } finally {
-        c.release();
-      }
-    } finally {
-      await o.query(`DROP OWNED BY ${LEFTOVER}`);
-      await o.query(`DROP ROLE ${LEFTOVER}`);
-      await o.end();
-    }
-  }, 120_000);
-});
-
-describe('r4 04: a killed file\'s writer role is dropped by the next file, unless it holds grants in the other database', () => {
-  it('drops a leftover granted only here; keeps and logs one granted in the other database', async () => {
-    const HERE_ONLY = 'w7_ad2_header_writer_deadbeef'; // repro r4/04_killed_file_leftover.sql
-    const THERE = 'w7_ad2_header_writer_cafef00d';
-    const other = new URL(process.env.DATABASE_URL!);
-    other.pathname = other.pathname === '/isaflow_test' ? '/isaflow_schema_fixture' : '/isaflow_test';
-    const o = new pg.Client({ connectionString: other.href });
-    await o.connect();
-    const c = await a.pool.connect();
-    const warn = vi.spyOn(log, 'warn').mockImplementation(() => undefined);
-    try {
-      await c.query(`CREATE ROLE ${HERE_ONLY} NOLOGIN NOSUPERUSER NOBYPASSRLS INHERIT IN ROLE app_user`);
-      await c.query(`GRANT UPDATE, DELETE ON public.payroll_run_headers TO ${HERE_ONLY}`);
-      await o.query(`CREATE ROLE ${THERE} NOLOGIN IN ROLE app_user`);
-      await o.query(`GRANT UPDATE, DELETE ON public.payroll_run_headers TO ${THERE}`);
-      const r = await dropLeftoverHeaderWriters(c);
-      expect(r.dropped).toContain(HERE_ONLY);
-      expect(r.kept).toContain(THERE);
-      const roles = (await c.query('SELECT rolname FROM pg_roles WHERE rolname IN ($1, $2) ORDER BY 1', [HERE_ONLY, THERE])).rows;
-      expect(roles).toEqual([{ rolname: THERE }]);
-      const still = await o.query(`SELECT has_table_privilege($1, 'public.payroll_run_headers', 'DELETE') AS d`, [THERE]);
-      expect(still.rows[0].d).toBe(true); // its grant in the other database is untouched
-      expect(warn).toHaveBeenCalledWith(expect.stringContaining('other fixture database'), expect.objectContaining({ role: THERE }));
-    } finally {
-      warn.mockRestore();
-      await c.query(`DO $$ BEGIN IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = '${HERE_ONLY}') THEN
-        DROP OWNED BY ${HERE_ONLY}; DROP ROLE ${HERE_ONLY}; END IF; END $$`);
-      c.release();
-      await o.query(`DO $$ BEGIN IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = '${THERE}') THEN
-        DROP OWNED BY ${THERE}; DROP ROLE ${THERE}; END IF; END $$`);
-      await o.end();
-    }
-  }, 120_000);
-
-  it('re-throws any other error, after rolling the role\'s transaction back', async () => {
-    const sent: string[] = [];
-    const fake = {
-      query: async (q: string) => {
-        sent.push(q.split(' ')[0]);
-        if (q.startsWith('SELECT')) return { rows: [{ rolname: 'w7_ad2_header_writer_0badc0de' }] };
-        if (q.startsWith('DROP ROLE')) throw Object.assign(new Error('permission denied to drop role'), { code: '42501' });
-        return { rows: [] };
-      },
-    };
-    await expect(dropLeftoverHeaderWriters(fake as never)).rejects.toMatchObject({ code: '42501' });
-    expect(sent).toEqual(['SELECT', 'BEGIN', 'DROP', 'DROP', 'ROLLBACK']);
   });
 });

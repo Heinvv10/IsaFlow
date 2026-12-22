@@ -14,12 +14,14 @@
 --      reseed inserts calculated runs as a NOSUPERUSER member of the owner, which is not a trusted restore; the
 --      demo-reseed suite runs it so). It also refuses there a created_by other than the signed-in user (auth.uid(),
 --      as 1063's caller checks: set_calculated accepts the creator as preparer), and a preparer or approval record
---      (prepared_by, approved_by, approved_at, approved_plan_hash, approval_grandfathered_at, approval_revision) or a
+--      (prepared_by, approved_by, approved_at, approved_plan_hash, approval_grandfathered_at, approval_revision), a
 --      calculation, confirmation or reopen stamp (calculated_at, calculation_version, lines_confirmed_at, reopened_at)
---      on a new run (security breaker rounds 2 and 3). Every app INSERT
+--      or a cancellation record (cancelled_by, cancelled_at) on a new run. Every app INSERT
 --      (payrollRunCreatePeriod.ts:82, payrollOffCycleRun.ts:197, payrollRunHeaders.ts:147) omits status and the
 --      approval columns, and sets created_by to the session's user id or NULL; a run reaches every other state only
 --      through a definer.
+--   3. Drops app_service_delete on the table: it mirrors app_user's DELETE, which step 1 takes away. Dropped here so
+--      that it happens in this transaction, under its lock_timeout, and not in the policy sync after the commit.
 --
 -- THE GRANT IS MINIMAL (security breaker #1993, ruling 2026-12-15). The 1063 definers trust approved_by and
 --   prepared_by (actor checks) and the approval record (approved_plan_hash, approval_revision), so app_user must not
@@ -59,7 +61,9 @@
 --   the four columns above (census in the PR). Release before AD1 would fail its status writes with 42501: never roll
 --   the code back past AD1 without the rollback below.
 --
--- LOCKS. GRANT/REVOKE and CREATE OR REPLACE FUNCTION take brief locks; bounded by lock_timeout.
+-- LOCKS. GRANT/REVOKE and CREATE OR REPLACE FUNCTION take brief locks. DROP POLICY takes ACCESS EXCLUSIVE on
+--   payroll_run_headers, so it comes last; a transaction holding the table longer than lock_timeout fails the
+--   migration (rolled back whole; run it again).
 --
 -- ROLLBACK (by hand; only needed to run code older than AD1):
 --   GRANT UPDATE, DELETE ON public.payroll_run_headers TO app_user;
@@ -172,12 +176,12 @@ BEGIN
   END IF;
   -- The approval record, the preparer and the calculation / confirmation / reopen stamps are written by the 1063
   -- definers and the app's later steps only, never on a new draft (round 3 L2: calculated_at, calculation_version,
-  -- lines_confirmed_at, reopened_at).
+  -- lines_confirmed_at, reopened_at). The cancellation record is payroll_run_cancel_off_cycle's.
   IF TG_OP = 'INSERT' AND (NEW.approved_by IS NOT NULL OR NEW.approved_at IS NOT NULL OR NEW.approved_plan_hash IS NOT NULL
      OR NEW.approval_grandfathered_at IS NOT NULL OR NEW.prepared_by IS NOT NULL OR NEW.approval_revision IS NOT NULL
      OR NEW.calculated_at IS NOT NULL OR NEW.calculation_version IS NOT NULL OR NEW.lines_confirmed_at IS NOT NULL
-     OR NEW.reopened_at IS NOT NULL) THEN
-    RAISE EXCEPTION 'payroll_run_headers: a new pay run carries no preparer, calculation or approval record'
+     OR NEW.reopened_at IS NOT NULL OR NEW.cancelled_by IS NOT NULL OR NEW.cancelled_at IS NOT NULL) THEN
+    RAISE EXCEPTION 'payroll_run_headers: a new pay run carries no preparer, calculation, approval or cancellation record'
       USING ERRCODE = 'check_violation';
   END IF;
   IF TG_OP = 'UPDATE' THEN
@@ -217,3 +221,7 @@ BEGIN
   RETURN NEW;
 END
 $$;
+
+-- Last: the only ACCESS EXCLUSIVE lock here (LOCKS, above). Without it the runner's app_service_sync_policies() drops
+-- this policy after the commit, with no lock_timeout.
+DROP POLICY IF EXISTS app_service_delete ON public.payroll_run_headers;
