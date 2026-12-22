@@ -73,7 +73,7 @@ describe('every import path records the importer', () => {
   it('mcp (import_bank_statement): the token\'s user, channel mcp, and the SHA-256 of the content it received', async () => {
     const content = csv('MCP');
     const res = await mcp(a, f.c, 'import_bank_statement', {
-      bank_account_id: f.bank, file_type: 'csv', content, statement_date: '2026-09-30', bank_format: 'generic',
+      bank_account_id: f.bank, file_type: 'csv', content, statement_date: '2026-09-30', bank_format: 'generic', confirm_unchecked: true, // no balance column
       idempotency_key: `bc-a-imp-${Date.now()}`,
     });
     expect(res.isError, res.content[0]!.text).toBeFalsy();
@@ -83,7 +83,7 @@ describe('every import path records the importer', () => {
 
   it('undo_bank_import reaches an mcp-channel batch and a legacy mcp:* one, never a person\'s upload', async () => {
     const res = await mcp(a, f.c, 'import_bank_statement', {
-      bank_account_id: f.bank, file_type: 'csv', content: csv('UNDO'), statement_date: '2026-09-30', bank_format: 'generic',
+      bank_account_id: f.bank, file_type: 'csv', content: csv('UNDO'), statement_date: '2026-09-30', bank_format: 'generic', confirm_unchecked: true,
       idempotency_key: `bc-a-undo-imp-${Date.now()}`,
     });
     const agentBatch = (JSON.parse(res.content[0]!.text) as { batch_id: string }).batch_id;

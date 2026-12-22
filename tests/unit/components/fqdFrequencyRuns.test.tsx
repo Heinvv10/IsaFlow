@@ -82,7 +82,7 @@ describe('PayFrequencyField', () => {
     fetchMock.mockImplementation(async (_u: string, init?: RequestInit) => (init?.method === 'PUT'
       ? json({ message: 'This employee has an approved run this tax year.' }, 409) : json({ payFrequency: 'monthly' })));
     render(<PayFrequencyField employeeId="e1" canEdit />);
-    await waitFor(() => expect(calls('GET')).toHaveLength(1));
+    await waitFor(() => expect(screen.getByRole('combobox', { name: 'Pay frequency' }).getAttribute('aria-disabled')).not.toBe('true'));
     await pick('Pay frequency', 'Fortnightly');
     fireEvent.click(screen.getByRole('button', { name: 'Save frequency' }));
     expect((await screen.findByRole('alert')).textContent).toContain('approved run this tax year');

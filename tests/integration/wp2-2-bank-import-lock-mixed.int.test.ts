@@ -73,7 +73,7 @@ describe('WP2-2: four different import paths racing on one account land the stat
         statementDate: '2026-09-30', bankFormat: 'generic', csvContent: statementCsv(TAG),
       }, '/api/accounting/bank-transactions-bulk-commit'),
       inRequest(pool, f.c, user, () => importStatementForAgent({
-        companyId: f.c, bankAccountId: f.bank, fileType: 'csv', content: statementCsv(TAG), statementDate: '2026-09-30', bankFormat: 'generic',
+        companyId: f.c, bankAccountId: f.bank, fileType: 'csv', content: statementCsv(TAG), statementDate: '2026-09-30', bankFormat: 'generic', confirmUnchecked: true, // no balance column
       })),
       callRoute(commitStatement as never, tokens[user]!, f.c, 'POST', {}, `/api/accounting/bank-statements/${importId}/commit`, { id: importId }),
       inRequest(pool, f.c, user, () => ingestBankBatch(f.c,
