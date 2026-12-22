@@ -231,7 +231,7 @@ describe('the census itself (R37-4): its forms and its comment stripping', () =>
     'p.then(({ rows }) => rows);', 'p.then((x) => f(a, ({ id }) => id));', 'const { a }: B = read(err);', 'WHERE c.id = ${componentId}::uuid AND c.company_id = e.company_id', '}::uuid AND c.company_id = e.company_id', "if (err !== 'x') return;", 'const [a, b] = [err, 1];', 'xs.push(err);', 'if (x) [lost, by] = [err, 1];', 'const ok = Number.isFinite(raw.Total);'];
   for (const line of allowed) it(`lets pass: ${line}`, () => { expect(refused(line, names)).toBeNull(); });
   it('a long run of blanks (a stripped comment) costs no backtracking', () => {
-    const blanks = ' '.repeat(900);
+    const blanks = ' '.repeat(2000);
     const lines = [`f(err as ${blanks} Error, 1)`, `f(err ${blanks} , 1)`, `f((err) ${blanks} , 1)`, `p.then(${blanks} ok ${blanks})`, `const { a } ${blanks} : B`, `p.catch(async function ${blanks} ;`];
     const cpu = process.cpuUsage(); // CPU time, not the clock: a loaded machine must not fail this
     for (const line of lines) refused(line, names);
