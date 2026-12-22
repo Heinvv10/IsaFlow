@@ -159,7 +159,7 @@ describe('the columns of an FNB file', () => {
         '2026/12/01,A,-10.00,990.00,r1,card', '2026/12/02,B,-10.00,980.00,r2,card'), 'fnb');
       expect(out.rows).toEqual([[-10, 'A'], [-10, 'B']]);
     });
-  it.each(['Reference', 'Balance', 'Account Balance', 'Value Date', 'Debit'])(
+  it.each(['Reference', 'Balance', 'Account Balance', 'Value Date', 'Debit', 'Credit', 'Fee'])(
     'reads by name when the second column is headed %s', async (second) => {
       const out = await outcome(j(`Date,${second},Amount,Description`, '2026/12/01,990.00,-10.00,A', '2026/12/02,980.00,-10.00,B'), 'fnb');
       expect(out.rows).toEqual([[-10, 'A'], [-10, 'B']]);

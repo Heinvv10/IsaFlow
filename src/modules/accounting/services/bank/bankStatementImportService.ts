@@ -27,6 +27,7 @@
 import { sql } from '@/lib/neon';
 import { log } from '@/lib/logger';
 import { StatementNotImportableError } from './bankStatementImportErrors';
+import { agentRefusal, fileTotals, type FileTotals } from './bankStatementUnchecked';
 import { parseStatement, type StatementFileType } from './bankStatementParseService';
 import { beforeImport } from './bankStatementAmountCheck';
 import { importParsedTransactions } from './bankImportService';
@@ -46,6 +47,7 @@ export interface AgentImportArgs {
   statementDate: string;
   bankFormat?: BankFormat;
   dryRun?: boolean;
+  confirmUnchecked?: boolean; // the user compared an unchecked file's amounts with their statement
   provenance?: ImportProvenance; // who (the token's user), the channel, the content's hash
   sourceFilename?: string;
 }
@@ -60,6 +62,8 @@ export interface AgentImportResult {
   netTotal: number;
   /** The amount check's note for the result (BankCsvParseResult.checkNote). Not a problem with the import. */
   notes?: string[];
+  /** An unchecked file: the figures of the lines it adds, to show the user. */
+  uncheckedFile?: FileTotals;
 }
 
 /**
@@ -120,9 +124,11 @@ export async function importStatementForAgent(args: AgentImportArgs): Promise<Ag
       'No transaction in this statement has a recognisable YYYY-MM-DD date, so duplicates cannot be detected. Check the statement dates and re-send.',
     );
   }
+  // An unchecked file is refused without the confirmation. That writes nothing, so like a dry run it does not queue.
+  const refused = parseResult.unchecked === true && !args.confirmUnchecked && !args.dryRun;
   // WP2-2: the account's ingest lock BEFORE the dedup read, so a concurrent import of the same statement waits here
   // and then reads this one's lines. A dry run writes nothing, so it does not queue.
-  if (!args.dryRun) await lockBankAccountIngest(args.companyId, args.bankAccountId);
+  if (!args.dryRun && !refused) await lockBankAccountIngest(args.companyId, args.bankAccountId);
   const seen = await existingStatementHashes(args.companyId, args.bankAccountId, range);
 
   const fresh: ParsedBankTransaction[] = [];
@@ -135,8 +141,11 @@ export async function importStatementForAgent(args: AgentImportArgs): Promise<Ag
     fresh.push(tx);
   }
 
+  if (refused) throw new StatementNotImportableError(agentRefusal(fileTotals(fresh)));
+
   const netTotal = fresh.reduce((sum, tx) => sum + Number(tx.amount), 0);
-  const summary = { imported: fresh.length, duplicates, parseErrors, dateRange: range, netTotal, ...notes };
+  const summary = { imported: fresh.length, duplicates, parseErrors, dateRange: range, netTotal, ...notes,
+    ...(parseResult.unchecked ? { uncheckedFile: fileTotals(fresh) } : {}) };
 
   // summary.imported is already fresh.length, which is what both cases want:
   // a dry run reports what would land, and the non-dry-run case is only

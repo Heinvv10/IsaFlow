@@ -35,19 +35,18 @@ import { withAuth, type CompanyAuthedRequest, withWriteAccess } from '@/lib/auth
 import { withCsrf } from '@/lib/auth/withCsrf';
 import { UUID } from '@/lib/schemas/common';
 import { checkRateLimit } from '@/lib/rateLimit';
-import { sql } from '@/lib/neon';
 import { log } from '@/lib/logger';
 import {
   parseStatement,
   type StatementFileType,
 } from '@/modules/accounting/services/bank/bankStatementParseService';
-import {
-  bankTransactionHash,
-  type HashableTransaction,
-} from '@/modules/accounting/utils/bankTransactionHash';
+import { bankTransactionHash } from '@/modules/accounting/utils/bankTransactionHash';
 import { compareBankAccountNumbers } from '@/modules/accounting/utils/bankAccountNumberMatch';
 import type { BankCsvParseResult } from '@/modules/accounting/types/bank.types';
 import { beforeImport } from '@/modules/accounting/services/bank/bankStatementAmountCheck';
+import { fileTotals } from '@/modules/accounting/services/bank/bankStatementUnchecked';
+import { existingStatementHashes, statementLineHash } from '@/modules/accounting/services/bank/bankStatementDedupe';
+import { dateRangeOf } from '@/modules/accounting/services/bank/bankStatementDateRange';
 import {
   assertBankAccountInCompany, isBankAccountGuardRefusal, type GuardedBankAccount,
 } from '@/modules/accounting/services/bank/bankAccountGuard';
@@ -183,36 +182,14 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
     ? { from: dates[0]!, to: dates[dates.length - 1]! }
     : null;
 
-  // 5. DB dedupe count (same logic as the single-file preview).
-  let duplicatesVsDb = 0;
-  if (accountMatch !== 'mismatch' && dateRange) {
-    const existing = (await sql`
-      SELECT transaction_date::text AS transaction_date, amount, description
-      FROM bank_transactions
-      WHERE bank_account_id = ${bankAccountId}
-        AND company_id = ${companyId}
-        AND transaction_date BETWEEN ${dateRange.from} AND ${dateRange.to}
-        AND feed_state <> 'removed' -- a removed feed row never posted; it claims no hash
-    `) as Array<{ transaction_date: string; amount: string | number; description: string | null }>;
-
-    const existingHashes = new Set<string>();
-    for (const row of existing) {
-      const hashable: HashableTransaction = {
-        transactionDate: row.transaction_date,
-        amount: Number(row.amount),
-        description: row.description ?? '',
-      };
-      existingHashes.add(bankTransactionHash(hashable));
-    }
-    for (const tx of parseResult.transactions) {
-      const h = bankTransactionHash({
-        transactionDate: tx.transactionDate,
-        amount: tx.amount,
-        description: tx.description ?? '',
-      });
-      if (existingHashes.has(h)) duplicatesVsDb++;
-    }
+  // 5. The lines this account does not hold yet, by the commit's own dedupe. A snapshot: the commit decides again.
+  let fresh = parseResult.transactions;
+  const range = accountMatch === 'mismatch' ? null : dateRangeOf(fresh);
+  if (range) {
+    const seen = await existingStatementHashes(companyId, bankAccountId, range);
+    fresh = fresh.filter((tx) => !seen.has(statementLineHash(tx)));
   }
+  const duplicatesVsDb = parseResult.transactions.length - fresh.length;
 
   // 6. Row hashes for client-side cross-file dedup.
   const rowHashes = parseResult.transactions.map(tx =>
@@ -243,6 +220,7 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
     sampleTransactions,
     warnings: parseResult.errors.map(e => e.error),
     notes: parseResult.checkNote ? [beforeImport(parseResult.checkNote)] : [],
+    ...(parseResult.unchecked ? { uncheckedFile: fileTotals(fresh) } : {}),
   });
 }
 

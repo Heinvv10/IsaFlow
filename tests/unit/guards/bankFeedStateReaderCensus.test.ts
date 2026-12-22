@@ -79,7 +79,6 @@ const CLASSIFICATION: Readonly<Record<string, string>> = {
   'pages/api/accounting/bank-match-confirm.ts': 'exempt: writer (Task 3) — read-before-write plan phase',
   'pages/api/accounting/bank-reconciliation-report.ts': 'filtered',
   'pages/api/accounting/bank-rules-preview.ts': 'filtered',
-  'pages/api/accounting/bank-transactions-bulk-preview.ts': "filtered (final review A-16: the dedup hash set excludes feed_state = 'removed', same rule as bulk-commit)",
   'pages/api/accounting/bank-tx-attachments.ts': 'exempt: attachment CRUD ownership check, not a financial total',
   'src/modules/accounting/services/bank/bankTxAttachmentExtraction.ts': 'exempt: tenant fence of the extraction UPDATE on one named attachment (moved out of the bank-tx-attachments route), not a total',
   'pages/api/accounting/dashboard-stats.ts': 'filtered',
