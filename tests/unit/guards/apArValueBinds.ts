@@ -62,7 +62,7 @@ export const AP_AR_VALUE_BINDS: Readonly<Record<string, Readonly<Record<number, 
     197: "${description}, ${actorId}",
   },
   "src/modules/accounting/services/ar/recurringInvoiceMint.ts": {
-    53: "'draft', ${ri.description || ri.template_name}, ${userId}",
+    49: "'draft', ${ri.description || ri.template_name}, ${userId}",
   },
   "src/modules/accounting/services/ar/recurringInvoiceService.ts": {
     95: "${priced.tax}, ${priced.total}, ${priced.amountsAre}, ${input.paymentTerms || null}, ${userId},",

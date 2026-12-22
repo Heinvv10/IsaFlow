@@ -2,9 +2,8 @@
  * The run's writes shared by both of recurringInvoiceRun's arms, and the TYPED arm's invoice (migration 1068). Split
  * from recurringInvoiceRun.ts for the 300-line cap.
  *
- *   runDueDate  the customer's terms, else the company default (migration 960), from the invoice date the run writes.
- *               The template row carries both (recurringInvoiceLock joins them), so there is no query of its own.
- *   mintTyped   a per-line-VAT invoice from what recurringInvoiceRunVat priced: header subtotal / tax / total / tax_rate
+ *   mintTyped   a per-line-VAT invoice, due by the customer's terms, else the company default (migration 960), from the
+ *               invoice date the run writes, as the legacy arm dates its own, from what recurringInvoiceRunVat priced: header subtotal / tax / total / tax_rate
  *               (the highest line rate) and amounts_are; each item its type, VAT, NET amount and rate, in the template's
  *               line order (line_position, migration 956), as a typed sales order's invoice is written.
  *   finishRun   approve through the canonical path (the GL journal), unless an enforced approval rule holds it as a
@@ -24,20 +23,17 @@ import type { RecurringRunVat } from './recurringInvoiceRunVat';
 
 export interface RunSchedule { nextDate: string; newStatus: string }
 
-export function runDueDate(companyId: string, ri: DbRow, invoiceDate: string): string | null {
-  return dueDateWithDefault(
-    invoiceDate, ri.contact_payment_terms == null ? null : Number(ri.contact_payment_terms),
-    ri.contact_payment_terms_type, companyTermsFromSetting(ri.company_default_terms, companyId),
-  );
-}
-
 /** The typed arm (see the header): the invoice, its items, then finishRun. */
 export async function mintTyped(
   companyId: string, id: string, ri: DbRow, userId: string, invoiceDate: string,
   vat: Extract<RecurringRunVat, { kind: 'priced' }>, schedule: RunSchedule,
 ): Promise<{ invoiceId: string; heldForApproval: boolean }> {
   const { subtotal, tax, total, taxRate, amountsAre } = vat.header;
-  const dueDate = runDueDate(companyId, ri, invoiceDate);
+  // The template row carries the customer's terms and the company default (recurringInvoiceLock joins them).
+  const dueDate = dueDateWithDefault(
+    invoiceDate, ri.contact_payment_terms == null ? null : Number(ri.contact_payment_terms),
+    ri.contact_payment_terms_type, companyTermsFromSetting(ri.company_default_terms, companyId),
+  );
   const invoiceId = await insertWithReservedNumber(
     companyId, 'customer_invoice', 'rec_inv_', 'uq_customer_invoices_company_number', async (invoiceNumber) => {
       const inv = (await sql`

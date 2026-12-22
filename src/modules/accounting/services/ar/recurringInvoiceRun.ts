@@ -22,7 +22,8 @@ import { lockRecurringTemplate } from './recurringInvoiceLock';
 import { insertWithReservedNumber } from '../core/documentNumberRetry';
 import { revenueLineDefaults } from '../gl/dimensions/dimensionDerivation';
 import { recurringRunVat } from './recurringInvoiceRunVat';
-import { finishRun, mintTyped, runDueDate } from './recurringInvoiceMint';
+import { finishRun, mintTyped } from './recurringInvoiceMint';
+import { companyTermsFromSetting, dueDateWithDefault } from '../shared/paymentTerms';
 
 type Row = DbRow;
 
@@ -99,7 +100,13 @@ async function runOneTemplate(companyId: string, id: string, userId: string): Pr
   const newStatus = endDate && nextDate > endDate ? 'completed' : 'active';
 
 
+  // The customer's terms, else the company default (migration 960), from the invoice date this run writes. The
+  // template row carries both (recurringInvoiceLock joins them), so there is no query of its own.
   const invoiceDate = todayInSast(); // the same South African day recurringInvoiceLock's is_due used
+  const dueDate = dueDateWithDefault(
+    invoiceDate, ri.contact_payment_terms == null ? null : Number(ri.contact_payment_terms),
+    ri.contact_payment_terms_type, companyTermsFromSetting(ri.company_default_terms, companyId),
+  );
   // Migration 1068: a template written since (amounts_are set) mints a per-line-VAT invoice, its lines priced at the
   // invoice date by the invoice's own pricing and its stored figures checked (recurringInvoiceRunVat). A LEGACY template
   // takes the arm below, unchanged. Refused before any write.
@@ -129,7 +136,6 @@ async function runOneTemplate(companyId: string, id: string, userId: string): Pr
   // configured width. The helper reserves, and retries past a number some
   // legacy row already holds under its own savepoint — without that, a single
   // such row stalls this template on every future run.
-  const dueDate = runDueDate(companyId, ri, invoiceDate);
   const invoiceId = await insertWithReservedNumber(
     companyId, 'customer_invoice', 'rec_inv_', 'uq_customer_invoices_company_number', async (invoiceNumber) => {
       const inv = (await sql`
