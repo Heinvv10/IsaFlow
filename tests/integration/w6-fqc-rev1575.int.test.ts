@@ -29,6 +29,7 @@ import { createBatch, addBatchLines, validateBatch } from '@/modules/accounting/
 import { postBatch } from '@/modules/accounting/services/payroll/payrollBatchPost';
 import { setRunPeriodAmount } from '@/modules/accounting/services/payroll/payrollRunPeriodInputs';
 import { changeAssignmentDates } from '@/modules/accounting/services/payroll/payrollComponentDateEdit';
+import { EmployeeComponentRefused } from '@/modules/accounting/services/payroll/payrollEmployeeComponentRefused';
 import { PayrollRunInputRefusedError } from '@/modules/accounting/services/payroll/payrollRunInputRefused';
 
 assertDisposable();
@@ -160,13 +161,13 @@ describe('M3: a leaver\'s last run of the month closes ETI for them', () => {
   });
 });
 
-describe('M5, since wave 7 FW2: every assignment writer takes a 3801 row for a weekly employee (FW1 lifted every other 38xx / 3701)', () => {
-  const fringe = (t: Tenant, name = 'Loan benefit') => c.query(
-    `INSERT INTO payroll_components (company_id, name, sars_source_code, component_type) VALUES ($1, $2, '3801', 'earning') RETURNING id`,
-    [t.company, name]).then((r) => String(r.rows[0].id));
+describe('M5: every assignment writer refuses a 3801 row for a weekly employee (FW1 costs every other 38xx / 3701)', () => {
+  const fringe = (t: Tenant) => c.query(
+    `INSERT INTO payroll_components (company_id, name, sars_source_code, component_type) VALUES ($1, 'Loan benefit', '3801', 'earning') RETURNING id`,
+    [t.company]).then((r) => String(r.rows[0].id));
   const refusedWith = (p: Promise<unknown>) => p.then(() => 'written', (e: unknown) => (e as Error).constructor.name + ': ' + (e as Error).message);
 
-  it('package apply, batch post and an edit of dates write it, the pay-run grid never takes one, ending such a row is allowed', async () => {
+  it('package apply, batch post and an edit of dates refuse it, the pay-run grid never takes one, ending such a row is allowed', async () => {
     const got = await twoRunsInMonth(pool, A, async (cl) => { c = cl; }, async () => {
       const a = await seedWeekly(c, A);
       const medical = await fringe(A);
@@ -175,27 +176,24 @@ describe('M5, since wave 7 FW2: every assignment writer takes a 3801 row for a w
       const pack = await refusedWith(applyPackageToEmployee(A.company, pkg.id, a.young, '2026-06-01', A.user));
       const batch = await createBatch({ companyId: A.company, batchType: 'component_values', componentId: medical, description: 'FQc',
         periodYear: 2026, periodMonth: 6, isRecurring: true, userId: A.user });
-      // FW2: another employee than the package's, so the batch's row overlaps nothing.
-      await addBatchLines(A.company, batch.id, [{ employeeId: a.big, value: 500, effectiveFrom: new Date('2026-06-01T00:00:00Z') }]);
+      await addBatchLines(A.company, batch.id, [{ employeeId: a.young, value: 500, effectiveFrom: new Date('2026-06-01T00:00:00Z') }]);
       await validateBatch(A.company, batch.id);
       const post = await refusedWith(postBatch(A.company, batch.id, A.user));
       const run = await weeklyRun(c, A, WEEKS[0]);
       await calculatePayrollRun(run, A.company);
       const grid = await refusedWith(setRunPeriodAmount(A.company, run, a.young, medical, 500, 0, { userId: A.user, channel: 'rest' } as never));
-      // FW2: a second 3801 component, so the edited row overlaps none of the package's.
-      const other = await fringe(A, 'Loan benefit 2');
       const row = String((await c.query(`INSERT INTO payroll_employee_components (employee_id, component_id, amount, effective_from)
-                                         VALUES ($1, $2, 500, '2026-01-01') RETURNING id`, [a.young, other])).rows[0].id);
+                                         VALUES ($1, $2, 500, '2026-01-01') RETURNING id`, [a.young, medical])).rows[0].id);
       const edit = await refusedWith(changeAssignmentDates(A.company, row, { kind: 'edit', from: '2026-02-01', to: null }, { userId: A.user, channel: 'rest' } as never));
       const end = await refusedWith(changeAssignmentDates(A.company, row, { kind: 'end', to: '2026-05-31' }, { userId: A.user, channel: 'rest' } as never));
       return { pack, post, grid, edit, end };
     });
-    // FW2: a hand-entered 3801 is the period's amount, as any row on a weekly line, so no writer refuses it for the frequency.
-    expect(got.pack).toBe('written');
-    expect(got.post).toBe('written');
-    // The grid edits only 3601/3606/3607 earnings (isEditableRunComponent), so a 38xx never reaches its write guard.
+    expect(got.pack).toMatch(new RegExp(`^${EmployeeComponentRefused.name}: .*FQC-YOUNG.*weekly`));
+    expect(got.post).toMatch(new RegExp(`^${EmployeeComponentRefused.name}: .*FQC-YOUNG.*weekly`));
+    // The grid edits only 3601/3606/3607 earnings (isEditableRunComponent), so a 38xx never reaches its write guard; the
+    // frequency refusal in refuseAssignmentWrite (which the grid's insert calls) is proven by the package and batch paths.
     expect(got.grid).toMatch(new RegExp(`^${PayrollRunInputRefusedError.name}: This component cannot be edited on a pay run`));
-    expect(got.edit).toBe('written');
+    expect(got.edit).toMatch(new RegExp(`^${EmployeeComponentRefused.name}: .*weekly`));
     expect(got.end).toBe('written');
   });
 });

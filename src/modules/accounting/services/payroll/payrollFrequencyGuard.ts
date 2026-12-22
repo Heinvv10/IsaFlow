@@ -1,11 +1,11 @@
 /**
  * What a weekly or fortnightly run refuses this wave (wave 6 FQc), judged at calculate before any write (and, for the
  * terms, where they are assigned: assertFrequencyTermsAssignable).
- *  - An active loan on a weekly or fortnightly employee: §0a.11 (Hein 2026-11-16); the loan schedule is monthly, and a
- *    per-pay-period schedule is a later wave (FW2 coordinator ruling, pending Hein). 400, naming the employees.
- *    Fringe benefits (a vehicle or travel record, a 38xx, a 3701, a percent-of-RFI fund row) are costed per period
- *    since wave 7 FW1 (W22 part 1; engine 23; fringeBenefits.ts); a hand-entered 3801 component and regular-pay
- *    directives (IRP3(b), and IRP3(c) spread over the year's pay-day slots) since FW2 (engine 24).
+ *  - Loans (an active loan, or a 3801 low-interest loan benefit component) on a weekly or fortnightly employee: §0a.11
+ *    (Hein 2026-11-16) and ruling C (Hein 2026-12-14, wave 7 FW2): a loan's schedule is monthly; a per-pay-period
+ *    schedule is a wave 8 item. 400, naming the employees. Fringe benefits (a vehicle or travel record, a 38xx other
+ *    than 3801, a 3701, a percent-of-RFI fund row) are costed per period since wave 7 FW1 (engine 23;
+ *    fringeBenefits.ts), regular-pay directives (IRP3(b)/(c)) since FW2 (engine 24; directiveRegularPay.ts).
  *  - An off-cycle run at a weekly or fortnightly frequency: off-cycle runs are monthly only (coordinator ruling, review
  *    #1575 M1; OC). 400. payrollRunOrder's key relies on it: a monthly off-cycle run never sits among a month's weeks.
  *  - A run whose EMP201 month is not its pay date's month: employees' tax is declared for the month it is deducted in
@@ -17,6 +17,7 @@
  * `status`, code PAY_FREQUENCY_REFUSED; MCP: payrollRefusalCodes), before any write.
  */
 import { sql } from '@/lib/neon';
+import { EmployeeComponentRefused } from './payrollEmployeeComponentRefused';
 import type { DbRow, TxSql } from '@/lib/neon';
 import { payRunFinalSql } from './payRunFinalSql';
 import type { RunKindReason } from './payrollRunKindGuard';
@@ -50,36 +51,42 @@ export function isPayFrequencyRefused(err: unknown): err is PayFrequencyRefusedE
 const names = (v: unknown): string => (Array.isArray(v) ? v.map(String).join(', ') : '');
 
 /**
- * The employees (of `employeeIds`, this company's) with terms a weekly or fortnightly run cannot cost: by kind, their
- * employee numbers. Also the pay-frequency writer's terms check (wave 6 FQd, coordinator ruling: the writer refuses
- * exactly what calculate refuses). Since FW2 the one kind is an active loan, refused whatever its dates (as before).
+ * The employees (of `employeeIds`, this company's) with terms a weekly or fortnightly run cannot cost, in the window:
+ * by kind, their employee numbers. Also the pay-frequency writer's terms check (wave 6 FQd, coordinator ruling: the
+ * writer refuses exactly what calculate refuses).
  */
-export async function unsupportedTerms(companyId: string, employeeIds: string[]): Promise<DbRow> {
+export async function unsupportedTerms(companyId: string, employeeIds: string[], from: string, to: string): Promise<DbRow> {
   const rows = (await sql`
     WITH people AS (
       SELECT e.id, e.employee_number FROM payroll_employees e
        WHERE e.company_id = ${companyId}::uuid AND e.id = ANY(${employeeIds}::uuid[])
     )
     SELECT
-      -- FW1 lifted the fringe clause; FW2 a 3801 component (a hand-entered benefit is the period's amount, as any row).
+      -- FW1 lifted the fringe clause, FW2 the directives clause; a 3801 component is the loan benefit, refused with loans.
+      (SELECT array_agg(DISTINCT p.employee_number) FROM people p WHERE EXISTS (
+         SELECT 1 FROM payroll_employee_components c
+           JOIN payroll_components pc ON pc.id = c.component_id AND pc.company_id = ${companyId}::uuid
+          WHERE c.employee_id = p.id AND c.superseded_at IS NULL
+            AND c.effective_from <= ${to}::date AND (c.effective_to IS NULL OR c.effective_to >= ${from}::date)
+            AND regexp_replace(pc.sars_source_code, '\\s', '', 'g') = '3801')
+      ) AS loan_benefit,
       (SELECT array_agg(DISTINCT p.employee_number) FROM people p JOIN payroll_loans pl
           ON pl.employee_id = p.id AND pl.company_id = ${companyId}::uuid AND pl.status = 'active') AS loans
-      -- FW2 lifted the directives clause: an IRP3(b) percentage applies to the period's remuneration (G21 p. 15); an
-      -- IRP3(c) amount is spread over the year's pay-day slots (directiveAtFrequency, ruling (a)).
   `) as DbRow[];
   return rows[0] ?? {};
 }
 
-/**
- * Every refusal of a loan for a weekly or fortnightly employee says this (Hein ruling C, wave 7 FW2: a loan's schedule
- * is monthly; a per-pay-period schedule is a wave 8 item).
- */
+/** Every refusal of a loan term for a weekly or fortnightly employee says this (Hein ruling C, wave 7 FW2). */
 export const LOANS_NOT_SUPPORTED = "loans aren't supported for weekly or fortnightly pay yet";
 
 function termsReasons(row: DbRow): RunKindReason[] {
-  return names(row.loans)
-    ? [{ clause: 'frequency_terms', detail: `employees ${names(row.loans)} have an active loan, and ${LOANS_NOT_SUPPORTED}` }]
-    : [];
+  const reasons: RunKindReason[] = [];
+  const say = (what: string, v: unknown) => {
+    if (names(v)) reasons.push({ clause: 'frequency_terms', detail: `employees ${names(v)} have ${what}, and ${LOANS_NOT_SUPPORTED}` });
+  };
+  say('a 3801 low-interest loan benefit component', row.loan_benefit);
+  say('an active loan', row.loans);
+  return reasons;
 }
 
 /** What the guard reads of a run. `runKind` absent: regular. */
@@ -182,7 +189,7 @@ export async function assertFrequencyCostable(
       throw new PayFrequencyRefusedError(409, [{ clause: 'emp201_month', detail: `its pay date ${payDate} is not in its EMP201 month `
         + `${period.year}-${String(period.month).padStart(2, '0')}: a ${frequency} run is declared in the month it is paid (Fourth Schedule para 2(1))` }]);
     }
-    const reasons = termsReasons(await unsupportedTerms(companyId, employeeIds));
+    const reasons = termsReasons(await unsupportedTerms(companyId, employeeIds, period.start, period.end));
     if (reasons.length > 0) throw new PayFrequencyRefusedError(400, reasons);
   }
   // A mid-year change first: no acknowledgement of a straddle can make it payable (payrollFrequencyStraddle).
@@ -211,15 +218,50 @@ export async function refuseMixedFrequencyYear(companyId: string, frequency: Pay
 }
 
 /**
- * Where a loan is written (createLoan): refused before the write when the employee is paid weekly or fortnightly (Hein
- * ruling C; FW1 and FW2 lifted every other term). No-op for a monthly employee.
+ * Where a weekly or fortnightly employee's loan terms are written (a loan, a 3801 component; FW1 lifted fringe benefits, FW2
+ * directives): refused before the write when the employee is not monthly. No-op for a monthly employee.
  */
-export async function assertLoanFrequencySupported(companyId: string, employeeId: string, db: TxSql = sql): Promise<void> {
+export async function assertFrequencyTermsAssignable(companyId: string, employeeId: string, what: string, db: TxSql = sql): Promise<void> {
   const rows = (await db`
     SELECT employee_number, pay_frequency FROM payroll_employees WHERE id = ${employeeId}::uuid AND company_id = ${companyId}::uuid
   `) as DbRow[];
   const e = rows[0];
   if (!e || (e.pay_frequency !== 'weekly' && e.pay_frequency !== 'fortnightly')) return;
   throw new PayFrequencyRefusedError(400, [{ clause: 'frequency_terms', detail: `Employee ${String(e.employee_number)} is paid `
-    + `${String(e.pay_frequency)}, and ${LOANS_NOT_SUPPORTED}. Pay them monthly to give them a loan.` }], 'PAY_FREQUENCY_REFUSED', true);
+    + `${String(e.pay_frequency)}, and ${LOANS_NOT_SUPPORTED}. Pay them monthly to give them ${what}.` }], 'PAY_FREQUENCY_REFUSED', true);
+}
+
+/** The low-interest loan benefit (3801): costed with loans, on monthly rules only until a per-pay-period loan schedule (wave 8). */
+const LOAN_BENEFIT_CODE = '3801';
+
+/**
+ * A component assignment, by any writer (assignComponentToEmployee, applyPackageToEmployee, the batch post, the pay-run
+ * grid, the date edit; review #1575 M5): only a 3801 is refused. Every other 38xx, a 3701 and a percent-of-RFI row are
+ * costed per period since FW1 (W22 part 1).
+ */
+export async function assertComponentAssignableAtFrequency(
+  companyId: string, employeeId: string, componentId: string, db: TxSql = sql,
+): Promise<void> {
+  const rows = (await db`
+    SELECT regexp_replace(sars_source_code, '\\s', '', 'g') AS code FROM payroll_components
+     WHERE id = ${componentId}::uuid AND company_id = ${companyId}::uuid
+  `) as DbRow[];
+  const code = String(rows[0]?.code ?? '');
+  if (code !== LOAN_BENEFIT_CODE) return;
+  await assertFrequencyTermsAssignable(companyId, employeeId, 'a 3801 low-interest loan benefit', db);
+}
+
+/**
+ * assertComponentAssignableAtFrequency for the writers that answer EmployeeComponentRefused as a 400 (the package, batch
+ * and date-edit routes; the pay-run grid maps it to its own 400): the same refusal, in that class.
+ */
+export async function refuseComponentAtFrequency(
+  db: TxSql, companyId: string, employeeId: string, componentId: string,
+): Promise<void> {
+  try {
+    await assertComponentAssignableAtFrequency(companyId, employeeId, componentId, db);
+  } catch (err) {
+    if (isPayFrequencyRefused(err)) throw new EmployeeComponentRefused(err.message);
+    throw err;
+  }
 }

@@ -1,4 +1,5 @@
 import { sql, withTransaction } from '@/lib/neon';
+import { assertComponentAssignableAtFrequency } from './payrollFrequencyGuard';
 import type { DbRow } from '@/lib/neon';
 import { log } from '@/lib/logger';
 import { isUuidParam } from '@/lib/validation';
@@ -148,6 +149,7 @@ export async function assignComponentToEmployee(
     await lockCompanyPayrollForComponentChange(tx, companyId);
     await assertEmployeeInCompany(employeeId, companyId);
     await assertComponentInCompany(componentId, companyId);
+    await assertComponentAssignableAtFrequency(companyId, employeeId, componentId); // wave 6 FQc, §0a.11 (FW1: a 3801 only)
     await judgeFundAssignment(tx, companyId, componentId);
     // DBF before RF: a factor beside a percentage is refused as that pair, whatever the percentage says.
     if (dbMemberCategoryFactor !== null) await judgeDbFactor(tx, companyId, componentId, { factor: dbMemberCategoryFactor, percentOfRfi, amount, isRecurring });

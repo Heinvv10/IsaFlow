@@ -7,8 +7,7 @@
  *  - UIF on the month to date (UIC Act s6(1)(a); ceiling R17 712): R6 000 a week levies 60, 60, 57.12, 0;
  *  - ETI on the month's last run (SARS PAYE-GEN-01-G05 Rev 17 s9): weeks 1-3 nil with ETI_MONTH_PENDING, week 4 on June's pay;
  *  - EMP201 for June sums the four runs; the other tenant's runs, interleaved, are never in it;
- *  - the refusals: a loan on a weekly employee, a run outside its pay date's month, a mid-year frequency change (a 3801
- *    component was refused too until wave 7 FW2, which writes it; the loan case below proves it is not);
+ *  - the refusals: a loan on a weekly employee, a run outside its pay date's month, a mid-year frequency change;
  *  - PAYE_LATER_PERIODS_APPROVED names the later RUN, and the gate clears on it (review #1507 B2b);
  *  - the reversal guard finds an unlinked weekly or off-cycle journal's run by its run-keyed description.
  *
@@ -109,7 +108,7 @@ describe('four weekly runs in June, two tenants interleaved', () => {
 });
 
 describe('what a weekly run refuses this wave (payrollFrequencyGuard)', () => {
-  it('a loan on a weekly employee: refused where it is created, and at calculate, before any line is written; a 3801 is written (FW2)', async () => {
+  it('a loan on a weekly employee: refused where it is created, and at calculate, before any line is written', async () => {
     const got = await twoRunsInMonth(pool, A, async (cl) => { c = cl; }, async () => {
       const a = await seedWeekly(c, A);
       const created = await createLoan({
@@ -122,16 +121,16 @@ describe('what a weekly run refuses this wave (payrollFrequencyGuard)', () => {
       const run = await weeklyRun(c, A, WEEKS[0]);
       const calc = await calculatePayrollRun(run, A.company).then(() => null, (e: unknown) => e as { code?: string; status?: number; message: string });
       const lines = Number((await c.query('SELECT COUNT(*) FROM payroll_run_lines WHERE run_id = $1', [run])).rows[0].count);
-      // Wave 7 FW2: a hand-entered 3801 is the period's amount, as any row, so a weekly employee may be given one.
-      const benefit = String((await c.query(
+      // A 3801 (the loan benefit) is the one fringe code a weekly employee still cannot be given (Hein ruling C, FW2).
+      const medical = String((await c.query(
         `INSERT INTO payroll_components (company_id, name, sars_source_code, component_type) VALUES ($1, 'Loan benefit', '3801', 'earning') RETURNING id`,
         [A.company])).rows[0].id);
-      const assigned = await assignComponentToEmployee(A.company, a.young, benefit, 500, '2026-06-01', undefined, true,
-        { userId: A.user, userEmail: null, channel: 'rest' } as never).then(() => 'written', (e: unknown) => (e as Error).message);
+      const assigned = await assignComponentToEmployee(A.company, a.young, medical, 500, '2026-06-01', undefined, true,
+        { userId: A.user, userEmail: null, channel: 'rest' } as never).then(() => null, (e: unknown) => e as { code?: string; status?: number });
       return { created, calc, lines, assigned };
     });
-    expect(got.assigned).toBe('written');
-    // Hein ruling C (FW2): loans stay refused on weekly / fortnightly pay, and every refusal says so in plain words.
+    expect(got.assigned).toMatchObject({ code: 'PAY_FREQUENCY_REFUSED', status: 400 });
+    // Hein ruling C (FW2): every refusal of a loan on weekly or fortnightly pay says so in plain words.
     expect(got.created).toMatchObject({ code: 'PAY_FREQUENCY_REFUSED', status: 400,
       message: "Employee FQC-BIG is paid weekly, and loans aren't supported for weekly or fortnightly pay yet. Pay them monthly to give them a loan." });
     expect(got.calc).toMatchObject({ code: 'PAY_FREQUENCY_REFUSED', status: 400 });

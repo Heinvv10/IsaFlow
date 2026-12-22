@@ -8,8 +8,8 @@
  *    the 3817 = 15% x 6 000 = 900; the run is stamped version 23;
  *  - tenant B, fortnightly, 10x (R60 000, a R4 000 000 vehicle), a later-dated window (August): 140 000 x 12 / 26 = 64 615.38;
  *    neither tenant's run reads the other's rows;
- *  - since wave 7 FW2 a 3801 component is written for a weekly employee, and a frequency change to weekly is allowed with
- *    a vehicle row and with a 3801 row;
+ *  - a 3801 component is still refused on a weekly employee (Hein ruling C, FW2), and the refused write leaves no row; a frequency change
+ *    to weekly with a vehicle row is allowed, with a 3801 row refused;
  *  - a fringe benefit change is judged against a paid weekly run's own days, not its EMP201 month;
  *  - an open (not final) weekly run, even last tax year's, holds the pay week and an open fortnightly run the anchor: a
  *    one-day pay weekday move beside it would repeat or skip a vehicle pay-day slot (review #1973 L-a);
@@ -108,7 +108,7 @@ describe('FW1: weekly and fortnightly lines cost fringe benefits', () => {
     expect(got.cross).toBe(0);
   });
 
-  it('since FW2 a 3801 is written for a weekly employee; a frequency change to weekly is allowed with a vehicle and with a 3801', async () => {
+  it('a 3801 stays refused on a weekly employee and writes nothing; a frequency change to weekly is allowed with a vehicle, refused with a 3801', async () => {
     const got = await twoRunsInMonth(pool, A, async (cl) => { c = cl; }, async () => {
       const a = await seedWeekly(c, A);
       const loanBenefit = await component(A, 'Loan benefit', '3801');
@@ -117,7 +117,7 @@ describe('FW1: weekly and fortnightly lines cost fringe benefits', () => {
       const before = await rows();
       const assign = await refused(assignComponentToEmployee(A.company, a.big, loanBenefit, 100, '2026-06-01', undefined, true, actor(A)));
       const after = await rows();
-      // A monthly employee of tenant A with a vehicle moves to weekly; so does another with a 3801 row (FW2).
+      // A monthly employee of tenant A with a vehicle moves to weekly; another with a 3801 row is refused.
       const m1 = String((await c.query(`INSERT INTO payroll_employees (company_id, employee_number, first_name, last_name, start_date, date_of_birth, tax_number, pay_frequency)
         VALUES ($1, 'FW1-M1', 'Mia', 'Car', '2020-01-01', '1985-01-01', '0123456789', 'monthly') RETURNING id`, [A.company])).rows[0].id);
       const m2 = String((await c.query(`INSERT INTO payroll_employees (company_id, employee_number, first_name, last_name, start_date, date_of_birth, tax_number, pay_frequency)
@@ -130,11 +130,11 @@ describe('FW1: weekly and fortnightly lines cost fringe benefits', () => {
         .reduce((o: Record<string, string>, r: { id: string; pay_frequency: string }) => ({ ...o, [r.id === m1 ? 'm1' : 'm2']: r.pay_frequency }), {});
       return { assign, before, after, moved, kept, freq };
     });
-    expect(got.assign).toBe('written');
-    expect(got.after).toBe(got.before + 1);
+    expect(got.assign).toMatch(/FQC-BIG.*weekly.*3801/);
+    expect(got.after).toBe(got.before);
     expect(got.moved).toBe('written');
-    expect(got.kept).toBe('written');
-    expect(got.freq).toEqual({ m1: 'weekly', m2: 'weekly' });
+    expect(got.kept).toMatch(/3801 loan benefit/);
+    expect(got.freq).toEqual({ m1: 'weekly', m2: 'monthly' });
   });
 
   it('a vehicle change is judged against a paid weekly run\'s own days: after it, allowed; inside it, refused naming the run, no row written', async () => {
