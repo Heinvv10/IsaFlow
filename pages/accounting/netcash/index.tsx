@@ -144,7 +144,7 @@ export default function NetcashSubmissionsPage() {
             <p className="text-sm mt-1">Submit an EFT batch from Supplier Payments to see it here.</p>
           </div>
         ) : (
-          <div className="bg-[var(--ff-surface-primary)] border border-[var(--ff-border-primary)] rounded-xl overflow-hidden">
+          <div className="bg-[var(--ff-surface-primary)] border border-[var(--ff-border-primary)] rounded-xl overflow-hidden max-lg:overflow-x-auto">
             <table className="w-full text-sm">
               <thead>
                 <tr className="border-b border-[var(--ff-border-primary)] bg-[var(--ff-bg-secondary)]">
