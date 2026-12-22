@@ -27,7 +27,7 @@ const settle = (p: Promise<unknown>) => p.then(() => 'ACCEPTED', (e: { name?: st
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const newAccount = async (name: string, type: 'expense' | 'revenue' = 'expense') => String((await one(sql`INSERT INTO gl_accounts
     (company_id, account_code, account_name, account_type, account_subtype, normal_balance, is_active, level)
-  VALUES (${z.f.fx.companyId}::UUID, ${`69${randomUUID().slice(0, 4)}`}, ${name}, ${type},
+  VALUES (${z.f.fx.companyId}::UUID, ${`69${randomUUID().slice(0, 8)}`}, ${name}, ${type},
     ${type === 'revenue' ? 'operating_revenue' : 'operating_expense'}, ${type === 'revenue' ? 'credit' : 'debit'}, true, 3)
   RETURNING id`)).id);
 const waits = async () => ((await sql`SELECT query AS q FROM pg_stat_activity
