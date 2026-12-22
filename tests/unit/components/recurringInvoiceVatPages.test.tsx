@@ -143,4 +143,47 @@ describe('edit recurring invoice', () => {
     await submit(/Save Changes/);
     expect((await sentWith('PUT')).description).toBe('');
   });
+
+  it('a LEGACY 14% template shows its STORED figures (R285.00, VAT 14%) and says so; the untouched save keeps it', async () => {
+    template = { ...base, amountsAre: null, taxRate: 14, subtotal: 250, taxAmount: 35, totalAmount: 285,
+      lineItems: [{ description: 'Retainer', quantity: 1, unitPrice: 200 }, { description: 'Hosting', quantity: 1, unitPrice: 50 }] };
+    await open();
+    const totals = screen.getByRole('region', { name: 'Invoice totals' });
+    expect(within(totals).getByText('VAT (14%)')).toBeTruthy();
+    expect(totals.textContent?.replace(/\s/g, '')).toContain('R285.00');
+    expect(totals.textContent?.replace(/\s/g, '')).not.toContain('R287.50');
+    expect(screen.getByText(/keeps its stored figures \(total R\s?285\.00\) when saved/)).toBeTruthy();
+    await submit(/Save Changes/);
+    expect((await sentWith('PUT')).lineItems.map((l) => l.vatType)).toEqual([undefined, undefined]);
+  });
+
+  it('once a line changes, the page shows the re-priced figures and no kept notice', async () => {
+    template = { ...base, amountsAre: null, taxRate: 14, subtotal: 250, taxAmount: 35, totalAmount: 285,
+      lineItems: [{ description: 'Retainer', quantity: 1, unitPrice: 200 }, { description: 'Hosting', quantity: 1, unitPrice: 50 }] };
+    await open();
+    fireEvent.change(screen.getByLabelText('Unit price, line 2'), { target: { value: '60' } });
+    await waitFor(() => expect(screen.queryByText(/keeps its stored figures/)).toBeNull());
+    expect(screen.getByRole('region', { name: 'Invoice totals' }).textContent?.replace(/\s/g, '')).toContain('R299.00');
+  });
+
+  it('a legacy 15% template of a company no longer registered: an untouched save sends no taxRate (kept at 15%), stored figures shown', async () => {
+    template = { ...base, amountsAre: null, taxRate: 15, subtotal: 1000, taxAmount: 150, totalAmount: 1150, lineItems: [{ description: 'Retainer', quantity: 1, unitPrice: 1000 }] };
+    page(<EditRecurringInvoicePage />, 'none');
+    await screen.findByDisplayValue('Retainer');
+    expect(screen.getByRole('region', { name: 'Invoice totals' }).textContent?.replace(/\s/g, '')).toContain('R1150.00');
+    await submit(/Save Changes/);
+    const b = await sentWith('PUT');
+    expect('taxRate' in b).toBe(false);
+    expect(b.lineItems[0]!.vatType).toBeUndefined();
+  });
+
+  it('a save that adds no line is not held while the customer\'s VAT default is still being read', async () => {
+    template = { ...base, amountsAre: 'exclusive', taxRate: 15, subtotal: 10, taxAmount: 1.5, totalAmount: 11.5,
+      lineItems: [{ description: 'Retainer', quantity: 1, unitPrice: 10, vatType: 'standard', amount: 10, taxAmount: 1.5, taxRate: 15 }] };
+    const real = vi.mocked(apiFetch).getMockImplementation()!;
+    vi.mocked(apiFetch).mockImplementation(async (url, init) => (/customers\?id=/.test(String(url)) ? new Promise<Response>(() => undefined) : real(url, init)));
+    await open();
+    await submit(/Save Changes/);
+    expect((await sentWith('PUT')).lineItems[0]).toMatchObject({ vatType: 'standard' });
+  });
 });

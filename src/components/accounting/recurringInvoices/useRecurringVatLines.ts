@@ -2,7 +2,8 @@
  * The per-line VAT state both recurring invoice pages (new, edit) share: the lines, the "Amounts are" mode, each line's
  * resolved VAT type (the customer's default chain, read from the customer's OWN record: useCustomerLookup) and the mode
  * switch (useTaxModeSwitch: No VAT for a company not registered for VAT). A new line that would follow a customer default
- * that could not be read shows no type ("Choose…") and holds Save (recurringFormVat.followsUnknownDefault).
+ * that could not be read shows no type ("Choose…") and holds Save (recurringFormVat.followsUnknownDefault); while the
+ * default is being read, Save waits only if such a line exists.
  */
 import { useCustomerLookup } from '@/components/accounting/customer-invoices/useCustomerLookup';
 import { lineVatTypes } from '@/components/accounting/customer-invoices/formVat';
@@ -17,6 +18,9 @@ export function useRecurringVatLines(a: { clientId: string; date: string; lines:
   const customerVat = lookup.defaults?.known ? lookup.defaults.vatType : null;
   const types = lineVatTypes(a.lines, customerVat).map((t, i) => (followsUnknownDefault(a.lines[i]!, defaultUnknown) ? null : t));
   const modeSwitch = useTaxModeSwitch({ lines: a.lines, setLines: a.setLines, taxMode: a.taxMode, setTaxMode: a.setTaxMode, types, date: a.date });
-  return { types, modeSwitch, mode: modeSwitch.vatMode, customerVat, defaultUnknown, pending: lookup.pending };
+  // Save waits for the customer's default only when a line would follow it: a NEW line with no type of its own (a saved
+  // line always carries one), so a save that adds no line is never held up by the lookup.
+  const pending = lookup.pending && a.lines.some((l) => l.vatType === undefined && !l.stored);
+  return { types, modeSwitch, mode: modeSwitch.vatMode, customerVat, defaultUnknown, pending };
 }
 

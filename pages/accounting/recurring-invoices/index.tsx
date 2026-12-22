@@ -12,6 +12,7 @@ import { log } from '@/lib/logger';
 import { localISODate } from '@/lib/dateUtils';
 import { formatMoney } from '@/lib/money/formatMoney';
 import { formatDisplayDate } from '@/utils/dateFormat';
+import { runErrorLines } from '@/components/accounting/recurringInvoices/runErrors';
 
 interface RecurringInvoice {
   id: string; templateName: string; clientId: string; clientName?: string;
@@ -154,7 +155,13 @@ export default function RecurringInvoicesPage() {
           )}
           {runResult && (
             <div className={`flex items-start justify-between gap-2 p-3 rounded-xl border text-sm ${runResult.errors.length > 0 ? 'bg-amber-50 dark:bg-amber-900/20 border-amber-200 dark:border-amber-800 text-amber-700 dark:text-amber-400' : 'bg-emerald-50 dark:bg-emerald-900/20 border-emerald-200 dark:border-emerald-800 text-emerald-700 dark:text-emerald-400'}`}>
-              <span className="flex items-center gap-2"><CheckCircle className="h-4 w-4 flex-shrink-0 mt-0.5" />{runResult.generated} invoice{runResult.generated !== 1 ? 's' : ''} generated{runResult.held_for_approval?.length ? ` — ${runResult.held_for_approval.length} held for approval` : ''}{runResult.errors.length > 0 ? ` (${runResult.errors.length} errors)` : ''}{runResult.remaining ? ' — batch cap reached, more due invoices remain: run again to continue' : ''}</span>
+              <div className="min-w-0 space-y-1">
+                <span className="flex items-center gap-2"><CheckCircle className="h-4 w-4 flex-shrink-0 mt-0.5" />{runResult.generated} invoice{runResult.generated !== 1 ? 's' : ''} generated{runResult.held_for_approval?.length ? ` — ${runResult.held_for_approval.length} held for approval` : ''}{runResult.errors.length > 0 ? ` (${runResult.errors.length} errors)` : ''}{runResult.remaining ? ' — batch cap reached, more due invoices remain: run again to continue' : ''}</span>
+                {/* Each refused template by name, with the route's own words (why it did not run). */}
+                {runResult.errors.length > 0 && (
+                  <ul className="list-disc pl-6 space-y-0.5 break-words">{runErrorLines(runResult.errors, items).map((m, i) => <li key={i}>{m}</li>)}</ul>
+                )}
+              </div>
               <button onClick={() => setRunResult(null)}><X className="h-4 w-4" /></button>
             </div>
           )}

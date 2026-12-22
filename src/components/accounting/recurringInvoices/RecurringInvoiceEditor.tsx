@@ -19,7 +19,7 @@ import { useDateGate } from '@/hooks/useDateGate';
 import { datePayload, endBeforeNextRefused } from './recurringEditDates';
 import { useRecurringTemplateLoad } from './useRecurringTemplateLoad';
 import { useRecurringVatLines } from './useRecurringVatLines';
-import { keptFiguresNotice, templateLinesBody } from './recurringFormVat';
+import { keptFigures, templateLinesBody } from './recurringFormVat';
 
 interface Customer { id: string; name?: string; company_name?: string }
 
@@ -46,7 +46,7 @@ export function RecurringInvoiceEditor({ id }: { id: string }) {
   const { form, setForm, lines, setLines, taxMode, setTaxMode, original, loading, loaded, loadError, loadedDates } = useRecurringTemplateLoad(id);
   const vat = useRecurringVatLines({ clientId: form.clientId, date: form.nextRunDate, lines, setLines, taxMode, setTaxMode });
   const built = templateLinesBody(lines, vat.mode, vat.types, form.nextRunDate, { loaded: original.current, defaultUnknown: vat.defaultUnknown });
-  const notice = keptFiguresNotice({ date: form.nextRunDate, loaded: original.current.lines, lines, loadedMode: original.current.mode, mode: vat.mode });
+  const kept = keptFigures({ loaded: original.current, lines, mode: vat.mode, types: vat.types, date: form.nextRunDate });
 
   useEffect(() => {
     apiFetch('/api/accounting/customers')
@@ -220,7 +220,7 @@ export function RecurringInvoiceEditor({ id }: { id: string }) {
 
         {/* Line Items */}
         <LineItemsSection lines={lines} setLines={setLines} types={vat.types} mode={vat.mode} modeSwitch={vat.modeSwitch}
-          date={form.nextRunDate} customerVat={vat.customerVat} defaultUnknown={vat.defaultUnknown} notice={notice} />
+          date={form.nextRunDate} customerVat={vat.customerVat} defaultUnknown={vat.defaultUnknown} kept={kept} />
 
         {/* Actions */}
         <div className="flex justify-end gap-3 pb-8">

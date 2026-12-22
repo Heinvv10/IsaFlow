@@ -9,7 +9,7 @@ import { apiFetch, assertOk, apiErrorMessage } from '@/lib/apiFetch';
 import { log } from '@/lib/logger';
 import type { TaxMode } from '@/components/accounting/customer-invoices/taxMode';
 import type { EditDates } from './recurringEditDates';
-import { blankTemplateLine, loadedAmountsAre, templateFormLines, type TemplateFormLine } from './recurringFormVat';
+import { blankTemplateLine, loadedTemplate, type LoadedTemplate, type TemplateFormLine } from './recurringFormVat';
 
 export interface TemplateForm {
   templateName: string;
@@ -35,7 +35,7 @@ export function useRecurringTemplateLoad(id: string) {
   const [form, setForm] = useState<TemplateForm>(INITIAL_FORM);
   const [lines, setLines] = useState<TemplateFormLine[]>(() => [blankTemplateLine()]);
   const [taxMode, setTaxMode] = useState<TaxMode>('exclusive');
-  const original = useRef<{ lines: TemplateFormLine[]; mode: TaxMode; legacy: boolean }>({ lines: [], mode: 'exclusive', legacy: false });
+  const original = useRef<LoadedTemplate | undefined>(undefined);
   const [loading, setLoading] = useState(true);
   const [loaded, setLoaded] = useState(false);
   const [loadError, setLoadError] = useState('');
@@ -51,9 +51,8 @@ export function useRecurringTemplateLoad(id: string) {
         if (cancelled) return;
         const found = json.data?.items?.find(i => i.id === id);
         if (!found) { setLoadError('Recurring invoice not found'); return; }
-        const rows = templateFormLines(found);
-        const amountsAre = loadedAmountsAre(found);
-        const mode: TaxMode = amountsAre === 'inclusive' ? 'inclusive' : 'exclusive';
+        const loadedT = loadedTemplate(found);
+        const rows = loadedT.lines;
         loadedDates.current = {
           nextRunDate: day(found.nextRunDate ?? found.next_run_date),
           endDate: day(found.endDate ?? found.end_date),
@@ -66,8 +65,8 @@ export function useRecurringTemplateLoad(id: string) {
           description: String(found.description ?? ''),
         });
         if (rows.length > 0) setLines(rows);
-        setTaxMode(mode);
-        original.current = { lines: rows, mode, legacy: amountsAre === null };
+        setTaxMode(loadedT.mode);
+        original.current = rows.length > 0 ? loadedT : undefined;
         setLoaded(true);
       })
       .catch(err => {

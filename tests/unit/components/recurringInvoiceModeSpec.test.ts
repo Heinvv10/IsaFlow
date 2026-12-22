@@ -9,7 +9,7 @@ import { priceInvoiceVat } from '@/modules/accounting/services/ar/invoiceLineVat
 import type { TaxMode } from '@/components/accounting/customer-invoices/taxMode';
 import type { DocumentLineVatType } from '@/modules/accounting/services/ar/invoiceLineVatTypes';
 import {
-  blankTemplateLine, followsUnknownDefault, keptFiguresNotice, templateFormLines, templateLinesBody, type TemplateFormLine,
+  blankTemplateLine, followsUnknownDefault, keptFigures, loadedTemplate, templateFormLines, templateLinesBody, type TemplateFormLine,
 } from '@/components/accounting/recurringInvoices/recurringFormVat';
 
 const DATE = '2026-12-01';
@@ -59,40 +59,74 @@ describe('the body per mode', () => {
 });
 
 describe('an edit', () => {
-  const legacyRow = { amountsAre: null, taxRate: 14, lineItems: [{ description: 'Retainer', quantity: 1, unitPrice: 1000 }] };
-  const typedRow = { amountsAre: 'exclusive', taxRate: 14, lineItems: [{ description: 'Old', quantity: 1, unitPrice: 100, vatType: 'standard', amount: 100, taxAmount: 14, taxRate: 14 }] };
+  const legacyRow = { amountsAre: null, taxRate: 14, subtotal: 1000, taxAmount: 140, totalAmount: 1140, lineItems: [{ description: 'Retainer', quantity: 1, unitPrice: 1000 }] };
+  const typedRow = { amountsAre: 'exclusive', taxRate: 14, subtotal: 100, taxAmount: 14, totalAmount: 114,
+    lineItems: [{ description: 'Old', quantity: 1, unitPrice: 100, vatType: 'standard', amount: 100, taxAmount: 14, taxRate: 14 }] };
+  const noVatRow = { amountsAre: 'exclusive', taxRate: 0, subtotal: 30, taxAmount: 0, totalAmount: 30, lineItems: [{ description: 'Fee', quantity: 3, unitPrice: 10 }] };
+  const edit = (row: Record<string, unknown>, change: (l: TemplateFormLine[]) => TemplateFormLine[] = (l) => l, mode?: TaxMode) => {
+    const loaded = loadedTemplate(row);
+    return body(change(loaded.lines), mode ?? loaded.mode, { loaded });
+  };
 
-  it('loads a legacy line as the type its rate reads as, and a typed line with its own type and rate', () => {
+  it('loads a legacy or no-VAT line as the type its rate reads as, and a typed line with its own type and rate', () => {
     expect(templateFormLines(legacyRow)[0]).toMatchObject({ vatType: 'standard', legacyType: 'standard', stored: true });
     expect(templateFormLines({ ...legacyRow, taxRate: 0 })[0]).toMatchObject({ vatType: 'zero_rated', legacyType: 'zero_rated' });
+    expect(templateFormLines(noVatRow)[0]).toMatchObject({ vatType: 'zero_rated', legacyType: 'zero_rated', stored: true });
     expect(templateFormLines(typedRow)[0]).toMatchObject({ vatType: 'standard', storedRate: 14, stored: true });
     expect(templateFormLines(typedRow)[0]!.legacyType).toBeUndefined();
+    expect(loadedTemplate(legacyRow)).toMatchObject({ untyped: true, noVat: false, mode: 'exclusive', figures: { subtotal: 1000, tax: 140, total: 1140, rate: 14 } });
+    expect(loadedTemplate(noVatRow)).toMatchObject({ untyped: true, noVat: true });
+    expect(loadedTemplate(typedRow)).toMatchObject({ untyped: false, noVat: false });
   });
 
-  it('a LEGACY template left as loaded is sent with no types (the server keeps it as stored); any change sends every type', () => {
-    const loaded = templateFormLines(legacyRow);
-    const opts = { loaded: { lines: loaded, mode: 'exclusive' as TaxMode, legacy: true } };
-    expect(body(loaded, 'exclusive', opts).lineItems).toEqual([{ description: 'Retainer', quantity: 1, unitPrice: 1000, lineNo: 1 }]);
-    const changed = [{ ...loaded[0]!, unitPrice: 900 }];
-    expect(body(changed, 'exclusive', opts).lineItems[0]!.vatType).toBe('standard');
-    const retyped = [{ ...loaded[0]!, vatType: 'exempt' }];
-    expect(body(retyped, 'exclusive', opts).lineItems[0]!.vatType).toBe('exempt');
-    expect(body(loaded, 'inclusive', opts).lineItems[0]!.vatType).toBe('standard');
-    expect(body([...loaded, line('More', 1, 5, 'standard')], 'exclusive', opts).lineItems.map((l) => l.vatType)).toEqual(['standard', 'standard']);
+  it('an untyped template left as loaded is sent with no types and no taxRate, whatever the mode (the server keeps it)', () => {
+    const plain = [{ description: 'Retainer', quantity: 1, unitPrice: 1000, lineNo: 1 }];
+    expect(edit(legacyRow)).toEqual({ amountsAre: 'exclusive', lineItems: plain });
+    // The company is no longer registered: a name-only save must not re-price a 14% template to 0%.
+    expect(edit(legacyRow, undefined, 'none')).toEqual({ amountsAre: 'exclusive', lineItems: plain });
+    // A no-VAT template of a company now registered: a name-only save must not re-price it to 15%.
+    expect(edit(noVatRow)).toEqual({ amountsAre: 'exclusive', lineItems: [{ description: 'Fee', quantity: 3, unitPrice: 10, lineNo: 1 }] });
   });
 
-  it('a TYPED template is always sent with its types', () => {
-    const loaded = templateFormLines(typedRow);
-    expect(body(loaded, 'exclusive', { loaded: { lines: loaded, mode: 'exclusive', legacy: false } }).lineItems[0]!.vatType).toBe('standard');
+  it('any change to an untyped template sends every type (or, not registered, taxRate 0)', () => {
+    expect(edit(legacyRow, (l) => [{ ...l[0]!, unitPrice: 900 }]).lineItems[0]!.vatType).toBe('standard');
+    expect(edit(legacyRow, (l) => [{ ...l[0]!, vatType: 'exempt' }]).lineItems[0]!.vatType).toBe('exempt');
+    expect(edit(legacyRow, undefined, 'inclusive').lineItems[0]!.vatType).toBe('standard');
+    expect(edit(legacyRow, (l) => [...l, line('More', 1, 5, 'standard')]).lineItems.map((x) => x.vatType)).toEqual(['standard', 'standard']);
+    expect(edit(legacyRow, (l) => [{ ...l[0]!, unitPrice: 900 }], 'none')).toMatchObject({ taxRate: 0 });
   });
 
-  it('says the stored figures are kept when an unchanged typed template shows another rate; nothing otherwise', () => {
-    const loaded = templateFormLines(typedRow);
-    const notice = (lines: TemplateFormLine[], mode: TaxMode = 'exclusive') => keptFiguresNotice({ date: DATE, loaded, lines, loadedMode: 'exclusive', mode });
-    expect(notice(loaded)).toMatch(/keeps its stored figures at 14% VAT/);
-    expect(notice([{ ...loaded[0]!, unitPrice: 50 }])).toBeNull();
-    expect(notice(loaded, 'inclusive')).toBeNull();
-    expect(keptFiguresNotice({ date: DATE, loaded: templateFormLines(legacyRow), lines: templateFormLines(legacyRow), loadedMode: 'exclusive', mode: 'exclusive' })).toBeNull();
+  it('a TYPED template is sent with its types; left as loaded while not registered, with its stored types and mode', () => {
+    expect(edit(typedRow).lineItems[0]!.vatType).toBe('standard');
+    const incl = { ...typedRow, amountsAre: 'inclusive' };
+    expect(edit(incl, undefined, 'none')).toEqual({ amountsAre: 'inclusive', lineItems: [{ description: 'Old', quantity: 1, unitPrice: 100, lineNo: 1, vatType: 'standard' }] });
+  });
+
+  it('a saved line with no description is refused by name, never silently dropped; a new blank line is still dropped', () => {
+    const blankSaved = { ...legacyRow, lineItems: [...legacyRow.lineItems, { description: '', quantity: 1, unitPrice: 0 }] };
+    const loaded = loadedTemplate(blankSaved);
+    expect(templateLinesBody(loaded.lines, 'exclusive', lineVatTypes(loaded.lines, null), DATE, { loaded }))
+      .toEqual({ problem: 'Line 2 was saved without a description: give it one, or remove the line.' });
+    expect(edit(legacyRow, (l) => [...l, blankTemplateLine()]).lineItems).toHaveLength(1);
+  });
+
+  it('an untouched template whose shown totals differ shows its STORED figures and says so; a changed one does not', () => {
+    const two = { amountsAre: null, taxRate: 14, subtotal: 250, taxAmount: 35, totalAmount: 285,
+      lineItems: [{ description: 'Retainer', quantity: 1, unitPrice: 200 }, { description: 'Hosting', quantity: 1, unitPrice: 50 }] };
+    const at = (row: Record<string, unknown>, change: (l: TemplateFormLine[]) => TemplateFormLine[] = (l) => l, mode?: TaxMode) => {
+      const loaded = loadedTemplate(row);
+      const lines = change(loaded.lines);
+      const m = mode ?? loaded.mode;
+      return keptFigures({ loaded, lines, mode: m, types: lineVatTypes(lines, null), date: DATE });
+    };
+    const kept = at(two);
+    expect(kept?.figures).toEqual({ subtotal: 250, tax: 35, total: 285, vatLabel: 'VAT (14%)' });
+    expect(kept?.notice).toMatch(/keeps its stored figures \(total R\s?285\.00\) when saved/);
+    expect(at(two, (l) => [{ ...l[0]!, unitPrice: 300 }])).toBeNull();
+    expect(at(typedRow)?.figures.total).toBe(114);
+    expect(at({ ...legacyRow, taxRate: 15, taxAmount: 150, totalAmount: 1150 })).toBeNull(); // shown = stored: nothing to say
+    expect(at({ ...legacyRow, taxRate: 15, taxAmount: 150, totalAmount: 1150 }, undefined, 'none')?.figures.total).toBe(1150);
+    expect(at(noVatRow)?.notice).toMatch(/saved without VAT.*will not run until/);
   });
 });
 

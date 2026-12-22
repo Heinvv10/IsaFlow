@@ -32,10 +32,12 @@ interface Props<L extends VatFormLine> {
   customerVat: string | null;
   /** The table's accessible name ("Quote line items"). */
   label: string;
+  /** Figures to show INSTEAD of the lines priced at `date`: a saved document an untouched save keeps as stored (recurringFormVat.keptFigures). */
+  storedTotals?: { subtotal: number; tax: number; total: number; vatLabel: string };
 }
 
-export function VatLineGrid<L extends VatFormLine>({ lines, setLines, blank, types, mode, modeSwitch, date, customerVat, label }: Props<L>) {
-  const { subtotal, tax, total } = formTotals(lines, types, mode, date);
+export function VatLineGrid<L extends VatFormLine>({ lines, setLines, blank, types, mode, modeSwitch, date, customerVat, label, storedTotals }: Props<L>) {
+  const { subtotal, tax, total } = storedTotals ?? formTotals(lines, types, mode, date);
   const update = (key: string, patch: Partial<L>) => setLines((ls) => ls.map((l) => (l.key === key ? { ...l, ...patch } : l)));
   const showVat = mode !== 'none';
   return (
@@ -76,7 +78,8 @@ export function VatLineGrid<L extends VatFormLine>({ lines, setLines, blank, typ
         </tbody>
       </table>
       </div>
-      <InvoiceTotals subtotal={subtotal} tax={tax} total={total} currencyCode="ZAR" byType={formVatByType(lines, types, mode, date)} date={date} />
+      <InvoiceTotals subtotal={subtotal} tax={tax} total={total} currencyCode="ZAR" date={date}
+        byType={storedTotals ? [{ type: 'standard', net: subtotal, vat: tax }] : formVatByType(lines, types, mode, date)} vatLabel={storedTotals?.vatLabel} />
     </div>
   );
 }
