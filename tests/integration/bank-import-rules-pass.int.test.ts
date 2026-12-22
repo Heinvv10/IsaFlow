@@ -19,7 +19,10 @@ const tokens: Record<string, string> = {};
 let user = '';
 
 beforeAll(async () => { user = await createUser(pool, tokens); });
-afterAll(async () => { await cleanupBankControlsA(pool, companies, [user]); });
+afterAll(async () => {
+  await pool.query('DELETE FROM supplier_coding_history WHERE company_id = ANY($1)', [companies]);
+  await cleanupBankControlsA(pool, companies, [user]);
+});
 
 async function company(): Promise<BankCompany> {
   const f = await bankCompany(pool, [[user, 'admin']], companies);
@@ -46,7 +49,7 @@ async function upload(f: BankCompany, content: string, fileType: 'csv' | 'qif' =
 /** `<description>: posted | suggested | untouched`, for every line of the company. */
 async function lines(f: BankCompany): Promise<string[]> {
   const { rows } = await pool.query(
-    `SELECT description || ': ' || CASE WHEN matched_journal_line_id IS NOT NULL THEN 'posted'
+    `SELECT description || ': ' || CASE WHEN matched_journal_line_id IS NOT NULL OR provisional_je_id IS NOT NULL THEN 'posted' -- the auto-post's is provisional
        WHEN suggested_gl_account_id IS NOT NULL THEN 'suggested' ELSE 'untouched' END AS line
      FROM bank_transactions WHERE company_id = $1 ORDER BY description`, [f.c]);
   return (rows as { line: string }[]).map((r) => r.line);
@@ -67,6 +70,24 @@ describe('the rules pass after a statement upload', () => {
     expect(await lines(f)).toEqual(sorted(waiting('A'), done('B')));
     await inRequest(pool, user, f.c, () => applyRules(f.c, f.bank, user));
     expect(await lines(f)).toEqual(sorted(done('A'), done('B')));
+  });
+
+  it('leaves a file with no verdict to a person with auto-posting on, also after a later checked upload', async () => {
+    const f = await bankCompany(pool, [[user, 'admin']], companies);
+    await pool.query(`INSERT INTO bank_auto_post_settings(company_id, enabled, min_confidence, amount_cap, llm_enabled,
+      llm_min_confidence, llm_amount_cap, updated_at) VALUES ($1, true, 0.50, 0, false, 0.95, 2000, NOW())`, [f.c]);
+    const { rows: [supplier] } = await pool.query("INSERT INTO suppliers(company_id,name) VALUES($1,'Acmeprov Holdings') RETURNING id", [f.c]);
+    await pool.query('INSERT INTO supplier_coding_history(company_id,supplier_id,gl_account_id,posted_by) VALUES($1,$2,$3,$4)',
+      [f.c, supplier.id, f.expA, user]);
+    // Two lines of one day, listed against their balances: imported, nothing posted from it.
+    await upload(f, csv('2026-09-02,Acmeprov Holdings A2,-20.00,970.00', '2026-09-02,Acmeprov Holdings A1,-10.00,990.00',
+      '2026-09-02,Acmeprov Holdings A3,-30.00,940.00'));
+    expect((await lines(f)).filter((l) => l.endsWith('untouched'))).toHaveLength(3);
+    await upload(f, csv('2026-09-10,Acmeprov Holdings B1,-40.00,900.00', '2026-09-11,Acmeprov Holdings B2,-50.00,850.00'));
+    expect(await lines(f)).toEqual([
+      'Acmeprov Holdings A1: untouched', 'Acmeprov Holdings A2: untouched', 'Acmeprov Holdings A3: untouched',
+      'Acmeprov Holdings B1: posted', 'Acmeprov Holdings B2: posted',
+    ]);
   });
 
   it('runs over a QIF upload\'s own lines, as before', async () => {

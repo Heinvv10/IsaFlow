@@ -108,7 +108,7 @@ describe('statement balances on every import batch', () => {
   });
 
   it('(d) an FNB CSV with one balance off by R1 is refused: nothing is stored', async () => {
-    await refusedUpload(fnbCsv('D', '06', { breakBalance: true }), '2026-06-30', 'fnb', /do not add up between line 2 and line 3/);
+    await refusedUpload(fnbCsv('D', '06', { breakBalance: true }), '2026-06-30', 'fnb', /do not add up at line 3\./);
   });
 
   it('(e) agent import, MT940: the printed :60F: opening and :62F: closing, signed', async () => {

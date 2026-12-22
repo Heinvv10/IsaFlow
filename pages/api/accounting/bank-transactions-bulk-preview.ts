@@ -241,6 +241,7 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
     rowHashes,
     sampleTransactions,
     warnings: parseResult.errors.map(e => e.error),
+    notes: parseResult.checkNote ? [parseResult.checkNote] : [],
   });
 }
 

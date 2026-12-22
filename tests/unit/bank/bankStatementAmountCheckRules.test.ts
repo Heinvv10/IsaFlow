@@ -8,7 +8,8 @@ import type { BankFormat } from '@/modules/accounting/types/bank.types';
 import { F, G, H, S1, S2, j } from './bankStatementAmountCheck.cases';
 
 const NOTE = 'The first line could not be checked, because the file has no opening balance.';
-const AGAIN = 'Export the full statement from the bank again and import that file unchanged.';
+const AGAIN = 'Export the full statement from the bank again and import that file unchanged, or import the OFX file from your bank instead.';
+const UNCHECKED = 'The amounts could not be checked against balances, so nothing was posted automatically.';
 const parse = (csv: string, bankFormat: BankFormat = 'standard_bank') => parseStatement({ fileType: 'csv', csvContent: csv, bankFormat });
 const refusal = async (csv: string, format?: BankFormat) => {
   const err = await parse(csv, format).then(() => null, (e: Error) => e);
@@ -50,8 +51,33 @@ describe('lines', () => {
   it('refuses a line outside the ledger dates that carries a time', async () => {
     expect(await refusal(j(G, '2026-12-01,A,-10.00,5000.00', '0001-06-01T00:00:00,B,-10.00,4990.00'), 'generic')).toContain('Line 3');
   });
-  it('refuses a short dated line after the header', async () => {
-    expect(await refusal(j(H, S1, '02/12/2026,B', S2))).toContain('Line 3');
+  it('reports a dated line with no amount and no balance, stores the rest and posts nothing', async () => {
+    const parsed = await parse(j(H, S1, '02/12/2026,B', S2));
+    expect([parsed.transactions.length, parsed.unchecked, parsed.errors.map((e) => e.row)]).toEqual([2, true, [3]]);
+  });
+  it('stores no line for a Nedbank line with no amount and no balance', async () => {
+    const parsed = await parse(j('Transaction Date,Value Date,Transaction Description,Debit Amount,Credit Amount,Balance',
+      '2026-12-01,2026-12-01,A,100.00,,4900.00', '2026-12-02,2026-12-02,Note,-,-,'), 'nedbank');
+    expect([parsed.transactions.map((t) => t.amount), parsed.errors]).toEqual([[-100], [{ row: 3, error: 'No amount' }]]);
+  });
+  it('refuses a file in which no line has an amount', async () => {
+    const err = await parse(j('Transaction Date,Value Date,Transaction Description,Debit Amount,Credit Amount,Balance', '2026-12-02,2026-12-02,Note,,,'), 'nedbank')
+      .then(() => null, (e: Error) => e);
+    expect(err?.message).toContain('No line in this file has an amount.');
+  });
+  it('counts the blank lines on top in the line it names', async () => {
+    expect(await refusal(j('', '', H, '01/12/2026,Rent,1,234.50,,5000.00'))).toContain('Line 4');
+  });
+  it('names the line on the day that does not join, not a reordered day before it', async () => {
+    const csv = j(G, '2026-12-01,A,-10,990', '2026-12-02,C,-30,940', '2026-12-02,B,-20,970', '2026-12-03,D,-10,500');
+    expect(await refusal(csv, 'generic')).toContain('at line 5.');
+  });
+  it('says a file seems to hold more than one account', async () => {
+    const csv = j('Account number,20111111', G, '2026-12-01,A,-10.00,990.00', '2026-12-02,B,-10.00,980.00',
+      'Account number,20222222', G, '2026-12-01,C,-10.00,4990.00', '2026-12-02,D,-10.00,4980.00');
+    const err = await parse(csv, 'generic').then(() => null, (e: Error) => e);
+    expect(err?.name).toBe('StatementNotImportableError');
+    expect(err!.message).toContain('more than one account');
   });
   it('refuses a money line it cannot date', async () => {
     expect(await refusal(j(G, '2026-12-01,A,100.00,1100.00', '31/31/2026,B,100.00,1200.00'), 'generic')).toContain('Line 3');
@@ -67,25 +93,22 @@ describe('balances', () => {
     }
     await refusal(opening('6000.00'));
   });
+  it('has nothing to say about the first line when an opening balance line holds it', async () => {
+    const parsed = await parse(j(H, 'Opening balance,,,,5000.00', S1, S2));
+    expect([parsed.unchecked, parsed.checkNote]).toEqual([undefined, undefined]);
+  });
   it('says the first line was not checked when the file has no opening balance', async () => {
     expect((await parse(j(H, S1, S2))).checkNote).toBe(NOTE);
   });
-  it('says nothing about the first line of a file it cannot check at all', async () => {
+  it('says nothing was posted, not which line, for a file it cannot check at all', async () => {
     const parsed = await parse(j(H, S1));
-    expect([parsed.unchecked, parsed.checkNote]).toEqual([true, undefined]);
+    expect([parsed.unchecked, parsed.checkNote]).toEqual([true, UNCHECKED]);
   });
-  it('names the two lines that do not join', async () => {
-    expect(await refusal(j(H, S1, '02/12/2026,B,,250.00,9000.00'))).toContain('between line 2 and line 3');
+  it('names the first line that does not follow', async () => {
+    expect(await refusal(j(H, S1, '02/12/2026,B,,250.00,9000.00'))).toContain('do not add up at line 3.');
   });
-  it('refuses balances that close two separate loops', async () => {
-    await refusal(j(G, '2026-12-01,A,100.00,1100.00', '2026-12-01,B,-100.00,1000.00', '2026-12-01,C,5.00,505.00', '2026-12-01,D,-5.00,500.00'), 'generic');
-  });
-  it('refuses lines that all start from one balance: joined, but not one path', async () => {
+  it('refuses lines that all start from one balance on different days', async () => {
     await refusal(j(G, '2026-12-01,A,100.00,1100.00', '2026-12-02,B,250.00,1250.00'), 'generic');
-  });
-  it('refuses a balance column that is not where the layout reads it', async () => {
-    const csv = j('Date,Description,Debit,Credit,Charge,Balance', '01/12/2026,A,100.00,,0.00,4900.00', '02/12/2026,B,,250.00,0.00,5150.00');
-    expect(await refusal(csv)).toContain('columns in this file');
   });
   it('tries both orders when every line has the same date', async () => {
     const csv = j(G, '2026-12-01,C,-30.00,940.00', '2026-12-01,B,-20.00,', '2026-12-01,A,-10.00,990.00');
@@ -94,6 +117,9 @@ describe('balances', () => {
   it.each<[string, string, BankFormat]>([
     ['a balance that cannot be read', j(H, S1, '02/12/2026,B,,250.00,5150.00 Cr', '03/12/2026,C,50.00,,5100.00'), 'standard_bank'],
     ['column names it does not know', j('Datum,Omskrywing,Debiet,Krediet,Saldo', S1, S2), 'standard_bank'],
+    ['amount columns it does not know beside a balance it does', j('Date,Description,Out,Into,Balance', S1, S2), 'standard_bank'],
+    ['a balance column that is not where the layout reads it',
+      j('Date,Description,Debit,Credit,Charge,Balance', '01/12/2026,A,100.00,,0.00,4900.00', '02/12/2026,B,,250.00,0.00,5150.00'), 'standard_bank'],
     ['unknown names in the legacy ABSA positions', j('a,b,Description1,d,e,f', '1,2026-12-01,A,,-10.00,990.00', '1,2026-12-02,B,,-10.00,980.00'), 'absa'],
     ['FNB without a header', j('x,y', '2026/12/01,A,-10.00,990.00', '2026/12/02,B,-10.00,980.00'), 'fnb'],
   ])('imports but never auto-posts %s', async (_name, csv, format) => {

@@ -1,6 +1,6 @@
 /**
- * A note from the import (`data.notes`) is shown under its file in a neutral style; the import counts as successful,
- * with no problem toast. Rendered and driven through a real file pick, preview and commit.
+ * A note from the preview or the import (`data.notes`) is shown under its file in a neutral style; the import counts
+ * as successful, with no problem toast. Rendered and driven through a real file pick, preview and commit.
  */
 import { render, screen, fireEvent, waitFor, cleanup } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -52,5 +52,14 @@ describe('bulk import panel: a note on an imported file', () => {
     expect(notify.warning).not.toHaveBeenCalled();
     expect(screen.getByText('Imported 2')).toBeTruthy();
     expect(container.textContent).not.toMatch(/with problems|check below/);
+  });
+
+  it('shows the preview\'s note before anything is imported', async () => {
+    const note = 'The amounts could not be checked against balances, so nothing was posted automatically.';
+    vi.mocked(apiFetch).mockImplementation(async () => ok({ ...preview, notes: [note] }));
+    const { container } = render(<BulkImportPanel />);
+    fireEvent.change(container.querySelector('input[accept]') as HTMLInputElement,
+      { target: { files: [new File(['x'], 'sept.csv', { type: 'text/csv' })] } });
+    expect((await screen.findByText(note)).className).not.toMatch(/rose|amber/);
   });
 });

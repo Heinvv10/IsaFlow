@@ -90,20 +90,20 @@ export function isNoiseRow(fields: string[]): boolean {
 
 /**
  * The header of a fixed-position layout: the last line above the first transaction that says "date" in the date column
- * and names a money column. -1 when there is none.
+ * and names a money column; its first copy, when a page break repeats it. -1 when there is none.
  */
 export function headerLine(lines: string[][], firstTx: number | undefined, dateColumn: number): number {
   for (let i = (firstTx ?? lines.length) - 1; i >= 0; i--) {
     const fields = lines[i]!;
     if (/date/i.test(fields[dateColumn] ?? '')
-      && fields.some((f) => /debit|credit|amount|balance|money (in|out)|withdraw|deposit/i.test(f))) return i;
+      && fields.some((f) => /debit|credit|amount|balance|money (in|out)|withdraw|deposit/i.test(f))) return lines.findIndex((line) => line.join() === fields.join());
   }
   return -1;
 }
 
 // A plain number as SA exports print one: an optional leading sign, digits (optionally grouped by space, NBSP or
-// comma), and an optional decimal part ('.' + 1-2 digits, or ',' + exactly 2, as parseAmount reads it).
-const PLAIN_NUMBER = /^[+-]?(?:\d{1,3}(?:[\s\u00A0,]\d{3})+|\d+)(?:\.\d{1,2}|,\d{2})?$/;
+// comma), and an optional decimal part ('.' + 1-2 digits and any zeros, or ',' + exactly 2, as parseAmount reads it).
+const PLAIN_NUMBER = /^[+-]?[\s\u00A0]*(?:\d{1,3}(?:[\s\u00A0,]\d{3})+|\d+)(?:\.\d{1,2}0*|,\d{2})?$/;
 
 /**
  * A running-balance cell, read strictly (WP1 PR-A review round 2). parseAmount is lenient — parseFloat stops at the
@@ -117,7 +117,7 @@ export function readBalanceCell(result: BankCsvParseResult, fields: string[], in
   if (fields.length <= index) return undefined;
   const raw = fields[index]!;
   const cell = raw.trim().replace(/^["']|["']$/g, '').trim();
-  if (cell === '') return undefined;
+  if (cell === '' || cell === '-') return undefined; // a lone dash is how some exports print an empty cell
   const value = PLAIN_NUMBER.test(cell) ? parseAmount(cell) : null;
   if (value === null) {
     result.balancesUnverifiable ??= `row ${row}: balance "${cell.slice(0, 30)}" is not a plain number`;

@@ -50,6 +50,7 @@ const BAD = `${G}\n2026-12-01,A,-10.00,990.00\n2026-12-02,B,-10.00,500.00`;
 const GOOD = `${G}\n2026-12-01,A,-10.00,990.00\n2026-12-02,B,-10.00,980.00`;
 const UNCHECKED = `${G}\n2026-12-01,A,-10.00,\n2026-12-02,B,-10.00,`;
 const NOTE = 'The first line could not be checked, because the file has no opening balance.';
+const NOT_POSTED = 'The amounts could not be checked against balances, so nothing was posted automatically.';
 type Answer = { statusCode: number; sent: { data: Record<string, never>; error: { message: string } } };
 
 async function post(handler: (req: NextApiRequest, res: NextApiResponse) => unknown, body: Record<string, unknown>): Promise<Answer> {
@@ -67,7 +68,7 @@ async function agentImport(content: string, dryRun = false) {
   const res = await registry.call('import_bank_statement',
     { bank_account_id: A, file_type: 'csv', content, statement_date: '2026-12-31', bank_format: 'generic', idempotency_key: 'k', dry_run: dryRun }, ctx);
   const text = res.content[0]!.text;
-  return { isError: res.isError === true, text, body: res.isError ? null : JSON.parse(text) as { warnings?: string[]; imported: number } };
+  return { isError: res.isError === true, text, body: res.isError ? null : JSON.parse(text) as { warnings?: string[]; notes?: string[]; imported: number } };
 }
 
 function nothingWritten() {
@@ -81,7 +82,7 @@ const options = () => vi.mocked(importParsedTransactions).mock.calls[0]![4] as {
 beforeEach(() => { vi.clearAllMocks(); });
 
 describe('a refused file', () => {
-  const MESSAGE = /do not add up between line 2 and line 3\..*Export the full statement from the bank again/;
+  const MESSAGE = /do not add up at line 3\..*Export the full statement from the bank again.*OFX file/;
   it('bulk preview shows the message and writes nothing', async () => {
     const res = await post(preview, { csvContent: BAD });
     expect(res.sent.data).toMatchObject({ accountMatch: 'parse_error', totalParsed: 0, mismatchReason: expect.stringMatching(MESSAGE) });
@@ -104,13 +105,23 @@ describe('a refused file', () => {
 describe('a file with no verdict', () => {
   it('bulk commit imports it, posts nothing and runs no bank rules', async () => {
     const res = await commitFile(UNCHECKED);
-    expect(res.sent.data).toMatchObject({ status: 'imported', appliedRules: 0, warnings: [], notes: [] });
+    expect(res.sent.data).toMatchObject({ status: 'imported', appliedRules: 0, warnings: [], notes: [NOT_POSTED] });
     expect(options().skipAutoPost).toBe(true);
     expect(applyRulesAfterBulkFile).not.toHaveBeenCalled();
   });
   it('MCP imports it with auto-posting skipped', async () => {
     expect((await agentImport(UNCHECKED)).body!.imported).toBe(2);
     expect(options().skipAutoPost).toBe(true);
+  });
+});
+
+describe('the note in the preview and in MCP for a file with no verdict', () => {
+  it('bulk preview says nothing is posted automatically', async () => {
+    const res = await post(preview, { csvContent: UNCHECKED });
+    expect(res.sent.data).toMatchObject({ warnings: [], notes: [NOT_POSTED] });
+  });
+  it.each([false, true])('MCP (dry run %s) says so in notes', async (dryRun) => {
+    expect((await agentImport(UNCHECKED, dryRun)).body!.notes).toEqual([NOT_POSTED]);
   });
 });
 
@@ -129,9 +140,10 @@ describe('a checked file with no opening balance', () => {
     await commitFile(GOOD);
     expect(applyRulesAfterBulkFile).not.toHaveBeenCalled();
   });
-  it.each([false, true])('MCP (dry run %s) says so in warnings', async (dryRun) => {
+  it.each([false, true])('MCP (dry run %s) says so in notes, with no warning', async (dryRun) => {
     const res = await agentImport(GOOD, dryRun);
-    expect(res.body!.warnings).toEqual([NOTE]);
+    expect(res.body!.notes).toEqual([NOTE]);
+    expect(res.body!.warnings).toBeUndefined();
     if (!dryRun) expect(options().skipAutoPost).toBeFalsy();
   });
 });

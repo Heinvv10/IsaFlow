@@ -12,6 +12,8 @@ export interface BulkPreviewResponse {
   rowHashes: string[];
   sampleTransactions: Array<{ date: string; amount: number; description: string }>;
   warnings: string[];
+  /** What the user should know about the file that is not a problem with it. */
+  notes?: string[];
 }
 
 export interface BulkCommitResponse {

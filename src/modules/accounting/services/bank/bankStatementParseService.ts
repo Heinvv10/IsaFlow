@@ -48,7 +48,7 @@ export async function parseStatement(args: ParseStatementArgs): Promise<BankCsvP
   const parsed = await parseStatementRaw(args);
   // CSV only: throws for a file whose amounts cannot be taken as printed. Here, so every way in gets it before any
   // lock, charge or write, over every line of the file (bankStatementAmountCheck.ts).
-  const raw = { ...parsed, ...checkStatementAmounts(parsed) };
+  const raw = { ...parsed, ...checkStatementAmounts(parsed, args.csvContent) };
   // The file's own balances, from every line it carries: before the ledger window drops any, and before a caller
   // dedupes (bankStatementBalances.ts). Spread through both, so importParsedTransactions receives them.
   // A PDF read by its text parsers can earn 'pdf_read' at most, never 'running_balance' (bankStatementBalances rule 6).

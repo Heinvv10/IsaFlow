@@ -57,8 +57,8 @@ export interface AgentImportResult {
   parseErrors: Array<{ row: number; error: string }>;
   dateRange: { from: string; to: string } | null;
   netTotal: number;
-  /** The amount check's note for the result (BankCsvParseResult.checkNote). */
-  warnings?: string[];
+  /** The amount check's note for the result (BankCsvParseResult.checkNote). Not a problem with the import. */
+  notes?: string[];
 }
 
 /**
@@ -100,7 +100,7 @@ export async function importStatementForAgent(args: AgentImportArgs): Promise<Ag
   });
 
   const parseErrors = parseResult.errors ?? [];
-  const notes = parseResult.checkNote ? { warnings: [parseResult.checkNote] } : {};
+  const notes = parseResult.checkNote ? { notes: [parseResult.checkNote] } : {};
   const empty: AgentImportResult = {
     batchId: null, imported: 0, duplicates: 0, parseErrors, dateRange: null, netTotal: 0, ...notes,
   };

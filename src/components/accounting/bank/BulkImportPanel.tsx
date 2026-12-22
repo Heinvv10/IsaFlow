@@ -163,6 +163,7 @@ export function BulkImportPanel({ initialAccountId }: { initialAccountId?: strin
         totalParsed: data.totalParsed,
         duplicatesVsDb: data.duplicatesVsDb,
         dateRange: data.dateRange,
+        importNotes: data.notes,
         // Stash hashes on a non-rendered field via index by row id.
         ...(data.rowHashes ? { _rowHashes: data.rowHashes } as unknown as Partial<BulkImportRowState> : {}),
       };
