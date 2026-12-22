@@ -88,6 +88,14 @@ export function isNoiseRow(fields: string[]): boolean {
   return first === 'total' || first === 'totals' || first === 'closing balance';
 }
 
+/** A running balance by its header. An available, opening or closing balance is not one. */
+export function isRunningBalanceName(header: string): boolean {
+  return /^(?:(?:running|account|ledger|book) )?(?:balance|saldo)(?: amount)?(?: ?\((?:r|zar)\))?$/i.test(header.replace(/\s+/g, ' '));
+}
+
+/** A line of nothing but commas, quotes and spaces: blank when a header is searched for. */
+export const isBlankCsvLine = (line: string): boolean => /^[\s,"]*$/.test(line);
+
 /** How many non-blank lines from the top a header is looked for in, by format detection and by every parser. */
 export const HEADER_SEARCH_LINES = 6;
 
@@ -95,7 +103,7 @@ export const HEADER_SEARCH_LINES = 6;
 export function headerWindow(lines: string[][]): number[] {
   const window: number[] = [];
   for (let i = 0; i < lines.length && window.length < HEADER_SEARCH_LINES; i++) {
-    if (lines[i]!.length > 1 || lines[i]![0] !== '') window.push(i);
+    if (lines[i]!.some((f) => f !== '')) window.push(i);
   }
   return window;
 }

@@ -141,14 +141,9 @@ export function parseHeaderMappedCsv(
   const needed = Math.max(columns.date, columns.amount, ...columns.descriptions) + 1;
 
   const txLines: number[] = [];
-  const header = lines[headerRow]!;
-  const last = header.length - 1;
-  // An unquoted comma in a last text column: the cells past it belong to it, when a running balance can judge the line.
-  const joinable = mapped !== null && columns.balance !== null
-    && (columns.descriptions.includes(last) || columns.reference === last);
 
   for (let i = headerRow + 1; i < lines.length; i++) {
-    let fields = lines[i]!;
+    const fields = lines[i]!;
     if (isNoiseRow(fields)) continue;
 
     if (fields.length < needed) {
@@ -160,12 +155,6 @@ export function parseHeaderMappedCsv(
     if (!date) {
       result.errors.push({ row: i + 1, error: `Invalid date: ${fields[columns.date]}` });
       continue;
-    }
-
-    if (joinable && fields.slice(header.length).some((c) => c !== '')) {
-      fields = lines[i] = [...fields.slice(0, last), fields.slice(last).join(',')];
-      // An unquoted thousands comma looks the same, so such a file is never taken as checked.
-      result.balancesUnverifiable ??= `row ${i + 1}: more cells than the header names`;
     }
 
     const amount = parseAmount(fields[columns.amount]!);

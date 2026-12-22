@@ -7,22 +7,23 @@
  *  - `unchecked`: there is doubt, so the file is imported and nothing is posted from it;
  *  - otherwise the file is checked. Without an opening line the oldest line is marked `noAutoPost`.
  * The rows it answers with are the rows to store: a dated line with no amount and no description becomes a row error.
+ * A described one must restate the balance before it (the file is then `unchecked`), or the file is refused.
  */
-import { dropResidue, parseAmount } from '../../utils/bankCsvParserUtils';
+import { dropResidue, isRunningBalanceName, parseAmount } from '../../utils/bankCsvParserUtils';
 import { journalDayWindowError } from '../../utils/journalDateWindow';
 import type { BankCsvParseResult, CsvRead } from '../../types/bankParse.types';
 import { StatementNotImportableError } from './bankStatementImportErrors';
 import { toCents } from './bankStatementBalances';
-import { failingDay, noVerdict, walk, type Entry, type Step } from './bankStatementChain';
+import { datesOnlyFall, failingDay, noVerdict, unrestated, walk, type Entry, type Note, type Step } from './bankStatementChain';
 
 const AGAIN = 'Export the full statement from the bank again and import that file unchanged,'
   + ' or import the OFX file from your bank instead.';
 const UNCHECKED_NOTE = 'The amounts could not be checked against balances, so nothing was posted automatically.';
 const TWO_ACCOUNTS = 'This file seems to hold more than one account. Import the statement of one account at a time.';
-const oldestLineNote = (line: number) => `Line ${line} could not be checked, because the file has no opening balance,`
-  + ' so it was not posted automatically.';
+const oldestLineNote = (line: number) => `Line ${line} could not be checked, because the file has no opening balance.`
+  + ' This import does not post it automatically.';
 /** The same note, before anything is imported. */
-export const beforeImport = (note: string) => note.replace(/ was (not )?posted automatically/, ' will $1be posted automatically');
+export const beforeImport = (note: string) => note.replace('nothing was posted', 'nothing will be posted').replace('does not post', 'will not post');
 
 /** A plain number as the parsers read it in full. No part of it can match the same text two ways at length. */
 const PLAIN = /^[+-]?[\s\u00A0]*(?:(?:(?:\d{1,3}(?:[\s\u00A0,]\d{3})+|\d+)(?:\.\d{1,2}0*|,\d{2})?)|\.\d{1,2}0*)$/;
@@ -37,13 +38,17 @@ const MONEYISH = /^[\sRZA$()+.,-]*\d[\d\s.,()+-]*(?:dr|cr)?\.?$/i;
 const DATE_LIKE = /^\d{1,5}([-/.])\d{1,2}\1\d{1,5}$/;
 /** Labels are whole cells: a merchant name that holds one of these words is not one. */
 const TOTAL_LABEL = /^(?:totals?|total (?:debits?|credits?|transactions)):?$/i;
-const BALANCE_LABEL = /^(?:(opening|closing|available) balance|(available) funds|(?:balance )?(brought|carried) forward)\s*:?$/i;
-const SHORT_FORWARD = /^(?:balance )?[bc]\/f$/i;
-/** A running balance by its header. An available, opening or closing balance is not one. */
-const BALANCE_NAME = /^(?:(?:running|account|ledger|book) )?(?:balance|saldo)(?: amount)?(?: ?\((?:r|zar)\))?$/i;
+const OPENING_LABEL = /^(?:(?:statement )?opening balance|opening bal|previous balance|(?:balance |bal )?brought forward|balance b\/f)\s*:?$/i;
+const CLOSING_LABEL = /^(?:closing balance|(?:balance )?carried forward)\s*:?$/i;
+const AVAILABLE_LABEL = /^available (?:balance|funds)\s*:?$/i;
+const SHORT_FORWARD = /^(?:(?:balance )?c\/f|b\/f)$/i;
 const TEXT_NAME = /^(?:description.*|narrative|details|.*ref(?:erence)?(?: no| number)?)?$/i;
 
 const refuse = (what: string): never => { throw new StatementNotImportableError(`${what} ${AGAIN}`); };
+const refuseNoAmount = (line: number): never => {
+  throw new StatementNotImportableError(`Line ${line} has a date and a description but no amount. If it is not a transaction,`
+    + ' delete that line from the file and import it again. Otherwise export the statement from your bank again.');
+};
 const bare = (cell = '') => {
   if (cell.length > LONGEST_FIGURE) return cell;
   const text = cell.replace(/^["']|["']$/g, '').trim();
@@ -52,15 +57,13 @@ const bare = (cell = '') => {
 const fitsFigure = (text: string, pattern: RegExp) => text.length <= LONGEST_FIGURE && pattern.test(text);
 const tooFine = (text: string) => /[1-9]/.test(DECIMALS.exec(text)?.[1]?.slice(2) ?? '');
 const quoted = (text: string) => `"${text.slice(0, 30)}"`;
-const labelOf = (text: string) => {
-  const found = BALANCE_LABEL.exec(text);
-  return (found?.[1] ?? found?.[2] ?? found?.[3])?.toLowerCase();
-};
+const labelOf = (text: string) => (OPENING_LABEL.test(text) ? 'opening' : CLOSING_LABEL.test(text) ? 'closing'
+  : AVAILABLE_LABEL.test(text) ? 'available' : undefined);
 
 /** The column whose header names it as a running balance; null when there is none, or the layout reads another one. */
 function balanceColumn(read: CsvRead): number | null {
   const header = read.lines[read.header] ?? [];
-  const running = (i: number) => BALANCE_NAME.test((header[i] ?? '').replace(/\s+/g, ' '));
+  const running = (i: number) => isRunningBalanceName(header[i] ?? '');
   if (read.positional) return read.balanceColumn !== null && running(read.balanceColumn) ? read.balanceColumn : null;
   const named = header.findIndex((_, i) => running(i));
   return read.balanceColumn ?? (named === -1 ? null : named);
@@ -100,13 +103,16 @@ function readLines(result: BankCsvParseResult, read: CsvRead, csv: string, colum
   const errors = new Map(result.errors.map((e) => [e.row - 1, e.error]));
   const descriptions = new Set(read.descriptionColumns);
   const figureColumns = [...read.amountColumns, column];
-  // The column after the balance, when it holds text: a figure there may be the rest of a line that moved over.
-  const after = column === null || read.amountColumns.includes(column + 1)
-    || !TEXT_NAME.test(header?.[column + 1] ?? '') ? null : column + 1;
+  let lastNamed = (header?.length ?? 0) - 1;
+  while (lastNamed > 0 && header![lastNamed] === '') lastNamed--;
+  // The column after the balance: a figure there may be the rest of a line that moved one column on.
+  const after = column === null || read.amountColumns.includes(column + 1) ? null : column + 1;
+  const textAfter = after !== null && TEXT_NAME.test(header?.[after] ?? '');
   const found = {
     entries: [] as Entry[], closing: [] as number[], accounts: new Set<string>(),
     opening: [] as Array<{ balance: number; at: number }>, // `at`: how many transactions stood above it
     noAmount: new Map<number, number | null>(), // line -> the parser's transaction on it, when it made one
+    notes: [] as Note[], // described lines with no amount: judged once the direction is known
     doubt: false, // something on a line leaves its figures uncertain
   };
 
@@ -117,14 +123,15 @@ function readLines(result: BankCsvParseResult, read: CsvRead, csv: string, colum
     found.doubt = true;
     return null;
   };
+  const isFigure = (cell: string) => read.date(cell) === null && !DATE_LIKE.test(cell) && fitsFigure(bare(cell), MONEYISH);
   const balanceOf = (fields: string[], line: number) => toBalance(column === null ? '' : bare(fields[column]), line);
   const anchor = (kind: string, balance: number) => {
-    if (kind === 'opening' || kind === 'brought') found.opening.push({ balance, at: found.entries.length });
+    if (kind === 'opening') found.opening.push({ balance, at: found.entries.length });
     else found.closing.push(balance);
   };
   /** A named balance line without a date: its one figure is that balance. */
   const named = (fields: string[], at: number, line: number) => {
-    const figures = fields.filter((c, j) => j !== at && fitsFigure(bare(c), MONEYISH));
+    const figures = fields.filter((c, j) => j !== at && isFigure(c));
     const kind = labelOf(fields[at]!)!;
     if (figures.length > 1) found.doubt = true;
     else if (kind !== 'available') {
@@ -146,17 +153,26 @@ function readLines(result: BankCsvParseResult, read: CsvRead, csv: string, colum
       if (number) found.accounts.add(number);
     }
     if (header && date !== null && i > read.header && fields.slice(header.length).some((c) => bare(c) !== '')) {
-      refuse(`Line ${line} has more cells than the header names.`);
+      // A comma in a last text column is harmless. A figure or nothing there is how an unquoted thousands comma looks.
+      const end = fields[lastNamed] ?? '';
+      if (!/[a-z]/i.test(end) || isFigure(end)) refuse(`Line ${line} has more cells than the header names.`);
+      found.doubt = true;
     }
     /** A dated line without an amount: an opening or closing line, or one with nothing to say. */
     const noAmount = () => {
       const said = description();
       const kind = labelOf(said);
-      if (kind === 'available') return;
-      if (!kind && said !== '' && !SHORT_FORWARD.test(said)) refuse(`Line ${line} has a date and a description but no amount.`);
+      if ((!kind || kind === 'available') && said !== '' && !SHORT_FORWARD.test(said)) {
+        const printed = balanceOf(fields, line);
+        if (printed === null) refuseNoAmount(line);
+        found.notes.push({ balance: printed!, at: found.entries.length, line });
+        found.doubt = true; // stored as the parser read it, and nothing is posted
+        return;
+      }
       const balance = kind ? balanceOf(fields, line) : null;
-      if (balance === null) found.noAmount.set(i, k ?? null);
-      else anchor(kind!, balance);
+      if (balance !== null) anchor(kind!, balance);
+      else if (kind && k !== undefined) found.doubt = true; // stored as the parser read it
+      else found.noAmount.set(i, k ?? null);
     };
 
     if (k !== undefined) {
@@ -166,7 +182,8 @@ function readLines(result: BankCsvParseResult, read: CsvRead, csv: string, colum
       const outside = journalDayWindowError(day); // any year: a row the import step would drop is not checked round
       if (outside) refuse(`Line ${line}: ${outside.slice(0, 80)}.`);
       const next = after === null ? '' : bare(fields[after]);
-      if (fitsFigure(next, WITH_CENTS) || (header && fields.length > header.length && fitsFigure(next, MONEYISH))) found.doubt = true;
+      const longer = header !== undefined && fields.length > header.length;
+      if ((textAfter && fitsFigure(next, WITH_CENTS)) || (longer && fitsFigure(next, MONEYISH))) found.doubt = true;
       const cents = toCents(tx.amount)!;
       if (blank) return noAmount();
       const balance = balanceOf(fields, line);
@@ -182,13 +199,19 @@ function readLines(result: BankCsvParseResult, read: CsvRead, csv: string, colum
     if (error === undefined && date !== null && !blank && fields.length >= read.minCells) {
       refuse(`Line ${line} looks like a transaction but would be left out.`);
     }
-    const label = fields.findIndex((c) => BALANCE_LABEL.test(c));
+    const label = fields.findIndex((c) => labelOf(c) !== undefined);
     const dateLike = date === null && [fields[0]!, fields[read.dateColumn] ?? ''].some((c) => DATE_LIKE.test(c));
     const figure = figureColumns.some((c) => c !== null && fitsFigure(bare(fields[c]), MONEYISH));
     if (i < read.header) { // titles and summaries above the header
-      if (date === null && label !== -1) return named(fields, label, line);
+      const dated = date !== null || dateLike;
+      // A dated line with a figure up here may be a transaction: only an opening line may stand there.
+      if (dated && fields.some(isFigure)) {
+        const kind = label === -1 ? undefined : labelOf(fields[label]!);
+        if (kind !== 'opening') refuse(unread);
+      }
+      if (label !== -1) return named(fields, label, line);
       if (error !== undefined && fields.length >= read.minCells) {
-        if (date !== null || (dateLike && figure)) refuse(unread);
+        if (date !== null) refuse(unread);
         if (figure) found.doubt = true;
       }
       return;
@@ -218,7 +241,9 @@ export function checkStatementAmounts(result: BankCsvParseResult, csv = ''): Ver
   const read = result.csvRead;
   if (!read) return {};
   const column = balanceColumn(read);
-  const { entries, opening, closing, accounts, noAmount, doubt } = readLines(result, read, csv, column);
+  const { entries, opening, closing, accounts, noAmount, notes, doubt } = readLines(result, read, csv, column);
+  const unexplained = unrestated(notes, entries, opening);
+  if (unexplained) refuseNoAmount(unexplained.line); // before any answer that would import the file
   if (result.transactions.length === 0 && noAmount.size === 0) return {}; // an empty period: nothing to check
 
   const dropped = new Set([...noAmount.values()]);
@@ -244,6 +269,7 @@ export function checkStatementAmounts(result: BankCsvParseResult, csv = ''): Ver
   const ahead = forward.misfits.length === 0 && !last;
   const back = backward.misfits.length === 0 && !first;
   if (ahead && back && steps.length > 1) return unchecked; // the file does not show which end is the oldest
+  if (ahead && datesOnlyFall(steps)) return unchecked; // the amounts say oldest first, every date says newest first
   const firstDay = steps[0]!.day;
   const lastDay = steps[steps.length - 1]!.day;
   // Banks post backdated lines, so file order stands whatever the dates say; reverse order needs dates that allow it.

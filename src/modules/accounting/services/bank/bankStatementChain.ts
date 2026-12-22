@@ -13,6 +13,31 @@ export function walk(order: Step[]) {
   return { order, misfits, opening: order[0]!.balance - order[0]!.cents, closing: order[order.length - 1]!.balance };
 }
 
+/** Newest first by every date: they never rise, and fall at least once. */
+export const datesOnlyFall = (order: Step[]) => order[0]!.day > order[order.length - 1]!.day
+  && order.every((e, i) => i === 0 || e.day <= order[i - 1]!.day);
+
+/** A dated line with no amount that prints a balance: an interest rate, say. `at`: how many transactions stood above it. */
+export interface Note { balance: number; at: number; line: number }
+
+/**
+ * The first of those lines that does not restate the balance before it: the one above in a file that runs as printed,
+ * the one below in a file that runs newest first. When neither the amounts nor an opening line say which, none does.
+ */
+export function unrestated(notes: Note[], entries: Entry[], opening: Array<{ balance: number; at: number }>): Note | undefined {
+  const steps = entries.every((e) => e.balance !== null) ? entries as Step[] : [];
+  const fits = (order: Step[], wrongEnd: number) => !opening.some((o) => o.at === wrongEnd) && walk(order).misfits.length === 0;
+  const ahead = steps.length > 0 && fits(steps, steps.length);
+  const back = steps.length > 0 && fits([...steps].reverse(), 0);
+  const above = ahead && !back && !datesOnlyFall(steps);
+  const below = back && !ahead && steps[0]!.day >= steps[steps.length - 1]!.day;
+  return notes.find((n) => {
+    if (!above && !below) return true;
+    const neighbour = entries[above ? n.at - 1 : n.at];
+    return (neighbour ? neighbour.balance : opening.find((o) => o.at === n.at)?.balance) !== n.balance;
+  });
+}
+
 /**
  * Each day as one step, in any order within the day: -1 when the days join, else where the first day that does not
  * starts. A day joins when one of its balances is a close of the day before plus what the day moved.

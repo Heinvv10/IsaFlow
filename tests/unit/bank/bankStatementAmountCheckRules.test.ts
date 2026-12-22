@@ -7,7 +7,7 @@ import { parseStatement } from '@/modules/accounting/services/bank/bankStatement
 import type { BankFormat } from '@/modules/accounting/types/bank.types';
 import { F, G, H, S1, S2, j } from './bankStatementAmountCheck.cases';
 
-const NOTE = (line: number) => `Line ${line} could not be checked, because the file has no opening balance, so it was not posted automatically.`;
+const NOTE = (line: number) => `Line ${line} could not be checked, because the file has no opening balance. This import does not post it automatically.`;
 const AGAIN = 'Export the full statement from the bank again and import that file unchanged, or import the OFX file from your bank instead.';
 const UNCHECKED = 'The amounts could not be checked against balances, so nothing was posted automatically.';
 const parse = (csv: string, bankFormat: BankFormat = 'standard_bank') => parseStatement({ fileType: 'csv', csvContent: csv, bankFormat });

@@ -37,10 +37,10 @@ async function company(): Promise<BankCompany> {
   return f;
 }
 
-async function upload(f: BankCompany, content: string, fileType: 'csv' | 'qif' = 'csv'): Promise<string> {
+async function upload(f: BankCompany, content: string, fileType: 'csv' | 'qif' = 'csv', bankFormat = 'generic'): Promise<string> {
   const res = await callRoute(bulkCommit as never, tokens[user]!, f.c, 'POST', {
     bankAccountId: f.bank, bulkImportId: crypto.randomUUID(), bulkSequence: 1, filename: `s.${fileType}`, fileType,
-    statementDate: '2026-09-30', csvContent: content, applyBankRules: true, ...(fileType === 'csv' ? { bankFormat: 'generic' } : {}),
+    statementDate: '2026-09-30', csvContent: content, applyBankRules: true, ...(fileType === 'csv' ? { bankFormat } : {}),
   }, '/api/accounting/bank-transactions-bulk-commit');
   expect(res.state.statusCode, JSON.stringify(res.state.body)).toBe(200);
   return (res.state.body as { data: { batchId: string } }).data.batchId;
@@ -98,6 +98,27 @@ describe('the rules pass after a statement upload', () => {
       await upload(f, csv(`2026-09-10,${oldest} D,-10.00,990.00`, `2026-09-11,${others[0]} D,-20.00,970.00`, `2026-09-12,${others[1]} D,-30.00,940.00`));
       expect(await lines(f)).toEqual(sorted([`${oldest} D: untouched`], done('D').filter((l) => !l.startsWith(oldest))));
     });
+
+  it('skips a stored line when a file lists it with extra cells after the description', async () => {
+    const f = await company();
+    // The line already stored with the description column only.
+    await pool.query("INSERT INTO bank_transactions(company_id,bank_account_id,transaction_date,amount,description) VALUES($1,$2,'2026-09-02',-20.00,'Shop')",
+      [f.c, f.bank]);
+    await upload(f, ['Date,Amount,Balance,Description', '2026-09-02,-20.00,980.00,Shop,Cape Town', '2026-09-03,-5.00,975.00,Other'].join('\n'));
+    const { rows } = await pool.query('SELECT description FROM bank_transactions WHERE company_id = $1 ORDER BY transaction_date', [f.c]);
+    expect((rows as { description: string }[]).map((r) => r.description)).toEqual(['Shop', 'Other']);
+  });
+
+  it('skips a stored line of an FNB file that has a column after the reference', async () => {
+    const f = await company();
+    // The line already stored with the description column only.
+    await pool.query("INSERT INTO bank_transactions(company_id,bank_account_id,transaction_date,amount,description) VALUES($1,$2,'2026-09-02',-10.00,'RPFEE B')",
+      [f.c, f.bank]);
+    await upload(f, ['"Date","Description","Amount","Balance","Reference","Details"', '2026/09/02,RPFEE B,-10.00,990.00,r1,yy',
+      '2026/09/03,Other,-5.00,985.00,r2,zz'].join('\n'), 'csv', 'fnb');
+    const { rows } = await pool.query('SELECT description FROM bank_transactions WHERE company_id = $1 ORDER BY transaction_date', [f.c]);
+    expect((rows as { description: string }[]).map((r) => r.description)).toEqual(['RPFEE B', 'Other']);
+  });
 
   it('runs over a QIF upload\'s own lines, as before', async () => {
     const f = await company();

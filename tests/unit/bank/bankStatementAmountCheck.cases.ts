@@ -26,7 +26,7 @@ export const CORRECT_FILES: Case[] = [
   ['imports', 'overdraft', j(G, '2026-12-01,A,-100.00,-50.00', '2026-12-02,B,-25.00,-75.00', '2026-12-03,C,200.00,125.00'), 'generic'],
   ['unchecked', 'balance is the amount owed', j(G, '2026-12-01,A,-100.00,600.00', '2026-12-02,B,-25.00,625.00', '2026-12-03,C,200.00,425.00'), 'generic'],
   ['imports', 'title, dated footer, page lines, repeated header', j('Invented Bank', 'Statement date,31/12/2026', H, S1, 'Page 1 of 2', H, S2, S3, 'Generated on,22/12/2026,by,Internet Banking,Page 2 of 2'), std],
-  ['imports', 'summary line and totals row above the header', j('Date,Total debits,Total credits', '31/12/2026,150.00,250.00', H, S1, S2, S3), std],
+  ['refused', 'summary line and totals row above the header', j('Date,Total debits,Total credits', '31/12/2026,150.00,250.00', H, S1, S2, S3), std],
   ['refused', 'dated four-cell totals row above the header', j('Date,Opening,Total debits,Total credits,Closing', '31/12/2026,5000.00,150.00,250.00,5100.00', H, S1, S2, S3), std],
   ['imports', 'brought-forward row with no amount', j(H, '01/12/2026,Balance brought forward,,,5000.00', S1, S2), std],
   ['imports', 'total and closing balance footer', j(H, S1, S2, 'Total,,100.00,250.00,', 'Closing balance,,,,5150.00'), std],

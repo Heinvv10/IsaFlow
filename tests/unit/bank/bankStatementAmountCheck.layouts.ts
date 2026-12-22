@@ -24,7 +24,7 @@ export const LAYOUTS: Layout[] = [
   ['imports', 'a total line named in the second cell', j(H, S1, S2, ',Total,100.00,250.00,'), 'standard_bank', two],
   ['imports', 'a total line in the Nedbank layout', j(N, N1, N2, 'Total Transactions,,,100.00,250.00,'), 'nedbank', two],
   ['imports', 'an available balance line without a date', j(H, S1, S2, 'Available balance,,,,9000.00'), 'standard_bank', two],
-  ['imports', 'an available balance line with a date', j(H, S1, S2, '02/12/2026,Available balance,,,9000.00'), 'standard_bank', two],
+  ['refused', 'an available balance line with a date', j(H, S1, S2, '02/12/2026,Available balance,,,9000.00'), 'standard_bank'],
   ['imports', 'a header repeated before the first line', j(H, H, S1, S2), 'standard_bank', two],
   ['unchecked', 'a closing balance line that differs', j(H, S1, S2, 'Closing balance,,,,9000.00'), 'standard_bank', two],
   ['unchecked', 'an opening balance line that differs', j(H, 'Opening balance,,,,9000.00', S1, S2), 'standard_bank', two],

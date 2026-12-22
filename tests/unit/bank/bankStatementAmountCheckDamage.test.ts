@@ -41,9 +41,12 @@ describe('the statements before any change', () => {
       for (let n = 0; n < ROUNDS; n++) {
         const s = statement(rand, kind, anchored);
         const made = file(s);
-        // A line without its own balance leaves the file unchecked; so does a newest-first file whose dates rise.
-        const rises = s.newestFirst && (s.rows[s.rows.length - 1]!.shown ?? 0) < (s.rows[0]!.shown ?? 0);
-        expect(await checked(made), made.csv).toBe(!rises && !s.rows.some((r) => r.blank));
+        // A line without its own balance leaves the file unchecked; so does a newest-first file whose dates rise, and
+        // an oldest-first one whose dates only fall.
+        const days = s.rows.map((r) => r.shown ?? r.day);
+        const against = days[days.length - 1]! < days[0]!
+          && (s.newestFirst || days.every((d, i) => i === 0 || d <= days[i - 1]!));
+        expect(await checked(made), made.csv).toBe(!against && !s.rows.some((r) => r.blank));
       }
     }
   });
