@@ -16,10 +16,17 @@
  * red on GitHub for exactly this). So importing this module registers an afterAll that drops the role (DROP OWNED BY
  * first: its grant) when the importing file ends, whatever its callers did. Vitest runs after-hooks in reverse order of
  * registration, so it runs after the file's own afterAll hooks (which end its pools).
+ *
+ * A FILE KILLED BEFORE ITS afterAll still leaves its role (breaker #1993 round 4, repro 04_killed_file_leftover), and no
+ * later file drops another file's random name. So importing this module also registers a beforeAll that drops every
+ * other w7_ad2_header_writer_* role holding grants only in this database (dropLeftoverHeaderWriters). A role that still
+ * holds grants in the cluster's other fixture database may belong to a file running there right now: its DROP ROLE fails
+ * with dependent_objects_still_exist (2BP01), the per-role transaction rolls back, and it is logged and left alone.
  */
 import { randomBytes } from 'node:crypto';
 import pg, { type ClientBase } from 'pg';
-import { afterAll } from 'vitest';
+import { afterAll, beforeAll } from 'vitest';
+import { log } from '@/lib/logger';
 
 /**
  * Unique per test file (vitest evaluates this module once per file): a role a killed earlier file left behind, with
@@ -56,12 +63,52 @@ export async function dropHeaderWriter(c: Pick<ClientBase, 'query'>): Promise<vo
     END $$`);
 }
 
-afterAll(async () => {
+/**
+ * Drops every w7_ad2_header_writer_* role but this file's own whose grants are all in this database: DROP OWNED BY, then
+ * DROP ROLE, in one transaction per role. On 2BP01 (grants left in the other database) that transaction rolls back and
+ * the role is kept and logged; any other error is re-thrown. Runs as the fixture's superuser.
+ */
+export async function dropLeftoverHeaderWriters(
+  c: Pick<ClientBase, 'query'>,
+): Promise<{ dropped: string[]; kept: string[] }> {
+  const { rows } = await c.query<{ rolname: string }>(
+    String.raw`SELECT rolname FROM pg_catalog.pg_roles
+      WHERE rolname LIKE 'w7\_ad2\_header\_writer\_%' AND rolname <> $1 ORDER BY rolname`,
+    [HEADER_WRITER],
+  );
+  const dropped: string[] = [];
+  const kept: string[] = [];
+  for (const { rolname } of rows) {
+    const id = `"${rolname.replace(/"/g, '""')}"`;
+    await c.query('BEGIN');
+    try {
+      await c.query(`DROP OWNED BY ${id}`);
+      await c.query(`DROP ROLE ${id}`);
+      await c.query('COMMIT');
+      dropped.push(rolname);
+    } catch (e) {
+      await c.query('ROLLBACK');
+      if ((e as { code?: string }).code !== '2BP01') throw e;
+      log.warn('headerWriterRole: kept a writer role that still holds grants in the other fixture database', {
+        role: rolname,
+        error: (e as Error).message,
+      });
+      kept.push(rolname);
+    }
+  }
+  return { dropped, kept };
+}
+
+async function withSuperuser(fn: (c: pg.Client) => Promise<unknown>): Promise<void> {
   const c = new pg.Client({ connectionString: process.env.DATABASE_URL });
   await c.connect();
   try {
-    await dropHeaderWriter(c);
+    await fn(c);
   } finally {
     await c.end();
   }
-}, 60_000);
+}
+
+beforeAll(() => withSuperuser(dropLeftoverHeaderWriters), 60_000);
+
+afterAll(() => withSuperuser(dropHeaderWriter), 60_000);

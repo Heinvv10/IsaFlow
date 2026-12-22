@@ -11,11 +11,12 @@
  *    and leaves app_service_policy_drift() empty (repro 04).
  */
 import { readFileSync } from 'node:fs';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { log } from '@/lib/logger';
 import { rig } from './brkr.helpers';
 import { approvedRun, cleanup, type R } from './payroll-bank-file.helpers';
 import { asApp, refused } from './w7-ad1.helpers';
-import { HEADER_WRITER, dropHeaderWriter, useHeaderWriter } from './helpers/headerWriterRole';
+import { HEADER_WRITER, dropHeaderWriter, dropLeftoverHeaderWriters, useHeaderWriter } from './helpers/headerWriterRole';
 import pg from 'pg';
 
 let a: R;
@@ -231,4 +232,53 @@ describe('r3 04: a writer role a killed file left in the other fixture database 
       await o.end();
     }
   }, 120_000);
+});
+
+describe('r4 04: a killed file\'s writer role is dropped by the next file, unless it holds grants in the other database', () => {
+  it('drops a leftover granted only here; keeps and logs one granted in the other database', async () => {
+    const HERE_ONLY = 'w7_ad2_header_writer_deadbeef'; // repro r4/04_killed_file_leftover.sql
+    const THERE = 'w7_ad2_header_writer_cafef00d';
+    const other = new URL(process.env.DATABASE_URL!);
+    other.pathname = other.pathname === '/isaflow_test' ? '/isaflow_schema_fixture' : '/isaflow_test';
+    const o = new pg.Client({ connectionString: other.href });
+    await o.connect();
+    const c = await a.pool.connect();
+    const warn = vi.spyOn(log, 'warn').mockImplementation(() => undefined);
+    try {
+      await c.query(`CREATE ROLE ${HERE_ONLY} NOLOGIN NOSUPERUSER NOBYPASSRLS INHERIT IN ROLE app_user`);
+      await c.query(`GRANT UPDATE, DELETE ON public.payroll_run_headers TO ${HERE_ONLY}`);
+      await o.query(`CREATE ROLE ${THERE} NOLOGIN IN ROLE app_user`);
+      await o.query(`GRANT UPDATE, DELETE ON public.payroll_run_headers TO ${THERE}`);
+      const r = await dropLeftoverHeaderWriters(c);
+      expect(r.dropped).toContain(HERE_ONLY);
+      expect(r.kept).toContain(THERE);
+      const roles = (await c.query('SELECT rolname FROM pg_roles WHERE rolname IN ($1, $2) ORDER BY 1', [HERE_ONLY, THERE])).rows;
+      expect(roles).toEqual([{ rolname: THERE }]);
+      const still = await o.query(`SELECT has_table_privilege($1, 'public.payroll_run_headers', 'DELETE') AS d`, [THERE]);
+      expect(still.rows[0].d).toBe(true); // its grant in the other database is untouched
+      expect(warn).toHaveBeenCalledWith(expect.stringContaining('other fixture database'), expect.objectContaining({ role: THERE }));
+    } finally {
+      warn.mockRestore();
+      await c.query(`DO $$ BEGIN IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = '${HERE_ONLY}') THEN
+        DROP OWNED BY ${HERE_ONLY}; DROP ROLE ${HERE_ONLY}; END IF; END $$`);
+      c.release();
+      await o.query(`DO $$ BEGIN IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = '${THERE}') THEN
+        DROP OWNED BY ${THERE}; DROP ROLE ${THERE}; END IF; END $$`);
+      await o.end();
+    }
+  }, 120_000);
+
+  it('re-throws any other error, after rolling the role\'s transaction back', async () => {
+    const sent: string[] = [];
+    const fake = {
+      query: async (q: string) => {
+        sent.push(q.split(' ')[0]);
+        if (q.startsWith('SELECT')) return { rows: [{ rolname: 'w7_ad2_header_writer_0badc0de' }] };
+        if (q.startsWith('DROP ROLE')) throw Object.assign(new Error('permission denied to drop role'), { code: '42501' });
+        return { rows: [] };
+      },
+    };
+    await expect(dropLeftoverHeaderWriters(fake as never)).rejects.toMatchObject({ code: '42501' });
+    expect(sent).toEqual(['SELECT', 'BEGIN', 'DROP', 'DROP', 'ROLLBACK']);
+  });
 });
