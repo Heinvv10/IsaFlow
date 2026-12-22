@@ -13,11 +13,12 @@
  * Dev-only: a sandbox company and writes, so the post-deploy run against production never loads it (a red production run
  * rolls the deploy back). BANK_TX_EVIDENCE_DIR=<dir> saves a screenshot of the preview.
  */
-import { expect, request as pwRequest, test } from '@playwright/test';
+import { expect, test } from '@playwright/test';
 import { randomUUID } from 'crypto';
 import { join } from 'path';
 import { Api, gpRef, today } from './_api';
 import { findOrCreateSandbox, switchApiCompany, switchBrowserCompany } from './_migrationSandbox';
+import { BANK_TRANSACTIONS_ROUTES, warmDevRoutes } from './helpers/warmDevRoutes';
 import { guardDevTarget } from '../helpers/devTarget';
 
 guardDevTarget(test);
@@ -31,47 +32,8 @@ const t0 = Date.now();
 /** One line per step with the seconds since the start, written at once: the job log shows how far a run got even if a later step hangs. */
 const step = (what: string) => console.log(`[z30 +${((Date.now() - t0) / 1000).toFixed(1)}s] ${what}`);
 
-const NIL_ID = '00000000-0000-0000-0000-000000000000';
-const PAGE = '/accounting/bank-transactions';
-// Every route the page asks for while it is open (the shell, the page's mount reads and panels, the bulk-accept route
-// the count, preview, confirm and undo share). GET only: a POST-only route answers 405, which is enough to compile it.
-const WARM_APIS = [
-  '/api/auth/me', `/api/accounting/companies?id=${NIL_ID}`, '/api/features/check?code=budgets_three_way', '/api/announcements/active',
-  '/api/accounting/notifications', '/api/track/event', '/api/auth/preferences', '/api/accounting/accounting-settings?key=enable_cost_centres',
-  '/api/accounting/bank-account-summaries', `/api/accounting/bank-transactions?bank_account_id=${NIL_ID}&status=imported`,
-  '/api/accounting/chart-of-accounts', '/api/accounting/customers', '/api/accounting/cost-centres?active=true',
-  '/api/accounting/suppliers-list?limit=1&page=1', '/api/accounting/bank-relink-transfers', '/api/accounting/bank-auto-post',
-  '/api/accounting/coding-metrics', `/api/accounting/bank-transfer-links?bankAccountId=${NIL_ID}`,
-  `/api/accounting/bank-bulk-accept?bankAccountId=${NIL_ID}`,
-];
-
-/**
- * `next dev` compiles a route on its first request and then tells every open page to do a full reload (see z13 and y1).
- * Each hosted chunk piece starts a fresh dev server, so the page and its panels' routes may be cold when z30 opens it.
- * Requesting them once before any page is open makes every compile happen with no page to reload.
- */
-test.beforeAll(async () => {
-  test.setTimeout(300_000); // up to twenty cold compiles: longer than the config's 90 s test timeout
-  const { baseURL, storageState } = test.info().project.use;
-  if (!storageState) throw new Error('z30 warm-up needs the golden session (use.storageState); refusing to warm up unauthenticated');
-  const ctx = await pwRequest.newContext({ baseURL, storageState });
-  try {
-    // No redirects: a stale session would 302 to /login and must fail here, not be mistaken for a warm route.
-    const page = await ctx.get(PAGE, { timeout: 120_000, maxRedirects: 0 });
-    expect(page.status(), `warm-up ${PAGE} (a 3xx means the session is not valid)`).toBe(200);
-    // Only the page must answer 200. A route is warmed by any answer: a 5xx or a timeout here is logged, not a failure (the
-    // test itself then meets the route and says what is wrong).
-    for (const path of WARM_APIS) {
-      const status = await ctx.get(path, { timeout: 120_000, maxRedirects: 0 }).then((r) => r.status(), (err: unknown) => String(err).split('\n')[0]);
-      if (typeof status !== 'number' || status >= 500) {
-        step(`warm-up ${path}: ${status} (not fatal)`);
-        test.info().annotations.push({ type: 'warm-up', description: `${path}: ${status}` });
-      }
-    }
-  } finally {
-    await ctx.dispose();
-  }
-});
+// Compile the page and everything it requests before the first test, with no page open (helpers/warmDevRoutes.ts).
+test.beforeAll(async () => { await warmDevRoutes(BANK_TRANSACTIONS_ROUTES); });
 
 /** A cleanup step that cannot hold the run up: bounded, and it says which one hung. True when it finished. */
 async function bounded(name: string, work: () => Promise<unknown>, ms = 20_000): Promise<boolean> {
