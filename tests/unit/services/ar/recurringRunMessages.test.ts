@@ -15,6 +15,8 @@ import { ArPostingAfterWriteError } from '@/modules/accounting/services/ar/arErr
 import { InvoiceLineCodingRefusal } from '@/modules/accounting/services/ar/invoiceLineCoding';
 import { InvoicePeriodClosedError } from '@/modules/accounting/services/ar/customerInvoiceGlPosting';
 import { JournalDateRefusedError } from '@/modules/accounting/utils/journalDateWindow';
+import { VatPeriodLockedError } from '@/modules/accounting/services/gl/journalVatLockGuard';
+import { ClosedFiscalPeriodError, InactiveAccountError } from '@/modules/accounting/services/gl/journalEntryPostingGuards';
 
 const GENERIC = 'could not be generated: an unexpected error (logged; ask support if it persists)';
 
@@ -31,6 +33,14 @@ describe('runFailureMessage', () => {
       .toBe('Line 1: the account is inactive');
     expect(runFailureMessage(new InvoicePeriodClosedError('The period for 2026-12-22 is closed'))).toBe('The period for 2026-12-22 is closed');
     expect(runFailureMessage(new JournalDateRefusedError('the date is too far ahead'))).toMatch(/cannot be posted: the date is too far ahead/);
+  });
+
+  it('shows the posting refusals a run can meet: a filed VAT period, a closed fiscal period, a deactivated account', () => {
+    const vat = new VatPeriodLockedError('2026-12-22', { id: 'lock-1', periodStart: '2026-11-01', periodEnd: '2026-12-31' });
+    expect(runFailureMessage(vat)).toMatch(/^Cannot post on 2026-12-22: it falls inside the VAT period 2026-11-01 to 2026-12-31, which is locked/);
+    expect(runFailureMessage(new ClosedFiscalPeriodError('closed'))).toBe('Cannot post to closed fiscal period');
+    expect(runFailureMessage(new InactiveAccountError([{ code: '4000', name: 'Sales' }])))
+      .toBe('Cannot post to deactivated GL account: 4000 Sales. Reactivate the account, or recode the line to an active one.');
   });
 
   it('a posting-after-write error that does not wrap a coding refusal is not shown', () => {

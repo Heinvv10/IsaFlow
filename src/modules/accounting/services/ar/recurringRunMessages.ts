@@ -4,13 +4,16 @@
  * (their messages are written to be shown and name no customer text): the template's (RecurringInvoiceTemplateError,
  * RecurringInvoiceNotDueError, RecurringInvoiceNotRunnableError), the line VAT and registration refusals, and the
  * approve / posting refusals the run can meet (InvoiceNotApprovableError, InvoiceLineCodingRefusal, the
- * ArPostingAfterWriteError that wraps one, InvoicePeriodClosedError, JournalDateRefusedError). A held row keeps
+ * ArPostingAfterWriteError that wraps one, InvoicePeriodClosedError, JournalDateRefusedError, and the journal guards'
+ * VatPeriodLockedError, ClosedFiscalPeriodError, InactiveAccountError). A held row keeps
  * apiDocumentLock's own retry sentence. Anything else (a driver error naming columns and relations, a Node / undici
  * system error, a TypeError, an error merely carrying a familiar code) is the generic sentence; the route logs the detail.
  */
 import { itemFailureMessage } from '@/lib/apiDocumentLock';
 import { isHeldRowError } from '@/lib/lockTimeout';
 import { JournalDateRefusedError } from '@/modules/accounting/utils/journalDateWindow';
+import { VatPeriodLockedError } from '../gl/journalVatLockGuard';
+import { ClosedFiscalPeriodError, InactiveAccountError } from '../gl/journalEntryPostingGuards';
 import { ArPostingAfterWriteError } from './arErrors';
 import { InvoiceNotApprovableError } from './customerInvoiceApprovalService';
 import { InvoicePeriodClosedError } from './customerInvoiceGlPosting';
@@ -25,6 +28,9 @@ const SHOWN = [
   RecurringInvoiceTemplateError, RecurringInvoiceNotDueError, RecurringInvoiceNotRunnableError,
   InvoiceLineVatRefusal, InvoiceVatNotRegisteredRefusal,
   InvoiceNotApprovableError, InvoiceLineCodingRefusal, InvoicePeriodClosedError, JournalDateRefusedError,
+  // The journal's own guards (postCustomerInvoiceToGL -> postJournalEntry): a filed VAT period (its dates only), a
+  // fiscal period not open (its status), a deactivated account (this company's code and name). Fixable by the user.
+  VatPeriodLockedError, ClosedFiscalPeriodError, InactiveAccountError,
 ] as const;
 
 const shown = (err: unknown): err is Error =>
