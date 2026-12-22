@@ -82,7 +82,8 @@ export async function runRecurringInvoice(companyId: string,
   // exist. `assertTxUsable` cannot see this: `txUnusable` is set only when a
   // savepoint's own rollback fails. Covering the lock and the invoice-number
   // read makes the typed "retry in a moment" error mean what it says.
-  const savepoint = `recurring_invoice_gen_${++genSeq}`;
+  genSeq = (genSeq + 1) % 1_000_000; // wrapped: the name must stay a valid identifier (src/lib/neon's, at most 31)
+  const savepoint = `recurring_invoice_gen_${genSeq}`;
   return withSavepoint(savepoint, () => runOneTemplate(companyId, id, userId));
 }
 
