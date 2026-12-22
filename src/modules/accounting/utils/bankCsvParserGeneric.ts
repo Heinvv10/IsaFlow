@@ -18,7 +18,9 @@
  */
 
 import type { BankCsvParseResult, ParsedBankTransaction } from '../types/bank.types';
-import { parseCsvLines, parseAmount, normalizeDateFlexible, readBalanceCell, isNoiseRow } from './bankCsvParserUtils';
+import {
+  parseCsvLines, parseAmount, normalizeDateFlexible, readBalanceCell, isNoiseRow, refuseMisalignedRows,
+} from './bankCsvParserUtils';
 
 export interface MappedColumns {
   date: number;
@@ -118,7 +120,8 @@ export interface HeaderMappedOptions {
  * unparseable row in a 400-row statement must not cost the other 399. The
  * caller decides what an empty `transactions` means — `parseStatement` treats it
  * as a failed import, because a statement that yields nothing is never the
- * outcome the user wanted.
+ * outcome the user wanted. A misaligned row is the exception: it refuses the
+ * whole file (`refuseMisalignedRows`).
  */
 export function parseHeaderMappedCsv(
   csv: string,
@@ -136,6 +139,8 @@ export function parseHeaderMappedCsv(
   const headerRow = findHeaderRow(lines, options.legacyMarker);
   const columns = mapCsvColumns(lines[headerRow]!) ?? options.fallbackColumns;
   if (!columns) return result;
+  // The positional fallback reads up to its balance column; a mapped header speaks for itself.
+  refuseMisalignedRows(lines, columns === options.fallbackColumns ? columns.balance! + 1 : 0);
   const needed = Math.max(columns.date, columns.amount, ...columns.descriptions) + 1;
 
   for (let i = headerRow + 1; i < lines.length; i++) {

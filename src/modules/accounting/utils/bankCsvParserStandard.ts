@@ -5,7 +5,9 @@
  */
 
 import type { BankCsvParseResult } from '../types/bank.types';
-import { parseCsvLines, parseAmount, normalizeDate, readBalanceCell, isNoiseRow } from './bankCsvParserUtils';
+import {
+  parseCsvLines, parseAmount, normalizeDate, readBalanceCell, isNoiseRow, refuseMisalignedRows,
+} from './bankCsvParserUtils';
 
 // ── Standard Bank ─────────────────────────────────────────────────────────────
 // Columns: Date, Description, Debit, Credit, Balance
@@ -20,6 +22,7 @@ export function parseStandardBankStatement(csv: string): BankCsvParseResult {
 
   const lines = parseCsvLines(csv);
   if (lines.length <= 1) return result;
+  refuseMisalignedRows(lines, 5, { debit: 2, credit: 3, date: 'dd/mm/yyyy' });
 
   for (let i = 1; i < lines.length; i++) {
     const fields = lines[i]!;
@@ -74,6 +77,7 @@ export function parseNedbankStatement(csv: string): BankCsvParseResult {
 
   const lines = parseCsvLines(csv);
   if (lines.length <= 1) return result;
+  refuseMisalignedRows(lines, 6, { debit: 3, credit: 4, date: 'yyyy-mm-dd' });
 
   for (let i = 1; i < lines.length; i++) {
     const fields = lines[i]!;
@@ -127,6 +131,7 @@ export function parseCapitecStatement(csv: string): BankCsvParseResult {
 
   const lines = parseCsvLines(csv);
   if (lines.length <= 1) return result;
+  refuseMisalignedRows(lines, 5, { debit: 2, credit: 3, date: 'dd/mm/yyyy' });
 
   for (let i = 1; i < lines.length; i++) {
     const fields = lines[i]!;

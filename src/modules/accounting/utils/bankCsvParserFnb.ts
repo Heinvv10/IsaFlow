@@ -6,7 +6,9 @@
  */
 
 import type { BankCsvParseResult } from '../types/bank.types';
-import { parseCsvLines, parseAmount, normalizeDate, readBalanceCell, isNoiseRow } from './bankCsvParserUtils';
+import {
+  parseCsvLines, parseAmount, normalizeDate, readBalanceCell, isNoiseRow, refuseMisalignedRows,
+} from './bankCsvParserUtils';
 
 export function parseFNBStatement(csv: string): BankCsvParseResult {
   const result: BankCsvParseResult = {
@@ -17,6 +19,7 @@ export function parseFNBStatement(csv: string): BankCsvParseResult {
 
   const lines = parseCsvLines(csv);
   if (lines.length <= 1) return result;
+  refuseMisalignedRows(lines, 5);
 
   for (let i = 1; i < lines.length; i++) {
     const fields = lines[i]!;
