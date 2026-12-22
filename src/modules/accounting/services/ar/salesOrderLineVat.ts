@@ -23,16 +23,12 @@
  */
 import { assertValidLines, quoteAmountsAre } from './quoteLineChecks';
 import { priceQuoteLines, type PricedQuote, type QuoteVatLineIn } from './quoteLineTax';
-import { matchQuoteLines, type LineMatch, type StoredQuote } from './quoteEditLines';
-import { normaliseVatType } from '../shared/vatTypes';
+import { matchQuoteLines, typedLinesUnchanged, type StoredQuote } from './quoteEditLines';
 import { storedLineVatType } from './invoiceLineVatTypes';
 import { sourceInvoiceVat, type QuoteInvoiceVat } from './quoteInvoiceVat';
-import type { AmountsAre } from './invoiceLineVatPricing';
 import type { SalesOrder, SalesOrderInput } from './salesOrderService';
 
 export type PricedSalesOrder = Omit<PricedQuote, 'refs'>;
-
-const given = (v: unknown): boolean => v !== undefined && v !== null;
 
 /** W1 (P2.1): each line checked before any write, named by the number on the form (lineNo) as a quote's are. */
 export async function assertValidOrderItems(companyId: string, items: SalesOrderInput['items']): Promise<void> {
@@ -52,18 +48,8 @@ function storedOrderOf(o: SalesOrder): StoredQuote {
   };
 }
 
-/** See the header: a TYPED order's edit that leaves every line, and the mode, as stored. */
-export function typedLinesUnchanged(
-  sent: readonly QuoteVatLineIn[], stored: StoredQuote['lines'], matches: readonly (LineMatch | null)[], amountsAre: AmountsAre, storedMode: AmountsAre | null,
-): boolean {
-  if (stored.length === 0 || stored.some((s) => s.vatType == null || s.taxAmount == null)) return false;
-  if (sent.length !== stored.length || amountsAre !== (storedMode ?? 'exclusive')) return false;
-  return sent.every((l, i) => {
-    const m = matches[i];
-    // `identical` includes a compatible rate (matchQuoteLines.take): a tax_rate other than the type's is a change.
-    return !!m && m.identical && (!given(l.vatType) || normaliseVatType(l.vatType) === storedLineVatType(m.stored.vatType, m.stored.taxRate));
-  });
-}
+/** See the header: a TYPED order's edit that leaves every line, and the mode, as stored (shared with recurring templates). */
+export { typedLinesUnchanged };
 
 /** The order's lines and header as stored (see the header). `stored` = the order being edited. Throws before any write. */
 export async function priceSalesOrderItems(companyId: string, args: {

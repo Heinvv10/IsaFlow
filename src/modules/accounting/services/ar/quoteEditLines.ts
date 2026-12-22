@@ -50,10 +50,11 @@
  * Pure.
  */
 import { isRatedDate } from '@/lib/vat/standardRate';
-import { identicalLineKey } from '../items/itemEditLines';
-import { vatRatePctOn } from '../shared/vatTypes';
+import { identicalLineKey } from '../items/identicalLineKey';
+import { normaliseVatType, vatRatePctOn } from '../shared/vatTypes';
 import { storedLineVatType, type DocumentLineVatType } from './invoiceLineVatTypes';
 import type { Quote } from './quoteService';
+import type { AmountsAre } from './invoiceLineVatPricing';
 
 /** A stored line as getQuote maps it. */
 export interface StoredQuoteVatLine {
@@ -276,5 +277,22 @@ export function legacyLinesUnchanged(
     const m = matches[i];
     // `identical` includes a compatible rate (matchQuoteLines.take), whatever matched the line: id, place or content.
     return !!m && m.identical && !given(l.vatType);
+  });
+}
+
+/**
+ * Whether a TYPED document's edit leaves every line, and the mode, as stored (a sales order's, salesOrderLineVat; a
+ * recurring invoice template's, recurringInvoiceLineVat and its pages): the same count, each identical to its match, no
+ * other type named, the mode unchanged. Such an edit keeps the stored figures.
+ */
+export function typedLinesUnchanged(
+  sent: readonly SentQuoteLine[], stored: readonly StoredQuoteVatLine[], matches: readonly (LineMatch | null)[], amountsAre: AmountsAre, storedMode: AmountsAre | null,
+): boolean {
+  if (stored.length === 0 || stored.some((s) => s.vatType == null || s.taxAmount == null)) return false;
+  if (sent.length !== stored.length || amountsAre !== (storedMode ?? 'exclusive')) return false;
+  return sent.every((l, i) => {
+    const m = matches[i];
+    // `identical` includes a compatible rate (matchQuoteLines.take): a tax_rate other than the type's is a change.
+    return !!m && m.identical && (!given(l.vatType) || normaliseVatType(l.vatType) === storedLineVatType(m.stored.vatType, m.stored.taxRate));
   });
 }

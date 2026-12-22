@@ -17,6 +17,7 @@
 import {
   ItemLineRefusal, applyItemLineDefaults, guardDerivedPurchaseRates, itemVatTreatments, type ItemDefaultKind, type ItemDefaultOptions,
 } from './itemLineDefaults';
+import { identicalLineKey } from './identicalLineKey';
 
 export interface StoredItemLine {
   itemId: string | null;
@@ -38,8 +39,7 @@ interface EditLine {
 }
 
 /** What makes a sent line identical to a stored one (description, quantity, unit price); the invoice edit's VAT type uses it too. */
-export const identicalLineKey = (description: string, quantity: unknown, unitPrice: unknown): string =>
-  JSON.stringify([description, Number(quantity).toFixed(4), Number(unitPrice).toFixed(2)]);
+export { identicalLineKey };
 const key = identicalLineKey;
 
 export async function resolveEditLineItems<T extends EditLine>(
