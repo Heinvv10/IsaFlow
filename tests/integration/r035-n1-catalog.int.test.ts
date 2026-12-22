@@ -84,7 +84,7 @@ const PINNED: Record<string, { md5: string; result: string }> = {
   'approval_request_raise(uuid,text,uuid,uuid,text)': { md5: '365cfe4cf147d5cd9ee3d07a059fda29', result: 'SETOF approval_requests' },
   'approval_request_rebind(uuid,uuid,uuid,text)': { md5: '339115b1005a4af42ba8f8d0dba78111', result: 'SETOF approval_requests' },
   'approval_request_lock(uuid,uuid)': { md5: 'ff39a730494c0a39e14e456653f627b3', result: 'void' },
-  'approval_request_decide(uuid,uuid,text,text,text,text)': { md5: 'b92726ed50b63c1e09adeab9d602c24c', result: 'SETOF approval_requests' },
+  'approval_request_decide(uuid,uuid,text,text,text,text)': { md5: '23b3b57faad933efd0f4c1dcc95135b8', result: 'SETOF approval_requests' },
 };
 
 /** A static write naming the table: INSERT/UPDATE/DELETE/TRUNCATE/MERGE, ONLY, schema-qualified or quoted. */

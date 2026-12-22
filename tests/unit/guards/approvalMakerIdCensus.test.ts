@@ -33,6 +33,7 @@ const STAND_INS: Record<string, [uses: number, authorTables: string[]]> = {
   'src/modules/accounting/services/bank/bankTxAttachmentService.ts': [1, []], // an attachment's uploader
   'src/modules/accounting/services/payroll/payrollPreparerGuard.ts': [1, []], // refuses the preparer, substitutes nobody
   'src/modules/admin/services/deletedUserInvitations.ts': [1, []], // whether a login exists
+  'src/modules/admin/services/adminPasswordResetService.ts': [1, []], // refuses the reset, substitutes nobody
 };
 
 /** (c): the previous release's own writers (95a60d9847), a fixed fact: they wrote supplier_payments.created_by. */
