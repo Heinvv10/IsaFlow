@@ -189,7 +189,7 @@ export default function GeneralLedgerPage() {
                 return (
                   <div
                     key={r.accountCode}
-                    className="bg-[var(--ff-bg-secondary)] rounded-lg border border-[var(--ff-border-light)] overflow-clip"
+                    className="bg-[var(--ff-bg-secondary)] rounded-lg border border-[var(--ff-border-light)] overflow-clip max-lg:overflow-x-auto"
                   >
                     <button
                       onClick={() => toggleExpand(r.accountCode)}

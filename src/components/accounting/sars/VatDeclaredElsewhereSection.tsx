@@ -71,7 +71,8 @@ export default function VatDeclaredElsewhereSection({ report, onChanged }: {
           />
         </div>
       )}
-      <table className="min-w-full mt-2">
+      <div className="mt-2 max-lg:overflow-x-auto">
+      <table className="min-w-full">
         <thead><tr>
           <th className={th}>Invoice</th><th className={th}>Type</th><th className={th}>Counterparty</th>
           <th className={th}>Date</th><th className={`${th} text-right`}>VAT</th>
@@ -103,6 +104,7 @@ export default function VatDeclaredElsewhereSection({ report, onChanged }: {
           ))}
         </tbody>
       </table>
+      </div>
     </div>
   );
 }
