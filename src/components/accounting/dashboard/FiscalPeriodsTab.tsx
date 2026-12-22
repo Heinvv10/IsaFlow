@@ -187,7 +187,7 @@ export function FiscalPeriodsTab() {
                   onClick={() => setSelectedPeriodId(prev => prev === period.id ? null : period.id)}
                 >
                   <td data-label="Select" className="pl-5 pr-2 py-3.5 max-lg:items-center" onClick={e => e.stopPropagation()}>
-                    <label className="inline-flex items-center max-lg:min-h-11 max-lg:min-w-11 max-lg:justify-center">
+                    <label className="inline-flex items-center lg:contents max-lg:min-h-11 max-lg:min-w-11 max-lg:justify-end">
                       <input
                         type="checkbox"
                         aria-label={`Select ${period.periodName}`}

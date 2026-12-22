@@ -44,7 +44,8 @@ describe('fiscal periods tab cards', () => {
     render(<FiscalPeriodsTab />);
     await screen.findByText('January 2026');
     const box = screen.getByRole('checkbox', { name: 'Select January 2026' });
-    expect(cls(box.parentElement as Element)).toEqual(expect.arrayContaining(['max-lg:min-h-11', 'max-lg:min-w-11']));
+    // lg:contents keeps the wrapper out of the desktop layout; justify-end keeps the box flush with the card's right edge
+    expect(cls(box.parentElement as Element)).toEqual(expect.arrayContaining(['max-lg:min-h-11', 'max-lg:min-w-11', 'max-lg:justify-end', 'lg:contents']));
     expect(cls(box.closest('td') as Element)).toContain('max-lg:items-center'); // label sits beside the box, not above it
     for (const [name, btn] of [
       ['Close', within(rowOf('January 2026')).getByRole('button', { name: 'Close' })],
