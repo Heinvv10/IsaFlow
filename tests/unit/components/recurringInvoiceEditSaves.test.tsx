@@ -1,8 +1,8 @@
 /**
- * The recurring invoice edit page across saves (migration 1068's `version`): a save sends the version it is based on and
- * takes the one the server answers; after a save the page re-reads the template, so its next save is compared against
- * what the first one wrote; if that re-read fails, the page shows no load error and compares against what it saved. A
- * No VAT edit sends noVat (never a taxRate). The real page, only the network scripted.
+ * The recurring invoice edit page across saves (migration 1068's `version`): a save sends the version it is based on;
+ * the save answers with the template as stored, which is the page's baseline for its next save (lines, mode, figures,
+ * version); if that answer cannot be read the page says so and holds Save. The page reads its template by id,
+ * case-blind. A * No VAT edit sends noVat (never a taxRate). The real page, only the network scripted.
  */
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -15,13 +15,15 @@ vi.mock('@/lib/apiFetch', async () => (await import('../helpers/apiJsonOverMock'
 useApiJsonOverMock();
 vi.mock('@/components/layout/AppLayout', () => ({ AppLayout: ({ children }: { children: React.ReactNode }) => <>{children}</> }));
 vi.mock('next/link', () => ({ default: ({ children }: { children: React.ReactNode }) => <a>{children}</a> }));
-vi.mock('next/router', () => ({ useRouter: () => ({ query: { id: 'ri-1' }, push: vi.fn(async () => true), replace: vi.fn(), pathname: '/', isReady: true }) }));
+let routeId = 'ri-1';
+vi.mock('next/router', () => ({ useRouter: () => ({ query: { id: routeId }, push: vi.fn(async () => true), replace: vi.fn(), pathname: '/', isReady: true }) }));
 vi.mock('@/lib/logger', () => ({ log: { warn: vi.fn(), error: vi.fn(), info: vi.fn(), debug: vi.fn() } }));
 
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status });
 const CUSTOMERS = [{ id: 'c1', name: 'Acme', default_vat_type: null }];
 let template: Record<string, unknown> = {};
 beforeEach(() => {
+  routeId = 'ri-1';
   vi.mocked(apiFetch).mockReset().mockImplementation(async (url, init) => {
     if (init?.method === 'POST' || init?.method === 'PUT') return json({ success: true, data: {} });
     const one = /customers\?id=([^&]+)/.exec(String(url));
@@ -52,7 +54,7 @@ describe('edit recurring invoice: saves', () => {
     vi.mocked(apiFetch).mockImplementation(async (url, init) => {
       if (init?.method !== 'PUT') return real(url, init);
       template = { ...template, version: next };
-      return json({ success: true, data: { updated: true, version: next++ } });
+      return json({ success: true, data: { updated: true, version: next++, template } });
     });
     await open();
     await submit();
@@ -71,7 +73,7 @@ describe('edit recurring invoice: saves', () => {
       // What the server stores for the first save: the line typed at the new price.
       template = { ...template, version: 2, amountsAre: 'exclusive', subtotal: 900, taxAmount: 135, totalAmount: 1035,
         lineItems: [{ description: 'Retainer', quantity: 1, unitPrice: 900, vatType: 'standard', amount: 900, taxAmount: 135, taxRate: 15 }] };
-      return json({ success: true, data: { updated: true, version: 2 } });
+      return json({ success: true, data: { updated: true, version: 2, template } });
     });
     await open();
     fireEvent.change(screen.getByLabelText('Unit price, line 1'), { target: { value: '900' } });
@@ -85,26 +87,72 @@ describe('edit recurring invoice: saves', () => {
     expect(second.lineItems).toEqual([{ description: 'Retainer', quantity: 1, unitPrice: 1000, lineNo: 1, vatType: 'standard' }]);
   });
 
-  it('a failed re-read after a good save shows no load error, and the next save is compared against what was saved', async () => {
-    template = { ...base, version: 1, amountsAre: null, taxRate: 15, subtotal: 1000, taxAmount: 150, totalAmount: 1150, lineItems: [{ description: 'Retainer', quantity: 1, unitPrice: 1000 }] };
+  it('the baseline after a save is the template the save answers with (as stored), not what the page sent', async () => {
+    template = { ...base, version: 1, amountsAre: 'exclusive', taxRate: 15, subtotal: 10, taxAmount: 1.5, totalAmount: 11.5,
+      lineItems: [{ description: 'Retainer', quantity: 1, unitPrice: 10, vatType: 'standard', amount: 10, taxAmount: 1.5, taxRate: 15 }] };
     const real = vi.mocked(apiFetch).getMockImplementation()!;
-    let saved = false;
     vi.mocked(apiFetch).mockImplementation(async (url, init) => {
-      if (init?.method === 'PUT') { saved = true; return json({ success: true, data: { updated: true, version: 2 } }); }
-      if (saved && String(url).includes('recurring-invoices?id=')) return json500();
-      return real(url, init);
+      if (init?.method !== 'PUT') return real(url, init);
+      // The stored copy differs from what was sent (the server's own normalising), and a GET would still answer the old one.
+      const stored = { ...template, version: 2, subtotal: 15, taxAmount: 2.25, totalAmount: 17.25,
+        lineItems: [{ description: 'Retainer (stored)', quantity: 1.5, unitPrice: 10, vatType: 'standard', amount: 15, taxAmount: 2.25, taxRate: 15 }] };
+      return json({ success: true, data: { updated: true, version: 2, template: stored } });
     });
+    await open();
+    fireEvent.change(screen.getByLabelText('Quantity, line 1'), { target: { value: '1.5' } });
+    await submit();
+    await screen.findByDisplayValue('Retainer (stored)');
+    // Untouched since the save: sent in its stored shape and lines, on the answered version.
+    await submit();
+    await waitFor(() => expect(puts()).toHaveLength(2));
+    expect(putBody(1)).toMatchObject({ version: 2, amountsAre: 'exclusive', lineItems: [{ description: 'Retainer (stored)', quantity: 1.5, unitPrice: 10, vatType: 'standard' }] });
+  });
+
+  it('a kept LEGACY 14% save: the next untouched save is still kept at 14% (sent untyped), on the answered version', async () => {
+    template = { ...base, version: 1, amountsAre: null, taxRate: 14, subtotal: 250, taxAmount: 35, totalAmount: 285,
+      lineItems: [{ description: 'Retainer', quantity: 1, unitPrice: 250 }] };
+    const real = vi.mocked(apiFetch).getMockImplementation()!;
+    vi.mocked(apiFetch).mockImplementation(async (url, init) => {
+      if (init?.method !== 'PUT') return real(url, init);
+      template = { ...template, version: Number(template.version) + 1, templateName: (JSON.parse(String(init.body)) as { templateName: string }).templateName };
+      return json({ success: true, data: { updated: true, version: template.version, template } });
+    });
+    await open();
+    fireEvent.change(screen.getByDisplayValue('T'), { target: { value: 'Renamed' } });
+    await submit();
+    await waitFor(() => expect(puts()).toHaveLength(1));
+    await submit();
+    await waitFor(() => expect(puts()).toHaveLength(2));
+    // Kept: the lines go untyped (the server keeps the stored 14% figures), both times.
+    const kept = [{ description: 'Retainer', quantity: 1, unitPrice: 250, lineNo: 1 }];
+    expect(putBody(0)).toMatchObject({ version: 1 });
+    expect(putBody(0).lineItems).toEqual(kept);
+    expect(putBody(1)).toMatchObject({ version: 2 });
+    expect(putBody(1).lineItems).toEqual(kept);
+    expect('taxRate' in putBody(1)).toBe(false);
+    expect(screen.getByText(/keeps its stored figures \(total R\s?285\.00\)/)).toBeTruthy();
+  });
+
+  it('a save whose answer cannot be read: says to reload the page and holds Save (no save on an unknown version)', async () => {
+    template = { ...base, version: 3, amountsAre: null, taxRate: 15, subtotal: 1000, taxAmount: 150, totalAmount: 1150, lineItems: [{ description: 'Retainer', quantity: 1, unitPrice: 1000 }] };
+    const real = vi.mocked(apiFetch).getMockImplementation()!;
+    vi.mocked(apiFetch).mockImplementation(async (url, init) => (init?.method === 'PUT' ? new Response('not json', { status: 200 }) : real(url, init)));
     await open();
     fireEvent.change(screen.getByLabelText('Unit price, line 1'), { target: { value: '900' } });
     await submit();
-    await waitFor(() => expect(puts()).toHaveLength(1));
-    await waitFor(() => expect(submitButton().disabled).toBe(false));
-    expect(screen.queryByText(/Could not load the recurring invoice/)).toBeNull();
-    // Back to the first-loaded R1 000: a change against what was saved (typed at R900), so sent with its type.
-    fireEvent.change(screen.getByLabelText('Unit price, line 1'), { target: { value: '1000' } });
-    await submit();
-    await waitFor(() => expect(puts()).toHaveLength(2));
-    expect(putBody(1)).toMatchObject({ version: 2, lineItems: [{ description: 'Retainer', quantity: 1, unitPrice: 1000, lineNo: 1, vatType: 'standard' }] });
+    expect(await screen.findByText('Saved. Reload the page before editing again.')).toBeTruthy();
+    expect(submitButton().disabled).toBe(true);
+    fireEvent.submit(submitButton().closest('form')!);
+    await new Promise((r) => setTimeout(r, 20));
+    expect(puts()).toHaveLength(1);
+  });
+
+  it('an upper-case id in the address still finds the template (ids compare case-blind)', async () => {
+    routeId = 'RI-1';
+    template = { ...base, version: 1, amountsAre: null, taxRate: 15, subtotal: 1000, taxAmount: 150, totalAmount: 1150, lineItems: [{ description: 'Retainer', quantity: 1, unitPrice: 1000 }] };
+    await open();
+    expect(screen.queryByText('Recurring invoice not found')).toBeNull();
+    expect(vi.mocked(apiFetch).mock.calls.some(([u]) => String(u).includes('recurring-invoices?id=RI-1'))).toBe(true);
   });
 
   it('a No VAT edit (company read as not registered) sends noVat and no taxRate', async () => {

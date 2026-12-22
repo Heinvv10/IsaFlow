@@ -20,7 +20,6 @@ import { datePayload, endBeforeNextRefused } from './recurringEditDates';
 import { useRecurringTemplateLoad } from './useRecurringTemplateLoad';
 import { useRecurringVatLines } from './useRecurringVatLines';
 import { keptFigures, templateLinesBody } from './recurringFormVat';
-import { savedBaseline } from './recurringSavedBaseline';
 
 interface Customer { id: string; name?: string; company_name?: string }
 
@@ -44,7 +43,9 @@ export function RecurringInvoiceEditor({ id }: { id: string }) {
     mounted.current = true;
     return () => { mounted.current = false; };
   }, []);
-  const { form, setForm, lines, setLines, taxMode, setTaxMode, original, version, loading, loaded, loadError, loadedDates, reload } = useRecurringTemplateLoad(id);
+  const { form, setForm, lines, setLines, taxMode, setTaxMode, original, version, loading, loaded, loadError, loadedDates, apply } = useRecurringTemplateLoad(id);
+  // Saved, but the answer could not be read: the page no longer knows the version its next save would be based on.
+  const [savedUnknown, setSavedUnknown] = useState(false);
   const vat = useRecurringVatLines({ clientId: form.clientId, date: form.nextRunDate, lines, setLines, taxMode, setTaxMode });
   const built = templateLinesBody(lines, vat.mode, vat.types, form.nextRunDate, { loaded: original.current, defaultUnknown: vat.defaultUnknown });
   const kept = keptFigures({ loaded: original.current, lines, mode: vat.mode, types: vat.types, date: form.nextRunDate });
@@ -65,7 +66,7 @@ export function RecurringInvoiceEditor({ id }: { id: string }) {
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!loaded) return;
+    if (!loaded || savedUnknown) return;
     if (dates.blocked) { setError('Fix the date marked in red before saving.'); return; }
     setError(''); if (!form.nextRunDate) { setError('Enter the next run date.'); return; }
     if (endBeforeNextRefused(form, loadedDates.current)) { setError('The end date cannot be before the next run date.'); return; }
@@ -89,17 +90,13 @@ export function RecurringInvoiceEditor({ id }: { id: string }) {
         body: JSON.stringify(payload),
       });
       await assertOk(res, 'Could not save the recurring invoice - try again');
-      // The version this save made: a second save from this page (navigation below can fail) is based on it.
-      const saved = await res.json().catch(() => null) as { data?: { version?: unknown } } | null;
+      const saved = await res.json().catch(() => null) as { data?: { template?: unknown } } | null;
       if (!mounted.current) return;
-      // The saved template is the new baseline (lines, mode, figures) for a second save from this page: re-read, or, if
-      // that fails, what this save wrote (no load error: the save went through); the version the save answered is its basis.
-      if (!(await reload())) {
-        original.current = savedBaseline({ loaded: original.current, kept: built.kept, lines, types: vat.types, mode: vat.mode, date: form.nextRunDate });
-        setLines(original.current.lines);
-      }
-      if (typeof saved?.data?.version === 'number') version.current = saved.data.version;
-      loadedDates.current = { nextRunDate: form.nextRunDate, endDate: form.endDate };
+      // The save answers with the template as stored: the baseline (lines, mode, figures, version) for a next save from
+      // this page. Without it the page cannot base another save on anything: it says so and holds Save.
+      const stored = saved?.data?.template;
+      if (stored && typeof stored === 'object') apply(stored as Record<string, unknown>);
+      else { version.current = undefined; setSavedUnknown(true); }
       try { await router.push('/accounting/recurring-invoices'); } catch (navErr) { log.warn('navigation failed', { error: navErr }, 'recurring-invoices-id'); }
     } catch (err) {
       log.error('Failed to update recurring invoice', { id, error: err }, 'recurring-edit');
@@ -145,6 +142,11 @@ export function RecurringInvoiceEditor({ id }: { id: string }) {
       </div>
 
       <form onSubmit={e => void handleSubmit(e)} className="px-6 py-6 max-w-4xl space-y-6">
+        {savedUnknown && (
+          <div role="status" className="p-3 bg-amber-500/10 border border-amber-500/30 rounded-lg text-amber-400 text-sm">
+            Saved. Reload the page before editing again.
+          </div>
+        )}
         {(error || loadError || customersError) && (
           <div role="alert" className="flex items-center gap-2 p-3 bg-red-500/10 border border-red-500/30 rounded-lg text-red-400 text-sm">
             <AlertCircle className="h-4 w-4 flex-shrink-0" /> {error || loadError || customersError}
@@ -244,7 +246,7 @@ export function RecurringInvoiceEditor({ id }: { id: string }) {
           </Link>
           <button
             type="submit"
-            disabled={submitting || !loaded || vat.pending}
+            disabled={submitting || !loaded || vat.pending || savedUnknown}
             className="inline-flex items-center gap-2 px-6 py-2 bg-violet-600 text-white rounded-lg hover:bg-violet-700 transition-colors text-sm font-medium disabled:opacity-50"
           >
             {submitting && <Loader2 className="h-4 w-4 animate-spin" />}

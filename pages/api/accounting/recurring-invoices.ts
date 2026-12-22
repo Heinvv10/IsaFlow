@@ -59,9 +59,11 @@ async function handler(req: AuthenticatedNextApiRequest, res: NextApiResponse) {
 
   if (req.method === 'GET') {
     const { id, status, clientId, limit, offset } = req.query;
+    // One id, as a string: a repeated ?id= must not fall back to the whole list.
+    if (id !== undefined && typeof id !== 'string') return apiResponse.badRequest(res, 'id must be a single template id');
     const result = await getRecurringInvoices(companyId, {
       // ?id= reads one template (the edit page), in the list's { items, total } shape.
-      id: typeof id === 'string' ? id : undefined,
+      id,
       status: status as string,
       clientId: clientId as string,
       limit: limit ? Number(limit) : undefined,
@@ -158,8 +160,9 @@ async function handler(req: AuthenticatedNextApiRequest, res: NextApiResponse) {
         return updated[0] ? Number(updated[0].version) : null;
       });
       log.info('Recurring invoice updated', { id });
-      // The new version: the page bases its next save on it.
-      return apiResponse.success(res, { updated: true, version: newVersion });
+      // The new version, and the template as now stored: the page's baseline for its next save (no second read needed).
+      const [template] = (await getRecurringInvoices(companyId, { id })).items;
+      return apiResponse.success(res, { updated: true, version: newVersion, template: template ?? null });
     } catch (err) {
       if (err instanceof RecurringInvoiceEditConflict) return apiResponse.conflict(res, err.message, { code: err.code });
       const refused = refusal(err);

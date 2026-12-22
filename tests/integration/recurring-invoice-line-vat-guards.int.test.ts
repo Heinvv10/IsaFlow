@@ -153,6 +153,22 @@ describeIfDisposable('per-line VAT on recurring invoices: what an edit must be b
     expect(items(await get(f.fx.companyId, id))[0]!.version).toBe(await version(id));
     expect(items(await get(f.other.companyId, id))).toEqual([]);
     expect(items(await get(f.fx.companyId, 'not-a-uuid'))).toEqual([]);
+    // A repeated id is a 400, never the whole list.
+    const twice = await callRoute(recurringInvoices, tokens[user]!, f.fx.companyId, 'GET', undefined, URL, { id: [id, id] } as never);
+    expect(twice.state.statusCode).toBe(400);
+    expect(items(twice)).toEqual([]);
+  });
+
+  it('a PUT answers with the template as stored (the edit page\'s next baseline) and its new version', async () => {
+    const id = await create(f.fx.companyId, f.fx.customerId, { lineItems: [std(100)] });
+    const r = await put(f.fx.companyId, { id, version: await version(id), amountsAre: 'exclusive', lineItems: [std(200, { quantity: 1.23456 })] });
+    expect(r.state.statusCode).toBe(200);
+    const d = (r.state.body as { data?: { version?: number; template?: { id: string; version: number; lineItems: Record<string, unknown>[] } } }).data!;
+    expect(d.version).toBe(await version(id));
+    expect(d.template).toMatchObject({ id, version: d.version });
+    expect(d.template!.lineItems).toEqual((await tmpl(id)).line_items);
+    // As stored (the server's rounding of the quantity sent), not as sent.
+    expect(d.template!.lineItems[0]).toMatchObject({ quantity: 1.23, vatType: 'standard' });
   });
 
   it('a typed template saved by an out-of-date page (no types, no mode) is a 409; the same write in SQL is refused by the trigger', async () => {
