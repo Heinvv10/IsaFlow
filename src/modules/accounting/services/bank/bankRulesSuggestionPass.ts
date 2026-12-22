@@ -9,7 +9,7 @@
 
 import { sql } from '@/lib/neon';
 import type { RuleApplyResult } from '../../types/bank.types';
-import { toSqlPattern } from './bankRulesMatchingHelpers';
+import { toSqlPattern, type BatchScope } from './bankRulesMatchingHelpers';
 import { recordSuggestionsShown } from './codingDecisionLog';
 import { ruleSource } from './codingDecisionOutcome';
 
@@ -32,7 +32,10 @@ export async function applySuggestionRules(
   companyId: string,
   bankAccountId: string,
   suggestionRules: Record<string, unknown>[],
+  onlyBatch: BatchScope | null = null,
 ): Promise<RuleApplyResult['entries']> {
+  const batchId = onlyBatch?.batchId ?? null;
+  const except = onlyBatch?.except ?? [];
   // Match every still-imported transaction against every active suggestion-mode
   // rule, then keep the highest-priority match per transaction. We deliberately
   // overwrite any existing suggestion: a freshly-created or higher-priority rule
@@ -79,6 +82,8 @@ export async function applySuggestionRules(
         AND bt.status = 'imported'
         AND bt.feed_state = 'posted'
         AND bt.matched_journal_line_id IS NULL
+        AND (${batchId}::UUID IS NULL OR bt.import_batch_id = ${batchId}::UUID)
+        AND bt.id <> ALL(${except}::UUID[])
     ),
     top_match AS (SELECT * FROM matched WHERE rn = 1)
     UPDATE bank_transactions bt

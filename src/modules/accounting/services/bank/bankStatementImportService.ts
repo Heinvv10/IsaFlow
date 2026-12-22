@@ -28,6 +28,7 @@ import { sql } from '@/lib/neon';
 import { log } from '@/lib/logger';
 import { StatementNotImportableError } from './bankStatementImportErrors';
 import { parseStatement, type StatementFileType } from './bankStatementParseService';
+import { beforeImport } from './bankStatementAmountCheck';
 import { importParsedTransactions } from './bankImportService';
 import { deleteTransactions } from './bankTransactionQueryService';
 import type { BankFormat, ParsedBankTransaction } from '../../types/bank.types';
@@ -57,6 +58,8 @@ export interface AgentImportResult {
   parseErrors: Array<{ row: number; error: string }>;
   dateRange: { from: string; to: string } | null;
   netTotal: number;
+  /** The amount check's note for the result (BankCsvParseResult.checkNote). Not a problem with the import. */
+  notes?: string[];
 }
 
 /**
@@ -98,8 +101,10 @@ export async function importStatementForAgent(args: AgentImportArgs): Promise<Ag
   });
 
   const parseErrors = parseResult.errors ?? [];
+  const note = parseResult.checkNote;
+  const notes = note ? { notes: [args.dryRun ? beforeImport(note) : note] } : {};
   const empty: AgentImportResult = {
-    batchId: null, imported: 0, duplicates: 0, parseErrors, dateRange: null, netTotal: 0,
+    batchId: null, imported: 0, duplicates: 0, parseErrors, dateRange: null, netTotal: 0, ...notes,
   };
   if (parseResult.transactions.length === 0) return empty;
 
@@ -131,7 +136,7 @@ export async function importStatementForAgent(args: AgentImportArgs): Promise<Ag
   }
 
   const netTotal = fresh.reduce((sum, tx) => sum + Number(tx.amount), 0);
-  const summary = { imported: fresh.length, duplicates, parseErrors, dateRange: range, netTotal };
+  const summary = { imported: fresh.length, duplicates, parseErrors, dateRange: range, netTotal, ...notes };
 
   // summary.imported is already fresh.length, which is what both cases want:
   // a dry run reports what would land, and the non-dry-run case is only
@@ -151,6 +156,7 @@ export async function importStatementForAgent(args: AgentImportArgs): Promise<Ag
       // Insert only: no posting, and no touching rows this import did not
       // create. See the option's own comment in bankImportService.
       skipPostImportEffects: true,
+      skipAutoPost: parseResult.unchecked,
     },
   );
 

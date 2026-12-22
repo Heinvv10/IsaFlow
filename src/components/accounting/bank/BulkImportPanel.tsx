@@ -163,6 +163,7 @@ export function BulkImportPanel({ initialAccountId }: { initialAccountId?: strin
         totalParsed: data.totalParsed,
         duplicatesVsDb: data.duplicatesVsDb,
         dateRange: data.dateRange,
+        importNotes: data.notes,
         // Stash hashes on a non-rendered field via index by row id.
         ...(data.rowHashes ? { _rowHashes: data.rowHashes } as unknown as Partial<BulkImportRowState> : {}),
       };
@@ -296,7 +297,7 @@ export function BulkImportPanel({ initialAccountId }: { initialAccountId?: strin
           return;
         }
         try {
-          const { data, dropped: lines, importWarnings } = await commitStatement({
+          const { data, dropped: lines, importWarnings, importNotes } = await commitStatement({
             bankAccountId, bulkImportId, bulkSequence: sequence, collected: collectedFile, applyBankRules,
             statementDate: row.dateRange?.to ?? localISODate(),
           });
@@ -306,7 +307,7 @@ export function BulkImportPanel({ initialAccountId }: { initialAccountId?: strin
             droppedByFile[sequence - 1] = lines;
             totalTransactions += data.transactionCount ?? 0;
             setRows(prev => prev.map(r => r.id === row.id ? {
-              ...r, phase: 'imported', importedTransactionCount: data.transactionCount ?? 0, droppedPicks: lines, importWarnings, errorMessage: undefined,
+              ...r, phase: 'imported', importedTransactionCount: data.transactionCount ?? 0, droppedPicks: lines, importWarnings, importNotes, errorMessage: undefined,
             } : r));
           } else if (data.status === 'skipped') {
             skipped++;

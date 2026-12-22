@@ -270,8 +270,8 @@ export async function seedBankRows(
   let sent = 0;
   for (let i = 1; i <= counts.bankRows; i++) {
     const amount = bankRowIsCredit(i) ? 400 + i : -(25 + ((i * 13) % 300));
-    balance += amount;
     if (done.has(i)) continue;
+    balance += amount; // over the lines sent, so the balances in the file always join
     const date = seedDate(months, i).replace(/-/g, '/');
     lines.push(`${date},${MARK.bank.build(i, bankRowIsCredit(i))},${amount.toFixed(2)},${balance.toFixed(2)},DEMO-BNK-${i}`);
     sent++;

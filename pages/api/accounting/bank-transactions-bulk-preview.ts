@@ -47,6 +47,7 @@ import {
 } from '@/modules/accounting/utils/bankTransactionHash';
 import { compareBankAccountNumbers } from '@/modules/accounting/utils/bankAccountNumberMatch';
 import type { BankCsvParseResult } from '@/modules/accounting/types/bank.types';
+import { beforeImport } from '@/modules/accounting/services/bank/bankStatementAmountCheck';
 import {
   assertBankAccountInCompany, isBankAccountGuardRefusal, type GuardedBankAccount,
 } from '@/modules/accounting/services/bank/bankAccountGuard';
@@ -241,6 +242,7 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
     rowHashes,
     sampleTransactions,
     warnings: parseResult.errors.map(e => e.error),
+    notes: parseResult.checkNote ? [beforeImport(parseResult.checkNote)] : [],
   });
 }
 

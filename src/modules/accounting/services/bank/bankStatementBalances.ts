@@ -47,7 +47,7 @@ const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/;
 export const MAX_BALANCE_CENTS = 1e15;
 
 /** Integer cents of a finite amount, rounded half away from zero; null for anything else. */
-function toCents(v: unknown): number | null {
+export function toCents(v: unknown): number | null {
   if (typeof v !== 'number' || !Number.isFinite(v)) return null;
   const cents = Math.sign(v) * Math.round(Math.abs(v) * 100);
   return Number.isSafeInteger(cents) ? cents : null;

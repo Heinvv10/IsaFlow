@@ -88,9 +88,52 @@ export function isNoiseRow(fields: string[]): boolean {
   return first === 'total' || first === 'totals' || first === 'closing balance';
 }
 
+/** A running balance by its header. An available, opening or closing balance is not one. */
+export function isRunningBalanceName(header: string): boolean {
+  return /^(?:(?:running|account|ledger|book) )?(?:balance|saldo)(?: amount)?(?: ?\((?:r|zar)\))?$/i.test(header.replace(/\s+/g, ' '));
+}
+
+/** A line of nothing but commas, quotes and spaces: blank when a header is searched for. */
+export const isBlankCsvLine = (line: string): boolean => /^[\s,"]*$/.test(line);
+
+/** How many non-blank lines from the top a header is looked for in, by format detection and by every parser. */
+export const HEADER_SEARCH_LINES = 6;
+
+/** The line numbers a header can be on. */
+export function headerWindow(lines: string[][]): number[] {
+  const window: number[] = [];
+  for (let i = 0; i < lines.length && window.length < HEADER_SEARCH_LINES; i++) {
+    if (lines[i]!.some((f) => f !== '')) window.push(i);
+  }
+  return window;
+}
+
+/**
+ * The header of a fixed-position layout: the last line above the first transaction that says "date" in the date column
+ * and names a money column; its first copy, when a page break repeats it. -1 when there is none.
+ */
+export function headerLine(lines: string[][], firstTx: number | undefined, dateColumn: number): number {
+  const window = headerWindow(lines);
+  const texts = window.map((i) => lines[i]!.join()); // once each: a header line can be as long as the file
+  for (let k = window.length - 1; k >= 0; k--) {
+    const fields = lines[window[k]!]!;
+    if (window[k]! < (firstTx ?? lines.length) && /date/i.test(fields[dateColumn] ?? '')
+      && fields.some((f) => /debit|credit|amount|balance|money (in|out)|withdraw|deposit/i.test(f))) return window[texts.indexOf(texts[k]!)]!;
+  }
+  return -1;
+}
+
+/** A figure a spreadsheet left within 0.000001 of a whole cent ("-19.990000000000002") is that cent. */
+export function dropResidue(cell: string): string {
+  if (cell.length > 40 || !/^[+-]?[\d\s,]*\.\d{3,}$/.test(cell)) return cell;
+  const value = Number(cell.replace(/[\s,]/g, ''));
+  const cents = Math.round(value * 100) / 100;
+  return Math.abs(value - cents) <= 0.000001 ? cents.toFixed(2) : cell;
+}
+
 // A plain number as SA exports print one: an optional leading sign, digits (optionally grouped by space, NBSP or
-// comma), and an optional decimal part ('.' + 1-2 digits, or ',' + exactly 2, as parseAmount reads it).
-const PLAIN_NUMBER = /^[+-]?(?:\d{1,3}(?:[\s\u00A0,]\d{3})+|\d+)(?:\.\d{1,2}|,\d{2})?$/;
+// comma), and an optional decimal part ('.' + 1-2 digits and any zeros, or ',' + exactly 2, as parseAmount reads it).
+const PLAIN_NUMBER = /^[+-]?[\s\u00A0]*(?:\d{1,3}(?:[\s\u00A0,]\d{3})+|\d+)(?:\.\d{1,2}0*|,\d{2})?$/;
 
 /**
  * A running-balance cell, read strictly (WP1 PR-A review round 2). parseAmount is lenient — parseFloat stops at the
@@ -103,9 +146,9 @@ const PLAIN_NUMBER = /^[+-]?(?:\d{1,3}(?:[\s\u00A0,]\d{3})+|\d+)(?:\.\d{1,2}|,\d
 export function readBalanceCell(result: BankCsvParseResult, fields: string[], index: number, row: number): number | undefined {
   if (fields.length <= index) return undefined;
   const raw = fields[index]!;
-  const cell = raw.trim().replace(/^["']|["']$/g, '').trim();
-  if (cell === '') return undefined;
-  const value = PLAIN_NUMBER.test(cell) ? parseAmount(cell) : null;
+  const cell = dropResidue(raw.trim().replace(/^["']|["']$/g, '').trim());
+  if (cell === '' || cell === '-') return undefined; // a lone dash is how some exports print an empty cell
+  const value = cell.length <= 40 && PLAIN_NUMBER.test(cell) ? parseAmount(cell) : null; // no balance is longer
   if (value === null) {
     result.balancesUnverifiable ??= `row ${row}: balance "${cell.slice(0, 30)}" is not a plain number`;
     return undefined;
