@@ -274,8 +274,7 @@ describe('5: supplier bank details and bank rules', () => {
     const r = ruleRoutes(tokens);
     const f = await journalCompany(pool, [[owner, 'owner'], [BOT, 'owner']], companies);
     await enforceRules(pool, f.c, owner);
-    const created = await r.create(owner, f.c, { glAccountId: f.expA, autoCreateEntry: true });
-    const change = dataOf<{ changeId: string }>(created).changeId;
+    const change = dataOf<{ changeId: string }>(await r.create(owner, f.c, { glAccountId: f.expA, autoCreateEntry: true })).changeId;
     refusedPlainly(await r.decide(BOT, f.c, change, 'approve'));
     // The guard alone, as the previous release reaches it: an approval refused, a rejection taken (rolled back).
     const decideRow = (decision: string) => outcome(asRole(pool, 'app_user', f.c, { sub: BOT }, async (cl) => cl.query(
@@ -289,9 +288,10 @@ describe('5: supplier bank details and bank rules', () => {
     expect((await r.decide(BOT, f.c, second, 'reject')).state.statusCode).toBe(200);
   });
 
-  it('a bank rule: the only owner, being such a member, withdraws their own proposal but cannot approve it', async () => {
+  it('a bank rule: the only owner, being such a member, withdraws their own proposal but cannot approve it or switch approval on', async () => {
     const r = ruleRoutes(tokens);
     const f = await journalCompany(pool, [[BOT, 'owner'], [checker, 'manager']], companies);
+    expect(reasonOf(await bankRoutes(pool, tokens).toggle(BOT, f.c, true, undefined, 'bank_rule'))).toBe('APPROVER_ROLE_REQUIRED');
     await enforceRules(pool, f.c, owner);
     const change = dataOf<{ changeId: string }>(await r.create(BOT, f.c, { glAccountId: f.expA, autoCreateEntry: true })).changeId;
     refusedPlainly(await r.decide(BOT, f.c, change, 'approve'));
