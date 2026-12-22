@@ -17,7 +17,7 @@ import { LineItemsSection } from './LineItemsSection';
 import { DateField } from '@/components/ui';
 import { useDateGate } from '@/hooks/useDateGate';
 import { datePayload, endBeforeNextRefused } from './recurringEditDates';
-import { useRecurringTemplateLoad } from './useRecurringTemplateLoad';
+import { templateVersion, useRecurringTemplateLoad } from './useRecurringTemplateLoad';
 import { useRecurringVatLines } from './useRecurringVatLines';
 import { keptFigures, templateLinesBody } from './recurringFormVat';
 
@@ -93,12 +93,12 @@ export function RecurringInvoiceEditor({ id }: { id: string }) {
       const saved = await res.json().catch(() => null) as { data?: { version?: unknown; template?: unknown } } | null;
       if (!mounted.current) return;
       // The save answers with the template as stored: the baseline (lines, mode, figures, version) for a next save from
-      // this page. Without it the page has no baseline: it says so and holds Save, keeping the version the save answered
-      // (never none: a save with no version is not checked for someone else's change).
+      // this page. Without it the page has no baseline: it says so and holds Save; the version the save answered is kept
+      // (when it is a whole number).
       const stored = saved?.data?.template;
       if (stored && typeof stored === 'object') apply(stored as Record<string, unknown>);
       else {
-        version.current = typeof saved?.data?.version === 'number' ? saved.data.version : undefined;
+        version.current = templateVersion(saved?.data?.version);
         setSavedUnknown(true);
       }
       try { await router.push('/accounting/recurring-invoices'); } catch (navErr) { log.warn('navigation failed', { error: navErr }, 'recurring-invoices-id'); }

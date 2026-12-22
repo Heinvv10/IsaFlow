@@ -160,6 +160,18 @@ describe('edit recurring invoice: saves', () => {
     expect(submitButton().closest('form')!.getAttribute('data-version')).toBe('4');
   });
 
+  it.each([[1.5], [1e300], ['4']])('a save answered with no template and version %s (not a whole number): no version kept, Save held', async (v) => {
+    template = { ...base, version: 3, amountsAre: null, taxRate: 15, subtotal: 1000, taxAmount: 150, totalAmount: 1150, lineItems: [{ description: 'Retainer', quantity: 1, unitPrice: 1000 }] };
+    const real = vi.mocked(apiFetch).getMockImplementation()!;
+    vi.mocked(apiFetch).mockImplementation(async (url, init) => (init?.method === 'PUT' ? json({ success: true, data: { updated: true, version: v, template: null } }) : real(url, init)));
+    await open();
+    fireEvent.change(screen.getByLabelText('Unit price, line 1'), { target: { value: '900' } });
+    await submit();
+    expect(await screen.findByText('Saved. Reload the page before editing again.')).toBeTruthy();
+    expect(submitButton().disabled).toBe(true);
+    expect(submitButton().closest('form')!.getAttribute('data-version')).toBe('');
+  });
+
   it('an upper-case id in the address still finds the template (ids compare case-blind)', async () => {
     routeId = 'RI-1';
     template = { ...base, version: 1, amountsAre: null, taxRate: 15, subtotal: 1000, taxAmount: 150, totalAmount: 1150, lineItems: [{ description: 'Retainer', quantity: 1, unitPrice: 1000 }] };

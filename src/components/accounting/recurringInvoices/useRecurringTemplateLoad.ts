@@ -32,6 +32,9 @@ const INITIAL_FORM: TemplateForm = {
 
 const day = (v: unknown): string => String(v ?? '').slice(0, 10);
 
+/** A template version as the server sends it: a whole number, else unknown (a save then cannot be based on it). */
+export const templateVersion = (v: unknown): number | undefined => (Number.isSafeInteger(v) ? Number(v) : undefined);
+
 export function useRecurringTemplateLoad(id: string) {
   const [form, setForm] = useState<TemplateForm>(INITIAL_FORM);
   const [lines, setLines] = useState<TemplateFormLine[]>(() => [blankTemplateLine()]);
@@ -64,7 +67,7 @@ export function useRecurringTemplateLoad(id: string) {
     if (rows.length > 0) setLines(rows);
     setTaxMode(loadedT.mode);
     original.current = rows.length > 0 ? loadedT : undefined;
-    version.current = Number.isSafeInteger(found.version) ? Number(found.version) : undefined;
+    version.current = templateVersion(found.version);
     setLoaded(true);
   }, []);
 
