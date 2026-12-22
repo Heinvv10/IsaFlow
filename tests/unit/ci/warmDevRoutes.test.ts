@@ -177,6 +177,10 @@ describe('the routes each spec warms', () => {
   it('z15 bounds its page load', () => {
     expect(readFileSync(path.join(dir, 'z15-density.spec.ts'), 'utf8')).toMatch(/^ {2}await page\.goto\(path, \{ waitUntil: 'domcontentloaded', timeout: 60_000 \}\);/m);
   });
+  // TEXT GUARD: z11 saves an invoice, so the create API and the invoice's page must be compiled before /new is open.
+  it('z11 warms the invoice routes in a top-level test.beforeAll', () => {
+    expect(readFileSync(path.join(dir, 'z11-kit-select.spec.ts'), 'utf8')).toMatch(/^test\.beforeAll\(warmInvoiceRoutes\);$/m);
+  });
   // TEXT GUARD: the call must be inside a top-level test.beforeAll (not a comment, not a test body).
   it('every spec calls warmDevRoutes with its list from a test.beforeAll', () => {
     const calls: Array<[string, string]> = [
