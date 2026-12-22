@@ -33,6 +33,15 @@ export interface RecurringInvoiceRun {
   heldForApproval: boolean;
 }
 
+/** Raised when the template is not this company's, or not active: said as it is (recurringRunMessages shows it). */
+export class RecurringInvoiceNotRunnableError extends Error {
+  readonly code = 'RECURRING_INVOICE_NOT_RUNNABLE';
+  constructor(message: string) {
+    super(message);
+    this.name = 'RecurringInvoiceNotRunnableError';
+  }
+}
+
 /** Raised when the template is not yet due; carries the date it next runs. */
 export class RecurringInvoiceNotDueError extends Error {
   readonly code = 'RECURRING_INVOICE_NOT_DUE';
@@ -82,8 +91,8 @@ async function runOneTemplate(companyId: string, id: string, userId: string): Pr
   // concurrent runs of one template used to collide only by luck, on the
   // invoice-number unique index.
   const ri = await lockRecurringTemplate(companyId, id);
-  if (!ri) throw new Error('Recurring invoice not found');
-  if (ri.status !== 'active') throw new Error('Recurring invoice is not active');
+  if (!ri) throw new RecurringInvoiceNotRunnableError('Recurring invoice not found');
+  if (ri.status !== 'active') throw new RecurringInvoiceNotRunnableError('Recurring invoice is not active');
 
   // A REPEAT RUN NOW POSTS A REAL JOURNAL, so it has to be refused. Before the
   // canonical approve path was wired in, running the single-template endpoint

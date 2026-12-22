@@ -18,6 +18,7 @@ import {
   RecurringInvoiceNotDueError,
   RecurringInvoiceTemplateError,
 } from '@/modules/accounting/services/ar/recurringInvoiceService';
+import { RecurringInvoiceNotRunnableError } from '@/modules/accounting/services/ar/recurringInvoiceRun';
 import { InvoiceLineVatRefusal, InvoiceVatNotRegisteredRefusal } from '@/modules/accounting/services/ar/invoiceLineVatTypes';
 import { refuseWithoutApprove } from '@/modules/accounting/services/core/approvePermissionResponse';
 
@@ -58,7 +59,7 @@ async function handler(req: AuthenticatedNextApiRequest, res: NextApiResponse) {
     if (respondIfLockTimeout(res, err)) return;
     // A run refused before any write (the template cannot be minted as stored, or VAT it can no longer charge): its own
     // words and code, as recurring-invoices-run reports them per item, not "Action failed".
-    if (err instanceof RecurringInvoiceTemplateError || err instanceof RecurringInvoiceNotDueError
+    if (err instanceof RecurringInvoiceTemplateError || err instanceof RecurringInvoiceNotDueError || err instanceof RecurringInvoiceNotRunnableError
       || err instanceof InvoiceLineVatRefusal || err instanceof InvoiceVatNotRegisteredRefusal) {
       return apiResponse.badRequest(res, err.message, { code: err.code });
     }

@@ -12,7 +12,8 @@
 
 import type { NextApiResponse } from 'next';
 import { withErrorHandler } from '@/lib/api-error-handler';
-import { itemFailureMessage, respondIfLockTimeout, respondRowHeld } from '@/lib/apiDocumentLock';
+import { respondIfLockTimeout, respondRowHeld } from '@/lib/apiDocumentLock';
+import { runFailureMessage } from '@/modules/accounting/services/ar/recurringRunMessages';
 import { isHeldRowError } from '@/lib/lockTimeout';
 import { apiResponse } from '@/lib/apiResponse';
 import { JOURNAL_DATE_REFUSED, withJournalDateRefusal } from '@/lib/apiJournalDate';
@@ -68,7 +69,7 @@ async function handler(req: AuthenticatedNextApiRequest, res: NextApiResponse) {
       if (heldForApproval) result.held_for_approval = [invoiceId];
       log.info('Single recurring invoice run', { recurring_invoice_id, invoiceId, heldForApproval }, 'recurring-run');
     } catch (err) {
-      const msg = itemFailureMessage(err, 'Failed to generate invoice');
+      const msg = runFailureMessage(err); // our typed refusals in their words; anything else generic (logged below)
       result.errors.push(`${recurring_invoice_id}: ${msg}`);
       log.error('Recurring invoice run failed', { recurring_invoice_id, error: err }, 'recurring-run');
       assertTxUsable();
@@ -117,7 +118,7 @@ async function handler(req: AuthenticatedNextApiRequest, res: NextApiResponse) {
       result.invoice_ids.push(invoiceId);
       if (heldForApproval) result.held_for_approval.push(invoiceId);
     } catch (err) {
-      const msg = itemFailureMessage(err, 'Failed to generate invoice');
+      const msg = runFailureMessage(err); // our typed refusals in their words; anything else generic (logged below)
       result.errors.push(`${id}: ${msg}`);
       if (isHeldRowError(err)) held += 1;
       log.error('Bulk recurring run — single item failed', { id, error: err }, 'recurring-run');
