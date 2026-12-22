@@ -74,14 +74,18 @@ describe.each([
 describe('recurring invoice: new', () => {
   const script = (write: () => Response) => vi.mocked(apiFetch).mockImplementation(async (url, init) => {
     if (isWrite(init)) return write();
+    // The single-customer GET (?id=) is the picked customer's VAT default (useCustomerLookup); the list is the select's.
+    if (String(url).includes('/customers?id=')) return ok({ id: 'c1', name: 'D2 Customer' });
     return String(url).includes('/customers') ? ok([{ id: 'c1', name: 'D2 Customer' }]) : ok([]);
   });
   const fill = async () => {
     await screen.findByText('D2 Customer');
     fireEvent.change(document.querySelector('select[name="clientId"]')!, { target: { value: 'c1' } });
-    fireEvent.change(screen.getByPlaceholderText('Description *'), { target: { value: 'D2 line' } });
-    const price = screen.getByLabelText('Line 1 unit price');
+    fireEvent.change(screen.getByPlaceholderText('Item description'), { target: { value: 'D2 line' } });
+    const price = screen.getByLabelText('Unit price, line 1');
     fireEvent.change(price, { target: { value: '100' } });
+    // Save waits while the picked customer's VAT default is read (useCustomerLookup), as the sales-order modal's does.
+    await waitFor(() => expect(submitButton().disabled).toBe(false));
   };
 
   it('a refused create shows the server message, does not redirect, clears submitting', async () => {

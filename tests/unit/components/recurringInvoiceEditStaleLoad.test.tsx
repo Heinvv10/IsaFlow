@@ -123,7 +123,8 @@ describe('recurring invoice edit: stale template response', () => {
     fireEvent.submit(document.querySelector('form')!);
     await Promise.resolve();
     expect(puts()).toHaveLength(0);
-    expect(screen.getByRole('alert').textContent).toContain('description');
+    // The shared grid drops a blank line before sending (vat-lines/vatLinesForm), so none is left to send.
+    expect(screen.getByRole('alert').textContent).toContain('Add at least one line item');
   });
 
   it('a not-found template cannot be saved even when the user fills the form in', async () => {
@@ -133,7 +134,7 @@ describe('recurring invoice edit: stale template response', () => {
     await screen.findByText('Recurring invoice not found');
     typeDate(screen.getByRole('textbox', { name: /next run date/i }), '2026-12-01');
     await waitFor(() => expect((screen.getByRole('textbox', { name: /next run date/i }) as HTMLInputElement).value).toBe('01 Dec 2026'));
-    fireEvent.change(screen.getByPlaceholderText('Description *'), { target: { value: 'typed' } });
+    fireEvent.change(screen.getByPlaceholderText('Item description'), { target: { value: 'typed' } });
     fireEvent.submit(document.querySelector('form')!);
     await Promise.resolve();
     expect(puts()).toHaveLength(0);

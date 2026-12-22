@@ -120,12 +120,15 @@ const cases: GateCase[] = [
     },
     submit: () => click(/receive|submit|create|save/i) },
   { page: 'recurring-invoices/new', required: true, element: <RecurringInvoiceNew />, field: 'First Run Date',
-    data: (u) => (u.includes('/customers') ? customers : undefined),
+    // The single-customer GET (?id=) is the picked customer's VAT default (useCustomerLookup); the list is the select's.
+    data: (u) => (u.includes('/customers?id=') ? customers[0] : u.includes('/customers') ? customers : undefined),
     ready: async () => {
       await screen.findByRole('option', { name: 'Acme' });
       change(document.querySelector('select[name="clientId"]')!, 'c1');
-      change(byPlaceholder('Description *'), 'Retainer');
-      change(screen.getByLabelText('Line 1 unit price'), '100');
+      change(byPlaceholder('Item description'), 'Retainer');
+      change(screen.getByLabelText('Unit price, line 1'), '100');
+      // Save waits while the picked customer's VAT default is read (useCustomerLookup).
+      await waitFor(() => expect((screen.getByRole('button', { name: /Create Recurring Invoice/ }) as HTMLButtonElement).disabled).toBe(false));
     },
     submit: submitForm },
   { page: 'recurring-journals', required: true, element: <RecurringJournals />, field: 'First Run Date',

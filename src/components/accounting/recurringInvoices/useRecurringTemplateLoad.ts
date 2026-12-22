@@ -1,13 +1,15 @@
 /**
  * Loads one recurring-invoice template for the edit page. The editor is remounted per id, so this hook only
- * guards against a response landing after unmount; `loaded` is true once the template has been found.
+ * guards against a response landing after unmount; `loaded` is true once the template has been found. `original` is the
+ * template's lines and mode as loaded (recurringFormVat: a legacy template left unchanged is sent with no types).
  */
 
 import { useEffect, useRef, useState } from 'react';
 import { apiFetch, assertOk, apiErrorMessage } from '@/lib/apiFetch';
 import { log } from '@/lib/logger';
-import type { LineItem } from './LineItemsSection';
-import { editLines, type EditDates } from './recurringEditDates';
+import type { TaxMode } from '@/components/accounting/customer-invoices/taxMode';
+import type { EditDates } from './recurringEditDates';
+import { blankTemplateLine, loadedAmountsAre, templateFormLines, type TemplateFormLine } from './recurringFormVat';
 
 export interface TemplateForm {
   templateName: string;
@@ -16,7 +18,6 @@ export interface TemplateForm {
   nextRunDate: string;
   endDate: string;
   description: string;
-  taxRate: number;
 }
 
 const INITIAL_FORM: TemplateForm = {
@@ -26,19 +27,15 @@ const INITIAL_FORM: TemplateForm = {
   nextRunDate: '',
   endDate: '',
   description: '',
-  taxRate: 15,
 };
-
-export const newLine = (): LineItem => ({
-  key: String(Date.now() + Math.random()),
-  description: '', quantity: 1, unitPrice: 0, glAccountId: '',
-});
 
 const day = (v: unknown): string => String(v ?? '').slice(0, 10);
 
 export function useRecurringTemplateLoad(id: string) {
   const [form, setForm] = useState<TemplateForm>(INITIAL_FORM);
-  const [lines, setLines] = useState<LineItem[]>(() => [newLine()]);
+  const [lines, setLines] = useState<TemplateFormLine[]>(() => [blankTemplateLine()]);
+  const [taxMode, setTaxMode] = useState<TaxMode>('exclusive');
+  const original = useRef<{ lines: TemplateFormLine[]; mode: TaxMode; legacy: boolean }>({ lines: [], mode: 'exclusive', legacy: false });
   const [loading, setLoading] = useState(true);
   const [loaded, setLoaded] = useState(false);
   const [loadError, setLoadError] = useState('');
@@ -54,7 +51,9 @@ export function useRecurringTemplateLoad(id: string) {
         if (cancelled) return;
         const found = json.data?.items?.find(i => i.id === id);
         if (!found) { setLoadError('Recurring invoice not found'); return; }
-        const rows = editLines(found);
+        const rows = templateFormLines(found);
+        const amountsAre = loadedAmountsAre(found);
+        const mode: TaxMode = amountsAre === 'inclusive' ? 'inclusive' : 'exclusive';
         loadedDates.current = {
           nextRunDate: day(found.nextRunDate ?? found.next_run_date),
           endDate: day(found.endDate ?? found.end_date),
@@ -65,9 +64,10 @@ export function useRecurringTemplateLoad(id: string) {
           frequency: String(found.frequency ?? 'monthly'),
           ...loadedDates.current,
           description: String(found.description ?? ''),
-          taxRate: Number(found.taxRate ?? found.tax_rate ?? 15),
         });
         if (rows.length > 0) setLines(rows);
+        setTaxMode(mode);
+        original.current = { lines: rows, mode, legacy: amountsAre === null };
         setLoaded(true);
       })
       .catch(err => {
@@ -79,5 +79,5 @@ export function useRecurringTemplateLoad(id: string) {
     return () => { cancelled = true; };
   }, [id]);
 
-  return { form, setForm, lines, setLines, loading, loaded, loadError, loadedDates };
+  return { form, setForm, lines, setLines, taxMode, setTaxMode, original, loading, loaded, loadError, loadedDates };
 }

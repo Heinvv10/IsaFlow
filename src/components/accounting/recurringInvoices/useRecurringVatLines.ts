@@ -1,0 +1,22 @@
+/**
+ * The per-line VAT state both recurring invoice pages (new, edit) share: the lines, the "Amounts are" mode, each line's
+ * resolved VAT type (the customer's default chain, read from the customer's OWN record: useCustomerLookup) and the mode
+ * switch (useTaxModeSwitch: No VAT for a company not registered for VAT). A new line that would follow a customer default
+ * that could not be read shows no type ("Choose…") and holds Save (recurringFormVat.followsUnknownDefault).
+ */
+import { useCustomerLookup } from '@/components/accounting/customer-invoices/useCustomerLookup';
+import { lineVatTypes } from '@/components/accounting/customer-invoices/formVat';
+import { useTaxModeSwitch } from '@/components/accounting/customer-invoices/useTaxModeSwitch';
+import type { TaxMode } from '@/components/accounting/customer-invoices/taxMode';
+import { followsUnknownDefault, type TemplateFormLine } from './recurringFormVat';
+
+export function useRecurringVatLines(a: { clientId: string; date: string; lines: TemplateFormLine[]; setLines: (update: TemplateFormLine[] | ((l: TemplateFormLine[]) => TemplateFormLine[])) => void;
+  taxMode: TaxMode; setTaxMode: (mode: TaxMode) => void }) {
+  const lookup = useCustomerLookup(a.clientId, 'Could not read the customer\'s VAT default');
+  const defaultUnknown = Boolean(a.clientId) && !lookup.pending && lookup.defaults?.known !== true;
+  const customerVat = lookup.defaults?.known ? lookup.defaults.vatType : null;
+  const types = lineVatTypes(a.lines, customerVat).map((t, i) => (followsUnknownDefault(a.lines[i]!, defaultUnknown) ? null : t));
+  const modeSwitch = useTaxModeSwitch({ lines: a.lines, setLines: a.setLines, taxMode: a.taxMode, setTaxMode: a.setTaxMode, types, date: a.date });
+  return { types, modeSwitch, mode: modeSwitch.vatMode, customerVat, defaultUnknown, pending: lookup.pending };
+}
+

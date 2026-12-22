@@ -1,5 +1,7 @@
 /**
- * New Recurring Invoice — redesigned with IsaFlow design system
+ * New Recurring Invoice — redesigned with IsaFlow design system. Lines carry VAT per line (migration 1068): the shared
+ * grid (Excluding / Including / No VAT), priced at the first run date; the summary is the grid's totals, which is what
+ * the first run mints at that date's rate (recurringFormVat builds the body).
  */
 import { useState, useEffect } from 'react';
 import { useRouter } from 'next/router';
@@ -7,7 +9,11 @@ import { AppLayout } from '@/components/layout/AppLayout';
 import { RefreshCw, Loader2, AlertCircle, Receipt } from 'lucide-react';
 import { apiFetch, assertOk, apiErrorMessage } from '@/lib/apiFetch';
 import { log } from '@/lib/logger';
-import { LineItemsSection, type LineItem } from '@/components/accounting/recurringInvoices/LineItemsSection';
+import { LineItemsSection } from '@/components/accounting/recurringInvoices/LineItemsSection';
+import { blankTemplateLine, templateLinesBody, type TemplateFormLine } from '@/components/accounting/recurringInvoices/recurringFormVat';
+import { useRecurringVatLines } from '@/components/accounting/recurringInvoices/useRecurringVatLines';
+import { formTotals } from '@/components/accounting/customer-invoices/formVat';
+import type { TaxMode } from '@/components/accounting/customer-invoices/taxMode';
 import { localISODate } from '@/lib/dateUtils';
 import { formatMoney } from '@/lib/money/formatMoney';
 import { PageHeader, DateField } from '@/components/ui';
@@ -26,11 +32,6 @@ const inp = 'w-full px-3 py-2 bg-white dark:bg-slate-800 border border-slate-200
 const lbl = 'block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1.5';
 const card = 'bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-sm';
 
-const newLine = (): LineItem => ({
-  key: String(Date.now() + Math.random()),
-  description: '', quantity: 1, unitPrice: 0, glAccountId: '',
-});
-
 export default function NewRecurringInvoicePage() {
   const router = useRouter();
   const [customers, setCustomers] = useState<Customer[]>([]);
@@ -46,10 +47,12 @@ export default function NewRecurringInvoicePage() {
     nextRunDate: today,
     endDate: '',
     description: '',
-    taxRate: 15,
     autoSendEmail: false,
   });
-  const [lines, setLines] = useState<LineItem[]>([newLine()]);
+  const [lines, setLines] = useState<TemplateFormLine[]>(() => [blankTemplateLine()]);
+  const [taxMode, setTaxMode] = useState<TaxMode>('exclusive');
+  const vat = useRecurringVatLines({ clientId: form.clientId, date: form.nextRunDate, lines, setLines, taxMode, setTaxMode });
+  const built = templateLinesBody(lines, vat.mode, vat.types, form.nextRunDate, { defaultUnknown: vat.defaultUnknown });
 
   useEffect(() => {
     apiFetch('/api/accounting/customers')
@@ -62,15 +65,7 @@ export default function NewRecurringInvoicePage() {
       .catch(err => { log.error('Failed to load customers', { error: err }, 'recurring-new'); setError(apiErrorMessage(err, 'Could not load customers - try again')); });
   }, []);
 
-  const updateLine = (key: string, field: keyof Omit<LineItem, 'key'>, value: string | number) => {
-    setLines(prev => prev.map(l => l.key === key ? { ...l, [field]: value } : l));
-  };
-  const addLine = () => setLines(prev => [...prev, newLine()]);
-  const removeLine = (key: string) => { if (lines.length > 1) setLines(prev => prev.filter(l => l.key !== key)); };
-
-  const subtotal = lines.reduce((s, l) => s + l.quantity * l.unitPrice, 0);
-  const tax = Math.round(subtotal * (form.taxRate / 100) * 100) / 100;
-  const total = subtotal + tax;
+  const { subtotal, tax, total } = formTotals(lines, vat.types, vat.mode, form.nextRunDate);
   const fmtR = (n: number) => formatMoney(n);
 
   const handleSubmit = async (e: React.FormEvent<HTMLFormElement>) => {
@@ -79,8 +74,8 @@ export default function NewRecurringInvoicePage() {
     setError('');
     if (form.endDate && form.endDate < form.nextRunDate) { setError('The end date cannot be before the first run date.'); return; }
     if (!form.clientId) { setError('Please select a customer'); return; }
-    if (lines.some(l => !l.description)) { setError('All line items must have a description'); return; }
-    if (lines.some(l => l.unitPrice <= 0)) { setError('All line items must have a unit price > 0'); return; }
+    if (vat.pending) return; // the customer's VAT default is still being read (Save is disabled meanwhile)
+    if ('problem' in built) { setError(built.problem); return; }
     setSubmitting(true);
     try {
       const selectedCustomer = customers.find(c => c.id === form.clientId);
@@ -91,11 +86,7 @@ export default function NewRecurringInvoicePage() {
         nextRunDate: form.nextRunDate,
         endDate: form.endDate || undefined,
         description: form.description || undefined,
-        taxRate: form.taxRate,
-        lineItems: lines.map(l => ({
-          description: l.description, quantity: l.quantity,
-          unitPrice: l.unitPrice, glAccountId: l.glAccountId || undefined,
-        })),
+        ...built.body,
       };
       const res = await apiFetch('/api/accounting/recurring-invoices', {
         method: 'POST', body: JSON.stringify(payload),
@@ -133,7 +124,7 @@ export default function NewRecurringInvoicePage() {
                     <span className="w-5 h-5 rounded bg-amber-500/10 flex items-center justify-center text-amber-500 text-xs font-bold">1</span>
                     Template Details
                   </h3>
-                  <div className="grid grid-cols-2 gap-4">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                     <div>
                       <label htmlFor="recurring-invoices-new-template-name" className={lbl}>Template name</label>
                       <input id="recurring-invoices-new-template-name" name="templateName" className={inp} value={form.templateName} onChange={e => setForm(f => ({ ...f, templateName: e.target.value }))} placeholder="e.g. Monthly Retainer — Acme Corp" />
@@ -160,7 +151,7 @@ export default function NewRecurringInvoicePage() {
                     <span className="w-5 h-5 rounded bg-amber-500/10 flex items-center justify-center text-amber-500 text-xs font-bold">2</span>
                     Schedule
                   </h3>
-                  <div className="grid grid-cols-3 gap-4">
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
                     <div>
                       <label htmlFor="recurring-invoices-new-frequency" className={lbl}>Frequency *</label>
                       <select id="recurring-invoices-new-frequency" name="frequency" className={inp} value={form.frequency} onChange={e => setForm(f => ({ ...f, frequency: e.target.value }))} required>
@@ -192,15 +183,8 @@ export default function NewRecurringInvoicePage() {
                     </h3>
                   </div>
                   <div className="p-5">
-                    <LineItemsSection
-                      lines={lines}
-                      taxRate={form.taxRate}
-                      onTaxRateChange={rate => setForm(f => ({ ...f, taxRate: rate }))}
-                      onUpdateLine={updateLine}
-                      onAddLine={addLine}
-                      onRemoveLine={removeLine}
-                      inputCls={inp}
-                    />
+                    <LineItemsSection lines={lines} setLines={setLines} types={vat.types} mode={vat.mode} modeSwitch={vat.modeSwitch}
+                      date={form.nextRunDate} customerVat={vat.customerVat} defaultUnknown={vat.defaultUnknown} />
                   </div>
                 </div>
               </div>
@@ -218,7 +202,7 @@ export default function NewRecurringInvoicePage() {
                         <span className="tabular-nums text-slate-900 dark:text-slate-100">{fmtR(subtotal)}</span>
                       </div>
                       <div className="flex justify-between text-sm">
-                        <span className="text-slate-500 dark:text-slate-400">VAT ({form.taxRate}%)</span>
+                        <span className="text-slate-500 dark:text-slate-400">VAT</span>
                         <span className="tabular-nums text-slate-900 dark:text-slate-100">{fmtR(tax)}</span>
                       </div>
                       <div className="h-px bg-slate-100 dark:bg-slate-800" />
@@ -230,7 +214,7 @@ export default function NewRecurringInvoicePage() {
                         <p className="text-xs text-slate-500 dark:text-slate-400 capitalize">{form.frequency} billing starting {form.nextRunDate || '—'}</p>
                       )}
                     </div>
-                    <button type="submit" disabled={submitting} className="w-full mt-6 py-3 bg-brand-600 hover:bg-brand-700 text-white font-semibold rounded-xl transition-colors shadow-lg shadow-amber-500/20 disabled:opacity-50 flex items-center justify-center gap-2 text-sm">
+                    <button type="submit" disabled={submitting || vat.pending} className="w-full mt-6 py-3 bg-brand-600 hover:bg-brand-700 text-white font-semibold rounded-xl transition-colors shadow-lg shadow-amber-500/20 disabled:opacity-50 flex items-center justify-center gap-2 text-sm">
                       {submitting ? <><Loader2 className="h-4 w-4 animate-spin" />Creating…</> : <><RefreshCw className="h-4 w-4" />Create Recurring Invoice</>}
                     </button>
                   </div>
