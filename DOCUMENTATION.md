@@ -100,7 +100,7 @@ ISAFlow is a standalone, production-grade accounting system built for South Afri
 |---|---|---|
 | jsPDF | 4.2.0 | PDF generation |
 | jspdf-autotable | 5.0.7 | PDF table formatting |
-| PapaParse | 5.5.3 | CSV parsing |
+| PapaParse | 5.7.2 | CSV parsing |
 | pdf-parse | 2.4.5 | PDF text extraction |
 | JSZip | 3.10.1 | File compression |
 
