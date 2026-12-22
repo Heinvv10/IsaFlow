@@ -31,17 +31,20 @@ describe.skipIf(!DATABASE_URL)('ledger-date window: statement import and DateSty
     await dropFixture(c.fx);
   }, 60000);
 
-  it("S5: sec's CSV — '0001-06-01T00:00:00' is a row error; '2025-03-31T00:00:00' is stored as 2025-03-31", async () => {
+  it("S5: sec's CSV — '0001-06-01T00:00:00' refuses the file; '2025-03-31T00:00:00' is stored as 2025-03-31", async () => {
     const csv = ['Date,Description,Amount', `0001-06-01T00:00:00,NRSD old ${c.fx.tag},-1.00`,
       `2025-03-31T00:00:00,NRSD stamp ${c.fx.tag},-2.00`, `2025-04-01,NRSD plain ${c.fx.tag},-3.00`].join('\n');
-    const parsed = await parseStatement({ fileType: 'csv', csvContent: csv, bankFormat: 'generic' } as never);
+    await expect(parseStatement({ fileType: 'csv', csvContent: csv, bankFormat: 'generic' } as never))
+      .rejects.toThrow(/Line 2: Date 0001-06-01 is outside 1900-01-01 to 2199-12-31/);
+    const inWindow = csv.split('\n').filter((line) => !line.startsWith('0001-')).join('\n');
+    const parsed = await parseStatement({ fileType: 'csv', csvContent: inWindow, bankFormat: 'generic' } as never);
     const r = await inTx(c.fx, () => importParsedTransactions(c.fx.companyId, parsed, c.fx.bankAccountId, '2025-04-30',
       { skipPostImportEffects: true }));
     const rows = (await sql`SELECT transaction_date::text AS d FROM bank_transactions
       WHERE company_id = ${c.fx.companyId}::UUID AND description LIKE 'NRSD %' ORDER BY d`) as { d: string }[];
     process.stdout.write(`SD-S5 ${JSON.stringify({ parsed: parsed.transactions.map((t) => t.transactionDate), r, rows })}\n`);
     expect(rows.map((x) => x.d)).toEqual(['2025-03-31', '2025-04-01']);
-    expect(r.errors.map((e) => e.error).join(' ')).toMatch(/0001-06-01 is outside 1900-01-01 to 2199-12-31/);
+    expect(r.errors).toEqual([]);
   }, 60000);
 
   it.each(["SQL, DMY", 'German'])('DateStyle %s: canonical and ISO timestamps pass as YYYY-MM-DD; the window refuses', async (style) => {

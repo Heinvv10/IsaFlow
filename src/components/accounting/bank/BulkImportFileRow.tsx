@@ -38,6 +38,8 @@ export interface BulkImportRowState {
   droppedPicks?: DroppedPickLine[];
   /** The import's own problems for this file (a failed auto-post, a parse error). */
   importWarnings?: string[];
+  /** What the user should know about this file's import that is not a problem with it. */
+  importNotes?: string[];
 }
 
 interface BulkImportFileRowProps {
@@ -185,6 +187,7 @@ export function BulkImportFileRow({ row, onRemove, onRetry }: BulkImportFileRowP
       )}
 
       {row.importWarnings && <ImportWarningsNote warnings={row.importWarnings} />}
+      {row.importNotes?.map((note) => <p key={note} role="status" className="pl-6 text-xs text-[var(--ff-text-muted)]">{note}</p>)}
       {row.droppedPicks && <DroppedPicksList lines={row.droppedPicks} />}
 
       {row.mismatchReason && (

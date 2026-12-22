@@ -23,6 +23,7 @@ import type { BankCsvParseResult, BankFormat } from '../../types/bank.types';
 import { StatementNotImportableError } from './bankStatementImportErrors';
 import { parsedDayWindowError } from '../../utils/journalDateWindow';
 import { deriveStatementBalances } from './bankStatementBalances';
+import { checkStatementAmounts } from './bankStatementAmountCheck';
 
 export type StatementFileType = 'pdf' | 'csv' | 'ofx' | 'qif' | 'mt940';
 
@@ -44,7 +45,10 @@ export interface ParseStatementArgs {
  * accountNumber (PDFs only) which downstream code uses for auto-match.
  */
 export async function parseStatement(args: ParseStatementArgs): Promise<BankCsvParseResult> {
-  const raw = await parseStatementRaw(args);
+  const parsed = await parseStatementRaw(args);
+  // CSV only: throws for a file whose amounts cannot be taken as printed. Here, so every way in gets it before any
+  // lock, charge or write, over every line of the file (bankStatementAmountCheck.ts).
+  const raw = { ...parsed, ...checkStatementAmounts(parsed, args.csvContent) };
   // The file's own balances, from every line it carries: before the ledger window drops any, and before a caller
   // dedupes (bankStatementBalances.ts). Spread through both, so importParsedTransactions receives them.
   // A PDF read by its text parsers can earn 'pdf_read' at most, never 'running_balance' (bankStatementBalances rule 6).
@@ -143,7 +147,7 @@ function requireTransactions(
   if (!hasDataRows(csv)) return result;
   if (isEmptyPeriodEnvelope(format, csv)) return result;
   const detail = result.errors.length > 0
-    ? ` Row errors: ${result.errors.slice(0, 3).map(e => `row ${e.row}: ${e.error}`).join('; ')}`
+    ? ` Row errors: ${result.errors.slice(0, 3).map(e => `row ${e.row}: ${e.error.slice(0, 80)}`).join('; ')}`
       + (result.errors.length > 3 ? ` (and ${result.errors.length - 3} more)` : '')
     : ` Nothing in it was readable as a ${format} statement.`
       + ' Check that the file is really in that format and from this bank, or re-export it.';

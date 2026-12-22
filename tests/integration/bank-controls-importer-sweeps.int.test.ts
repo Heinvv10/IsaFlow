@@ -56,7 +56,8 @@ describe("an import's auto-post sweep runs for the importer", () => {
     const res = await callRoute(bulkCommit as never, tokens[user]!, f.c, 'POST', {
       bankAccountId: f.bank, bulkImportId: crypto.randomUUID(), bulkSequence: 1, filename: 'sept.csv', fileType: 'csv',
       statementDate: '2026-09-30', bankFormat: 'generic',
-      csvContent: ['Date,Description,Amount', '2026-09-08,Acmeprov Holdings,-500.00'].join('\n'),
+      // An opening balance line, so the amount check can verify the file: nothing is posted from one it cannot.
+      csvContent: ['Date,Description,Amount,Balance', '2026-09-08,Opening balance,,10000.00', '2026-09-08,Acmeprov Holdings,-500.00,9500.00'].join('\n'),
     }, '/api/accounting/bank-transactions-bulk-commit');
     expect(res.state.statusCode, JSON.stringify(res.state.body)).toBe(200);
     const batch = (res.state.body as { data: { batchId: string } }).data.batchId;
