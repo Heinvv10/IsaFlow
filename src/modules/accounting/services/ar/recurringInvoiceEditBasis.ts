@@ -10,7 +10,8 @@
  *            shape of an edit page from before per-line VAT (still open in a tab across a release). Priced, it would read
  *            the lines' VAT-inclusive prices as net and add VAT again: RECURRING_INVOICE_PAGE_OUTDATED, reload. Refused
  *            rather than guessed (a caller meaning an edit names amountsAre or a line's vatType). The database refuses
- *            the same shape from a writer that does not bump the version (migration 1068's trigger).
+ *            the same shape from a writer that does not bump the version (migration 1068's trigger). A body naming the
+ *            header `taxRate` (the documented API shape) is not this page: it states every line's rate.
  */
 import type { DbRow } from '@/lib/neon';
 import { RecurringInvoiceEditError } from './recurringInvoiceEdit';
@@ -36,7 +37,9 @@ export function assertEditBasis(body: Record<string, unknown>, stored: DbRow): v
         'This template was changed by someone else. Reload to see the latest version, then make your change again.');
     }
   }
-  if (!Array.isArray(body.lineItems) || given(body.amountsAre)) return;
+  // A header taxRate is the documented API shape before per-line VAT: an explicit rate for every line, not a page that
+  // knows no VAT at all (the out-of-date edit page sent none), so it is priced as before.
+  if (!Array.isArray(body.lineItems) || given(body.amountsAre) || given(body.taxRate)) return;
   const storedTyped = stored.amounts_are != null && storedLineItems(stored.line_items).some((l) => given(l.vatType));
   if (storedTyped && !body.lineItems.some((l) => given(rec(l).vatType))) {
     throw new RecurringInvoiceEditConflict('RECURRING_INVOICE_PAGE_OUTDATED',

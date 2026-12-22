@@ -39,9 +39,11 @@ describe('assertEditBasis: an out-of-date page', () => {
     expect(e.code).toBe('RECURRING_INVOICE_PAGE_OUTDATED');
     expect(e.message).toMatch(/out of date: reload it/);
   });
-  it('accepts the same lines with an amounts mode, or with a type on a line', () => {
+  it('accepts the same lines with an amounts mode, a type on a line, or a header taxRate', () => {
     expect(() => assertEditBasis({ ...oldShape, amountsAre: 'inclusive' }, typed)).not.toThrow();
     expect(() => assertEditBasis({ lineItems: [{ ...oldShape.lineItems[0], vatType: 'standard' }] }, typed)).not.toThrow();
+    // The documented API shape names the header taxRate: an explicit rate, priced as before.
+    expect(() => assertEditBasis({ ...oldShape, taxRate: 15 }, typed)).not.toThrow();
   });
   it('accepts untyped stored templates (legacy, no-VAT) and an edit with no lines', () => {
     expect(() => assertEditBasis(oldShape, legacy)).not.toThrow();

@@ -14,8 +14,8 @@
  * standard / zero-rated. An edit that resends the lines as stored keeps their figures (a legacy template stays legacy).
  * An edit body that leaves `description` out keeps it; null or '' clears it. taxRate / amountsAre only with lineItems.
  * `version` (the template's, as loaded): an edit based on an older one is a 409 RECURRING_INVOICE_EDIT_CONFLICT; a body
- * without it is accepted (API callers). A TYPED template's lines sent with no vatType and no amountsAre (a page from
- * before per-line VAT) is a 409 RECURRING_INVOICE_PAGE_OUTDATED. A NO-VAT template of a company registered since needs
+ * without it is accepted (API callers). A TYPED template's lines sent with no vatType, no amountsAre and no taxRate (a page
+ * from before per-line VAT) is a 409 RECURRING_INVOICE_PAGE_OUTDATED. A NO-VAT template of a company registered since needs
  * each changed line's vatType (400 INVOICE_LINE_VAT_REFUSED). A line's quantity and unitPrice must be numbers.
  */
 
