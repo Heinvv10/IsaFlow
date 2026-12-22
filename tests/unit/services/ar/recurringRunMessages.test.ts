@@ -1,14 +1,20 @@
 /**
  * What a recurring run tells the user about a template it could not run (recurring-invoices-run, per item): the words of
- * our own typed refusals (an UPPER_SNAKE `code`), a held row's retry message, and for anything else (a driver error naming
- * columns and relations, a TypeError) a generic sentence: the detail is logged with the request, never shown.
+ * our own refusals (an exact class allowlist), a held row's retry message, and for anything else (a driver error naming
+ * columns and relations, a Node / undici system error with an UPPER_SNAKE code, a TypeError) a generic sentence: the
+ * detail is logged with the request, never shown.
  */
 import { describe, expect, it } from 'vitest';
 import { runFailureMessage } from '@/modules/accounting/services/ar/recurringRunMessages';
 import { RecurringInvoiceTemplateError } from '@/modules/accounting/services/ar/recurringInvoiceTemplate';
 import { RecurringInvoiceLockTimeoutError } from '@/modules/accounting/services/ar/recurringInvoiceLock';
 import { RecurringInvoiceNotRunnableError } from '@/modules/accounting/services/ar/recurringInvoiceRun';
-import { InvoiceVatNotRegisteredRefusal } from '@/modules/accounting/services/ar/invoiceLineVatTypes';
+import { InvoiceLineVatRefusal, InvoiceVatNotRegisteredRefusal } from '@/modules/accounting/services/ar/invoiceLineVatTypes';
+import { InvoiceNotApprovableError } from '@/modules/accounting/services/ar/customerInvoiceApprovalService';
+import { ArPostingAfterWriteError } from '@/modules/accounting/services/ar/arErrors';
+import { InvoiceLineCodingRefusal } from '@/modules/accounting/services/ar/invoiceLineCoding';
+import { InvoicePeriodClosedError } from '@/modules/accounting/services/ar/customerInvoiceGlPosting';
+import { JournalDateRefusedError } from '@/modules/accounting/utils/journalDateWindow';
 
 const GENERIC = 'could not be generated: an unexpected error (logged; ask support if it persists)';
 
@@ -18,6 +24,23 @@ describe('runFailureMessage', () => {
     expect(runFailureMessage(new InvoiceVatNotRegisteredRefusal('no longer registered for VAT'))).toBe('no longer registered for VAT');
     expect(runFailureMessage(new RecurringInvoiceNotRunnableError('Recurring invoice is not active'))).toBe('Recurring invoice is not active');
     expect(runFailureMessage(new RecurringInvoiceLockTimeoutError('r1'))).toMatch(/retry in a moment/);
+    expect(runFailureMessage(new InvoiceLineVatRefusal('line 1 cannot be capital_goods'))).toBe('line 1 cannot be capital_goods');
+    expect(runFailureMessage(new InvoiceNotApprovableError('This invoice totals 0.00: nothing to approve'))).toBe('This invoice totals 0.00: nothing to approve');
+    expect(runFailureMessage(new InvoiceLineCodingRefusal('Line 1: the account is inactive'))).toBe('Line 1: the account is inactive');
+    expect(runFailureMessage(new ArPostingAfterWriteError('Line 1: the account is inactive', { cause: new InvoiceLineCodingRefusal('x') })))
+      .toBe('Line 1: the account is inactive');
+    expect(runFailureMessage(new InvoicePeriodClosedError('The period for 2026-12-22 is closed'))).toBe('The period for 2026-12-22 is closed');
+    expect(runFailureMessage(new JournalDateRefusedError('the date is too far ahead'))).toMatch(/cannot be posted: the date is too far ahead/);
+  });
+
+  it('a posting-after-write error that does not wrap a coding refusal is not shown', () => {
+    expect(runFailureMessage(new ArPostingAfterWriteError('relation "gl_journal_lines" violates', { cause: new Error('x') }))).toBe(GENERIC);
+  });
+
+  it('a Node / undici system error with an UPPER_SNAKE code is not ours: generic', () => {
+    for (const code of ['ERR_INVALID_ARG_TYPE', 'UND_ERR_CONNECT_TIMEOUT', 'ABORT_ERR', 'RECURRING_INVOICE_TEMPLATE_INVALID']) {
+      expect(runFailureMessage(Object.assign(new Error(`internal detail ${code}`), { code }))).toBe(GENERIC);
+    }
   });
 
   it('never shows a driver error or an untyped error', () => {
