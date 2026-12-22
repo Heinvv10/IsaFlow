@@ -66,6 +66,7 @@ export async function findMatchingTxs(
   bankAccountId: string,
   field: string,
   pattern: string,
+  onlyBatchId: string | null = null, // the pass after an upload takes that upload's lines only (bankBulkCommitRules)
 ): Promise<Record<string, unknown>[]> {
   if (field === 'description') {
     return (await sql`
@@ -76,6 +77,7 @@ export async function findMatchingTxs(
         AND status = 'imported'
         AND feed_state = 'posted'
         AND matched_journal_line_id IS NULL
+        AND (${onlyBatchId}::UUID IS NULL OR import_batch_id = ${onlyBatchId}::UUID)
         AND description ILIKE ${pattern}
       ORDER BY transaction_date
       LIMIT ${MAX_RULE_CANDIDATES + 1}
@@ -90,6 +92,7 @@ export async function findMatchingTxs(
         AND status = 'imported'
         AND feed_state = 'posted'
         AND matched_journal_line_id IS NULL
+        AND (${onlyBatchId}::UUID IS NULL OR import_batch_id = ${onlyBatchId}::UUID)
         AND reference ILIKE ${pattern}
       ORDER BY transaction_date
       LIMIT ${MAX_RULE_CANDIDATES + 1}
@@ -103,6 +106,7 @@ export async function findMatchingTxs(
       AND status = 'imported'
       AND feed_state = 'posted'
       AND matched_journal_line_id IS NULL
+      AND (${onlyBatchId}::UUID IS NULL OR import_batch_id = ${onlyBatchId}::UUID)
       AND (description ILIKE ${pattern} OR reference ILIKE ${pattern})
     ORDER BY transaction_date
     LIMIT ${MAX_RULE_CANDIDATES + 1}

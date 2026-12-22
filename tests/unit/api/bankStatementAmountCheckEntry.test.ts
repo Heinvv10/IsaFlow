@@ -104,7 +104,7 @@ describe('a refused file', () => {
 describe('a file with no verdict', () => {
   it('bulk commit imports it, posts nothing and runs no bank rules', async () => {
     const res = await commitFile(UNCHECKED);
-    expect(res.sent.data).toMatchObject({ status: 'imported', appliedRules: 0, warnings: [] });
+    expect(res.sent.data).toMatchObject({ status: 'imported', appliedRules: 0, warnings: [], notes: [] });
     expect(options().skipAutoPost).toBe(true);
     expect(applyRulesAfterBulkFile).not.toHaveBeenCalled();
   });
@@ -115,10 +115,19 @@ describe('a file with no verdict', () => {
 });
 
 describe('a checked file with no opening balance', () => {
-  it('bulk commit posts as before and says the first line was not checked', async () => {
+  it('bulk commit posts as before and says the first line was not checked, as a note and not a warning', async () => {
     const res = await commitFile(GOOD);
-    expect(res.sent.data).toMatchObject({ status: 'imported', appliedRules: 1, warnings: [NOTE] });
+    expect(res.sent.data).toMatchObject({ status: 'imported', appliedRules: 1, warnings: [], notes: [NOTE] });
     expect(options().skipAutoPost).toBe(false);
+  });
+  it('runs the rules pass over the lines of its own batch', async () => {
+    await commitFile(GOOD);
+    expect(applyRulesAfterBulkFile).toHaveBeenCalledWith(C, A, 'u-1', 's.csv', 'b1');
+  });
+  it('runs no rules pass when no batch was written', async () => {
+    vi.mocked(importParsedTransactions).mockResolvedValueOnce({ batchId: '', transactionCount: 0, errors: [] });
+    await commitFile(GOOD);
+    expect(applyRulesAfterBulkFile).not.toHaveBeenCalled();
   });
   it.each([false, true])('MCP (dry run %s) says so in warnings', async (dryRun) => {
     const res = await agentImport(GOOD, dryRun);

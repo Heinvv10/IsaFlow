@@ -32,6 +32,7 @@ export async function applySuggestionRules(
   companyId: string,
   bankAccountId: string,
   suggestionRules: Record<string, unknown>[],
+  onlyBatchId: string | null = null,
 ): Promise<RuleApplyResult['entries']> {
   // Match every still-imported transaction against every active suggestion-mode
   // rule, then keep the highest-priority match per transaction. We deliberately
@@ -79,6 +80,7 @@ export async function applySuggestionRules(
         AND bt.status = 'imported'
         AND bt.feed_state = 'posted'
         AND bt.matched_journal_line_id IS NULL
+        AND (${onlyBatchId}::UUID IS NULL OR bt.import_batch_id = ${onlyBatchId}::UUID)
     ),
     top_match AS (SELECT * FROM matched WHERE rn = 1)
     UPDATE bank_transactions bt

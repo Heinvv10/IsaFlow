@@ -6,9 +6,13 @@ import { log } from '@/lib/logger';
 import { withSavepoint } from '@/lib/neon';
 import { applyRules as applyBankRulesService } from './bankRulesService';
 
-/** The rule pass after one file's lines are imported. A failure is logged and swallowed: the import still lands. */
+/**
+ * The rule pass after one file's lines are imported, over the lines of that file's batch only: it posts without anyone
+ * choosing a line, so lines of other imports wait for a rules run a person starts. A batch's stored balance does not
+ * tell which files the amount check passed, so it cannot pick them. A failure is logged and swallowed: the import lands.
+ */
 export async function applyRulesAfterBulkFile(
-  companyId: string, bankAccountId: string, userId: string, filename: string,
+  companyId: string, bankAccountId: string, userId: string, filename: string, batchId: string,
 ): Promise<{ applied: number; skippedLocked: number }> {
   try {
     // In a savepoint: this catch swallows a rule-pass failure so the import still lands, and withAuth COMMITs
@@ -19,6 +23,8 @@ export async function applyRulesAfterBulkFile(
       companyId,
       bankAccountId,
       userId,
+      undefined,
+      batchId,
     ));
     return { applied: ruleResult.applied, skippedLocked: ruleResult.autoPostSkippedLocked ?? 0 };
   } catch (err) {

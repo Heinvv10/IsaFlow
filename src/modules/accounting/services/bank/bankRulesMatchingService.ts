@@ -24,7 +24,7 @@ export async function applyRules(
   companyId: string,
   bankAccountId: string,
   userId: string,
-  ruleIds?: string[]
+  ruleIds?: string[], onlyBatchId: string | null = null, // null: every imported line of the account
 ): Promise<RuleApplyResult> {
   try {
     const rules = ruleIds && ruleIds.length > 0
@@ -65,7 +65,7 @@ export async function applyRules(
     const suggestionRules = rules.filter((r: Record<string, unknown>) => !r.auto_create_entry);
 
     if (suggestionRules.length > 0) {
-      const suggested = await applySuggestionRules(companyId, bankAccountId, suggestionRules);
+      const suggested = await applySuggestionRules(companyId, bankAccountId, suggestionRules, onlyBatchId);
       entries.push(...suggested);
       totalApplied += suggested.length;
     }
@@ -120,7 +120,7 @@ export async function applyRules(
 
     // WP2 row 5: the transfer rules' matched lines, then their pairs, before the sweep's first journal (bankRuleTransferPrelock).
     const transferLocks = bankGlAccountId ? await preLockRuleTransfers(companyId, bankAccountId, bankGlAccountId, autoCreateRules,
-      ruleAccountIsBank, ruleAccountIsControl) : { matches: new Map<string, Record<string, unknown>[]>(), contended: new Set<string>() };
+      ruleAccountIsBank, ruleAccountIsControl, onlyBatchId) : { matches: new Map<string, Record<string, unknown>[]>(), contended: new Set<string>() };
     const postedThisRun = new Set<string>(); // #1494 rev 2: this sweep's own posts, kept out of later transfer rules
     let autoPostSkippedOwnBankContra = 0, autoPostSkippedDuplicateTransfer = 0; const merged = new MergedRuleSkips(); // own bank; in ledger; merged supplier (#1882 M1)
 
@@ -176,7 +176,7 @@ export async function applyRules(
       // EARLIER rule of this run posted are dropped, so they neither count as another request's race nor take cap slots.
       const cached = transferLocks.matches.get(String(rule.id));
       const matchingTxs = cached ? cached.filter((t) => !postedThisRun.has(String(t.id)))
-        : await findMatchingTxs(companyId, bankAccountId, field, pattern);
+        : await findMatchingTxs(companyId, bankAccountId, field, pattern, onlyBatchId);
       if (allocType === 'account' && ruleGlAccountId && ruleAccountIsControl.has(ruleGlAccountId.toLowerCase())) {
         autoPostSkippedControlAccount += Math.min(matchingTxs.length, MAX_RULE_CANDIDATES);
         continue;

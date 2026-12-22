@@ -19,7 +19,7 @@ export interface RuleTransferPrelock {
 
 export async function preLockRuleTransfers(
   companyId: string, bankAccountId: string, bankGlAccountId: string, rules: readonly Record<string, unknown>[],
-  isBank: ReadonlyMap<string, boolean>, isControl: ReadonlySet<string>,
+  isBank: ReadonlyMap<string, boolean>, isControl: ReadonlySet<string>, onlyBatchId: string | null,
 ): Promise<RuleTransferPrelock> {
   const matches = new Map<string, Record<string, unknown>[]>();
   const lines: { id: string; contra: string }[] = [];
@@ -28,7 +28,7 @@ export async function preLockRuleTransfers(
     const acct = rule.gl_account_id ? String(rule.gl_account_id) : '';
     if (!acct || rule.supplier_id || rule.client_id || !isBank.get(acct) || isControl.has(acct.toLowerCase())
       || acct.toLowerCase() === bankGlAccountId.toLowerCase()) continue;
-    const found = await findMatchingTxs(companyId, bankAccountId, String(rule.match_field), rulePattern(rule));
+    const found = await findMatchingTxs(companyId, bankAccountId, String(rule.match_field), rulePattern(rule), onlyBatchId);
     matches.set(String(rule.id), found);
     for (const tx of found.slice(0, MAX_RULE_CANDIDATES)) {
       // #1494 brk 4: a line the transfer line will skip anyway (its date in no open period — autoPostRuleTransferLine's

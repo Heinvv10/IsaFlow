@@ -39,13 +39,11 @@
  */
 
 import type { NextApiRequest, NextApiResponse } from 'next';
-import { z } from 'zod';
 import { withErrorHandler } from '@/lib/api-error-handler';
 import { apiResponse } from '@/lib/apiResponse';
 import { mayApprove } from '@/modules/accounting/services/core/approvePermission';
 import { withAuth, type CompanyAuthedRequest, withWriteAccess } from '@/lib/auth';
 import { withCsrf } from '@/lib/auth/withCsrf';
-import { UUID } from '@/lib/schemas/common';
 import { checkRateLimit } from '@/lib/rateLimit';
 import { getCompanyPlan } from '@/lib/billing/getCompanyPlan';
 import {
@@ -71,25 +69,12 @@ import { existingStatementHashes, statementLineHash } from '@/modules/accounting
 import { dateRangeOf } from '@/modules/accounting/services/bank/bankStatementDateRange';
 import { lockBankAccountIngest } from '@/modules/accounting/services/bank/bankIngestLock';
 import { StatementNotImportableError } from '@/modules/accounting/services/bank/bankStatementImportErrors';
+import { BulkCommitSchema } from '@/modules/accounting/services/bank/bankBulkCommitSchema';
 import type { BankCsvParseResult } from '@/modules/accounting/types/bank.types';
 
 export const config = {
   api: { bodyParser: { sizeLimit: '30mb' } },
 };
-
-const BulkCommitSchema = z.object({
-  bankAccountId: UUID,
-  bulkImportId: UUID,
-  bulkSequence: z.number().int().min(1),
-  filename: z.string().min(1).max(500),
-  fileType: z.enum(['pdf', 'csv', 'ofx', 'qif', 'mt940']).optional(),
-  statementDate: z.string().min(8).max(30),
-  sourceFileSizeBytes: z.number().int().nonnegative().optional(),
-  pdfBase64: z.string().optional(),
-  csvContent: z.string().optional(),
-  bankFormat: z.enum(['fnb', 'standard_bank', 'nedbank', 'absa', 'capitec', 'generic', 'ofx', 'qif', 'mt940', 'unknown']).optional(),
-  applyBankRules: z.boolean().optional(),
-}).strict();
 
 async function handler(req: NextApiRequest, res: NextApiResponse) {
   if (req.method !== 'POST') {
@@ -251,8 +236,8 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
     );
 
     // The optional rule pass, in its own savepoint; a failure is logged and the import still lands (bankBulkCommitRules).
-    const rules = applyBankRules === true && mayPost && !parseResult.unchecked
-      ? await applyRulesAfterBulkFile(companyId, bankAccountId, authReq.user.id, filename)
+    const rules = applyBankRules === true && mayPost && !parseResult.unchecked && result.batchId
+      ? await applyRulesAfterBulkFile(companyId, bankAccountId, authReq.user.id, filename, result.batchId)
       : { applied: 0, skippedLocked: 0 };
     const appliedRuleCount = rules.applied;
     const ruleLinesSkippedLocked = rules.skippedLocked;
@@ -278,7 +263,8 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
       autoPostSkippedLocked: ruleLinesSkippedLocked,
       // Non-fatal problems the import swallowed (a failed transfer link or auto-post),
       // reported so the user is not told the import was clean.
-      warnings: [...(parseResult.checkNote ? [parseResult.checkNote] : []), ...result.errors.map((e) => e.error)],
+      warnings: result.errors.map((e) => e.error),
+      notes: parseResult.checkNote ? [parseResult.checkNote] : [], // for the user, not a problem with the import
       autoPost: { warnings: result.autoPostWarnings ?? [] }, // dropped cost-centre picks, per bank line
     });
   } catch (insertErr) {
