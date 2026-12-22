@@ -173,7 +173,7 @@ export default function RateCurvesPage() {
           )}
 
           {curves.map(curve => (
-            <div key={curve.id} className="rounded-xl border border-[var(--ff-border-light)] bg-[var(--ff-bg-secondary)] overflow-hidden">
+            <div key={curve.id} className="rounded-xl border border-[var(--ff-border-light)] bg-[var(--ff-bg-secondary)] overflow-hidden max-lg:overflow-x-auto">
               <button
                 onClick={() => toggleExpand(curve.id)}
                 className="w-full flex items-center justify-between px-5 py-4 hover:bg-[var(--ff-bg-primary)] transition-colors"

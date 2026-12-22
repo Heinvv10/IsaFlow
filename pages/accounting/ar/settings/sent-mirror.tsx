@@ -202,7 +202,7 @@ export default function SentMirrorSettingsPage() {
         )}
 
         <div className="px-6 py-6 space-y-6">
-          <div className="bg-[var(--ff-canvas-mid)] border border-[rgba(255,255,255,0.08)] rounded-xl overflow-hidden">
+          <div className="bg-[var(--ff-canvas-mid)] border border-[rgba(255,255,255,0.08)] rounded-xl overflow-hidden max-lg:overflow-x-auto">
             <div className="px-6 py-4 border-b border-[rgba(255,255,255,0.06)]">
               <h2 className="text-base font-semibold text-[var(--ff-text-primary)]">Configured sent mailboxes</h2>
             </div>

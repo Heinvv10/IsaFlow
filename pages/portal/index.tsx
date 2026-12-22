@@ -230,7 +230,7 @@ export default function PortalPage() {
           </div>
 
           {/* Invoices Table */}
-          <div className="bg-white dark:bg-gray-900 border border-gray-200 dark:border-gray-700 rounded-xl overflow-hidden">
+          <div className="bg-white dark:bg-gray-900 border border-gray-200 dark:border-gray-700 rounded-xl overflow-hidden max-lg:overflow-x-auto">
             <div className="px-6 py-4 border-b border-gray-200 dark:border-gray-700 flex items-center gap-2">
               <FileText className="h-5 w-5 text-slate-500 dark:text-gray-400" />
               <h2 className="text-lg font-semibold text-slate-900 dark:text-white">Your Invoices</h2>

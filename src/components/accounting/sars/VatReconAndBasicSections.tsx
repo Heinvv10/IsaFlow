@@ -11,7 +11,7 @@ import { formatDisplayDate } from '@/utils/dateFormat';
 
 export function VatReconTable({ recon }: { recon: VatExceptionsReport['controlRecon'] }) {
   return (
-    <div className="px-4 pb-3">
+    <div className="px-4 pb-3 max-lg:overflow-x-auto" role="region" aria-label="VAT reconciliation, scrolls sideways" tabIndex={0}>
       <p className="text-xs font-semibold text-[var(--ff-text-secondary)] uppercase tracking-wider mb-2">
         VAT201 vs GL VAT control account
       </p>
