@@ -20,6 +20,18 @@ export function KeptDraftOffer({ savedAt, disabled, onRestore, onDiscard }: { sa
   );
 }
 
+export function UnansweredCreateNotice({ onDismiss }: { onDismiss: () => void }) {
+  return (
+    <div role="alert" className="p-3 bg-amber-50 dark:bg-amber-900/20 rounded-xl border border-amber-200 dark:border-amber-800 text-amber-800 dark:text-amber-300 text-sm flex flex-wrap items-center gap-2">
+      <AlertCircle className="h-4 w-4 flex-shrink-0" />An invoice was sent from this device to be created and no answer came back. It may already exist: check the invoice list before creating it again.
+      <span className="ml-auto flex gap-3 text-xs font-semibold">
+        <Link href="/accounting/customer-invoices" className="underline">Invoice list</Link>
+        <button type="button" onClick={onDismiss}>Dismiss</button>
+      </span>
+    </div>
+  );
+}
+
 const CLEARANCE_GAP_PX = 16;
 
 /**
