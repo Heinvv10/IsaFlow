@@ -28,7 +28,7 @@ vi.mock('@/modules/accounting/services/gl/approvalUnattended', () => ({ raiseUna
 vi.mock('@/modules/accounting/services/ar/customerInvoiceUpstreamAuthors', () => ({ stampUpstreamAuthors: vi.fn() }));
 vi.mock('@/modules/accounting/services/gl/dimensions/dimensionDerivation', () => ({ revenueLineDefaults: vi.fn(async () => ({ cc1Id: null })) }));
 
-import { runRecurringInvoice } from '@/modules/accounting/services/ar/recurringInvoiceRun';
+import { nextRunSavepoint, runRecurringInvoice } from '@/modules/accounting/services/ar/recurringInvoiceRun';
 
 function template(nextRunDate: string, frequency: string): Record<string, unknown> {
   return {
@@ -56,5 +56,17 @@ describe('runRecurringInvoice advances next_run_date by calendar month, clamped 
     written.template = template(from, frequency);
     await runRecurringInvoice('co', 't1', 'u1');
     expect(written.nextRunDate).toBe(to);
+  });
+});
+
+describe('nextRunSavepoint', () => {
+  it('names are sequenced, valid identifiers, and wrap below a million', () => {
+    const valid = /^[a-zA-Z_][a-zA-Z0-9_]{0,30}$/;
+    const first = nextRunSavepoint();
+    expect(nextRunSavepoint()).not.toBe(first);
+    let last = '';
+    for (let i = 0; i < 1_000_001; i += 1) last = nextRunSavepoint();
+    expect(last).toMatch(valid);
+    expect(Number(last.split('_').pop())).toBeLessThan(1_000_000);
   });
 });

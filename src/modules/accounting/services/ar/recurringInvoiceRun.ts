@@ -63,6 +63,12 @@ export class RecurringInvoiceNotDueError extends Error {
  */
 let genSeq = 0;
 
+/** The next run's savepoint name: wrapped below a million, so it stays a valid identifier (src/lib/neon's, at most 31). */
+export function nextRunSavepoint(): string {
+  genSeq = (genSeq + 1) % 1_000_000;
+  return `recurring_invoice_gen_${genSeq}`;
+}
+
 /** The invoice a run minted; callers that report a held invoice use runRecurringInvoice. */
 export async function generateInvoiceFromRecurring(companyId: string, id: string, userId: string): Promise<string> {
   return (await runRecurringInvoice(companyId, id, userId)).invoiceId;
@@ -82,9 +88,7 @@ export async function runRecurringInvoice(companyId: string,
   // exist. `assertTxUsable` cannot see this: `txUnusable` is set only when a
   // savepoint's own rollback fails. Covering the lock and the invoice-number
   // read makes the typed "retry in a moment" error mean what it says.
-  genSeq = (genSeq + 1) % 1_000_000; // wrapped: the name must stay a valid identifier (src/lib/neon's, at most 31)
-  const savepoint = `recurring_invoice_gen_${genSeq}`;
-  return withSavepoint(savepoint, () => runOneTemplate(companyId, id, userId));
+  return withSavepoint(nextRunSavepoint(), () => runOneTemplate(companyId, id, userId));
 }
 
 async function runOneTemplate(companyId: string, id: string, userId: string): Promise<RecurringInvoiceRun> {
