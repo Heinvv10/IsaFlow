@@ -211,6 +211,8 @@ export interface RecurringInvoice {
   taxRate: number;
   /** Migration 1068: how the lines' unit prices were entered; null on a legacy template (one header rate). */
   amountsAre: 'exclusive' | 'inclusive' | null;
+  /** Migration 1068: bumped by every edit; the edit page sends it back (recurringInvoiceEditBasis). */
+  version: number;
   taxAmount: number;
   totalAmount: number;
   paymentTerms?: string;

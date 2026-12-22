@@ -13,6 +13,10 @@
  * (lines of description / quantity / unitPrice and a header taxRate of 15 or 0) keeps working: its lines are typed
  * standard / zero-rated. An edit that resends the lines as stored keeps their figures (a legacy template stays legacy).
  * An edit body that leaves `description` out keeps it; null or '' clears it. taxRate / amountsAre only with lineItems.
+ * `version` (the template's, as loaded): an edit based on an older one is a 409 RECURRING_INVOICE_EDIT_CONFLICT; a body
+ * without it is accepted (API callers). A TYPED template's lines sent with no vatType and no amountsAre (a page from
+ * before per-line VAT) is a 409 RECURRING_INVOICE_PAGE_OUTDATED. A NO-VAT template of a company registered since needs
+ * each changed line's vatType (400 INVOICE_LINE_VAT_REFUSED). A line's quantity and unitPrice must be numbers.
  */
 
 import type { NextApiResponse } from 'next';
@@ -31,6 +35,7 @@ import {
   RecurringInvoiceEditError,
 } from '@/modules/accounting/services/ar/recurringInvoiceEdit';
 import { editPricingDate, priceRecurringLines, rearrangeTemplateLines } from '@/modules/accounting/services/ar/recurringInvoiceLineVat';
+import { assertEditBasis, RecurringInvoiceEditConflict } from '@/modules/accounting/services/ar/recurringInvoiceEditBasis';
 import { LineValidationError } from '@/modules/accounting/services/ar/quoteLineChecks';
 import { InvoiceLineVatRefusal, InvoiceVatNotRegisteredRefusal } from '@/modules/accounting/services/ar/invoiceLineVatTypes';
 import { CustomerNotInCompanyError } from '@/modules/accounting/services/core/contactDirectoryService';
@@ -98,6 +103,8 @@ async function handler(req: AuthenticatedNextApiRequest, res: NextApiResponse) {
         return apiResponse.conflict(res, `A ${String(stored.status)} recurring invoice cannot be edited`);
       }
       assertEditDatesConsistent(endDate, nextRun, stored);
+      // The version the page loaded, and a page from before per-line VAT (recurringInvoiceEditBasis): 409, before any write.
+      assertEditBasis(req.body, stored);
       // Migration 1068 (recurringInvoiceLineVat): the lines priced at the next run date the edit leaves, each line's type
       // or the legacy taxRate; an edit naming no mode keeps the stored one. W1 and VAT refusals before any write.
       const priced = lineItems == null ? null : await priceRecurringLines(companyId, {
@@ -131,6 +138,7 @@ async function handler(req: AuthenticatedNextApiRequest, res: NextApiResponse) {
           tax_amount = CASE WHEN ${price}::BOOLEAN THEN ${priced?.tax ?? null}::NUMERIC ELSE tax_amount END,
           total_amount = CASE WHEN ${price}::BOOLEAN THEN ${priced?.total ?? null}::NUMERIC ELSE total_amount END,
           amounts_are = CASE WHEN ${price}::BOOLEAN THEN ${priced?.amountsAre ?? null}::TEXT ELSE amounts_are END,
+          version = version + 1,
           updated_at = NOW()
         WHERE id = ${id}::UUID AND company_id = ${companyId} AND status IN ('active', 'paused')
       `;
@@ -141,6 +149,7 @@ async function handler(req: AuthenticatedNextApiRequest, res: NextApiResponse) {
       log.info('Recurring invoice updated', { id });
       return apiResponse.success(res, { updated: true });
     } catch (err) {
+      if (err instanceof RecurringInvoiceEditConflict) return apiResponse.conflict(res, err.message, { code: err.code });
       const refused = refusal(err);
       if (refused) return apiResponse.badRequest(res, refused.message, refused.details);
       if (respondIfLockTimeout(res, err)) return;

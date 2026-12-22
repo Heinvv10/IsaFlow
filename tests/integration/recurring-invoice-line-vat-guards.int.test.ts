@@ -1,0 +1,121 @@
+/**
+ * Per-line VAT on recurring invoice templates (migration 1068) against real PostgreSQL: what an EDIT must be based on
+ * (the fixture is helpers/recurringLineVatFixture):
+ * - a no-VAT template of a company registered since: a changed line naming no VAT type is refused (400), nothing written;
+ * - a typed template saved with lines that carry no type and no amounts mode (an out-of-date page) is a 409, nothing
+ *   written; the same write made straight in SQL without bumping the version (an older build) is refused by the trigger,
+ *   while the run's own updates, a version-bumping edit to untyped lines and an untyped template's rewrite go through;
+ * - a null unit price is refused on create and edit (400), never stored as 0;
+ * - optimistic concurrency: an edit based on an older version is a 409 and writes nothing; one based on the current
+ *   version saves; a run between loading and saving does not move the version;
+ * - a saved zero-rated line resent with the type exempt is stored exempt.
+ *
+ * Disposable databases only.
+ */
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import type { Pool } from 'pg';
+import { sql } from '@/lib/neon';
+import { runRecurringInvoice } from '@/modules/accounting/services/ar/recurringInvoiceRun';
+import recurringInvoices from '../../pages/api/accounting/recurring-invoices';
+import { isDisposableDb } from '../helpers/assertDisposableDb';
+import { inTx } from './helpers/l1FifoFixture';
+import type { LineRevenueFixture } from './helpers/lineRevenueFixture';
+import { callRoute } from './r035-approval.helpers';
+import { URL, body, create, due, lineText, setupRecurringVat, teardownRecurringVat, tmpl } from './helpers/recurringLineVatFixture';
+
+vi.mock('@/modules/accounting/services/ar/invoicePdfSnapshotService', () => ({
+  snapshotInvoicePdf: vi.fn(async () => ({ documentId: null, wasExisting: false })),
+}));
+
+const describeIfDisposable = isDisposableDb() ? describe : describe.skip;
+let f: LineRevenueFixture;
+let pool: Pool;
+let tokens: Record<string, string> = {};
+let user = '';
+
+const version = async (id: string) => Number(((await sql`SELECT version FROM recurring_invoices WHERE id = ${id}::UUID`) as { version: number }[])[0]!.version);
+const put = (companyId: string, b: Record<string, unknown>) => callRoute(recurringInvoices, tokens[user]!, companyId, 'PUT', b, URL);
+const std = (unitPrice: number, extra: Record<string, unknown> = {}) => ({ description: 'Retainer', quantity: 1, unitPrice, vatType: 'standard', ...extra });
+
+describeIfDisposable('per-line VAT on recurring invoices: what an edit must be based on', () => {
+  beforeAll(async () => {
+    ({ f, pool, tokens, user } = await setupRecurringVat());
+  }, 60_000);
+  afterAll(async () => { await teardownRecurringVat(); });
+
+  it('a no-VAT template of a company registered since: a changed line naming no type is refused, nothing written', async () => {
+    const id = await create(f.other.companyId, f.other.customerId, { lineItems: [{ description: 'Fee', quantity: 1, unitPrice: 100 }] });
+    const before = await lineText(id);
+    await pool.query('UPDATE companies SET vat_system_type = NULL, vat_period = NULL WHERE id = $1', [f.other.companyId]);
+    try {
+      const r = await put(f.other.companyId, { id, amountsAre: 'exclusive', lineItems: [{ description: 'Fee', quantity: 2, unitPrice: 100 }] });
+      expect(r.state.statusCode).toBe(400);
+      expect(body(r).error?.details?.code).toBe('INVOICE_LINE_VAT_REFUSED');
+      expect(await lineText(id)).toBe(before);
+    } finally {
+      await pool.query("UPDATE companies SET vat_system_type = 'none', vat_period = 'none' WHERE id = $1", [f.other.companyId]);
+    }
+  });
+
+  it('a typed template saved by an out-of-date page (no types, no mode) is a 409; the same write in SQL is refused by the trigger', async () => {
+    const id = await create(f.fx.companyId, f.fx.customerId, { amountsAre: 'inclusive', lineItems: [std(115)] });
+    const before = await lineText(id);
+    const r = await put(f.fx.companyId, { id, templateName: 'Renamed', lineItems: [{ description: 'Retainer', quantity: 1, unitPrice: 115 }] });
+    expect(r.state.statusCode).toBe(409);
+    expect(body(r).error?.details?.code).toBe('RECURRING_INVOICE_PAGE_OUTDATED');
+    expect(await lineText(id)).toBe(before);
+    // What the previous build's edit writes: untyped lines, the header from one rate, no version bump.
+    await expect(pool.query(`UPDATE recurring_invoices SET line_items = '[{"description": "Retainer", "quantity": 1, "unitPrice": 115}]'::JSONB,
+      subtotal = 115, tax_amount = 17.25, total_amount = 132.25 WHERE id = $1`, [id])).rejects.toMatchObject({ code: '23514' });
+    expect(await lineText(id)).toBe(before);
+    // The run's own updates, and a rewrite that keeps the types, go through.
+    await pool.query('UPDATE recurring_invoices SET next_run_date = next_run_date + 1, run_count = run_count + 1, status = $2 WHERE id = $1', [id, 'paused']);
+    await pool.query("UPDATE recurring_invoices SET line_items = jsonb_set(line_items, '{0,description}', '\"RETAINER\"'), status = 'active' WHERE id = $1", [id]);
+    expect((await tmpl(id)).amounts_are).toBe('inclusive');
+  });
+
+  it('the trigger lets through a version-bumping edit to untyped lines and the rewrite of an untyped template', async () => {
+    const id = await create(f.fx.companyId, f.fx.customerId, { lineItems: [std(100)] });
+    await pool.query(`UPDATE recurring_invoices SET line_items = '[{"description": "Retainer", "quantity": 1, "unitPrice": 100}]'::JSONB,
+      tax_amount = 0, total_amount = 100, tax_rate = 0, version = version + 1 WHERE id = $1`, [id]);
+    await pool.query(`UPDATE recurring_invoices SET line_items = '[{"description": "Other", "quantity": 1, "unitPrice": 100}]'::JSONB WHERE id = $1`, [id]);
+    expect(((await tmpl(id)).line_items as Record<string, unknown>[])[0]).toEqual({ description: 'Other', quantity: 1, unitPrice: 100 });
+  });
+
+  it('a null unit price is refused on create and on edit, never stored as 0', async () => {
+    const created = await callRoute(recurringInvoices, tokens[user]!, f.fx.companyId, 'POST', {
+      templateName: 'Null price', clientId: f.fx.customerId, frequency: 'monthly', nextRunDate: '2026-12-01',
+      lineItems: [std(100), { description: 'Second', quantity: 1, unitPrice: null, vatType: 'standard' }],
+    }, URL);
+    expect(created.state.statusCode).toBe(400);
+    expect(JSON.stringify(created.state.body)).toMatch(/Line 2: unit price is required/);
+    const id = await create(f.fx.companyId, f.fx.customerId, { lineItems: [std(100), { ...std(200), description: 'Second' }] });
+    const before = await lineText(id);
+    const r = await put(f.fx.companyId, { id, lineItems: [std(100), { description: 'Second', quantity: 1, unitPrice: null, vatType: 'standard' }] });
+    expect(r.state.statusCode).toBe(400);
+    expect(await lineText(id)).toBe(before);
+  });
+
+  it('an edit based on an older version is a 409 and writes nothing; the current version saves; a run does not move it', async () => {
+    const id = await create(f.fx.companyId, f.fx.customerId, { lineItems: [std(100)] });
+    const loaded = await version(id);
+    expect((await put(f.fx.companyId, { id, version: loaded, amountsAre: 'exclusive', lineItems: [std(100, { vatType: 'exempt' })] })).state.statusCode).toBe(200);
+    expect(await version(id)).toBe(loaded + 1);
+    const stale = await put(f.fx.companyId, { id, version: loaded, templateName: 'Stale', amountsAre: 'exclusive', lineItems: [std(100)] });
+    expect(stale.state.statusCode).toBe(409);
+    expect(body(stale).error?.details?.code).toBe('RECURRING_INVOICE_EDIT_CONFLICT');
+    expect(((await tmpl(id)).line_items as Record<string, unknown>[])[0]).toMatchObject({ vatType: 'exempt' });
+    // A run between loading (version v) and saving: the save based on v still goes through.
+    const v = await version(id);
+    await due(id);
+    await inTx(f.fx, () => runRecurringInvoice(f.fx.companyId, id, f.fx.userId));
+    expect(await version(id)).toBe(v);
+    expect((await put(f.fx.companyId, { id, version: v, templateName: 'After run' })).state.statusCode).toBe(200);
+  });
+
+  it('a saved zero-rated line resent identical with the type exempt is stored exempt', async () => {
+    const id = await create(f.fx.companyId, f.fx.customerId, { lineItems: [std(100, { vatType: 'zero_rated' })] });
+    expect((await put(f.fx.companyId, { id, amountsAre: 'exclusive', lineItems: [std(100, { vatType: 'exempt' })] })).state.statusCode).toBe(200);
+    expect(((await tmpl(id)).line_items as Record<string, unknown>[])[0]).toMatchObject({ vatType: 'exempt', taxAmount: 0 });
+  });
+});

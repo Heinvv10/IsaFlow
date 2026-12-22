@@ -123,7 +123,7 @@ export const AP_AR_SITES: Readonly<Record<string, Readonly<Record<number, string
   },
   "src/modules/accounting/services/ar/recurringInvoiceService.ts": {
     89: "total_amount, amounts_are, payment_terms, created_by, content_authors",
-    142: "createdBy: String(row.created_by),",
+    143: "createdBy: String(row.created_by),",
   },
   "src/modules/accounting/services/ar/writeOffService.ts": {
     104: "company_id, client_id, invoice_id, amount, reason, write_off_date, created_by",

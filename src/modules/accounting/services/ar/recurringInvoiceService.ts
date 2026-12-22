@@ -136,6 +136,7 @@ function mapRow(row: Row): RecurringInvoice {
     subtotal: Number(row.subtotal),
     taxRate: Number(row.tax_rate),
     amountsAre: row.amounts_are === 'inclusive' || row.amounts_are === 'exclusive' ? row.amounts_are : null,
+    version: Number(row.version ?? 1),
     taxAmount: Number(row.tax_amount),
     totalAmount: Number(row.total_amount),
     paymentTerms: row.payment_terms ? String(row.payment_terms) : undefined,
