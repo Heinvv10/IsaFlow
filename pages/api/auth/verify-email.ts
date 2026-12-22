@@ -36,6 +36,7 @@ import { withRateLimit } from '@/lib/rateLimit';
 import { log } from '@/lib/logger';
 import { rollbackFailed } from '@/lib/rollbackFailed';
 import { isUsersEmailTaken } from '@/lib/auth/usersEmailUnique';
+import { isInstance, messageOf, messageProp } from '@/lib/thrownValue';
 
 function adminPool(): pg.Pool {
   const url = process.env.MIGRATION_ADMIN_DATABASE_URL;
@@ -52,7 +53,7 @@ function adminPool(): pg.Pool {
   });
   // Built per request and ended by it, but inside the server process: an unlistened pool error
   // there is an uncaught exception (R-176).
-  pool.on('error', (err) => log.warn('verify-email pool error', { message: err.message }, 'auth'));
+  pool.on('error', (err) => log.warn('verify-email pool error', { message: messageProp(err) }, 'auth'));
   return pool;
 }
 
@@ -127,8 +128,8 @@ async function confirmOrAskToRetry(res: NextApiResponse, gotrueUserId: string): 
     await adminUpdateUser(gotrueUserId, { email_confirm: true });
     return true;
   } catch (err) {
-    if (!(err instanceof AuthUpstreamUnavailableError)) throw err;
-    log.warn('email confirmation hit an auth outage — the link will finish it', { message: err.message }, 'auth');
+    if (!isInstance(err, AuthUpstreamUnavailableError)) throw err;
+    log.warn('email confirmation hit an auth outage — the link will finish it', { message: messageProp(err) }, 'auth');
     res.status(503).json(CONFIRMATION_INCOMPLETE);
     return false;
   }
@@ -190,9 +191,9 @@ const handler: NextApiHandler = async (req, res) => {
     try {
       gotrueUser = await adminGetUser(gotrueUserId);
     } catch (err) {
-      if (!(err instanceof AuthUpstreamUnavailableError)) throw err;
+      if (!isInstance(err, AuthUpstreamUnavailableError)) throw err;
       unusable = await rollbackFailed(client, 'verify-email');
-      log.warn('verification hit an auth outage before provisioning — the link still works', { message: err.message }, 'auth');
+      log.warn('verification hit an auth outage before provisioning — the link still works', { message: messageProp(err) }, 'auth');
       return res.status(503).json(CONFIRMATION_INCOMPLETE);
     }
     if (gotrueUser?.email?.trim().toLowerCase() !== email.trim().toLowerCase()) {
@@ -261,9 +262,7 @@ const handler: NextApiHandler = async (req, res) => {
     // Not again if the early ROLLBACK above already failed: that client is condemned, and a second
     // ROLLBACK would only queue behind the stuck one and send its backend a second cancel.
     if (!unusable) unusable = await rollbackFailed(client, 'verify-email');
-    log.error('tenant provisioning failed after verification', {
-      error: err instanceof Error ? err.message : String(err),
-    }, 'auth');
+    log.error('tenant provisioning failed after verification', { error: messageOf(err) }, 'auth');
     throw err;
   } finally {
     client.release(unusable); // R-176: a failed ROLLBACK leaves the transaction open; destroy it, do not pool it
@@ -279,7 +278,7 @@ const handler: NextApiHandler = async (req, res) => {
   } catch (err) {
     log.error('email confirmation failed after provisioning — user must retry the link', {
       companyId,
-      error: err instanceof Error ? err.message : String(err),
+      error: messageOf(err),
     }, 'auth');
     return res.status(503).json(CONFIRMATION_INCOMPLETE);
   }

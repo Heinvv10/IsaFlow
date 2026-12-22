@@ -3,6 +3,7 @@ import { adminCreateUser, findUserByEmail } from './gotrue';
 import { adminListUserFactors, GotrueMfaError, listFactors, type Factor } from './gotrue-mfa';
 import { AuthUpstreamUnavailableError } from './authUpstream';
 import { adminGetUser } from './gotrueAdminUser';
+import { UNREADABLE, isInstance, once } from '@/lib/thrownValue';
 
 /**
  * Is GoTrue account `accountId` an ESTABLISHED IsaFlow login? A `users` row under exactly that id is written only by
@@ -91,8 +92,8 @@ export async function accountHasVerifiedFactor(
   try {
     factors = 'accessToken' in by ? (await listFactors(by.accessToken)).totp : await adminListUserFactors(by.userId);
   } catch (err) {
-    if (err instanceof GotrueMfaError) {
-      throw new AuthUpstreamUnavailableError(`gotrue factor check failed: ${err.status}`, { cause: err });
+    if (isInstance(err, GotrueMfaError)) {
+      throw new AuthUpstreamUnavailableError(`gotrue factor check failed: ${once(() => String(err.status)) ?? UNREADABLE}`, { cause: err });
     }
     throw err;
   }

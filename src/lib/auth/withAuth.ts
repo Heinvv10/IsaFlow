@@ -19,6 +19,7 @@ import { settleQuotaCharges } from '@/lib/rateLimitQuota';
 import { isActiveUserAccount, SUSPENDED_ACCOUNT_ERROR, MISSING_PROFILE_ERROR } from './userAccountStatus';
 import { deferEnd, answerThrow, replayEnd, answerCommitFailed, reportFinalizeFailure, type DeferredEnd } from './deferredEnd';
 import { normalizeCompanyRole } from './companyRoles';
+import { messageOf } from '@/lib/thrownValue';
 
 // Re-exported so every existing `import { withRole } from '@/lib/auth/withAuth'`
 // keeps working; the implementation moved to withRole.ts (300-line ceiling).
@@ -75,7 +76,7 @@ export function withAuth(handler: Handler): NextApiHandler {
       const outcome = authenticatePrintToken(token, requestPath, activeCompanyId, req.method);
       if (outcome.kind === 'rejected') {
         if (outcome.clearCookies) {
-          log.warn('withAuth: invalid token', { message: err instanceof Error ? err.message : String(err) }, 'Auth');
+          log.warn('withAuth: invalid token', { message: messageOf(err) }, 'Auth');
           clearCookiesForRefusedToken(res, err);
         } else {
           // A genuine print token bound elsewhere — AppLayout's own background

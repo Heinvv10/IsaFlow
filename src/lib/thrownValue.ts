@@ -32,6 +32,8 @@ export class OwnError extends Error {
 export const once = <T,>(read: () => T): T | undefined => {
   try { return read(); } catch { return undefined; }
 };
+/** `err instanceof type`, never throwing (#1988): false when asking throws (a revoked Proxy), so a classifying catch falls to its default. */
+export const isInstance = <T,>(err: unknown, type: abstract new (...args: never[]) => T): err is T => once(() => err instanceof type) === true;
 const isObject = (v: unknown): v is object => (typeof v === 'object' && v !== null) || typeof v === 'function';
 const ours = (v: unknown): boolean => isObject(v) && OURS.has(v);
 

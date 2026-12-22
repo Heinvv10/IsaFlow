@@ -23,6 +23,7 @@ import { accessSync, constants, mkdtempSync, rmSync } from 'fs';
 import { tmpdir } from 'os';
 import { join } from 'path';
 import { log } from '@/lib/logger';
+import { isInstance, messageOf, messageProp, told } from '@/lib/thrownValue';
 
 const RENDER_TIMEOUT_MS = 30_000;
 const MAX_PNG_BYTES = 20 * 1024 * 1024;
@@ -69,11 +70,11 @@ export async function renderPdfPage(pdfBuffer: Buffer, page: number): Promise<st
       page, bytes: pdfBuffer.length, pngBytes: png.length, stderr: stderr.trim(),
     }, 'vlm-pdf-render');
   } catch (err) {
-    const detail = { page, bytes: pdfBuffer.length, error: err instanceof Error ? err.message : String(err) };
+    const detail = { page, bytes: pdfBuffer.length, error: messageOf(err) };
     // No gs/prlimit at all is an outage (every scan falls back), not one bad file.
-    if (err instanceof ConfinementUnavailable) {
+    if (isInstance(err, ConfinementUnavailable)) {
       log.error('PDF render unavailable: AppArmor profile could not be applied', { ...detail, profile: err.profile }, 'vlm-pdf-render');
-    } else if (err instanceof RenderUnavailable) log.error('PDF render unavailable: gs or prlimit not found', detail, 'vlm-pdf-render');
+    } else if (isInstance(err, RenderUnavailable)) log.error('PDF render unavailable: gs or prlimit not found', detail, 'vlm-pdf-render');
     else log.warn('PDF render failed', detail, 'vlm-pdf-render');
   }
   return null;
@@ -128,7 +129,7 @@ function removeTmpDir(dir: string): void {
     rmSync(dir, { recursive: true, force: true });
   } catch (err) {
     log.warn('Could not remove gs temp dir', {
-      dir, error: err instanceof Error ? err.message : String(err),
+      dir, error: messageOf(err),
     }, 'vlm-pdf-render');
   }
 }
@@ -152,7 +153,7 @@ function runGhostscript(pdfBuffer: Buffer, page: number): Promise<{ png: Buffer;
       gs = spawn('prlimit', [...LIMIT_ARGS, ...confine, 'gs', ...gsArgs(page)], { stdio: ['pipe', 'pipe', 'pipe'], env });
     } catch (err) {
       removeTmpDir(gsTmpDir);
-      reject(err instanceof Error ? err : new Error(String(err)));
+      reject(isInstance(err, Error) ? err : new Error(told(err)));
       return;
     }
     const chunks: Buffer[] = [];
@@ -175,7 +176,7 @@ function runGhostscript(pdfBuffer: Buffer, page: number): Promise<{ png: Buffer;
     });
     gs.stderr.on('data', (chunk: Buffer) => { stderr = (stderr + chunk.toString()).slice(-500); });
     // gs may exit before reading all of a corrupt input; that EPIPE is not the failure.
-    gs.stdin.on('error', (err) => log.debug('gs stdin closed early', { error: err.message }, 'vlm-pdf-render'));
+    gs.stdin.on('error', (err) => log.debug('gs stdin closed early', { error: messageProp(err) }, 'vlm-pdf-render'));
     gs.on('error', fail);
     gs.on('close', (code, signal) => {
       clearTimeout(timer);

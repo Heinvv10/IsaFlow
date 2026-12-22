@@ -23,15 +23,13 @@ import { join, relative } from 'node:path';
 import { describe, expect, it } from 'vitest';
 
 const ROOT = join(__dirname, '../../../..');
-const DIRS = ['src/modules/accounting/services/sage-migration', 'scripts/sage-migration'];
+// src/lib/auth and src/lib/neon whole (#1988): the token-verify catches, the pools, the transaction and rollback paths.
+const DIRS = ['src/modules/accounting/services/sage-migration', 'scripts/sage-migration', 'src/lib/auth', 'src/lib/neon'];
 // registry.ts and afterCommit.ts get the driver's rejection (B38 (c)); thrownValue.ts is the generic reader (R39r-5)
 const FILES = ['src/lib/rollbackFailed.ts', 'src/lib/mcp/registry.ts', 'src/lib/afterCommit.ts', 'src/lib/thrownValue.ts',
-  // #1967: the transaction and rollback paths, and the pool/client 'error' listeners, read what a driver throws.
-  'src/lib/neon/transaction.ts', 'src/lib/neon/sql.ts', 'src/lib/neon/pool.ts', 'src/lib/als.ts', 'src/lib/transactionRefusal.ts',
-  'src/lib/rateLimitPool.ts', 'src/lib/auth/authPool.ts', 'src/lib/auth/bearerPipeline.ts', 'src/lib/auth/companyOwnTx.ts',
-  'src/lib/auth/impersonationSessions.ts', 'src/lib/auth/migrationAdminPool.ts', 'src/lib/auth/signInStampPool.ts',
-  'src/lib/auth/withInviteToken.ts', 'src/lib/mcp/uploadAdminPool.ts', 'src/lib/auth/withPlatformAdmin.pools.ts',
-  'src/lib/auth/platformAdminOwnTx.ts', 'src/lib/auth/routeAdminPool.ts', 'src/lib/auth/withExtensionToken.ts'];
+  // #1967, #1988: the rollback paths and the pool/client/child-process 'error' listeners outside those trees.
+  'src/lib/als.ts', 'src/lib/transactionRefusal.ts', 'src/lib/rateLimitPool.ts', 'src/lib/mcp/uploadAdminPool.ts',
+  'pages/api/auth/verify-email.ts', 'scripts/_pg.ts', 'src/modules/accounting/services/bank/vlmPdfRender.ts'];
 const FIXED = ['err', 'e', 'error', 'reason', 'cause', 'raw', 'lost', 'failure', 'waited', 'lookupFailure', 'unlockFailure', 'rollback'];
 /** Where a census is allowed to read a thrown value bare: the readers themselves. */
 const READERS = new Set(['src/lib/thrownValue.ts', 'src/modules/accounting/services/sage-migration/sageTold.ts']);
@@ -42,6 +40,13 @@ const ALLOW: Array<[string, string, string]> = [
   ['src/modules/accounting/services/sage-migration/sageMigrationRunner.ts', "[waited, b] = [err, { entity: s.entity, n: s.n, size: s.size, key: keyFor(s, before, true), status: 'failed', allRowsAlreadyPresent: false, rowsAbsent: 0, toolReported: null, error: err.message }];", 'BatchKeyHeldError | LockWaitError | StatementTimeoutError: ours, checked just before'],
   ['src/modules/accounting/services/sage-migration/sageMigrationRunner.ts', "if (waited !== null) b = { ...b, status: 'failed', error: waited.message };", 'waited: the error above, or session.stall() (ours: LockWaitError | StatementTimeoutError)'],
   ['src/modules/accounting/services/sage-migration/sageStopMessage.ts', "return (b.rowsAbsent > 0 ? line(b, 'replayed: rows absent, nothing written (use --run-tag for a fresh import)') : line(b, 'answered from a stored answer, nothing written')) + lost;", 'lost: the string built on the line before (a fixed name, not a thrown value here)'],
+  ['src/lib/auth/authUpstream.ts', 'return once(() => (err instanceof Error ? `${err.name}: ${err.message}` : String(err))) ?? UNREADABLE;', 'read inside once(): a throw gives UNREADABLE'],
+  ['src/lib/auth/deferredEnd.ts', 'return err instanceof Error ? { message: err.message, stack: err.stack } : { message: String(err) };', "describe(): inside its own try, a throw gives '[unprintable error]'"],
+  ['src/lib/auth/deferredEnd.ts', 'message: describe(err).message,', "the message of describe()'s own plain object, not of the thrown value"],
+  ['src/lib/auth/inviteAccount.ts', 'throw new AuthUpstreamUnavailableError(`gotrue factor check failed: ${once(() => String(err.status)) ?? UNREADABLE}`, { cause: err });', 'GotrueMfaError, checked on the line before; read inside once()'],
+  ['src/lib/auth/loginAsRecord.ts', "log.error(`end of Login-as (${reason}): ${step} failed`, { message: messageOf(err) }, 'Auth');", 'reason: a string parameter (why the Login-as ended), not a thrown value'],
+  ['src/lib/auth/passwordResetEmail.ts', 'super(`Password reset email could not be sent: ${reason}`);', "reason: a string parameter (sendEmail's result), not a thrown value"],
+  ['src/lib/auth/sessionHeartbeat.ts', 'const n = Number(raw);', 'raw: a localStorage string, not a thrown value'],
 ];
 
 /** Where a `/` starts a regex literal, not a division (R38-5): after an operator, a bracket that opens, or a keyword that takes a value. */
