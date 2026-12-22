@@ -16,7 +16,8 @@
  * `version` (the template's, as loaded): an edit based on an older one is a 409 RECURRING_INVOICE_EDIT_CONFLICT; a body
  * without it is accepted (API callers). A TYPED template's lines sent with no vatType, no amountsAre and no taxRate (a page
  * from before per-line VAT) is a 409 RECURRING_INVOICE_PAGE_OUTDATED. A NO-VAT template of a company registered since needs
- * each changed line's vatType, a header taxRate included (400 INVOICE_LINE_VAT_REFUSED). The PUT answers the new version. A line's quantity and unitPrice must be numbers.
+ * each changed line's vatType, a header taxRate included (400 INVOICE_LINE_VAT_REFUSED). The PUT answers the new version.
+ * `noVat: true` (the page priced with no VAT: it read the company as not registered) on a company registered now: 400. A line's quantity and unitPrice must be numbers.
  */
 
 import type { NextApiResponse } from 'next';
@@ -26,7 +27,7 @@ import { apiResponse } from '@/lib/apiResponse';
 import { withAuth, type AuthenticatedNextApiRequest, type CompanyAuthedRequest, withWriteAccess} from '@/lib/auth';
 import { withCsrf } from '@/lib/auth/withCsrf';
 import { log } from '@/lib/logger';
-import { sql, type DbRow } from '@/lib/neon';
+import { sql, withSavepoint, type DbRow } from '@/lib/neon';
 import {
   assertEditDatesConsistent,
   parseDescriptionEdit,
@@ -44,6 +45,9 @@ import {
   getRecurringInvoices,
   createRecurringInvoice,
 } from '@/modules/accounting/services/ar/recurringInvoiceService';
+
+/** Savepoint names are sequenced, never a constant (a re-declared name shadows the live one). */
+let putSeq = 0;
 
 /** A refusal raised before any write, answered 400 with its message (and its code, for a VAT refusal). */
 function refusal(err: unknown): { message: string; details?: { code: string } } | null {
@@ -109,7 +113,7 @@ async function handler(req: AuthenticatedNextApiRequest, res: NextApiResponse) {
       // or the legacy taxRate; an edit naming no mode keeps the stored one. W1 and VAT refusals before any write.
       const priced = lineItems == null ? null : await priceRecurringLines(companyId, {
         clientId: stored.client_id ? String(stored.client_id) : null, date: editPricingDate(nextRun, stored), lines: lineItems,
-        taxRate: req.body.taxRate, amountsAre: req.body.amountsAre ?? stored.amounts_are, stored,
+        taxRate: req.body.taxRate, amountsAre: req.body.amountsAre ?? stored.amounts_are, stored, noVat: req.body.noVat,
       });
       // What the edit writes to the lines (recurringInvoiceLineVat.PricedTemplate): 'price' = lines and figures as priced;
       // 'rearrange' = a kept edit that only re-orders lines or retypes a description's case / spacing: the STORED JSON
@@ -120,35 +124,38 @@ async function handler(req: AuthenticatedNextApiRequest, res: NextApiResponse) {
       const price = write === 'price';
       // R-035 PR4 review F1: an edit that changes what the template bills makes the editor an author of every invoice it
       // mints from now on. A kept edit (an order, a description's case or spacing) bills the same: no author.
-      const updated = (await sql`
-        UPDATE recurring_invoices SET
-          content_authors = CASE WHEN ${price}::BOOLEAN
-              AND (line_items, subtotal, tax_amount, total_amount, amounts_are) IS DISTINCT FROM
-                  (${lines}::JSONB, ${priced?.subtotal ?? null}::NUMERIC, ${priced?.tax ?? null}::NUMERIC,
-                   ${priced?.total ?? null}::NUMERIC, ${priced?.amountsAre ?? null}::TEXT)
-            THEN approval_add_author(content_authors, ${req.user.id}::UUID) ELSE content_authors END,
-          template_name = COALESCE(${templateName || null}, template_name),
-          frequency = COALESCE(${frequency || null}, frequency),
-          next_run_date = COALESCE(${nextRun.value}::DATE, next_run_date),
-          end_date = CASE WHEN ${endDate.provided}::BOOLEAN THEN ${endDate.value}::DATE ELSE end_date END,
-          description = CASE WHEN ${description.provided}::BOOLEAN THEN ${description.value} ELSE description END,
-          line_items = CASE WHEN ${price}::BOOLEAN THEN ${lines}::JSONB ELSE line_items END,
-          tax_rate = CASE WHEN ${price}::BOOLEAN THEN ${priced?.taxRate ?? null}::NUMERIC ELSE tax_rate END,
-          subtotal = CASE WHEN ${price}::BOOLEAN THEN ${priced?.subtotal ?? null}::NUMERIC ELSE subtotal END,
-          tax_amount = CASE WHEN ${price}::BOOLEAN THEN ${priced?.tax ?? null}::NUMERIC ELSE tax_amount END,
-          total_amount = CASE WHEN ${price}::BOOLEAN THEN ${priced?.total ?? null}::NUMERIC ELSE total_amount END,
-          amounts_are = CASE WHEN ${price}::BOOLEAN THEN ${priced?.amountsAre ?? null}::TEXT ELSE amounts_are END,
-          -- A rearrange bumps it in its own statement, with the lines it writes (rearrangeTemplateLines).
-          version = CASE WHEN ${write === 'rearrange'}::BOOLEAN THEN version ELSE version + 1 END,
-          updated_at = NOW()
-        WHERE id = ${id}::UUID AND company_id = ${companyId} AND status IN ('active', 'paused')
-        RETURNING version
-      `) as DbRow[];
-      let newVersion = updated[0] ? Number(updated[0].version) : null;
-      // A kept re-order / description edit: the stored elements rewritten in place (recurringInvoiceLineVat), in this request.
-      if (write === 'rearrange') {
-        newVersion = await rearrangeTemplateLines(companyId, id, priced!.keptPlan!.map((p, o) => ({ o, i: p.index, d: p.description })), lines);
-      }
+      // One savepoint for both writes: a failed line rewrite takes the edit's other changes with it (the 4xx below
+      // COMMITs whatever is left, so nothing of a half-made edit may be).
+      const newVersion = await withSavepoint(`recurring_invoice_put_${++putSeq}`, async () => {
+        const updated = (await sql`
+          UPDATE recurring_invoices SET
+            content_authors = CASE WHEN ${price}::BOOLEAN
+                AND (line_items, subtotal, tax_amount, total_amount, amounts_are) IS DISTINCT FROM
+                    (${lines}::JSONB, ${priced?.subtotal ?? null}::NUMERIC, ${priced?.tax ?? null}::NUMERIC,
+                     ${priced?.total ?? null}::NUMERIC, ${priced?.amountsAre ?? null}::TEXT)
+              THEN approval_add_author(content_authors, ${req.user.id}::UUID) ELSE content_authors END,
+            template_name = COALESCE(${templateName || null}, template_name),
+            frequency = COALESCE(${frequency || null}, frequency),
+            next_run_date = COALESCE(${nextRun.value}::DATE, next_run_date),
+            end_date = CASE WHEN ${endDate.provided}::BOOLEAN THEN ${endDate.value}::DATE ELSE end_date END,
+            description = CASE WHEN ${description.provided}::BOOLEAN THEN ${description.value} ELSE description END,
+            line_items = CASE WHEN ${price}::BOOLEAN THEN ${lines}::JSONB ELSE line_items END,
+            tax_rate = CASE WHEN ${price}::BOOLEAN THEN ${priced?.taxRate ?? null}::NUMERIC ELSE tax_rate END,
+            subtotal = CASE WHEN ${price}::BOOLEAN THEN ${priced?.subtotal ?? null}::NUMERIC ELSE subtotal END,
+            tax_amount = CASE WHEN ${price}::BOOLEAN THEN ${priced?.tax ?? null}::NUMERIC ELSE tax_amount END,
+            total_amount = CASE WHEN ${price}::BOOLEAN THEN ${priced?.total ?? null}::NUMERIC ELSE total_amount END,
+            amounts_are = CASE WHEN ${price}::BOOLEAN THEN ${priced?.amountsAre ?? null}::TEXT ELSE amounts_are END,
+            version = version + 1,
+            updated_at = NOW()
+          WHERE id = ${id}::UUID AND company_id = ${companyId} AND status IN ('active', 'paused')
+          RETURNING version
+        `) as DbRow[];
+        // A kept re-order / description edit: the stored elements rewritten in place (recurringInvoiceLineVat), in this request.
+        if (write === 'rearrange') {
+          await rearrangeTemplateLines(companyId, id, priced!.keptPlan!.map((p, o) => ({ o, i: p.index, d: p.description })), lines);
+        }
+        return updated[0] ? Number(updated[0].version) : null;
+      });
       log.info('Recurring invoice updated', { id });
       // The new version: the page bases its next save on it.
       return apiResponse.success(res, { updated: true, version: newVersion });

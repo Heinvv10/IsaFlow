@@ -109,6 +109,8 @@ const keepAccount = (l: Record<string, unknown>): { glAccountId?: string } =>
  */
 export async function priceRecurringLines(companyId: string, args: {
   clientId: string | null; date: string; lines: unknown; taxRate?: unknown; amountsAre: unknown; stored?: DbRow;
+  /** The form priced the template with no VAT (it read the company as not registered for VAT): see below. */
+  noVat?: unknown;
 }): Promise<PricedTemplate> {
   if (!Array.isArray(args.lines) || args.lines.length === 0) throw new LineValidationError('Add at least one line item');
   const sent = args.lines.map(rec);
@@ -121,7 +123,8 @@ export async function priceRecurringLines(companyId: string, args: {
   const stored = args.stored ? storedTemplateOf(args.stored) : undefined;
   if (stored && args.stored) {
     const storedMode: AmountsAre | null = args.stored.amounts_are === 'inclusive' || args.stored.amounts_are === 'exclusive' ? args.stored.amounts_are : null;
-    const { matches } = matchQuoteLines(lines, stored.lines, args.date);
+    // Four places: a legacy template's JSON holds the quantity as its caller sent it (new writes are priced to two).
+    const { matches } = matchQuoteLines(lines, stored.lines, args.date, 4);
     if (templateLinesUnchanged(lines, stored.lines, matches, amountsAre, storedMode)) {
       // The stored FIGURES are kept, never re-priced; the lines are written as SENT: their order and their descriptions
       // (an "unchanged" line matches by trimmed, case-blind description, so a retyped case or spacing is still an edit).
@@ -145,8 +148,13 @@ export async function priceRecurringLines(companyId: string, args: {
     throw new InvoiceLineVatRefusal('This template was saved without VAT, before this company registered for VAT: '
       + 'pick each line\'s VAT type (vatType: standard, zero_rated or exempt) and save it again.');
   }
+  // A form that priced the template with NO VAT read the company as not registered; if it is registered now (it
+  // registered after the page loaded), the untyped lines it sends are not a choice of type: refused, not typed.
+  if (args.noVat === true && (await invoiceVatParties(companyId, args.clientId)).registered) {
+    throw new InvoiceLineVatRefusal('This company is now registered for VAT: reload the page and pick each line\'s VAT type.');
+  }
   const priced = await priceQuoteLines(companyId, {
-    clientId: args.clientId, quoteDate: args.date, lines, amountsAre, stored, document: 'recurring invoice',
+    clientId: args.clientId, quoteDate: args.date, lines, amountsAre, stored, document: 'recurring invoice', quantityPlaces: 4,
   });
   return {
     kept: false,
@@ -170,21 +178,19 @@ export const editPricingDate = (nextRun: { value: string | null }, stored: DbRow
  * JSON elements rewritten in SQL, each entry's stored element `i` with only its `description` replaced by `d`, in the
  * order of each entry's place `o` (ORDER BY p.o: the order the plan is serialised in is never relied on), so every other
  * field keeps its stored text. A double-encoded legacy row (line_items a JSON string) has no elements to keep: it is
- * written as `fallback`, the parsed lines. Bumps and returns the version. Company-scoped; the caller holds the row lock.
+ * written as `fallback`, the parsed lines. Company-scoped; the caller holds the row lock (and bumped the version).
  */
 export async function rearrangeTemplateLines(
   companyId: string, id: string, plan: readonly { o: number; i: number; d: string }[], fallback: string | null,
-): Promise<number | null> {
-  // It IS the edit's write to the lines, so it bumps the version in the same statement (the edit's own UPDATE does not
-  // when it rearranges): migration 1068's trigger judges a line write by whether it bumps the version.
-  const rows = (await sql`
+): Promise<void> {
+  // Not a version bump: the edit's own UPDATE made it (one per edit). Migration 1068's trigger lets this through: the
+  // elements it writes keep their VAT types, and it judges only a write that leaves none.
+  await sql`
     UPDATE recurring_invoices SET line_items = CASE
       WHEN jsonb_typeof(line_items) <> 'array' THEN COALESCE(${fallback}::JSONB, line_items)
       ELSE (SELECT jsonb_agg(jsonb_set(line_items -> p.i, '{description}', to_jsonb(p.d)) ORDER BY p.o)
             FROM jsonb_to_recordset(${JSON.stringify(plan)}::JSONB) AS p(o INT, i INT, d TEXT))
-    END, version = version + 1
+    END
     WHERE id = ${id}::UUID AND company_id = ${companyId}::UUID
-    RETURNING version
-  `) as DbRow[];
-  return rows[0] ? Number(rows[0].version) : null;
+  `;
 }

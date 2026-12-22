@@ -72,17 +72,54 @@ describeIfDisposable('per-line VAT on recurring invoices: what an edit must be b
     }
   });
 
-  it('a PUT answers the new version; the kept-edit rewrite of a partly typed row passes the trigger and bumps it', async () => {
-    const id = await create(f.fx.companyId, f.fx.customerId, { lineItems: [std(100), { ...std(50), description: 'Second' }] });
-    const r = await put(f.fx.companyId, { id, version: await version(id), templateName: 'Renamed' });
-    expect((r.state.body as { data?: { version?: number } }).data?.version).toBe(await version(id));
-    // A row with one typed and one untyped line (no writer makes one; the trigger must not trap the rewrite of it).
-    await pool.query(`UPDATE recurring_invoices SET line_items = jsonb_set(line_items, '{1}', (line_items -> 1) - 'vatType' - 'taxAmount' - 'amount' - 'taxRate'),
-      version = version + 1 WHERE id = $1`, [id]);
-    const v = await version(id);
-    await inTx(f.fx, () => rearrangeTemplateLines(f.fx.companyId, id, [{ o: 0, i: 1, d: 'Second' }, { o: 1, i: 0, d: 'Retainer' }], null));
-    expect(((await tmpl(id)).line_items as Record<string, unknown>[]).map((l) => l.description)).toEqual(['Second', 'Retainer']);
-    expect(await version(id)).toBe(v + 1);
+  describe('a reorder-only / case-only PUT through the route: one version bump, the order and text written', () => {
+    const descriptions = async (id: string) => ((await tmpl(id)).line_items as Record<string, unknown>[]).map((l) => l.description);
+    const reorder = async (companyId: string, id: string, lineItems: Record<string, unknown>[]) => {
+      const v = await version(id);
+      const r = await put(companyId, { id, version: v, amountsAre: 'exclusive', lineItems });
+      expect(r.state.statusCode, JSON.stringify(r.state.body)).toBe(200);
+      expect(await version(id)).toBe(v + 1);
+      expect((r.state.body as { data?: { version?: number } }).data?.version).toBe(v + 1);
+    };
+    it('(a) an all-typed template', async () => {
+      const id = await create(f.fx.companyId, f.fx.customerId, { lineItems: [std(100), { ...std(50), description: 'Second' }] });
+      await reorder(f.fx.companyId, id, [{ ...std(50), description: 'SECOND' }, std(100)]);
+      expect(await descriptions(id)).toEqual(['SECOND', 'Retainer']);
+    });
+    it('(b) a partly typed row (one typed line, one untyped)', async () => {
+      const id = await create(f.fx.companyId, f.fx.customerId, { lineItems: [std(100), { ...std(50), description: 'Second' }] });
+      await pool.query(`UPDATE recurring_invoices SET line_items = jsonb_set(line_items, '{1}', (line_items -> 1) - 'vatType' - 'taxAmount' - 'amount' - 'taxRate'),
+        version = version + 1 WHERE id = $1`, [id]);
+      await reorder(f.fx.companyId, id, [{ ...std(50), description: 'second' }, std(100)]);
+      expect(await descriptions(id)).toEqual(['second', 'Retainer']);
+    });
+    it('(c) a no-VAT row', async () => {
+      const id = await create(f.other.companyId, f.other.customerId, { lineItems: [{ description: 'Fee', quantity: 1, unitPrice: 100 }, { description: 'Other', quantity: 1, unitPrice: 50 }] });
+      await reorder(f.other.companyId, id, [{ description: 'OTHER', quantity: 1, unitPrice: 50 }, { description: 'Fee', quantity: 1, unitPrice: 100 }]);
+      expect(await descriptions(id)).toEqual(['OTHER', 'Fee']);
+    });
+    it('the rewrite helper on a partly typed row passes the trigger and leaves the version to the edit', async () => {
+      const id = await create(f.fx.companyId, f.fx.customerId, { lineItems: [std(100), { ...std(50), description: 'Second' }] });
+      await pool.query(`UPDATE recurring_invoices SET line_items = jsonb_set(line_items, '{1}', (line_items -> 1) - 'vatType' - 'taxAmount' - 'amount' - 'taxRate'),
+        version = version + 1 WHERE id = $1`, [id]);
+      const v = await version(id);
+      await inTx(f.fx, () => rearrangeTemplateLines(f.fx.companyId, id, [{ o: 0, i: 1, d: 'Second' }, { o: 1, i: 0, d: 'Retainer' }], null));
+      expect(await descriptions(id)).toEqual(['Second', 'Retainer']);
+      expect(await version(id)).toBe(v);
+    });
+  });
+
+  it('a create the page priced with no VAT (noVat) for a company registered since is refused; while not registered it creates', async () => {
+    const post = (companyId: string, customerId: string) => callRoute(recurringInvoices, tokens[user]!, companyId, 'POST', {
+      templateName: 'No VAT page', clientId: customerId, frequency: 'monthly', nextRunDate: '2026-12-01', amountsAre: 'exclusive', noVat: true,
+      lineItems: [{ description: 'Fee', quantity: 1, unitPrice: 100 }],
+    }, URL);
+    const refused = await post(f.fx.companyId, f.fx.customerId);
+    expect(refused.state.statusCode).toBe(400);
+    expect(body(refused).error?.details?.code).toBe('INVOICE_LINE_VAT_REFUSED');
+    const ok = await post(f.other.companyId, f.other.customerId);
+    expect(ok.state.statusCode, JSON.stringify(ok.state.body)).toBe(200);
+    expect(await tmpl(String(body(ok).data!.id))).toMatchObject({ tax: 0, amounts_are: 'exclusive' });
   });
 
   it('a typed template saved by an out-of-date page (no types, no mode) is a 409; the same write in SQL is refused by the trigger', async () => {
