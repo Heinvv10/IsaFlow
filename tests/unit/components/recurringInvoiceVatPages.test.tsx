@@ -23,7 +23,7 @@ vi.mock('next/router', () => ({ useRouter: () => ({ query: { id: 'ri-1' }, push:
 vi.mock('@/lib/logger', () => ({ log: { warn: vi.fn(), error: vi.fn(), info: vi.fn(), debug: vi.fn() } }));
 
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status });
-const CUSTOMERS = [{ id: 'c1', name: 'Acme', default_vat_type: null }];
+const CUSTOMERS = [{ id: 'c1', name: 'Acme', default_vat_type: null }, { id: 'c2', name: 'Trust Ltd', default_vat_type: 'exempt' }];
 let template: Record<string, unknown> = {};
 beforeEach(() => {
   vi.mocked(apiFetch).mockReset().mockImplementation(async (url, init) => {
@@ -212,5 +212,40 @@ describe('edit recurring invoice', () => {
     await pickOption('VAT type, line 1', /Zero-rated/);
     await submit(/Save Changes/);
     expect((await sentWith('PUT')).lineItems[0]).toMatchObject({ vatType: 'zero_rated' });
+  });
+
+  it('sends the version it loaded; a 409 from a newer save is shown in the server\'s words', async () => {
+    const MSG = 'This template was changed by someone else. Reload to see the latest version, then make your change again.';
+    template = { ...base, version: 4, amountsAre: 'exclusive', taxRate: 15, subtotal: 10, taxAmount: 1.5, totalAmount: 11.5,
+      lineItems: [{ description: 'Retainer', quantity: 1, unitPrice: 10, vatType: 'standard', amount: 10, taxAmount: 1.5, taxRate: 15 }] };
+    const real = vi.mocked(apiFetch).getMockImplementation()!;
+    vi.mocked(apiFetch).mockImplementation(async (url, init) => (init?.method === 'PUT'
+      ? json({ success: false, error: { code: 'CONFLICT', message: MSG, details: { code: 'RECURRING_INVOICE_EDIT_CONFLICT' } } }, 409) : real(url, init)));
+    await open();
+    await submit(/Save Changes/);
+    expect((await sentWith('PUT') as unknown as { version: number }).version).toBe(4);
+    expect(await screen.findByText(MSG)).toBeTruthy();
+  });
+
+  it('a saved zero-rated line replaced by an identical NEW line of an exempt customer is sent as the grid shows it: exempt', async () => {
+    template = { ...base, clientId: 'c2', amountsAre: 'exclusive', taxRate: 0, subtotal: 100, taxAmount: 0, totalAmount: 100,
+      lineItems: [{ description: 'Retainer', quantity: 1, unitPrice: 100, vatType: 'zero_rated', amount: 100, taxAmount: 0, taxRate: 0 }] };
+    await open();
+    fireEvent.click(screen.getByRole('button', { name: /Add line/ }));
+    fireEvent.change(screen.getByLabelText('Description, line 2'), { target: { value: 'Retainer' } });
+    fireEvent.change(screen.getByLabelText('Unit price, line 2'), { target: { value: '100' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Remove line 1' }));
+    await waitFor(() => expect(screen.getByRole('combobox', { name: 'VAT type, line 1' }).textContent).toMatch(/Exempt/));
+    await submit(/Save Changes/);
+    expect((await sentWith('PUT')).lineItems).toEqual([{ description: 'Retainer', quantity: 1, unitPrice: 100, lineNo: 1, vatType: 'exempt' }]);
+  });
+
+  it('a kept template shows no per-line net that would not add up to its stored figures', async () => {
+    template = { ...base, amountsAre: 'inclusive', taxRate: 14, subtotal: 100, taxAmount: 14, totalAmount: 114,
+      lineItems: [{ description: 'Retainer', quantity: 1, unitPrice: 114, vatType: 'standard', amount: 100, taxAmount: 14, taxRate: 14 }] };
+    await open();
+    const table = screen.getByRole('table', { name: 'Recurring invoice line items' });
+    expect(table.textContent?.replace(/\s/g, '')).not.toContain('99.13');
+    expect(screen.getByRole('region', { name: 'Invoice totals' }).textContent?.replace(/\s/g, '')).toContain('R114.00');
   });
 });

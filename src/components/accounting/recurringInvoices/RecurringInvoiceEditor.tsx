@@ -43,7 +43,7 @@ export function RecurringInvoiceEditor({ id }: { id: string }) {
     mounted.current = true;
     return () => { mounted.current = false; };
   }, []);
-  const { form, setForm, lines, setLines, taxMode, setTaxMode, original, loading, loaded, loadError, loadedDates } = useRecurringTemplateLoad(id);
+  const { form, setForm, lines, setLines, taxMode, setTaxMode, original, version, loading, loaded, loadError, loadedDates } = useRecurringTemplateLoad(id);
   const vat = useRecurringVatLines({ clientId: form.clientId, date: form.nextRunDate, lines, setLines, taxMode, setTaxMode });
   const built = templateLinesBody(lines, vat.mode, vat.types, form.nextRunDate, { loaded: original.current, defaultUnknown: vat.defaultUnknown });
   const kept = keptFigures({ loaded: original.current, lines, mode: vat.mode, types: vat.types, date: form.nextRunDate });
@@ -79,6 +79,8 @@ export function RecurringInvoiceEditor({ id }: { id: string }) {
         frequency: form.frequency,
         ...datePayload(form, loadedDates.current),
         description: form.description,
+        // The version loaded: a save from an older one (someone else saved since) is refused with a 409 shown below.
+        ...(version.current !== undefined ? { version: version.current } : {}),
         ...built.body,
       };
       const res = await apiFetch('/api/accounting/recurring-invoices', {

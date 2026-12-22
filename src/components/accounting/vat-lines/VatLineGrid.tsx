@@ -32,7 +32,10 @@ interface Props<L extends VatFormLine> {
   customerVat: string | null;
   /** The table's accessible name ("Quote line items"). */
   label: string;
-  /** Figures to show INSTEAD of the lines priced at `date`: a saved document an untouched save keeps as stored (recurringFormVat.keptFigures). */
+  /**
+   * Figures to show INSTEAD of the lines priced at `date`: a saved document an untouched save keeps as stored
+   * (recurringFormVat.keptFigures). Each line's net is then not shown ('—'): priced at `date` it would not add up to them.
+   */
   storedTotals?: { subtotal: number; tax: number; total: number; vatLabel: string };
 }
 
@@ -71,7 +74,7 @@ export function VatLineGrid<L extends VatFormLine>({ lines, setLines, blank, typ
               <td className="md:table-cell px-0 md:px-2 py-0 md:py-2"><span className="md:hidden block text-xs text-slate-600 dark:text-slate-400 mb-1">Unit price</span><AmountInput aria-label={`Unit price, line ${i + 1}`} value={l.unitPrice} min={0} onValueChange={v => update(l.key, { unitPrice: v } as Partial<L>)} className={`${inp} text-right`} /></td>
               {/* Below md the row is a grid: description; qty, unit price, total; then the VAT type on its own row (order-1). */}
               {showVat && <td className="col-span-3 order-1 md:order-none md:table-cell px-0 md:px-2 py-0 md:py-2"><span className="md:hidden block text-xs text-slate-600 dark:text-slate-400 mb-1">VAT type</span><InvoiceLineVatSelect label={`VAT type, line ${i + 1}`} value={types[i] ?? null} date={date} onChange={t => update(l.key, { vatType: t } as Partial<L>)} /></td>}
-              <td className="md:table-cell px-0 md:px-3 py-0 md:py-2 text-right tabular-nums text-xs font-semibold text-slate-700 dark:text-slate-300"><span className="md:hidden block text-xs font-normal text-slate-600 dark:text-slate-400 mb-1">Total</span>{fmt(formLineNet(l, types[i] ?? null, mode, date))}</td>
+              <td className="md:table-cell px-0 md:px-3 py-0 md:py-2 text-right tabular-nums text-xs font-semibold text-slate-700 dark:text-slate-300"><span className="md:hidden block text-xs font-normal text-slate-600 dark:text-slate-400 mb-1">Total</span>{storedTotals ? '—' : fmt(formLineNet(l, types[i] ?? null, mode, date))}</td>
               <td className="col-span-3 order-2 md:order-none flex justify-end md:table-cell px-0 md:px-2 py-0 md:py-2"><button type="button" aria-label={`Remove line ${i + 1}`} onClick={() => setLines(ls => (ls.length > 1 ? ls.filter((_, j) => j !== i) : ls))} className="p-1 min-h-11 min-w-11 md:min-h-0 md:min-w-0 inline-flex items-center justify-center rounded text-slate-700 dark:text-slate-300 hover:text-red-500 hover:bg-red-50 dark:hover:bg-red-900/20 transition-colors"><Trash2 className="w-3.5 h-3.5" /></button></td>
             </tr>
           ))}

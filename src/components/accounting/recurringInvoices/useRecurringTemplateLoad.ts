@@ -36,6 +36,8 @@ export function useRecurringTemplateLoad(id: string) {
   const [lines, setLines] = useState<TemplateFormLine[]>(() => [blankTemplateLine()]);
   const [taxMode, setTaxMode] = useState<TaxMode>('exclusive');
   const original = useRef<LoadedTemplate | undefined>(undefined);
+  // The template's version as loaded (migration 1068): the save sends it, and a save from an older one is refused (409).
+  const version = useRef<number | undefined>(undefined);
   const [loading, setLoading] = useState(true);
   const [loaded, setLoaded] = useState(false);
   const [loadError, setLoadError] = useState('');
@@ -67,6 +69,7 @@ export function useRecurringTemplateLoad(id: string) {
         if (rows.length > 0) setLines(rows);
         setTaxMode(loadedT.mode);
         original.current = rows.length > 0 ? loadedT : undefined;
+        version.current = Number.isSafeInteger(found.version) ? Number(found.version) : undefined;
         setLoaded(true);
       })
       .catch(err => {
@@ -78,5 +81,5 @@ export function useRecurringTemplateLoad(id: string) {
     return () => { cancelled = true; };
   }, [id]);
 
-  return { form, setForm, lines, setLines, taxMode, setTaxMode, original, loading, loaded, loadError, loadedDates };
+  return { form, setForm, lines, setLines, taxMode, setTaxMode, original, version, loading, loaded, loadError, loadedDates };
 }

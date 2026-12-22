@@ -23,4 +23,3 @@ export function useRecurringVatLines(a: { clientId: string; date: string; lines:
   const pending = lookup.pending && a.lines.some((l) => l.vatType === undefined && !l.stored);
   return { types, modeSwitch, mode: modeSwitch.vatMode, customerVat, defaultUnknown, pending };
 }
-

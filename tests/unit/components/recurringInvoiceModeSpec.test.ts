@@ -146,7 +146,7 @@ describe('an edit', () => {
     const loaded = loadedTemplate(typedRow);
     const pre = (mode: TaxMode) => templateLinesBody(loaded.lines, mode, lineVatTypes(loaded.lines, null), '1990-01-01', { loaded });
     // It IS a kept save (so the refusal below is the kept path's own date hold, not the priced path's heldVatLines).
-    expect(untouched(loaded.lines, 'exclusive', loaded, '1990-01-01')).toBe(true);
+    expect(untouched(loaded.lines, 'exclusive', loaded, '1990-01-01', lineVatTypes(loaded.lines, null))).toBe(true);
     expect(pre('exclusive')).toEqual({ problem: 'The next run date is before VAT began: enter a later date' });
     expect('body' in pre('none')).toBe(true);
   });
