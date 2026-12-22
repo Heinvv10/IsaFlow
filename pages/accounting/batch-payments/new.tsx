@@ -137,7 +137,7 @@ export default function NewBatchPaymentPage() {
               </div>
 
               {/* Invoices to Pay */}
-              <div className={`${card} overflow-hidden`}>
+              <div className={`${card} overflow-hidden max-lg:overflow-x-auto`}>
                 <div className="px-5 py-4 border-b border-slate-100 dark:border-slate-800 flex items-center justify-between">
                   <h3 className="text-sm font-semibold text-slate-900 dark:text-white flex items-center gap-2">
                     <span className="w-5 h-5 rounded bg-amber-500/10 flex items-center justify-center text-amber-500 text-xs font-bold">2</span>

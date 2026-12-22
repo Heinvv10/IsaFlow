@@ -21,12 +21,13 @@ const tokens = (l: string): string[] | null => {
   return m ? m[1].split(/\s+/) : null;
 };
 const FIXED_W = /^w-(48|52|56|60|64|72|80|96)$/;
+const FIXED_ARB = /^w-\[(2[4-9]\d|[3-9]\d\d)px\]$/; // 240px and wider
 
 /** `shrink-0` elements that carry a fixed width with no responsive prefix (and are not hidden on a phone), as line numbers. */
 export function bareFixedAsides(src: string): number[] {
   return src.split('\n').flatMap((l, i) => {
     const t = tokens(l);
-    return t && t.includes('shrink-0') && t.some((k) => FIXED_W.test(k)) && !t.includes('hidden') ? [i + 1] : [];
+    return t && (t.includes('shrink-0') || t.includes('flex-shrink-0')) && t.some((k) => FIXED_W.test(k) || FIXED_ARB.test(k)) && !t.some((k) => k === 'hidden' || k.endsWith(':hidden')) ? [i + 1] : [];
   });
 }
 
@@ -70,6 +71,9 @@ describe('fixed-width asides stack below lg', () => {
   it('detects the fixtures', () => {
     expect(bareFixedAsides('<div className="w-72 shrink-0">')).toEqual([1]);
     expect(bareFixedAsides('<div className="w-full lg:w-72 shrink-0">')).toEqual([]);
+    expect(bareFixedAsides('<div className="w-72 flex-shrink-0">')).toEqual([1]);
+    expect(bareFixedAsides('<div className="w-[320px] shrink-0">')).toEqual([1]);
+    expect(bareFixedAsides('<div className="max-lg:hidden w-56 flex-shrink-0">')).toEqual([]);
     expect(unstackedRows('<div className="flex gap-6 items-start">\n<div className="w-full lg:w-72 shrink-0">')).toEqual([2]);
     expect(unstackedRows('<div className="flex flex-col lg:flex-row gap-6 items-stretch lg:items-start">\n<div className="w-full lg:w-72 shrink-0">')).toEqual([]);
   });
