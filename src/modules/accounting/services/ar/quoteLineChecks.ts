@@ -7,7 +7,7 @@ import { assertLineAccountIds } from './invoiceLineCodingGuard';
 import type { AmountsAre } from './invoiceLineVatPricing';
 import { toColumnCents } from './invoiceLineAmount';
 
-interface QuoteCheckedLine { description?: unknown; quantity: number; unitPrice: number; taxRate?: unknown; accountId?: string | null; lineNo?: unknown }
+interface QuoteCheckedLine { description?: unknown; quantity: unknown; unitPrice: unknown; taxRate?: unknown; accountId?: string | null; lineNo?: unknown }
 
 /** Thrown for W1 line-validation failures — handlers map it to HTTP 400. Re-exported by quoteService. */
 export class LineValidationError extends Error {
@@ -24,6 +24,10 @@ export function taxRateProblem(rate: unknown): string | null {
   return Number.isFinite(n) && n >= 0 && n <= 100 ? null : 'VAT rate must be a number from 0 to 100';
 }
 
+/** A figure a line may carry: a finite number, or a numeric string (an API body). null, '', true and the like are not. */
+const numberField = (v: unknown): boolean =>
+  (typeof v === 'number' && Number.isFinite(v)) || (typeof v === 'string' && v.trim() !== '' && Number.isFinite(Number(v)));
+
 /** The `amountsAre` a request names; absent is 'exclusive'. */
 export function quoteAmountsAre(v: unknown): AmountsAre {
   if (v === undefined || v === null) return 'exclusive';
@@ -39,6 +43,9 @@ export function quoteAmountsAre(v: unknown): AmountsAre {
 export async function assertValidLines(companyId: string, lines: readonly QuoteCheckedLine[]): Promise<void> {
   for (const [i, l] of (lines || []).entries()) {
     const n = shownPosition(l.lineNo, i + 1); // the number on the form, which may have dropped blank lines
+    // A missing, blank, null or non-numeric figure is refused, never read as Number(null) = 0 (a line billed at nothing).
+    if (!numberField(l.quantity)) throw new LineValidationError(`Line ${n}: quantity is required and must be a number`);
+    if (!numberField(l.unitPrice)) throw new LineValidationError(`Line ${n}: unit price is required and must be a number`);
     // customer_quote_lines.description is NOT NULL: a missing or non-text one (a bare API body) is a 400, not a 23502 500.
     if (typeof l.description !== 'string' || l.description.trim() === '') throw new LineValidationError(`Line ${n}: description is required`);
     if (!(Number(l.quantity) > 0) || !Number.isFinite(Number(l.quantity))) throw new LineValidationError(`Line ${n}: quantity must be positive`);

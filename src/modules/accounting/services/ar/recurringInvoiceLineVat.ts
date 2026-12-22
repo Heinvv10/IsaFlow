@@ -31,7 +31,8 @@ import { priceQuoteLines, type QuoteVatLineIn } from './quoteLineTax';
 import { matchQuoteLines, type StoredQuote } from './quoteEditLines';
 import { templateLinesUnchanged } from './recurringTemplateUnchanged';
 import { parseTaxRate } from './recurringInvoiceEdit';
-import type { DocumentLineVatType } from './invoiceLineVatTypes';
+import { InvoiceLineVatRefusal, type DocumentLineVatType } from './invoiceLineVatTypes';
+import { invoiceVatParties } from './invoiceLineVatDefaults';
 import type { AmountsAre } from './invoiceLineVatPricing';
 
 /** A template line as recurring_invoices.line_items stores it; the VAT fields are set together or not at all (1068). */
@@ -112,9 +113,7 @@ export async function priceRecurringLines(companyId: string, args: {
   if (!Array.isArray(args.lines) || args.lines.length === 0) throw new LineValidationError('Add at least one line item');
   const sent = args.lines.map(rec);
   const headerRate = given(args.taxRate) ? parseTaxRate(args.taxRate) : undefined;
-  await assertValidLines(companyId, sent.map((l) => ({
-    description: l.description, quantity: Number(l.quantity), unitPrice: Number(l.unitPrice), lineNo: l.lineNo,
-  })));
+  await assertValidLines(companyId, sent.map((l) => ({ description: l.description, quantity: l.quantity, unitPrice: l.unitPrice, lineNo: l.lineNo })));
   const amountsAre = quoteAmountsAre(args.amountsAre);
   const lines: QuoteVatLineIn[] = sent.map((l) => ({
     description: String(l.description), quantity: Number(l.quantity), unitPrice: Number(l.unitPrice), vatType: l.vatType, taxRate: headerRate,
@@ -136,6 +135,14 @@ export async function priceRecurringLines(companyId: string, args: {
         subtotal: stored.subtotal, tax: stored.tax, total: stored.total, taxRate: stored.taxRate, amountsAre: storedMode,
       };
     }
+  }
+  // A NO-VAT template (saved untyped while the company was not registered) of a company registered since: what it was
+  // saved as is "no VAT", not a type, so a changed edit must name each line's type (or the old header taxRate). Filling
+  // one in from the stored 0% line (zero-rated) would bill VAT-free what the run refuses to (recurringInvoiceRunVat).
+  if (args.stored?.amounts_are != null && stored?.lines.every((l) => l.vatType == null) && headerRate === undefined
+    && lines.some((l) => !given(l.vatType)) && (await invoiceVatParties(companyId, args.clientId)).registered) {
+    throw new InvoiceLineVatRefusal('This template was saved without VAT, before this company registered for VAT: '
+      + 'pick each line\'s VAT type (vatType: standard, zero_rated or exempt) and save it again.');
   }
   const priced = await priceQuoteLines(companyId, {
     clientId: args.clientId, quoteDate: args.date, lines, amountsAre, stored, document: 'recurring invoice',

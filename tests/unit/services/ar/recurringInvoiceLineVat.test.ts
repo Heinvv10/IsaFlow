@@ -204,4 +204,41 @@ describe('edit: an unchanged edit keeps the stored figures', () => {
     expect(figures(p)).toEqual({ subtotal: 30, tax: 0, total: 30, taxRate: 0, amountsAre: 'exclusive' });
     expect(p.lineItems).toEqual(noVat.line_items);
   });
+
+  it('a NO-VAT template of a company now registered: a changed line with no type is refused, never given one silently', async () => {
+    const noVat = { amounts_are: 'exclusive', subtotal: 100, tax_amount: 0, total_amount: 100, tax_rate: 0, line_items: [{ description: 'Fee', quantity: 1, unitPrice: 100 }] };
+    const err = await price([{ description: 'Fee', quantity: 2, unitPrice: 100 }], { stored: noVat, amountsAre: 'exclusive' }).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(InvoiceLineVatRefusal);
+    expect((err as Error).message).toMatch(/saved without VAT.*pick each line's VAT type/);
+    // Each line typed: accepted and typed as asked; the old header taxRate is an explicit choice too.
+    const typedNow = await price([{ description: 'Fee', quantity: 2, unitPrice: 100, vatType: 'standard' }], { stored: noVat, amountsAre: 'exclusive' });
+    expect(typedNow).toMatchObject({ kept: false, tax: 30, total: 230 });
+    expect((await price([{ description: 'Fee', quantity: 2, unitPrice: 100 }], { stored: noVat, taxRate: 15 })).tax).toBe(30);
+    // Still not registered: untyped, no VAT.
+    db.registered = false;
+    expect(await price([{ description: 'Fee', quantity: 2, unitPrice: 100 }], { stored: noVat, amountsAre: 'exclusive' })).toMatchObject({ tax: 0, total: 200 });
+  });
+
+  it('an exact decimal price change is a change: 1 000 x R1.00 -> R1.005 is re-priced at R1.01 (not kept)', async () => {
+    const thousand = { amounts_are: 'exclusive', subtotal: 1000, tax_amount: 150, total_amount: 1150, tax_rate: 15,
+      line_items: [{ description: 'Units', quantity: 1000, unitPrice: 1, vatType: 'standard', amount: 1000, taxAmount: 150, taxRate: 15 }] };
+    const p = await price([{ description: 'Units', quantity: 1000, unitPrice: 1.005, vatType: 'standard' }], { stored: thousand, amountsAre: 'exclusive' });
+    expect(p.kept).toBe(false);
+    expect(figures(p)).toMatchObject({ subtotal: 1010, tax: 151.5, total: 1161.5 });
+    // 1.004 stores as 1.00: the same line, kept.
+    expect((await price([{ description: 'Units', quantity: 1000, unitPrice: 1.004, vatType: 'standard' }], { stored: thousand, amountsAre: 'exclusive' })).kept).toBe(true);
+  });
+});
+
+describe('a price or quantity that is not a number is refused, never read as 0', () => {
+  it.each([[null], [''], ['  '], [true], [undefined]])('unit price %j', async (unitPrice) => {
+    await expect(price([{ description: 'A', quantity: 1, unitPrice: 100 }, { description: 'B', quantity: 1, unitPrice }]))
+      .rejects.toThrow(/^Line 2: unit price (is required|must be a number)/);
+  });
+  it.each([[null], [''], [true]])('quantity %j', async (quantity) => {
+    await expect(price([{ description: 'A', quantity, unitPrice: 100 }])).rejects.toThrow(/^Line 1: quantity/);
+  });
+  it('a numeric string is a number', async () => {
+    expect((await price([{ description: 'A', quantity: '2', unitPrice: '10.50', vatType: 'standard' }])).subtotal).toBe(21);
+  });
 });
