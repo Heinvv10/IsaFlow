@@ -186,4 +186,21 @@ describe('edit recurring invoice', () => {
     await submit(/Save Changes/);
     expect((await sentWith('PUT')).lineItems[0]).toMatchObject({ vatType: 'standard' });
   });
+
+  it('a typed 14% template whose description only changes case still shows the kept R114.00 and the notice', async () => {
+    template = { ...base, amountsAre: 'exclusive', taxRate: 14, subtotal: 100, taxAmount: 14, totalAmount: 114,
+      lineItems: [{ description: 'Retainer', quantity: 1, unitPrice: 100, vatType: 'standard', amount: 100, taxAmount: 14, taxRate: 14 }] };
+    await open();
+    fireEvent.change(screen.getByLabelText('Description, line 1'), { target: { value: 'RETAINER' } });
+    expect(screen.getByText(/keeps its stored figures \(total R\s?114\.00\)/)).toBeTruthy();
+    expect(screen.getByRole('region', { name: 'Invoice totals' }).textContent?.replace(/\s/g, '')).toContain('R114.00');
+  });
+
+  it('a typed template of a company no longer registered shows that the run will refuse it', async () => {
+    template = { ...base, amountsAre: 'exclusive', taxRate: 15, subtotal: 100, taxAmount: 15, totalAmount: 115,
+      lineItems: [{ description: 'Retainer', quantity: 1, unitPrice: 100, vatType: 'standard', amount: 100, taxAmount: 15, taxRate: 15 }] };
+    page(<EditRecurringInvoicePage />, 'none');
+    await screen.findByDisplayValue('Retainer');
+    expect(screen.getByText(/charges VAT, but this company is no longer registered for VAT, so it will not run/)).toBeTruthy();
+  });
 });

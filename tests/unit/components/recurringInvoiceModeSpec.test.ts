@@ -102,6 +102,32 @@ describe('an edit', () => {
     expect(edit(incl, undefined, 'none')).toEqual({ amountsAre: 'inclusive', lineItems: [{ description: 'Old', quantity: 1, unitPrice: 100, lineNo: 1, vatType: 'standard' }] });
   });
 
+  it('the page reads "unchanged" as the server does: a trim / case description edit or a reorder keeps the template', () => {
+    // Legacy: sent with no types (legacyLinesUnchanged keeps it, untyped, at its 14%), the new description and order.
+    expect(edit(legacyRow, (l) => [{ ...l[0]!, description: '  RETAINER ' }])).toEqual({ amountsAre: 'exclusive', lineItems: [{ description: '  RETAINER ', quantity: 1, unitPrice: 1000, lineNo: 1 }] });
+    const twoLegacy = { ...legacyRow, lineItems: [{ description: 'A', quantity: 1, unitPrice: 600 }, { description: 'B', quantity: 1, unitPrice: 400 }] };
+    expect(edit(twoLegacy, (l) => [l[1]!, l[0]!]).lineItems.map((x) => [x.description, x.vatType])).toEqual([['B', undefined], ['A', undefined]]);
+    // Typed 14% at a 15% date: still the kept figures (the server keeps them), not the re-priced ones.
+    const kept = (row: Record<string, unknown>, change: (l: TemplateFormLine[]) => TemplateFormLine[]) => {
+      const loaded = loadedTemplate(row);
+      const lines = change(loaded.lines);
+      return keptFigures({ loaded, lines, mode: 'exclusive', types: lineVatTypes(lines, null), date: DATE });
+    };
+    expect(kept(typedRow, (l) => [{ ...l[0]!, description: 'OLD' }])?.figures.total).toBe(114);
+    expect(kept(legacyRow, (l) => [{ ...l[0]!, description: 'retainer ' }])?.figures.total).toBe(1140);
+    // A real description change is a change: re-priced, nothing kept.
+    expect(kept(typedRow, (l) => [{ ...l[0]!, description: 'Older' }])).toBeNull();
+    expect(edit(legacyRow, (l) => [{ ...l[0]!, description: 'Retainer fee' }]).lineItems[0]!.vatType).toBe('standard');
+  });
+
+  it('a typed template that charges VAT, of a company no longer registered, says the run will refuse it', () => {
+    const loaded = loadedTemplate(typedRow);
+    const kept = keptFigures({ loaded, lines: loaded.lines, mode: 'none', types: lineVatTypes(loaded.lines, null), date: DATE });
+    expect(kept?.notice).toMatch(/charges VAT, but this company is no longer registered for VAT, so it will not run: edit the template and save it without VAT/);
+    const exempt = loadedTemplate({ ...typedRow, lineItems: [{ ...typedRow.lineItems[0]!, vatType: 'exempt', taxAmount: 0, taxRate: 0 }], taxAmount: 0, totalAmount: 100, taxRate: 0 });
+    expect(keptFigures({ loaded: exempt, lines: exempt.lines, mode: 'none', types: lineVatTypes(exempt.lines, null), date: DATE })?.notice ?? '').not.toMatch(/will not run/);
+  });
+
   it('a saved line with no description is refused by name, never silently dropped; a new blank line is still dropped', () => {
     const blankSaved = { ...legacyRow, lineItems: [...legacyRow.lineItems, { description: '', quantity: 1, unitPrice: 0 }] };
     const loaded = loadedTemplate(blankSaved);
