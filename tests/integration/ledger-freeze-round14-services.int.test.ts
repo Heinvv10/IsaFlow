@@ -25,7 +25,7 @@ const settle = (p: Promise<unknown>) => p.then(() => 'ACCEPTED', (e: { code?: st
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const newAccount = async (companyId: string, name: string) => String((await one(sql`INSERT INTO gl_accounts (company_id, account_code,
     account_name, account_type, account_subtype, normal_balance, is_active, level)
-  VALUES (${companyId}::UUID, ${`69${randomUUID().slice(0, 4)}`}, ${name}, 'expense', 'operating_expense', 'debit', true, 3) RETURNING id`)).id);
+  VALUES (${companyId}::UUID, ${`69${randomUUID().slice(0, 8)}`}, ${name}, 'expense', 'operating_expense', 'debit', true, 3) RETURNING id`)).id);
 /** The statements the world's login is waiting in, and on what. */
 const waits = async () => ((await sql`SELECT wait_event AS we, query AS q FROM pg_stat_activity
   WHERE usename = ${world.login} AND wait_event_type = 'Lock'`) as Row[]).map((r) => ({ on: String(r.we), q: String(r.q) }));
