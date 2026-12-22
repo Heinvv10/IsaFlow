@@ -29,7 +29,7 @@
  * - an annual payment (3605) paid under a FIXED-AMOUNT directive: the tables tax it, on this period alone;
  * - the first table month after a directive ends: its months stay out of the year to date (payrollYearToDate, as a flat
  *   month), so the tables restart on the months they taxed;
- * - a directive whose window starts or ends inside the month: it applies to the whole month when in force on the pay
+ * - a directive whose window starts or ends inside the period: it applies to the whole period when in force on the pay
  *   date, else not at all (DIRECTIVE_PARTIAL_PERIOD, payrollRunRegularDirective).
  * What does not change: UIF, SDL (on remuneration after the para 2(4) deductions, G21 p. 12) and ETI.
  */
@@ -93,14 +93,14 @@ export function regularPayDirectivePaye(d: RegularPayDirective, line: {
   let regular: number;
   let annualPayment: number;
   let how: string;
+  // Regular pay for a fixed amount to come off: a period with no periodic remuneration (a bonus alone) deducts none.
+  const paysRegular = periodic > 0 && base > 0;
   if (d.type === 'fixed_percentage') {
     annualPayment = line.annual > 0 ? round2(d.rate * line.annual) : 0;
     regular = line.annual > 0 ? round2(d.rate * periodic) : round2(d.rate * base);
     how = `${pct(d.rate)} of ${formatMoney(base)} remuneration before deductions (IRP3(b); G21 p. 15: the percentage applies before retirement fund `
       + 'and other allowable deductions, annual payments included)';
   } else {
-    // On regular pay: a month with no periodic remuneration (a bonus alone) deducts no fixed amount.
-    const paysRegular = periodic > 0 && base > 0;
     regular = paysRegular ? d.fixedAmount : 0;
     annualPayment = line.annual > 0 ? round2(line.tablesAnnualPayment) : 0;
     how = !paysRegular ? 'nil: no regular remuneration was paid this period to deduct the fixed amount from'
@@ -111,7 +111,7 @@ export function regularPayDirectivePaye(d: RegularPayDirective, line: {
   const results: ValidationResult[] = [{
     code: PAYE_OUTSIDE_TABLES, severity: 'info', treatment: 'directive', directive: recorded(d),
     message: `PAYE on regular pay is ${label(d)}: ${how}, not the tables (G21 p. 15: employers may not deviate from a directive). `
-      + `This ${d.type === 'fixed_amount' && d.periodValue ? 'period' : 'month'} stays out of the year to date the tables true up.`,
+      + 'This period stays out of the year to date the tables true up.',
   }];
   if (d.type === 'fixed_amount') {
     results.push({
@@ -130,7 +130,7 @@ export function regularPayDirectivePaye(d: RegularPayDirective, line: {
   }
   // The base the rule was applied to (for a fixed amount: nil when no regular pay was paid), for the explanation.
   // A percentage with a positive 3605: regular pay is the periodic part alone (the 3605 is its own base, annualBase).
-  const appliedBase = d.type === 'fixed_amount' ? (regular === 0 ? 0 : base) : line.annual > 0 ? periodic : base;
+  const appliedBase = d.type === 'fixed_amount' ? (paysRegular ? base : 0) : line.annual > 0 ? periodic : base;
   return { regular, annualPayment, results, base: appliedBase, annualBase: Math.max(0, line.annual) };
 }
 
@@ -185,7 +185,7 @@ export function capDirectivePaye(
     regular: round2(regular), annualPayment, capRoom: room,
     result: {
       code: 'DIRECTIVE_PAYE_CAPPED', severity: 'warning',
-      message: `${label(d)} directs ${formatMoney(split.regular + split.annualPayment)} of PAYE, but the month pays only ${formatMoney(room)} of cash `
+      message: `${label(d)} directs ${formatMoney(split.regular + split.annualPayment)} of PAYE, but the period pays only ${formatMoney(room)} of cash `
         + `after UIF, so ${formatMoney(room)} was withheld and ${formatMoney(shortfall)} was not (tax is deducted from the remuneration, `
         + 'G21 p. 17). Ask SARS whether the shortfall carries forward, and check the directive.',
     },
@@ -200,7 +200,7 @@ export function directiveStateResults(state: RegularPayDirectiveState | undefine
     out.push({
       code: 'DIRECTIVE_ENDED', severity: 'warning',
       message: `UNVERIFIED: ${label(state.ended)} ended on ${state.ended.endsOn} (a directive is valid only for the period stated on it, G21 p. 15), so the tables apply `
-        + 'from this period. The months it covered stay out of the year to date, so the tables do not true them up; the SARS guide does not say '
+        + 'from this period. The periods it covered stay out of the year to date, so the tables do not true them up; the SARS guide does not say '
         + 'how the tables restart after a directive. Check with SARS whether a new directive applies.',
     });
   }
@@ -208,8 +208,8 @@ export function directiveStateResults(state: RegularPayDirectiveState | undefine
     out.push({
       code: 'DIRECTIVE_PARTIAL_PERIOD', severity: 'warning',
       message: `UNVERIFIED: ${label(d)} runs from ${d.effectiveDate} to ${d.endsOn}, which starts or ends inside this period. `
-        + (applied ? 'It is in force on the pay date, so it taxes the whole month. ' : 'It is not in force on the pay date, so the month is on the tables. ')
-        + 'The SARS guide does not say how a directive applies to part of a month: check the directive\'s wording.',
+        + (applied ? 'It is in force on the pay date, so it taxes the whole period. ' : 'It is not in force on the pay date, so the period is on the tables. ')
+        + 'The SARS guide does not say how a directive applies to part of a period: check the directive\'s wording.',
     });
   }
   if ((state.overlapping?.length ?? 0) > 1) {

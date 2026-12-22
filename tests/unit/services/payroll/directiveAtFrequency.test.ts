@@ -5,7 +5,9 @@
  * percentage and no directive are unchanged. G21 (2027) Rev 1 p. 16-17 states no per-period figure: UNVERIFIED, warned.
  */
 import { describe, expect, it } from 'vitest';
-import { directiveAtFrequency, regularPayDirectivePaye, type RegularPayDirective } from '@/modules/accounting/services/payroll/directiveRegularPay';
+import {
+  capDirectivePaye, directiveAtFrequency, directiveStateResults, regularPayDirectivePaye, type RegularPayDirective,
+} from '@/modules/accounting/services/payroll/directiveRegularPay';
 
 const fixed = (amount: number): RegularPayDirective => ({ id: 'd', number: '99', type: 'fixed_amount', rate: null, fixedAmount: amount, endsOn: '2027-02-28', effectiveDate: '2026-03-01' });
 const pct: RegularPayDirective = { id: 'p', number: null, type: 'fixed_percentage', rate: 0.2, fixedAmount: null, endsOn: '2027-02-28', effectiveDate: '2026-03-01' };
@@ -58,5 +60,23 @@ describe('directiveAtFrequency', () => {
     const slot53 = at('2027-02-28');
     expect(slot53.regular).toBe(0);
     expect(slot53.results.find((r) => r.code === 'DIRECTIVE_FIXED_AMOUNT_PER_PERIOD')!.message).toContain('This is pay day 53 of a year of 52');
+  });
+
+  it('a slot past P withholds nil on the pay that was paid: the explanation keeps the R5 000 base, not nil', () => {
+    const slot53 = directiveAtFrequency({ current: fixed(2500), ended: null }, 'weekly', '2027-02-28').current!;
+    expect(regularPayDirectivePaye(slot53, { periodic: 5000, annual: 0, tablesAnnualPayment: 0 })).toMatchObject({ regular: 0, base: 5000 });
+    // No regular pay (a bonus alone): nothing for the fixed amount to come off, so the base is nil.
+    expect(regularPayDirectivePaye(slot53, { periodic: 0, annual: 900, tablesAnnualPayment: 90 })).toMatchObject({ regular: 0, base: 0 });
+  });
+
+  it('what a weekly line says about its period never calls it a month (IRP3(b), a part window, an ended one, the cash cap)', () => {
+    const said = [
+      ...regularPayDirectivePaye(pct, { periodic: 5000, annual: 0, tablesAnnualPayment: 0 }).results,
+      ...directiveStateResults({ current: pct, ended: null, partial: [{ directive: pct, applied: true }, { directive: pct, applied: false }] }),
+      ...directiveStateResults({ current: null, ended: pct }),
+      capDirectivePaye({ regular: 900, annualPayment: 0 }, 500, pct).result!,
+    ];
+    expect(said.map((r) => r.code)).toEqual(['PAYE_OUTSIDE_TABLES', 'DIRECTIVE_PARTIAL_PERIOD', 'DIRECTIVE_PARTIAL_PERIOD', 'DIRECTIVE_ENDED', 'DIRECTIVE_PAYE_CAPPED']);
+    for (const r of said) expect(r.message, r.code).not.toMatch(/month/);
   });
 });
