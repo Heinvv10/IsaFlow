@@ -133,7 +133,7 @@ export default function NewBankTransactionPage() {
         </div>
 
         <div className="p-6 xl:p-8">
-          <div className="max-w-6xl mx-auto flex gap-6 items-start">
+          <div className="max-w-6xl mx-auto flex flex-col lg:flex-row gap-6 items-stretch lg:items-start">
             {/* Left column */}
             <div className="flex-1 min-w-0">
               {isLoadingRef ? (
@@ -246,7 +246,7 @@ export default function NewBankTransactionPage() {
             </div>
 
             {/* Right column — summary */}
-            <div className="w-72 shrink-0">
+            <div className="w-full lg:w-72 shrink-0">
               <div className="sticky top-6">
                 <div className={`${card} p-5`}>
                   <div className="flex items-center gap-2 mb-5">

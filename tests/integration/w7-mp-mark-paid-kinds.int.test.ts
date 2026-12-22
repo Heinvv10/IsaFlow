@@ -20,6 +20,8 @@ import { finaliseRuns, reopenFinalRuns } from '../../scripts/lib/demoReseed/payr
 import { txOver } from '../../scripts/lib/demoReseed/db';
 import { rig, type Route } from './brkr.helpers';
 import { cleanup, enable, generate, reason, type R } from './payroll-bank-file.helpers';
+import { asApp } from './w7-ad1.helpers';
+import { useHeaderWriter } from './helpers/headerWriterRole';
 
 let c: R;
 let w: R;
@@ -47,14 +49,14 @@ const calculatedHeader = async (month: number) => String((await c.pool.query(
   `INSERT INTO payroll_run_headers (company_id, period_year, period_month, status, pay_frequency, period_start, period_end)
    VALUES ($1, 2025, $2, 'calculated', 'monthly', make_date(2025, $2, 1), (make_date(2025, $2, 1) + interval '1 month - 1 day')::date)
    RETURNING id`, [c.company, month])).rows[0]!.id);
-/** As app_user under the tenant's RLS with a session user, as withAuth sets it; committed, or always rolled back. */
+/** As app_user + the writes AD2 (1066) revoked (headerWriterRole.ts) under the tenant's RLS; committed, or rolled back. */
 async function appUserTx(r: R, text: string, values: unknown[], commit: boolean): Promise<unknown[]> {
   const cl = new Client({ connectionString: process.env.DATABASE_URL });
   let done = false;
   await cl.connect();
   try {
     await cl.query('BEGIN');
-    await cl.query('SET LOCAL ROLE app_user');
+    await useHeaderWriter(cl);
     await cl.query("SELECT set_config('request.jwt.claims', $1, true)", [JSON.stringify({ sub: r.admin, role: 'authenticated' })]);
     await cl.query("SELECT set_config('app.current_company_id', $1, true)", [r.company]);
     const rows = (await cl.query(text, values)).rows;
@@ -131,6 +133,8 @@ describe('Q1: an off-cycle run is marked paid; approved -> paid is not a reopen'
   }, 120_000);
 
   it('B4: below the service, app_user cannot take a paid run out of paid', async () => {
+    await expect(asApp(c, (cl) => cl.query("UPDATE payroll_run_headers SET status = 'approved' WHERE id = $1", [regular])))
+      .rejects.toMatchObject({ code: '42501' }); // app_user itself since AD2 (1066); a writer that may meets 1053:
     await expect(asAppUser(c, "UPDATE payroll_run_headers SET status = 'approved' WHERE id = $1", [regular]))
       .rejects.toThrow(/a paid run stays paid/);
     expect((await snapshot(regular)).status).toBe('paid');
@@ -217,7 +221,7 @@ describe('B5 below the service, and the Demo reseed as a NOSUPERUSER owner', () 
       await cl.connect();
       const attempt = async () => {
         await cl.query('BEGIN');
-        await cl.query('SET LOCAL ROLE app_user');
+        await useHeaderWriter(cl);
         await cl.query("SELECT set_config('request.jwt.claims', $1, true)", [JSON.stringify({ sub: c.admin, role: 'authenticated' })]);
         await cl.query("SELECT set_config('app.current_company_id', $1, true)", [DEMO]);
         await cl.query("UPDATE payroll_run_headers SET company_id = $2, status = 'paid' WHERE id = $1", [run, DEMO]);
@@ -255,7 +259,7 @@ describe('B5 below the service, and the Demo reseed as a NOSUPERUSER owner', () 
     try {
       const bounce = async () => {
         await cl.query('BEGIN');
-        await cl.query('SET LOCAL ROLE app_user');
+        await useHeaderWriter(cl);
         await cl.query("SELECT set_config('request.jwt.claims', $1, true)", [JSON.stringify({ sub: c.admin, role: 'authenticated' })]);
         await as(DEMO);
         await cl.query('UPDATE payroll_run_headers SET company_id = $2 WHERE id = $1', [run, DEMO]); // 1: into Demo

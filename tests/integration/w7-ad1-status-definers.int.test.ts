@@ -9,7 +9,7 @@
  *    refused in SQL with nothing written;
  *  - the header triggers still bind inside the definers (1053's payment evidence), and the definer's marker is put back;
  *  - EXECUTE: app_user on the eight definers, nobody on the helpers, never PUBLIC;
- *  - old colour: app_user still writes the status directly (AD1 revokes nothing; AD2 does).
+ *  - app_user no longer writes the status directly (AD2, 1066, revoked it).
  */
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import markPaid from '../../pages/api/payroll/runs/[id]/mark-paid';
@@ -199,15 +199,9 @@ describe('privileges', () => {
     }
   });
 
-  it('old colour: app_user still writes the status directly (AD2 revokes it)', async () => {
+  it('app_user no longer writes the status directly: AD2 (1066) revoked it (w7-ad2-revoke-status-writes)', async () => {
     const calc = await a.calculatedRun(1, 2027);
-    const n = await asApp(a, async (c) => {
-      const res = await c.query("UPDATE payroll_run_headers SET status = 'draft' WHERE id = $1 AND company_id = $2", [calc, a.company]);
-      await c.query('ROLLBACK');
-      await c.query('BEGIN');
-      return res.rowCount;
-    });
-    expect(n).toBe(1);
+    await refused(a, calc, "UPDATE payroll_run_headers SET status = 'draft' WHERE id = $1 AND company_id = $2", [calc, a.company], '42501');
     expect((await row(a, calc)).status).toBe('calculated');
   }, 240_000);
 });

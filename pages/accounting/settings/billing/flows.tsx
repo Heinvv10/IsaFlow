@@ -220,7 +220,7 @@ export default function FlowsSettingsPage() {
               )}
             </div>
 
-            <div className="bg-white dark:bg-gray-900 border border-gray-200 dark:border-gray-700 rounded-lg overflow-hidden">
+            <div className="bg-white dark:bg-gray-900 border border-gray-200 dark:border-gray-700 rounded-lg overflow-hidden max-lg:overflow-x-auto">
               <div className="px-4 py-3 border-b border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-800">
                 <h2 className="text-sm font-semibold">Ledger</h2>
               </div>

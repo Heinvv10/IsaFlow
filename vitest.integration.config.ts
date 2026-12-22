@@ -13,6 +13,9 @@ export default defineConfig({
     environment: 'node',
     include: ['tests/integration/**/*.test.ts'],
     testTimeout: 30000,
+    // Files share one database: in parallel they deadlock, and one file's leftover-role sweep (headerWriterRole.ts)
+    // could drop a role another is using. The gate also passes --no-file-parallelism; this covers a plain run.
+    fileParallelism: false,
     // In the gate only: fails the suite that leaves a deploy integrity check failing (deployChecksGuard.ts), or a
     // trigger in another mode than it found it (triggerModeGuard.ts).
     setupFiles: ['tests/integration/helpers/deployChecksGuard.ts', 'tests/integration/helpers/triggerModeGuard.ts'],

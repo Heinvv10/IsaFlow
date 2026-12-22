@@ -150,7 +150,7 @@ export function AuditLogTable({ items, expandedRows, onToggleRow }: Props) {
                 {isExpanded && hasChanges && (
                   <tr key={`${item.id}-detail`} className="bg-[var(--ff-bg-primary)]/20">
                     <td colSpan={8} className="px-8 py-4">
-                      <div className="rounded-lg border border-[var(--ff-border-light)] overflow-hidden">
+                      <div className="rounded-lg border border-[var(--ff-border-light)] overflow-hidden max-lg:overflow-x-auto">
                         <table className="w-full text-xs">
                           <thead>
                             <tr className="bg-[var(--ff-bg-primary)]/60">

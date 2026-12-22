@@ -274,7 +274,7 @@ export default function ExpenseClaimDetail() {
           />
 
           {/* Lines */}
-          <div className="bg-[var(--ff-canvas-mid)] border border-[rgba(255,255,255,0.08)] rounded-xl overflow-hidden">
+          <div className="bg-[var(--ff-canvas-mid)] border border-[rgba(255,255,255,0.08)] rounded-xl overflow-hidden max-lg:overflow-x-auto">
             <div className="px-6 py-4 border-b border-[rgba(255,255,255,0.06)] flex items-center justify-between">
               <h2 className="text-base font-semibold text-[var(--ff-text-primary)]">Lines</h2>
               {canEdit && addMode === 'none' && (

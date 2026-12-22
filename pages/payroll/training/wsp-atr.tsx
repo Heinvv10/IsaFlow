@@ -102,7 +102,7 @@ export default function WspAtrPage() {
               </div>
             </div>
 
-            <section className="rounded-lg border border-[var(--ff-border-primary)] bg-[var(--ff-surface-primary)] overflow-hidden">
+            <section className="rounded-lg border border-[var(--ff-border-primary)] bg-[var(--ff-surface-primary)] overflow-hidden max-lg:overflow-x-auto">
               <table className="min-w-full text-sm">
                 <thead className="text-left text-[var(--ff-text-secondary)] bg-[var(--ff-surface-secondary)]">
                   <tr>

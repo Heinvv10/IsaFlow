@@ -87,7 +87,7 @@ export default function AuditSnapshotPage() {
               )}
               {snap.failureReason && <p className="mt-3 text-sm text-red-400">This attempt failed: {snap.failureReason}</p>}
             </div>
-            <div className="bg-[var(--ff-canvas-mid)] border border-[rgba(255,255,255,0.08)] rounded-xl overflow-hidden">
+            <div className="bg-[var(--ff-canvas-mid)] border border-[rgba(255,255,255,0.08)] rounded-xl overflow-hidden max-lg:overflow-x-auto">
               <div className="flex border-b border-[rgba(255,255,255,0.06)]">
                 {TABS.map(([t, label]) => (
                   <button key={t} onClick={() => (t === 'compare' ? void compare() : setTab(t))}

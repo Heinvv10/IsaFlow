@@ -107,7 +107,7 @@ export interface VerifyEntry {
 export function VerifyTable({ results }: { results: VerifyEntry[] }) {
   const allMatched = results.every(r => r.matched);
   return (
-    <div className="rounded-lg border border-[var(--ff-border-light)] overflow-hidden">
+    <div className="rounded-lg border border-[var(--ff-border-light)] overflow-hidden max-lg:overflow-x-auto">
       <div className={`px-4 py-2 text-sm font-medium ${allMatched ? 'bg-teal-500/10 text-teal-400' : 'bg-amber-500/10 text-amber-400'}`}>
         {allMatched ? 'All balances matched' : `${results.filter(r => !r.matched).length} balance(s) differ`}
       </div>

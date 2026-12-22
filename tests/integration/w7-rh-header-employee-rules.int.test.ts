@@ -15,6 +15,7 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { Pool, type PoolClient } from 'pg';
 import { isDisposableDb } from '../helpers/assertDisposableDb';
+import { HEADER_WRITER, useHeaderWriter } from './helpers/headerWriterRole';
 
 // Before any connection: these suites commit fixture rows and run the Demo wipe SQL, so they refuse any database but a
 // disposable one on this machine (an unset DATABASE_URL included: pg would fall back to the PG* environment).
@@ -67,13 +68,18 @@ afterAll(async () => {
   } finally { await su.end(); }
 });
 
-type Who = { role: 'app_user' | 'platform_admin'; user?: string; company?: string };
-/** `fn` in one transaction as `who` (withAuth's role and claims for app_user), always rolled back. */
+type Who = { role: 'app_user' | 'platform_admin' | typeof HEADER_WRITER; user?: string; company?: string };
+/**
+ * `fn` in one transaction as `who` (withAuth's role and claims for app_user), always rolled back. The app's sessions
+ * here run as HEADER_WRITER: app_user's rights and policies plus the status UPDATE and DELETE AD2 (1066) revoked from
+ * app_user (helpers/headerWriterRole.ts), so the 1054 rules below are proven against a writer that can reach them.
+ */
 async function as<T>(who: Who, fn: (c: PoolClient) => Promise<T>): Promise<T> {
   const c = await su.connect();
   try {
     await c.query('BEGIN');
-    await c.query(`SET LOCAL ROLE ${who.role}`);
+    if (who.role === HEADER_WRITER) await useHeaderWriter(c);
+    else await c.query(`SET LOCAL ROLE ${who.role}`);
     if (who.user) await c.query("SELECT set_config('request.jwt.claims', $1, true)", [JSON.stringify({ sub: who.user, role: 'authenticated' })]);
     if (who.company) await c.query("SELECT set_config('app.current_company_id', $1, true)", [who.company]);
     return await fn(c);
@@ -82,8 +88,8 @@ async function as<T>(who: Who, fn: (c: PoolClient) => Promise<T>): Promise<T> {
     c.release();
   }
 }
-const dual = { role: 'app_user' as const, user: UAB, company: A };
-const owner = { role: 'app_user' as const, user: UA, company: A };
+const dual = { role: HEADER_WRITER, user: UAB, company: A };
+const owner = { role: HEADER_WRITER, user: UA, company: A };
 const admin = { role: 'platform_admin' as const };
 const n = async (c: PoolClient, q: string, p: unknown[]) => (await c.query(q, p)).rowCount;
 
@@ -131,6 +137,9 @@ describe('W9: a user of two companies acts only in the active one', () => {
       expect(await n(c, 'DELETE FROM payroll_run_headers WHERE id = $1', [ha])).toBe(1); // the active company's draft goes
     });
     expect(await exists(hb)).toBe(true);
+    // app_user itself deletes no header at all since AD2 (1066): the definers do.
+    await expect(as({ role: 'app_user', user: UA, company: A }, (c) => c.query('DELETE FROM payroll_run_headers WHERE id = $1', [hb])))
+      .rejects.toMatchObject({ code: '42501' });
   });
   it('cannot delete B\'s employee, and cannot insert a header for B', async () => {
     await as(dual, async (c) => {
@@ -175,6 +184,11 @@ describe('a header\'s company is fixed (so the Demo exemption reaches only rows 
       await c.query('SET LOCAL ROLE app_user');
       await c.query("SELECT set_config('request.jwt.claims', $1, true)", [JSON.stringify({ sub: UA, role: 'authenticated' })]);
       await c.query("SELECT set_config('app.current_company_id', $1, true)", [A]);
+      await c.query('SAVEPOINT m');
+      // AD2 (1066): app_user holds no UPDATE on company_id; 1054's trigger is proven as the header writer.
+      await expect(c.query('UPDATE payroll_run_headers SET company_id = $2 WHERE id = $1', [h, DEMO])).rejects.toMatchObject({ code: '42501' });
+      await c.query('ROLLBACK TO SAVEPOINT m');
+      await useHeaderWriter(c);
       await c.query('SAVEPOINT m');
       await expect(c.query('UPDATE payroll_run_headers SET company_id = $2 WHERE id = $1', [h, DEMO])).rejects
         .toMatchObject({ code: '23514', message: expect.stringMatching(/payroll_run_headers: a row's id and company are fixed/) });

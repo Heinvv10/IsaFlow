@@ -118,8 +118,8 @@ describeIfDisposable('ledger column immutability, round 11 (migration 1018)', ()
     try {
       const acct = async (code: string) => String((await one(sql`INSERT INTO gl_accounts (company_id, account_code, account_name, account_type, account_subtype, normal_balance, is_active, level)
         VALUES (${z.f.other.companyId}::UUID, ${code}, ${`R11 ${code}`}, 'revenue', 'operating_revenue', 'credit', true, 3) RETURNING id`)).id);
-      const bFrom = await acct(`57${randomUUID().slice(0, 4)}`);
-      const bTo = await acct(`58${randomUUID().slice(0, 4)}`);
+      const bFrom = await acct(`57${randomUUID().slice(0, 8)}`);
+      const bTo = await acct(`58${randomUUID().slice(0, 8)}`);
       const o = await journal(z, legs);
       const r = await journal(z, negate(legs));
       await sql`INSERT INTO gl_journal_lines (company_id, journal_entry_id, gl_account_id, debit, credit) VALUES
