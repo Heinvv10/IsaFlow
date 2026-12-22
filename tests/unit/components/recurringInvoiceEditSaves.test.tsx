@@ -2,7 +2,7 @@
  * The recurring invoice edit page across saves (migration 1068's `version`): a save sends the version it is based on;
  * the save answers with the template as stored, which is the page's baseline for its next save (lines, mode, figures,
  * version); if that answer cannot be read the page says so and holds Save. The page reads its template by id,
- * case-blind. A * No VAT edit sends noVat (never a taxRate). The real page, only the network scripted.
+ * case-blind. A No VAT edit sends noVat (never a taxRate). The real page, only the network scripted.
  */
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';

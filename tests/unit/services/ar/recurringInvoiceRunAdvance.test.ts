@@ -5,7 +5,7 @@
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-const written = vi.hoisted(() => ({ nextRunDate: null as string | null, template: {} as Record<string, unknown> }));
+const written = vi.hoisted(() => ({ nextRunDate: null as string | null, template: {} as Record<string, unknown>, savepoints: [] as string[] }));
 
 vi.mock('@/lib/neon', () => ({
   sql: vi.fn(async (strings: TemplateStringsArray, ...values: unknown[]) => {
@@ -15,7 +15,7 @@ vi.mock('@/lib/neon', () => ({
     }
     return [{ id: 'inv-1' }];
   }),
-  withSavepoint: async (_name: string, fn: () => Promise<unknown>) => fn(),
+  withSavepoint: async (name: string, fn: () => Promise<unknown>) => { written.savepoints.push(name); return fn(); },
 }));
 vi.mock('@/lib/logger', () => ({ log: { info: vi.fn(), warn: vi.fn(), error: vi.fn() } }));
 vi.mock('@/modules/accounting/services/ar/customerInvoiceApprovalService', () => ({ approveCustomerInvoice: vi.fn() }));
@@ -68,5 +68,13 @@ describe('nextRunSavepoint', () => {
     for (let i = 0; i < 1_000_001; i += 1) last = nextRunSavepoint();
     expect(last).toMatch(valid);
     expect(Number(last.split('_').pop())).toBeLessThan(1_000_000);
+  });
+
+  it('the run opens its savepoint under the next name from nextRunSavepoint, wrapped at a million', async () => {
+    while (nextRunSavepoint() !== 'recurring_invoice_gen_999999');
+    written.template = template('2026-10-31', 'monthly');
+    written.savepoints = [];
+    await runRecurringInvoice('co', 't1', 'u1');
+    expect(written.savepoints[0]).toBe('recurring_invoice_gen_0');
   });
 });

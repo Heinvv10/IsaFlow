@@ -21,7 +21,7 @@ describe('assertEditBasis: the version the page loaded', () => {
   it('refuses a save based on an older version, with the code and the words the page shows', () => {
     const e = conflict(() => assertEditBasis({ version: 2, templateName: 'x' }, typed));
     expect(e.code).toBe('RECURRING_INVOICE_EDIT_CONFLICT');
-    expect(e.message).toBe('This template was changed by someone else. Reload to see the latest version, then make your change again.');
+    expect(e.message).toBe('This template changed since you opened it (it may have been saved already). Reload to see the latest version, then make your change again.');
   });
   it('accepts the current version, and a body with no version (API callers)', () => {
     expect(() => assertEditBasis({ version: 3, templateName: 'x' }, typed)).not.toThrow();

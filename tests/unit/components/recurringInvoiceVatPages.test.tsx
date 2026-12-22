@@ -216,7 +216,7 @@ describe('edit recurring invoice', () => {
   });
 
   it('sends the version it loaded; a 409 from a newer save is shown in the server\'s words', async () => {
-    const MSG = 'This template was changed by someone else. Reload to see the latest version, then make your change again.';
+    const MSG = 'This template changed since you opened it (it may have been saved already). Reload to see the latest version, then make your change again.';
     template = { ...base, version: 4, amountsAre: 'exclusive', taxRate: 15, subtotal: 10, taxAmount: 1.5, totalAmount: 11.5,
       lineItems: [{ description: 'Retainer', quantity: 1, unitPrice: 10, vatType: 'standard', amount: 10, taxAmount: 1.5, taxRate: 15 }] };
     const real = vi.mocked(apiFetch).getMockImplementation()!;

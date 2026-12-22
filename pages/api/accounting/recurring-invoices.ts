@@ -160,9 +160,16 @@ async function handler(req: AuthenticatedNextApiRequest, res: NextApiResponse) {
         return updated[0] ? Number(updated[0].version) : null;
       });
       log.info('Recurring invoice updated', { id });
-      // The new version, and the template as now stored: the page's baseline for its next save (no second read needed).
-      const [template] = (await getRecurringInvoices(companyId, { id })).items;
-      return apiResponse.success(res, { updated: true, version: newVersion, template: template ?? null });
+      // The new version, and the template as now stored: the page's baseline for its next save. The read has its own
+      // savepoint: a failure there must not abort the request's transaction and lose the edit just written; the answer
+      // is then template null (the page says to reload).
+      let template: unknown = null;
+      try {
+        template = await withSavepoint(nextPutSavepoint(), async () => (await getRecurringInvoices(companyId, { id })).items[0] ?? null);
+      } catch (readErr) {
+        log.error('Recurring invoice read after update failed', { id, error: readErr }, 'accounting-api');
+      }
+      return apiResponse.success(res, { updated: true, version: newVersion, template });
     } catch (err) {
       if (err instanceof RecurringInvoiceEditConflict) return apiResponse.conflict(res, err.message, { code: err.code });
       const refused = refusal(err);

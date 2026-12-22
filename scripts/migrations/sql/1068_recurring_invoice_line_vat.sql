@@ -37,7 +37,8 @@
 --                                   it writes. Not judged: a legacy template (amounts_are NULL, which old and new code
 --                                   both write as before; the new code typing one also bumps), and any update that
 --                                   leaves line_items as it is (the run's advance, a pause, a customer merge, an edit
---                                   of the name or dates).
+--                                   of the name or dates). The older build answers its own generic 400 ('Update
+--                                   failed') to this refusal; the error MESSAGE says what happened, since drivers log it.
 --                                   SECURITY INVOKER: no app_definer_reviews row (930).
 --
 -- Backwards compatible: amounts_are is nullable with no default, so the colour still serving old code keeps writing
@@ -102,7 +103,7 @@ BEGIN
   IF OLD.amounts_are IS NOT NULL
      AND NEW.line_items IS DISTINCT FROM OLD.line_items
      AND NEW.version IS NOT DISTINCT FROM OLD.version THEN
-    RAISE EXCEPTION 'recurring invoice % was written by a per-line VAT edit; this write changes its lines without its version, so it is not one: reload and edit it again', OLD.id
+    RAISE EXCEPTION 'recurring invoice %: this template was edited by an out-of-date page or client; reload and try again', OLD.id
       USING ERRCODE = '23514', CONSTRAINT = 'recurring_invoices_line_edit_version';
   END IF;
   RETURN NEW;

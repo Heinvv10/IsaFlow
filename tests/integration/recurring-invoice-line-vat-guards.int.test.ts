@@ -180,7 +180,9 @@ describeIfDisposable('per-line VAT on recurring invoices: what an edit must be b
     expect(await lineText(id)).toBe(before);
     // What the previous build's edit writes: untyped lines, the header from one rate, no version bump.
     await expect(pool.query(`UPDATE recurring_invoices SET line_items = '[{"description": "Retainer", "quantity": 1, "unitPrice": 115}]'::JSONB,
-      subtotal = 115, tax_amount = 17.25, total_amount = 132.25 WHERE id = $1`, [id])).rejects.toMatchObject({ code: '23514' });
+      subtotal = 115, tax_amount = 17.25, total_amount = 132.25 WHERE id = $1`, [id])).rejects.toMatchObject({ code: '23514',
+      // The older build answers its own generic 400; the driver logs this message, so it says what happened.
+      message: expect.stringContaining('this template was edited by an out-of-date page or client; reload and try again') });
     expect(await lineText(id)).toBe(before);
     // GET-copied lines (each still typed) at a changed price, with header-rate figures: also not a per-line VAT edit.
     await expect(pool.query(`UPDATE recurring_invoices SET line_items = jsonb_set(line_items, '{0,unitPrice}', '230'),

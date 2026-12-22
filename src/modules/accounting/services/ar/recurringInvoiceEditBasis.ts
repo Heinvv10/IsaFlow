@@ -34,7 +34,8 @@ export function assertEditBasis(body: Record<string, unknown>, stored: DbRow): v
     }
     if (body.version !== Number(stored.version)) {
       throw new RecurringInvoiceEditConflict('RECURRING_INVOICE_EDIT_CONFLICT',
-        'This template was changed by someone else. Reload to see the latest version, then make your change again.');
+        // Neutral: after a lost response the user's own earlier save is the change.
+        'This template changed since you opened it (it may have been saved already). Reload to see the latest version, then make your change again.');
     }
   }
   // A header taxRate is the documented API shape before per-line VAT: an explicit rate for every line, not a page that
