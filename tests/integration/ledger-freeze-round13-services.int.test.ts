@@ -102,7 +102,7 @@ describeIfDisposable('ledger column immutability, round 13: reversal lock order 
 
   it('L1 a merge that meets a journal key held past the bound says the journals are busy, not the chart', async () => {
     const acct = async (name: string) => String((await one(sql`INSERT INTO gl_accounts (company_id, account_code, account_name, account_type, account_subtype, normal_balance, is_active, level)
-      VALUES (${z.f.fx.companyId}::UUID, ${`69${randomUUID().slice(0, 4)}`}, ${name}, 'expense', 'operating_expense', 'debit', true, 3) RETURNING id`)).id);
+      VALUES (${z.f.fx.companyId}::UUID, ${`69${randomUUID().slice(0, 8)}`}, ${name}, 'expense', 'operating_expense', 'debit', true, 3) RETURNING id`)).id);
     const source = await acct('R13 merge source');
     const target = await acct('R13 merge target');
     const je = await journal(z, [[source, 10, 0], [z.ap, 0, 10]]);
