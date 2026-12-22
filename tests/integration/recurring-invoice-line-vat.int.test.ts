@@ -11,7 +11,9 @@
  * - an unchanged PUT keeps a template's 14% figures; its run charges the invoice date's 15% (exclusive keeps the net);
  * - VAT registration changed since saving: a typed standard template of a company no longer registered, and a no-VAT
  *   template of a company now registered, are refused by the run (named, nothing written, schedule not advanced);
- * - an edit that only retypes a description (case, spaces) or reorders lines keeps the figures and writes the text and order;
+ * - an edit that only retypes a description (case, spaces) or reorders lines keeps the figures (at a date where a re-price
+ *   would differ) and writes the text and order, adding no author; a real text change re-prices and adds the editor;
+ * - an untouched legacy save leaves line_items byte for byte; a case-only edit changes only that description's text;
  * - the single 'generate' action answers a refusal with its own message and code, not "Action failed";
  * - another company cannot run the template.
  *
@@ -39,6 +41,7 @@ let f: LineRevenueFixture;
 let pool: Pool;
 const tokens: Record<string, string> = {};
 let user = '';
+let editor = '';
 const URL = '/api/accounting/recurring-invoices';
 
 const fig = 'unit_price::FLOAT8 AS price, amount::FLOAT8 AS amount, tax_amount::FLOAT8 AS tax, tax_rate::FLOAT8 AS rate, vat_type, line_position';
@@ -52,6 +55,8 @@ const tmpl = async (id: string) => ((await sql`
   SELECT subtotal::FLOAT8 AS subtotal, tax_amount::FLOAT8 AS tax, total_amount::FLOAT8 AS total, tax_rate::FLOAT8 AS rate,
          amounts_are, line_items, run_count, next_run_date::TEXT AS next_run
   FROM recurring_invoices WHERE id = ${id}::UUID`) as Record<string, unknown>[])[0]!;
+const lineText = async (id: string) => String(((await sql`SELECT line_items::TEXT AS t FROM recurring_invoices WHERE id = ${id}::UUID`) as { t: string }[])[0]!.t);
+const authors = async (id: string) => ((await sql`SELECT content_authors::TEXT[] AS a FROM recurring_invoices WHERE id = ${id}::UUID`) as { a: string[] }[])[0]!.a;
 const pick = (rows: Record<string, unknown>[]) => rows.map((r) => [r.vat_type, r.price, r.amount, r.tax, r.rate]);
 const due = (id: string) => sql`UPDATE recurring_invoices SET next_run_date = CURRENT_DATE - 1 WHERE id = ${id}::UUID`;
 const invoiceCount = async (c: string) => Number(((await sql`SELECT COUNT(*) AS n FROM customer_invoices WHERE company_id = ${c}::UUID`) as { n: string }[])[0]!.n);
@@ -80,7 +85,9 @@ describeIfDisposable('per-line VAT on recurring invoices', () => {
     f = await seedLineRevenue(process.env.DATABASE_URL!);
     pool = new Pool({ connectionString: process.env.DATABASE_URL });
     user = await createUser(pool, tokens);
+    editor = await createUser(pool, tokens);
     for (const c of [f.fx.companyId, f.other.companyId]) await pool.query('INSERT INTO company_users(company_id, user_id, role) VALUES($1, $2, $3)', [c, user, 'owner']);
+    await pool.query('INSERT INTO company_users(company_id, user_id, role) VALUES($1, $2, $3)', [f.fx.companyId, editor, 'owner']);
     await pool.query("UPDATE companies SET vat_system_type = 'none', vat_period = 'none' WHERE id = $1", [f.other.companyId]);
     // The other company's no-VAT invoice posts its revenue too.
     await pool.query(`INSERT INTO gl_accounts (company_id, account_code, account_name, account_type, account_subtype, normal_balance, is_active, is_system_account)
@@ -89,7 +96,7 @@ describeIfDisposable('per-line VAT on recurring invoices', () => {
   afterAll(async () => {
     if (!f) return;
     for (const c of [f.fx.companyId, f.other.companyId]) await sql`DELETE FROM recurring_invoices WHERE company_id = ${c}::UUID`;
-    await pool?.query('DELETE FROM company_users WHERE user_id = $1', [user]);
+    for (const u of [user, editor]) await pool?.query('DELETE FROM company_users WHERE user_id = $1', [u]);
     await pool?.end();
     await dropLineRevenue(f);
   });
@@ -217,18 +224,41 @@ describeIfDisposable('per-line VAT on recurring invoices', () => {
     }
   });
 
-  it('an edit that only retypes descriptions or reorders the lines keeps the figures and writes the text and order sent', async () => {
+  it('an edit that only retypes descriptions or reorders keeps the 14% figures at a 15% date, writes text and order, adds no author', async () => {
     const id = await create(f.fx.companyId, f.fx.customerId, { nextRunDate: '2018-03-01', lineItems: [
       { description: 'retainer fee', quantity: 1, unitPrice: 100, vatType: 'standard' }, { description: 'Hosting', quantity: 1, unitPrice: 50, vatType: 'standard' },
     ] });
     expect(await tmpl(id)).toMatchObject({ subtotal: 150, tax: 21, total: 171, rate: 14 });
-    const put = await callRoute(recurringInvoices, tokens[user]!, f.fx.companyId, 'PUT', { id, lineItems: [
+    // Moved to a 15% date: a re-price would charge 22.50, the kept figures stay 21.00.
+    const put = await callRoute(recurringInvoices, tokens[editor]!, f.fx.companyId, 'PUT', { id, nextRunDate: '2026-12-01', lineItems: [
       { description: 'Hosting', quantity: 1, unitPrice: 50, vatType: 'standard' }, { description: 'Retainer Fee', quantity: 1, unitPrice: 100, vatType: 'standard' },
     ] }, URL);
     expect(put.state.statusCode, JSON.stringify(put.state.body)).toBe(200);
     const t = await tmpl(id);
     expect(t).toMatchObject({ subtotal: 150, tax: 21, total: 171, rate: 14 });
     expect((t.line_items as Record<string, unknown>[]).map((l) => [l.description, l.taxAmount, l.taxRate])).toEqual([['Hosting', 7, 14], ['Retainer Fee', 14, 14]]);
+    expect(await authors(id)).toEqual([user]);
+    // A real change of the text is a change: re-priced at the date, and the editor becomes an author.
+    const changed = await callRoute(recurringInvoices, tokens[editor]!, f.fx.companyId, 'PUT', { id, lineItems: [
+      { description: 'Hosting monthly', quantity: 1, unitPrice: 50, vatType: 'standard' }, { description: 'Retainer Fee', quantity: 1, unitPrice: 100, vatType: 'standard' },
+    ] }, URL);
+    expect(changed.state.statusCode).toBe(200);
+    expect(await tmpl(id)).toMatchObject({ subtotal: 150, tax: 22.5, total: 172.5, rate: 15 });
+    expect(await authors(id)).toEqual([user, editor]);
+  });
+
+  it('an untouched LEGACY save writes its line_items byte for byte; a case-only edit keeps it legacy at 14% and every other stored field', async () => {
+    const id = await plantLegacy([], { subtotal: 1000, rate: 14, tax: 140, total: 1140 });
+    await sql.query(`UPDATE recurring_invoices SET line_items = '[{"description": "Retainer", "quantity": 1, "unitPrice": 1000.00, "extra": "keep"}]'::JSONB WHERE id = $1`, [id]);
+    const before = await lineText(id);
+    const put = (lineItems: unknown[], extra: Record<string, unknown> = {}) =>
+      callRoute(recurringInvoices, tokens[editor]!, f.fx.companyId, 'PUT', { id, lineItems, ...extra }, URL);
+    expect((await put([{ description: 'Retainer', quantity: 1, unitPrice: 1000 }], { templateName: 'Renamed' })).state.statusCode).toBe(200);
+    expect(await lineText(id)).toBe(before);
+    expect((await put([{ description: 'RETAINER ', quantity: 1, unitPrice: 1000 }], { nextRunDate: '2027-01-01' })).state.statusCode).toBe(200);
+    expect(await tmpl(id)).toMatchObject({ subtotal: 1000, tax: 140, total: 1140, rate: 14, amounts_are: null });
+    expect(await lineText(id)).toBe(before.replace('"Retainer"', '"RETAINER "'));
+    expect(await authors(id)).toEqual([]);
   });
 
   it('the generate action answers a refusal with its message and code, writing nothing', async () => {

@@ -164,6 +164,19 @@ describe('edit: an unchanged edit keeps the stored figures', () => {
     expect(p.kept).toBe(true);
     expect(figures(p)).toEqual({ subtotal: 1000, tax: 140, total: 1140, taxRate: 14, amountsAre: null });
     expect(p.lineItems).toEqual([{ description: '  RETAINER fee ', quantity: 1, unitPrice: 1000, glAccountId: 'g1' }]);
+    expect(p.keptPlan).toEqual([{ index: 0, description: '  RETAINER fee ' }]);
+  });
+
+  it('a save that changes nothing at all plans no write (keptPlan null)', async () => {
+    const p = await price([{ description: 'Retainer', quantity: 1, unitPrice: 1000 }], { stored: legacy });
+    expect(p.kept).toBe(true);
+    expect(p.keptPlan).toBeNull();
+  });
+
+  it('a kept edit keeps every other stored field of a line: a glAccountId sent differently is not taken (no field edits it)', async () => {
+    const stored = { ...legacy, line_items: [{ description: 'Retainer', quantity: 1, unitPrice: 1000, glAccountId: 'g1', note: 'x' }] };
+    const p = await price([{ description: 'retainer', quantity: 1, unitPrice: 1000, glAccountId: 'g2' }], { stored });
+    expect(p.lineItems).toEqual([{ description: 'retainer', quantity: 1, unitPrice: 1000, glAccountId: 'g1', note: 'x' }]);
   });
 
   it('a kept edit writes the lines in the order sent, each with its own stored figures', async () => {
@@ -178,6 +191,7 @@ describe('edit: an unchanged edit keeps the stored figures', () => {
       { stored: two, amountsAre: 'exclusive' });
     expect(p.kept).toBe(true);
     expect(p.lineItems).toEqual([{ ...two.line_items[1], description: 'b' }, two.line_items[0]]);
+    expect(p.keptPlan).toEqual([{ index: 1, description: 'b' }, { index: 0, description: 'A' }]);
     expect(figures(p)).toEqual({ subtotal: 300, tax: 42, total: 342, taxRate: 14, amountsAre: 'exclusive' });
   });
 });

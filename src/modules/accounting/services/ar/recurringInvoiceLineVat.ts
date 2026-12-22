@@ -14,8 +14,8 @@
  *   no VAT   a company not registered for VAT writes UNTYPED lines ({ description, quantity, unitPrice }), rate 0,
  *            amounts_are 'exclusive' (set: that is what tells it from a legacy template, recurringInvoiceRunVat).
  *   date     the template's next run date: the date of the invoice it mints next.
- *   edit     an edit that leaves every line as stored keeps the stored figures, never re-priced (the lines are written in
- *            the order and with the descriptions sent: "as stored" is trimmed and case-blind): a LEGACY
+ *   edit     an edit that leaves every line as stored keeps the stored figures, never re-priced; only the order and the
+ *            descriptions sent are taken from it ("as stored" is trimmed and case-blind; see PricedTemplate): a LEGACY
  *            template (amounts_are NULL) by quoteEditLines.legacyLinesUnchanged (it stays legacy, at its own rate), a
  *            TYPED one by salesOrderLineVat.typedLinesUnchanged (so a VAT-rate change does not move a saved template;
  *            the run prices each invoice at its own date). Any other edit prices the whole template (a legacy one is
@@ -48,11 +48,16 @@ export interface StoredTemplateLine {
 }
 
 /**
- * What create / the edit write. `kept`: the edit left the lines as stored (quoteEditLines' "identical"), so the stored
- * figures stay put; the lines are still written in the order and with the descriptions sent.
+ * What create / the edit write. `kept`: the edit left the lines as stored (quoteEditLines' "identical": trimmed,
+ * case-blind description, quantity, 2dp price), so the stored figures stay put. `keptPlan`: then, null when nothing at all
+ * changed (nothing is written: the stored JSON stays byte for byte), else each line in the order sent as the index of its
+ * stored line and the description sent; every other stored field of the line is kept (recurring-invoices PUT rewrites
+ * only the description and the order, in SQL, so numbers keep their stored text). A line's glAccountId is not edited on
+ * a kept edit (no page field edits it; the run does not read it).
  */
 export interface PricedTemplate {
   kept: boolean;
+  keptPlan?: { index: number; description: string }[] | null;
   lineItems: StoredTemplateLine[];
   subtotal: number;
   tax: number;
@@ -123,10 +128,12 @@ export async function priceRecurringLines(companyId: string, args: {
       // The stored FIGURES are kept, never re-priced; the lines are written as SENT: their order and their descriptions
       // (an "unchanged" line matches by trimmed, case-blind description, so a retyped case or spacing is still an edit).
       const raw = storedLineItems(args.stored.line_items);
-      const rawOf = new Map(stored.lines.map((l, j) => [l, raw[j]!]));
+      const indexOf = new Map(stored.lines.map((l, j) => [l, j]));
+      const plan = matches.map((m, i) => ({ index: indexOf.get(m!.stored)!, description: lines[i]!.description }));
+      const same = plan.every((p, i) => p.index === i && p.description === raw[i]!.description);
       return {
-        kept: true,
-        lineItems: matches.map((m, i) => ({ ...rawOf.get(m!.stored)!, description: lines[i]!.description }) as unknown as StoredTemplateLine),
+        kept: true, keptPlan: same ? null : plan,
+        lineItems: plan.map((p) => ({ ...raw[p.index]!, description: p.description }) as unknown as StoredTemplateLine),
         subtotal: stored.subtotal, tax: stored.tax, total: stored.total, taxRate: stored.taxRate, amountsAre: storedMode,
       };
     }
