@@ -53,4 +53,3 @@ describe('planLines: an identical stored line (items/identicalLineKey) is judged
     expect(plan?.items[0]?.itemId ?? null).toBeNull();
   });
 });
-
