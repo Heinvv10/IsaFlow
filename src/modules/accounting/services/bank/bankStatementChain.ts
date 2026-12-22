@@ -31,10 +31,12 @@ export function unrestated(notes: Note[], entries: Entry[], opening: Array<{ bal
   const back = steps.length > 0 && fits([...steps].reverse(), 0);
   const above = ahead && !back && !datesOnlyFall(steps);
   const below = back && !ahead && steps[0]!.day >= steps[steps.length - 1]!.day;
+  const openedAt = new Map<number, number>(); // the first opening balance at each position
+  for (const o of opening) if (!openedAt.has(o.at)) openedAt.set(o.at, o.balance);
   return notes.find((n) => {
     if (!above && !below) return true;
     const neighbour = entries[above ? n.at - 1 : n.at];
-    return (neighbour ? neighbour.balance : opening.find((o) => o.at === n.at)?.balance) !== n.balance;
+    return (neighbour ? neighbour.balance : openedAt.get(n.at)) !== n.balance;
   });
 }
 

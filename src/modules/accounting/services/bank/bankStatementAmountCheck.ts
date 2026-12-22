@@ -195,8 +195,8 @@ function readLines(result: BankCsvParseResult, read: CsvRead, csv: string, colum
 
     const error = errors.get(i);
     const unread = `Line ${line} could not be read${error ? ` (${error.slice(0, 60)})` : ''}.`;
-    // Skipped by the parser without an error: none of those lines may be one it could have imported.
-    if (error === undefined && date !== null && !blank && fields.length >= read.minCells) {
+    // Skipped by the parser without an error: no such line below the header may be one it could have imported.
+    if (i > read.header && error === undefined && date !== null && !blank && fields.length >= read.minCells) {
       refuse(`Line ${line} looks like a transaction but would be left out.`);
     }
     const label = fields.findIndex((c) => labelOf(c) !== undefined);
@@ -210,10 +210,7 @@ function readLines(result: BankCsvParseResult, read: CsvRead, csv: string, colum
         if (kind !== 'opening') refuse(unread);
       }
       if (label !== -1) return named(fields, label, line);
-      if (error !== undefined && fields.length >= read.minCells) {
-        if (date !== null) refuse(unread);
-        if (figure) found.doubt = true;
-      }
+      if (error !== undefined && fields.length >= read.minCells && figure) found.doubt = true;
       return;
     }
     if (date !== null) {

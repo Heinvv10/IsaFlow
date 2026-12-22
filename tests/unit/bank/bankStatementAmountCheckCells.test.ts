@@ -69,6 +69,11 @@ describe('a dated line without an amount that restates the balance', () => {
   ])('refuses the file with %s', async (_why, lines) => {
     expect(await is(j(G, ...lines))).toBe('refused');
   });
+  it('compares with the first of two opening lines at the same place', async () => {
+    const openings = ['Opening balance,,,1000', 'Opening balance,,,900'];
+    expect(await is(j(G, ...openings, note('1000'), a, b))).toBe('unchecked');
+    expect(await is(j(G, ...openings, note('900'), a, b))).toBe('refused');
+  });
   it('refuses the file when it is all there is', async () => {
     expect(await is(j(G, note('990')))).toBe('refused');
   });
@@ -104,8 +109,17 @@ describe('the opening labels', () => {
 
 describe('other lines and columns', () => {
   const body = [G, '2026-12-01,A,-10,90', '2026-12-02,B,-10,80'];
-  it('refuses a dated line above the header that has something in the amount column', async () => {
-    expect(await is(j('2026-12-01,Rent,abc,', ...body))).toBe('refused');
+  it('needs a date and a figure to refuse a line above the header', async () => {
+    expect(await is(j('2026-12-01,Rent,,100', ...body))).toBe('refused');
+    for (const title of ['01/12/2026,to,31/12/2026', '2026-12-01,to,2026-12-31,,,,']) expect(await is(j(title, ...body)), title).toBe('checked');
+  });
+  it.each<[BankFormat, string, string]>([
+    ['standard_bank', H, '01/12/2026,to,31/12/2026,,,,'],
+    ['fnb', 'Date,Description,Amount,Balance,Reference', '2026/12/01,to,2026/12/31'],
+  ])('keeps a period title above a %s header', async (format, header, title) => {
+    const day = format === 'fnb' ? '2026/12/0' : '0';
+    const row = (d: number, balance: number) => (format === 'fnb' ? `${day}${d},A,-10,${balance},r` : `0${d}/12/2026,A,10,,${balance}`);
+    expect(await is(j(title, header, row(1, 90), row(2, 80)), format)).toBe('checked');
   });
   it('takes an available balance as a label only when it is the whole cell', async () => {
     expect(await is(j(...body, 'Fee on available balance,,,5.00'))).toBe('unchecked');
