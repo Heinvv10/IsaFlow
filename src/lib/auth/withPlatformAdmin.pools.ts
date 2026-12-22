@@ -7,6 +7,7 @@ import pg from 'pg';
 // src/lib/neon.ts having been imported first. See src/lib/pgTypes.ts.
 import '@/lib/pgTypes';
 import { log } from '@/lib/logger';
+import { messageProp } from '@/lib/thrownValue';
 import { authPoolMax, poolSizeFromEnv } from '@/lib/limits/poolLimits';
 
 let _appPool: pg.Pool | null = null;
@@ -32,7 +33,7 @@ export function getAppPool(): pg.Pool {
     ssl: sslOpt(),
   });
   _appPool.on('error', (err) =>
-    log.warn('withPlatformAdmin app pool error', { message: err.message }, 'Auth')
+    log.warn('withPlatformAdmin app pool error', { message: messageProp(err) }, 'Auth')
   );
   return _appPool;
 }
@@ -49,7 +50,7 @@ export function getPlatformAdminPool(): pg.Pool {
     ssl: sslOpt(),
   });
   _adminPool.on('error', (err) =>
-    log.warn('withPlatformAdmin admin pool error', { message: err.message }, 'Auth')
+    log.warn('withPlatformAdmin admin pool error', { message: messageProp(err) }, 'Auth')
   );
   return _adminPool;
 }

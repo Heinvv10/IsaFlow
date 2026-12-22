@@ -12,6 +12,7 @@ import pg from 'pg';
 // Side-effect import: registers the DATE (OID 1082) parser for every pg Pool in this process. See src/lib/pgTypes.ts.
 import '@/lib/pgTypes';
 import { log } from '@/lib/logger';
+import { messageProp } from '@/lib/thrownValue';
 import { poolSizeFromEnv } from '@/lib/limits/poolLimits';
 
 let _pool: pg.Pool | null = null;
@@ -32,6 +33,6 @@ export function signInStampPool(): pg.Pool {
           : { rejectUnauthorized: false },
   });
   // pg-pool re-emits a pooled or removed client's 'error' on the pool; unlistened, that is an uncaught exception.
-  _pool.on('error', (err) => log.warn('sign-in stamp pool error', { message: err.message }, 'Auth'));
+  _pool.on('error', (err) => log.warn('sign-in stamp pool error', { message: messageProp(err) }, 'Auth'));
   return _pool;
 }

@@ -14,6 +14,7 @@ import pg from 'pg';
 // Side-effect import: registers the DATE (OID 1082) parser for every pg Pool in this process. See src/lib/pgTypes.ts.
 import '@/lib/pgTypes';
 import { log } from '@/lib/logger';
+import { messageProp } from '@/lib/thrownValue';
 import { poolSizeFromEnv } from '@/lib/limits/poolLimits';
 
 let _pool: pg.Pool | null = null;
@@ -34,6 +35,6 @@ export function uploadAdminPool(): pg.Pool {
           : { rejectUnauthorized: false },
   });
   // pg-pool re-emits a pooled or removed client's 'error' on the pool; unlistened, that is an uncaught exception.
-  _pool.on('error', (err) => log.warn('upload admin pool error', { message: err.message }, 'mcp-uploads'));
+  _pool.on('error', (err) => log.warn('upload admin pool error', { message: messageProp(err) }, 'mcp-uploads'));
   return _pool;
 }

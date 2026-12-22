@@ -24,7 +24,7 @@ describe('Api.loginAs', () => {
     h.newContext.mockResolvedValue(c);
     h.loginGolden.mockResolvedValue(undefined);
     await Api.loginAs('http://x', AS);
-    expect(h.newContext).toHaveBeenCalledWith({ baseURL: 'http://x' });
+    expect(h.newContext).toHaveBeenCalledWith({ baseURL: 'http://x', extraHTTPHeaders: { Connection: 'close' } });
     expect(h.newContext.mock.calls[0]![0]).not.toHaveProperty('storageState');
     expect(h.loginGolden).toHaveBeenCalledWith(c, AS);
   });

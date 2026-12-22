@@ -3,7 +3,7 @@
  * and the suites use (triggerModes.ts): what counts as a changed mode, and the exact statement each mode is put back with.
  */
 import { describe, expect, it } from 'vitest';
-import { changedModes } from '../../integration/helpers/triggerModeGuard';
+import { ALLOW_MARK, changedModes, createdAndMissing, describeTriggerDrift } from '../../integration/helpers/triggerModeGuard';
 import { restoreTriggerModes, withUserTriggersOff } from '../../integration/helpers/triggerModes';
 
 const t = (rel: string, name: string, mode: string) => ({ rel, name, mode });
@@ -26,8 +26,43 @@ describe('changedModes', () => {
     expect(changedModes(before, after)).toEqual([{ rel: 'payroll_bank_files', name: 'payroll_bank_files_guard', was: 'A', now: 'O' }]);
   });
 
-  it('ignores a trigger the file created or dropped', () => {
+  it('ignores a trigger the file created or dropped (createdAndMissing reports those)', () => {
     expect(changedModes([t('x', 'dropped', 'A')], [t('x', 'created', 'D')])).toEqual([]);
+  });
+
+  it('a trigger dropped and recreated in another mode is the same name with a new mode: reported', () => {
+    expect(changedModes([t('x', 'g', 'A')], [t('x', 'g', 'O')])).toEqual([{ rel: 'x', name: 'g', was: 'A', now: 'O' }]);
+  });
+});
+
+describe('createdAndMissing / describeTriggerDrift', () => {
+  const cm = createdAndMissing([t('x', 'gone', 'A'), t('x', 'kept', 'A')], [t('x', 'kept', 'A'), t('y', 'new', 'O')]);
+
+  it('lists the triggers only the after read has and only the before read has', () => {
+    expect(cm).toEqual({ created: ['y.new'], missing: ['x.gone'] });
+  });
+
+  it('fails a file that created or dropped one, naming each and the opt-out', () => {
+    const msg = describeTriggerDrift('a.int.test.ts', [], cm, false)!;
+    expect(msg).toContain('y.new');
+    expect(msg).toContain('x.gone');
+    expect(msg).toContain('trigger-guard-allow');
+  });
+
+  it('a declared opt-out lets created / missing through but never a changed mode', () => {
+    expect(describeTriggerDrift('a', [], cm, true)).toBeNull();
+    expect(describeTriggerDrift('a', [{ rel: 'x', name: 'g', was: 'A', now: 'O' }], cm, true)).toContain('x.g: A -> O');
+  });
+
+  it('a failed restore is reported together with the diff, not instead of it', () => {
+    const msg = describeTriggerDrift('a', [{ rel: 'x', name: 'g', was: 'A', now: 'O' }], { created: [], missing: [] }, false, new Error('permission denied'))!;
+    expect(msg).toContain('x.g: A -> O');
+    expect(msg).toContain('permission denied');
+  });
+
+  it('the opt-out needs a reason', () => {
+    expect(ALLOW_MARK.test('// trigger-guard-allow: builds its own audit trigger')).toBe(true);
+    expect(ALLOW_MARK.test('// trigger-guard-allow:')).toBe(false);
   });
 });
 
@@ -47,6 +82,16 @@ describe('restoreTriggerModes / withUserTriggersOff', () => {
     expect(db.sent.slice(1)).toEqual([
       'ALTER TABLE payroll_bank_files DISABLE TRIGGER USER', 'ALTER TABLE payroll_bank_files ENABLE ALWAYS TRIGGER "payroll_bank_files_guard"',
     ]);
+  });
+
+  it('when fn AND the restore both throw, fn\'s error is rethrown with the restore error attached', async () => {
+    const db = recorder([t('a', 'g', 'A')]);
+    const q = db.query;
+    db.query = async (text: string) => { if (text.includes('ENABLE ALWAYS')) throw new Error('restore broke'); return q(text); };
+    const err = await withUserTriggersOff(db, 'a', async () => { throw new Error('boom'); }).catch((e: unknown) => e as Error & { restoreError?: Error });
+    expect(err.message).toContain('boom');
+    expect(err.message).toContain('restore broke');
+    expect(err.restoreError?.message).toBe('restore broke');
   });
 
   it('refuses a mode it does not know rather than guessing', async () => {

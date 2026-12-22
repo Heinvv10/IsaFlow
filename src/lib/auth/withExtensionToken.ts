@@ -26,6 +26,7 @@ import '@/lib/pgTypes';
 import type { RequestContext } from '@/lib/als';
 import { runOwnedContext, drainAfterCommit } from '@/lib/afterCommit';
 import { log } from '@/lib/logger';
+import { messageProp } from '@/lib/thrownValue';
 import { authPoolMax } from '@/lib/limits/poolLimits';
 import { rollbackError, rollbackFailed } from '@/lib/rollbackFailed';
 import { extractBearerToken } from './captureApiKeyAuth';
@@ -63,7 +64,7 @@ function pool(): pg.Pool {
           : { rejectUnauthorized: false },
   });
   // pg-pool re-emits a pooled or removed client's 'error' on the pool; unlistened, that is an uncaught exception.
-  _pool.on('error', (err) => log.warn('withExtensionToken pool error', { message: err.message }, 'Auth'));
+  _pool.on('error', (err) => log.warn('withExtensionToken pool error', { message: messageProp(err) }, 'Auth'));
   return _pool;
 }
 

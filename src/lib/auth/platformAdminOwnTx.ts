@@ -21,6 +21,7 @@ import type { PoolClient } from 'pg';
 import { als, type RequestContext } from '@/lib/als';
 import { drainAfterCommit, runOwnedContext } from '@/lib/afterCommit';
 import { log } from '@/lib/logger';
+import { messageOf, messageProp } from '@/lib/thrownValue';
 import { rollbackError } from '@/lib/rollbackFailed';
 import { newPlatformAdminClient } from './withPlatformAdmin.pools';
 
@@ -33,7 +34,7 @@ export async function withOwnPlatformAdminTx<T>(fn: () => Promise<T>): Promise<T
   return als.exit(async () => {
     const client = newPlatformAdminClient();
     client.on('error', (err: Error) => {
-      log.error('withOwnPlatformAdminTx: connection error', { message: err.message }, 'Auth');
+      log.error('withOwnPlatformAdminTx: connection error', { message: messageProp(err) }, 'Auth');
     });
     let began = false;
     try {
@@ -56,7 +57,7 @@ export async function withOwnPlatformAdminTx<T>(fn: () => Promise<T>): Promise<T
       throw err;
     } finally {
       await client.end().catch((endErr: unknown) => {
-        log.warn('withOwnPlatformAdminTx: client end failed', { message: endErr instanceof Error ? endErr.message : String(endErr) }, 'Auth');
+        log.warn('withOwnPlatformAdminTx: client end failed', { message: messageOf(endErr) }, 'Auth');
       });
     }
   });

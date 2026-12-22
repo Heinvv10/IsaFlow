@@ -30,6 +30,48 @@ Last updated: 2026-04-19 · 643 commits on `master` · 144 migrations (000 → 3
 
 ---
 
+## 2026-12-15 — Dev Storage Separation, Golden Path Fixes (z14, z39)
+
+**CI / Dev Environment**
+
+- Dev storage now scoped to the dev stack; refuses the shared stack's storage URL; storage URL tests added (#1994)
+
+**CI / Golden Paths**
+
+- z14 test budget raised to 180 s to cover observed 90 s+ runs on a healthy chunk; timeout comments corrected (#1989)
+- z39 types a day that is never today, fixing the daily flake on the 15th (#1992)
+
+---
+
+## 2026-12-14 — Payroll FW1 Fringe Benefits, Sage PO Draft Import, Dev GoTrue Separation
+
+**Payroll — Wave 7 / FW1**
+
+- Weekly and fortnightly lines now cost fringe benefits; vehicle benefit spread as twelve monthly values over pay-day slots (W22 part 1, calculation engine version 23) (#1973)
+- Pay-week card reports when an unapproved weekly or fortnightly run holds the week slot (#1973)
+- `easyFileExportService` split into separate employer-record and employee-record modules (file-size refactor) (#1979)
+
+**Approvals — W7 AAb**
+
+- Author-array writes now accept both `uuid[]` and `text[]` column shapes (#1970)
+
+**Sage Migration**
+
+- Open Sage POs (Pending, Overdue) imported as drafts; deleted imported POs closed in Sage skipped rather than refused; re-runs accept existing work on already-imported draft POs (#1972)
+
+**Mobile**
+
+- Customer statement list and statement-run tables as labelled cards below `lg`; 44 px action buttons (#1968)
+- SARS Filing History and Compliance Calendar recent-filings lists as cards below `lg`; View buttons named by filing type and period (#1971)
+
+**CI / Dev Environment**
+
+- Dev GoTrue separated: own service key, endpoint allowlist, QA-login gate; dev and CI can no longer share the production GoTrue service key (#1978)
+- Post-deploy golden run bound to the deployed colour; proves app auth URLs and acceptance database (#1969)
+- Integration suite trigger-mode guard: suites that change a trigger mode must restore it; a suite that leaves one changed fails (#1980)
+
+---
+
 ## 2026-12-08 — Zero-Amount Journal Refusal, Golden Gate Failure Naming
 
 **Bank / GL**
