@@ -110,10 +110,9 @@ async function handler(req: AuthenticatedNextApiRequest, res: NextApiResponse) {
       // text); nothing (no lineItems, or a kept edit that changed nothing) = line_items untouched, byte for byte.
       const write = priced === null ? 'none' : !priced.kept ? 'price' : priced.keptPlan ? 'rearrange' : 'none';
       const lines = write === 'none' ? null : JSON.stringify(priced!.lineItems);
-      // `o` is each line's place in the order sent; the plan is passed in STORED order (by `i`), so the order written comes
-      // from ORDER BY p.o alone, never from the order rows happen to come back in.
-      const plan = write === 'rearrange'
-        ? JSON.stringify(priced!.keptPlan!.map((p, o) => ({ o, i: p.index, d: p.description })).sort((a, b) => a.i - b.i)) : null;
+      // `o` is each line's place in the order sent: the order written is ORDER BY p.o (an aggregate's input order is not
+      // guaranteed without it), `i` the stored element it takes.
+      const plan = write === 'rearrange' ? JSON.stringify(priced!.keptPlan!.map((p, o) => ({ o, i: p.index, d: p.description }))) : null;
       const price = write === 'price';
       // R-035 PR4 review F1: an edit that changes what the template bills makes the editor an author of every invoice it
       // mints from now on. A kept edit (an order, a description's case or spacing) bills the same: no author.
