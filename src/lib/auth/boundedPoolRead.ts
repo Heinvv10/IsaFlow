@@ -5,6 +5,7 @@
 import type pg from 'pg';
 import { log } from '@/lib/logger';
 import { rollbackFailed } from '@/lib/rollbackFailed';
+import { messageOf } from '@/lib/thrownValue';
 
 /** Waiting for a pool slot, and the statement itself. */
 export const BOUNDED_CHECKOUT_MS = 1000;
@@ -31,7 +32,7 @@ export async function boundedPoolRead<R extends pg.QueryResultRow>(
   const client = await Promise.race([checkout, bound]).finally(() => clearTimeout(timer));
   if (!client) {
     checkout.then((late) => late.release(), (err: unknown) => log.warn(`${label}: late checkout failed`,
-      { message: err instanceof Error ? err.message : String(err) }, 'Auth'));
+      { message: messageOf(err) }, 'Auth'));
     throw new SessionLookupBoundError(`${label}: no connection within ${BOUNDED_CHECKOUT_MS} ms`);
   }
   let unusable = false;

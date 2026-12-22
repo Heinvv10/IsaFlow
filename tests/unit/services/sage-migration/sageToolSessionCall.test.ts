@@ -15,7 +15,7 @@ vi.mock('@/lib/auth/userAccountStatus', () => ({ isActiveUserAccount: () => true
 vi.mock('@/lib/afterCommit', () => ({ runOwnedContext: (_ctx: unknown, fn: () => unknown) => fn(), drainAfterCommit: () => undefined, settleAfterRollback: () => undefined }));
 // The real semantics: a ROLLBACK that fails is swallowed and reported (true: the connection is unusable).
 vi.mock('@/lib/rollbackFailed', () => {
-  const rollbackError = async (c: { query: (t: string) => Promise<unknown> }) => c.query('ROLLBACK').then(() => null, (e: unknown) => e as Error);
+  const rollbackError = async (c: { query: (t: string) => Promise<unknown> }) => c.query('ROLLBACK').then(() => null, (e: unknown) => ({ failed: e as Error }));
   return { rollbackError, rollbackFailed: async (c: { query: (t: string) => Promise<unknown> }) => (await rollbackError(c)) !== null };
 });
 
