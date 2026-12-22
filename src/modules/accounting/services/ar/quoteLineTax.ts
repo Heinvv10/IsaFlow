@@ -120,8 +120,11 @@ export async function quoteEditItemLines<L extends { description: string; quanti
 }
 
 const given = (v: unknown): boolean => v !== undefined && v !== null;
-/** The document priced, as its refusals name it: a quote, or a sales order (salesOrderLineVat prices its lines here). */
-export type PricedDocument = 'quote' | 'sales order';
+/**
+ * The document priced, as its refusals name it: a quote, a sales order (salesOrderLineVat prices its lines here) or a
+ * recurring invoice template (recurringInvoiceLineVat).
+ */
+export type PricedDocument = 'quote' | 'sales order' | 'recurring invoice';
 type QuoteVatParties = Awaited<ReturnType<typeof invoiceVatParties>>;
 
 /** Each line's type (or untyped for a non-vendor): the invoice contract, the legacy per-line rate read as a header rate. */

@@ -21,8 +21,8 @@
  * legacy poster posts no VAT leg for it. A request for VAT (a standard line, a header or line taxRate above 0) is
  * refused; zero_rated / exempt lines are accepted and written untyped (no VAT either way).
  *
- * A quote's and a sales order's lines are written to the same contract (quoteLineTax, salesOrderLineVat): `document`
- * words the refusals for them.
+ * A quote's, a sales order's and a recurring invoice template's lines are written to the same contract (quoteLineTax,
+ * salesOrderLineVat, recurringInvoiceLineVat): `document` words the refusals for them.
  */
 import { standardVatRatePctOn, VatRateDateError } from '@/lib/vat/standardRate';
 import { DOCUMENT_LINE_VAT_TYPES, normaliseVatType, vatRatePctOn } from '../shared/vatTypes';
@@ -69,7 +69,7 @@ export interface ResolveLineVatInput {
 }
 
 /** The document a line belongs to, as its refusals name it. */
-export type VatDocument = 'invoice' | 'quote' | 'sales order';
+export type VatDocument = 'invoice' | 'quote' | 'sales order' | 'recurring invoice';
 
 export type ResolvedLineVat = { typed: true; types: DocumentLineVatType[] } | { typed: false };
 
@@ -103,7 +103,9 @@ function finiteRate(v: unknown, name: string): number {
   return v;
 }
 
-const LINE_OF = { invoice: 'a customer invoice line', quote: 'a quote line', 'sales order': 'a sales order line' } as const;
+const LINE_OF = {
+  invoice: 'a customer invoice line', quote: 'a quote line', 'sales order': 'a sales order line', 'recurring invoice': 'a recurring invoice line',
+} as const;
 
 function lineType(v: unknown, label: string, doc: VatDocument): DocumentLineVatType {
   const t = normaliseVatType(v);

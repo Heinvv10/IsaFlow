@@ -118,12 +118,12 @@ export const AP_AR_SITES: Readonly<Record<string, Readonly<Record<number, string
   "src/modules/accounting/services/ar/portalChatbotService.ts": {
     177: "/\\b(?:company_id|customer_id|client_id|invoice_id|supplier_id|deleted_at|amount_paid|total_amount|portal_token|created_by)\\b/i,",
   },
-  "src/modules/accounting/services/ar/recurringInvoiceRun.ts": {
-    142: "status, notes, created_by",
+  "src/modules/accounting/services/ar/recurringInvoiceMint.ts": {
+    47: "status, notes, created_by",
   },
   "src/modules/accounting/services/ar/recurringInvoiceService.ts": {
-    102: "total_amount, payment_terms, created_by, content_authors",
-    154: "createdBy: String(row.created_by),",
+    89: "total_amount, amounts_are, payment_terms, created_by, content_authors",
+    142: "createdBy: String(row.created_by),",
   },
   "src/modules/accounting/services/ar/writeOffService.ts": {
     104: "company_id, client_id, invoice_id, amount, reason, write_off_date, created_by",
@@ -197,7 +197,7 @@ export const AP_AR_UUID_AUTHOR_EXEMPT: Readonly<Record<string, Readonly<Record<n
     61: "UPDATE customer_invoices SET content_authors = approval_add_author(content_authors, ${author}::UUID)",
   },
   "src/modules/accounting/services/ar/recurringInvoiceService.ts": {
-    109: "ARRAY[${userId}::UUID]",
+    96: "ARRAY[${userId}::UUID]",
   },
   "src/modules/accounting/services/gl/manualJournalAuthors.ts": {
     71: "SET content_authors = approval_add_author(je.content_authors, ${editedBy}::UUID)",

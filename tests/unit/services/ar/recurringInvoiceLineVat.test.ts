@@ -1,0 +1,160 @@
+/**
+ * Per-line VAT on recurring invoice TEMPLATES (migration 1068): what create and the edit store, priced by the quote's
+ * contract (quoteLineTax.priceQuoteLines, the invoice's own pricing), so the invoice each run mints is the figure the
+ * form showed. Each mode as quotes and sales orders: Excluding = net price + per-line type; Including = gross price
+ * unchanged, VAT backed out per line; No VAT (not registered) = untyped lines at rate 0. An edit that leaves the lines as
+ * stored keeps the stored figures (typed: across a rate change; legacy: as stored, still legacy).
+ */
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+
+const db = vi.hoisted(() => ({ registered: true, customerVat: null as string | null }));
+vi.mock('@/lib/neon', () => ({
+  sql: vi.fn(async (strings: TemplateStringsArray) => {
+    const text = strings.join('?');
+    if (text.includes('FROM companies co')) {
+      return [{ vat_period: db.registered ? 'bi-monthly' : 'none', vat_system_type: db.registered ? 'invoice' : 'none', customer_vat: db.customerVat }];
+    }
+    return [];
+  }),
+}));
+vi.mock('@/modules/accounting/services/ar/invoiceLineCodingGuard', () => ({ assertLineAccountIds: vi.fn() }));
+
+import { priceRecurringLines } from '@/modules/accounting/services/ar/recurringInvoiceLineVat';
+import { InvoiceLineVatRefusal, InvoiceVatNotRegisteredRefusal } from '@/modules/accounting/services/ar/invoiceLineVatTypes';
+import { LineValidationError } from '@/modules/accounting/services/ar/quoteLineChecks';
+import { RecurringInvoiceEditError } from '@/modules/accounting/services/ar/recurringInvoiceEdit';
+
+const DATE = '2026-12-01';
+const price = (lines: unknown, extra: Record<string, unknown> = {}) =>
+  priceRecurringLines('co', { clientId: 'c1', date: DATE, lines, amountsAre: undefined, ...extra });
+const figures = (p: Awaited<ReturnType<typeof price>>) => ({ subtotal: p.subtotal, tax: p.tax, total: p.total, taxRate: p.taxRate, amountsAre: p.amountsAre });
+
+beforeEach(() => { db.registered = true; db.customerVat = null; });
+
+describe('create: each mode', () => {
+  it('Excluding: typed net prices, a type per line, header = the lines, rate = the highest line rate', async () => {
+    const p = await price([
+      { description: 'Shoot', quantity: 2, unitPrice: 100, vatType: 'standard' },
+      { description: 'Export', quantity: 1, unitPrice: 50, vatType: 'zero_rated' },
+      { description: 'Rent', quantity: 1, unitPrice: 30, vatType: 'exempt' },
+    ], { amountsAre: 'exclusive' });
+    expect(p.kept).toBe(false);
+    expect(figures(p)).toEqual({ subtotal: 280, tax: 30, total: 310, taxRate: 15, amountsAre: 'exclusive' });
+    expect(p.lineItems).toEqual([
+      { description: 'Shoot', quantity: 2, unitPrice: 100, vatType: 'standard', amount: 200, taxAmount: 30, taxRate: 15 },
+      { description: 'Export', quantity: 1, unitPrice: 50, vatType: 'zero_rated', amount: 50, taxAmount: 0, taxRate: 0 },
+      { description: 'Rent', quantity: 1, unitPrice: 30, vatType: 'exempt', amount: 30, taxAmount: 0, taxRate: 0 },
+    ]);
+  });
+
+  it('Including: the gross price is stored unchanged and the VAT backed out per line (1 x R10 = R10.00, 3 x R10 = R30.00)', async () => {
+    const one = await price([{ description: 'Day', quantity: 1, unitPrice: 10, vatType: 'standard' }], { amountsAre: 'inclusive' });
+    expect(figures(one)).toEqual({ subtotal: 8.7, tax: 1.3, total: 10, taxRate: 15, amountsAre: 'inclusive' });
+    const three = await price([{ description: 'Day', quantity: 3, unitPrice: 10, vatType: 'standard' }], { amountsAre: 'inclusive' });
+    expect(figures(three)).toEqual({ subtotal: 26.09, tax: 3.91, total: 30, taxRate: 15, amountsAre: 'inclusive' });
+    expect(three.lineItems).toEqual([{ description: 'Day', quantity: 3, unitPrice: 10, vatType: 'standard', amount: 26.09, taxAmount: 3.91, taxRate: 15 }]);
+  });
+
+  it('No VAT (company not registered): untyped lines, rate 0, exclusive; a standard line is refused', async () => {
+    db.registered = false;
+    const p = await price([{ description: 'Fee', quantity: 3, unitPrice: 10 }], { taxRate: 0 });
+    expect(figures(p)).toEqual({ subtotal: 30, tax: 0, total: 30, taxRate: 0, amountsAre: 'exclusive' });
+    expect(p.lineItems).toEqual([{ description: 'Fee', quantity: 3, unitPrice: 10 }]);
+    await expect(price([{ description: 'Fee', quantity: 1, unitPrice: 10, vatType: 'standard' }])).rejects.toBeInstanceOf(InvoiceVatNotRegisteredRefusal);
+    await expect(price([{ description: 'Fee', quantity: 1, unitPrice: 10 }], { taxRate: 15 })).rejects.toBeInstanceOf(InvoiceVatNotRegisteredRefusal);
+  });
+
+  it('the legacy header taxRate (the old shape) types the lines: the standard rate -> standard, 0 -> zero_rated', async () => {
+    const std = await price([{ description: 'Fee', quantity: 1, unitPrice: 1000 }], { taxRate: 15 });
+    expect(figures(std)).toEqual({ subtotal: 1000, tax: 150, total: 1150, taxRate: 15, amountsAre: 'exclusive' });
+    expect(std.lineItems[0]).toMatchObject({ vatType: 'standard' });
+    const zero = await price([{ description: 'Fee', quantity: 1, unitPrice: 1000 }], { taxRate: 0 });
+    expect(zero.lineItems[0]).toMatchObject({ vatType: 'zero_rated', taxAmount: 0 });
+  });
+
+  it.each([[14], [7.55]])('refuses a legacy taxRate %j that is neither the standard rate nor 0 (INVOICE_LINE_VAT_REFUSED)', async (taxRate) => {
+    await expect(price([{ description: 'Fee', quantity: 1, unitPrice: 1000 }], { taxRate })).rejects.toBeInstanceOf(InvoiceLineVatRefusal);
+  });
+
+  it('refuses a taxRate with more than 2 decimals or out of range, and a taxRate beside a vatType', async () => {
+    await expect(price([{ description: 'Fee', quantity: 1, unitPrice: 1 }], { taxRate: 7.555 })).rejects.toBeInstanceOf(RecurringInvoiceEditError);
+    await expect(price([{ description: 'Fee', quantity: 1, unitPrice: 1 }], { taxRate: 150 })).rejects.toBeInstanceOf(RecurringInvoiceEditError);
+    await expect(price([{ description: 'Fee', quantity: 1, unitPrice: 1, vatType: 'standard' }], { taxRate: 15 })).rejects.toBeInstanceOf(InvoiceLineVatRefusal);
+  });
+
+  it('a line with no type takes the customer default (an exempt customer bills exempt), else standard', async () => {
+    db.customerVat = 'exempt';
+    expect((await price([{ description: 'Fee', quantity: 1, unitPrice: 100 }])).lineItems[0]).toMatchObject({ vatType: 'exempt', taxAmount: 0 });
+    db.customerVat = null;
+    expect((await price([{ description: 'Fee', quantity: 1, unitPrice: 100 }])).lineItems[0]).toMatchObject({ vatType: 'standard', taxAmount: 15 });
+  });
+
+  it('refuses no lines, a bad line (named by its number) and a bad mode, before anything is priced', async () => {
+    await expect(price([])).rejects.toBeInstanceOf(LineValidationError);
+    await expect(price(undefined)).rejects.toBeInstanceOf(LineValidationError);
+    await expect(price([{ description: 'a', quantity: 1, unitPrice: 1 }, { description: 'b', quantity: 0, unitPrice: 1 }])).rejects.toThrow('Line 2: quantity must be positive');
+    await expect(price([{ description: '', quantity: 1, unitPrice: 1 }])).rejects.toThrow('Line 1: description is required');
+    await expect(price([{ description: 'a', quantity: 1, unitPrice: 1 }], { amountsAre: 'gross' })).rejects.toBeInstanceOf(LineValidationError);
+    await expect(price([{ description: 'a', quantity: 1, unitPrice: 1, vatType: 'reverse_charge' }])).rejects.toBeInstanceOf(InvoiceLineVatRefusal);
+  });
+
+  it('keeps a line\'s glAccountId string as the old shape carried it, and nothing else of the request', async () => {
+    const p = await price([{ description: 'Fee', quantity: 1, unitPrice: 10, vatType: 'standard', glAccountId: 'acc-1', junk: 'x' }]);
+    expect(p.lineItems[0]).toEqual({ description: 'Fee', quantity: 1, unitPrice: 10, vatType: 'standard', amount: 10, taxAmount: 1.5, taxRate: 15, glAccountId: 'acc-1' });
+  });
+});
+
+describe('edit: an unchanged edit keeps the stored figures', () => {
+  // Priced at 14% (2018) and stored; the edit is dated in 15%.
+  const typed = {
+    amounts_are: 'exclusive', subtotal: 100, tax_amount: 14, total_amount: 114, tax_rate: 14,
+    line_items: [{ description: 'Old rate', quantity: 1, unitPrice: 100, vatType: 'standard', amount: 100, taxAmount: 14, taxRate: 14 }],
+  };
+  const legacy = {
+    amounts_are: null, subtotal: 1000, tax_amount: 140, total_amount: 1140, tax_rate: 14,
+    line_items: [{ description: 'Retainer', quantity: 1, unitPrice: 1000 }],
+  };
+
+  it('a TYPED template resent unchanged keeps its 14% figures at a 15% date', async () => {
+    const p = await price([{ description: 'Old rate', quantity: 1, unitPrice: 100, vatType: 'standard' }], { stored: typed, amountsAre: 'exclusive' });
+    expect(p.kept).toBe(true);
+    expect(figures(p)).toEqual({ subtotal: 100, tax: 14, total: 114, taxRate: 14, amountsAre: 'exclusive' });
+    expect(p.lineItems).toEqual(typed.line_items);
+  });
+
+  it('a TYPED template whose type or mode changed is re-priced at the date', async () => {
+    const exempt = await price([{ description: 'Old rate', quantity: 1, unitPrice: 100, vatType: 'exempt' }], { stored: typed, amountsAre: 'exclusive' });
+    expect(exempt.kept).toBe(false);
+    expect(figures(exempt)).toEqual({ subtotal: 100, tax: 0, total: 100, taxRate: 0, amountsAre: 'exclusive' });
+    const incl = await price([{ description: 'Old rate', quantity: 1, unitPrice: 100, vatType: 'standard' }], { stored: typed, amountsAre: 'inclusive' });
+    expect(incl.kept).toBe(false);
+    expect(figures(incl)).toEqual({ subtotal: 86.96, tax: 13.04, total: 100, taxRate: 15, amountsAre: 'inclusive' });
+  });
+
+  it('a LEGACY template resent with no type keeps its lines, header and rate as stored, and stays legacy', async () => {
+    const p = await price([{ description: 'Retainer', quantity: 1, unitPrice: 1000 }], { stored: legacy });
+    expect(p.kept).toBe(true);
+    expect(figures(p)).toEqual({ subtotal: 1000, tax: 140, total: 1140, taxRate: 14, amountsAre: null });
+    expect(p.lineItems).toEqual(legacy.line_items);
+  });
+
+  it('a LEGACY template whose lines changed is typed (a 14% line becomes standard at the date\'s 15%)', async () => {
+    const p = await price([{ description: 'Retainer', quantity: 2, unitPrice: 500 }], { stored: legacy });
+    expect(p.kept).toBe(false);
+    expect(figures(p)).toEqual({ subtotal: 1000, tax: 150, total: 1150, taxRate: 15, amountsAre: 'exclusive' });
+    expect(p.lineItems[0]).toMatchObject({ vatType: 'standard' });
+  });
+
+  it('a LEGACY 0% line changed in place keeps its zero rating (never guessed standard)', async () => {
+    const zero = { ...legacy, tax_rate: 0, tax_amount: 0, total_amount: 1000 };
+    const p = await price([{ description: 'Retainer', quantity: 2, unitPrice: 600 }], { stored: zero });
+    expect(figures(p)).toEqual({ subtotal: 1200, tax: 0, total: 1200, taxRate: 0, amountsAre: 'exclusive' });
+    expect(p.lineItems[0]).toMatchObject({ vatType: 'zero_rated' });
+  });
+
+  it('a LEGACY template resent Including is re-priced, never kept', async () => {
+    const p = await price([{ description: 'Retainer', quantity: 1, unitPrice: 1000, vatType: 'standard' }], { stored: legacy, amountsAre: 'inclusive' });
+    expect(p.kept).toBe(false);
+    expect(figures(p)).toMatchObject({ total: 1000, amountsAre: 'inclusive' });
+  });
+});

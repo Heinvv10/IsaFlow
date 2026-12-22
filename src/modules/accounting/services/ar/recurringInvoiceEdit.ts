@@ -1,11 +1,10 @@
 /**
  * Recurring invoice EDIT (PUT) — the pure pieces.
  *
- * Split from the route so the two things an edit used to get wrong are
+ * Split from the route so the things an edit used to get wrong are
  * unit-testable without a database: End Date was never read, and a missing
- * taxRate fell back to 15 while the stored tax_rate stayed put, leaving the
- * template's header at a different rate from the one the run derives from
- * (assertAggregateAgrees then refuses the template).
+ * taxRate fell back to 15 while the stored tax_rate stayed put (the lines and
+ * their VAT are now priced by recurringInvoiceLineVat, migration 1068).
  */
 
 import { fmtDate } from '@/lib/fmtDate';
@@ -69,21 +68,6 @@ export function parseTaxRate(value: unknown): number {
 }
 
 /**
- * The tax rate an edit applies. A rate in the request wins (0 included); an
- * edit that sends none keeps the template's STORED rate — create stored it in
- * tax_rate, and the page that edits lines never resends it. There is no
- * fallback: a stored value that is not a rate is refused, not guessed at 15.
- */
-export function resolveEditTaxRate(requested: unknown, stored: unknown): number {
-  if (requested !== undefined && requested !== null) return parseTaxRate(requested);
-  try {
-    return parseTaxRate(stored);
-  } catch {
-    throw new RecurringInvoiceEditError('The template has no usable stored tax rate; send taxRate');
-  }
-}
-
-/**
  * What an edit says about the next run date. Blank (absent, null, '') keeps the
  * stored date, as the UPDATE's COALESCE always did; anything else must be a
  * real YYYY-MM-DD date, so the check below and the SQL cast read the same value.
@@ -140,13 +124,14 @@ export function validateCreateDates(
   return { nextRunDate: next.value, endDate: end.value };
 }
 
-/** Header totals for an edited template — the arithmetic createRecurringInvoice uses. */
-export function editTotals(
-  lineItems: ReadonlyArray<{ quantity?: number; unitPrice?: number }>,
-  taxRate: number,
-): { subtotal: number; taxAmount: number; totalAmount: number } {
-  let subtotal = 0;
-  for (const l of lineItems) subtotal += (l.quantity || 1) * (l.unitPrice || 0);
-  const taxAmount = Math.round(subtotal * (taxRate / 100) * 100) / 100;
-  return { subtotal, taxAmount, totalAmount: subtotal + taxAmount };
+/**
+ * What an edit says about the description (an optional header field, as a sales order's): no `description` key keeps the
+ * stored one, so a form that does not show it cannot wipe it; null or a blank string clears it.
+ */
+export function parseDescriptionEdit(body: Record<string, unknown>): { provided: boolean; value: string | null } {
+  const raw = body.description;
+  if (raw === undefined) return { provided: false, value: null };
+  if (raw === null) return { provided: true, value: null };
+  if (typeof raw !== 'string') throw new RecurringInvoiceEditError('description must be text or null');
+  return { provided: true, value: raw.trim() === '' ? null : raw };
 }
