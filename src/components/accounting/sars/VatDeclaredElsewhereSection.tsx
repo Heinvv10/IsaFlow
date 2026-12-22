@@ -71,7 +71,7 @@ export default function VatDeclaredElsewhereSection({ report, onChanged }: {
           />
         </div>
       )}
-      <div className="mt-2 max-lg:overflow-x-auto">
+      <div className="mt-2 max-lg:overflow-x-auto" role="region" aria-label="Declared elsewhere, scrolls sideways" tabIndex={0}>
       <table className="min-w-full">
         <thead><tr>
           <th className={th}>Invoice</th><th className={th}>Type</th><th className={th}>Counterparty</th>
