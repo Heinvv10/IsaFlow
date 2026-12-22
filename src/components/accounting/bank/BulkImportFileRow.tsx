@@ -187,7 +187,7 @@ export function BulkImportFileRow({ row, onRemove, onRetry }: BulkImportFileRowP
       )}
 
       {row.importWarnings && <ImportWarningsNote warnings={row.importWarnings} />}
-      {row.importNotes?.map((note) => <p key={note} className="pl-6 text-xs text-[var(--ff-text-muted)]">{note}</p>)}
+      {row.importNotes?.map((note) => <p key={note} role="status" className="pl-6 text-xs text-[var(--ff-text-muted)]">{note}</p>)}
       {row.droppedPicks && <DroppedPicksList lines={row.droppedPicks} />}
 
       {row.mismatchReason && (

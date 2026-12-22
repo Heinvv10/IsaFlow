@@ -13,7 +13,7 @@ import { runWithConcurrency } from '@/lib/bulkUpload/concurrencyQueue';
 import { findCrossFileDuplicates } from '@/lib/bulkUpload/crossFileDedup';
 import { BankAccountSelector, type BankAccountOption } from './BankAccountSelector';
 import { BulkImportFileRow, type BulkImportRowState } from './BulkImportFileRow';
-import type { BulkPreviewResponse } from './bulkImportTypes';
+import { uncheckedLine, type BulkPreviewResponse } from './bulkImportTypes';
 import { localISODate } from '@/lib/dateUtils';
 import { commitStatement, type DroppedPickLine } from './commitStatement';
 import { warningMessages } from '@/lib/warningMessages';
@@ -163,7 +163,7 @@ export function BulkImportPanel({ initialAccountId }: { initialAccountId?: strin
         totalParsed: data.totalParsed,
         duplicatesVsDb: data.duplicatesVsDb,
         dateRange: data.dateRange,
-        importNotes: data.notes,
+        importNotes: data.uncheckedFile ? [uncheckedLine(data.uncheckedFile)] : data.notes,
         // Stash hashes on a non-rendered field via index by row id.
         ...(data.rowHashes ? { _rowHashes: data.rowHashes } as unknown as Partial<BulkImportRowState> : {}),
       };

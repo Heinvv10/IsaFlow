@@ -1,9 +1,16 @@
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
-import { describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import {
-  INVOICE_FORM_ROUTES, LIST_FILTER_ROUTES, MIGRATION_WIZARD_ROUTES, isSessionProblem, isWarm, shouldWarm, warmUntilHealthy, type Answer, type WarmRoute,
+  BANK_TRANSACTIONS_ROUTES, INVOICE_FORM_ROUTES, LIST_FILTER_ROUTES, MIGRATION_WIZARD_ROUTES, isSessionProblem, isWarm, shouldWarm, warmDevRoutes, warmUntilHealthy, type Answer, type WarmRoute,
 } from '../../e2e/golden-paths/helpers/warmDevRoutes';
+import { A11Y_SCREENS } from '../../e2e/golden-paths/helpers/a11yScreens';
+
+const h = vi.hoisted(() => ({ get: vi.fn(), dispose: vi.fn(), annotations: [] as Array<{ type: string; description?: string }> }));
+vi.mock('@playwright/test', () => ({
+  request: { newContext: async () => ({ get: h.get, dispose: h.dispose }) },
+  test: { setTimeout: vi.fn(), info: () => ({ project: { use: { baseURL: 'http://localhost:3200', storageState: 'state.json' } }, annotations: h.annotations }) },
+}));
 
 const HTML = 'text/html; charset=utf-8';
 const JSON_CT = 'application/json';
@@ -88,6 +95,21 @@ describe('warmUntilHealthy', () => {
   });
 });
 
+describe('warmDevRoutes', () => {
+  beforeEach(() => { h.get.mockReset(); h.annotations.length = 0; });
+  const answer = (status: number, contentType = JSON_CT) => ({ status: () => status, headers: () => ({ 'content-type': contentType }) });
+
+  it("logs and annotates the app's own JSON 5xx without failing, and says nothing about a 4xx or 2xx", async () => {
+    const log = vi.spyOn(console, 'log').mockImplementation(() => undefined);
+    try {
+      h.get.mockImplementation(async (p: string) => answer(p === '/api/x' ? 503 : p === '/api/post-only' ? 405 : 200));
+      await warmDevRoutes([api, { kind: 'api', path: '/api/post-only' }, { kind: 'api', path: '/api/fine' }]);
+      expect(h.annotations).toEqual([{ type: 'warm-up', description: '/api/x: 503' }]);
+      expect(log.mock.calls).toEqual([['[warm-up] /api/x: 503 (not fatal)']]);
+    } finally { log.mockRestore(); }
+  });
+});
+
 describe('shouldWarm', () => {
   it('is off in the production verify (a production build has nothing to compile), on everywhere else', () => {
     expect(shouldWarm({ GOLDEN_SKIP_A11Y: '1' })).toBe(false);
@@ -126,10 +148,44 @@ describe('the routes each spec warms', () => {
     const c = covered(LIST_FILTER_ROUTES);
     expect([...watched, ...pages].filter((p) => !c.has(p))).toEqual([]);
   });
+  it('bank transactions: exactly the routes the page and its shell request, the page last; the a11y screen waits for nothing else', () => {
+    // The whole list, so that dropping any one is red: one cold route holds up every other request of the page.
+    expect(BANK_TRANSACTIONS_ROUTES.map((r) => r.path.split('?')[0])).toEqual([
+      '/api/auth/me', '/api/auth/preferences', '/api/track/event', '/api/announcements/active', '/api/features/check',
+      '/api/accounting/companies', '/api/accounting/my-permissions', '/api/accounting/notifications', '/api/accounting/page-visits',
+      '/api/accounting/setup-guide', '/api/accounting/accounting-settings', '/api/accounting/bank-account-summaries',
+      '/api/accounting/bank-transactions', '/api/accounting/chart-of-accounts', '/api/accounting/customers', '/api/accounting/suppliers-list',
+      '/api/accounting/cost-centres', '/api/accounting/business-units', '/api/accounting/bank-relink-transfers', '/api/accounting/bank-auto-post',
+      '/api/accounting/coding-metrics', '/api/accounting/bank-transfer-links', '/api/accounting/bank-bulk-accept', '/accounting/bank-transactions',
+    ]);
+    const screen = A11Y_SCREENS.find((s) => s.path === '/accounting/bank-transactions')!;
+    expect(screen.responses!.length).toBeGreaterThan(4);
+    // Each pattern is matched with a query, as the page sends it (some patterns require the "?").
+    const asked = BANK_TRANSACTIONS_ROUTES.map((r) => `${r.path.split('?')[0]}?`);
+    expect(screen.responses!.filter((re) => !asked.some((p) => re.test(p)))).toEqual([]);
+  });
+  // TEXT GUARD: the warm-up must be the statement right before the page is opened.
+  it('n-a11y and z15 warm the bank-transactions routes inside the test, before the page is opened', () => {
+    for (const [file, open] of [['n-a11y-main-screens.spec.ts', 'await openScreen(page, screen);'], ['z15-density.spec.ts', "await open(page, path, 'comfortable');"]] as const) {
+      const src = readFileSync(path.join(dir, file), 'utf8');
+      const warm = /^ +if \((?:screen\.)?path === '\/accounting\/bank-transactions'\) await warmDevRoutes\(BANK_TRANSACTIONS_ROUTES\);/m.exec(src);
+      expect(warm, file).not.toBeNull();
+      expect(src.slice(warm!.index + warm![0].length).split('\n')[1]!.trim(), file).toBe(open);
+    }
+  });
+  // TEXT GUARD: the warm-up lifts the test's limit to 240 s, so z15's page load needs a limit of its own.
+  it('z15 bounds its page load', () => {
+    expect(readFileSync(path.join(dir, 'z15-density.spec.ts'), 'utf8')).toMatch(/^ {2}await page\.goto\(path, \{ waitUntil: 'domcontentloaded', timeout: 60_000 \}\);/m);
+  });
+  // TEXT GUARD: z11 saves an invoice, so the create API and the invoice's page must be compiled before /new is open.
+  it('z11 warms the invoice routes in a top-level test.beforeAll', () => {
+    expect(readFileSync(path.join(dir, 'z11-kit-select.spec.ts'), 'utf8')).toMatch(/^test\.beforeAll\(warmInvoiceRoutes\);$/m);
+  });
   // TEXT GUARD: the call must be inside a top-level test.beforeAll (not a comment, not a test body).
   it('every spec calls warmDevRoutes with its list from a test.beforeAll', () => {
     const calls: Array<[string, string]> = [
       ['m-migration-wizard.spec.ts', 'MIGRATION_WIZARD_ROUTES'], ['z2-invoice-autosave-send.spec.ts', 'INVOICE_FORM_ROUTES'], ['u-list-filter-dates.spec.ts', 'LIST_FILTER_ROUTES'],
+      ['z30-bank-bulk-accept.spec.ts', 'BANK_TRANSACTIONS_ROUTES'],
     ];
     for (const [file, list] of calls) {
       expect(readFileSync(path.join(dir, file), 'utf8'), file).toMatch(new RegExp(`^test\\.beforeAll\\(async \\(\\) => \\{ await warmDevRoutes\\(${list}\\); \\}\\);`, 'm'));

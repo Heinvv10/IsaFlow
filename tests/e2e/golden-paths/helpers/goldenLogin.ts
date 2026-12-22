@@ -5,6 +5,7 @@
 import type { APIRequestContext } from '@playwright/test';
 import { getE2ECredentials } from '../../_creds';
 import type { GoldenSlot } from './goldenSlot';
+import { shouldWarm } from './warmDevRoutes';
 
 const CSRF_COOKIE = 'isaflow_csrf';
 
@@ -29,7 +30,9 @@ export async function loginGolden(ctx: APIRequestContext, slot: GoldenSlot | nul
   if (res.status() !== 200) {
     throw new Error(`golden-paths login failed: ${res.status()} ${await res.text()}`);
   }
-  await ctx.get('/accounting');
+  // On a dev server this is the first page compile: 15-22 s on a hosted runner, 30 s on a slow one. The production verify has
+  // nothing to compile and keeps Playwright's default limit.
+  await ctx.get('/accounting', { timeout: shouldWarm() ? 120_000 : 30_000 });
   if (!slot) return;
 
   const csrf = await csrfToken(ctx);
