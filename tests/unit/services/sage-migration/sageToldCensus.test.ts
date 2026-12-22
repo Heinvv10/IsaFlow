@@ -138,10 +138,10 @@ export function refused(line: string, names: string[]): string | null {
   const TYPE = '(?:(?:[^()]|\\([^()]*\\))*|[^)]*)'; // a cast's type: parentheses nested one level, or anything up to the first `)`
   const forms: Array<[string, RegExp]> = [
     ['String() of it', new RegExp(`\\bString\\s*\\(\\s*\\(*\\s*(?:<[^()]*>\\s*)?(?:[^()]*\\?\\?\\s*)?${T}\\b`)],
-    ['a property read of it', new RegExp(`\\b${T}\\s*!?\\s*\\??\\s*\\.\\s*${props}\\b`)],
+    ['a property read of it', new RegExp(`\\b${T}\\s*(?:!\\s*)?(?:\\?\\s*)?\\.\\s*${props}\\b`)],
     // `(err as X).message`: X with one level of parentheses, or anything up to the first `)`; also `(err!).message`, `(<X>err).message`
     ['a property read through a cast', new RegExp(`\\(+\\s*(?:<(?:[^()]*|[^>]*)>\\s*)?${T}\\s*(?:!\\s*)?(?:as\\s${TYPE})?\\)+\\s*(?:!\\s*)?\\??\\s*\\.\\s*${props}\\b`)],
-    ['destructuring a caught value', /\bcatch(?:\?\.)?\s*\(\s*(?:async\s*)?(?:function\s*\w*\s*)?\(?\s*[{[]/],
+    ['destructuring a caught value', /\bcatch(?:\?\.)?\s*\(\s*(?:async\s*)?(?:function\b\s*(?:\w+\s*)?)?(?:\(\s*)?[{[]/],
     ['destructuring an \'error\' listener\'s value', /\b(?:on|once|addListener|prependListener|prependOnceListener)(?:\?\.)?\(\s*['"`](?:error|uncaughtException|unhandledRejection)['"`]\s*,\s*(?:async\s*)?(?:function\s*\w*\s*)?\(\s*[{[]/],
     ['destructuring a rejection handler\'s value', new RegExp(`${THEN_OK}(?:async\\s*)?(?:function\\s*\\w*\\s*)?\\(\\s*[{[]`)],
     ['a built-in Error made of it', new RegExp(`\\bnew\\s+(?:Type|Range|Syntax|Reference|Eval|URI)?Error\\(\\s*\\(*\\s*${T}\\b(?!\\s*(?:\\?\\.|\\.|\\(|\\[))`)],
@@ -232,7 +232,7 @@ describe('the census itself (R37-4): its forms and its comment stripping', () =>
   for (const line of allowed) it(`lets pass: ${line}`, () => { expect(refused(line, names)).toBeNull(); });
   it('a long run of blanks (a stripped comment) costs no backtracking', () => {
     const blanks = ' '.repeat(900);
-    const lines = [`f(err as ${blanks} Error, 1)`, `f(err ${blanks} , 1)`, `f((err) ${blanks} , 1)`, `p.then(${blanks} ok ${blanks})`, `const { a } ${blanks} : B`];
+    const lines = [`f(err as ${blanks} Error, 1)`, `f(err ${blanks} , 1)`, `f((err) ${blanks} , 1)`, `p.then(${blanks} ok ${blanks})`, `const { a } ${blanks} : B`, `p.catch(async function ${blanks} ;`];
     const cpu = process.cpuUsage(); // CPU time, not the clock: a loaded machine must not fail this
     for (const line of lines) refused(line, names);
     thrownNames(`p.then(ok, async function ${blanks} x ${blanks} ;`);
