@@ -29,7 +29,8 @@ export async function loginGolden(ctx: APIRequestContext, slot: GoldenSlot | nul
   if (res.status() !== 200) {
     throw new Error(`golden-paths login failed: ${res.status()} ${await res.text()}`);
   }
-  await ctx.get('/accounting');
+  // The first page a fresh `next dev` compiles: 15-22 s on a hosted runner and 30 s on a slow one, which was Playwright's default limit.
+  await ctx.get('/accounting', { timeout: 120_000 });
   if (!slot) return;
 
   const csrf = await csrfToken(ctx);

@@ -83,7 +83,7 @@ describe('describeGoldenCompany', () => {
   });
 });
 
-interface Call { method: 'get' | 'post'; url: string; options?: { data?: unknown; headers?: Record<string, string> } }
+interface Call { method: 'get' | 'post'; url: string; options?: { data?: unknown; headers?: Record<string, string>; timeout?: number } }
 
 /** A fake request context that records calls and answers like the app would. */
 function fakeCtx(opts: { loginStatus?: number; switchStatus?: number; activeAfterSwitch?: string; csrf?: string | null } = {}): { ctx: APIRequestContext; calls: Call[] } {
@@ -101,8 +101,8 @@ function fakeCtx(opts: { loginStatus?: number; switchStatus?: number; activeAfte
       }
       return reply(404, {});
     },
-    get: async (url: string) => {
-      calls.push({ method: 'get', url });
+    get: async (url: string, options?: Call['options']) => {
+      calls.push({ method: 'get', url, options });
       if (url.startsWith('/api/accounting/companies')) return reply(200, { success: true, data: { activeCompanyId: active } });
       return reply(200, {});
     },
@@ -121,6 +121,7 @@ describe('loginGolden', () => {
     await loginGolden(ctx, null);
     expect(calls.map((c) => `${c.method} ${c.url}`)).toEqual(['post /api/auth/login', 'get /accounting']);
     expect(calls[0]!.options!.data).toEqual({ email: 'admin@example.test', password: 'pw' });
+    expect(calls[1]!.options?.timeout, 'the first compile of a fresh dev server outlasts the 30 s default').toBeGreaterThan(60_000);
   });
 
   it('with a slot logs in as the slot user, switches company with the CSRF token and proves the switch', async () => {

@@ -11,6 +11,7 @@
  * Nothing is written.
  */
 import { test, expect, type Page } from '@playwright/test';
+import { BANK_TRANSACTIONS_ROUTES, warmDevRoutes } from './helpers/warmDevRoutes';
 import { guardDevTarget } from '../helpers/devTarget';
 
 guardDevTarget(test);
@@ -52,6 +53,7 @@ test.describe('Table density and P&L grid', () => {
 
   for (const [name, path] of [['bank transaction', '/accounting/bank-transactions'], ['employee', '/payroll/employees']] as const) {
     test(`${name} rows shrink in compact`, async ({ page }) => {
+      if (path === '/accounting/bank-transactions') await warmDevRoutes(BANK_TRANSACTIONS_ROUTES); // its cold compiles outlast the 30 s row wait
       await open(page, path, 'comfortable');
       const comfortable = await firstRowHeight(page);
       await pickDensity(page, /^Compact/);

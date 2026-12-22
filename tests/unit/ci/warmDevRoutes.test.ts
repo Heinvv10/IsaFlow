@@ -2,8 +2,9 @@ import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import {
-  INVOICE_FORM_ROUTES, LIST_FILTER_ROUTES, MIGRATION_WIZARD_ROUTES, isSessionProblem, isWarm, shouldWarm, warmUntilHealthy, type Answer, type WarmRoute,
+  BANK_TRANSACTIONS_ROUTES, INVOICE_FORM_ROUTES, LIST_FILTER_ROUTES, MIGRATION_WIZARD_ROUTES, isSessionProblem, isWarm, shouldWarm, warmUntilHealthy, type Answer, type WarmRoute,
 } from '../../e2e/golden-paths/helpers/warmDevRoutes';
+import { A11Y_SCREENS } from '../../e2e/golden-paths/helpers/a11yScreens';
 
 const HTML = 'text/html; charset=utf-8';
 const JSON_CT = 'application/json';
@@ -126,10 +127,29 @@ describe('the routes each spec warms', () => {
     const c = covered(LIST_FILTER_ROUTES);
     expect([...watched, ...pages].filter((p) => !c.has(p))).toEqual([]);
   });
+  it('bank transactions: the responses the a11y screen waits for, and the shell calls that set off the rebuild chain, are warmed; the page is last', () => {
+    const screen = A11Y_SCREENS.find((s) => s.path === '/accounting/bank-transactions')!;
+    expect(screen.responses!.length).toBeGreaterThan(4);
+    // Each pattern is matched with a query, as the page sends it (some patterns require the "?").
+    const asked = BANK_TRANSACTIONS_ROUTES.map((r) => `${r.path.split('?')[0]}?`);
+    expect(screen.responses!.filter((re) => !asked.some((p) => re.test(p)))).toEqual([]);
+    const c = covered(BANK_TRANSACTIONS_ROUTES);
+    expect(['/api/accounting/page-visits', '/api/accounting/bank-bulk-accept', '/api/track/event', '/api/accounting/setup-guide'].filter((p) => !c.has(p))).toEqual([]);
+    expect(BANK_TRANSACTIONS_ROUTES.at(-1)).toMatchObject({ kind: 'page', path: '/accounting/bank-transactions' });
+  });
+  it('n-a11y and z15 warm the bank-transactions routes inside the test, before the page is opened', () => {
+    for (const [file, open] of [['n-a11y-main-screens.spec.ts', 'await openScreen(page, screen);'], ['z15-density.spec.ts', "await open(page, path, 'comfortable');"]] as const) {
+      const src = readFileSync(path.join(dir, file), 'utf8');
+      const warm = /^ +if \((?:screen\.)?path === '\/accounting\/bank-transactions'\) await warmDevRoutes\(BANK_TRANSACTIONS_ROUTES\);/m.exec(src);
+      expect(warm, file).not.toBeNull();
+      expect(src.slice(warm!.index + warm![0].length).split('\n')[1]!.trim(), file).toBe(open);
+    }
+  });
   // TEXT GUARD: the call must be inside a top-level test.beforeAll (not a comment, not a test body).
   it('every spec calls warmDevRoutes with its list from a test.beforeAll', () => {
     const calls: Array<[string, string]> = [
       ['m-migration-wizard.spec.ts', 'MIGRATION_WIZARD_ROUTES'], ['z2-invoice-autosave-send.spec.ts', 'INVOICE_FORM_ROUTES'], ['u-list-filter-dates.spec.ts', 'LIST_FILTER_ROUTES'],
+      ['z30-bank-bulk-accept.spec.ts', 'BANK_TRANSACTIONS_ROUTES'],
     ];
     for (const [file, list] of calls) {
       expect(readFileSync(path.join(dir, file), 'utf8'), file).toMatch(new RegExp(`^test\\.beforeAll\\(async \\(\\) => \\{ await warmDevRoutes\\(${list}\\); \\}\\);`, 'm'));
