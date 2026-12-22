@@ -94,7 +94,8 @@ describeIfDisposable('per-line VAT on recurring invoices: edits', () => {
   it('an untouched save of a NO-VAT template writes nothing, types nothing and adds no author, registered or not', async () => {
     const id = await create(f.other.companyId, f.other.customerId, { lineItems: [{ description: 'Fee', quantity: 3, unitPrice: 10 }] });
     // Stored number text a rewrite through JS would change (10.00 -> 10), so "writes nothing" is visible.
-    await sql.query(`UPDATE recurring_invoices SET line_items = '[{"description": "Fee", "quantity": 3, "unitPrice": 10.00}]'::JSONB WHERE id = $1`, [id]);
+    await sql.query(`UPDATE recurring_invoices SET line_items = '[{"description": "Fee", "quantity": 3, "unitPrice": 10.00}]'::JSONB,
+      version = version + 1 WHERE id = $1`, [id]);
     const before = { text: await lineText(id), row: await tmpl(id) };
     const put = () => callRoute(recurringInvoices, tokens[editor]!, f.other.companyId, 'PUT',
       { id, amountsAre: 'exclusive', lineItems: [{ description: 'Fee', quantity: 3, unitPrice: 10 }] }, URL);

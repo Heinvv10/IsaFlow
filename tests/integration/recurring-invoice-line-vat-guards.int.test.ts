@@ -166,17 +166,25 @@ describeIfDisposable('per-line VAT on recurring invoices: what an edit must be b
     await expect(pool.query(`UPDATE recurring_invoices SET line_items = '[{"description": "Retainer", "quantity": 1, "unitPrice": 115}]'::JSONB,
       subtotal = 115, tax_amount = 17.25, total_amount = 132.25 WHERE id = $1`, [id])).rejects.toMatchObject({ code: '23514' });
     expect(await lineText(id)).toBe(before);
-    // The run's own updates, and a rewrite that keeps the types, go through.
+    // GET-copied lines (each still typed) at a changed price, with header-rate figures: also not a per-line VAT edit.
+    await expect(pool.query(`UPDATE recurring_invoices SET line_items = jsonb_set(line_items, '{0,unitPrice}', '230'),
+      subtotal = 230, tax_amount = 34.5, total_amount = 264.5 WHERE id = $1`, [id])).rejects.toMatchObject({ code: '23514' });
+    expect(await lineText(id)).toBe(before);
+    // The run's own updates, a pause, and a version-bumping rewrite go through.
     await pool.query('UPDATE recurring_invoices SET next_run_date = next_run_date + 1, run_count = run_count + 1, status = $2 WHERE id = $1', [id, 'paused']);
-    await pool.query("UPDATE recurring_invoices SET line_items = jsonb_set(line_items, '{0,description}', '\"RETAINER\"'), status = 'active' WHERE id = $1", [id]);
+    await pool.query("UPDATE recurring_invoices SET line_items = jsonb_set(line_items, '{0,description}', '\"RETAINER\"'), status = 'active', version = version + 1 WHERE id = $1", [id]);
     expect((await tmpl(id)).amounts_are).toBe('inclusive');
   });
 
-  it('the trigger lets through a version-bumping edit to untyped lines and the rewrite of an untyped template', async () => {
+  it('the trigger judges only templates written since 1068: a version-bumping edit passes, a no-VAT rewrite without one does not, a legacy row is not judged', async () => {
     const id = await create(f.fx.companyId, f.fx.customerId, { lineItems: [std(100)] });
     await pool.query(`UPDATE recurring_invoices SET line_items = '[{"description": "Retainer", "quantity": 1, "unitPrice": 100}]'::JSONB,
       tax_amount = 0, total_amount = 100, tax_rate = 0, version = version + 1 WHERE id = $1`, [id]);
-    await pool.query(`UPDATE recurring_invoices SET line_items = '[{"description": "Other", "quantity": 1, "unitPrice": 100}]'::JSONB WHERE id = $1`, [id]);
+    await expect(pool.query(`UPDATE recurring_invoices SET line_items = '[{"description": "Other", "quantity": 1, "unitPrice": 100}]'::JSONB WHERE id = $1`, [id]))
+      .rejects.toMatchObject({ code: '23514' });
+    // An older build editing a LEGACY template (amounts_are NULL), as it always did.
+    await pool.query("UPDATE recurring_invoices SET amounts_are = NULL, version = version + 1 WHERE id = $1", [id]);
+    await pool.query(`UPDATE recurring_invoices SET line_items = '[{"description": "Other", "quantity": 1, "unitPrice": 100}]'::JSONB, subtotal = 100 WHERE id = $1`, [id]);
     expect(((await tmpl(id)).line_items as Record<string, unknown>[])[0]).toEqual({ description: 'Other', quantity: 1, unitPrice: 100 });
   });
 
