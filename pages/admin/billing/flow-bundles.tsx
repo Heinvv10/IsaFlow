@@ -147,7 +147,7 @@ export default function FlowBundlesPage() {
           <Loader2 className="w-5 h-5 animate-spin mr-2" /> Loading…
         </div>
       ) : (
-        <div className="bg-white dark:bg-gray-900 border border-gray-200 dark:border-gray-700 rounded-xl shadow-sm overflow-hidden">
+        <div className="bg-white dark:bg-gray-900 border border-gray-200 dark:border-gray-700 rounded-xl shadow-sm overflow-hidden max-lg:overflow-x-auto">
           <table className="w-full text-sm">
             <thead className="bg-gray-50 dark:bg-gray-800 text-xs uppercase text-gray-500">
               <tr>

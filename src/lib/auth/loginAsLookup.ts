@@ -5,6 +5,7 @@ import { createHash } from 'node:crypto';
 import { impersonationPartiesOfBounded } from './impersonationSessions';
 import { log } from '@/lib/logger';
 import type { LoginAsParties } from './loginAsRecord';
+import { messageOf } from '@/lib/thrownValue';
 
 /**
  * At most this many look-ups run at once, process-wide, across both paths: they are reachable without a live
@@ -41,7 +42,7 @@ export async function cappedLoginAsLookup(sessionId: string, source: string): Pr
     return await impersonationPartiesOfBounded(sessionId);
   } catch (err) {
     log.warn(`${source}: Login-as session record look-up failed or timed out`,
-      { session: sessionTag(sessionId), message: err instanceof Error ? err.message : String(err) }, 'Auth');
+      { session: sessionTag(sessionId), message: messageOf(err) }, 'Auth');
     return 'gave_up';
   } finally {
     inFlight -= 1;

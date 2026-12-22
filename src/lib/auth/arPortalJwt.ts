@@ -10,6 +10,7 @@
 
 import { SignJWT, jwtVerify } from 'jose';
 import { log } from '@/lib/logger';
+import { messageOf } from '@/lib/thrownValue';
 
 export interface ArPortalSession {
   clientId: string;
@@ -60,7 +61,7 @@ export async function verifyArPortalToken(token: string): Promise<ArPortalSessio
   } catch (err) {
     log.warn(
       'AR portal token verification failed',
-      { error: err instanceof Error ? err.message : String(err) },
+      { error: messageOf(err) },
       'arPortalJwt',
     );
     return null;

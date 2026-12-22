@@ -1,5 +1,6 @@
 // src/lib/auth/gotrueErrors.ts
 // GoTrue's typed failures (moved out of gotrue.ts to keep it under 300 lines; re-exported there).
+import { once } from '@/lib/thrownValue';
 
 /** A non-OK verdict from the password grant. `credentialsRejected`: GoTrue's definite "wrong email or password". */
 export class GoTrueSignInError extends Error {
@@ -30,5 +31,5 @@ export class GoTrueLogoutError extends Error {
  * or ended), so for a revocation it is the outcome wanted, not a failure.
  */
 export function isSessionAlreadyGone(err: unknown): boolean {
-  return err instanceof GoTrueLogoutError && err.status === 403 && err.errorCode === 'session_not_found';
+  return once(() => err instanceof GoTrueLogoutError && err.status === 403 && err.errorCode === 'session_not_found') === true;
 }

@@ -134,7 +134,7 @@ export default function SupplierRulesIndexPage() {
               {rules.length === 0 ? 'No coding rules configured yet.' : 'No rules match the current filter.'}
             </div>
           ) : (
-            <div className="bg-[var(--ff-bg-secondary)] border border-[var(--ff-border-light)] rounded-lg overflow-hidden">
+            <div className="bg-[var(--ff-bg-secondary)] border border-[var(--ff-border-light)] rounded-lg overflow-hidden max-lg:overflow-x-auto">
               <table className="w-full text-sm">
                 <thead>
                   <tr className="border-b border-[var(--ff-border-light)] text-[var(--ff-text-tertiary)] text-xs uppercase">

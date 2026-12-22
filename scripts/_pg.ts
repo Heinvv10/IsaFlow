@@ -24,6 +24,7 @@
 import pg from 'pg';
 import { rollbackFailed } from '../src/lib/rollbackFailed';
 import { log } from '../src/lib/logger';
+import { messageProp } from '../src/lib/thrownValue';
 
 let _pools: Map<string, pg.Pool> = new Map();
 
@@ -42,7 +43,7 @@ export function createSql(connectionString?: string) {
         ? false
         : { rejectUnauthorized: false },
     });
-    pool.on('error', (err) => log.warn('scripts/_pg pool error', { message: err.message }, 'DB'));
+    pool.on('error', (err) => log.warn('scripts/_pg pool error', { message: messageProp(err) }, 'DB'));
     _pools.set(url, pool);
   }
 
@@ -105,7 +106,7 @@ function getOrCreatePool(url: string): pg.Pool {
       ssl: url.includes('sslmode=disable') ? false : { rejectUnauthorized: false },
     });
     // pg-pool re-emits a pooled or removed client's 'error' on the pool; unlistened, that is an uncaught exception.
-    pool.on('error', (err) => log.warn('scripts/_pg pool error', { message: err.message }, 'DB'));
+    pool.on('error', (err) => log.warn('scripts/_pg pool error', { message: messageProp(err) }, 'DB'));
     _pools.set(url, pool);
   }
   return pool;

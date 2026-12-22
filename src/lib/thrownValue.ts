@@ -7,7 +7,7 @@
  * So a foreign value is SNAPSHOTTED where it enters (`snapshot`): read once, each field in its own try, into our own frozen Error (its
  * message, name and stack as strings, its code and severity as primitives), and never handed on. Our own errors (OwnError) pass as they
  * are: they are told apart by identity (a WeakSet), which no Proxy trap can answer. `told`, `codeOf`, `commandOf`, `severityOf` and
- * `causeOf` read a value without a throw; `messageProp`, `messageOf` and `loggable` give log data that reads as
+ * `causeOf` read a value without a throw, `isInstance` asks `instanceof` without one, and `once` wraps any other single read; `messageProp`, `messageOf` and `loggable` give log data that reads as
  * the bare form did. Generic: no driver is imported here; the Sage migration adds pg's DatabaseError marker
  * (sageTold.ts). A census test refuses a bare read of a thrown value in the files that use these (sageToldCensus.test.ts).
  *
@@ -32,6 +32,8 @@ export class OwnError extends Error {
 export const once = <T,>(read: () => T): T | undefined => {
   try { return read(); } catch { return undefined; }
 };
+/** `err instanceof type`, never throwing (#1988): false when asking throws (a revoked Proxy), so a classifying catch falls to its default. */
+export const isInstance = <T,>(err: unknown, type: abstract new (...args: never[]) => T): err is T => once(() => err instanceof type) === true;
 const isObject = (v: unknown): v is object => (typeof v === 'object' && v !== null) || typeof v === 'function';
 const ours = (v: unknown): boolean => isObject(v) && OURS.has(v);
 

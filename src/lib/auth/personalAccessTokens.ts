@@ -22,6 +22,7 @@ type Row = Record<string, unknown>;
 export { PAT_SCOPES, type PatScope } from './patScopes';
 import { PAT_SCOPES } from './patScopes';
 import { assertNotImpersonating } from './impersonationGuard';
+import { messageOf } from '@/lib/thrownValue';
 
 export interface PatContext {
   patId: string;
@@ -84,7 +85,7 @@ export async function validatePat(rawToken: string, ip: string | null): Promise<
   `.catch((err: unknown) =>
     log.warn(
       'PAT: failed to update last_used_at',
-      { err: err instanceof Error ? err.message : String(err) },
+      { err: messageOf(err) },
       'pat',
     ),
   );
