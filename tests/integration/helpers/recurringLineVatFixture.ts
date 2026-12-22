@@ -7,6 +7,7 @@
 import { expect } from 'vitest';
 import { Pool } from 'pg';
 import { sql } from '@/lib/neon';
+import { log } from '@/lib/logger';
 import recurringInvoices from '../../../pages/api/accounting/recurring-invoices';
 import recurringRun from '../../../pages/api/accounting/recurring-invoices-run';
 import { dropLineRevenue, seedLineRevenue, type LineRevenueFixture } from './lineRevenueFixture';
@@ -20,8 +21,8 @@ export const URL = '/api/accounting/recurring-invoices';
 
 /**
  * Seeds the fixture. Each part is recorded the moment it exists (ctx), so a setup that fails partway is cleaned up by
- * teardownRecurringVat as far as it got, here (re-throwing the cause) or by the suite's afterAll: no leaked companies,
- * users or Pool.
+ * teardownRecurringVat as far as it got (no leaked companies, users or Pool), and the SETUP error is what is thrown: a
+ * teardown failure on top of it is logged, not substituted. The Pool is ended once (teardown's finally).
  */
 export async function setupRecurringVat(): Promise<RecurringVatCtx> {
   const pool = new Pool({ connectionString: process.env.DATABASE_URL });
@@ -42,7 +43,10 @@ export async function setupRecurringVat(): Promise<RecurringVatCtx> {
                       VALUES ($1, '4000', $2, 'revenue', 'default_revenue', 'credit', true, true)`, [f.other.companyId, `Sales ${f.other.tag}`]);
     return partial as RecurringVatCtx;
   } catch (err) {
-    await teardownRecurringVat();
+    // The setup error is the one thrown; a teardown failure on top of it is logged, never put in its place.
+    await teardownRecurringVat().catch((teardownErr: unknown) => {
+      log.error('recurringLineVatFixture: teardown after a failed setup failed too', { error: teardownErr }, 'test-fixture');
+    });
     throw err;
   }
 }

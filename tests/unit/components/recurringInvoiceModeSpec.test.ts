@@ -9,7 +9,7 @@ import { priceInvoiceVat } from '@/modules/accounting/services/ar/invoiceLineVat
 import type { TaxMode } from '@/components/accounting/customer-invoices/taxMode';
 import type { DocumentLineVatType } from '@/modules/accounting/services/ar/invoiceLineVatTypes';
 import {
-  blankTemplateLine, followsUnknownDefault, keptFigures, loadedTemplate, templateFormLines, templateLinesBody, type TemplateFormLine,
+  blankTemplateLine, followsUnknownDefault, keptFigures, loadedTemplate, templateFormLines, templateLinesBody, untouched, type TemplateFormLine,
 } from '@/components/accounting/recurringInvoices/recurringFormVat';
 
 const DATE = '2026-12-01';
@@ -143,10 +143,10 @@ describe('an edit', () => {
   });
 
   it('a kept save skips only the VAT-type holds: a registered company still cannot keep a next run date before VAT began', () => {
-    const pre = (mode: TaxMode) => {
-      const loaded = loadedTemplate(typedRow);
-      return templateLinesBody(loaded.lines, mode, lineVatTypes(loaded.lines, null), '1990-01-01', { loaded });
-    };
+    const loaded = loadedTemplate(typedRow);
+    const pre = (mode: TaxMode) => templateLinesBody(loaded.lines, mode, lineVatTypes(loaded.lines, null), '1990-01-01', { loaded });
+    // It IS a kept save (so the refusal below is the kept path's own date hold, not the priced path's heldVatLines).
+    expect(untouched(loaded.lines, 'exclusive', loaded, '1990-01-01')).toBe(true);
     expect(pre('exclusive')).toEqual({ problem: 'The next run date is before VAT began: enter a later date' });
     expect('body' in pre('none')).toBe(true);
   });
