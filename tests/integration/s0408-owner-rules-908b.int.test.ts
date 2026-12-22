@@ -11,9 +11,10 @@ import { Pool } from 'pg';
 import { assertDisposableDb, isDisposableDb } from '../helpers/assertDisposableDb';
 import { updateCompanyUserRole, removeCompanyUser } from '@/modules/accounting/services/core/memberWrites';
 import { asRole, cleanup, outcome, ownersOf, roleOf, seedCompany, seedUsers } from './s0408-owner-rules.helpers';
-import { suspendCaseTwinIndex } from './caseTwinIndex.helpers';
+import { allowCapitalUserIds, suspendCaseTwinIndex } from './caseTwinIndex.helpers';
 
 assertDisposableDb('908b seeds companies and members.');
+allowCapitalUserIds();
 
 const id = () => crypto.randomUUID();
 const DEL = 'DELETE FROM company_users WHERE company_id = $1 AND user_id = $2';
