@@ -1,5 +1,5 @@
 /**
- * The database side of directiveSlotTaken (wave 7 FW2, review round 2): an employee's weekly and fortnightly lines and
+ * The database side of directiveSlotTaken (wave 7 FW2, review round 2): an employee's regular lines and
  * fixed-amount directives, what each line of a run covers, and the approval check that it still does. Calculate and
  * approval ask the same function, both inside the company's payroll-approval lock (lockCompanyPayrollApprovals).
  */
@@ -14,7 +14,7 @@ import { PAYE_OUTSIDE_TABLES } from './taxStatusTreatment';
 import { directiveEndsOnSql } from './taxDirectiveOverlap';
 import { REGULAR_PAY_DIRECTIVE_TYPES } from './taxDirectiveKinds';
 import { directiveAtFrequency, type RegularPayDirectiveState } from './directiveRegularPay';
-import { leftToFinalLine, slotsToCover, slotWords, type AmountOn, type PaidLine, type PaidRun, type SlotsCovered } from './directiveSlotTaken';
+import { leftToFinalLine, slotsToCover, slotWords, type AmountOn, type EmployeeLine, type PaidLine, type PaidRun, type SlotsCovered } from './directiveSlotTaken';
 import type { PayrollJournalNote } from './payrollJournalBuilder';
 import type { ValidationResult } from './payrollTypes';
 
@@ -42,11 +42,11 @@ async function taxedInTheNextPeriod(companyId: string, run: PaidRun, employeeIds
 }
 
 /**
- * Each employee's lines on this company's other non-cancelled weekly and fortnightly runs of the tax year, and just before
- * it; for a run paid just before 1 March, those of the next tax year too (its next period may be paid in it). The slots
+ * Each employee's lines on this company's other non-cancelled regular runs of the tax year, and just before it (monthly
+ * ones too: the last line before a year's first may be one); for a run paid just before 1 March, those of the next tax year too (its next period may be paid in it). The slots
  * are judged per tax year in directiveSlotTaken.
  */
-async function loadLines(companyId: string, run: PaidRun, employeeIds: string[]): Promise<Map<string, PaidLine[]>> {
+async function loadLines(companyId: string, run: PaidRun, employeeIds: string[]): Promise<Map<string, EmployeeLine[]>> {
   const { runId } = run;
   const from = taxYearStartOf(run.payDate);
   const last = taxYearStartOf(isoOfDay(dayNumber(run.payDate) + YEAR_EDGE_DAYS));
@@ -62,17 +62,20 @@ async function loadLines(companyId: string, run: PaidRun, employeeIds: string[])
          WHERE v->>'code' = ${PAYE_OUTSIDE_TABLES} AND v->>'treatment' = 'directive' LIMIT 1
       ) t ON TRUE
      WHERE h.company_id = ${companyId}::uuid AND h.id <> ${runId}::uuid AND h.status <> 'cancelled'
-       AND h.pay_frequency IN ('weekly', 'fortnightly') AND l.employee_id = ANY(${employeeIds}::uuid[])
+       AND h.run_kind = 'regular' AND l.employee_id = ANY(${employeeIds}::uuid[])
        AND (${runPayDateSql('h')} BETWEEN ${from}::date AND ${to}::date
          OR (${runPayDateSql('h')} < ${from}::date AND h.period_end >= ${from}::date - ${YEAR_EDGE_DAYS}::int))
      ORDER BY h.period_start, h.id
   `) as DbRow[];
-  const out = new Map<string, PaidLine[]>();
+  const out = new Map<string, EmployeeLine[]>();
   for (const r of rows) {
     const id = String(r.employee_id);
-    out.set(id, [...(out.get(id) ?? []), {
-      runId: String(r.id), frequency: r.pay_frequency === 'weekly' ? 'weekly' : 'fortnightly', payDate: dateColumnOf(r.pay_date) ?? '',
+    const run = {
+      runId: String(r.id), payDate: dateColumnOf(r.pay_date) ?? '',
       periodStart: dateColumnOf(r.period_start) ?? '', periodEnd: dateColumnOf(r.period_end) ?? '',
+    };
+    out.set(id, [...(out.get(id) ?? []), r.pay_frequency === 'monthly' ? { ...run, frequency: 'monthly' } : {
+      ...run, frequency: r.pay_frequency === 'weekly' ? 'weekly' : 'fortnightly',
       final: r.final === true, fixed: r.directive_type === 'fixed_amount', units: Array.isArray(r.units) ? r.units.map(Number) : null,
     }]);
   }

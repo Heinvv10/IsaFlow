@@ -18,14 +18,16 @@ const LIVE_ROW_SQL = 'pc.is_active = TRUE AND (pec.effective_to IS NULL OR pec.e
 
 /**
  * A row that ended, every day of which from `from` on was paid by ONE final regular run at another frequency than
- * `frequency` (an SQL expression; the employee's own by default) with a line for the employee: a weekly or fortnightly run
+ * `frequency` (an SQL expression; the employee's own by default) whose stored line has the row's component on it: a weekly or fortnightly run
  * does not pay it again in the period the two share (wave 7 FW2, review round 2). A row with no end is never one.
  */
 const paidAtOldFrequencySql = (from: string, frequency = 'pe.pay_frequency'): string => `EXISTS (
         SELECT 1 FROM payroll_run_headers old_run JOIN payroll_run_lines old_line ON old_line.run_id = old_run.id
          WHERE old_run.company_id = pe.company_id AND old_line.employee_id = pec.employee_id AND old_run.run_kind = 'regular'
            AND ${payRunFinalSql('old_run')} AND old_run.pay_frequency <> ${frequency}
-           AND old_run.period_start <= GREATEST(pec.effective_from, ${day(from)}) AND old_run.period_end >= pec.effective_to)`;
+           AND old_run.period_start <= GREATEST(pec.effective_from, ${day(from)}) AND old_run.period_end >= pec.effective_to
+           AND CASE WHEN jsonb_typeof(old_line.component_breakdown) = 'array'
+             THEN old_line.component_breakdown @> jsonb_build_array(jsonb_build_object('componentId', pec.component_id::text)) ELSE FALSE END)`;
 
 /** The rows a weekly or fortnightly run starting on `periodStart` leaves out for that reason (payrollPaidAtOldFrequency lists them). */
 export const leftOutRowSql = (periodStart: string): string => `(

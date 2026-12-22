@@ -51,11 +51,11 @@ const end = (f: Fixture, aid: string, effectiveTo: string) => f.r.call(
   (async (req: never, res: never) => { (req as { query: Record<string, unknown> }).query.aid = aid; return (componentsRoute as Route)(req, res); }) as Route,
   'DELETE', `/api/payroll/employees/${f.employee}/components?aid=${aid}`, f.employee, { body: { effectiveTo } });
 const payWeek = (r: R, body: Record<string, unknown>) => r.call(payWeekRoute as Route, 'PUT', '/api/payroll/settings/pay-week', undefined, { body });
-/** The move to weekly pay, as the owner or admin makes it on `day`. */
-async function move(f: Fixture, day: string): Promise<Res> {
+/** The move to weekly pay (or `payFrequency`), as the owner or admin makes it on `day`. */
+async function move(f: Fixture, day: string, payFrequency = 'weekly'): Promise<Res> {
   vi.useFakeTimers({ now: new Date(`${day}T10:00:00Z`), toFake: ['Date'] });
   try {
-    return await f.r.call(frequencyRoute as Route, 'PUT', `/api/payroll/employees/${f.employee}/pay-frequency`, f.employee, { body: { payFrequency: 'weekly' } });
+    return await f.r.call(frequencyRoute as Route, 'PUT', `/api/payroll/employees/${f.employee}/pay-frequency`, f.employee, { body: { payFrequency } });
   } finally { vi.useRealTimers(); }
 }
 const lineOf = async (f: Fixture, run: string) => (await f.r.pool.query(
@@ -117,6 +117,14 @@ describe('FW2: a fringe benefit the version before paid as cash', () => {
     const two = await paidBefore(f, { frequency: 'weekly', periodStart: '2026-06-13' }, benefit);
     const july = await paidBefore(f, { frequency: 'weekly', periodStart: '2026-06-27' }, benefit);
     ok(await f.r.api.reopen(one));
+    // The same amount only: raised since, it is refused with both amounts and nothing is written; put back, it is paid.
+    const raise = (amount: number) => f.r.pool.query('UPDATE payroll_employee_components SET amount = $2 WHERE id = $1', [benefit, amount]);
+    await raise(250);
+    const moved = await f.r.api.calculate(one);
+    expect(moved.statusCode, JSON.stringify(moved.body)).toBe(400);
+    expect(said(moved)).toMatch(/BRK-1 has Component 3804.*R\s?200[.,]00 when it was approved and would now pay at R\s?250[.,]00/);
+    expect((await lineOf(f, one)).gross).toBe(6200);
+    await raise(200);
     for (let i = 0; i < 2; i += 1) ok(await f.r.api.calculate(one)); // the second time from the line this version wrote
     const line = await lineOf(f, one);
     expect(line.gross).toBe(6200);
@@ -165,6 +173,12 @@ describe('FW2: a move from monthly to weekly pay', () => {
       const straddle = await f.r.api.calculate(run); // 28 February is on both runs
       expect([straddle.statusCode, said(straddle)]).toEqual([409, expect.stringContaining('28 Feb 2026')]);
       ok(await acknowledge(f, run));
+      if (code === '3804') { // running again: the run names the day February paid it to
+        await f.r.pool.query('UPDATE payroll_employee_components SET effective_to = NULL WHERE id = $1', [benefit]);
+        const running = await f.r.api.calculate(run);
+        expect([running.statusCode, said(running)]).toEqual([400, expect.stringContaining('on 28 Feb 2026, the last day already paid')]);
+        ok(await end(f, benefit, '2026-02-28'));
+      }
       ok(await f.r.api.calculate(run));
       const line = await lineOf(f, run);
       expect(line.gross).toBe(5000);
@@ -192,9 +206,28 @@ describe('FW2: a move from monthly to weekly pay', () => {
     expect((await lineOf(f, run)).gross).toBe(4285.71); // 6 of 7 days of R5 000 from 1 March; none of the old R20 000
     const benefit = await f.row('3804', 300, '2026-03-01');
     const refused = await f.r.api.calculate(run);
-    expect([refused.statusCode, said(refused)]).toEqual([400, expect.stringContaining('on 28 Feb 2026, the last day already paid')]);
+    expect([refused.statusCode, said(refused)]).toEqual([400, expect.stringContaining('end it before this pay period starts on 28 Feb 2026')]);
+    expect(said(refused)).not.toContain('already paid'); // February did not pay this one
     ok(await end(f, benefit, '2026-02-28')); // never paid: this voids it
     ok(await f.r.api.calculate(run));
+  }, 240_000);
+
+  it('a row of February that February\'s line did not pay is paid by the week, not left out', async () => {
+    const f = await fixture('fw2-move-unpaid', 'monthly', 20000);
+    ok(await payWeek(f.r, { payWeekStartDow: 6, payWeekday: 5, fortnightAnchor: null }));
+    const paid = await f.row('3713', 700, '2026-02-01');
+    await february(f);
+    const added = await f.row('3714', 700, '2026-02-01'); // after February was approved
+    await f.r.pool.query("UPDATE payroll_employee_components SET effective_to = '2026-02-28' WHERE id = ANY($1::uuid[])", [[paid, added]]);
+    ok(await move(f, '2026-03-01'));
+    const run = await week(f.r);
+    ok(await acknowledge(f, run));
+    ok(await f.r.api.calculate(run));
+    const line = await lineOf(f, run);
+    expect(line.items.filter((i) => /^371[34]$/.test(i.sarsSourceCode)).map((i) => [i.sarsSourceCode, i.amount])).toEqual([['3714', 100]]); // 1 of 7 days
+    const note = result(line, 'COMPONENT_PAID_AT_OLD_FREQUENCY');
+    expect(note).toContain('Component 3713');
+    expect(note).not.toContain('Component 3714');
   }, 240_000);
 
   it('on 10 June, inside a week, with no run yet: the writer and the week ask for the same day', async () => {
@@ -209,5 +242,28 @@ describe('FW2: a move from monthly to weekly pay', () => {
     const run = await create(f.r, { frequency: 'weekly', periodStart: '2026-06-06' });
     ok(await f.r.api.calculate(run));
     ok(await f.r.api.approve(run));
+  }, 240_000);
+});
+
+describe('FW2: a change of pay frequency on 1 July, after approved runs of the tax year', () => {
+  it.each([
+    ['monthly', { month: 6, year: 2026 }, 'weekly', { frequency: 'weekly', periodStart: '2026-07-04' }],
+    ['monthly', { month: 6, year: 2026 }, 'fortnightly', { frequency: 'fortnightly', periodStart: '2026-07-04' }],
+    ['weekly', { frequency: 'weekly', periodStart: '2026-06-20' }, 'monthly', { month: 7, year: 2026 }],
+    ['fortnightly', { frequency: 'fortnightly', periodStart: '2026-06-06' }, 'monthly', { month: 7, year: 2026 }],
+  ])('from %s (%o) to %s: refused on the employee and at calculate', async (from, june, to, july) => {
+    const f = await fixture(`fw2-july-${from}-${to}`, from, 6000);
+    ok(await payWeek(f.r, { payWeekStartDow: 6, payWeekday: 5, fortnightAnchor: '2026-06-06' }));
+    const before = await create(f.r, june);
+    ok(await f.r.api.calculate(before));
+    ok(await f.r.api.approve(before));
+    const refused = await move(f, '2026-07-01', to);
+    expect([refused.statusCode, said(refused)]).toEqual([409, expect.stringContaining('tax year')]);
+    expect((await f.r.pool.query('SELECT pay_frequency AS p FROM payroll_employees WHERE id = $1', [f.employee])).rows[0]!.p).toBe(from);
+    await f.r.pool.query('UPDATE payroll_employees SET pay_frequency = $2 WHERE id = $1', [f.employee, to]); // past the writer
+    const run = await create(f.r, july);
+    const calculated = await f.r.api.calculate(run);
+    expect([calculated.statusCode, said(calculated)]).toEqual([409, expect.stringContaining('tax year')]);
+    expect((await f.r.pool.query('SELECT 1 FROM payroll_run_lines WHERE run_id = $1', [run])).rowCount).toBe(0);
   }, 240_000);
 });

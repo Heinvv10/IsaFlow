@@ -6,8 +6,10 @@
  * belong to the EMPLOYEE and the tax year, whichever directive, and whichever of the two frequencies, a line was under:
  *  - a line may cover its own pay date's slot, and the units after p when the employee has a line in the immediately
  *    preceding pay period (it ends the day before this one starts), whatever taxed that line; p is the last unit of that
- *    line's slot, or 0 when it was paid in the previous tax year. So what the pay day jumped over is withheld by the next
- *    period paid. Without that line its own slot alone: a period that paid nothing has nothing to withhold from;
+ *    line's slot. So what the pay day jumped over is withheld by the next period paid;
+ *  - at the start of the tax year p is 0 when the employee's last regular line before this one, at ANY frequency (monthly
+ *    included), was paid in the previous tax year and no whole period of this line's frequency lies between the two;
+ *  - without such a line its own slot alone (a joiner too): a period that paid nothing has nothing to withhold from;
  *  - a unit is withheld at the monthly amount of the IRP3(c) in force on that slot's own pay date (this pay date less a
  *    period for each slot back), and not covered when none was. A line not under an IRP3(c) itself covers nothing;
  *  - less every unit another non-cancelled line holds, so none is withheld twice; none left is nil. Unit 53 does not exist.
@@ -20,16 +22,21 @@
  */
 import { payDaySlot } from './fringeBenefits';
 import { dayNumber, isoOfDay, PERIOD_DAYS, taxYearStartOf } from './payFrequencyPeriods';
+import type { PayFrequency } from './payrollTypes';
 
 export type SlotFrequency = 'weekly' | 'fortnightly';
 /** The units in a year, and in one pay-day slot. */
 const UNITS = 52;
 export const unitsPerSlot = (frequency: SlotFrequency): number => (frequency === 'weekly' ? 1 : 2);
 
-/** A weekly or fortnightly run as one employee is paid by it. */
-export interface PaidRun { runId: string; frequency: SlotFrequency; periodStart: string; periodEnd: string; payDate: string }
+/** A regular run as one employee is paid by it. */
+interface RegularRun { runId: string; frequency: PayFrequency; periodStart: string; periodEnd: string; payDate: string }
+/** A weekly or fortnightly one, which has a pay-day slot; a monthly one counts only as the last line before a year's first. */
+export interface PaidRun extends RegularRun { frequency: SlotFrequency }
+export interface MonthlyLine extends RegularRun { frequency: 'monthly' }
 /** An employee's line on it: `fixed` when an IRP3(c) taxed it, `units` those it stored (null: none stored), `final` when the run is. */
 export interface PaidLine extends PaidRun { final: boolean; fixed: boolean; units: readonly number[] | null }
+export type EmployeeLine = PaidLine | MonthlyLine;
 
 /** The monthly amount of the one IRP3(c) in force on a day, or null. */
 export type AmountOn = (day: string) => number | null;
@@ -39,19 +46,27 @@ export interface SlotsCovered { units: CoveredUnit[]; assumed: number[] }
 
 const upTo = (from: number, to: number): number[] => Array.from({ length: Math.max(0, to - from + 1) }, (_, i) => from + i);
 const lastUnit = (r: PaidRun): number => payDaySlot(r.frequency, r.payDate) * unitsPerSlot(r.frequency);
-const yearOf = (r: PaidRun): string => taxYearStartOf(r.payDate);
+const yearOf = (r: RegularRun): string => taxYearStartOf(r.payDate);
+const hasSlot = <T extends RegularRun>(l: T): l is T & { frequency: SlotFrequency } => l.frequency !== 'monthly';
+
+/** Whether the employee's last regular line before `run` was paid in the previous tax year, less than one of `run`'s periods before it. */
+function followsLastYear(run: PaidRun, lines: readonly RegularRun[]): boolean {
+  const earlier = lines.filter((l) => dayNumber(l.periodStart) < dayNumber(run.periodStart));
+  if (earlier.length === 0) return false;
+  const last = earlier.reduce((a, b) => (dayNumber(b.periodEnd) > dayNumber(a.periodEnd) ? b : a));
+  return yearOf(last) < yearOf(run) && dayNumber(run.periodStart) - dayNumber(last.periodEnd) - 1 < PERIOD_DAYS[run.frequency];
+}
 
 /** What `run`'s line could cover if no other line held anything, given the employee's `lines`. */
-function candidates(run: PaidRun, lines: readonly PaidRun[], amountOn: AmountOn): CoveredUnit[] {
+function candidates(run: PaidRun, lines: readonly RegularRun[], amountOn: AmountOn): CoveredUnit[] {
   if (amountOn(run.payDate) === null) return [];
   const size = unitsPerSlot(run.frequency);
   const own = payDaySlot(run.frequency, run.payDate);
   const ownFirst = lastUnit(run) - size + 1;
-  const before = lines.filter((l) => dayNumber(l.periodEnd) === dayNumber(run.periodStart) - 1);
-  const thisYear = before.filter((l) => yearOf(l) === yearOf(run)).map(lastUnit);
+  const thisYear = lines.filter(hasSlot).filter((l) => dayNumber(l.periodEnd) === dayNumber(run.periodStart) - 1 && yearOf(l) === yearOf(run)).map(lastUnit);
   let first = ownFirst;
   if (thisYear.length > 0) first = Math.min(Math.max(...thisYear) + 1, ownFirst);
-  else if (before.some((l) => yearOf(l) < yearOf(run))) first = 1;
+  else if (followsLastYear(run, lines)) first = 1;
   return upTo(first, Math.min(lastUnit(run), UNITS)).flatMap((unit) => {
     const back = own - Math.ceil(unit / size);
     const monthly = amountOn(isoOfDay(dayNumber(run.payDate) - back * PERIOD_DAYS[run.frequency]));
@@ -60,10 +75,10 @@ function candidates(run: PaidRun, lines: readonly PaidRun[], amountOn: AmountOn)
 }
 
 /** What the line of `run` covers, given the employee's `lines` (one of `run` itself among them is ignored). */
-export function slotsToCover(run: PaidRun, lines: readonly PaidLine[], amountOn: AmountOn): SlotsCovered {
+export function slotsToCover(run: PaidRun, lines: readonly EmployeeLine[], amountOn: AmountOn): SlotsCovered {
   const others = lines.filter((l) => l.runId !== run.runId);
-  const everyone: PaidRun[] = [...others, run];
-  const fixed = others.filter((l) => l.fixed && yearOf(l) === yearOf(run));
+  const everyone: RegularRun[] = [...others, run];
+  const fixed = others.filter(hasSlot).filter((l) => l.fixed && yearOf(l) === yearOf(run));
   const held = (l: PaidLine): number[] => {
     let units = l.units;
     if (!units) {
@@ -99,11 +114,11 @@ export function amountOfUnits(units: readonly CoveredUnit[]): number {
  * than it stored: those units stay unwithheld unless that run is reopened and recalculated. Null when there is none.
  */
 export function leftToFinalLine(
-  run: PaidRun, own: { fixed: boolean; units: readonly number[] }, lines: readonly PaidLine[], amountOn: AmountOn,
+  run: PaidRun, own: { fixed: boolean; units: readonly number[] }, lines: readonly EmployeeLine[], amountOn: AmountOn,
 ): { line: PaidLine; units: number[] } | null {
-  const line = lines.find((l) => l.runId !== run.runId && l.final && l.fixed && l.units !== null && dayNumber(l.periodStart) === dayNumber(run.periodEnd) + 1);
+  const line = lines.filter(hasSlot).find((l) => l.runId !== run.runId && l.final && l.fixed && l.units !== null && dayNumber(l.periodStart) === dayNumber(run.periodEnd) + 1);
   if (!line) return null;
-  const withRun: PaidLine[] = [...lines.filter((l) => l.runId !== run.runId), { ...run, ...own, final: false }];
+  const withRun: EmployeeLine[] = [...lines.filter((l) => l.runId !== run.runId), { ...run, ...own, final: false }];
   const units = slotsToCover(line, withRun, amountOn).units.map((u) => u.unit).filter((u) => !line.units!.includes(u));
   return units.length > 0 ? { line, units } : null;
 }

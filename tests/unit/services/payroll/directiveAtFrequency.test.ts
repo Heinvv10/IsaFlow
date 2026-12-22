@@ -9,7 +9,7 @@ import { describe, expect, it } from 'vitest';
 import {
   capDirectivePaye, directiveAtFrequency, directiveStateResults, regularPayDirectivePaye, type RegularPayDirective,
 } from '@/modules/accounting/services/payroll/directiveRegularPay';
-import { leftToFinalLine, slotsToCover, slotWords, type AmountOn, type PaidLine, type PaidRun, type SlotFrequency } from '@/modules/accounting/services/payroll/directiveSlotTaken';
+import { leftToFinalLine, slotsToCover, slotWords, type AmountOn, type EmployeeLine, type PaidLine, type PaidRun, type SlotFrequency } from '@/modules/accounting/services/payroll/directiveSlotTaken';
 
 const fixed = (amount: number): RegularPayDirective => ({ id: 'd', number: '99', type: 'fixed_amount', rate: null, fixedAmount: amount, endsOn: '2027-02-28', effectiveDate: '2026-03-01' });
 const pct: RegularPayDirective = { id: 'p', number: null, type: 'fixed_percentage', rate: 0.2, fixedAmount: null, endsOn: '2027-02-28', effectiveDate: '2026-03-01' };
@@ -94,10 +94,10 @@ describe('the part of the year a weekly or fortnightly IRP3(c) line covers (ruli
   it('withholds C(u) - C(u - 1) for each, names the slots, and stores the 52nds on the line', () => {
     const d = at('2027-02-28', [52]); // paid in slot 53: C(52) - C(51) = 30 000 - 29 423.08
     expect(d.fixedAmount).toBe(576.92);
-    expect(said(d)).toMatch(/share of pay-day slot 52 is R\s?576\.92\. The pay day moved since the last period, so slot 52 is counted here: no other run covers it\./);
+    expect(said(d)).toMatch(/share of pay-day slot 52 is R\s?576\.92\. The pay day or the pay frequency changed since the last period, so slot 52 is counted here: no other run covers it\./);
     const two = at('2026-03-20', [2, 3]); // C(3) - C(1) = 1 730.77 - 576.92
     expect(two.fixedAmount).toBe(1153.85);
-    expect(said(two)).toMatch(/slots 2 and 3 is R\s?1[\s,]?153\.85\. The pay day moved since the last period, so slot 2 is counted here/);
+    expect(said(two)).toMatch(/slots 2 and 3 is R\s?1[\s,]?153\.85\. The pay day or the pay frequency changed since the last period, so slot 2 is counted here/);
     const apart = at('2026-03-27', [2, 4]); // (C(2) - C(1)) + (C(4) - C(3)) = 576.93 + 576.92: slot 3 is another line's
     expect(apart.fixedAmount).toBe(1153.85);
     expect(said(apart)).toMatch(/slots 2 and 4 is/);
@@ -163,7 +163,7 @@ describe('slotsToCover (rulings, review rounds 1 and 2)', () => {
   const always: AmountOn = () => 2500;
   const since = (from: string): AmountOn => (day) => (day >= from ? 2500 : null);
   // Saturday 20 to Friday 26 June 2026: paid 26 June it is slot 17, 28 June slot 18.
-  const cover = (lines: PaidLine[], payDate = '2026-06-26', amountOn = always, periodEnd = '2026-06-26') =>
+  const cover = (lines: EmployeeLine[], payDate = '2026-06-26', amountOn = always, periodEnd = '2026-06-26') =>
     slotsToCover(run(periodEnd, payDate), lines, amountOn).units.map((u) => u.unit);
 
   it("its own slot, and those after the immediately preceding period's, whatever taxed it", () => {
@@ -240,11 +240,30 @@ describe('slotsToCover (rulings, review rounds 1 and 2)', () => {
     expect(start({ fixed: false, units: null })).toEqual([1, 2]);
     expect(start({}, '2026-03-07')).toEqual([1]);
     expect(start({ frequency: 'fortnightly' })).toEqual([1, 2]);
-    expect(start({ periodEnd: '2026-02-28' })).toEqual([2]);
+    expect(start({ periodEnd: '2026-02-28' })).toEqual([1, 2]); // a day between, no whole week
     expect(start({}, '2026-03-08', '2026-03-02')).toEqual([2]); // not in force on 1 March, slot 1's pay date
     expect(start({}, '2026-03-15', '2026-03-08')).toEqual([2, 3]); // in force on 8 March, not on 1 March
     expect(start({}, '2026-03-15')).toEqual([1, 2, 3]);
     expect(start({ payDate: '2026-03-01' })).toEqual([2]); // paid this tax year
+  });
+
+  it('the last regular line was a monthly one paid in the previous tax year: from slot 1, unless a whole period lies between', () => {
+    const february: EmployeeLine = { runId: 'february', frequency: 'monthly', periodStart: '2026-02-01', periodEnd: '2026-02-28', payDate: '2026-02-25' };
+    const first = (end: string, payDate = end, over: Partial<typeof february> = {}, amountOn = always, more: EmployeeLine[] = []) =>
+      cover([{ ...february, ...over } as EmployeeLine, ...more], payDate, amountOn, end);
+    expect(first('2026-03-08')).toEqual([1, 2]);
+    expect(first('2026-03-06')).toEqual([1]); // 28 February to Friday 6 March: slot 1 is its own
+    expect(first('2026-03-13')).toEqual([1, 2]); // 7 to 13 March: six days between
+    expect(first('2026-03-14')).toEqual([2]); // 8 to 14 March: the week of 1 to 7 March was missed
+    expect(first('2026-03-08', '2026-03-08', { payDate: '2026-03-01' })).toEqual([2]); // February's pay came in this tax year
+    expect(first('2026-03-08', '2026-03-08', {}, since('2026-03-02'))).toEqual([2]);
+    expect(first('2026-03-15', '2026-03-22', {}, always, [line('2026-03-08')])).toEqual([3, 4]); // a week since: that one counts
+    const fortnight = (end: string) => slotsToCover(run(end, end, 'fortnightly'), [february], always).units.map((u) => u.unit);
+    expect([fortnight('2026-03-15'), fortnight('2026-03-27'), fortnight('2026-03-28')]).toEqual([[1, 2, 3, 4], [1, 2, 3, 4], [3, 4]]); // 13 and 14 days between
+    // The week of 1 to 7 March, paid this tax year, is the last line; 8 March belongs to no period.
+    expect(slotsToCover(run('2026-03-22', '2026-03-22', 'fortnightly'), [february, line('2026-03-07')], always).units.map((u) => u.unit)).toEqual([3, 4]);
+    // A monthly line inside the year takes no slot and is not the period before.
+    expect(cover([{ ...february, periodStart: '2026-05-20', periodEnd: '2026-06-19', payDate: '2026-06-19' }], '2026-06-28')).toEqual([18]);
   });
 
   it('leftToFinalLine: what the next final run would cover with this period paid, and nothing otherwise', () => {

@@ -190,7 +190,7 @@ function fixedAmountPeriodMessage(d: RegularPayDirective, v: DirectivePeriodValu
   } else {
     // The share the directive asks for: what is withheld can be less (no regular pay, or DIRECTIVE_PAYE_CAPPED).
     what = `Here the share of pay-day ${words(v, v.units)} is ${formatMoney(d.fixedAmount ?? 0)}.`;
-    if (jumped.length > 0) what += ` The pay day moved since the last period, so ${isAre(words(v, jumped))} counted here: no other run covers ${jumped.length > 1 ? 'them' : 'it'}.`;
+    if (jumped.length > 0) what += ` The pay day or the pay frequency changed since the last period, so ${isAre(words(v, jumped))} counted here: no other run covers ${jumped.length > 1 ? 'them' : 'it'}.`;
     what += otherAmountsNote(v);
     if (!paysRegular) what += ' This line pays no regular pay, so nothing is withheld, and it is not caught up later.';
   }
