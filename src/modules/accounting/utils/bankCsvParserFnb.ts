@@ -1,12 +1,15 @@
 /**
  * Bank CSV Parser — FNB (First National Bank)
  * Date format: YYYY/MM/DD
- * Columns: Date, Description, Amount, Balance, Reference
+ * Columns: as the header names them; without such a header Date, Description, Amount, Balance, Reference
  * Amount: single column (positive = credit, negative = debit)
  */
 
 import type { BankCsvParseResult } from '../types/bank.types';
-import { parseCsvLines, parseAmount, normalizeDate, readBalanceCell, isNoiseRow, headerLine } from './bankCsvParserUtils';
+import {
+  parseCsvLines, parseAmount, normalizeDate, readBalanceCell, isNoiseRow, headerLine, headerWindow,
+} from './bankCsvParserUtils';
+import { mapCsvColumns, parseHeaderMappedCsv } from './bankCsvParserGeneric';
 
 export function parseFNBStatement(csv: string): BankCsvParseResult {
   const result: BankCsvParseResult = {
@@ -16,6 +19,8 @@ export function parseFNBStatement(csv: string): BankCsvParseResult {
   };
 
   const lines = parseCsvLines(csv);
+  // A header naming date, amount and description is read by name, whatever the order of the columns.
+  if (headerWindow(lines).some((i) => mapCsvColumns(lines[i]!))) return parseHeaderMappedCsv(csv, { bankFormat: 'fnb' });
   const txLines: number[] = [];
 
   for (let i = 1; i < lines.length; i++) {
@@ -50,7 +55,7 @@ export function parseFNBStatement(csv: string): BankCsvParseResult {
 
   result.csvRead = {
     lines, txLines, from: 1, header: headerLine(lines, txLines[0], 0), positional: true,
-    date: (cell) => normalizeDate(cell, 'yyyy/mm/dd'), dateColumn: 0, amountColumns: [2], balanceColumn: 3, minCells: 3,
+    date: (cell) => normalizeDate(cell, 'yyyy/mm/dd'), dateColumn: 0, amountColumns: [2], balanceColumn: 3, minCells: 3, descriptionColumns: [1],
   };
   return result;
 }

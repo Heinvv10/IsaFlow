@@ -56,7 +56,7 @@ async function lines(f: BankCompany): Promise<string[]> {
 }
 const csv = (...rows: string[]) => ['Date,Description,Amount,Balance', ...rows].join('\n');
 const checked = (tag: string) => csv(
-  `2026-09-10,RPFEE ${tag},-10.00,990.00`, `2026-09-11,RPHINT ${tag},-20.00,970.00`, `2026-09-12,RPMOVE ${tag},-30.00,940.00`);
+  '2026-09-09,Opening balance,,1000.00', `2026-09-10,RPFEE ${tag},-10.00,990.00`, `2026-09-11,RPHINT ${tag},-20.00,970.00`, `2026-09-12,RPMOVE ${tag},-30.00,940.00`);
 const done = (tag: string) => [`RPFEE ${tag}: posted`, `RPHINT ${tag}: suggested`, `RPMOVE ${tag}: posted`];
 const waiting = (tag: string) => [`RPFEE ${tag}: untouched`, `RPHINT ${tag}: untouched`, `RPMOVE ${tag}: untouched`];
 const sorted = (...groups: string[][]) => groups.flat().sort();
@@ -84,11 +84,20 @@ describe('the rules pass after a statement upload', () => {
       '2026-09-02,Acmeprov Holdings A3,-30.00,940.00'));
     expect((await lines(f)).filter((l) => l.endsWith('untouched'))).toHaveLength(3);
     await upload(f, csv('2026-09-10,Acmeprov Holdings B1,-40.00,900.00', '2026-09-11,Acmeprov Holdings B2,-50.00,850.00'));
+    // B1 is the oldest line of a file with no opening balance: nothing stands before it, so a person posts it.
     expect(await lines(f)).toEqual([
       'Acmeprov Holdings A1: untouched', 'Acmeprov Holdings A2: untouched', 'Acmeprov Holdings A3: untouched',
-      'Acmeprov Holdings B1: posted', 'Acmeprov Holdings B2: posted',
+      'Acmeprov Holdings B1: untouched', 'Acmeprov Holdings B2: posted',
     ]);
   });
+
+  it.each([['RPFEE', 'posting'], ['RPHINT', 'suggestion'], ['RPMOVE', 'transfer']])(
+    'leaves the oldest line of a file with no opening balance alone: %s (%s rule)', async (oldest) => {
+      const f = await company();
+      const others = ['RPFEE', 'RPHINT', 'RPMOVE'].filter((name) => name !== oldest);
+      await upload(f, csv(`2026-09-10,${oldest} D,-10.00,990.00`, `2026-09-11,${others[0]} D,-20.00,970.00`, `2026-09-12,${others[1]} D,-30.00,940.00`));
+      expect(await lines(f)).toEqual(sorted([`${oldest} D: untouched`], done('D').filter((l) => !l.startsWith(oldest))));
+    });
 
   it('runs over a QIF upload\'s own lines, as before', async () => {
     const f = await company();

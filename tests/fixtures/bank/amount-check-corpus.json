@@ -73,6 +73,6 @@
   {"name":"bankStatementBalancesTrust.test.ts #19","expect":"imports","csv":"Date,Description,Debit,Credit,Balance\n01/09/2026,A,,100.00,1100.00\n02/09/2026,B,40.00,,1060.00\nClosing Balance,,,,1060.00"},
   {"name":"bankStatementBalancesTrust.test.ts #20","expect":"refused","csv":"\"Date\",\"Description\",\"Amount\",\"Balance\",\"Reference\"\n\"2026/09/01\",\"A\",\"100.00\",\"1100.00\",\"R\"\n\"2026/09/02\",\"B\",\"-40.00\",\"1060.00\",\"R\"\n\"2026/13/45\",\"C\",\"-10.00\",\"1050.00\",\"R\""},
   {"name":"bankStatementBalancesTrust.test.ts #21","expect":"refused","csv":"Date,Description,Debit,Credit,Balance\n01/09/2026,A,,100.00,1100.00\n02/09/2026,B,40.00,,1060.00\n03/09/2026,C,ten,,1050.00"},
-  {"name":"bankStatementBalancesTrust.test.ts #22","expect":"refused","csv":"\"Date\",\"Description\",\"Amount\",\"Balance\",\"Reference\"\n\"2026/09/01\",\"A\",\"100.00\",\"1100.00\",\"R\"\n\"2026/09/02\",\"B\",\"-40.00\",\"1060.00\",\"R\"\n\"Totally not a date\",\"C\",\"-10.00\",\"1050.00\",\"R\""},
+  {"name":"bankStatementBalancesTrust.test.ts #22","expect":"unchecked","csv":"\"Date\",\"Description\",\"Amount\",\"Balance\",\"Reference\"\n\"2026/09/01\",\"A\",\"100.00\",\"1100.00\",\"R\"\n\"2026/09/02\",\"B\",\"-40.00\",\"1060.00\",\"R\"\n\"Totally not a date\",\"C\",\"-10.00\",\"1050.00\",\"R\""},
   {"name":"bankCsvGenericDetect.test.ts #4","expect":"imports","csv":"Date,Description,Amount,Balance\n\n"}
 ]

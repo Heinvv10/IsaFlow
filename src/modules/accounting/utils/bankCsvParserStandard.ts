@@ -61,7 +61,7 @@ export function parseStandardBankStatement(csv: string): BankCsvParseResult {
 
   result.csvRead = {
     lines, txLines, from: 1, header: headerLine(lines, txLines[0], 0), positional: true,
-    date: (cell) => normalizeDate(cell, 'dd/mm/yyyy'), dateColumn: 0, amountColumns: [2, 3], balanceColumn: 4, minCells: 4,
+    date: (cell) => normalizeDate(cell, 'dd/mm/yyyy'), dateColumn: 0, amountColumns: [2, 3], balanceColumn: 4, minCells: 4, descriptionColumns: [1],
   };
   return result;
 }
@@ -119,7 +119,7 @@ export function parseNedbankStatement(csv: string): BankCsvParseResult {
 
   result.csvRead = {
     lines, txLines, from: 1, header: headerLine(lines, txLines[0], 0), positional: true,
-    date: (cell) => normalizeDate(cell, 'yyyy-mm-dd'), dateColumn: 0, amountColumns: [3, 4], balanceColumn: 5, minCells: 5,
+    date: (cell) => normalizeDate(cell, 'yyyy-mm-dd'), dateColumn: 0, amountColumns: [3, 4], balanceColumn: 5, minCells: 5, descriptionColumns: [2],
   };
   return result;
 }
@@ -178,7 +178,7 @@ export function parseCapitecStatement(csv: string): BankCsvParseResult {
 
   result.csvRead = {
     lines, txLines, from: 1, header: headerLine(lines, txLines[0], 0), positional: true,
-    date: (cell) => normalizeDate(cell, 'dd/mm/yyyy'), dateColumn: 0, amountColumns: [2, 3], balanceColumn: 4, minCells: 4,
+    date: (cell) => normalizeDate(cell, 'dd/mm/yyyy'), dateColumn: 0, amountColumns: [2, 3], balanceColumn: 4, minCells: 4, descriptionColumns: [1],
   };
   return result;
 }

@@ -28,6 +28,7 @@ import { sql } from '@/lib/neon';
 import { log } from '@/lib/logger';
 import { StatementNotImportableError } from './bankStatementImportErrors';
 import { parseStatement, type StatementFileType } from './bankStatementParseService';
+import { beforeImport } from './bankStatementAmountCheck';
 import { importParsedTransactions } from './bankImportService';
 import { deleteTransactions } from './bankTransactionQueryService';
 import type { BankFormat, ParsedBankTransaction } from '../../types/bank.types';
@@ -100,7 +101,8 @@ export async function importStatementForAgent(args: AgentImportArgs): Promise<Ag
   });
 
   const parseErrors = parseResult.errors ?? [];
-  const notes = parseResult.checkNote ? { notes: [parseResult.checkNote] } : {};
+  const note = parseResult.checkNote;
+  const notes = note ? { notes: [args.dryRun ? beforeImport(note) : note] } : {};
   const empty: AgentImportResult = {
     batchId: null, imported: 0, duplicates: 0, parseErrors, dateRange: null, netTotal: 0, ...notes,
   };

@@ -7,7 +7,7 @@ import { parseStatement } from '@/modules/accounting/services/bank/bankStatement
 import type { BankFormat } from '@/modules/accounting/types/bank.types';
 import { F, G, H, S1, S2, j } from './bankStatementAmountCheck.cases';
 
-const NOTE = 'The first line could not be checked, because the file has no opening balance.';
+const NOTE = (line: number) => `Line ${line} could not be checked, because the file has no opening balance, so it was not posted automatically.`;
 const AGAIN = 'Export the full statement from the bank again and import that file unchanged, or import the OFX file from your bank instead.';
 const UNCHECKED = 'The amounts could not be checked against balances, so nothing was posted automatically.';
 const parse = (csv: string, bankFormat: BankFormat = 'standard_bank') => parseStatement({ fileType: 'csv', csvContent: csv, bankFormat });
@@ -52,16 +52,16 @@ describe('lines', () => {
     expect(await refusal(j(G, '2026-12-01,A,-10.00,5000.00', '0001-06-01T00:00:00,B,-10.00,4990.00'), 'generic')).toContain('Line 3');
   });
   it('reports a dated line with no amount and no balance, stores the rest and posts nothing', async () => {
-    const parsed = await parse(j(H, S1, '02/12/2026,B', S2));
+    const parsed = await parse(j(H, S1, '02/12/2026,', S2));
     expect([parsed.transactions.length, parsed.unchecked, parsed.errors.map((e) => e.row)]).toEqual([2, true, [3]]);
   });
   it('stores no line for a Nedbank line with no amount and no balance', async () => {
     const parsed = await parse(j('Transaction Date,Value Date,Transaction Description,Debit Amount,Credit Amount,Balance',
-      '2026-12-01,2026-12-01,A,100.00,,4900.00', '2026-12-02,2026-12-02,Note,-,-,'), 'nedbank');
+      '2026-12-01,2026-12-01,A,100.00,,4900.00', '2026-12-02,2026-12-02,,-,-,'), 'nedbank');
     expect([parsed.transactions.map((t) => t.amount), parsed.errors]).toEqual([[-100], [{ row: 3, error: 'No amount' }]]);
   });
   it('refuses a file in which no line has an amount', async () => {
-    const err = await parse(j('Transaction Date,Value Date,Transaction Description,Debit Amount,Credit Amount,Balance', '2026-12-02,2026-12-02,Note,,,'), 'nedbank')
+    const err = await parse(j('Transaction Date,Value Date,Transaction Description,Debit Amount,Credit Amount,Balance', '2026-12-02,2026-12-02,,,,'), 'nedbank')
       .then(() => null, (e: Error) => e);
     expect(err?.message).toContain('No line in this file has an amount.');
   });
@@ -90,15 +90,16 @@ describe('balances', () => {
     for (const csv of [opening('5000.00'), j(H, S2, S1, '30/11/2026,Balance brought forward,,,5000.00')]) {
       const parsed = await parse(csv);
       expect([parsed.unchecked, parsed.checkNote, parsed.transactions.length]).toEqual([undefined, undefined, 2]);
+      expect(parsed.transactions.some((t) => t.noAutoPost)).toBe(false);
     }
-    await refusal(opening('6000.00'));
+    expect((await parse(opening('6000.00'))).unchecked).toBe(true);
   });
   it('has nothing to say about the first line when an opening balance line holds it', async () => {
     const parsed = await parse(j(H, 'Opening balance,,,,5000.00', S1, S2));
     expect([parsed.unchecked, parsed.checkNote]).toEqual([undefined, undefined]);
   });
   it('says the first line was not checked when the file has no opening balance', async () => {
-    expect((await parse(j(H, S1, S2))).checkNote).toBe(NOTE);
+    expect((await parse(j(H, S1, S2))).checkNote).toBe(NOTE(2));
   });
   it('says nothing was posted, not which line, for a file it cannot check at all', async () => {
     const parsed = await parse(j(H, S1));
@@ -111,8 +112,9 @@ describe('balances', () => {
     await refusal(j(G, '2026-12-01,A,100.00,1100.00', '2026-12-02,B,250.00,1250.00'), 'generic');
   });
   it('tries both orders when every line has the same date', async () => {
-    const csv = j(G, '2026-12-01,C,-30.00,940.00', '2026-12-01,B,-20.00,', '2026-12-01,A,-10.00,990.00');
-    expect((await parse(csv, 'generic')).unchecked).toBeFalsy();
+    const csv = j(G, '2026-12-01,C,-30.00,940.00', '2026-12-01,B,-20.00,970.00', '2026-12-01,A,-10.00,990.00');
+    const parsed = await parse(csv, 'generic');
+    expect([parsed.unchecked, parsed.checkNote]).toEqual([undefined, NOTE(4)]);
   });
   it.each<[string, string, BankFormat]>([
     ['a balance that cannot be read', j(H, S1, '02/12/2026,B,,250.00,5150.00 Cr', '03/12/2026,C,50.00,,5100.00'), 'standard_bank'],
@@ -155,14 +157,13 @@ describe('a cell longer than any figure is not read as one', () => {
   });
 });
 
-describe('what is reported once, and days that print no balance', () => {
+describe('what is reported once, and lines that print no balance', () => {
   it('reports a line with no amount once when the parser already reported it', async () => {
-    const parsed = await parse(j(F, '2026/12/01,A,-10.00,990.00,r', '2026/12/02,x,,,r'), 'fnb');
+    const parsed = await parse(j(F, '2026/12/01,A,-10.00,990.00,r', '2026/12/02,,,,r'), 'fnb');
     expect(parsed.errors.map((e) => e.row)).toEqual([3]);
   });
   const later = (last: string) => j(G, '2026-12-01,A,-10,990', '2026-12-02,C,-30,940', '2026-12-02,B,-20,970', '2026-12-03,D,-5,', `2026-12-04,E,-10,${last}`);
-  it('carries a reordered day\'s close over a day with no balance', async () => {
-    expect((await parse(later('925'), 'generic')).unchecked).toBe(true);
-    await refusal(later('920'), 'generic');
+  it('gives no verdict when a line prints no balance, whatever follows', async () => {
+    for (const last of ['925', '920']) expect((await parse(later(last), 'generic')).unchecked).toBe(true);
   });
 });

@@ -18,7 +18,9 @@
  */
 
 import type { BankCsvParseResult, ParsedBankTransaction } from '../types/bank.types';
-import { parseCsvLines, parseAmount, normalizeDateFlexible, readBalanceCell, isNoiseRow } from './bankCsvParserUtils';
+import {
+  parseCsvLines, parseAmount, normalizeDateFlexible, readBalanceCell, isNoiseRow, headerWindow,
+} from './bankCsvParserUtils';
 
 export interface MappedColumns {
   date: number;
@@ -94,8 +96,7 @@ export function mapCsvColumns(header: string[]): MappedColumns | null {
  * a file that was perfectly readable two lines down.
  */
 function findHeaderRow(lines: string[][], legacyMarker?: string): number {
-  const limit = Math.min(lines.length, 6);
-  for (let i = 0; i < limit; i++) {
+  for (const i of headerWindow(lines)) {
     if (mapCsvColumns(lines[i]!)) return i;
     if (legacyMarker && lines[i]!.some(f => f.trim().toLowerCase() === legacyMarker)) return i;
   }
@@ -140,9 +141,14 @@ export function parseHeaderMappedCsv(
   const needed = Math.max(columns.date, columns.amount, ...columns.descriptions) + 1;
 
   const txLines: number[] = [];
+  const header = lines[headerRow]!;
+  const last = header.length - 1;
+  // An unquoted comma in a last text column: the cells past it belong to it, when a running balance can judge the line.
+  const joinable = mapped !== null && columns.balance !== null
+    && (columns.descriptions.includes(last) || columns.reference === last);
 
   for (let i = headerRow + 1; i < lines.length; i++) {
-    const fields = lines[i]!;
+    let fields = lines[i]!;
     if (isNoiseRow(fields)) continue;
 
     if (fields.length < needed) {
@@ -154,6 +160,12 @@ export function parseHeaderMappedCsv(
     if (!date) {
       result.errors.push({ row: i + 1, error: `Invalid date: ${fields[columns.date]}` });
       continue;
+    }
+
+    if (joinable && fields.slice(header.length).some((c) => c !== '')) {
+      fields = lines[i] = [...fields.slice(0, last), fields.slice(last).join(',')];
+      // An unquoted thousands comma looks the same, so such a file is never taken as checked.
+      result.balancesUnverifiable ??= `row ${i + 1}: more cells than the header names`;
     }
 
     const amount = parseAmount(fields[columns.amount]!);
@@ -190,7 +202,7 @@ export function parseHeaderMappedCsv(
   result.csvRead = {
     lines, txLines, from: headerRow + 1, header: headerRow, positional: !mapped,
     date: normalizeDateFlexible, dateColumn: columns.date, amountColumns: [columns.amount],
-    balanceColumn: columns.balance, minCells: needed,
+    balanceColumn: columns.balance, minCells: needed, descriptionColumns: columns.descriptions,
   };
   return result;
 }

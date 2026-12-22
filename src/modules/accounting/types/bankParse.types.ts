@@ -14,6 +14,8 @@ export interface ParsedBankTransaction {
    * line printed. A derived amount that differs from it means a row between two balances was dropped.
    */
   printedAmount?: number;
+  /** CSV only: set by the amount check on a line it could compare with nothing; neither the sweep nor the rules pass takes it. */
+  noAutoPost?: boolean;
 }
 
 /**
@@ -50,6 +52,7 @@ export interface CsvRead {
   /** One signed amount column, or [debit, credit]. */
   amountColumns: number[];
   balanceColumn: number | null;
+  descriptionColumns: number[];
   /** A data line with fewer cells than this cannot be read. */
   minCells: number;
 }

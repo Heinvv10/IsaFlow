@@ -49,8 +49,10 @@ const G = 'Date,Description,Amount,Balance';
 const BAD = `${G}\n2026-12-01,A,-10.00,990.00\n2026-12-02,B,-10.00,500.00`;
 const GOOD = `${G}\n2026-12-01,A,-10.00,990.00\n2026-12-02,B,-10.00,980.00`;
 const UNCHECKED = `${G}\n2026-12-01,A,-10.00,\n2026-12-02,B,-10.00,`;
-const NOTE = 'The first line could not be checked, because the file has no opening balance.';
+const NOTE = 'Line 2 could not be checked, because the file has no opening balance, so it was not posted automatically.';
+const NOTE_BEFORE = 'Line 2 could not be checked, because the file has no opening balance, so it will not be posted automatically.';
 const NOT_POSTED = 'The amounts could not be checked against balances, so nothing was posted automatically.';
+const WILL_NOT_POST = 'The amounts could not be checked against balances, so nothing will be posted automatically.';
 type Answer = { statusCode: number; sent: { data: Record<string, never>; error: { message: string } } };
 
 async function post(handler: (req: NextApiRequest, res: NextApiResponse) => unknown, body: Record<string, unknown>): Promise<Answer> {
@@ -118,10 +120,10 @@ describe('a file with no verdict', () => {
 describe('the note in the preview and in MCP for a file with no verdict', () => {
   it('bulk preview says nothing is posted automatically', async () => {
     const res = await post(preview, { csvContent: UNCHECKED });
-    expect(res.sent.data).toMatchObject({ warnings: [], notes: [NOT_POSTED] });
+    expect(res.sent.data).toMatchObject({ warnings: [], notes: [WILL_NOT_POST] });
   });
   it.each([false, true])('MCP (dry run %s) says so in notes', async (dryRun) => {
-    expect((await agentImport(UNCHECKED, dryRun)).body!.notes).toEqual([NOT_POSTED]);
+    expect((await agentImport(UNCHECKED, dryRun)).body!.notes).toEqual([dryRun ? WILL_NOT_POST : NOT_POSTED]);
   });
 });
 
@@ -133,7 +135,14 @@ describe('a checked file with no opening balance', () => {
   });
   it('runs the rules pass over the lines of its own batch', async () => {
     await commitFile(GOOD);
-    expect(applyRulesAfterBulkFile).toHaveBeenCalledWith(C, A, 'u-1', 's.csv', 'b1');
+    expect(applyRulesAfterBulkFile).toHaveBeenCalledWith(C, A, 'u-1', 's.csv', 'b1', undefined);
+  });
+  it('marks the oldest line for the import and hands its id to the rules pass', async () => {
+    vi.mocked(importParsedTransactions).mockResolvedValueOnce({ batchId: 'b1', transactionCount: 2, errors: [], heldIds: ['held'] });
+    await commitFile(GOOD);
+    const parsed = vi.mocked(importParsedTransactions).mock.calls[0]![1];
+    expect(parsed.transactions.map((t) => t.noAutoPost)).toEqual([true, undefined]);
+    expect(applyRulesAfterBulkFile).toHaveBeenCalledWith(C, A, 'u-1', 's.csv', 'b1', ['held']);
   });
   it('runs no rules pass when no batch was written', async () => {
     vi.mocked(importParsedTransactions).mockResolvedValueOnce({ batchId: '', transactionCount: 0, errors: [] });
@@ -142,7 +151,7 @@ describe('a checked file with no opening balance', () => {
   });
   it.each([false, true])('MCP (dry run %s) says so in notes, with no warning', async (dryRun) => {
     const res = await agentImport(GOOD, dryRun);
-    expect(res.body!.notes).toEqual([NOTE]);
+    expect(res.body!.notes).toEqual([dryRun ? NOTE_BEFORE : NOTE]);
     expect(res.body!.warnings).toBeUndefined();
     if (!dryRun) expect(options().skipAutoPost).toBeFalsy();
   });

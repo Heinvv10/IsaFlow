@@ -237,7 +237,7 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
 
     // The optional rule pass, in its own savepoint; a failure is logged and the import still lands (bankBulkCommitRules).
     const rules = applyBankRules === true && mayPost && !parseResult.unchecked && result.batchId
-      ? await applyRulesAfterBulkFile(companyId, bankAccountId, authReq.user.id, filename, result.batchId)
+      ? await applyRulesAfterBulkFile(companyId, bankAccountId, authReq.user.id, filename, result.batchId, result.heldIds)
       : { applied: 0, skippedLocked: 0 };
     const appliedRuleCount = rules.applied;
     const ruleLinesSkippedLocked = rules.skippedLocked;

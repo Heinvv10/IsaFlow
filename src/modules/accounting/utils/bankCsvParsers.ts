@@ -14,7 +14,7 @@
 
 import type { BankFormat } from '../types/bank.types';
 import { mapCsvColumns } from './bankCsvParserGeneric';
-import { parseCsvLines } from './bankCsvParserUtils';
+import { parseCsvLines, HEADER_SEARCH_LINES } from './bankCsvParserUtils';
 
 /**
  * Find the CSV header line. Real exports (ABSA in particular) print a title
@@ -25,7 +25,7 @@ import { parseCsvLines } from './bankCsvParserUtils';
  */
 function findHeaderCells(trimmed: string): string[] | null {
   const lines = trimmed.split('\n').map(l => l.trim()).filter(l => l.length > 0);
-  for (const line of lines.slice(0, 6)) {
+  for (const line of lines.slice(0, HEADER_SEARCH_LINES)) {
     if (!line.includes(',')) continue;
     const cells = parseCsvLines(line)[0];
     if (cells && mapCsvColumns(cells)) return cells;
@@ -36,7 +36,7 @@ function findHeaderCells(trimmed: string): string[] | null {
 function findHeaderLine(trimmed: string): string {
   const lines = trimmed.split('\n').map(l => l.trim()).filter(l => l.length > 0);
   const candidate = lines
-    .slice(0, 6)
+    .slice(0, HEADER_SEARCH_LINES)
     .find(l => /(^|,)\s*"?(transaction )?date"?\s*(,|$)/i.test(l) && l.includes(','));
   return (candidate ?? lines[0] ?? '').toLowerCase();
 }

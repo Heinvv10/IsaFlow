@@ -48,8 +48,9 @@ async function company(active: boolean): Promise<{ f: BankCompany; centre: strin
 const upload = (f: BankCompany) => callRoute(bulkCommit as never, tokens[user]!, f.c, 'POST', {
   bankAccountId: f.bank, bulkImportId: crypto.randomUUID(), bulkSequence: 1, filename: 'sept.csv', fileType: 'csv',
   statementDate: '2026-09-30', bankFormat: 'generic',
-  // Balances that join: nothing is posted from a file the amount check cannot verify.
-  csvContent: ['Date,Description,Amount,Balance', '2026-09-08,Acmeprov Holdings,-500.00,9500.00', '2026-09-09,Acmeprov Holdings,-250.00,9250.00'].join('\n'),
+  // Balances that join from an opening line: nothing is posted from a file the amount check cannot verify, nor the
+  // oldest line of one without an opening balance.
+  csvContent: ['Date,Description,Amount,Balance', '2026-09-07,Opening balance,,10000.00', '2026-09-08,Acmeprov Holdings,-500.00,9500.00', '2026-09-09,Acmeprov Holdings,-250.00,9250.00'].join('\n'),
 }, '/api/accounting/bank-transactions-bulk-commit');
 
 type Answer = { batchId: string; autoPost: { warnings: Array<{ txId: string; journalEntryId: string; label: string; description: string | null; warnings: string[] }> } };

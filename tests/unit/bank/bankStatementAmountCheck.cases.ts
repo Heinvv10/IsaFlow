@@ -20,7 +20,7 @@ export const CORRECT_FILES: Case[] = [
   ['imports', 'oldest first', j(H, S1, S2, S3), std],
   ['imports', 'newest first', j(H, S3, S2, S1), std],
   ['unchecked', 'same day reordered', j(H, '01/12/2026,X,100.00,,4900.00', '01/12/2026,Z,50.00,,5100.00', '01/12/2026,Y,,250.00,5150.00'), std],
-  ['imports', 'blank balance in the middle', j(H, S1, '02/12/2026,B,,250.00,', S3), std],
+  ['unchecked', 'blank balance in the middle', j(H, S1, '02/12/2026,B,,250.00,', S3), std],
   ['unchecked', 'balance on the last row of each day only', j(H, '01/12/2026,A,100.00,,', '01/12/2026,A2,100.00,,4800.00', '02/12/2026,B,,250.00,', '02/12/2026,C,50.00,,5000.00'), std],
   ['unchecked', 'same balance on every row of a day', j(H, '01/12/2026,A,100.00,,4800.00', '01/12/2026,A2,100.00,,4800.00', '02/12/2026,B,,250.00,5050.00'), std],
   ['imports', 'overdraft', j(G, '2026-12-01,A,-100.00,-50.00', '2026-12-02,B,-25.00,-75.00', '2026-12-03,C,200.00,125.00'), 'generic'],
@@ -61,7 +61,7 @@ const r = 'refused', m = 'mismatch', n = 'unchecked';
 export const MALFORMED_FILES: Case[] = [
   ...placed('debit with an unquoted thousands comma', (d, b) => `0${d}/12/2026,x,1,234.50,,${b}`, -1234.5, [r, r, r, r]),
   ...placed('credit with an unquoted thousands comma', (d, b) => `0${d}/12/2026,x,,1,234.50,${b}`, 1234.5, [r, r, r, r]),
-  ['mismatch', 'round unquoted debit, balance blank: middle', j(H, '01/12/2026,ok,10.00,,19990.00', '02/12/2026,x,1,000.00,', '03/12/2026,ok,10.00,,18980.00'), std],
+  ['unchecked', 'round unquoted debit, balance blank: middle', j(H, '01/12/2026,ok,10.00,,19990.00', '02/12/2026,x,1,000.00,', '03/12/2026,ok,10.00,,18980.00'), std],
   ...placed('round unquoted debit, balance present', (d, b) => `0${d}/12/2026,x,1,000.00,,${b}`, -1000, [r, r, r, r]),
   ...[1, 2, 3].map((at): Case => {
     let balance = 20000;

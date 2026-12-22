@@ -176,11 +176,12 @@ describe('parseStatement — a file that yields nothing is an error, not an impo
     // This is the defect that corrupts a migration quietly. Confirm first that
     // the wrong parser really does yield nothing rather than throwing on its
     // own — the guard, not the parser, is what has to catch it.
-    expect(parseFNBStatement(PLAIN).transactions).toHaveLength(0);
     expect(parseCapitecStatement(PLAIN).transactions).toHaveLength(0);
+    // FNB reads a header that names date, amount and description, whatever its order.
+    expect(parseFNBStatement(PLAIN).transactions).toHaveLength(2);
 
     await expect(
-      parseStatement({ fileType: 'csv', csvContent: PLAIN, bankFormat: 'fnb' }),
+      parseStatement({ fileType: 'csv', csvContent: PLAIN, bankFormat: 'capitec' }),
     ).rejects.toThrow(/no transactions/i);
   });
 
@@ -205,7 +206,7 @@ describe('parseStatement — a file that yields nothing is an error, not an impo
     // system failure and refunds. A bad file the agent sent is not a system
     // failure, and the agent needs the message.
     await expect(
-      parseStatement({ fileType: 'csv', csvContent: PLAIN, bankFormat: 'fnb' }),
+      parseStatement({ fileType: 'csv', csvContent: PLAIN, bankFormat: 'capitec' }),
     ).rejects.toBeInstanceOf(StatementNotImportableError);
   });
 

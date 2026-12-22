@@ -78,6 +78,8 @@ export async function importParsedTransactions(
   } = {},
 ): Promise<{
   batchId: string; transactionCount: number; errors: Array<{ row: number; error: string }>;
+  /** Ids of the lines marked `noAutoPost`, for the caller's rule pass. Absent when none. */
+  heldIds?: string[];
   /** Cost-centre picks the auto-post sweep could not apply, per bank transaction. Absent when none. */
   autoPostWarnings?: SweepWarning[];
 }> {
@@ -97,6 +99,7 @@ export async function importParsedTransactions(
     // The whole file's balances (parseStatement), stored only under the write rule in bankStatementBalances.ts.
     const balances = batchBalanceColumns(parseResult.statementBalances, statementDate);
 
+    const heldIds: string[] = [];
     await withTransaction(async (tx) => {
       await tx`
         INSERT INTO bank_import_batches (
@@ -113,7 +116,7 @@ export async function importParsedTransactions(
         )
       `;
       for (const txRow of parseResult.transactions) {
-        await tx`
+        const inserted = (await tx`
           INSERT INTO bank_transactions (
             company_id, bank_account_id, transaction_date, value_date, amount,
             description, reference, import_batch_id
@@ -122,7 +125,9 @@ export async function importParsedTransactions(
             ${txRow.valueDate || null}, ${txRow.amount}, ${txRow.description},
             ${txRow.reference || null}, ${batchId}::UUID
           )
-        `;
+          RETURNING id
+        `) as Array<{ id: string }>;
+        if (txRow.noAutoPost) heldIds.push(String(inserted[0]!.id));
       }
     });
 
@@ -181,6 +186,7 @@ export async function importParsedTransactions(
             AND import_batch_id = ${batchId}::UUID
             AND amount < 0
             AND status = 'imported'
+            AND id <> ALL(${heldIds}::UUID[])
         `) as { id: string }[];
         if (outflowIds.length > 0 && !options.skipAutoPost) {
           // Posted as the system user, as ever; run FOR the importer, whose own lines it skips under enforcement (step 2).
@@ -212,6 +218,7 @@ export async function importParsedTransactions(
       batchId,
       transactionCount: parseResult.transactions.length,
       errors: [...parseResult.errors, ...linkErrors, ...autoPostErrors],
+      ...(heldIds.length > 0 ? { heldIds } : {}),
       ...(autoPostWarnings.length > 0 ? { autoPostWarnings } : {}),
     };
   } catch (err) {

@@ -79,6 +79,7 @@ async function bulkCommit(csvContent: string) {
 it('a rule line whose journal number is held past 5 s is skipped and counted; appliedRules is what posted', async () => {
   const csv = [
     'Date,Description,Amount,Balance',
+    '2025-05-09,Opening balance,,1000.00',
     '2025-05-10,DOCNUMFEE A,-100.00,900.00',
     '2026-05-12,DOCNUMFEE B,-50.00,850.00',
   ].join('\n');

@@ -9,7 +9,7 @@ vi.mock('@/lib/logger', () => ({ log: { info: vi.fn(), warn: vi.fn(), error: vi.
 import { parseStatement } from '@/modules/accounting/services/bank/bankStatementParseService';
 import { DAMAGE, file, random, statement } from './bankStatementAmountCheck.damage';
 
-const KINDS = ['any', 'recurring', 'closes where it opened', 'blank balances'] as const;
+const KINDS = ['any', 'recurring', 'closes where it opened', 'blank balances', 'card dates'] as const;
 const ROUNDS = 150; // per damage, shape of amounts, and place
 
 async function checked({ csv, format }: ReturnType<typeof file>): Promise<boolean> {
@@ -39,19 +39,22 @@ describe('the statements before any change', () => {
     for (const kind of KINDS) {
       const rand = random(7);
       for (let n = 0; n < ROUNDS; n++) {
-        const made = file(statement(rand, kind, anchored));
-        expect(await checked(made), made.csv).toBe(true);
+        const s = statement(rand, kind, anchored);
+        const made = file(s);
+        // A line without its own balance leaves the file unchecked; so does a newest-first file whose dates rise.
+        const rises = s.newestFirst && (s.rows[s.rows.length - 1]!.shown ?? 0) < (s.rows[0]!.shown ?? 0);
+        expect(await checked(made), made.csv).toBe(!rises && !s.rows.some((r) => r.blank));
       }
     }
   });
 });
 
 describe.each(Object.keys(DAMAGE))('%s', (name) => {
-  it('never leaves a file checked when it is inside the file', async () => {
+  it('leaves none of the sampled files checked when it is inside the file', async () => {
     expect(await stillChecked(name, 'inside', false)).toBe(0);
     expect(await stillChecked(name, 'inside', true)).toBe(0);
   });
-  it.each(['first', 'last'] as const)('never leaves a file checked at the %s line between opening and closing lines', async (place) => {
+  it.each(['first', 'last'] as const)('leaves none of the sampled files checked at the %s line between opening and closing lines', async (place) => {
     expect(await stillChecked(name, place, true)).toBe(0);
   });
 });

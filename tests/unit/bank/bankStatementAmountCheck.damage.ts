@@ -2,7 +2,8 @@
 import type { BankFormat } from '@/modules/accounting/types/bank.types';
 
 export type Layout = 'standard_bank' | 'generic' | 'fnb';
-export interface Row { day: number; cents: number; balance: number; blank?: boolean }
+/** `day` is the day the line was posted; `shown` the date printed on it when that is another one. */
+export interface Row { day: number; cents: number; balance: number; blank?: boolean; shown?: number }
 export interface Statement { layout: Layout; rows: Row[]; opening: number; newestFirst: boolean; anchored: boolean }
 
 const HEADERS: Record<Layout, string> = {
@@ -16,10 +17,12 @@ export function random(seed: number): (below: number) => number {
   return (below) => { s = (s * 48271) % 2147483647; return s % below; };
 }
 
-export function statement(rand: (n: number) => number, kind: 'any' | 'recurring' | 'closes where it opened' | 'blank balances', anchored: boolean): Statement {
+export type Kind = 'any' | 'recurring' | 'closes where it opened' | 'blank balances' | 'card dates';
+
+export function statement(rand: (n: number) => number, kind: Kind, anchored: boolean): Statement {
   const opening = 100000 + rand(100000);
   let balance = opening;
-  let day = 1;
+  let day = kind === 'card dates' ? 4 : 1;
   const size = 4 + rand(6);
   const rows: Row[] = [];
   for (let i = 0; i < size; i++) {
@@ -28,12 +31,15 @@ export function statement(rand: (n: number) => number, kind: 'any' | 'recurring'
     let cents = rand(2) ? magnitude : -magnitude;
     if (kind === 'closes where it opened' && i === size - 1) cents = opening - balance || 100;
     balance += cents;
-    rows.push({ day, cents, balance, blank: kind === 'blank balances' && i > 0 && i < size - 1 && rand(2) === 1 });
+    const blank = kind === 'blank balances' && i > 0 && i < size - 1 && rand(2) === 1;
+    // A card purchase carries the day of the purchase, one to three days before it is posted.
+    rows.push({ day, cents, balance, blank, shown: kind === 'card dates' ? day - 1 - rand(3) : undefined });
   }
   return { layout: (['standard_bank', 'generic', 'fnb'] as const)[rand(3)]!, rows, opening, newestFirst: rand(2) === 1, anchored };
 }
 
-export function line(layout: Layout, { day, cents, balance, blank }: Row): string {
+export function line(layout: Layout, { day: posted, shown, cents, balance, blank }: Row): string {
+  const day = shown ?? posted;
   const printed = blank ? '' : money(balance);
   if (layout === 'standard_bank') {
     return `${two(day)}/12/2026,Item,${cents < 0 ? money(-cents) : ''},${cents > 0 ? money(cents) : ''},${printed}`;
