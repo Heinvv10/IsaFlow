@@ -5,6 +5,7 @@
 
 import { isRealCalendarDate } from '@/lib/validation';
 import type { BankCsvParseResult } from '../types/bank.types';
+import { StatementNotImportableError } from '../services/bank/bankStatementImportErrors';
 
 /**
  * Parse a CSV string into lines, handling quoted fields.
@@ -86,6 +87,74 @@ export function isNoiseRow(fields: string[]): boolean {
   if (fields.every(f => f.trim() === '')) return true;
   const first = (fields[0] ?? '').trim().toLowerCase();
   return first === 'total' || first === 'totals' || first === 'closing balance';
+}
+
+// Looser than any layout's own date reader on purpose: it only has to tell a data row from a title or a footer.
+const DATE_CELL = /^'?\s*(\d{1,4}\s*[/-]\s*\d{1,2}\s*[/-]\s*\d{1,4}|(19|20)\d{6}'?$)/;
+const hasDateCell = (fields: string[]) => fields.some(f => DATE_CELL.test(f));
+const isColumnHeader = (fields: string[]) => !hasDateCell(fields)
+  && fields.some(f => /^((transaction|posting|value) )?date$/i.test(f)) && fields.some(f => /amount|debit|credit/i.test(f));
+
+/** How many rows a refusal names under each fault before it only counts the rest. */
+const MAX_NAMED_ROWS = 20;
+
+function nameRows(rows: number[], one: string, many: string): string {
+  const more = rows.length > MAX_NAMED_ROWS ? ` and ${rows.length - MAX_NAMED_ROWS} more` : '';
+  return `${rows.length === 1 ? 'Row' : 'Rows'} ${rows.slice(0, MAX_NAMED_ROWS).join(', ')}${more} ${rows.length === 1 ? one : many}.`;
+}
+
+/** A line's width without its trailing empty cells. */
+function namedWidth(cells: string[]): number {
+  let width = cells.length;
+  while (width > 0 && cells[width - 1] === '') width--;
+  return width;
+}
+
+/** Where a layout with separate money columns holds them, and how it reads the date in the first column. */
+export interface DebitCreditColumns {
+  debit: number;
+  credit: number;
+  date: 'dd/mm/yyyy' | 'yyyy-mm-dd';
+}
+
+/**
+ * Refuse the whole file when a data row (a row with a date, below the column header) is misaligned: it has a value
+ * past the header's last column (an unquoted comma shifts every later cell), or both a debit and a credit amount.
+ * Throwing, not a row error: the other rows must not be imported either.
+ *
+ * `columns` is how many columns the layout reads by position (0 when the header alone says where they are). It is
+ * the width when the file has no recognisable header, and lets a header leave those columns unnamed.
+ */
+export function refuseMisalignedRows(lines: string[][], columns: number, money?: DebitCreditColumns): void {
+  // A header is only one with data below it, so a footer is never taken for it.
+  const header = lines.findIndex((l, i) => isColumnHeader(l) && lines.slice(i + 1).some(hasDateCell));
+  let width: number;
+  if (header === -1) {
+    const firstData = lines.findIndex(hasDateCell);
+    width = Math.max(columns, ...lines.slice(0, Math.max(firstData, 0)).map(namedWidth));
+  } else {
+    const cells = lines[header]!;
+    width = Math.max(namedWidth(cells), Math.min(cells.length, columns));
+  }
+
+  const surplus: number[] = [];
+  const bothSides: number[] = [];
+  for (let i = header + 1; i < lines.length; i++) {
+    const fields = lines[i]!;
+    if (isNoiseRow(fields) || !hasDateCell(fields)) continue;
+    if (fields.slice(width).some(f => f !== '')) surplus.push(i + 1);
+    else if (money && normalizeDate(fields[0]!, money.date)
+      && [money.debit, money.credit].every(c => (parseAmount(fields[c] ?? '') ?? 0) !== 0)) bothSides.push(i + 1);
+  }
+  if (surplus.length === 0 && bothSides.length === 0) return;
+
+  throw new StatementNotImportableError([
+    'Nothing was imported from this file.',
+    surplus.length > 0 ? nameRows(surplus, 'has values past the last column', 'have values past the last column') : '',
+    bothSides.length > 0 ? nameRows(bothSides, 'has both a debit and a credit amount', 'have both a debit and a credit amount') : '',
+    'Correct the file and import it again: put any value that contains a comma in quotes (for example "1,234.50"),',
+    'and give each line either a debit or a credit.',
+  ].filter(Boolean).join(' '));
 }
 
 // A plain number as SA exports print one: an optional leading sign, digits (optionally grouped by space, NBSP or

@@ -61,6 +61,7 @@ import { runAfterCommit } from '@/lib/afterCommit';
 import { sql } from '@/lib/neon';
 import { importParsedTransactions, uploadProvenance } from '@/modules/accounting/services/bank/bankImportService';
 import { assertBankAccountInCompany, isBankAccountGuardRefusal } from '@/modules/accounting/services/bank/bankAccountGuard';
+import { StatementNotImportableError } from '@/modules/accounting/services/bank/bankStatementImportErrors';
 import { applyRulesAfterBulkFile } from '@/modules/accounting/services/bank/bankBulkCommitRules';
 import {
   parseStatement,
@@ -137,6 +138,7 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
     });
   } catch (err) {
     log.warn('Bulk commit parse failed', { error: err, filename }, 'accounting-api');
+    if (err instanceof StatementNotImportableError) return apiResponse.badRequest(res, err.message); // says what to fix
     return apiResponse.badRequestFromError(res, err, 'Failed to parse statement');
   }
 
