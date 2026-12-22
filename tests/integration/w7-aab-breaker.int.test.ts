@@ -27,6 +27,7 @@ import { settleUnattendedJournal } from '@/modules/accounting/services/gl/manual
 import { templateAuthors } from '@/modules/accounting/services/gl/manualJournalAuthors';
 import { duplicatePracticeEntry } from '@/modules/accounting/services/practice/practiceTimeEntryWorkflow';
 import { updatePracticeEntry } from '@/modules/accounting/services/practice/practiceTimeEntryService';
+import { updateTimeEntry } from '@/modules/accounting/services/core/timeTrackingService';
 import { rig } from './brkr.helpers';
 
 let r: Awaited<ReturnType<typeof rig>>;
@@ -187,6 +188,11 @@ describe.each(SCHEMAS)('AAb breaker (%s)', (schema) => {
       // The same account changing the hours of someone else's entry.
       await updatePracticeEntry(r.company, src, { hours: 3 }, bot);
       expect(await authorsOf('time_entries', src)).toEqual([editor, bot.toLowerCase()]);
+      // And through the time-tracking service, on an entry that is not a practice one.
+      const plain = (await c.query(`INSERT INTO time_entries (company_id, user_id, entry_date, hours, status, task_description)
+        VALUES ($1, $2, '2026-01-09', 2, 'draft', 'brk') RETURNING id`, [r.company, logger])).rows[0].id as string;
+      await updateTimeEntry(r.company, plain, { hours: 3 }, bot);
+      expect(await authorsOf('time_entries', plain)).toEqual([bot.toLowerCase()]);
     });
   });
 });
