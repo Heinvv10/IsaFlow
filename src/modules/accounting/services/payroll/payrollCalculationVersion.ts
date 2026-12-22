@@ -54,7 +54,9 @@
  *    run's own dates (a window starting or ending inside the week is partial; DIRECTIVE_ENDED looks at the day before the
  *    period); an IRP3(c) amount (stored monthly; G21 p. 16-17 states no per-period figure) is spread over the year's 52 / 26
  *    pay-day slots by the run's pay date as the FW1 vehicle is: a line covers its own slot and any the pay day jumped over
- *    since the period before, less those another line covers (directiveSlotTaken; stored as directive.slots), and warns
+ *    since the period before, less those another line covers, counted in 52nds for the employee's tax year (directiveSlotTaken;
+ *    stored as directive.units; approval checks them again); a row a final run at the old frequency paid to its last day is not
+ *    paid again in the week the two share; and the line warns
  *    DIRECTIVE_FIXED_AMOUNT_PER_PERIOD (UNVERIFIED; coordinator ruling (a)) (W22, wave 7 FW2).
  */
 export const PAYROLL_CALCULATION_VERSION = 24;

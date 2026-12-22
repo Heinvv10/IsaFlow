@@ -5,6 +5,7 @@
  * fortnightly run would pay (wave 7 FW2, review round 1). SQL fragments over the aliases `pec` (payroll_employee_components),
  * `pc` (its component) and `pe` (its employee); the caller scopes the company. Dates are inlined once checked.
  */
+import { payRunFinalSql } from './payRunFinalSql';
 import { LEAVER_ROW_HAS_SUCCESSOR_SQL, onceOffSuccessorApportionedSql } from './payrollLeaverSuccessor';
 
 const day = (iso: string): string => {
@@ -15,12 +16,28 @@ const day = (iso: string): string => {
 /** An active component, and a row that was not cancelled (it ends before it starts). */
 const LIVE_ROW_SQL = 'pc.is_active = TRUE AND (pec.effective_to IS NULL OR pec.effective_to >= pec.effective_from)';
 
-/** The rows the last-day reader returns on `asOf` for a run starting on `periodStart` (getEmployeeComponents says why each). */
-export function lastDayRowSql(periodStart: string, asOf: string): string {
+/**
+ * A row that ended, every day of which from `from` on was paid by ONE final regular run at another frequency than
+ * `frequency` (an SQL expression; the employee's own by default) with a line for the employee: a weekly or fortnightly run
+ * does not pay it again in the period the two share (wave 7 FW2, review round 2). A row with no end is never one.
+ */
+const paidAtOldFrequencySql = (from: string, frequency = 'pe.pay_frequency'): string => `EXISTS (
+        SELECT 1 FROM payroll_run_headers old_run JOIN payroll_run_lines old_line ON old_line.run_id = old_run.id
+         WHERE old_run.company_id = pe.company_id AND old_line.employee_id = pec.employee_id AND old_run.run_kind = 'regular'
+           AND ${payRunFinalSql('old_run')} AND old_run.pay_frequency <> ${frequency}
+           AND old_run.period_start <= GREATEST(pec.effective_from, ${day(from)}) AND old_run.period_end >= pec.effective_to)`;
+
+/** The rows a weekly or fortnightly run starting on `periodStart` leaves out for that reason (payrollPaidAtOldFrequency lists them). */
+export const leftOutRowSql = (periodStart: string): string => `(
+      ${LIVE_ROW_SQL} AND pec.effective_to >= ${day(periodStart)} AND (pec.is_recurring OR pec.effective_from >= ${day(periodStart)})
+      AND ${paidAtOldFrequencySql(periodStart)})`;
+
+/** `ownDates`: a weekly or fortnightly run (it has its own dates). The rows the last-day reader returns on `asOf` for a run starting on `periodStart` (getEmployeeComponents says why each). */
+export function lastDayRowSql(periodStart: string, asOf: string, ownDates: boolean): string {
   // A replaced once-off is read only when its successor is apportioned in this run (#1901 R8).
   const replacedApportioned = onceOffSuccessorApportionedSql(periodStart, asOf);
   return `(
-      ${LIVE_ROW_SQL}
+      ${LIVE_ROW_SQL}${ownDates ? `\n      AND NOT ${paidAtOldFrequencySql(periodStart)}` : ''}
       AND pec.effective_from <= ${day(asOf)}
       AND (
         pec.effective_to IS NULL OR pec.effective_to >= ${day(asOf)}
@@ -60,7 +77,7 @@ export function lastDayRowSql(periodStart: string, asOf: string): string {
 /** The rows the ended-rows reader returns for the run [periodStart, asOf] (recurringEarningsEndedInPeriod says why each). */
 export function endedRowSql(periodStart: string, asOf: string, leaverRowAnyDay: boolean): string {
   return `(
-      ${LIVE_ROW_SQL}
+      ${LIVE_ROW_SQL}${leaverRowAnyDay ? `\n      AND NOT ${paidAtOldFrequencySql(periodStart)}` : ''}
       AND pec.is_recurring = TRUE
       AND pc.component_type = 'earning'
       AND pec.quantity IS NULL AND pec.percent_of_rfi IS NULL AND pec.db_member_category_factor IS NULL
@@ -80,11 +97,11 @@ export function endedRowSql(periodStart: string, asOf: string, leaverRowAnyDay: 
 
 /** Every row a weekly or fortnightly run for [periodStart, readDate] reads (readRunComponents: both readers). */
 export const weeklyRunRowSql = (periodStart: string, readDate: string): string =>
-  `(${lastDayRowSql(periodStart, readDate)} OR ${endedRowSql(periodStart, readDate, true)})`;
+  `(${lastDayRowSql(periodStart, readDate, true)} OR ${endedRowSql(periodStart, readDate, true)})`;
 
 /**
  * Every row some run starting on or after `from` can read (a move to weekly pay, whose runs do not exist yet): the last-day
- * reader takes a live row, a once-off a package cut included, on any read date inside its window.
+ * reader takes a live row, a once-off a package cut included, on any read date inside its window. `to`: the new frequency.
  */
-export const anyRunRowSql = (from: string): string =>
-  `(${LIVE_ROW_SQL} AND (pec.effective_to IS NULL OR pec.effective_to >= ${day(from)}))`;
+export const anyRunRowSql = (from: string, to: 'weekly' | 'fortnightly'): string =>
+  `(${LIVE_ROW_SQL} AND (pec.effective_to IS NULL OR pec.effective_to >= ${day(from)}) AND NOT ${paidAtOldFrequencySql(from, `'${to}'`)})`;

@@ -125,8 +125,8 @@ describe('FW2: a 38xx that would be paid out as cash is refused on weekly and fo
     });
     const benefit = `Mia Meals has a hand-entered fringe benefit (a 38xx code) that ${CASH}.`;
     expect(got).toEqual({
-      cash: `${benefit} End it first (its last day before 1 Mar 2026), or keep Mia Meals monthly.`,
-      both: `Mia Meals has a 3801 loan benefit, and loans aren't supported for weekly or fortnightly pay yet. ${benefit} End them first (their last day before 1 Mar 2026), or keep Mia Meals monthly.`,
+      cash: `${benefit} End it first (its last day no later than 22 Feb 2026), or keep Mia Meals monthly.`,
+      both: `Mia Meals has a 3801 loan benefit, and loans aren't supported for weekly or fortnightly pay yet. ${benefit} End them first (their last day no later than 22 Feb 2026), or keep Mia Meals monthly.`,
       frequency: 'monthly',
     });
   });

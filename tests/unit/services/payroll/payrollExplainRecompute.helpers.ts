@@ -62,9 +62,16 @@ function recomputePaye(fig: FigureExplanation): number {
     } else {
       if (r.has('paye.regularDirective.monthly')) {
         // FW2: a weekly or fortnightly line's fixed amount, from the monthly one and the pay-day slots the steps state.
-        const share = (slot: number) => round2((r.amt('paye.regularDirective.monthly') * 12 * slot) / r.amt('paye.regularDirective.slotsInYear'));
-        const slots = fig.steps.filter((s) => s.key.startsWith('paye.regularDirective.slot.')).map((s) => Number(s.amount));
-        expect(cents(r.amt('paye.regularDirective.fixed'))).toBe(cents(slots.reduce((sum, s) => sum + share(s) - share(s - 1), 0)));
+        const P = r.amt('paye.regularDirective.slotsInYear');
+        const own = r.amt('paye.regularDirective.monthly');
+        // A slot is one of P; half a fortnightly slot is stated as its week, one of 52. Each at its own monthly amount when stated.
+        const share = (kind: string, of: number) => fig.steps.filter((s) => s.key.startsWith(`paye.regularDirective.${kind}.`)).reduce((sum, s) => {
+          const n = Number(s.amount);
+          const monthly = r.has(`paye.regularDirective.${kind}Monthly.${n}`) ? r.amt(`paye.regularDirective.${kind}Monthly.${n}`) : own;
+          const C = (x: number) => round2((monthly * 12 * x) / of);
+          return sum + C(n) - C(n - 1);
+        }, 0);
+        expect(cents(r.amt('paye.regularDirective.fixed'))).toBe(cents(share('slot', P) + share('week', 52)));
       }
       regular = r.amt('paye.regularDirective.base') > 0 ? r.amt('paye.regularDirective.fixed') : 0;
       annual = r.amt('paye.regularDirective.annual');

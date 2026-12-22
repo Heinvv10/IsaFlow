@@ -3,20 +3,28 @@
  * payrollFrequencyGuard, file-size cap; its header states the rules).
  */
 import { sql } from '@/lib/neon';
+import { payRunFinalSql } from './payRunFinalSql';
 import type { DbRow } from '@/lib/neon';
 import type { RunKindReason } from './payrollRunKindGuard';
 import { NON_CASH_WHEN_ASSIGNED } from './employerContributions';
 import { VEHICLE_CODE } from './fringeBenefits';
 import { formatDay } from './payrollPayWeek';
+import { everApprovedSql } from './payrollRunRegularDirective';
 import { anyRunRowSql, weeklyRunRowSql } from './payrollRunRowsSql';
+import { normaliseSarsCode } from './payeAnnualPayment';
+import type { EmployeeComponent, ValidationResult } from './payrollTypes';
 
 /** The low-interest loan benefit (3801): costed with loans, on monthly rules only until a per-pay-period loan schedule (wave 8). */
 export const LOAN_BENEFIT_CODE = '3801';
 
 export const names = (v: unknown): string => (Array.isArray(v) ? v.map(String).join(', ') : '');
 
-/** The rows judged: those a run for [from, readDate] reads, or (no readDate) those any run starting on or after `from` can. */
-export interface TermsWindow { from: string; readDate?: string }
+/** The rows judged: those the run for [from, readDate] reads (`runId`: that run, when it exists), or those any run at `to` starting on or after `from` can. */
+export type TermsWindow = { from: string; readDate: string; runId?: string } | { from: string; to: 'weekly' | 'fortnightly' };
+
+/** Whether a hand-assigned component is a fringe benefit the engine would pay out as cash (unsupportedTerms.cash_benefit, the same rule). */
+export const isCashFringeEarning = (code: string, componentType: string): boolean =>
+  componentType === 'earning' && /^38\d\d$/.test(code) && !NON_CASH_WHEN_ASSIGNED.includes(code);
 
 /**
  * The employees (of `employeeIds`, this company's) with terms a weekly or fortnightly run cannot cost, in the window:
@@ -24,13 +32,22 @@ export interface TermsWindow { from: string; readDate?: string }
  * writer refuses exactly what calculate refuses). The rows are the run's own (payrollRunRowsSql, its readers' predicate).
  */
 export async function unsupportedTerms(companyId: string, employeeIds: string[], window: TermsWindow): Promise<DbRow> {
-  const read = window.readDate ? weeklyRunRowSql(window.from, window.readDate) : anyRunRowSql(window.from);
+  const read = 'readDate' in window ? weeklyRunRowSql(window.from, window.readDate) : anyRunRowSql(window.from, window.to);
+  const runId = 'readDate' in window ? window.runId ?? null : null;
   const rows = (await sql`
     WITH people AS (
       SELECT e.id, e.employee_number FROM payroll_employees e
        WHERE e.company_id = ${companyId}::uuid AND e.id = ANY(${employeeIds}::uuid[])
     ), held AS (
-      SELECT p.employee_number, pc.component_type, regexp_replace(pc.sars_source_code, '\\s', '', 'g') AS code
+      SELECT p.id, p.employee_number, pc.component_type, regexp_replace(pc.sars_source_code, '\\s', '', 'g') AS code,
+             -- A run approved before (engine 23 and older paid such a row as cash) and reopened: the line that paid the row pays it
+             -- again, so it can be corrected without touching later runs; the line warns (paidAsCashWarnings).
+             EXISTS (
+               SELECT 1 FROM payroll_run_headers h JOIN payroll_run_lines l ON l.run_id = h.id,
+                      jsonb_array_elements(CASE WHEN jsonb_typeof(l.component_breakdown) = 'array' THEN l.component_breakdown ELSE '[]'::jsonb END) i
+                WHERE h.id = ${runId}::uuid AND h.company_id = ${companyId}::uuid AND ${everApprovedSql()} AND l.employee_id = p.id
+                  AND i->>'componentId' = pc.id::text AND i->'isNonCash' IS DISTINCT FROM 'true'::jsonb
+             ) AS paid_before
         FROM people p
         JOIN payroll_employees pe ON pe.id = p.id AND pe.company_id = ${companyId}::uuid
         JOIN payroll_employee_components pec ON pec.employee_id = p.id
@@ -42,9 +59,17 @@ export async function unsupportedTerms(companyId: string, employeeIds: string[],
       (SELECT array_agg(DISTINCT employee_number) FROM held WHERE code = '3801') AS loan_benefit,
       -- FW2: a 38xx earning the engine does not mark non-cash would be paid out as cash (isCashFringeEarning, the same rule).
       (SELECT array_agg(DISTINCT employee_number) FROM held
-        WHERE component_type = 'earning' AND code ~ '^38[0-9]{2}$' AND code <> ALL(${[LOAN_BENEFIT_CODE, ...NON_CASH_WHEN_ASSIGNED]}::text[])
+        WHERE NOT paid_before AND component_type = 'earning' AND code ~ '^38[0-9]{2}$' AND code <> ALL(${[LOAN_BENEFIT_CODE, ...NON_CASH_WHEN_ASSIGNED]}::text[])
       ) AS cash_benefit,
-      (SELECT array_agg(DISTINCT employee_number) FROM held WHERE component_type = 'earning' AND code = ${VEHICLE_CODE}) AS vehicle_benefit,
+      (SELECT array_agg(DISTINCT employee_number) FROM held WHERE NOT paid_before AND component_type = 'earning' AND code = ${VEHICLE_CODE}) AS vehicle_benefit,
+      -- Employees whose old frequency's final run paid days of this run: by number, the last day it paid.
+      (SELECT jsonb_object_agg(x.employee_number, x.paid_to) FROM (
+        SELECT p.employee_number, to_char(max(h.period_end), 'YYYY-MM-DD') AS paid_to
+          FROM people p JOIN payroll_employees e ON e.id = p.id AND e.company_id = ${companyId}::uuid
+          JOIN payroll_run_lines l ON l.employee_id = p.id
+          JOIN payroll_run_headers h ON h.id = l.run_id AND h.company_id = ${companyId}::uuid
+         WHERE h.run_kind = 'regular' AND h.pay_frequency <> e.pay_frequency AND h.period_end >= ${window.from}::date AND ${sql.unsafe(payRunFinalSql('h'))}
+         GROUP BY p.employee_number) x) AS paid_to,
       (SELECT array_agg(DISTINCT p.employee_number) FROM people p JOIN payroll_loans pl
           ON pl.employee_id = p.id AND pl.company_id = ${companyId}::uuid AND pl.status = 'active') AS loans
   `) as DbRow[];
@@ -63,10 +88,24 @@ export function termsReasons(row: DbRow, periodStart: string): RunKindReason[] {
   };
   say('a 3801 low-interest loan benefit component', row.loan_benefit);
   say('an active loan', row.loans);
+  const paidTo = (row.paid_to ?? {}) as Record<string, string>;
   if (names(row.cash_benefit)) {
     reasons.push({ clause: 'frequency_terms', detail: `employees ${names(row.cash_benefit)} have a hand-entered fringe benefit (a 38xx code) that `
       + `${CASH_BENEFIT_NOT_SUPPORTED}: end it before this pay period starts on ${formatDay(periodStart)}`
+      // Their old frequency already paid the period's first days: that day is the one a row it paid can end on.
+      + (row.cash_benefit as unknown[]).map(String).filter((n) => paidTo[n]).map((n) => ` (${n}: on ${formatDay(paidTo[n]!)}, the last day already paid)`).join('')
       + (names(row.vehicle_benefit) ? `, and record the company vehicle (${VEHICLE_CODE}) of ${names(row.vehicle_benefit)} on the employee profile` : '') });
   }
   return reasons;
+}
+
+export const FRINGE_BENEFIT_PAID_AS_CASH = 'FRINGE_BENEFIT_PAID_AS_CASH';
+
+/** On a weekly or fortnightly line that still pays a hand-entered 38xx as cash: only a run approved before with it does (paid_before). */
+export function paidAsCashWarnings(components: readonly EmployeeComponent[]): ValidationResult[] {
+  return components.filter((c) => c.isNonCash !== true && isCashFringeEarning(normaliseSarsCode(c.component.sarsSourceCode) ?? '', c.component.componentType)).map((c) => ({
+    code: FRINGE_BENEFIT_PAID_AS_CASH, severity: 'warning',
+    message: `${c.component.name} (code ${c.component.sarsSourceCode}) is a fringe benefit, but it was paid as cash when this run was approved, so it is `
+      + 'paid as cash again here. New weekly and fortnightly runs refuse it: end it for later periods, and correct the cash already paid.',
+  }));
 }

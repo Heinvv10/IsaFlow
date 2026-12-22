@@ -71,7 +71,7 @@ export async function getEmployeeComponents(
     JOIN payroll_employees pe ON pe.id = pec.employee_id
     WHERE pec.employee_id = ${employeeId}::uuid
       AND pe.company_id = ${companyId}::uuid
-      AND ${sql.unsafe(lastDayRowSql(periodStart ?? `${asOf.slice(0, 8)}01`, asOf))}
+      AND ${sql.unsafe(lastDayRowSql(periodStart ?? `${asOf.slice(0, 8)}01`, asOf, periodStart !== undefined))}
     ORDER BY pc.component_type, pc.name
   `) as Row[];
 
@@ -83,7 +83,8 @@ export async function getEmployeeComponents(
  * period [periodStart, asOf), including one that ends after the employee's last day (apportioned to that day by
  * apportionRecurringRows; review #1901 R5: it was paid R0). A leaver's own row (ending ON the employee's end date) is read here only
  * on a weekly or fortnightly run (`leaverRowAnyDay`; review #1901 R3-L3: paid whole), unless it is replaced the next day
- * (LEAVER_ROW_HAS_SUCCESSOR_SQL, the same predicate the last-day reader applies). On a monthly run it is never read here
+ * (LEAVER_ROW_HAS_SUCCESSOR_SQL, the same predicate the last-day reader applies). Such a run reads no row a final run at the employee's
+ * old frequency already paid to its last day (paidAtOldFrequencySql, wave 7 FW2). On a monthly run a leaver's row is never read here
  * (coordinator ruling on #1901, 2026-11-26, option B; ruling 19 "own rows keep today's behaviour"; Hein 2026-11-02): in the
  * 27th-to-month-end band the last-day reader pays it in full; before the band it is not paid, as on master, and the user
  * enters the part month by hand (review R2-M1, which paid it whole on any day, is reverted: it paid that hand pro-rata twice). The last-day reader (above) also reads a leaver row in the band: the run keeps

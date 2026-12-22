@@ -7,7 +7,8 @@
  *    3825 / 3828, a 3701, a percent-of-RFI fund row) are costed per period since wave 7 FW1 (engine 23;
  *    fringeBenefits.ts), regular-pay directives (IRP3(b)/(c)) since FW2 (engine 24; directiveRegularPay.ts).
  *  - Any other 38xx earning assigned by hand (a 3802 included: the vehicle belongs on the employee profile): the engine
- *    marks only NON_CASH_WHEN_ASSIGNED non-cash, so the line would pay the benefit out as cash (wave 7 FW2). 400.
+ *    marks only NON_CASH_WHEN_ASSIGNED non-cash, so the line would pay the benefit out as cash (wave 7 FW2). 400, except
+ *    on a reopened run that paid it so before. Which rows count, and the wording of both: payrollFrequencyTerms.ts.
  *  - An off-cycle run at a weekly or fortnightly frequency: off-cycle runs are monthly only (coordinator ruling, review
  *    #1575 M1; OC). 400. payrollRunOrder's key relies on it: a monthly off-cycle run never sits among a month's weeks.
  *  - A run whose EMP201 month is not its pay date's month: employees' tax is declared for the month it is deducted in
@@ -23,7 +24,6 @@ import { EmployeeComponentRefused } from './payrollEmployeeComponentRefused';
 import type { DbRow, TxSql } from '@/lib/neon';
 import { payRunFinalSql } from './payRunFinalSql';
 import type { RunKindReason } from './payrollRunKindGuard';
-import { NON_CASH_WHEN_ASSIGNED } from './employerContributions';
 import { VEHICLE_CODE } from './fringeBenefits';
 import { emp201MonthOf, payDateOf } from './payFrequencyPeriods';
 import { PAYE_TAX_YEAR_START_MONTH } from '@/modules/accounting/utils/payeTaxYear';
@@ -33,7 +33,7 @@ import { dateColumnOf, payFrequencyOf, runPeriodOf } from './payrollFrequency';
 import { payrollRunReadDate } from './payrollRunReadDate';
 import { employeeName, frequencyStraddles, straddleReasons } from './payrollFrequencyStraddle';
 import { formatDayRange } from './payrollPayWeek';
-import { CASH_BENEFIT_NOT_SUPPORTED, LOAN_BENEFIT_CODE, LOANS_NOT_SUPPORTED, names, termsReasons, unsupportedTerms } from './payrollFrequencyTerms';
+import { CASH_BENEFIT_NOT_SUPPORTED, isCashFringeEarning, LOAN_BENEFIT_CODE, LOANS_NOT_SUPPORTED, names, termsReasons, unsupportedTerms } from './payrollFrequencyTerms';
 
 export class PayFrequencyRefusedError extends Error {
   constructor(
@@ -153,7 +153,7 @@ export async function assertFrequencyCostable(
       throw new PayFrequencyRefusedError(409, [{ clause: 'emp201_month', detail: `its pay date ${payDate} is not in its EMP201 month `
         + `${period.year}-${String(period.month).padStart(2, '0')}: a ${frequency} run is declared in the month it is paid (Fourth Schedule para 2(1))` }]);
     }
-    const reasons = termsReasons(await unsupportedTerms(companyId, employeeIds, { from: period.start, readDate: payrollRunReadDate(period) }), period.start);
+    const reasons = termsReasons(await unsupportedTerms(companyId, employeeIds, { from: period.start, readDate: payrollRunReadDate(period), ...(run.runId ? { runId: run.runId } : {}) }), period.start);
     if (reasons.length > 0) throw new PayFrequencyRefusedError(400, reasons);
   }
   // A mid-year change first: no acknowledgement of a straddle can make it payable (payrollFrequencyStraddle).
@@ -194,10 +194,6 @@ export async function assertFrequencyTermsAssignable(companyId: string, employee
   throw new PayFrequencyRefusedError(400, [{ clause: 'frequency_terms', detail: `Employee ${String(e.employee_number)} is paid `
     + `${String(e.pay_frequency)}, and ${why}` }], 'PAY_FREQUENCY_REFUSED', true);
 }
-
-/** Whether a hand-assigned component is a fringe benefit the engine would pay out as cash (unsupportedTerms.cash_benefit, the same rule). */
-const isCashFringeEarning = (code: string, componentType: string): boolean =>
-  componentType === 'earning' && /^38\d\d$/.test(code) && !NON_CASH_WHEN_ASSIGNED.includes(code);
 
 /**
  * A component assignment, by any writer (assignComponentToEmployee, applyPackageToEmployee, the batch post, the pay-run
