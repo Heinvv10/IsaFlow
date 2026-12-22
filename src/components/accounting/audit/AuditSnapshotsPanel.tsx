@@ -95,7 +95,7 @@ export function AuditSnapshotsPanel({ onPackBuilt, notify }: Props) {
   }
 
   return (
-    <div className="bg-[var(--ff-canvas-mid)] border border-[rgba(255,255,255,0.08)] rounded-xl overflow-hidden mb-6">
+    <div className="bg-[var(--ff-canvas-mid)] border border-[rgba(255,255,255,0.08)] rounded-xl overflow-hidden max-lg:overflow-x-auto mb-6">
       <div className="px-6 py-4 border-b border-[rgba(255,255,255,0.06)] flex flex-wrap items-end justify-between gap-3">
         <div>
           <h2 className="text-base font-semibold text-[var(--ff-text-primary)] flex items-center gap-2">
