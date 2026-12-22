@@ -3,7 +3,21 @@
  * by (items/itemEditLines, ar/customerInvoiceDraftVat, ar/quoteEditLines, and through it the recurring invoice pages).
  * Split from itemEditLines (which reads the database) so a page can import the same rule.
  *
+ * Quantity and price are compared as EXACT decimals rounded the way they are stored (price to the cent, quantity to four
+ * places, half away from zero: shared/functionalAmounts, the arithmetic the pricing uses), never by float formatting:
+ * (1.005).toFixed(2) is "1.00" while the price stores as 1.01. A value that is not a number keys as such and matches no
+ * number.
+ *
  * Pure: safe in a client bundle.
  */
+import { parseDecimal, roundTo } from '../shared/functionalAmounts';
+
+function exact(value: unknown, places: number): string {
+  const n = typeof value === 'number' || (typeof value === 'string' && value.trim() !== '') ? Number(value) : Number.NaN;
+  if (!Number.isFinite(n)) return 'NaN';
+  const d = roundTo(parseDecimal(n), places);
+  return String(d.digits * 10n ** BigInt(places - d.scale));
+}
+
 export const identicalLineKey = (description: string, quantity: unknown, unitPrice: unknown): string =>
-  JSON.stringify([description, Number(quantity).toFixed(4), Number(unitPrice).toFixed(2)]);
+  JSON.stringify([description, exact(quantity, 4), exact(unitPrice, 2)]);
