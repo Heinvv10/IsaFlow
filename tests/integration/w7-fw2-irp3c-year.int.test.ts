@@ -138,11 +138,13 @@ describe('FW2: an IRP3(c) tax year on weekly and fortnightly runs', () => {
       const absent = await calc(await week('2026-05-10'));
       await c.query('DELETE FROM payroll_run_lines WHERE run_id = $1 AND employee_id = $2', [absent, big]);
       const moved = await calc(await week('2026-05-17', '2026-05-24')); // slot 13
-      const next = await calc(await week('2026-05-24', '2026-05-31')); // slot 14
-      return [await lineOf(moved, big), await lineOf(next, big), await lineOf(moved, young)];
+      const next = await calc(await week('2026-05-24', '2026-06-07')); // slot 15: each employee's own line in slot 13 decides
+      return [await lineOf(moved, big), await lineOf(moved, young), await lineOf(next, big), await lineOf(next, young)];
     });
     // big: slots 11 and 12 stay uncovered. young, R1 000 a month: C(13) - C(11) = 3 000.00 - 2 538.46.
-    expect(got).toEqual([{ paye: 576.92, slots: [13] }, { paye: 576.92, slots: [14] }, { paye: 461.54, slots: [12, 13] }]);
+    expect(got.slice(0, 2)).toEqual([{ paye: 576.92, slots: [13] }, { paye: 461.54, slots: [12, 13] }]);
+    // C(15) - C(13): 8 653.85 - 7 500.00, and 3 461.54 - 3 000.00.
+    expect(got.slice(2)).toEqual([{ paye: 1153.85, slots: [14, 15] }, { paye: 461.54, slots: [14, 15] }]);
   }, 120_000);
 
   it('a cancelled run frees its slots', async () => {
