@@ -15,7 +15,8 @@
  *    over 52 slots; the pay date is the run's run_date (paid Monday 15 June for the week to 12 June: slot 16,
  *    C(16) - C(15) = 9 230.77 - 8 653.85 = 576.92; the period's last day would give slot 15, 576.93); tenant B
  *    fortnightly, R5 000 a month, paid 16 August (slot 13 of 26): C(13) - C(12) = 30 000 - 27 692.31 = 2 307.69. Each
- *    line warns DIRECTIVE_FIXED_AMOUNT_PER_PERIOD naming its slot.
+ *    line warns DIRECTIVE_FIXED_AMOUNT_PER_PERIOD naming its slot;
+ *  - a 3801 loan benefit already on a weekly employee is refused at calculate with loans (Hein ruling C), before any line.
  * Each case runs in its own transaction and rolls back (w6-fqb1.helpers twoRunsInMonth).
  */
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -140,5 +141,21 @@ describe('FW2: an IRP3(b) directive on weekly and fortnightly lines', () => {
     expect(got.a.perPeriod).toContain('pay-day slot 16 carries R');
     expect([got.b.applied, got.b.paye]).toEqual([got.idB, 2307.69]);
     expect(got.b.perPeriod).toContain('pay-day slot 13 carries R');
+  });
+
+  it('a 3801 row already on a weekly employee: calculate refuses, naming the employee, and writes no line (ruling C)', async () => {
+    const got = await twoRunsInMonth(pool, A, async (cl) => { c = cl; }, async () => {
+      const a = await seedWeekly(c, A);
+      const benefit = String((await c.query(
+        `INSERT INTO payroll_components (company_id, name, sars_source_code, component_type) VALUES ($1, 'Loan benefit', '3801', 'earning') RETURNING id`,
+        [A.company])).rows[0].id);
+      await c.query(`INSERT INTO payroll_employee_components (employee_id, component_id, amount, effective_from) VALUES ($1, $2, 100, '2026-06-01')`, [a.big, benefit]);
+      const run = await weeklyRun(c, A, ['2026-06-06', '2026-06-12']);
+      const calc = await calculatePayrollRun(run, A.company).then(() => null, (e: unknown) => e as { code?: string; status?: number; message: string });
+      return { calc, lines: Number((await c.query('SELECT COUNT(*) FROM payroll_run_lines WHERE run_id = $1', [run])).rows[0].count) };
+    });
+    expect(got.calc).toMatchObject({ code: 'PAY_FREQUENCY_REFUSED', status: 400 });
+    expect(got.calc?.message).toContain("employees FQC-BIG have a 3801 low-interest loan benefit component, and loans aren't supported for weekly or fortnightly pay yet");
+    expect(got.lines).toBe(0);
   });
 });
