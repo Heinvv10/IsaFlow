@@ -188,6 +188,13 @@ describeIfDisposable('per-line VAT on sales orders', () => {
       { customer_id: f.fx.customerId, order_date: '2026-11-11', items: [{ description: 'Hours', quantity: 0.33, unit_price: 300, vat_type: 'standard' }] }, f.fx.userId));
     const [line] = (await sql`SELECT quantity::FLOAT8 AS q, line_total::FLOAT8 AS net FROM customer_sales_order_items WHERE sales_order_id = ${o.id}::UUID`) as { q: number; net: number }[];
     expect(line).toEqual({ q: 0.33, net: 99 });
+    // The same on a LEGACY (untyped) line: an edit to 0.33 is a change, not the stored line kept.
+    await sql`UPDATE customer_sales_order_items SET quantity = 0.3333, line_total = 99.99, vat_type = NULL, tax_amount = NULL, tax_rate = 15 WHERE sales_order_id = ${o.id}::UUID`;
+    await sql`UPDATE customer_sales_orders SET amounts_are = NULL, subtotal = 99.99, tax_amount = 15, total_amount = 114.99 WHERE id = ${o.id}::UUID`;
+    await inTx(f.fx, () => updateSalesOrder(f.fx.companyId, o.id,
+      { customer_id: f.fx.customerId, order_date: '2026-11-11', items: [{ description: 'Hours', quantity: 0.33, unit_price: 300 }] }, f.fx.userId));
+    const [legacy] = (await sql`SELECT quantity::FLOAT8 AS q FROM customer_sales_order_items WHERE sales_order_id = ${o.id}::UUID`) as { q: number }[];
+    expect(legacy).toEqual({ q: 0.33 });
   });
 
   it('another company\'s order is not read', async () => {
