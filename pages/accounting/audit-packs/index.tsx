@@ -129,7 +129,7 @@ export default function AuditTrailPage() {
 
         <div className="px-6 py-6">
           <AuditSnapshotsPanel onPackBuilt={() => void load()} notify={showToast} />
-          <div className="bg-[var(--ff-canvas-mid)] border border-[rgba(255,255,255,0.08)] rounded-xl overflow-hidden">
+          <div className="bg-[var(--ff-canvas-mid)] border border-[rgba(255,255,255,0.08)] rounded-xl overflow-hidden max-lg:overflow-x-auto">
             {loading ? (
               <div className="flex items-center justify-center py-16">
                 <Loader2 className="h-6 w-6 animate-spin text-teal-500" />

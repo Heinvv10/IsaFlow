@@ -212,7 +212,7 @@ export default function BatchPaymentDetailPage() {
               </div>
 
               {/* Constituent Payments */}
-              <div className="bg-[var(--ff-bg-secondary)] rounded-lg border border-[var(--ff-border-light)] overflow-hidden">
+              <div className="bg-[var(--ff-bg-secondary)] rounded-lg border border-[var(--ff-border-light)] overflow-hidden max-lg:overflow-x-auto">
                 <div className="px-4 py-3 border-b border-[var(--ff-border-light)]">
                   <h3 className="text-sm font-medium text-[var(--ff-text-primary)]">Payments in this Batch</h3>
                 </div>

@@ -178,7 +178,7 @@ export default function AdminSarsCodesPage() {
             <Loader2 className="h-8 w-8 animate-spin text-teal-500" />
           </div>
         ) : (
-          <div className="rounded-lg border border-[var(--ff-border-primary)] bg-[var(--ff-surface-primary)] overflow-hidden">
+          <div className="rounded-lg border border-[var(--ff-border-primary)] bg-[var(--ff-surface-primary)] overflow-hidden max-lg:overflow-x-auto">
             <table className="w-full text-sm">
               <thead>
                 <tr className="border-b border-[var(--ff-border-primary)] bg-[var(--ff-bg-secondary)] text-left">

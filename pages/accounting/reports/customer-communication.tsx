@@ -205,7 +205,7 @@ export default function CustomerCommunicationReport() {
             </div>
           ) : (
             <>
-              <div className="border border-[var(--ff-border-light)] rounded-lg overflow-hidden">
+              <div className="border border-[var(--ff-border-light)] rounded-lg overflow-hidden max-lg:overflow-x-auto">
                 <table className="w-full text-sm">
                   <thead>
                     <tr className="bg-[var(--ff-bg-tertiary)] border-b border-[var(--ff-border-light)]">

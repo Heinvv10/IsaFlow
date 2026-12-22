@@ -82,7 +82,7 @@ export function MergeDialog({ state, onConfirm, onClose }: Props) {
 
           {/* Field comparison */}
           {fields.length > 0 && (
-            <div className="rounded-lg border border-[var(--ff-border)] overflow-hidden">
+            <div className="rounded-lg border border-[var(--ff-border)] overflow-hidden max-lg:overflow-x-auto">
               <table className="w-full text-xs">
                 <thead className="bg-[var(--ff-bg-secondary)]">
                   <tr>

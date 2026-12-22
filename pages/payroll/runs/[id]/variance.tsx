@@ -235,7 +235,7 @@ export default function PayrollRunVariancePage() {
           </div>
 
           {/* Per-employee table */}
-          <div className="rounded-lg border border-[var(--ff-border-primary)] bg-[var(--ff-surface-primary)] overflow-hidden">
+          <div className="rounded-lg border border-[var(--ff-border-primary)] bg-[var(--ff-surface-primary)] overflow-hidden max-lg:overflow-x-auto">
             {visible.length === 0 ? (
               <div className="px-4 py-12 text-center text-sm text-[var(--ff-text-tertiary)]">
                 {showOnly === 'flagged' ? 'No flagged employees — every change is below 20%.' : 'No employee lines.'}

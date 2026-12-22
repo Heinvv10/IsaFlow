@@ -180,7 +180,7 @@ export default function PracticeTasksPage() {
               <p className="text-sm text-[var(--ff-text-tertiary)] mt-1">Use the form below to add a task</p>
             </div>
           ) : (
-            <div className="rounded-lg border border-[var(--ff-border-primary)] overflow-hidden bg-[var(--ff-surface-primary)] mb-24">
+            <div className="rounded-lg border border-[var(--ff-border-primary)] overflow-hidden max-lg:overflow-x-auto bg-[var(--ff-surface-primary)] mb-24">
               <table className="w-full text-sm">
                 <thead>
                   <tr className="border-b border-[var(--ff-border-primary)] bg-[var(--ff-bg-secondary)]">

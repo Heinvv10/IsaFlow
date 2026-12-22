@@ -259,7 +259,7 @@ export default function SageMigrationPage() {
                     </div>
 
                     {comparison.differences.length > 0 && (
-                      <div className="rounded-lg border border-[var(--ff-border-light)] overflow-hidden">
+                      <div className="rounded-lg border border-[var(--ff-border-light)] overflow-hidden max-lg:overflow-x-auto">
                         <table className="w-full text-sm">
                           <thead>
                             <tr className="border-b border-[var(--ff-border-light)] bg-[var(--ff-bg-primary)]">

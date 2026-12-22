@@ -15,6 +15,7 @@ import { rig, type Route } from './brkr.helpers';
 import { approvedOverPayday } from './w6-oc.helpers';
 import offCycle from '../../pages/api/payroll/runs/off-cycle';
 import { offCycleRaiseRefusal } from '@/modules/accounting/services/payroll/payrollOffCycleCorrection';
+import { useHeaderWriter } from './helpers/headerWriterRole';
 
 vi.useFakeTimers({ now: new Date('2026-11-17T21:15:00Z'), shouldAdvanceTime: true, toFake: ['Date'] });
 
@@ -66,11 +67,12 @@ function libpqEnv(): NodeJS.ProcessEnv {
 const ran: string[][] = [];
 const run = (file: string, args: string[], opts: Parameters<typeof execFileSync>[2]) => { ran.push([file, ...args]); return execFileSync(file, args, opts); };
 
-async function asApp(text: string, params: unknown[] = []): Promise<unknown[]> {
+// Below the service, as app_user + the writes AD2 (1066) revoked from it (helpers/headerWriterRole.ts), or as app_user.
+async function asApp(text: string, params: unknown[] = [], role: 'writer' | 'app_user' = 'writer'): Promise<unknown[]> {
   const c = await a.pool.connect();
   try {
     await c.query('BEGIN');
-    await c.query('SET LOCAL ROLE app_user');
+    await (role === 'writer' ? useHeaderWriter(c) : c.query('SET LOCAL ROLE app_user'));
     await c.query("SELECT set_config('request.jwt.claims', $1, true)", [JSON.stringify({ sub: a.admin, role: 'authenticated', aal: 'aal2' })]);
     await c.query("SELECT set_config('app.current_company_id', $1, true)", [a.company]);
     const r = await c.query(text, params);
@@ -121,6 +123,7 @@ describe('the approval history is never removed or invented below the service', 
     const h = (await a.pool.query('SELECT approval_history::text AS hist, reopened_at, created_by FROM payroll_run_headers WHERE id = $1', [id])).rows[0];
 
     // (i) As app_user: no delete of a run approved before; no insert carrying history or a final status.
+    await expect(asApp('DELETE FROM payroll_run_headers WHERE id = $1', [id], 'app_user')).rejects.toMatchObject({ code: '42501' }); // AD2
     await expect(asApp('DELETE FROM payroll_run_headers WHERE id = $1', [id]))
       .rejects.toThrow(/a pay run that was approved before is not deleted; cancel it instead/);
     const reinsert = (status: string, hist: string | null) => asApp(`INSERT INTO payroll_run_headers (company_id, period_month, period_year,

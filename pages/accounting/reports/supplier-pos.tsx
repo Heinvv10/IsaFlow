@@ -111,7 +111,7 @@ function SupplierGroup({ group }: { group: SupplierPoGroup }) {
   const [open, setOpen] = useState(true);
 
   return (
-    <div className="border border-[var(--ff-border-light)] rounded-lg overflow-hidden mb-4">
+    <div className="border border-[var(--ff-border-light)] rounded-lg overflow-hidden max-lg:overflow-x-auto mb-4">
       <button
         onClick={() => setOpen(o => !o)}
         className="w-full flex items-center justify-between px-4 py-3 bg-[var(--ff-bg-secondary)] hover:bg-[var(--ff-bg-tertiary)] transition-colors"

@@ -403,7 +403,7 @@ export default function PurchaseOrderDetailPage() {
 
               {/* Line Items */}
               {po.items && po.items.length > 0 && (
-                <div className="bg-[var(--ff-bg-secondary)] rounded-lg border border-[var(--ff-border-light)] overflow-hidden">
+                <div className="bg-[var(--ff-bg-secondary)] rounded-lg border border-[var(--ff-border-light)] overflow-hidden max-lg:overflow-x-auto">
                   <div className="px-5 py-3 border-b border-[var(--ff-border-light)]">
                     <h3 className="text-sm font-semibold text-[var(--ff-text-primary)]">Line Items</h3>
                   </div>
