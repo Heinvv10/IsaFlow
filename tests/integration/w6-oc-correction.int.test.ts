@@ -17,6 +17,7 @@ import { rig, type Route } from './brkr.helpers';
 import { request, response } from './mfa-impersonation-postgres.helpers';
 import offCycle from '../../pages/api/payroll/runs/off-cycle';
 import amounts from '../../pages/api/payroll/runs/[id]/off-cycle-amounts';
+import { useHeaderWriter } from './helpers/headerWriterRole';
 
 // 23:15 SAST on 17 November: the minted sessions stay valid across the move to the 18th below.
 vi.useFakeTimers({ now: new Date('2026-11-17T21:15:00Z'), shouldAdvanceTime: true, toFake: ['Date'] });
@@ -33,12 +34,16 @@ const patch = async (id: string, body: Record<string, unknown>) =>
   a.call(amounts as Route, 'PATCH', `/api/payroll/runs/${id}/off-cycle-amounts`, id, {
     body: { expectedAmount: await storedAmount(id, body.employeeId), ...body },
   });
-/** A statement as app_user in this company (a write below the service, as the breaker's repro makes it). */
+/**
+ * A statement as app_user in this company (a write below the service, as the breaker's repro makes it). Since AD2 (1066)
+ * app_user itself writes no status, so it runs as HEADER_WRITER: app_user plus what 1066 revoked
+ * (helpers/headerWriterRole.ts); the snapshot rules below still bind any writer that holds those privileges.
+ */
 async function asApp(text: string, params: unknown[] = []): Promise<void> {
   const c = await a.pool.connect();
   try {
     await c.query('BEGIN');
-    await c.query('SET LOCAL ROLE app_user');
+    await useHeaderWriter(c);
     await c.query("SELECT set_config('request.jwt.claims', $1, true)", [JSON.stringify({ sub: a.admin, role: 'authenticated', aal: 'aal2' })]);
     await c.query("SELECT set_config('app.current_company_id', $1, true)", [a.company]);
     await c.query(text, params);
@@ -187,6 +192,11 @@ describe('correcting a paid, over-paid bonus run', () => {
     expect((await a.header(run)).status).toBe('calculated');
     // Review #1679b: app_user flips the status approved -> calculated over the raised lines to refresh the snapshot.
     // The snapshot never rises (LEAST of old and new), so it stays at R5 000 and approval still refuses R80 000.
+    const own = await a.pool.connect(); // app_user itself: no UPDATE of status since AD2 (1066); asApp's writer meets the trigger
+    try {
+      await own.query('BEGIN; SET LOCAL ROLE app_user');
+      await expect(own.query("UPDATE payroll_run_headers SET status = 'approved' WHERE id = $1", [run])).rejects.toMatchObject({ code: '42501' });
+    } finally { await own.query('ROLLBACK'); own.release(); }
     for (const status of ['approved', 'calculated']) await asApp(`UPDATE payroll_run_headers SET status = $2 WHERE id = $1`, [run, status]);
     expect((await a.pool.query('SELECT off_cycle_paid_gross AS s FROM payroll_run_headers WHERE id = $1', [run])).rows[0].s).toEqual({ [mid]: 5_000 });
     const flipped = await a.api.approve(run);

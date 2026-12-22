@@ -14,6 +14,7 @@
  */
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { Pool, type PoolClient } from 'pg';
+import { useHeaderWriter } from './helpers/headerWriterRole';
 
 const su = new Pool({ connectionString: process.env.DATABASE_URL, max: 2 });
 const A = crypto.randomUUID();
@@ -188,8 +189,10 @@ describe('RLS-L: tenant A cannot reach tenant B\'s lines', () => {
       expect(await ids(c, 'id = ANY($1)', [[LA, LB]])).toEqual([LA, LB].sort()));
   });
 
-  it('deleting a header as app_user still cascades to its lines', async () => {
+  it('deleting a header still cascades to its lines (app_user itself may not delete one since AD2, 1066)', async () => {
+    await expect(asA((c) => c.query('DELETE FROM payroll_run_headers WHERE id = $1', [HA]))).rejects.toMatchObject({ code: '42501' });
     await asA(async (c) => {
+      await useHeaderWriter(c); // app_user's rights and policies plus the DELETE (headerWriterRole.ts)
       expect((await c.query('DELETE FROM payroll_run_headers WHERE id = $1', [HA])).rowCount).toBe(1);
       await c.query('RESET ROLE');
       expect((await c.query('SELECT count(*)::int AS n FROM payroll_run_lines WHERE run_id = $1', [HA])).rows[0].n).toBe(0);
