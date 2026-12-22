@@ -39,16 +39,16 @@ export const AP_AR_SITES: Readonly<Record<string, Readonly<Record<number, string
     208: "status, reference, created_by,",
   },
   "src/modules/accounting/services/ap/provisionalInvoiceSettlement.ts": {
-    111: "created_by, approved_by, approved_at, processed_at",
+    109: "created_by, approved_by, approved_at, processed_at",
   },
   "src/modules/accounting/services/ap/purchaseOrderBillLink.ts": {
     73: "company_id, purchase_order_id, supplier_invoice_id, amount, source, external_system, external_ref, created_by",
   },
   "src/modules/accounting/services/ap/supplierAutoAllocate.ts": {
-    146: "created_by, approved_by, approved_at, processed_at",
+    141: "created_by, approved_by, approved_at, processed_at",
   },
   "src/modules/accounting/services/ap/supplierBankPaymentService.ts": {
-    250: "created_by, approved_by, approved_at, processed_at",
+    244: "created_by, approved_by, approved_at, processed_at",
   },
   "src/modules/accounting/services/ap/supplierInvoiceQueryService.ts": {
     78: "si.notes, si.created_by, si.approved_by, si.approved_at,",
@@ -67,7 +67,7 @@ export const AP_AR_SITES: Readonly<Record<string, Readonly<Record<number, string
     218: "bank_account_id, reference, description, created_by",
   },
   "src/modules/accounting/services/ap/supplierRefundDocument.ts": {
-    231: "created_by, approved_by, approved_at, processed_at",
+    227: "created_by, approved_by, approved_at, processed_at",
   },
   "src/modules/accounting/services/ar/creditNoteApproveService.ts": {
     242: "UPDATE credit_notes SET status = ${finalStatus}, approved_by = ${userId},",
@@ -101,7 +101,7 @@ export const AP_AR_SITES: Readonly<Record<string, Readonly<Record<number, string
     210: "confirmedBy: row.confirmed_by ? String(row.confirmed_by) : undefined,",
   },
   "src/modules/accounting/services/ar/customerRefundDocument.ts": {
-    159: "gl_journal_entry_id, created_by, confirmed_by, confirmed_at",
+    155: "gl_journal_entry_id, created_by, confirmed_by, confirmed_at",
   },
   "src/modules/accounting/services/ar/gatewayInvoiceReceiptService.ts": {
     75: "created_by: string;",

@@ -26,6 +26,7 @@ import { stampUpstreamAuthors } from '@/modules/accounting/services/ar/customerI
 import { settleUnattendedJournal } from '@/modules/accounting/services/gl/manualJournalApproval';
 import { templateAuthors } from '@/modules/accounting/services/gl/manualJournalAuthors';
 import { duplicatePracticeEntry } from '@/modules/accounting/services/practice/practiceTimeEntryWorkflow';
+import { updatePracticeEntry } from '@/modules/accounting/services/practice/practiceTimeEntryService';
 import { rig } from './brkr.helpers';
 
 let r: Awaited<ReturnType<typeof rig>>;
@@ -183,6 +184,9 @@ describe.each(SCHEMAS)('AAb breaker (%s)', (schema) => {
       await c.query("INSERT INTO users(id,email,role,is_active) VALUES($1,$2,'admin',true)", [bot, `${copier}-bot@example.invalid`]);
       const botCopy = await duplicatePracticeEntry(r.company, src, '2026-01-08', bot);
       expect(await authorsOf('time_entries', botCopy.id)).toEqual([editor, bot.toLowerCase()]);
+      // The same account changing the hours of someone else's entry.
+      await updatePracticeEntry(r.company, src, { hours: 3 }, bot);
+      expect(await authorsOf('time_entries', src)).toEqual([editor, bot.toLowerCase()]);
     });
   });
 });
