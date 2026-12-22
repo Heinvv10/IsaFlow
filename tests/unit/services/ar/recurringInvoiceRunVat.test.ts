@@ -77,10 +77,13 @@ describe('recurringRunVat', () => {
   });
 
   it.each([
-    ['the header subtotal', { subtotal: 101, tax: 15, total: 116 }, [std(100, 100, 15)]],
+    ['the header subtotal (its tax and total right)', { subtotal: 101, tax: 15, total: 115 }, [std(100, 100, 15)]],
     ['the header tax', { subtotal: 100, tax: 16, total: 116 }, [std(100, 100, 15)]],
     ['the header total', { subtotal: 100, tax: 15, total: 116 }, [std(100, 100, 15)]],
     ['a line price edited without its figures', { subtotal: 100, tax: 15, total: 115 }, [std(120, 100, 15)]],
+    ['an exempt line price edited without its figures (no VAT to tell)', { subtotal: 30, tax: 0, total: 30, rate: 0 },
+      [t({ description: 'Rent', unitPrice: 50, vatType: 'exempt', amount: 30, taxAmount: 0, taxRate: 0 })]],
+    ['a line price edited after a rate change', { subtotal: 100, tax: 14, total: 114, rate: 14 }, [std(120, 100, 14, { taxRate: 14 })]],
     ['a line VAT edited at the same rate', { subtotal: 100, tax: 16, total: 116 }, [std(100, 100, 16)]],
     ['an inclusive line gross edited', { subtotal: 86.96, tax: 13.04, total: 100, mode: 'inclusive' }, [std(90, 86.96, 13.04)]],
   ])('refuses a typed template whose stored figures disagree: %s', async (_name, head, lines) => {
