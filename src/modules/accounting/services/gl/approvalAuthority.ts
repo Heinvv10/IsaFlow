@@ -125,7 +125,8 @@ export async function assertMayDecide(
                    WHERE ae.company_id = ar.company_id AND ae.document_type = ar.document_type) AS enforced
     FROM approval_requests ar
     LEFT JOIN approval_rules rl ON rl.id = ar.rule_id AND rl.company_id = ${companyId}
-    LEFT JOIN company_users cu ON cu.company_id = ${companyId} AND lower(cu.user_id) = ${decidedBy}
+    -- The session's own membership, exactly: an id differing only in case is another user (1065).
+    LEFT JOIN company_users cu ON cu.company_id = ${companyId} AND cu.user_id = auth.uid()
     WHERE ar.id = ${requestId}::UUID AND ar.company_id = ${companyId} AND ar.status = 'pending'
   `) as Record<string, unknown>[];
 

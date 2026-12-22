@@ -83,7 +83,10 @@ describe('1065: the actor and author columns are TEXT', () => {
     for (const r of rows) {
       const isArray = ARRAY_COLUMNS.some(([t, c]) => t === r.table_name && c === r.column_name);
       expect(r.udt_name, `${r.table_name}.${r.column_name}`).toBe(isArray ? '_text' : 'text');
-      if (r.column_default !== null) expect(r.column_default, `${r.table_name}.${r.column_name}`).toBe("'{}'::text[]");
+      // Every array keeps its '{}' default, except the two that never had one; a missing default is a failure.
+      const bare = !isArray || ['gl_accounts.bank_details_setters', 'approval_requests.content_authors']
+        .includes(`${r.table_name}.${r.column_name}`);
+      expect(r.column_default, `${r.table_name}.${r.column_name}`).toBe(bare ? null : "'{}'::text[]");
     }
   });
 

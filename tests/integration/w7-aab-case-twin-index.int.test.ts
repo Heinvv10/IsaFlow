@@ -1,13 +1,13 @@
 /**
  * Wave 7 AAb (migration 1065): the case-twin class closed structurally. company_users gains a unique index on
  * (company_id, lower(user_id)), so one person holds one membership per company whatever the case of the id, and every
- * approval lookup that matches company_users by lower(user_id) finds at most one row.
+ * lookup of another person by lower(user_id) finds at most one row.
  *
  *  1. A second membership differing only in case is refused by the index (23505).
  *  2. The migration's own index section halts, naming the rows, when twins already exist (replayed from the 1065 file
  *     on a database whose index is dropped and twins seeded, inside a rolled-back transaction).
- *  3. Defence in depth behind the index: approval_request_assert_write_role reads the role INTO STRICT, so two
- *     matching rows (only possible with the index gone) are an error, never an arbitrary row's role.
+ *  3. Defence in depth behind the index: approval_request_assert_write_role reads the session user's own row, so with
+ *     two spellings present (only possible with the index gone) neither takes the other's role.
  */
 import { readFileSync } from 'node:fs';
 import { afterAll, describe, expect, it } from 'vitest';
@@ -93,15 +93,14 @@ describe('1065: one membership per person and company, in any case', () => {
     });
   });
 
-  it('behind the index, assert_write_role refuses to pick between two matching rows (INTO STRICT)', async () => {
+  it('behind the index, assert_write_role reads the session user\'s own row, never the other spelling\'s', async () => {
     await inCompany(async (db, c, id) => {
       await db.query(`DROP INDEX public.${INDEX}`);
       await db.query("INSERT INTO company_users (company_id, user_id, role) VALUES ($1, $2, 'viewer')", [c, id.toUpperCase()]);
-      const res = await attempt(db, 'SELECT approval_request_assert_write_role($1, $2, false)', [c, id]);
-      expect(res.code).toBe('P0003'); // too_many_rows
-      // One row: its role, as before (an owner may write).
-      await db.query('DELETE FROM company_users WHERE company_id = $1 AND user_id = $2', [c, id.toUpperCase()]);
-      expect((await attempt(db, 'SELECT approval_request_assert_write_role($1, $2, false)', [c, id.toUpperCase()])).code).toBe('ok');
+      for (const [sub, code] of [[id, 'ok'], [id.toUpperCase(), 'RA008']] as const) {
+        await db.query("SELECT set_config('request.jwt.claims', $1, true)", [JSON.stringify({ sub })]);
+        expect((await attempt(db, 'SELECT approval_request_assert_write_role($1, $2, false)', [c, sub])).code, sub).toBe(code);
+      }
     });
   });
 });

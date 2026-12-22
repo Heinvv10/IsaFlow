@@ -177,6 +177,12 @@ describe.each(SCHEMAS)('AAb breaker (%s)', (schema) => {
       expect(await authorsOf('time_entries', copy.id)).toEqual([editor, copier]);
       const own = await duplicatePracticeEntry(r.company, src, '2026-01-07', logger);
       expect(await authorsOf('time_entries', own.id)).toEqual([editor]);
+      if (!text) return;
+      // A copier whose id is not UUID-shaped (only a text[] column can hold it).
+      const bot = `Import-Bot-${copier}`;
+      await c.query("INSERT INTO users(id,email,role,is_active) VALUES($1,$2,'admin',true)", [bot, `${copier}-bot@example.invalid`]);
+      const botCopy = await duplicatePracticeEntry(r.company, src, '2026-01-08', bot);
+      expect(await authorsOf('time_entries', botCopy.id)).toEqual([editor, bot.toLowerCase()]);
     });
   });
 });

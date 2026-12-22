@@ -187,7 +187,7 @@ export async function duplicatePracticeEntry(
       ${String(src.task_description)}, ${src.notes ? String(src.notes) : null}, ${Boolean(src.billable)},
       ${appliedRate}, ${lineTotal}, ${appliedRate}, ${lineTotal},
       'recurring', 'draft', ${jobId}::UUID,
-      (SELECT CASE WHEN ${copiedBy}::UUID IS DISTINCT FROM ${String(src.user_id)}::UUID
+      (SELECT CASE WHEN lower(${copiedBy}::TEXT) IS DISTINCT FROM lower(${String(src.user_id)}::TEXT)
                    THEN approval_add_author(s.content_authors, ${copiedBy}) ELSE s.content_authors END
        FROM time_entries s WHERE s.id = ${id}::UUID AND s.company_id = ${companyId}::UUID)
     ) RETURNING *

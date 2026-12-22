@@ -125,10 +125,10 @@ describe('approval_request_decide (1050) reads the decider without case', () => 
     expect(row).toMatchObject({ status: 'approved', decided_by: u.a, requested_by: u.b });
   });
 
-  it('another owner with an upper-cased JWT subject as well still approves', async () => {
+  it('an upper-cased JWT subject is no member of the company: it decides nothing (1065)', async () => {
     const f = await pendingBill(pool, tokens, u, companies, { creator: u.m });
-    const [row] = await decide(f.c, f.requestId, up(u.a), 'approved', up(u.a));
-    expect(row).toMatchObject({ status: 'approved', decided_by: u.a });
+    expect(await decide(f.c, f.requestId, up(u.a), 'approved', up(u.a))).toEqual([]);
+    expect((await requestRow(pool, f.requestId))?.status).toBe('pending');
   });
 
   it('Q2: a sole owner, upper-cased, approves their own request and the audit row names the stored id', async () => {
@@ -167,8 +167,9 @@ describe('a case-twin membership row never lends its role (breaker round 1, Code
   it("decide: a manager beside an OWNER row under the upper-cased spelling of their id is refused as ambiguous (RA009)", async () => {
     const f = await pendingBill(pool, tokens, u, companies, { creator: u.v });
     await plantTwin(f.c, u.m, 'owner');
-    // 872's body calls 1065's assert_write_role, whose INTO STRICT refuses the two matching rows (too_many_rows).
-    expect(await outcomeUnder872(f.c, f.requestId, u.m, 'approved')).toBe('P0003');
+    // 872's body calls 1065's assert_write_role, which reads the subject's own (manager) row, never the twin's: 872
+    // then refuses on rank.
+    expect(await outcomeUnder872(f.c, f.requestId, u.m, 'approved')).toBe('RA002');
     expect(await outcome(decide(f.c, f.requestId, u.m))).toBe('RA009');
     expect(await outcome(decide(f.c, f.requestId, up(u.m)))).toBe('RA009');
     expect((await requestRow(pool, f.requestId))?.status).toBe('pending');

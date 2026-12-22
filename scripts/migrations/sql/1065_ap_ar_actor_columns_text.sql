@@ -23,9 +23,14 @@
 -- refuse an id the company holds under two spellings (RA009, 1050's check, now in rebind too). approval_request_
 -- assert_caller compares the session's subject as lowered text instead of casting it to uuid (a non-UUID subject was
 -- refused RA009 / FORGED before any write); the insert guard requires requested_by = lower(subject) exactly. The twin
--- refusal counts memberships lowering to the id (two or more), so a sole member stored with an upper-case letter acts;
--- assert_write_role, approval_company_other_members (a definer, re-registered) and approval_roster_snapshot find the
--- member by lower() on both sides. 876's verification guard and 881's switch-on baseline match a setter by lower().
+-- refusal counts memberships lowering to the id (two or more).
+-- THE MEMBER ACTING is company_users.user_id = auth.uid(), exactly: caller_sees, assert_write_role,
+-- approval_company_other_members (a definer, re-registered), approval_roster_snapshot and decide. So a sole member
+-- stored with an upper-case letter acts, and a user whose id differs from a member's only in case is not that member.
+-- Case is folded only to compare people (requester, past requesters, authors, setters). decide writes the member's
+-- stored id to audit_log (which references users.id), and refuses an approval of a customer invoice or manual journal
+-- by an id that is not UUID-shaped (see there). 876's verification guard and 881's switch-on baseline match a setter
+-- by lower(). approval_list_member_name (new) names the lower-case requester / decider of a mixed-case member.
 -- company_users gains a unique index on (company_id, lower(user_id)) (the migration halts first if twins exist), and
 -- approval_add_author(text[], text) appends an id lowered, so author and setter arrays hold one spelling per person.
 --
@@ -173,10 +178,12 @@ CREATE OR REPLACE FUNCTION public.approval_add_author(p_authors pg_catalog.text[
  IMMUTABLE
  SET search_path TO 'pg_catalog', 'public', 'pg_temp'
 AS $$
+  -- NULL elements are dropped: the author unions below test `<> ALL (base)`, which one NULL element turns UNKNOWN for
+  -- every other author, silently leaving them out.
   SELECT CASE WHEN p_user IS NULL
                 OR EXISTS (SELECT 1 FROM pg_catalog.unnest(p_authors) x WHERE pg_catalog.lower(x) = pg_catalog.lower(p_user))
-              THEN COALESCE(p_authors, '{}')
-              ELSE pg_catalog.array_append(COALESCE(p_authors, '{}'), pg_catalog.lower(p_user)) END
+              THEN pg_catalog.array_remove(COALESCE(p_authors, '{}'), NULL)
+              ELSE pg_catalog.array_append(pg_catalog.array_remove(COALESCE(p_authors, '{}'), NULL), pg_catalog.lower(p_user)) END
 $$;
 -- The old colour's approval_add_author(col, $1::UUID) on a text[] column.
 CREATE OR REPLACE FUNCTION public.approval_add_author(p_authors pg_catalog.text[], p_user pg_catalog.uuid)
@@ -370,9 +377,19 @@ BEGIN
 END
 $$;
 
--- A member is looked up by lower() on both sides: ids are TEXT in any case, and raise / rebind / decide pass the actor
--- lowered (708's / 872's exact compare found no role, and counted the caller among the others, for a member stored
--- with an upper-case letter). A company holding one id under two spellings is refused by the writers first (RA009).
+-- The member acting is the row holding the session's own id, exactly (company_users' key, so at most one). Folding case
+-- here would hand a member's role to another user whose id differs only in case. Neither is a definer.
+CREATE OR REPLACE FUNCTION public.approval_request_caller_sees(p_company_id pg_catalog.uuid)
+ RETURNS pg_catalog.bool
+ LANGUAGE sql
+ STABLE
+ SET search_path TO 'pg_catalog', 'public', 'pg_temp'
+AS $$
+  SELECT public.approval_request_caller_bypasses() OR EXISTS (
+    SELECT 1 FROM public.company_users cu
+    WHERE cu.company_id = p_company_id AND cu.user_id = auth.uid())
+$$;
+
 CREATE OR REPLACE FUNCTION public.approval_request_assert_write_role(p_company_id pg_catalog.uuid, p_actor pg_catalog.text, p_allow_bypass pg_catalog.bool)
  RETURNS void
  LANGUAGE plpgsql
@@ -385,14 +402,8 @@ BEGIN
   IF p_allow_bypass AND public.approval_request_caller_bypasses() THEN
     RETURN;
   END IF;
-  -- STRICT (defence in depth beside the unique lower index above): two matching rows raise TOO_MANY_ROWS rather than
-  -- read an arbitrary row's role; no row is no role, refused below.
-  BEGIN
-    SELECT cu.role::pg_catalog.text INTO STRICT v_role FROM public.company_users cu
-    WHERE cu.company_id = p_company_id AND pg_catalog.lower(cu.user_id) = pg_catalog.lower(p_actor);
-  EXCEPTION WHEN no_data_found THEN
-    v_role := NULL;
-  END;
+  SELECT cu.role::pg_catalog.text INTO v_role FROM public.company_users cu
+  WHERE cu.company_id = p_company_id AND cu.user_id = auth.uid() AND pg_catalog.lower(cu.user_id) = pg_catalog.lower(p_actor);
   IF NOT public.approval_request_may_write(v_role) THEN
     RAISE EXCEPTION 'Your role (%) does not allow this action.', COALESCE(v_role, 'none') USING ERRCODE = 'RA008';
   END IF;
@@ -416,7 +427,7 @@ BEGIN
   END IF;
   IF NOT EXISTS (
     SELECT 1 FROM public.company_users cu JOIN public.users u ON u.id = cu.user_id
-    WHERE cu.company_id = p_company_id AND pg_catalog.lower(cu.user_id) = pg_catalog.lower(p_user_id)
+    WHERE cu.company_id = p_company_id AND cu.user_id = auth.uid()
   ) THEN
     RAISE EXCEPTION 'approval_company_other_members: cannot see the caller''s own membership in this company'
       USING ERRCODE = '42501';
@@ -425,7 +436,7 @@ BEGIN
     SELECT cu.user_id::pg_catalog.text, cu.role::pg_catalog.text, u.is_active, u.status::pg_catalog.text, u.suspended_at
     FROM public.company_users cu
     LEFT JOIN public.users u ON u.id = cu.user_id
-    WHERE cu.company_id = p_company_id AND pg_catalog.lower(cu.user_id) <> pg_catalog.lower(p_user_id);
+    WHERE cu.company_id = p_company_id AND cu.user_id <> auth.uid();
 END
 $$;
 
@@ -437,7 +448,8 @@ CREATE OR REPLACE FUNCTION public.approval_roster_snapshot(p_company_id pg_catal
 AS $$
   SELECT jsonb_build_object(
     'requester_role', (SELECT cu.role FROM public.company_users cu
-                       WHERE cu.company_id = p_company_id AND pg_catalog.lower(cu.user_id) = pg_catalog.lower(p_user_id)),
+                       WHERE cu.company_id = p_company_id AND cu.user_id = auth.uid()
+                         AND pg_catalog.lower(cu.user_id) = pg_catalog.lower(p_user_id)),
     'others', COALESCE((
       SELECT jsonb_agg(jsonb_build_object(
                'user_id', m.user_id, 'role', m.role, 'is_active', m.is_active,
@@ -746,6 +758,7 @@ DECLARE
   v_rule_role pg_catalog.text;
   v_demanded pg_catalog.text;
   v_decider_role pg_catalog.text;
+  v_member_id pg_catalog.text;
   v_enforced pg_catalog.bool;
   v_live_authors pg_catalog.text[];
   v_doc record;
@@ -794,10 +807,9 @@ BEGIN
     v_demanded := CASE WHEN v_row.required_role IS NOT NULL
                          AND public.approval_required_rank(v_row.required_role) > public.approval_required_rank(v_rule_role)
                        THEN v_row.required_role ELSE v_rule_role END;
-    SELECT cu.role::pg_catalog.text INTO v_decider_role
-    -- Lowered on both sides (1065): a sole member stored with an upper-case letter has a role. A case-twin pair
-    -- ('ABC...' beside 'abc...'), whose rows would both match, was refused RA009 above, so at most one row matches.
-    FROM public.company_users cu WHERE cu.company_id = p_company_id AND pg_catalog.lower(cu.user_id) = v_decided_by;
+    -- The session's own membership, exactly (1065); v_member_id is the stored id, as users.id spells it.
+    SELECT cu.role::pg_catalog.text, cu.user_id::pg_catalog.text INTO v_decider_role, v_member_id
+    FROM public.company_users cu WHERE cu.company_id = p_company_id AND cu.user_id = auth.uid();
     v_enforced := EXISTS (SELECT 1 FROM public.approval_enforcement ae
                           WHERE ae.company_id = v_row.company_id AND ae.document_type = v_row.document_type);
 
@@ -812,6 +824,15 @@ BEGIN
       ELSIF EXISTS (SELECT 1 FROM pg_catalog.unnest(v_live_authors || COALESCE(v_row.content_authors, '{}'::pg_catalog.text[])) x(id)
                    WHERE pg_catalog.lower(x.id) = v_decided_by) THEN
         RAISE EXCEPTION 'You cannot approve this request: you authored the content it covers.' USING ERRCODE = 'RA001';
+      END IF;
+      -- A customer invoice or manual journal may be minted from a template, and the previous release (this schema,
+      -- rolled back to) keeps only UUID-shaped template authors: an editor with another kind of id is then missing from
+      -- the authors, on documents that outlive the rollback. Such an id approves neither (it could approve nothing
+      -- before 1065). The pattern is that release's own filter.
+      IF v_row.document_type IN ('customer_invoice', 'manual_journal')
+         AND v_decided_by !~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' THEN
+        RAISE EXCEPTION 'This account cannot approve a customer invoice or a journal; another member must approve it.'
+          USING ERRCODE = 'RA002';
       END IF;
     END IF;
 
@@ -882,7 +903,7 @@ BEGIN
   END IF;
   IF v_is_self AND p_decision = 'approved' THEN
     INSERT INTO public.audit_log (company_id, user_id, action, entity_type, entity_id, entity_ref, changes)
-    VALUES (p_company_id, v_decided_by, 'approve', 'approval_request', v_row.id, v_row.document_reference,
+    VALUES (p_company_id, v_member_id, 'approve', 'approval_request', v_row.id, v_row.document_reference,
       pg_catalog.jsonb_build_object('fields', '[]'::pg_catalog.jsonb, 'metadata',
         pg_catalog.jsonb_build_object(
           'selfApproval', 'sole_approver', 'requiredRole', v_demanded,
@@ -895,6 +916,24 @@ BEGIN
   RETURN NEXT v_row;
 END
 $$;
+
+-- The list's requester / decider name. They are stored lower-case, and 714's definer matches a member exactly (budget
+-- controls use it as a membership test, so it is not widened): find the member's stored id first. Not a definer: it
+-- reads other members through approval_company_other_members, which answers only for the session and its company.
+CREATE OR REPLACE FUNCTION public.approval_list_member_name(p_company_id pg_catalog.uuid, p_user_id pg_catalog.text)
+ RETURNS pg_catalog.text
+ LANGUAGE sql
+ STABLE
+ SET search_path TO 'pg_catalog', 'public', 'pg_temp'
+AS $$
+  SELECT CASE WHEN p_user_id IS NULL OR auth.uid() IS NULL THEN NULL
+    ELSE public.approval_company_member_name(p_company_id,
+      CASE WHEN pg_catalog.lower(p_user_id) = pg_catalog.lower(auth.uid()) THEN auth.uid()
+           ELSE COALESCE((SELECT m.user_id FROM public.approval_company_other_members(p_company_id, auth.uid()) m
+                          WHERE pg_catalog.lower(m.user_id) = pg_catalog.lower(p_user_id)), p_user_id) END) END
+$$;
+REVOKE ALL ON FUNCTION public.approval_list_member_name(pg_catalog.uuid, pg_catalog.text) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION public.approval_list_member_name(pg_catalog.uuid, pg_catalog.text) TO app_user;
 
 INSERT INTO public.app_definer_reviews (signature, writes, body_md5)
 SELECT v.signature, v.writes, public.app_definer_hash(v.signature::pg_catalog.regprocedure)
@@ -942,7 +981,7 @@ BEGIN
       ('approval_request_decide(uuid,uuid,text,text,text,text)'), ('approval_request_raise(uuid,text,uuid,uuid,text)'),
       ('approval_request_rebind(uuid,uuid,uuid,text)'), ('approval_document_authors(uuid,text,uuid)'),
       ('approval_document_authors_pre_payroll_951(uuid,text,uuid)'), ('approval_supplier_payment_authors(uuid,uuid)'),
-      ('approval_company_other_members(uuid,text)')) AS x(sig) LOOP
+      ('approval_company_other_members(uuid,text)'), ('approval_list_member_name(uuid,text)')) AS x(sig) LOOP
     IF pg_catalog.has_function_privilege('public', d.sig, 'EXECUTE') THEN
       RAISE EXCEPTION '1065: PUBLIC can execute %', d.sig;
     END IF;
