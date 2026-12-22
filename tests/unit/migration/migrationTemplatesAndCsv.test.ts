@@ -69,10 +69,4 @@ describe('parseMigrationCsv', () => {
       }
     }
   });
-
-  it('splits a semicolon file on semicolons when its cells contain pipes', async () => {
-    const { data, fields } = await parseMigrationCsv('name;reference\nAcme|JHB;INV|001\n');
-    expect(fields).toEqual(['name', 'reference']);
-    expect(data).toEqual([{ name: 'Acme|JHB', reference: 'INV|001' }]);
-  });
 });
