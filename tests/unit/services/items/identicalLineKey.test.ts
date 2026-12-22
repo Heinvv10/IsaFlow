@@ -7,7 +7,7 @@ import { describe, expect, it } from 'vitest';
 import { identicalLineKey } from '@/modules/accounting/services/items/identicalLineKey';
 import { matchQuoteLines, type StoredQuoteVatLine } from '@/modules/accounting/services/ar/quoteEditLines';
 
-const k = (q: unknown, p: unknown) => identicalLineKey('x', q, p);
+const k = (q: unknown, p: unknown) => identicalLineKey('x', q, p, 2);
 
 describe('identicalLineKey', () => {
   it('R1.005 stores as R1.01: not the line of R1.00 (float formatting read both as 1.00)', () => {
@@ -17,11 +17,15 @@ describe('identicalLineKey', () => {
   it('R1.004 stores as R1.00: the same line', () => {
     expect(k(1000, 1.004)).toBe(k(1000, 1));
   });
-  it('0.1 + 0.2 is 0.30; strings and numbers of one value agree; quantity to 4 places', () => {
+  it('0.1 + 0.2 is 0.30; strings and numbers of one value agree', () => {
     expect(k(1, 0.1 + 0.2)).toBe(k(1, 0.3));
     expect(k('2', '10.50')).toBe(k(2, 10.5));
-    expect(k(1.00005, 1)).toBe(k(1.0001, 1));
-    expect(k(1.00004, 1)).toBe(k(1, 1));
+  });
+  it('quantity is rounded as the caller stores it: two places (quotes, orders, invoices, POs), four (bills)', () => {
+    expect(k(1.005, 1)).toBe(k(1.01, 1));
+    expect(identicalLineKey('x', 1.005, 1, 4)).not.toBe(identicalLineKey('x', 1.01, 1, 4));
+    expect(identicalLineKey('x', 1.00005, 1, 4)).toBe(identicalLineKey('x', 1.0001, 1, 4));
+    expect(identicalLineKey('x', 1.00004, 1, 4)).toBe(identicalLineKey('x', 1, 1, 4));
   });
   it('a value that is not a number never matches a number', () => {
     expect(k(1, 'abc')).not.toBe(k(1, 0));
@@ -33,7 +37,9 @@ describe('quoteEditLines (quotes, sales orders, recurring templates) through the
   const stored = (id: string, description: string): StoredQuoteVatLine => ({
     id, description, quantity: 1, unitPrice: 1, taxRate: 15, amount: 1, taxAmount: 0.15, vatType: 'standard',
   });
-  it('a line resent at R1.005 is a change (it stores R1.01); at R1.004 it is the same line', () => {
+  it('a quantity resent as 1.005 is the stored 1.01 (two places); a price of R1.005 is a change, R1.004 the same line', () => {
+    const q = matchQuoteLines([{ description: 'Widget', quantity: 1.005, unitPrice: 1 }], [{ ...stored('s1', 'Widget'), quantity: 1.01 }], '2026-11-11');
+    expect(q.matches[0]?.identical).toBe(true);
     const m = matchQuoteLines([{ description: 'Widget', quantity: 1, unitPrice: 1.005 }, { description: 'Other', quantity: 1, unitPrice: 1.004 }],
       [stored('s1', 'Widget'), stored('s3', 'Other')], '2026-11-11');
     expect(m.matches.map((x) => x?.identical)).toEqual([false, true]);

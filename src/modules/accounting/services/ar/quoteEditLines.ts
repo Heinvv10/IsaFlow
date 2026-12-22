@@ -114,7 +114,7 @@ const hasId = (l: SentQuoteLine) => l.id !== undefined && l.id !== null && l.id 
 export const normalItem = (v: unknown): string | null => (typeof v === 'string' && v !== '' ? v.toLowerCase() : null);
 const itemOf = (l: SentQuoteLine): string | null => normalItem(l.itemId);
 const sameItem = (l: SentQuoteLine, s: StoredQuoteVatLine) => itemOf(l) !== null && !!s.itemId && itemOf(l) === s.itemId.toLowerCase();
-const key = (l: { description: string; quantity: unknown; unitPrice: unknown }) => identicalLineKey(descOf(l.description), l.quantity, l.unitPrice);
+const key = (l: { description: string; quantity: unknown; unitPrice: unknown }) => identicalLineKey(descOf(l.description), l.quantity, l.unitPrice, 2);
 /**
  * Whether the item a sent line names is not the stored line's: another item, one added where it had none, or one
  * removed (`itemId` null or ''). An `itemId` left out keeps the stored item (quoteLineTax.lineRefs writes the matched

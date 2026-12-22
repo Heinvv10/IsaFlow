@@ -56,6 +56,13 @@ describe('resolveEditLineItems', () => {
     expect(same).toMatchObject({ itemId: ITEM_A });
   });
 
+  it('the quantity is keyed as the caller stores it: 1.005 is the stored 1.01 on a two-place line, not on a bill\'s four-place line', async () => {
+    const two = await resolveEditLineItems(COMPANY, 'sales', [line({ quantity: 1.005, unitPrice: 1 })], [stored(ITEM_A, 'Fibre', 1.01, 1)], label);
+    expect(two[0]).toMatchObject({ itemId: ITEM_A });
+    const four = await resolveEditLineItems(COMPANY, 'purchase', [line({ quantity: 1.005, unitPrice: 1 })], [stored(ITEM_A, 'Fibre', 1.01, 1)], label, { quantityPlaces: 4 });
+    expect(four[0]!.itemId ?? null).toBeNull();
+  });
+
   it('the account the line names itself wins', async () => {
     const [l] = await resolveEditLineItems(COMPANY, 'sales', [line({ itemId: ITEM_A, glAccountId: OWN })], [], label);
     expect(l!.glAccountId).toBe(OWN);
