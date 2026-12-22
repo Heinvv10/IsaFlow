@@ -113,17 +113,18 @@ const walk = (dir: string): string[] => readdirSync(join(ROOT, dir)).flatMap((f)
 });
 const files = [...DIRS.flatMap(walk), ...FILES];
 
-/** The thrown names of a file: the fixed list and what it binds from a catch, a rejection handler or an 'error' listener. */
 /** `.then(`'s first argument and its comma: calls inside it nested one level. */
 const THEN_OK = '\\.then(?:\\?\\.)?(?:<[^()]*>)?\\([^,()]*(?:\\((?:[^()]|\\([^()]*\\))*\\)[^,()]*)*,\\s*';
+
+/** The thrown names of a file: the fixed list and what it binds from a catch, a rejection handler or an 'error' listener. */
 export function thrownNames(code: string): string[] {
   const names = new Set(FIXED);
-  const fn = '(?:async\\s+)?(?:function\\s*\\w*\\s*)?\\(?\\s*(\\w+)'; // `(x) =>`, `x =>`, `async (x) =>`, `function (x)`, `function f(x)`
+  const fn = '(?:async\\s+)?(?:function\\b\\s*(?:\\w+\\s*)?)?(?:\\(\\s*)?(\\w+)'; // `(x) =>`, `x =>`, `async (x) =>`, `function (x)`, `function f(x)`
   for (const re of [
     /\bcatch\s*\(\s*(\w+)/g,
     new RegExp(`\\.catch(?:\\?\\.)?(?:<[^()]*>)?\\(\\s*${fn}`, 'g'),
     new RegExp(`\\b(?:on|once|addListener|prependListener|prependOnceListener)(?:\\?\\.)?\\(\\s*['"\`](?:error|uncaughtException|unhandledRejection)['"\`]\\s*,\\s*${fn}`, 'g'),
-    new RegExp(`${THEN_OK}${fn}\\s*(?::[^()=]*)?\\)?\\s*(?::[^()={]*)?(?:=>|\\{)`, 'g'),
+    new RegExp(`${THEN_OK}${fn}\\s*(?::[^()=]*)?(?:\\)\\s*(?::\\s*\\w[^()={]*)?)?(?:=>|\\{)`, 'g'),
   ]) {
     for (const m of code.matchAll(re)) if (m[1] && !/^(?:async|function)$/.test(m[1])) names.add(m[1]);
   }
@@ -151,7 +152,7 @@ export function refused(line: string, names: string[]): string | null {
     ['a loose comparison of it', new RegExp(`\\b${T}\\s*[!=]=(?!=)\\s*(?![\\s=]|null\\b|undefined\\b)|(?<![!=])[!=]=\\s*\\(*\\s*${T}\\b`)],
     ['a computed key or index of it', new RegExp(`[\\w\\])]\\??\\.?\\[\\s*\\(*\\s*${T}\\b|\\[\\s*${T}\\s*\\]\\s*:`)],
     ['an array of it in a template', new RegExp(`\\$\\{\\s*\\[[^\\]]*\\b${T}\\b`)],
-    ['destructuring it', new RegExp(`(?:\\}\\s*|\\b(?:const|let|var)\\s*\\{[^=;]*\\}\\s*:[^=;]+)=\\s*\\(?\\s*(?:<[^()]*>\\s*)?${T}\\b(?!\\s*=)`)],
+    ['destructuring it', new RegExp(`(?:\\}\\s*|(?:^|\\b(?:const|let|var)\\s*\\{[^=;]*)\\s*\\}\\s*:(?!:)[^=;]+)=\\s*\\(?\\s*(?:<[^()]*>\\s*)?${T}\\b(?!\\s*=)`)],
     ['bracket access of it', new RegExp(`\\b${T}\\s*(?:!\\s*)?(?:as\\s${TYPE})?\\)*\\s*(?:!\\s*)?\\??\\.?\\[\\s*['"\`]`)],
     ['JSON.stringify of it', new RegExp(`JSON\\.stringify\\(\\s*\\(*\\s*(?:<[^()]*>\\s*)?${T}\\b`)],
     ['Reflect.get of it', new RegExp(`Reflect\\.get\\(\\s*\\(?\\s*${T}\\b`)],
@@ -222,18 +223,20 @@ describe('the census itself (R37-4): its forms and its comment stripping', () =>
     'const m = (<Array<Error>>err).message;', "const m = `${err ?? 'x'}`;", "const m = (err as string) + 'x';", 'const m = JSON.stringify(<any>err);',
     'const m = Object.prototype.toString.call((err));',
     "const m = (<typeof import('x')>err).message;", 'const m = (<(A | B)>err).message;', "const m = (err as (A | B))['message'];", "const m = (err!)['message'];",
-    'p.then((r) => f(g(r)), ({ message }) => message);',
+    'p.then((r) => f(g(r)), ({ message }) => message);', '}: Error = err;', '  }:   Record<string, string>   =   err;',
   ];
   for (const line of caught) it(`refuses: ${line}`, () => { expect(refused(line, names)).not.toBeNull(); });
   const allowed = ['const m = told(err);', 'throw new ConnectionLostError(err, \'no-connection\');', 'const n = items.length + 1;', 'i++;',
     'const err = snapshot(raw);', 'throw new Error(told(err));', 'if (err === noAnswer) return;', 'if (err == null) return;',
-    'p.then(({ rows }) => rows);', 'p.then((x) => f(a, ({ id }) => id));', 'const { a }: B = read(err);', 'WHERE c.id = ${componentId}::uuid AND c.company_id = e.company_id', "if (err !== 'x') return;", 'const [a, b] = [err, 1];', 'xs.push(err);', 'if (x) [lost, by] = [err, 1];', 'const ok = Number.isFinite(raw.Total);'];
+    'p.then(({ rows }) => rows);', 'p.then((x) => f(a, ({ id }) => id));', 'const { a }: B = read(err);', 'WHERE c.id = ${componentId}::uuid AND c.company_id = e.company_id', '}::uuid AND c.company_id = e.company_id', "if (err !== 'x') return;", 'const [a, b] = [err, 1];', 'xs.push(err);', 'if (x) [lost, by] = [err, 1];', 'const ok = Number.isFinite(raw.Total);'];
   for (const line of allowed) it(`lets pass: ${line}`, () => { expect(refused(line, names)).toBeNull(); });
   it('a long run of blanks (a stripped comment) costs no backtracking', () => {
-    const blanks = ' '.repeat(450);
+    const blanks = ' '.repeat(900);
     const lines = [`f(err as ${blanks} Error, 1)`, `f(err ${blanks} , 1)`, `f((err) ${blanks} , 1)`, `p.then(${blanks} ok ${blanks})`, `const { a } ${blanks} : B`];
     const cpu = process.cpuUsage(); // CPU time, not the clock: a loaded machine must not fail this
     for (const line of lines) refused(line, names);
+    thrownNames(`p.then(ok, async function ${blanks} x ${blanks} ;`);
+    thrownNames(`p.then(ok, (x ${blanks} : T ${blanks} ) ${blanks} ;`);
     expect(process.cpuUsage(cpu).user / 1000).toBeLessThan(400);
   });
   it('learns the names a file binds (R38-5): async and function handlers, double quotes, once, process events', () => {
@@ -244,6 +247,7 @@ describe('the census itself (R37-4): its forms and its comment stripping', () =>
       'p.then((r) => f(g(r)), (b5: A | B) => b5);', 'p.then(ok, (b6: Array<Error>) => b6);',
     ].join('\n'));
     for (const n of ['a1', 'a2', 'a3', 'a4', 'a5', 'a6', 'a7', 'a8', 'b1', 'b2', 'b3', 'b4', 'b5', 'b6']) expect(learnt).toContain(n);
+    expect(thrownNames('const v = c ? p.then(ok, given) : { a: 1 };')).not.toContain('given'); // a ternary, not a return type
   });
   it('a regex literal opens no comment and no string (R38-5)', () => {
     expect(stripComments('const r = /^\\/*x/; const m = String(err); // */').includes('String(err)')).toBe(true);
