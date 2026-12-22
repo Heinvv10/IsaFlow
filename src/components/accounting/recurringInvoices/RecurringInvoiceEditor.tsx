@@ -45,7 +45,7 @@ export function RecurringInvoiceEditor({ id }: { id: string }) {
   }, []);
   const { form, setForm, lines, setLines, taxMode, setTaxMode, original, version, loading, loaded, loadError, loadedDates } = useRecurringTemplateLoad(id);
   const vat = useRecurringVatLines({ clientId: form.clientId, date: form.nextRunDate, lines, setLines, taxMode, setTaxMode });
-  const built = templateLinesBody(lines, vat.mode, vat.types, form.nextRunDate, { loaded: original.current, defaultUnknown: vat.defaultUnknown });
+  const built = templateLinesBody(lines, vat.mode, vat.types, form.nextRunDate, { loaded: original.current, defaultUnknown: vat.defaultUnknown, edit: true });
   const kept = keptFigures({ loaded: original.current, lines, mode: vat.mode, types: vat.types, date: form.nextRunDate });
 
   useEffect(() => {
@@ -88,6 +88,9 @@ export function RecurringInvoiceEditor({ id }: { id: string }) {
         body: JSON.stringify(payload),
       });
       await assertOk(res, 'Could not save the recurring invoice - try again');
+      // The version this save made: a second save from this page (navigation below can fail) is based on it.
+      const saved = await res.json().catch(() => null) as { data?: { version?: unknown } } | null;
+      if (typeof saved?.data?.version === 'number') version.current = saved.data.version;
       if (!mounted.current) return;
       loadedDates.current = { nextRunDate: form.nextRunDate, endDate: form.endDate };
       try { await router.push('/accounting/recurring-invoices'); } catch (navErr) { log.warn('navigation failed', { error: navErr }, 'recurring-invoices-id'); }

@@ -90,12 +90,17 @@ describe('an edit', () => {
     expect(edit(noVatRow)).toEqual({ amountsAre: 'exclusive', lineItems: [{ description: 'Fee', quantity: 3, unitPrice: 10, lineNo: 1 }] });
   });
 
-  it('any change to an untyped template sends every type (or, not registered, taxRate 0)', () => {
+  it('any change to an untyped template sends every type (not registered: untyped, and no taxRate on an edit)', () => {
     expect(edit(legacyRow, (l) => [{ ...l[0]!, unitPrice: 900 }]).lineItems[0]!.vatType).toBe('standard');
     expect(edit(legacyRow, (l) => [{ ...l[0]!, vatType: 'exempt' }]).lineItems[0]!.vatType).toBe('exempt');
     expect(edit(legacyRow, undefined, 'inclusive').lineItems[0]!.vatType).toBe('standard');
     expect(edit(legacyRow, (l) => [...l, line('More', 1, 5, 'standard')]).lineItems.map((x) => x.vatType)).toEqual(['standard', 'standard']);
-    expect(edit(legacyRow, (l) => [{ ...l[0]!, unitPrice: 900 }], 'none')).toMatchObject({ taxRate: 0 });
+    // Not registered (as read when the page loaded): an EDIT sends no taxRate, so a registration since is judged by the
+    // server, never by a rate from a stale read; only a new template is sent with taxRate 0.
+    const changedNone = edit(legacyRow, (l) => [{ ...l[0]!, unitPrice: 900 }], 'none');
+    expect('taxRate' in changedNone).toBe(false);
+    expect(changedNone.lineItems[0]!.vatType).toBeUndefined();
+    expect(body([line('Fee', 1, 10)], 'none')).toMatchObject({ taxRate: 0 });
   });
 
   it('a TYPED template is sent with its types; left as loaded while not registered, with its stored types and mode', () => {

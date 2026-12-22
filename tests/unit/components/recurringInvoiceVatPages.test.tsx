@@ -248,4 +248,20 @@ describe('edit recurring invoice', () => {
     expect(table.textContent?.replace(/\s/g, '')).not.toContain('99.13');
     expect(screen.getByRole('region', { name: 'Invoice totals' }).textContent?.replace(/\s/g, '')).toContain('R114.00');
   });
+
+  it('two saves on one page: the second sends the version the first save returned', async () => {
+    template = { ...base, version: 4, amountsAre: 'exclusive', taxRate: 15, subtotal: 10, taxAmount: 1.5, totalAmount: 11.5,
+      lineItems: [{ description: 'Retainer', quantity: 1, unitPrice: 10, vatType: 'standard', amount: 10, taxAmount: 1.5, taxRate: 15 }] };
+    const real = vi.mocked(apiFetch).getMockImplementation()!;
+    let next = 5;
+    vi.mocked(apiFetch).mockImplementation(async (url, init) => (init?.method === 'PUT'
+      ? json({ success: true, data: { updated: true, version: next++ } }) : real(url, init)));
+    await open();
+    await submit(/Save Changes/);
+    await waitFor(() => expect(vi.mocked(apiFetch).mock.calls.filter(([, i]) => i?.method === 'PUT')).toHaveLength(1));
+    await submit(/Save Changes/);
+    await waitFor(() => expect(vi.mocked(apiFetch).mock.calls.filter(([, i]) => i?.method === 'PUT')).toHaveLength(2));
+    const versions = vi.mocked(apiFetch).mock.calls.filter(([, i]) => i?.method === 'PUT').map(([, i]) => (JSON.parse(String(i!.body)) as { version: number }).version);
+    expect(versions).toEqual([4, 5]);
+  });
 });
