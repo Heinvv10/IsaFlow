@@ -143,6 +143,7 @@ describe('FW2: an IRP3(b) directive on weekly and fortnightly lines', () => {
     });
     expect([got.a.applied, got.a.paye]).toEqual([got.id, 576.92]);
     expect(got.a.perPeriod).toContain('pay-day slot 16 carries R');
+    expect(got.a.perPeriod).not.toContain('The pay day moved'); // slot 16 is its own: placed by the pay date, not the week's end
     expect([got.b.applied, got.b.paye]).toEqual([got.idB, 2307.69]);
     expect(got.b.perPeriod).toContain('pay-day slot 13 carries R');
   });
