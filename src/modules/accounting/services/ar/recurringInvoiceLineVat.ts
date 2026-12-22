@@ -14,7 +14,8 @@
  *   no VAT   a company not registered for VAT writes UNTYPED lines ({ description, quantity, unitPrice }), rate 0,
  *            amounts_are 'exclusive' (set: that is what tells it from a legacy template, recurringInvoiceRunVat).
  *   date     the template's next run date: the date of the invoice it mints next.
- *   edit     an edit that leaves every line as stored keeps the stored lines and figures, never re-priced: a LEGACY
+ *   edit     an edit that leaves every line as stored keeps the stored figures, never re-priced (the lines are written in
+ *            the order and with the descriptions sent: "as stored" is trimmed and case-blind): a LEGACY
  *            template (amounts_are NULL) by quoteEditLines.legacyLinesUnchanged (it stays legacy, at its own rate), a
  *            TYPED one by salesOrderLineVat.typedLinesUnchanged (so a VAT-rate change does not move a saved template;
  *            the run prices each invoice at its own date). Any other edit prices the whole template (a legacy one is
@@ -47,7 +48,10 @@ export interface StoredTemplateLine {
   taxRate?: number;
 }
 
-/** What create / the edit write. `kept`: the edit left the lines as stored, so line_items and the figures stay put. */
+/**
+ * What create / the edit write. `kept`: the edit left the lines as stored (quoteEditLines' "identical"), so the stored
+ * figures stay put; the lines are still written in the order and with the descriptions sent.
+ */
 export interface PricedTemplate {
   kept: boolean;
   lineItems: StoredTemplateLine[];
@@ -117,8 +121,13 @@ export async function priceRecurringLines(companyId: string, args: {
     const { matches } = matchQuoteLines(lines, stored.lines, args.date);
     const typedKept = storedMode !== null && typedLinesUnchanged(lines, stored.lines, matches, amountsAre, storedMode);
     if (typedKept || (storedMode === null && legacyLinesUnchanged(lines, stored.lines, matches, args.amountsAre))) {
+      // The stored FIGURES are kept, never re-priced; the lines are written as SENT: their order and their descriptions
+      // (an "unchanged" line matches by trimmed, case-blind description, so a retyped case or spacing is still an edit).
+      const raw = storedLineItems(args.stored.line_items);
+      const rawOf = new Map(stored.lines.map((l, j) => [l, raw[j]!]));
       return {
-        kept: true, lineItems: storedLineItems(args.stored.line_items) as unknown as StoredTemplateLine[],
+        kept: true,
+        lineItems: matches.map((m, i) => ({ ...rawOf.get(m!.stored)!, description: lines[i]!.description }) as unknown as StoredTemplateLine),
         subtotal: stored.subtotal, tax: stored.tax, total: stored.total, taxRate: stored.taxRate, amountsAre: storedMode,
       };
     }

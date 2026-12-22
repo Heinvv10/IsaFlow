@@ -11,6 +11,8 @@
  * - an unchanged PUT keeps a template's 14% figures; its run charges the invoice date's 15% (exclusive keeps the net);
  * - VAT registration changed since saving: a typed standard template of a company no longer registered, and a no-VAT
  *   template of a company now registered, are refused by the run (named, nothing written, schedule not advanced);
+ * - an edit that only retypes a description (case, spaces) or reorders lines keeps the figures and writes the text and order;
+ * - the single 'generate' action answers a refusal with its own message and code, not "Action failed";
  * - another company cannot run the template.
  *
  * Disposable databases only.
@@ -21,6 +23,7 @@ import { sql } from '@/lib/neon';
 import { runRecurringInvoice } from '@/modules/accounting/services/ar/recurringInvoiceRun';
 import recurringInvoices from '../../pages/api/accounting/recurring-invoices';
 import recurringRun from '../../pages/api/accounting/recurring-invoices-run';
+import recurringAction from '../../pages/api/accounting/recurring-invoices-action';
 import { isDisposableDb } from '../helpers/assertDisposableDb';
 import { inTx } from './helpers/l1FifoFixture';
 import { dropLineRevenue, seedLineRevenue, type LineRevenueFixture } from './helpers/lineRevenueFixture';
@@ -212,6 +215,31 @@ describeIfDisposable('per-line VAT on recurring invoices', () => {
     } finally {
       await pool.query('UPDATE companies SET vat_system_type = $2, vat_period = $3 WHERE id = $1', [f.fx.companyId, row.vat_system_type, row.vat_period]);
     }
+  });
+
+  it('an edit that only retypes descriptions or reorders the lines keeps the figures and writes the text and order sent', async () => {
+    const id = await create(f.fx.companyId, f.fx.customerId, { nextRunDate: '2018-03-01', lineItems: [
+      { description: 'retainer fee', quantity: 1, unitPrice: 100, vatType: 'standard' }, { description: 'Hosting', quantity: 1, unitPrice: 50, vatType: 'standard' },
+    ] });
+    expect(await tmpl(id)).toMatchObject({ subtotal: 150, tax: 21, total: 171, rate: 14 });
+    const put = await callRoute(recurringInvoices, tokens[user]!, f.fx.companyId, 'PUT', { id, lineItems: [
+      { description: 'Hosting', quantity: 1, unitPrice: 50, vatType: 'standard' }, { description: 'Retainer Fee', quantity: 1, unitPrice: 100, vatType: 'standard' },
+    ] }, URL);
+    expect(put.state.statusCode, JSON.stringify(put.state.body)).toBe(200);
+    const t = await tmpl(id);
+    expect(t).toMatchObject({ subtotal: 150, tax: 21, total: 171, rate: 14 });
+    expect((t.line_items as Record<string, unknown>[]).map((l) => [l.description, l.taxAmount, l.taxRate])).toEqual([['Hosting', 7, 14], ['Retainer Fee', 14, 14]]);
+  });
+
+  it('the generate action answers a refusal with its message and code, writing nothing', async () => {
+    const id = await create(f.fx.companyId, f.fx.customerId, { lineItems: [{ description: 'Std', quantity: 1, unitPrice: 100, vatType: 'standard' }] });
+    await due(id);
+    await sql`UPDATE recurring_invoices SET tax_amount = 16, total_amount = 116 WHERE id = ${id}::UUID`;
+    const r = await callRoute(recurringAction, tokens[user]!, f.fx.companyId, 'POST', { action: 'generate', id }, '/api/accounting/recurring-invoices-action');
+    expect(r.state.statusCode).toBe(400);
+    expect(JSON.stringify(r.state.body)).toMatch(/totals disagree with its lines/);
+    expect(body(r).error?.details?.code).toBe('RECURRING_INVOICE_TEMPLATE_INVALID');
+    expect(await tmpl(id)).toMatchObject({ run_count: 0 });
   });
 
   it('another company cannot run the template', async () => {

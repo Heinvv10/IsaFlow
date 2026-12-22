@@ -157,4 +157,27 @@ describe('edit: an unchanged edit keeps the stored figures', () => {
     expect(p.kept).toBe(false);
     expect(figures(p)).toMatchObject({ total: 1000, amountsAre: 'inclusive' });
   });
+
+  it('a kept edit still writes the descriptions as sent (case, spaces), with the stored figures', async () => {
+    const p = await price([{ description: '  RETAINER fee ', quantity: 1, unitPrice: 1000 }],
+      { stored: { ...legacy, line_items: [{ description: 'Retainer fee', quantity: 1, unitPrice: 1000, glAccountId: 'g1' }] } });
+    expect(p.kept).toBe(true);
+    expect(figures(p)).toEqual({ subtotal: 1000, tax: 140, total: 1140, taxRate: 14, amountsAre: null });
+    expect(p.lineItems).toEqual([{ description: '  RETAINER fee ', quantity: 1, unitPrice: 1000, glAccountId: 'g1' }]);
+  });
+
+  it('a kept edit writes the lines in the order sent, each with its own stored figures', async () => {
+    const two = {
+      amounts_are: 'exclusive', subtotal: 300, tax_amount: 42, total_amount: 342, tax_rate: 14,
+      line_items: [
+        { description: 'A', quantity: 1, unitPrice: 100, vatType: 'standard', amount: 100, taxAmount: 14, taxRate: 14 },
+        { description: 'B', quantity: 1, unitPrice: 200, vatType: 'standard', amount: 200, taxAmount: 28, taxRate: 14 },
+      ],
+    };
+    const p = await price([{ description: 'b', quantity: 1, unitPrice: 200, vatType: 'standard' }, { description: 'A', quantity: 1, unitPrice: 100, vatType: 'standard' }],
+      { stored: two, amountsAre: 'exclusive' });
+    expect(p.kept).toBe(true);
+    expect(p.lineItems).toEqual([{ ...two.line_items[1], description: 'b' }, two.line_items[0]]);
+    expect(figures(p)).toEqual({ subtotal: 300, tax: 42, total: 342, taxRate: 14, amountsAre: 'exclusive' });
+  });
 });

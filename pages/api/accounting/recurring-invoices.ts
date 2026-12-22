@@ -104,7 +104,8 @@ async function handler(req: AuthenticatedNextApiRequest, res: NextApiResponse) {
         clientId: stored.client_id ? String(stored.client_id) : null, date: editPricingDate(nextRun, stored), lines: lineItems,
         taxRate: req.body.taxRate, amountsAre: req.body.amountsAre ?? stored.amounts_are, stored,
       });
-      const write = priced !== null && !priced.kept;
+      // A kept edit writes too: its figures are the stored ones, its lines carry the order and descriptions sent.
+      const write = priced !== null;
       const lines = write ? JSON.stringify(priced.lineItems) : null;
       // R-035 PR4 review F1: an edit that changes what the template bills makes
       // the editor an author of every invoice it mints from now on.
