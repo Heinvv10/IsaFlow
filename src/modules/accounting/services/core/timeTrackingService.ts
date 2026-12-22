@@ -208,7 +208,7 @@ export async function updateTimeEntry(
         WHEN rate IS DISTINCT FROM COALESCE(${input.rate ?? null}::NUMERIC, rate)
           OR billable IS DISTINCT FROM COALESCE(${input.billable ?? null}::BOOLEAN, billable)
           OR (hours IS DISTINCT FROM COALESCE(${input.hours ?? null}::NUMERIC, hours)
-              AND user_id IS DISTINCT FROM ${editedBy}::UUID)
+              AND lower(user_id::TEXT) IS DISTINCT FROM lower(${editedBy}::TEXT))
         THEN approval_add_author(content_authors, ${editedBy}) ELSE content_authors END,
       project_name = COALESCE(${input.projectName ?? null}, project_name),
       task_description = COALESCE(${input.taskDescription ?? null}, task_description),

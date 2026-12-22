@@ -13,7 +13,8 @@ const filesMatching = (pattern: string): string[] =>
 describe('writers of subledger payment rows', () => {
   it("never swap the caller's id for a stand-in", () => {
     const writers = filesMatching('INSERT INTO (supplier_payments|customer_payments)\\b|insertCustomerBankReceipt\\(');
-    const standIns = new Set(filesMatching('resolveUserUuid\\('));
+    // The helper by name, and an inline copy of its fallback read.
+    const standIns = new Set(filesMatching('resolveUserUuid\\(|FROM users WHERE id::TEXT ~'));
     expect(writers.length).toBeGreaterThan(5);
     expect(standIns.size).toBeGreaterThan(0);
     expect(writers.filter((f) => standIns.has(f))).toEqual([]);
