@@ -107,6 +107,13 @@ describeIfDisposable('per-line VAT on recurring invoices: what an edit must be b
       expect(await descriptions(id)).toEqual(['Second', 'Retainer']);
       expect(await version(id)).toBe(v + 1);
     });
+    it('a write that lists the lines but leaves them as they are is not judged, even on a partly typed row', async () => {
+      const id = await create(f.fx.companyId, f.fx.customerId, { lineItems: [std(100), { ...std(50), description: 'Second' }] });
+      await pool.query(`UPDATE recurring_invoices SET line_items = jsonb_set(line_items, '{1}', (line_items -> 1) - 'vatType' - 'taxAmount' - 'amount' - 'taxRate'),
+        version = version + 1 WHERE id = $1`, [id]);
+      await pool.query("UPDATE recurring_invoices SET line_items = line_items, template_name = 'Kept lines' WHERE id = $1", [id]);
+      expect(((await pool.query('SELECT template_name FROM recurring_invoices WHERE id = $1', [id])).rows[0] as { template_name: string }).template_name).toBe('Kept lines');
+    });
     it('a write from before 1068 that keeps the typed lines and adds an untyped one (no version bump) is refused', async () => {
       const id = await create(f.fx.companyId, f.fx.customerId, { lineItems: [std(100)] });
       const before = await lineText(id);
