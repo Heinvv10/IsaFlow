@@ -9,7 +9,7 @@ const D = 'Date,Description,Amount';
 const quotedF = '"Date","Description","Amount"';
 
 const EXTRA: Array<[name: string, csv: string, format?: BankFormat]> = [
-  ['joined last column', j('Date,Amount,Description', '2026-12-01,-10.00,PAYMENT,JOHN'), 'generic'],
+  ['extra cell after the description', j('Date,Amount,Description', '2026-12-01,-10.00,PAYMENT,JOHN'), 'generic'],
   ['unquoted comma, running balance', j(`${G.replace('Balance', 'Balance,Category')}`, '2026-12-01,PAYMENT,-10.00,990.00,Food, drink'), 'generic'],
   ['unquoted comma, Branch last', j(`${H},Branch`, '01/12/2026,PAYMENT,10.00,,990.00,Sandton, GP'), 'standard_bank'],
   ['FNB, a Details column', j(`${quotedF},"Balance","Reference","Details"`, '2026/12/01,RPFEE B,-10.00,990.00,r1,yy', '2026/12/02,RPFEE B,-10.00,980.00,r2,zz')],
@@ -18,6 +18,8 @@ const EXTRA: Array<[name: string, csv: string, format?: BankFormat]> = [
   ['FNB, Account Balance', j(`${quotedF},"Account Balance","Reference"`, '2026/12/01,A,100.00,1100.00,r', '2026/12/02,B,-200.00,900.00,s')],
   ['FNB, no header line', j('2026/12/01,A,-10.00,990.00,r', '2026/12/01,A,-10.00,990.00,r', '2026/12/02,B,-10.00,980.00,s'), 'fnb'],
   ['FNB, two description columns', j(`${F},Description 2`, '2026/12/01,A,-10.00,990.00,r,more', '2026/12/02,B,-10.00,980.00,s,more'), 'fnb'],
+  ...['Transaction Description', 'Narration', 'Transaction Type'].map((second): [string, string] => [`FNB, ${second} and Details`,
+    j(`"Date","${second}","Amount","Balance","Reference","Details"`, '2026/12/01,A,-10.00,990.00,r1,card', '2026/12/02,B,-10.00,980.00,r2,card')]),
   ['interest rate line', j(H, '01/12/2026,A,10.00,,990.00', '02/12/2026,DEBIT INTEREST RATE 10.5%,0.00,,990.00', '03/12/2026,B,20.00,,970.00'), 'standard_bank'],
   ['opening label at 0.00', j(G, '2026-12-01,Opening bal,0.00,100', '2026-12-01,A,-10,90'), 'generic'],
 ];

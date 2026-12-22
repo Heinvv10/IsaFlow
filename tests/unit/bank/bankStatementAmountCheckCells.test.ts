@@ -29,6 +29,14 @@ describe('cells after the last named column', () => {
     const out = await outcome(j(header, row), format);
     expect([out.is, out.rows.map((r) => r[0])]).toEqual(['unchecked', [-10]]);
   });
+  it('takes a long whole number in that column as words', async () => {
+    const file = (cell: string) => j('Date, Amount, Balance, Description', `2026/12/01,-10.00,990.00,${cell}, CAPE TOWN`);
+    for (const number of ['271155500', '27115550000']) {
+      const out = await outcome(file(number), 'fnb');
+      expect([out.is, out.rows]).toEqual(['unchecked', [[-10, number]]]);
+    }
+    for (const number of ['27115550', '271155500.00']) expect(await is(file(number), 'fnb'), number).toBe('refused');
+  });
   it.each([
     j('Date,Amount,Description', '2026-12-01,-1,250.00,PAYMENT'),
     j('Date,Description,Amount', '2026-12-01,PAYMENT,-1,250.00'),
@@ -145,6 +153,17 @@ describe('the columns of an FNB file', () => {
     expect(out.rows).toEqual([[-10, 'A'], [-10, 'B']]);
     expect(out.parsed!.statementBalances).toMatchObject({ openingCents: 100000, closingCents: 98000 });
   });
+  it.each(['Transaction Description', 'Narration', 'Transaction Type', 'Beneficiary'])(
+    'takes the second column as the description when it is headed %s', async (second) => {
+      const out = await outcome(j(`"Date","${second}","Amount","Balance","Reference","Details"`,
+        '2026/12/01,A,-10.00,990.00,r1,card', '2026/12/02,B,-10.00,980.00,r2,card'), 'fnb');
+      expect(out.rows).toEqual([[-10, 'A'], [-10, 'B']]);
+    });
+  it.each(['Reference', 'Balance', 'Account Balance', 'Value Date', 'Debit'])(
+    'reads by name when the second column is headed %s', async (second) => {
+      const out = await outcome(j(`Date,${second},Amount,Description`, '2026/12/01,990.00,-10.00,A', '2026/12/02,980.00,-10.00,B'), 'fnb');
+      expect(out.rows).toEqual([[-10, 'A'], [-10, 'B']]);
+    });
   it('reads no balance from the reference column', async () => {
     const out = await outcome(j('Date,Description,Amount,Reference', '2026/12/01,A,-10.00,10001', '2026/12/02,B,-10.00,10002'), 'fnb');
     expect(out.parsed!.statementBalances).toMatchObject({ source: 'not_in_file' });

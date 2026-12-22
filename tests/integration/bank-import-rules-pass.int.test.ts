@@ -109,16 +109,17 @@ describe('the rules pass after a statement upload', () => {
     expect((rows as { description: string }[]).map((r) => r.description)).toEqual(['Shop', 'Other']);
   });
 
-  it('skips a stored line of an FNB file that has a column after the reference', async () => {
-    const f = await company();
-    // The line already stored with the description column only.
-    await pool.query("INSERT INTO bank_transactions(company_id,bank_account_id,transaction_date,amount,description) VALUES($1,$2,'2026-09-02',-10.00,'RPFEE B')",
-      [f.c, f.bank]);
-    await upload(f, ['"Date","Description","Amount","Balance","Reference","Details"', '2026/09/02,RPFEE B,-10.00,990.00,r1,yy',
-      '2026/09/03,Other,-5.00,985.00,r2,zz'].join('\n'), 'csv', 'fnb');
-    const { rows } = await pool.query('SELECT description FROM bank_transactions WHERE company_id = $1 ORDER BY transaction_date', [f.c]);
-    expect((rows as { description: string }[]).map((r) => r.description)).toEqual(['RPFEE B', 'Other']);
-  });
+  it.each(['Description', 'Transaction Description', 'Narration', 'Transaction Type'])(
+    'skips a stored line of an FNB file with %s second and a column after the reference', async (second) => {
+      const f = await company();
+      // The line already stored with the second column only.
+      await pool.query("INSERT INTO bank_transactions(company_id,bank_account_id,transaction_date,amount,description) VALUES($1,$2,'2026-09-02',-10.00,'RPFEE B')",
+        [f.c, f.bank]);
+      await upload(f, [`"Date","${second}","Amount","Balance","Reference","Details"`, '2026/09/02,RPFEE B,-10.00,990.00,r1,yy',
+        '2026/09/03,Other,-5.00,985.00,r2,zz'].join('\n'), 'csv', 'fnb');
+      const { rows } = await pool.query('SELECT description FROM bank_transactions WHERE company_id = $1 ORDER BY transaction_date', [f.c]);
+      expect((rows as { description: string }[]).map((r) => r.description)).toEqual(['RPFEE B', 'Other']);
+    });
 
   it('runs over a QIF upload\'s own lines, as before', async () => {
     const f = await company();

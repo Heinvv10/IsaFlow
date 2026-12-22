@@ -11,6 +11,9 @@ import {
 } from './bankCsvParserUtils';
 import { mapCsvColumns, parseHeaderMappedCsv } from './bankCsvParserGeneric';
 
+/** Header names that say a column holds something other than a description. */
+const NOT_A_DESCRIPTION = /balance|saldo|amount|^(?:debit|credit|fee)$|^(?:value |posting |transaction )?date$/i;
+
 export function parseFNBStatement(csv: string): BankCsvParseResult {
   const result: BankCsvParseResult = {
     transactions: [],
@@ -21,9 +24,10 @@ export function parseFNBStatement(csv: string): BankCsvParseResult {
   const lines = parseCsvLines(csv);
   const header = headerWindow(lines).map((i) => lines[i]!).find((cells) => mapCsvColumns(cells) !== null);
   const names = header ? mapCsvColumns(header) : null;
-  // Date, Description, Amount is read by position: the description stored is that column alone, whatever follows.
-  // Any other order is read by the names in the header.
-  if (names && !(names.date === 0 && names.descriptions.includes(1) && names.amount === 2)) {
+  // Date first and Amount third: the second column is the description, whatever its name and whatever follows.
+  // Any other order, or a second column named as something else, is read by the names in the header.
+  const byPosition = names?.date === 0 && names.amount === 2 && names.reference !== 1 && !NOT_A_DESCRIPTION.test(header![1]!.trim());
+  if (names && !byPosition) {
     return parseHeaderMappedCsv(csv, { bankFormat: 'fnb' });
   }
   // The balance is the column its header names as one: a reference in the usual place is not a balance.

@@ -35,6 +35,7 @@ const WITH_CENTS = /^[+\-R\s\u00A0]*\d[\d\s\u00A0,]*\.\d{2}$/;
 const LONGEST_FIGURE = 40;
 /** Looks like money, readable or not. */
 const MONEYISH = /^[\sRZA$()+.,-]*\d[\d\s.,()+-]*(?:dr|cr)?\.?$/i;
+const LONG_NUMBER = /^\d{9,}$/;
 const DATE_LIKE = /^\d{1,5}([-/.])\d{1,2}\1\d{1,5}$/;
 /** Labels are whole cells: a merchant name that holds one of these words is not one. */
 const TOTAL_LABEL = /^(?:totals?|total (?:debits?|credits?|transactions)):?$/i;
@@ -154,8 +155,10 @@ function readLines(result: BankCsvParseResult, read: CsvRead, csv: string, colum
     }
     if (header && date !== null && i > read.header && fields.slice(header.length).some((c) => bare(c) !== '')) {
       // A comma in a last text column is harmless. A figure or nothing there is how an unquoted thousands comma looks.
+      // A long whole number is a phone or account number, not a figure.
       const end = fields[lastNamed] ?? '';
-      if (!/[a-z]/i.test(end) || isFigure(end)) refuse(`Line ${line} has more cells than the header names.`);
+      const words = LONG_NUMBER.test(bare(end)) || (/[a-z]/i.test(end) && !isFigure(end));
+      if (!words) refuse(`Line ${line} has more cells than the header names.`);
       found.doubt = true;
     }
     /** A dated line without an amount: an opening or closing line, or one with nothing to say. */

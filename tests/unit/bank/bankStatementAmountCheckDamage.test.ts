@@ -1,6 +1,6 @@
 /**
  * The amount check against invented statements with one line changed. A changed line inside a file must never leave it
- * checked. The first and last lines have a neighbour on one side only; opening and closing lines hold them.
+ * checked, nor a changed first or last line between opening and closing lines.
  */
 import { describe, expect, it, vi } from 'vitest';
 
