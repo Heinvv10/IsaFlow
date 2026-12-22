@@ -187,6 +187,9 @@ CREATE OR REPLACE FUNCTION public.approval_add_author(p_authors pg_catalog.text[
 AS $$
   SELECT public.approval_add_author(p_authors, p_user::pg_catalog.text)
 $$;
+-- app_user calls both (every author write); granted by name, so it does not rest on PUBLIC's default EXECUTE alone.
+GRANT EXECUTE ON FUNCTION public.approval_add_author(pg_catalog.text[], pg_catalog.text) TO app_user;
+GRANT EXECUTE ON FUNCTION public.approval_add_author(pg_catalog.text[], pg_catalog.uuid) TO app_user;
 
 -- Return types change: dropped and re-created (bodies 923 / 951 / 999w, on text), grants as they were.
 -- The three call one another in a cycle (supplier payment -> document authors -> pre-951 -> supplier payment), so their
@@ -943,6 +946,12 @@ BEGIN
     IF pg_catalog.has_function_privilege('public', d.sig, 'EXECUTE') THEN
       RAISE EXCEPTION '1065: PUBLIC can execute %', d.sig;
     END IF;
+    IF NOT pg_catalog.has_function_privilege('app_user', d.sig, 'EXECUTE') THEN
+      RAISE EXCEPTION '1065: app_user cannot execute %', d.sig;
+    END IF;
+  END LOOP;
+  -- The two author overloads: app_user must be able to call them (pure and append-only, so PUBLIC may too, as 712's).
+  FOR d IN SELECT * FROM (VALUES ('approval_add_author(text[],text)'), ('approval_add_author(text[],uuid)')) AS x(sig) LOOP
     IF NOT pg_catalog.has_function_privilege('app_user', d.sig, 'EXECUTE') THEN
       RAISE EXCEPTION '1065: app_user cannot execute %', d.sig;
     END IF;

@@ -86,6 +86,12 @@ describe('1065: the actor and author columns are TEXT', () => {
       if (r.column_default !== null) expect(r.column_default, `${r.table_name}.${r.column_name}`).toBe("'{}'::text[]");
     }
   });
+
+  it("app_user may execute the two new approval_add_author overloads by its own grant, not only through PUBLIC's", async () => {
+    const { rows } = await pool.query(`SELECT oidvectortypes(p.proargtypes) AS args FROM pg_proc p, aclexplode(p.proacl) x
+      WHERE p.proname = 'approval_add_author' AND x.grantee = 'app_user'::regrole AND x.privilege_type = 'EXECUTE' ORDER BY 1`);
+    expect(rows.map((r) => r.args)).toEqual(['text[], text', 'text[], uuid']);
+  });
 });
 
 describe('a non-UUID session id writes and compares (W20)', () => {
