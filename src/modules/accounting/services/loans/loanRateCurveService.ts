@@ -110,6 +110,12 @@ export class RateCurveNotUsableError extends Error {
 /**
  * The curve id a loan is created with comes from the request body. loans.curve_id is a plain FK (RI checks bypass RLS) and
  * loan_rate_points has no company_id and no RLS, so without this the loan's schedule read another company's rates.
+ *
+ * In a company request the system-curve arm matches nothing: withAuth runs it as app_user, whose tenant_isolation policy
+ * on loan_rate_curves admits only company_id IN (the user's memberships), never NULL. So SA Prime's id is refused here,
+ * as it is already missing from listRateCurves and getRateCurveWithPoints (the form never offered it). Do not infer
+ * "system" from its loan_rate_points rows: app_user reads every company's points. The arm starts to work once a policy
+ * lets app_user SELECT system curves: docs/audits/2026-12-23-tier2-rls-tenant-isolation.md, Open item 2.
  */
 export async function assertRateCurveUsable(companyId: string, curveId: string | null | undefined): Promise<void> {
   if (!curveId) return;
