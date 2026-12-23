@@ -37,9 +37,9 @@ function requireEnv(name: string): string {
   return v;
 }
 
-/** The dev server to walk through. Throws for anything else. */
+/** The origin (no trailing slash) of the dev server to walk through. Throws for anything else. */
 export function walkthroughBaseUrl(env: Record<string, string | undefined> = process.env): string {
-  return assertDevOrCiBaseUrl(env.QA_BASE_URL ?? DEFAULT_DEV_BASE_URL, 'QA_BASE_URL');
+  return new URL(assertDevOrCiBaseUrl(env.QA_BASE_URL ?? DEFAULT_DEV_BASE_URL, 'QA_BASE_URL')).origin;
 }
 
 export async function main(): Promise<void> {

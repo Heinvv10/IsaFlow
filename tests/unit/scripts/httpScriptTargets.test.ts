@@ -65,6 +65,13 @@ describe('target address', () => {
     expect(pentestBaseUrl(['--base-url', url], {})).toBe(url);
   });
 
+  it.each(['http://localhost:3200/', 'http://127.0.0.1:3799/'])('returns %s without its trailing slash', (url) => {
+    const origin = url.slice(0, -1);
+    expect(walkthroughBaseUrl({ QA_BASE_URL: url })).toBe(origin);
+    expect(pentestBaseUrl([], { PENTEST_BASE_URL: url })).toBe(origin);
+    expect(pentestBaseUrl(['--base-url', url], {})).toBe(origin);
+  });
+
   it('defaults to the dev server', () => {
     expect(walkthroughBaseUrl({})).toBe(DEFAULT);
     expect(pentestBaseUrl([], {})).toBe(DEFAULT);
@@ -157,8 +164,11 @@ describe('a redirect is never a pass', () => {
       return new Response(null, { status: 401 });
     });
     vi.stubEnv('REGULAR_JWT', jwt);
+    // Its own port: assertDevServer remembers a confirmed server, and the refusal tests need DEFAULT unconfirmed.
+    vi.stubEnv('PENTEST_BASE_URL', 'http://localhost:3299/');
     await expect(pentest()).rejects.toThrow('exit 1');
     expect(log.mock.calls.flat().join('\n')).toContain('0 failed, 1 inconclusive (error)');
+    expect(fetchMock.mock.calls.filter(([url]) => !String(url).startsWith('http://localhost:3299/api/'))).toEqual([]);
   });
 
   it('the walkthrough records no pass, and does not follow the redirect', async () => {
