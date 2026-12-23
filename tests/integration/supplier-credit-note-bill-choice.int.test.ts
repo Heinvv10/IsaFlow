@@ -260,6 +260,22 @@ describeIfDisposable('supplier credit note: the chosen bill, or what was shown',
     return status;
   }
 
+  it('the preview shows the journal posting then writes, account for account, with an excess', async () => {
+    const s = await seedSupplier(fx, 'shown');
+    const named = await bill(s, 60);
+    const figures = { net: 90, vat: 0, glAccountId: expenseId, creditDate: '2026-06-10' };
+    const shown = await inTx(fx, () => previewSupplierCredit(fx.companyId, s, named, 90, 'fifo', figures));
+    await post(s, named, 90, shown.application, expenseId);
+    const written = (await sql`
+      SELECT a.account_code, jl.debit::FLOAT8 AS debit, jl.credit::FLOAT8 AS credit FROM credit_notes cn
+      JOIN gl_journal_lines jl ON jl.journal_entry_id = cn.gl_journal_entry_id
+      JOIN gl_accounts a ON a.id = jl.gl_account_id AND a.company_id = jl.company_id
+      WHERE cn.company_id = ${fx.companyId}::UUID AND cn.supplier_id = ${s}::UUID`) as Row[];
+    const sorted = (rows: string[]) => [...rows].sort();
+    expect(sorted(shown.posting!.map((l) => `${l.accountCode} ${l.debit} ${l.credit}`)))
+      .toEqual(sorted(written.map((r) => `${String(r.account_code)} ${Number(r.debit)} ${Number(r.credit)}`)));
+  });
+
   it('a resend under the same key books one note, for a paid bill and for a credit kept on account', async () => {
     const s = await seedSupplier(fx, 'resend');
     const settled = await bill(s, 100);
