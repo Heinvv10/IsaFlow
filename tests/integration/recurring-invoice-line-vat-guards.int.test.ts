@@ -209,6 +209,16 @@ describeIfDisposable('per-line VAT on recurring invoices: what an edit must be b
     expect(((await tmpl(id)).line_items as Record<string, unknown>[])[0]).toEqual({ description: 'Other', quantity: 1, unitPrice: 100 });
   });
 
+  it('lines sent without a version are refused (reload) for an untyped template too; a header-only edit without one saves', async () => {
+    const id = await create(f.fx.companyId, f.fx.customerId, { taxRate: 0, lineItems: [{ description: 'Fee', quantity: 1, unitPrice: 100 }] });
+    const before = await lineText(id);
+    const r = await put(f.fx.companyId, { id, version: undefined, lineItems: [{ description: 'Fee', quantity: 2, unitPrice: 100, vatType: 'zero_rated' }] });
+    expect(r.state.statusCode).toBe(409);
+    expect(body(r).error?.details?.code).toBe('RECURRING_INVOICE_PAGE_OUTDATED');
+    expect(await lineText(id)).toBe(before);
+    expect((await put(f.fx.companyId, { id, version: undefined, endDate: '2027-12-31' })).state.statusCode).toBe(200);
+  });
+
   it('the trigger refuses an older build\'s INSERT of typed lines as a legacy template, and its header-only recalculation', async () => {
     const insert = (lines: unknown[], tax: number, total: number) => pool.query(
       `INSERT INTO recurring_invoices (company_id, template_name, client_id, frequency, next_run_date, line_items, subtotal, tax_rate, tax_amount, total_amount, created_by)
