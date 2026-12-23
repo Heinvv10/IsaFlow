@@ -86,6 +86,20 @@ export function loadMigrationFiles(dir: string = MIGRATIONS_DIR): MigrationFile[
   });
 }
 
+/**
+ * True when a migration issues its own COMMIT, so a failure after it cannot be rolled back atomically.
+ * Advisory only (a warning, never a block). Known limits: false positive on SQL-standard `BEGIN ATOMIC ... END;`
+ * function bodies and on a quoted (non-dollar) string containing `; COMMIT;`; false negative when a `'$$'` string
+ * literal precedes a real COMMIT (the dollar-quote strip swallows it).
+ */
+export function hasOwnCommit(sql: string): boolean {
+  const stripped = sql
+    .replace(/\$([A-Za-z_]*)\$[\s\S]*?\$\1\$/g, '') // function / DO bodies cannot end the outer transaction
+    .replace(/\/\*[\s\S]*?\*\//g, '')
+    .replace(/--[^\n]*/g, '');
+  return /(^|;)\s*(COMMIT|END)(\s+(WORK|TRANSACTION))?(\s+AND\s+(NO\s+)?CHAIN)?\s*(;|$)/i.test(stripped);
+}
+
 /** Apply one file and record its tracking row in the SAME transaction. */
 export async function applyOne(client: pg.ClientBase, file: MigrationFile): Promise<void> {
   await client.query('BEGIN');
@@ -99,6 +113,11 @@ export async function applyOne(client: pg.ClientBase, file: MigrationFile): Prom
     await client.query('COMMIT');
   } catch (err) {
     await client.query('ROLLBACK');
+    // For whoever reads the release log: PostgreSQL's own words ("canceling statement due to statement timeout") do not
+    // say what is left behind. A file that commits by itself may have kept something, so it gets no such promise.
+    if (err instanceof Error && !hasOwnCommit(file.content)) {
+      err.message += `\nERROR: ${file.name} was rolled back. Nothing was changed, and the migration can be run again once the cause above is settled.`;
+    }
     throw err;
   }
 }

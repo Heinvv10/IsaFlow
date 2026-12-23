@@ -105,6 +105,18 @@ describe('who may approve is one rule', () => {
     expect(calls.filter((c) => !asks(c.split(' calls ')[0]!))).toEqual([]);
   });
 
+  it('a file that reads the members\' roles and approves a document asks the rule, or is named with its reason', () => {
+    const ROLES = /\bcompany_users\b|\bcompanyRole\b/;
+    /** A statement writing 'approved', or an UPDATE setting a status it was handed. */
+    const APPROVES = /\b(?:UPDATE|INSERT\s+INTO)\s+[\w.]+[^`]*?'approved'|\bUPDATE\s+[\w.]+(?:\s+\w+)?\s+SET\b[^`]*?\bstatus\s*=\s*\$\{/i;
+    const APART_FROM_IT = ['pages/api/accounting/netcash/status.ts']; // the bank's answer on a file already sent
+    const flagged = (text: string) => ROLES.test(text) && APPROVES.test(text) && !/\bidMayDecide\b/.test(text);
+    const own = 'sql`SELECT role FROM company_users WHERE user_id = ${u}`; sql`UPDATE supplier_invoices si SET ';
+    expect([flagged(`${own}status = 'approved'`), flagged(`${own}approved_by = 1, status = ${'${next}'}`)]).toEqual([true, true]);
+    expect([flagged(`${own}status = 'draft'`), flagged(`idMayDecide(u); ${own}status = 'approved'`)]).toEqual([false, false]);
+    expect(grep('company_users|companyRole', ...SOURCES).filter((f) => flagged(code(f)))).toEqual(APART_FROM_IT);
+  });
+
   it('nobody writes the rule out again: the shape of an id is tested only by the helper', () => {
     const again = files.filter((f) => !f.endsWith('/approvalRank.ts') && /isValidUUID\(|UUID_RE\b|\[0-9a-f\]\{8\}/.test(code(f)));
     expect(again).toEqual([]);

@@ -5,8 +5,8 @@
  *     approval_id_may_decide, or is named below with the reason it need not. A new one turns this red.
  *  2. The SQL rule and the app's idMayDecide give one answer.
  *  3. The halts before any lock (replayed from the 1065 file, in rolled-back transactions): an active member who can
- *     approve today and whose id is not UUID-shaped; supplier bank details in use on such a user's verification; a user
- *     id with a capital. Counts and the fix, never ids. Nobody else halts, and the fix each message names clears it.
+ *     approve today and whose id is not UUID-shaped; a user id with a capital. Supplier bank details such a user verified
+ *     last do not halt it: a NOTICE counts them, where that control is on. Counts and the fix, never ids. Nobody else halts, and the fix each message names clears it.
  *  4. users.id is lower case: a second account differing only in case is refused, so an id stored lowered (a
  *     requester who left, a supplier's bank-details setter) can never name another person.
  */
@@ -22,6 +22,12 @@ const pool = new Pool({ connectionString: process.env.DATABASE_URL });
 afterAll(() => pool.end());
 
 const FILE = readFileSync('scripts/migrations/sql/1065_ap_ar_actor_columns_text.sql', 'utf8');
+/** 876's reading of "verified", which the halts run on: 1065 replaces it further down. */
+const VERIFIED_876 = (() => {
+  const sql = readFileSync('scripts/migrations/sql/876_supplier_bank_verification.sql', 'utf8');
+  const start = sql.indexOf('CREATE OR REPLACE FUNCTION public.supplier_bank_verified(');
+  return sql.slice(start, sql.indexOf('\n$$;', start) + 4);
+})();
 const HALTS = (() => {
   const [start, end] = [FILE.indexOf('-- BEGIN pre-lock halts'), FILE.indexOf('-- END pre-lock halts')];
   if (start < 0 || end < 0) throw new Error('1065 no longer marks its pre-lock halts');
@@ -40,12 +46,12 @@ async function rolledBack(fn: (db: PoolClient) => Promise<void>): Promise<void> 
 }
 
 describe('1: every function on an approval path applies the rule', () => {
-  const VIA_ROSTER = 'reads members through approval_company_other_members, which lists such a member with no role';
+  const ROSTER = 'lists members with their own role and counts nobody: whoever counts approvers asks the rule';
   const SETTINGS = 'who may change a rule or a switch, not a decision on a document';
   const NEED_NOT: Record<string, string> = {
-    approval_roster_snapshot: VIA_ROSTER,
-    approval_request_raise: `stores the snapshot; ${VIA_ROSTER}`,
-    approval_request_rebind: `stores the snapshot; ${VIA_ROSTER}`,
+    approval_roster_snapshot: ROSTER,
+    approval_request_raise: `stores the snapshot; ${ROSTER}`,
+    approval_request_rebind: `stores the snapshot; ${ROSTER}`,
     approval_list_member_name: 'finds a name, no role',
     bank_rule_supersede_pending: 'closes a proposal another change overtook, nobody decides',
     approval_enforcement_bank_baseline: 'writes through supplier_bank_verification_guard',
@@ -55,7 +61,7 @@ describe('1: every function on an approval path applies the rule', () => {
     approval_rule_may_weaken: SETTINGS,
     approval_rule_update: SETTINGS,
   };
-  const APPLY = ['approval_company_other_members', 'approval_request_decide', 'bank_rule_decision_guard', 'supplier_bank_verification_guard'];
+  const APPLY = ['approval_request_decide', 'bank_control_sole_at_floor', 'bank_rule_decision_guard', 'supplier_bank_verification_guard'];
 
   it('or is named with its reason', async () => {
     const { rows } = await pool.query(`
@@ -68,7 +74,19 @@ describe('1: every function on an approval path applies the rule', () => {
     expect(rows.filter((r) => !r.applies).map((r) => r.name)).toEqual(Object.keys(NEED_NOT).sort());
   });
 
-  it('the roster lists such a member with no role, whatever they hold', async () => {
+  it('so does every function that reads the members\' roles and sets a document approved, by name or by a status it was handed', async () => {
+    const SETS = `p.prosrc ~* '\\m(update|insert\\s+into)\\s[^;]*(''approved''|\\mset\\M[^;]*\\mstatus\\s*=\\s*[pv]_\\w+)'`;
+    const { rows } = await pool.query(`
+      SELECT p.proname AS name, p.prosrc ~ 'approval_id_may_decide\\(' AS applies
+        FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
+       WHERE n.nspname = 'public' AND ${SETS}
+         AND p.prosrc ~ '\\mcompany_users\\M|\\mapproval_company_other_members\\(|\\mapproval_actor_rank\\('
+       ORDER BY 1`);
+    expect(rows).toEqual([{ name: 'approval_request_decide', applies: true },
+      { name: 'goods_received_note_cancel', applies: false }]); // works out the receipt status of an order approved before
+  });
+
+  it('the roster lists such a member with the role they hold', async () => {
     await rolledBack(async (db) => {
       const [c, id] = [crypto.randomUUID(), crypto.randomUUID()];
       const bot = `w7-bot-${id}`;
@@ -79,7 +97,7 @@ describe('1: every function on an approval path applies the rule', () => {
       await db.query("SELECT set_config('request.jwt.claims', $1, true), set_config('app.current_company_id', $2, true)",
         [JSON.stringify({ sub: id }), c]);
       const { rows } = await db.query('SELECT user_id, role FROM approval_company_other_members($1, $2)', [c, id]);
-      expect(rows).toEqual([{ user_id: bot, role: null }]);
+      expect(rows).toEqual([{ user_id: bot, role: 'owner' }]);
     });
   });
 });
@@ -116,7 +134,7 @@ describe('3: the halts before any lock', () => {
     await db.query('INSERT INTO company_users(company_id,user_id,role) VALUES($1,$2,$3)', [c, id, role]);
     return c;
   };
-  const APPROVER = /^23514 1065: 1 active membership\(s\) that can approve .* Fix: deactivate those users, or make those memberships viewer/;
+  const APPROVER = /^23514 1065: 1 active membership\(s\) that can approve .* Fix: suspend those users, or make those memberships viewer/;
 
   it('come before the first LOCK, ALTER, CREATE and function', () => {
     const code = FILE.replace(/^\s*--.*$/gm, (l) => ' '.repeat(l.length));
@@ -164,24 +182,24 @@ describe('3: the halts before any lock', () => {
     });
   });
 
-  it("supplier bank details in use on such a user's verification halt it; once another account verifies, they do not", async () => {
+  it("supplier bank details such a user verified last do not halt it: a notice counts them where the control is on", async () => {
     await rolledBack(async (db) => {
+      await db.query(VERIFIED_876);
+      const notices: string[] = [];
+      db.on('notice', (n) => notices.push(String(n.message)));
       const c = await member(db, 'viewer');
       await db.query('SET LOCAL session_replication_role = replica'); // rows from before the guard knew the rule
       const s = (await db.query("INSERT INTO suppliers(company_id, name, bank_name, bank_account_number) VALUES($1,'w7 halt','FNB','62000001') RETURNING id", [c])).rows[0].id;
-      const verify = (by: string) => db.query(`INSERT INTO supplier_bank_verifications(company_id, supplier_id, fingerprint, kind, verified_by)
+      await db.query(`INSERT INTO supplier_bank_verifications(company_id, supplier_id, fingerprint, kind, verified_by)
         SELECT company_id, id, supplier_bank_fingerprint(bank_name, bank_account_number, bank_branch_code, bank_account_type, bank_account_holder), 'baseline', $2
-          FROM suppliers WHERE id = $1`, [s, by]);
-      await verify(BOT);
-      const message = await run(db);
-      expect(message).toMatch(/^23514 1065: 1 supplier\(s\) have bank details in use .* Fix: have another approver re-enter and verify/);
-      expect(message).not.toContain(BOT);
-      await db.query("UPDATE suppliers SET bank_account_number = '62000002' WHERE id = $1", [s]);
-      expect(await run(db)).toBe('ok'); // no longer the details in use
-      await verify(crypto.randomUUID());
-      await db.query("UPDATE suppliers SET bank_account_number = '62000001' WHERE id = $1", [s]);
-      await verify(crypto.randomUUID());
+          FROM suppliers WHERE id = $1`, [s, BOT]);
       expect(await run(db)).toBe('ok');
+      expect(notices).toEqual([]); // the control is off: no payment reads a verification
+      await db.query("INSERT INTO approval_enforcement(company_id, document_type, enabled_by) VALUES($1,'supplier_bank_details','w7')", [c]);
+      expect(await run(db)).toBe('ok');
+      expect(notices).toEqual([expect.stringMatching(/^1065: 1 supplier\(s\) have bank details last verified by .* until another approver verifies the details\.$/)]);
+      expect(notices[0]).not.toContain(BOT);
+      db.removeAllListeners('notice');
     });
   });
 
@@ -201,7 +219,7 @@ describe('3: the halts before any lock', () => {
       const id = crypto.randomUUID().replace(/^./, 'A');
       await db.query("INSERT INTO users(id,email,role,is_active) VALUES($1,$2,'viewer',true)", [id, `${id}@example.invalid`]);
       const message = await run(db);
-      expect(message).toMatch(/^23514 1065: 1 user id\(s\) hold a capital letter.* Fix: move those accounts/);
+      expect(message).toMatch(/^23514 1065: 1 user id\(s\) hold a capital letter.* Fix: delete the accounts no record names/);
       expect(message).not.toContain(id);
     });
   });

@@ -18,16 +18,15 @@ import approvalRequests from '../../pages/api/accounting/approval-requests';
 import { ENFORCEABLE_DOCUMENT_TYPES } from '@/modules/accounting/services/gl/approvalRuleOptions';
 import { ID_MAY_NOT_DECIDE } from '@/modules/accounting/services/gl/approvalRank';
 import { assertDisposable } from './mfa-impersonation-postgres.helpers';
-import { callRoute, createUser, plantBill, plantRule, reasonOf, sign } from './r035-approval.helpers';
-import { dataOf, enforce, messageOf, postableCompany } from './r035-pr2.helpers';
-import { enforceType, noteCompany, plantNote, type NoteType } from './r035-pr3.helpers';
-import { enforceInvoices, invoiceCompany, plantInvoice } from './r035-pr4.helpers';
-import { enforcePay, payCompany, plantBatch, plantPayment, plantSupplier } from './r035-pr5.helpers';
-import { enforceJournals, journalCompany, plantJournal } from './r035-pr6.helpers';
+import { createUser, plantRule, reasonOf, sign } from './r035-approval.helpers';
+import { dataOf, messageOf } from './r035-pr2.helpers';
+import { plantSupplier } from './r035-pr5.helpers';
+import { journalCompany } from './r035-pr6.helpers';
 import { asRole, decideFn, outcome, requestRow } from './r035-n1.helpers';
 import { bankCompany, bankRoutes, verificationsOf } from './supplier-bank-verification.helpers';
 import { cleanupRuleChanges, enforceRules, ruleRoutes } from './bank-rule-changes.helpers';
 import { rig, type Route } from './brkr.helpers';
+import { approvals, documentPlanters, type Members } from './w7-aab-decider-rule.helpers';
 
 assertDisposable();
 const pool = new Pool({ connectionString: process.env.DATABASE_URL });
@@ -46,56 +45,8 @@ beforeAll(async () => {
 });
 afterAll(() => cleanupRuleChanges(pool, companies, [owner, checker, BOT, BARE]));
 
-type Members = [string, string][];
-/** Per type: a company of `members` with the type enforced, and a document of it made by `maker`. */
-const PLANT: Record<string, (members: Members, maker: string) => Promise<{ c: string; id: string }>> = {
-  supplier_invoice: async (members, maker) => {
-    const c = await postableCompany(pool, members, companies);
-    await enforce(pool, c, owner);
-    return { c, id: (await plantBill(pool, c, maker)).id };
-  },
-  customer_credit_note: (members, maker) => note('customer', members, maker),
-  supplier_credit_note: (members, maker) => note('supplier', members, maker),
-  customer_invoice: async (members, maker) => {
-    const c = await invoiceCompany(pool, members, companies);
-    await enforceInvoices(pool, c, owner);
-    return { c, id: (await plantInvoice(pool, c, maker)).id };
-  },
-  manual_journal: async (members, maker) => {
-    const f = await journalCompany(pool, members, companies);
-    await enforceJournals(pool, f.c, owner);
-    return { c: f.c, id: await plantJournal(pool, f, maker) };
-  },
-  supplier_payment: async (members, maker) => {
-    const { company: c, bank } = await payCompany(pool, members, companies);
-    await enforcePay(pool, c, 'supplier_payment', owner);
-    return { c, id: (await plantPayment(pool, c, maker, bank)).id };
-  },
-  payment_batch: async (members, maker) => {
-    const { company: c, bank } = await payCompany(pool, members, companies);
-    await enforcePay(pool, c, 'payment_batch', owner);
-    return { c, id: (await plantBatch(pool, c, maker, bank)).id };
-  },
-};
-async function note(type: NoteType, members: Members, maker: string) {
-  const c = await noteCompany(pool, members, companies);
-  await enforceType(pool, c, type, owner);
-  return { c, id: (await plantNote(pool, c, maker, type)).id };
-}
-
-const post = (user: string, c: string, body: Record<string, unknown>) =>
-  callRoute(approvalRequests, tokens[user]!, c, 'POST', body, '/api/accounting/approval-requests');
-async function raise(by: string, c: string, type: string, id: string): Promise<{ id: string; digest: string }> {
-  const res = await post(by, c, { action: 'request', documentType: type, documentId: id });
-  expect(res.state.statusCode, JSON.stringify(res.state.body)).toBe(200);
-  const request = dataOf<{ id: string; documentDigest: string }>(res);
-  return { id: request.id, digest: request.documentDigest };
-}
-const approve = (by: string, c: string, r: { id: string; digest: string }) =>
-  post(by, c, { action: 'approve', requestId: r.id, expectedDigest: r.digest });
-/** The previous release's decideRequestRow: approval_request_decide as app_user, the decider lowered. */
-const decideSql = (by: string, c: string, r: { id: string; digest: string }, decision: string) =>
-  outcome(asRole(pool, 'app_user', c, { sub: by }, async (cl) => decideFn(cl, c, r.id, decision, by.toLowerCase(), r.digest)));
+const PLANT = documentPlanters(pool, companies, () => owner);
+const { post, raise, approve, decideSql } = approvals(pool, tokens);
 const refusedPlainly = (res: Awaited<ReturnType<typeof post>>) => {
   expect(res.state.statusCode, JSON.stringify(res.state.body)).toBe(403);
   expect(messageOf(res)).toBe(ID_MAY_NOT_DECIDE);
@@ -188,23 +139,21 @@ describe('2: a company whose only other owner is such a member answers as one wi
     const own = await PLANT[type]!(members, owner);
     await plantRule(pool, own.c, 'owner', { documentType: type, name: 'w7 sole' });
     const first = await approve(owner, own.c, await raise(owner, own.c, type, own.id));
-    // And through the SQL function alone, on what the previous release reads for the same test.
+    // And through the SQL function alone, which the previous release calls.
     const old = await PLANT[type]!(members, owner);
     await plantRule(pool, old.c, 'owner', { documentType: type, name: 'w7 sole' });
     const request = await raise(owner, old.c, type, old.id);
-    const others = await asRole(pool, 'app_user', old.c, { sub: owner }, async (cl) => (await cl.query(
-      "SELECT count(*)::int AS n FROM approval_company_other_members($1, $2) m WHERE m.role = 'owner'", [old.c, owner])).rows[0].n);
     const second = await decideSql(owner, old.c, request, 'approved');
     // Raised by the manager on the owner's document: the owner is its author, and nobody else is left.
     const stuck = await PLANT[type]!(members, owner);
     await plantRule(pool, stuck.c, 'owner', { documentType: type, name: 'w7 sole' });
     const dead = await approve(owner, stuck.c, await raise(checker, stuck.c, type, stuck.id));
-    return { route: first.state.statusCode, others, sql: second, author: [dead.state.statusCode, messageOf(dead)] };
+    return { route: first.state.statusCode, sql: second, author: [dead.state.statusCode, messageOf(dead)] };
   };
 
   it.each(['supplier_invoice', 'customer_invoice', 'manual_journal'])('%s', async (type) => {
     const [without, withOne] = [await answers(type, COMPANIES[0]![1]()), await answers(type, COMPANIES[1]![1]())];
-    expect(without).toMatchObject({ route: 200, others: 0, sql: 'ok' });
+    expect(without).toMatchObject({ route: 200, sql: 'ok' });
     expect(without.author[0]).toBe(403);
     expect(without.author[1]).toMatch(/You are the only eligible approver/);
     expect(withOne).toEqual(without);
@@ -286,6 +235,16 @@ describe('5: supplier bank details and bank rules', () => {
     const second = dataOf<{ changeId: string }>(await r.create(owner, f.c, { glAccountId: f.expA, autoCreateEntry: true, ruleName: 'w7 second' })).changeId;
     expect((await r.changes(BOT, f.c)).find((x) => x.id === second)).toMatchObject({ canDecide: true });
     expect((await r.decide(BOT, f.c, second, 'reject')).state.statusCode).toBe(200);
+  });
+
+  it('a bank rule under an owner rule: such an owner does not count, so the only owner proposing leaves it to an admin', async () => {
+    const r = ruleRoutes(tokens);
+    const f = await journalCompany(pool, [[owner, 'owner'], [checker, 'admin'], [BOT, 'owner']], companies);
+    await plantRule(pool, f.c, 'owner', { documentType: 'manual_journal', name: 'w7 owner rule' });
+    await enforceRules(pool, f.c, owner);
+    const change = dataOf<{ changeId: string }>(await r.create(owner, f.c, { glAccountId: f.expA, autoCreateEntry: true })).changeId;
+    const decided = await r.decide(checker, f.c, change, 'approve');
+    expect(decided.state.statusCode, JSON.stringify(decided.state.body)).toBe(200);
   });
 
   it('a bank rule: the only owner, being such a member, withdraws their own proposal but cannot approve it or switch approval on', async () => {

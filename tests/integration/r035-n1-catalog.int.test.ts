@@ -104,7 +104,7 @@ const HELPERS: Record<string, HelperPin> = {
   'public.approval_add_author(text[],text)': { md5: '52c040981c2bee3e35128bd4fc7993ad', result: 'text[]', definer: false, volatility: 'i' },
   'public.approval_add_author(text[],uuid)': { md5: '509257fd3c77a149a6ac04570205d2a6', result: 'text[]', definer: false, volatility: 'i' },
   'public.approval_id_may_decide(text)': { md5: 'ebbea3123d12a0c6c08b0214f9b34494', result: 'boolean', definer: false, volatility: 'i' },
-  'public.approval_company_other_members(uuid,text)': { md5: '3c21a95f1d0a07fb860c6770a30a6f4a',
+  'public.approval_company_other_members(uuid,text)': { md5: '7a8ff750bafd1daa494b2db17bc3f8aa',
     result: 'TABLE(user_id text, role text, is_active boolean, status text, suspended_at timestamp with time zone)', definer: true, volatility: 's' },
   'public.approval_credit_note_gate_amount(numeric,numeric,numeric)': { md5: '984ecd4536dc94245da9b5c14ac440f3', result: 'numeric', definer: false, volatility: 'i' },
   'public.approval_customer_invoice_gate_amount(numeric,numeric)': { md5: '1283c834d9495799241fbcc89655329f', result: 'numeric', definer: false, volatility: 'i' },

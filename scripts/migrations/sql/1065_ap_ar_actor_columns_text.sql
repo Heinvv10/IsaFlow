@@ -35,11 +35,15 @@
 -- approval_add_author(text[], text) appends an id lowered, so author and setter arrays hold one spelling per person.
 --
 -- WHO MAY APPROVE, one rule for every document type: approval_id_may_decide (new). A user whose id is not UUID-shaped
--- creates and edits, but approves nothing, is nobody's eligible approver and never uses the sole-approver exception: an
--- author column may hold another id in their place, here or in the previous release, so segregation of duties cannot be
--- judged for them. A rejection or a withdrawal releases nothing: the role checks alone govern it. Applied where every
--- path passes: approval_request_decide, approval_company_other_members (the roster of both releases: such a member is
--- listed with no role), supplier_bank_verification_guard and bank_rule_decision_guard (877).
+-- creates and edits, but decides no approval request, bank control or tax directive, is nobody's eligible approver and
+-- never uses the sole-approver exception: an author column may hold another id in their place, here or in the previous
+-- release, so segregation of duties cannot be judged for them. The rule governs approvals under a control that is
+-- switched on. With a document type's control off, no segregation of duties is asked of anybody: whoever holds the
+-- Approve permission approves such a document directly, their own included, and so does this user. A rejection or a
+-- withdrawal releases nothing: the role checks alone govern it. Applied where every
+-- path passes: approval_request_decide, supplier_bank_verification_guard, bank_rule_decision_guard and
+-- bank_control_sole_at_floor (877). approval_company_other_members lists such a member with their own role: requests
+-- store that roster, and one raised before 1065 must still match it. So whoever counts approvers asks the rule.
 -- w7-aab-decider-rule-schema.int.test.ts turns red when a function that approves, or counts approvers, leaves it out;
 -- the app's half is idMayDecide.
 --
@@ -60,26 +64,30 @@
 -- rewritten (a type change rewrites); all locked up front in one LOCK before any ALTER, users first (every request reads
 -- it first, so none is left holding it while it waits for a table locked here), the rest alphabetical. The 5 s
 -- lock_timeout applies to each table's wait separately, and the tables
--- already locked stay locked meanwhile: a wait over 5 s on one table aborts the whole migration, but shorter waits add
--- up, so the first tables can be blocked for up to about 5 s per table still to lock (19 here, then company_users).
--- Rewrite time measured on a dev-sized clone (PR body).
+-- already locked stay locked meanwhile, so waits add up; the 15 s limit (below, before the LOCK) bounds waits and
+-- rewrites together. tax_directives is locked against writes only, briefly, near the end (CREATE TRIGGER).
+-- users stays first although only its CHECK needs it: a request reads users and keeps that lock while it waits for a
+-- document table, so taking users last would deadlock with it. A shorter lock on users needs a file of its own.
+-- Rewrite times on generated rows: PR body.
 --
 -- Rollback: code only (scripts/rollback-deploy.sh); the previous release (AAb part 1) runs on this schema. The columns
 -- are not turned back: a non-UUID id written after this would not cast.
 
 SET LOCAL lock_timeout = '5s';
-SET LOCAL statement_timeout = '300s';
+SET LOCAL statement_timeout = '30s';
 
 -- BEGIN pre-lock halts (read by w7-aab-decider-rule-schema.int.test.ts)
 -- Before any lock or rewrite, counts only, each with its fix. A person settles these first:
---   1. An active member who can approve today and whose id is not UUID-shaped: 1065 takes that away. "Can approve" is
+--   1. An active member who can approve today and whose id is not UUID-shaped: under a control 1065 takes that away
+--      (see WHO MAY APPROVE), and nobody's second pair of eyes is then left to them. "Can approve" is
 --      what approval asks: an account in good standing (isActiveUserAccount), a company that is live, the role owner or
 --      admin, or manager unless Approve is withheld and no module grants it back (permissionService.memberMay). A
 --      platform admin approves nothing without such a membership.
---   2. Supplier bank details in use on such a user's verification. 1065 leaves it standing, and each payment reads it.
---      Their other approvals need no halt: approval_requests.decided_by is uuid until 1065, so it holds none of them,
---      and an approved bank rule or tax directive is not judged again.
---   3. A user id with a capital (users_id_lower_case, below).
+--   2. A user id with a capital (users_id_lower_case, below).
+-- What such a user approved before needs no halt. Supplier bank details they verified last, where the company has that
+-- control on, count as unverified from 1065 on, in both releases: a payment to that supplier is refused until another
+-- approver verifies them. A NOTICE gives their count. approval_requests.decided_by is uuid until 1065, so it holds none
+-- of their decisions, and an approved bank rule or tax directive is not judged again.
 DO $$
 DECLARE
   v_uuid CONSTANT pg_catalog.text := '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$';
@@ -98,7 +106,7 @@ BEGIN
            SELECT 1 FROM public.company_user_permissions p
             WHERE p.company_id = cu.company_id AND p.user_id = cu.user_id AND p.can_approve IS TRUE))));
   IF v_approvers > 0 THEN
-    RAISE EXCEPTION '1065: % active membership(s) that can approve belong to users whose id is not UUID-shaped, and from 1065 on such a user approves nothing. Fix: deactivate those users, or make those memberships viewer, then deploy again.',
+    RAISE EXCEPTION '1065: % active membership(s) that can approve belong to users whose id is not UUID-shaped, and from 1065 on such a user approves nothing under an approval control. Fix: suspend those users, or make those memberships viewer (a company''s only owner can only be suspended, or replaced as owner first), then deploy again.',
       v_approvers USING ERRCODE = '23514';
   END IF;
   SELECT pg_catalog.count(*) INTO v_verified
@@ -106,19 +114,36 @@ BEGIN
     JOIN LATERAL (SELECT v.verified_by FROM public.supplier_bank_verifications v
                    WHERE v.company_id = s.company_id AND v.supplier_id = s.id ORDER BY v.seq DESC LIMIT 1) latest ON true
    WHERE s.deleted_at IS NULL AND pg_catalog.lower(latest.verified_by) !~ v_uuid
+     AND EXISTS (SELECT 1 FROM public.approval_enforcement e
+                  WHERE e.company_id = s.company_id AND e.document_type = 'supplier_bank_details')
      AND public.supplier_bank_verified(s.company_id, s.id);
   IF v_verified > 0 THEN
-    RAISE EXCEPTION '1065: % supplier(s) have bank details in use that were verified by a user whose id is not UUID-shaped. Fix: have another approver re-enter and verify those bank details, then deploy again.',
-      v_verified USING ERRCODE = '23514';
+    RAISE NOTICE '1065: % supplier(s) have bank details last verified by a user whose id is not UUID-shaped. They count as unverified from now on: payments to them are refused until another approver verifies the details.', v_verified;
   END IF;
   SELECT pg_catalog.count(*) INTO v_capitals FROM public.users u WHERE u.id <> pg_catalog.lower(u.id);
   IF v_capitals > 0 THEN
-    RAISE EXCEPTION '1065: % user id(s) hold a capital letter, which users_id_lower_case refuses. Fix: move those accounts to a lower-case id or delete them, then deploy again.',
+    RAISE EXCEPTION '1065: % user id(s) hold a capital letter, which users_id_lower_case refuses. Fix: delete the accounts no record names, rename the others to the lower-case id together with every record that names them, then deploy again.',
       v_capitals USING ERRCODE = '23514';
   END IF;
 END $$;
 -- END pre-lock halts
 
+-- ONE LIMIT for everything from the first lock on: 15 s. lock_timeout counts per table and statement_timeout per
+-- statement, and transaction_timeout needs PostgreSQL 17, so each step below gets only the time that is left. Past it
+-- the running statement is cancelled (57014, PostgreSQL's own words) and the whole file rolls back: nothing changed,
+-- nothing locked. The runner says so in the release log, and that it can be run again (applyOne).
+SELECT pg_catalog.set_config('isaflow.m1065_start', pg_catalog.date_part('epoch', pg_catalog.clock_timestamp())::pg_catalog.text, true);
+CREATE OR REPLACE FUNCTION pg_temp.m1065_time_left() RETURNS void LANGUAGE plpgsql AS $$
+DECLARE
+  v_ms pg_catalog.int8 := 15000 - 1000 * (pg_catalog.date_part('epoch', pg_catalog.clock_timestamp())
+    - pg_catalog.current_setting('isaflow.m1065_start')::pg_catalog.float8);
+BEGIN
+  IF v_ms < 1 THEN
+    RAISE EXCEPTION '1065: over its limit of 15 seconds, counted from its first lock.' USING ERRCODE = '57014';
+  END IF;
+  PERFORM pg_catalog.set_config('statement_timeout', v_ms::pg_catalog.text, true);
+END $$;
+SELECT pg_temp.m1065_time_left();
 LOCK TABLE public.users, public.accounting_adjustments, public.approval_requests, public.credit_notes, public.customer_invoices,
   public.customer_payments, public.customer_quotes, public.customer_sales_orders, public.customer_write_offs,
   public.gl_accounts, public.gl_journal_entries, public.recurring_invoices, public.recurring_journals,
@@ -141,6 +166,7 @@ AS $$
 $$;
 GRANT EXECUTE ON FUNCTION public.approval_id_may_decide(pg_catalog.text) TO app_user;
 
+SELECT pg_temp.m1065_time_left();
 -- BEGIN case-twin index (read by w7-aab-case-twin-index.int.test.ts)
 -- One membership per person and company, whatever the case of the id: every approval lookup (role, roster, other
 -- members, the twin refusal) matches company_users by lower(user_id), so two rows differing only in case would be
@@ -159,7 +185,7 @@ BEGIN
            GROUP BY cu.company_id, pg_catalog.lower(cu.user_id)
           HAVING pg_catalog.count(*) > 1) t;
   IF v_twins IS NOT NULL THEN
-    RAISE EXCEPTION '1065: company_users holds memberships whose user ids differ only in case (resolve them, then deploy again): %', v_twins
+    RAISE EXCEPTION '1065: company_users holds memberships whose user ids differ only in case. Fix: remove one membership of each pair, then deploy again: %', v_twins
       USING ERRCODE = '23505';
   END IF;
 END $$;
@@ -167,21 +193,25 @@ CREATE UNIQUE INDEX IF NOT EXISTS company_users_company_id_lower_user_id_key
   ON public.company_users (company_id, pg_catalog.lower(user_id));
 -- END case-twin index
 
+SELECT pg_temp.m1065_time_left();
 ALTER TABLE public.supplier_invoices
   ALTER COLUMN created_by TYPE TEXT USING created_by::text,
   ALTER COLUMN approved_by TYPE TEXT USING approved_by::text,
   ALTER COLUMN content_authors DROP DEFAULT,
   ALTER COLUMN content_authors TYPE TEXT[] USING content_authors::text[],
   ALTER COLUMN content_authors SET DEFAULT '{}'::text[];
+SELECT pg_temp.m1065_time_left();
 ALTER TABLE public.supplier_payments
   ALTER COLUMN created_by TYPE TEXT USING created_by::text,
   ALTER COLUMN approved_by TYPE TEXT USING approved_by::text,
   ALTER COLUMN content_authors DROP DEFAULT,
   ALTER COLUMN content_authors TYPE TEXT[] USING content_authors::text[],
   ALTER COLUMN content_authors SET DEFAULT '{}'::text[];
+SELECT pg_temp.m1065_time_left();
 ALTER TABLE public.customer_payments
   ALTER COLUMN created_by TYPE TEXT USING created_by::text,
   ALTER COLUMN confirmed_by TYPE TEXT USING confirmed_by::text;
+SELECT pg_temp.m1065_time_left();
 ALTER TABLE public.credit_notes
   ALTER COLUMN created_by TYPE TEXT USING created_by::text,
   ALTER COLUMN approved_by TYPE TEXT USING approved_by::text,
@@ -189,28 +219,34 @@ ALTER TABLE public.credit_notes
   ALTER COLUMN content_authors DROP DEFAULT,
   ALTER COLUMN content_authors TYPE TEXT[] USING content_authors::text[],
   ALTER COLUMN content_authors SET DEFAULT '{}'::text[];
+SELECT pg_temp.m1065_time_left();
 ALTER TABLE public.recurring_invoices
   ALTER COLUMN created_by TYPE TEXT USING created_by::text,
   ALTER COLUMN content_authors DROP DEFAULT,
   ALTER COLUMN content_authors TYPE TEXT[] USING content_authors::text[],
   ALTER COLUMN content_authors SET DEFAULT '{}'::text[];
+SELECT pg_temp.m1065_time_left();
 ALTER TABLE public.customer_write_offs
   ALTER COLUMN created_by TYPE TEXT USING created_by::text,
   ALTER COLUMN approved_by TYPE TEXT USING approved_by::text;
+SELECT pg_temp.m1065_time_left();
 ALTER TABLE public.accounting_adjustments
   ALTER COLUMN created_by TYPE TEXT USING created_by::text,
   ALTER COLUMN approved_by TYPE TEXT USING approved_by::text;
+SELECT pg_temp.m1065_time_left();
 ALTER TABLE public.supplier_payment_batches
   ALTER COLUMN created_by TYPE TEXT USING created_by::text,
   ALTER COLUMN processed_by TYPE TEXT USING processed_by::text,
   ALTER COLUMN content_authors DROP DEFAULT,
   ALTER COLUMN content_authors TYPE TEXT[] USING content_authors::text[],
   ALTER COLUMN content_authors SET DEFAULT '{}'::text[];
+SELECT pg_temp.m1065_time_left();
 ALTER TABLE public.recurring_journals
   ALTER COLUMN created_by TYPE TEXT USING created_by::text,
   ALTER COLUMN content_authors DROP DEFAULT,
   ALTER COLUMN content_authors TYPE TEXT[] USING content_authors::text[],
   ALTER COLUMN content_authors SET DEFAULT '{}'::text[];
+SELECT pg_temp.m1065_time_left();
 ALTER TABLE public.approval_requests
   ALTER COLUMN requested_by TYPE TEXT USING requested_by::text,
   ALTER COLUMN decided_by TYPE TEXT USING decided_by::text,
@@ -218,37 +254,46 @@ ALTER TABLE public.approval_requests
   ALTER COLUMN past_requesters TYPE TEXT[] USING past_requesters::text[],
   ALTER COLUMN past_requesters SET DEFAULT '{}'::text[],
   ALTER COLUMN content_authors TYPE TEXT[] USING content_authors::text[];
+SELECT pg_temp.m1065_time_left();
 ALTER TABLE public.customer_invoices
   ALTER COLUMN content_authors DROP DEFAULT,
   ALTER COLUMN content_authors TYPE TEXT[] USING content_authors::text[],
   ALTER COLUMN content_authors SET DEFAULT '{}'::text[];
+SELECT pg_temp.m1065_time_left();
 ALTER TABLE public.customer_quotes
   ALTER COLUMN content_authors DROP DEFAULT,
   ALTER COLUMN content_authors TYPE TEXT[] USING content_authors::text[],
   ALTER COLUMN content_authors SET DEFAULT '{}'::text[];
+SELECT pg_temp.m1065_time_left();
 ALTER TABLE public.customer_sales_orders
   ALTER COLUMN content_authors DROP DEFAULT,
   ALTER COLUMN content_authors TYPE TEXT[] USING content_authors::text[],
   ALTER COLUMN content_authors SET DEFAULT '{}'::text[];
+SELECT pg_temp.m1065_time_left();
 ALTER TABLE public.gl_journal_entries
   ALTER COLUMN content_authors DROP DEFAULT,
   ALTER COLUMN content_authors TYPE TEXT[] USING content_authors::text[],
   ALTER COLUMN content_authors SET DEFAULT '{}'::text[];
+SELECT pg_temp.m1065_time_left();
 ALTER TABLE public.recurring_transaction_templates
   ALTER COLUMN content_authors DROP DEFAULT,
   ALTER COLUMN content_authors TYPE TEXT[] USING content_authors::text[],
   ALTER COLUMN content_authors SET DEFAULT '{}'::text[];
+SELECT pg_temp.m1065_time_left();
 ALTER TABLE public.time_entries
   ALTER COLUMN content_authors DROP DEFAULT,
   ALTER COLUMN content_authors TYPE TEXT[] USING content_authors::text[],
   ALTER COLUMN content_authors SET DEFAULT '{}'::text[];
+SELECT pg_temp.m1065_time_left();
 ALTER TABLE public.suppliers
   ALTER COLUMN bank_details_setters DROP DEFAULT,
   ALTER COLUMN bank_details_setters TYPE TEXT[] USING bank_details_setters::text[],
   ALTER COLUMN bank_details_setters SET DEFAULT '{}'::text[];
+SELECT pg_temp.m1065_time_left();
 -- gl_accounts.bank_details_setters has no default (922b: nullable, NULL until a paying-account edit), so none is added.
 ALTER TABLE public.gl_accounts
   ALTER COLUMN bank_details_setters TYPE TEXT[] USING bank_details_setters::text[];
+SELECT pg_temp.m1065_time_left();
 
 -- The author set on text, canonical: an id is appended lowered (a uuid's canonical spelling, what the uuid[] cast
 -- stored) and found in any case, so every writer through it stores one spelling per person (breaker R1). The
@@ -513,10 +558,10 @@ BEGIN
     RAISE EXCEPTION 'approval_company_other_members: cannot see the caller''s own membership in this company'
       USING ERRCODE = '42501';
   END IF;
-  -- A member who may approve nothing (approval_id_may_decide) is listed with no role, so no reader counts them as an
-  -- approver, the previous release's included.
+  -- Everyone with their own role, a member who may approve nothing included: this is the roster a request stores, and a
+  -- change of it must show. A reader that counts approvers asks approval_id_may_decide.
   RETURN QUERY
-    SELECT cu.user_id::pg_catalog.text, CASE WHEN public.approval_id_may_decide(cu.user_id::pg_catalog.text) THEN cu.role::pg_catalog.text END, u.is_active, u.status::pg_catalog.text, u.suspended_at
+    SELECT cu.user_id::pg_catalog.text, cu.role::pg_catalog.text, u.is_active, u.status::pg_catalog.text, u.suspended_at
     FROM public.company_users cu
     LEFT JOIN public.users u ON u.id = cu.user_id
     WHERE cu.company_id = p_company_id AND cu.user_id <> auth.uid();
@@ -649,7 +694,7 @@ BEGIN
     END IF;
     IF EXISTS (
       SELECT 1 FROM pg_catalog.jsonb_array_elements(roster -> 'others') e
-      WHERE e ->> 'role' IN ('super_admin', 'owner', 'system', 'admin')
+      WHERE public.approval_id_may_decide(e ->> 'user_id') AND e ->> 'role' IN ('super_admin', 'owner', 'system', 'admin')
         AND (e ->> 'is_active') = 'true'
         AND COALESCE(e ->> 'suspended', 'false') = 'false'
         AND COALESCE(pg_catalog.lower(e ->> 'status'), 'active') = 'active'
@@ -693,7 +738,22 @@ BEGIN
 END
 $$;
 
--- 877's decision guard, unchanged but for the approval_id_may_decide check (a rejection keeps its role check alone).
+-- 877's sole-approver test on a roster snapshot, with the rule added.
+CREATE OR REPLACE FUNCTION public.bank_control_sole_at_floor(p_roster pg_catalog.jsonb) RETURNS pg_catalog.bool
+LANGUAGE sql IMMUTABLE
+SET search_path = pg_catalog, public, pg_temp
+AS $$
+  SELECT NOT EXISTS (
+    SELECT 1 FROM pg_catalog.jsonb_array_elements(COALESCE(p_roster -> 'others', '[]'::pg_catalog.jsonb)) e
+    WHERE public.approval_id_may_decide(e ->> 'user_id')
+      AND COALESCE(public.bank_control_rank(e ->> 'role'), 0) >= public.bank_control_rank('admin')
+      AND (e ->> 'is_active') = 'true'
+      AND COALESCE(e ->> 'suspended', 'false') = 'false'
+      AND COALESCE(pg_catalog.lower(e ->> 'status'), 'active') = 'active')
+$$;
+
+-- 877's decision guard, unchanged but for approval_id_may_decide: on an approval (a rejection keeps its role check
+-- alone) and on who counts as another approver.
 CREATE OR REPLACE FUNCTION public.bank_rule_decision_guard() RETURNS trigger
 LANGUAGE plpgsql
 SET search_path = pg_catalog, public, pg_temp
@@ -741,7 +801,7 @@ BEGIN
     WITH everyone AS (
       SELECT m.user_id, COALESCE(public.bank_control_rank(m.role), 0) AS rank
       FROM public.approval_company_other_members(NEW.company_id, NEW.decided_by) m
-      WHERE m.is_active IS TRUE AND m.suspended_at IS NULL AND COALESCE(pg_catalog.lower(m.status), 'active') = 'active'
+      WHERE public.approval_id_may_decide(m.user_id) AND m.is_active IS TRUE AND m.suspended_at IS NULL AND COALESCE(pg_catalog.lower(m.status), 'active') = 'active'
       UNION ALL SELECT NEW.decided_by, own_rank)
     SELECT NOT EXISTS (SELECT 1 FROM everyone e WHERE e.user_id <> ch.proposed_by AND e.rank >= public.bank_control_rank(required))
        AND EXISTS (SELECT 1 FROM everyone e WHERE e.user_id = ch.proposed_by AND e.rank >= public.bank_control_rank(required))
@@ -785,6 +845,142 @@ BEGIN
   RETURN NEW;
 END
 $$;
+
+-- 712's and 865's backstops, unchanged but for the import exemption: the importer's own rank stands in for an approver
+-- there, so an open bill or invoice brought in by a user who may approve nothing is judged like any other. One paid in
+-- full owes nothing and imports for anyone, and a job with no session user is as before.
+CREATE OR REPLACE FUNCTION public.supplier_invoice_approval_gate()
+RETURNS trigger
+LANGUAGE plpgsql SECURITY DEFINER
+SET search_path = pg_catalog, public, pg_temp
+AS $$
+DECLARE
+  v_enabled_at pg_catalog.timestamptz;
+BEGIN
+  IF COALESCE(NEW.status, '') IN ('draft', 'pending_approval', 'cancelled') THEN RETURN NULL; END IF;
+  IF TG_OP = 'UPDATE' AND COALESCE(OLD.status, '') NOT IN ('draft', 'pending_approval', 'cancelled') THEN
+    RETURN NULL;
+  END IF;
+  IF COALESCE(pg_catalog.current_setting('isaflow.approval_gate_exempt', true), '') = 'import'
+     AND (auth.uid() IS NULL OR public.approval_id_may_decide(auth.uid()::pg_catalog.text)
+          OR COALESCE(NEW.amount_paid, 0) >= COALESCE(NEW.total_amount, 0)) THEN
+    RETURN NULL;
+  END IF;
+
+  SELECT ae.enabled_at INTO v_enabled_at
+  FROM public.approval_enforcement ae
+  WHERE ae.company_id = NEW.company_id AND ae.document_type = 'supplier_invoice';
+  IF NOT FOUND THEN RETURN NULL; END IF;
+
+  IF NOT public.approval_supplier_invoice_rule_matches(
+    NEW.company_id, public.approval_supplier_invoice_gate_amount(NEW.total_amount, NEW.functional_total)) THEN
+    RETURN NULL;
+  END IF;
+
+  IF EXISTS (
+    SELECT 1 FROM public.approval_requests ar
+    WHERE ar.company_id = NEW.company_id AND ar.document_type = 'supplier_invoice'
+      AND ar.document_id = NEW.id AND ar.status = 'approved'
+      AND ar.decided_at >= v_enabled_at
+      AND ar.document_digest = public.approval_document_digest(NEW.company_id, 'supplier_invoice', NEW.id)
+  ) THEN
+    RETURN NULL;
+  END IF;
+
+  RAISE EXCEPTION 'R035_APPROVAL_REQUIRED: supplier invoice % cannot enter the AP population without an approval for its current content', NEW.id
+    USING HINT = 'Raise an approval request and have it approved, then approve the invoice.';
+END
+$$;
+
+CREATE OR REPLACE FUNCTION public.customer_invoice_approval_gate()
+RETURNS trigger
+LANGUAGE plpgsql SECURITY DEFINER
+SET search_path = pg_catalog, public, pg_temp
+AS $$
+DECLARE
+  v_enabled_at pg_catalog.timestamptz;
+  v_demanded pg_catalog.int4;
+BEGIN
+  IF COALESCE(NEW.status, '') IN ('draft', 'pending_approval', 'cancelled') THEN RETURN NULL; END IF;
+  IF TG_OP = 'UPDATE' AND COALESCE(OLD.status, '') NOT IN ('draft', 'pending_approval', 'cancelled') THEN
+    RETURN NULL;
+  END IF;
+  IF COALESCE(pg_catalog.current_setting('isaflow.approval_gate_exempt', true), '') = 'import'
+     AND (auth.uid() IS NULL OR public.approval_id_may_decide(auth.uid()::pg_catalog.text)
+          OR COALESCE(NEW.amount_paid, 0) >= COALESCE(NEW.total_amount, 0)) THEN
+    RETURN NULL;
+  END IF;
+
+  SELECT ae.enabled_at INTO v_enabled_at
+  FROM public.approval_enforcement ae
+  WHERE ae.company_id = NEW.company_id AND ae.document_type = 'customer_invoice';
+  IF NOT FOUND THEN RETURN NULL; END IF;
+
+  v_demanded := public.approval_rule_strictest_rank(
+    NEW.company_id, 'customer_invoice',
+    public.approval_customer_invoice_gate_amount(NEW.total_amount, NEW.functional_total));
+  IF v_demanded IS NULL THEN RETURN NULL; END IF;
+
+  IF EXISTS (
+    SELECT 1 FROM public.approval_requests ar
+    LEFT JOIN public.approval_rules rl ON rl.id = ar.rule_id AND rl.company_id = ar.company_id
+    WHERE ar.company_id = NEW.company_id AND ar.document_type = 'customer_invoice'
+      AND ar.document_id = NEW.id AND ar.status = 'approved'
+      AND ar.decided_at >= v_enabled_at
+      AND ar.document_digest = public.approval_document_digest(NEW.company_id, 'customer_invoice', NEW.id)
+      AND COALESCE(ar.required_role, rl.approver_role) IS NOT NULL
+      AND public.approval_required_rank(COALESCE(ar.required_role, rl.approver_role)) >= v_demanded
+  ) THEN
+    RETURN NULL;
+  END IF;
+
+  RAISE EXCEPTION 'R035_APPROVAL_REQUIRED: customer invoice % cannot enter the AR population without an approval for its current content', NEW.id
+    USING HINT = 'Raise an approval request and have it approved, then approve the invoice.';
+END
+$$;
+
+-- 876's reading of "verified": the latest verification counts only when its verifier may approve. So one made by a user
+-- who may not stays without effect, also when the details it was made on come back.
+CREATE OR REPLACE FUNCTION public.supplier_bank_verified(p_company_id pg_catalog.uuid, p_supplier_id pg_catalog.uuid)
+RETURNS pg_catalog.bool
+LANGUAGE sql STABLE
+SET search_path = pg_catalog, public, pg_temp
+AS $$
+  SELECT COALESCE((
+    SELECT public.approval_id_may_decide(v.verified_by) AND v.fingerprint = public.supplier_bank_fingerprint(s.bank_name, s.bank_account_number, s.bank_branch_code,
+                                                            s.bank_account_type, s.bank_account_holder)
+    FROM public.suppliers s
+    JOIN LATERAL (
+      SELECT x.fingerprint, x.verified_by FROM public.supplier_bank_verifications x
+      WHERE x.company_id = s.company_id AND x.supplier_id = s.id
+      ORDER BY x.seq DESC LIMIT 1
+    ) v ON true
+    WHERE s.company_id = p_company_id AND s.id = p_supplier_id
+  ), false)
+$$;
+
+-- Approving a tax directive, and lengthening an approved one (the undo of a leaver exit), take a user who may approve.
+-- The app asks first (taxDirectiveApprover, taxDirectiveLeaverUndo); this holds for every release on this schema.
+CREATE OR REPLACE FUNCTION public.tax_directive_decider_guard() RETURNS trigger
+LANGUAGE plpgsql
+SET search_path = pg_catalog, public, pg_temp
+AS $$
+DECLARE
+  approves pg_catalog.bool := NEW.status = 'approved'
+    AND (TG_OP = 'INSERT' OR OLD.status IS DISTINCT FROM 'approved' OR NEW.approved_by IS DISTINCT FROM OLD.approved_by);
+  lengthens pg_catalog.bool := TG_OP = 'UPDATE' AND NEW.status = 'approved' AND OLD.expiry_date IS NOT NULL
+    AND (NEW.expiry_date IS NULL OR NEW.expiry_date > OLD.expiry_date);
+BEGIN
+  IF ((approves OR lengthens) AND auth.uid() IS NOT NULL AND NOT public.approval_id_may_decide(auth.uid()::pg_catalog.text))
+     OR (approves AND NEW.approved_by IS NOT NULL AND NOT public.approval_id_may_decide(NEW.approved_by::pg_catalog.text)) THEN
+    RAISE EXCEPTION 'this user account cannot approve' USING ERRCODE = 'RA002';
+  END IF;
+  RETURN NEW;
+END
+$$;
+SELECT pg_temp.m1065_time_left();
+CREATE TRIGGER trg_tax_directive_decider_guard BEFORE INSERT OR UPDATE ON public.tax_directives
+  FOR EACH ROW EXECUTE FUNCTION public.tax_directive_decider_guard();
 
 -- The definers: 1050's raise and decide, 872's rebind, writing the actor as text (see the header). CREATE OR REPLACE
 -- keeps owner and grants (asserted below).
@@ -1116,9 +1312,49 @@ SELECT v.signature, v.writes, public.app_definer_hash(v.signature::pg_catalog.re
     ('approval_request_decide(uuid,uuid,text,text,text,text)', 'approval_requests, audit_log (R-035)'),
     ('approval_request_raise(uuid,text,uuid,uuid,text)', 'approval_requests (R-035)'),
     ('approval_request_rebind(uuid,uuid,uuid,text)', 'approval_requests (R-035)'),
-    ('approval_company_other_members(uuid,text)', 'nothing (read)')
+    ('approval_company_other_members(uuid,text)', 'nothing (read)'),
+    ('customer_invoice_approval_gate()', 'trigger: refuses, writes nothing'),
+    ('supplier_invoice_approval_gate()', 'trigger: refuses, writes nothing')
   ) AS v(signature, writes)
 ON CONFLICT (signature) DO UPDATE SET writes = EXCLUDED.writes, body_md5 = EXCLUDED.body_md5;
+
+-- Whoever owns a function that calls one of these runs it when the caller is a definer, directly or through another
+-- function (raise, rebind and decide read the authors), and that owner need not be the role migrating. The functions
+-- created here start without the grants their predecessors had, so each such owner is granted EXECUTE by name; one that
+-- cannot be granted halts, since the next raise would fail.
+DO $$
+DECLARE
+  g RECORD;
+BEGIN
+  FOR g IN
+    WITH RECURSIVE made AS (
+      SELECT p.oid, p.proname FROM pg_catalog.pg_proc p
+       WHERE p.pronamespace = 'public'::pg_catalog.regnamespace AND p.proname IN (
+         'approval_id_may_decide', 'approval_add_author', 'approval_document_authors', 'approval_document_authors_pre_payroll_951',
+         'approval_supplier_payment_authors', 'approval_request_assert_caller', 'approval_request_insert_guard',
+         'approval_request_caller_sees', 'approval_request_assert_write_role', 'approval_company_other_members',
+         'approval_roster_snapshot', 'supplier_bank_verification_guard', 'approval_enforcement_bank_baseline',
+         'bank_control_sole_at_floor', 'bank_rule_decision_guard', 'supplier_invoice_approval_gate',
+         'customer_invoice_approval_gate', 'supplier_bank_verified', 'tax_directive_decider_guard', 'approval_request_raise',
+         'approval_request_rebind', 'approval_request_decide', 'approval_list_member_name')
+    ), calls(made, caller, proname, proowner) AS (
+      SELECT m.oid, p.oid, p.proname, p.proowner FROM made m
+        JOIN pg_catalog.pg_proc p ON p.pronamespace = 'public'::pg_catalog.regnamespace AND p.prosrc ~ ('\m' || m.proname || '\(')
+      UNION
+      SELECT c.made, p.oid, p.proname, p.proowner FROM calls c
+        JOIN pg_catalog.pg_proc p ON p.pronamespace = 'public'::pg_catalog.regnamespace AND p.prosrc ~ ('\m' || c.proname || '\(')
+    )
+    SELECT DISTINCT c.made, c.made::pg_catalog.regprocedure AS sig, c.proowner, c.proowner::pg_catalog.regrole AS owner
+      FROM calls c WHERE NOT pg_catalog.has_function_privilege(c.proowner, c.made, 'EXECUTE')
+  LOOP
+    EXECUTE pg_catalog.format('GRANT EXECUTE ON FUNCTION %s TO %s', g.sig, g.owner);
+    IF NOT pg_catalog.has_function_privilege(g.proowner, g.made, 'EXECUTE') THEN
+      RAISE EXCEPTION '1065: %, which owns a function that calls %, cannot execute it', g.owner, g.sig;
+    END IF;
+  END LOOP;
+END $$;
+
+SELECT pg_temp.m1065_time_left();
 
 -- The closing halts: a uuid actor or author column left, a definer not registered with its hash or not pinning its search
 -- path, PUBLIC execute or app_user unable to execute on a function this replaced.
@@ -1142,7 +1378,8 @@ BEGIN
       ('approval_request_decide(uuid,uuid,text,text,text,text)'),
       ('approval_request_raise(uuid,text,uuid,uuid,text)'),
       ('approval_request_rebind(uuid,uuid,uuid,text)'),
-      ('approval_company_other_members(uuid,text)')) AS x(sig) LOOP
+      ('approval_company_other_members(uuid,text)'),
+      ('customer_invoice_approval_gate()'), ('supplier_invoice_approval_gate()')) AS x(sig) LOOP
     IF NOT EXISTS (SELECT 1 FROM pg_catalog.pg_proc p WHERE p.oid = d.sig::pg_catalog.regprocedure AND p.prosecdef
                      AND p.proconfig @> ARRAY['search_path=pg_catalog, public, pg_temp']) THEN
       RAISE EXCEPTION '1065: % is not a definer pinning its search_path', d.sig;
