@@ -1,5 +1,5 @@
 /** The purchases-by-item handler: row mapping, the "not linked" row, CSV, and what it asks the database for (issue #1709 gap 3). */
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { NextApiRequest, NextApiResponse } from 'next';
 
 const { sql } = vi.hoisted(() => ({ sql: vi.fn() }));
@@ -57,5 +57,23 @@ describe('purchases-by-item', () => {
     expect(sql).not.toHaveBeenCalled();
     sql.mockRejectedValue(new Error('boom'));
     expect((await call()).status).toHaveBeenCalledWith(400);
+  });
+});
+
+describe('the default range is the SAST month to date', () => {
+  afterEach(() => { vi.useRealTimers(); vi.unstubAllEnvs(); });
+
+  it.each([
+    ['00:30 SAST on the 1st (still the old month in UTC)', '2026-04-30T22:30:00Z', '2026-05-01', '2026-05-01'],
+    ['00:30 SAST mid-month', '2026-05-14T22:30:00Z', '2026-05-01', '2026-05-15'],
+    ['midday on the 1st', '2026-06-01T10:00:00Z', '2026-06-01', '2026-06-01'],
+  ])('%s', async (_what, now, from, to) => {
+    vi.stubEnv('TZ', 'Africa/Johannesburg');
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date(now));
+    const res = response();
+    await handler({ method: 'GET', companyId: 'c1', query: {} } as unknown as NextApiRequest, res);
+    const values = sql.mock.calls[0]!.slice(1);
+    expect(values.filter((v) => typeof v === 'string' && /^\d{4}-/.test(v))).toEqual([from, to]);
   });
 });

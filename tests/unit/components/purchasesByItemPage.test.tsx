@@ -1,0 +1,46 @@
+/** The Purchases by Item page: the quantity total has no float noise, the unlinked row shows no average, and it says what it counts. */
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { cleanup, configure, render, screen } from '@testing-library/react';
+import { useApiJsonOverMock } from '../helpers/apiJsonOverMock';
+
+configure({ asyncUtilTimeout: 4000 });
+vi.mock('@/lib/apiFetch', async () => (await import('../helpers/apiJsonOverMock')).mockedApiFetchModule());
+vi.mock('@/lib/logger', () => ({ log: { info: vi.fn(), error: vi.fn(), warn: vi.fn(), debug: vi.fn() } }));
+vi.mock('next/router', () => ({ useRouter: () => ({ query: {}, isReady: true, push: vi.fn(), replace: vi.fn(async () => true) }) }));
+vi.mock('@/components/layout/AppLayout', () => ({ AppLayout: ({ children }: { children: React.ReactNode }) => <div>{children}</div> }));
+
+import { apiFetch } from '@/lib/apiFetch';
+import PurchasesByItem from '../../../pages/accounting/reports/purchases-by-item';
+
+useApiJsonOverMock();
+afterEach(() => { cleanup(); });
+
+const ROWS = [
+  { id: 'p1', kind: 'product', itemCode: 'P-1', name: 'Widget', category: 'Cables', poCount: 1, qtyOrdered: 1.1, totalCost: 11, avgCost: 10 },
+  { id: 'unlinked', kind: 'unlinked', itemCode: '', name: 'Not linked to a product or item (1 line)', category: '', poCount: 1, qtyOrdered: 2.2, totalCost: 22, avgCost: 0 },
+];
+const show = async () => {
+  vi.mocked(apiFetch).mockImplementation(async () => new Response(JSON.stringify({ success: true, data: ROWS }), { status: 200 }));
+  const view = render(<PurchasesByItem />);
+  await screen.findByText('Widget');
+  return view;
+};
+const cell = (row: Element, label: string) => row.querySelector(`[data-label="${label}"]`)!.textContent;
+
+describe('the Purchases by Item page', () => {
+  it('totals 1.1 + 2.2 as 3.3', async () => {
+    const { container } = await show();
+    expect(cell(container.querySelector('tfoot tr')!, 'Qty Ordered')).toBe('3.3');
+  });
+
+  it('shows no average on the unlinked row, and one on a product row', async () => {
+    await show();
+    expect(cell(screen.getByText('Widget').closest('tr')!, 'Avg Cost')).toMatch(/10[.,]00/);
+    expect(cell(screen.getByText(/^Not linked/).closest('tr')!, 'Avg Cost')).toBe('');
+  });
+
+  it('says closed orders count in full', async () => {
+    await show();
+    expect(screen.getByText(/Closed orders count at their full ordered quantity, even if not everything was delivered/)).toBeTruthy();
+  });
+});

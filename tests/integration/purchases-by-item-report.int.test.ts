@@ -5,6 +5,8 @@
  *   - a line that names neither (or only another company's) is in one "not linked" row, so the total is not short;
  *   - another company's PO is not counted, even for a user of both companies;
  *   - only approved / partially_received / received / closed orders count;
+ *   - a closed order counts in full, even with nothing received;
+ *   - the category is the product's / item's category name (else products.category), never another company's;
  *   - both date bounds are inclusive; the CSV carries the same figures, summed exactly.
  * Each case has its own month. Fixture route: isaflow_schema_fixture (assertDisposable). Never skips.
  */
@@ -21,6 +23,8 @@ let f: BillFixture;
 let other: BillFixture;
 const products: string[] = [];
 const items: string[] = [];
+const productCategories: string[] = [];
+const itemCategories: string[] = [];
 
 beforeAll(async () => {
   f = await seedBillFixture(pool, 'purchases-by-item');
@@ -34,6 +38,8 @@ afterAll(async () => {
     await pool.query('UPDATE po_items SET item_id = NULL WHERE item_id = ANY($1::UUID[])', [items]);
     await pool.query('DELETE FROM products WHERE id = ANY($1::UUID[])', [products]);
     await pool.query('DELETE FROM items WHERE id = ANY($1::UUID[])', [items]);
+    await pool.query('DELETE FROM product_categories WHERE id = ANY($1::UUID[])', [productCategories]);
+    await pool.query('DELETE FROM item_categories WHERE id = ANY($1::UUID[])', [itemCategories]);
     await dropBillFixture(pool, f);
     await dropBillFixture(pool, other);
   } finally { await pool.end(); }
@@ -63,7 +69,7 @@ const po = async (date: string, lines: Line[], opts: { status?: string; co?: Bil
   }
   return made;
 };
-type Row = { id: string; kind: string; itemCode: string; name: string; poCount: number; qtyOrdered: number; totalCost: number; avgCost: number };
+type Row = { id: string; kind: string; itemCode: string; name: string; category: string; poCount: number; qtyOrdered: number; totalCost: number; avgCost: number };
 const get = (query: Record<string, string>) =>
   callRoute(route as never, f, f.owner, '/api/accounting/reports/purchases-by-item', undefined, { method: 'GET', query });
 const report = async (from: string, to: string) => {
@@ -122,6 +128,50 @@ describe('which orders are purchases', () => {
     for (const [status, qty] of Object.entries(statuses)) await po('2026-03-10', [{ qty, price: 1, item: i }], { status });
     const rows = await report('2026-03-01', '2026-03-31');
     expect(rows.map((r) => [r.poCount, r.qtyOrdered, r.totalCost])).toEqual([[4, 15, 15]]);
+  });
+});
+
+describe('a closed order', () => {
+  it('counts at its full ordered quantity with nothing received', async () => {
+    const i = await item(`C-${tag()}`);
+    const made = await po('2026-06-10', [{ qty: 6, price: 2, item: i }], { status: 'closed' });
+    const received = await pool.query('SELECT quantity_received::float AS q FROM po_items WHERE id = $1', [made.items[0]]);
+    expect(received.rows[0].q).toBe(0);
+    expect((await report('2026-06-01', '2026-06-30')).map((r) => [r.poCount, r.qtyOrdered, r.totalCost])).toEqual([[1, 6, 12]]);
+  });
+});
+
+describe('category', () => {
+  const productCategory = async (name: string, co: string) => {
+    const id = crypto.randomUUID();
+    productCategories.push(id);
+    await pool.query('INSERT INTO product_categories (id, company_id, name, code) VALUES ($1, $2, $3, $4)', [id, co, name, `CODE-${tag()}`]);
+    return id;
+  };
+  const itemCategory = async (name: string, co: string) => {
+    const id = crypto.randomUUID();
+    itemCategories.push(id);
+    await pool.query('INSERT INTO item_categories (id, company_id, name) VALUES ($1, $2, $3)', [id, co, name]);
+    return id;
+  };
+  const categorised = async (table: 'products' | 'items', id: string, category: string | null, text?: string) => {
+    await pool.query(`UPDATE ${table} SET category_id = $2 WHERE id = $1`, [id, category]);
+    if (text) await pool.query('UPDATE products SET category = $2 WHERE id = $1', [id, text]);
+    return id;
+  };
+
+  it('names the category, falls back to products.category, and never shows another company\'s', async () => {
+    const t = tag();
+    const named = await categorised('products', await product(`CN-${t}`), await productCategory(`Cables ${t}`, f.co), 'old-code');
+    const plain = await categorised('products', await product(`CP-${t}`), null, 'Loose text');
+    const foreign = await categorised('products', await product(`CF-${t}`), await productCategory(`Their products ${t}`, other.co), 'Own text');
+    const mine = await categorised('items', await item(`CI-${t}`), await itemCategory(`Fittings ${t}`, f.co));
+    const theirs = await categorised('items', await item(`CX-${t}`), await itemCategory(`Their items ${t}`, other.co));
+    await po('2026-07-05', [{ qty: 1, price: 5, product: named }, { qty: 1, price: 4, product: plain }, { qty: 1, price: 3, product: foreign },
+      { qty: 1, price: 2, item: mine }, { qty: 1, price: 1, item: theirs }]);
+    expect((await report('2026-07-01', '2026-07-31')).map((r) => [r.itemCode, r.category])).toEqual([
+      [`CN-${t}`, `Cables ${t}`], [`CP-${t}`, 'Loose text'], [`CF-${t}`, 'Own text'], [`CI-${t}`, `Fittings ${t}`], [`CX-${t}`, ''],
+    ]);
   });
 });
 

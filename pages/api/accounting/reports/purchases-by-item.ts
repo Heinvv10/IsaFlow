@@ -6,13 +6,15 @@
 import type { NextApiRequest, NextApiResponse } from 'next';
 import { sql } from '@/lib/neon';
 import { apiResponse } from '@/lib/apiResponse';
+import { fmtDate } from '@/lib/fmtDate';
 import { withAuth, type CompanyAuthedRequest, withWriteAccess} from '@/lib/auth';
 import { log } from '@/lib/logger';
 import { withErrorHandler } from '@/lib/api-error-handler';
 import { csvCell } from '@/lib/csv';
 import { COMMITTING_PO_STATUSES } from '@/modules/accounting/services/budgets/poCommitStatus';
 
-// An order is a purchase once approved; closed is a finished one. Draft, submitted and cancelled are not.
+// What was ORDERED: an order counts once approved. A closed one counts in full even if not everything was delivered (Sage's
+// Invoiced orders import as closed with no receipts). Draft, submitted and cancelled do not count.
 const PURCHASE_STATUSES: string[] = [...COMMITTING_PO_STATUSES, 'closed'];
 
 async function handler(req: NextApiRequest, res: NextApiResponse) {
@@ -20,8 +22,9 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
 
   try {
     const companyId = (req as CompanyAuthedRequest).companyId;
-    const from = (req.query.from as string) || new Date(new Date().getFullYear(), new Date().getMonth(), 1).toISOString().split('T')[0];
-    const to = (req.query.to as string) || new Date().toISOString().split('T')[0];
+    // fmtDate, not toISOString: on this UTC+2 host that names YESTERDAY from 00:00 to 02:00, and for the 1st at any hour.
+    const from = (req.query.from as string) || fmtDate(new Date(new Date().getFullYear(), new Date().getMonth(), 1));
+    const to = (req.query.to as string) || fmtDate(new Date());
     const format = req.query.format as string;
 
     // Keyed as item-movement: the product when the line resolves to one of this company's, else its catalogue item. A line with
@@ -33,10 +36,12 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
           COALESCE(p.id, it.id) AS key_id,
           CASE WHEN p.id IS NOT NULL THEN p.code ELSE it.code END AS item_code,
           CASE WHEN p.id IS NOT NULL THEN p.name ELSE it.description END AS name,
-          CASE WHEN p.id IS NOT NULL THEN p.category ELSE ic.name END AS category
+          CASE WHEN p.id IS NOT NULL THEN COALESCE(pc.name, p.category) ELSE ic.name END AS category
         FROM po_items poi
         JOIN purchase_orders po ON po.id = poi.purchase_order_id AND po.company_id = ${companyId}
         LEFT JOIN products p ON p.id = poi.product_id AND p.company_id = ${companyId}
+        -- A product category may be shared (company_id NULL), as the categories API scopes it.
+        LEFT JOIN product_categories pc ON pc.id = p.category_id AND (pc.company_id = ${companyId} OR pc.company_id IS NULL)
         LEFT JOIN items it ON p.id IS NULL AND it.id = poi.item_id AND it.company_id = ${companyId}
         LEFT JOIN item_categories ic ON ic.id = it.category_id AND ic.company_id = ${companyId}
         WHERE po.status = ANY(${PURCHASE_STATUSES}::TEXT[])

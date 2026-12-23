@@ -62,7 +62,7 @@ export default function PurchasesByItemReport() {
               <div className="p-2 rounded-lg bg-orange-500/10"><ShoppingCart className="h-6 w-6 text-orange-500" /></div>
               <div>
                 <h1 className="text-2xl font-bold text-[var(--ff-text-primary)]">Purchases by Item</h1>
-                <p className="text-sm text-[var(--ff-text-secondary)]">Ordered per product or item, excl. VAT. Draft, unapproved and cancelled orders are not counted.</p>
+                <p className="text-sm text-[var(--ff-text-secondary)]">Ordered per product or item, excl. VAT. Draft, unapproved and cancelled orders are not counted. Closed orders count at their full ordered quantity, even if not everything was delivered.</p>
               </div>
             </div>
             <div className="flex items-center gap-3 max-lg:flex-wrap">
@@ -110,7 +110,7 @@ export default function PurchasesByItemReport() {
                   </tbody>
                   <tfoot><tr className="border-t-2 border-[var(--ff-border-medium)] bg-[var(--ff-bg-tertiary)] font-bold">
                     <td className="px-4 py-3" colSpan={4}>TOTAL</td>
-                    <td data-label="Qty Ordered" className="px-4 py-3 text-right text-[var(--ff-text-primary)]">{totals.qtyOrdered}</td>
+                    <td data-label="Qty Ordered" className="px-4 py-3 text-right text-[var(--ff-text-primary)]">{Math.round(totals.qtyOrdered * 100) / 100}</td>
                     <td data-label="Total Cost" className="px-4 py-3 text-right tabular-nums text-orange-400">{fmt(totals.totalCost)}</td>
                     <td className="px-4 py-3 max-lg:!hidden"></td>
                   </tr></tfoot>
