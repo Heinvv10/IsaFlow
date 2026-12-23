@@ -18,6 +18,8 @@ import type { DocumentApprovalState } from '@/modules/accounting/types/approval.
 import { DocumentApprovalPanel, isApprovalHeld } from '@/components/accounting/approvals/DocumentApprovalPanel';
 import { formatDisplayDate } from '@/utils/dateFormat';
 import { vatTotalLabel } from '@/modules/accounting/services/shared/vatLineAmounts';
+import { SupplierCreditApplication } from '@/components/accounting/ap/SupplierCreditApplication';
+import { useSupplierCreditPreview } from '@/components/accounting/ap/useSupplierCreditPreview';
 
 /** R-035: the detail GET adds the derived approval state while the note is a draft. */
 type NoteWithApproval = CreditNote & { approval?: DocumentApprovalState | null };
@@ -71,6 +73,10 @@ export default function SupplierCreditNoteDetailPage() {
     void loadNote();
   }, [id, loadNote]);
 
+  // What posting this draft will lower: shown beside Post, and the posting is refused if it would differ.
+  const draft = note?.status === 'draft' ? note : null;
+  const target = useSupplierCreditPreview(draft?.supplierId ?? '', draft?.supplierInvoiceId ?? '', Number(draft?.totalAmount ?? 0));
+
   const doAction = async (action: 'post' | 'reverse') => {
     if (!note) return;
     setActionLoading(action);
@@ -79,10 +85,10 @@ export default function SupplierCreditNoteDetailPage() {
       const res = await apiFetch('/api/accounting/supplier-credit-notes', {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ id: note.id, action }),
+        body: JSON.stringify({ id: note.id, action, ...(action === 'post' ? { expectedApplication: target.preview?.application } : {}) }),
       });
       // R-035: 409 is the approval gate — reload so the page offers Submit for approval.
-      if (res.status === 409) await loadNote();
+      if (res.status === 409) { target.reload(); await loadNote(); }
       await assertOk(res, 'Could not update the credit note - try again');
       const json = await res.json() as { data?: CreditNote };
       setNote(json.data ?? (json as unknown as CreditNote));
@@ -183,7 +189,7 @@ export default function SupplierCreditNoteDetailPage() {
                   {!isApprovalHeld(note.approval) && (
                     <button
                       onClick={() => { void doAction('post'); }}
-                      disabled={!!actionLoading}
+                      disabled={!!actionLoading || !target.preview}
                       className="inline-flex items-center gap-1.5 px-3 py-2 bg-brand-600 text-white rounded-lg text-sm hover:bg-brand-700 disabled:opacity-50"
                     >
                       <CheckCircle2 className="h-4 w-4" />
@@ -229,6 +235,7 @@ export default function SupplierCreditNoteDetailPage() {
           approval={note.approval} onChanged={loadNote} />
 
         <div className="p-6 space-y-6">
+          {draft && <SupplierCreditApplication preview={target.preview} error={target.error} />}
           {/* Info cards */}
           <div className="grid grid-cols-2 md:grid-cols-3 gap-4">
             {infoCards.map((c, i) => (

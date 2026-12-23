@@ -11,6 +11,14 @@ import { useApiJsonOverMock } from '../helpers/apiJsonOverMock';
 import { ok } from '../helpers/d2CensusG4';
 import { typeDate } from '../helpers/dateFields';
 
+vi.mock('@/components/accounting/ap/useSupplierCreditPreview', () => ({
+  useSupplierCreditPreview: () => ({ preview: { application: [], remainder: 0, billRefusal: null }, bills: [], error: '', reload: () => {} }),
+}));
+vi.mock('@/components/accounting/ap/SupplierCreditTarget', () => ({
+  SupplierCreditTarget: ({ onAccountId }: { onAccountId: (id: string) => void }) => (
+    <button type="button" onClick={() => onAccountId('acc-1')}>pick-account</button>
+  ),
+}));
 vi.mock('@/lib/apiFetch', async () => (await import('../helpers/apiJsonOverMock')).mockedApiFetchModule());
 vi.mock('@/lib/logger', () => ({ log: { info: vi.fn(), error: vi.fn(), warn: vi.fn(), debug: vi.fn() } }));
 vi.mock('next/link', () => ({ default: ({ children }: { children: React.ReactNode }) => <a>{children}</a> }));
@@ -137,6 +145,7 @@ const cases: GateCase[] = [
   { page: 'supplier-credit-notes/new', required: true, element: <SupplierCreditNoteNew />, field: 'Credit Note Date',
     ready: async () => {
       fireEvent.click(screen.getByText('pick-supplier'));
+      fireEvent.click(screen.getByText('pick-account'));
       change(byPlaceholder('Item description'), 'Bolts');
       const [, price] = document.querySelectorAll<HTMLInputElement>('input[inputmode="decimal"]');
       change(price!, '10');

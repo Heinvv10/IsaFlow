@@ -1,7 +1,7 @@
 /**
  * New Supplier Credit Note Page
  */
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useRouter } from 'next/router';
 import { AppLayout } from '@/components/layout/AppLayout';
 import { Plus, Trash2, Loader2, Receipt, FileText } from 'lucide-react';
@@ -9,6 +9,8 @@ import { formatCurrency } from '@/utils/formatters';
 import { apiFetch, assertOk, apiErrorMessage } from '@/lib/apiFetch';
 import { log } from '@/lib/logger';
 import { SupplierSelect } from '@/components/accounting/supplier-invoices/SupplierSelect';
+import { SupplierCreditTarget } from '@/components/accounting/ap/SupplierCreditTarget';
+import { useSupplierCreditPreview } from '@/components/accounting/ap/useSupplierCreditPreview';
 import { localISODate } from '@/lib/dateUtils';
 import { PageHeader, DateField } from '@/components/ui';
 import { useDateGate } from '@/hooks/useDateGate';
@@ -55,6 +57,17 @@ export default function NewSupplierCreditNotePage() {
     return vatLineAmounts(pricedAmount(li), li.vatType, vatDate);
   }));
 
+  const [billId, setBillId] = useState('');
+  const [accountId, setAccountId] = useState('');
+  const target = useSupplierCreditPreview(form.supplierId, billId, total);
+  // "Credit this bill" on a bill page arrives with both.
+  const { supplierId: fromSupplier, billId: fromBill } = router.query;
+  useEffect(() => {
+    if (typeof fromSupplier !== 'string' || typeof fromBill !== 'string') return;
+    setForm(f => ({ ...f, supplierId: fromSupplier }));
+    setBillId(fromBill);
+  }, [fromSupplier, fromBill]);
+
   const updateLine = (idx: number, patch: Partial<LineItem>) =>
     setLineItems(prev => prev.map((li, i) => i === idx ? { ...li, ...patch } : li));
   const removeLine = (idx: number) => {
@@ -71,6 +84,8 @@ export default function NewSupplierCreditNotePage() {
     if (dates.blocked) return;
     if (keptDraftId) { await openDraft(keptDraftId); return; }
     if (!form.supplierId) { setError('Please select a supplier'); return; }
+    if (!billId && !accountId) { setError('Choose the bill being credited, or the account to credit'); return; }
+    if (submitAction === 'post' && !target.preview) { setError('Wait for the list of bills this will lower, then post'); return; }
     if (lineItems.some(li => !li.description.trim())) { setError('All line items need a description'); return; }
     if (lineItems.some(li => li.quantity <= 0 || li.unitPrice <= 0)) {
       setError('All line items need a positive quantity and unit price');
@@ -84,6 +99,8 @@ export default function NewSupplierCreditNotePage() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           supplierId: form.supplierId,
+          ...(billId ? { supplierInvoiceId: billId } : { glAccountId: accountId }),
+          ...(submitAction === 'post' ? { expectedApplication: target.preview!.application } : {}),
           creditDate: form.creditDate,
           reference: form.reference || undefined,
           description: form.description || undefined,
@@ -95,7 +112,9 @@ export default function NewSupplierCreditNotePage() {
       // R-035: approval refused the post AFTER the draft was created, and the
       // server kept it (409 naming it). Go to it — its page offers Submit for approval.
       if (res.status === 409) {
-        const body = await res.clone().json() as { error?: { message?: string; details?: { creditNoteId?: string } } };
+        const body = await res.clone().json() as { error?: { message?: string; details?: { creditNoteId?: string; reason?: string } } };
+        // Nothing was saved: show the bills as they are now.
+        if (body.error?.details?.reason === 'OPEN_BILLS_CHANGED') target.reload();
         const keptId = body.error?.details?.creditNoteId;
         if (keptId) {
           setKeptDraftId(keptId);
@@ -141,7 +160,7 @@ export default function NewSupplierCreditNotePage() {
                 <div className="grid grid-cols-2 gap-4">
                   <div>
                     <label className={lbl}>Supplier *</label>
-                    <SupplierSelect companyFirst required value={form.supplierId} inputClassName={inp} onChange={id => setForm(f => ({ ...f, supplierId: id }))} />
+                    <SupplierSelect companyFirst required value={form.supplierId} inputClassName={inp} onChange={id => { setForm(f => ({ ...f, supplierId: id })); setBillId(''); }} />
                   </div>
                   <div>
                     <DateField label="Credit Note Date" required postingDate="draft" name="creditDate" value={form.creditDate || null}
@@ -156,6 +175,11 @@ export default function NewSupplierCreditNotePage() {
                     <input id="supplier-credit-notes-new-description" type="text" name="description" value={form.description} onChange={e => setForm(f => ({ ...f, description: e.target.value }))} className={inp} placeholder="Reason for credit note" />
                   </div>
                 </div>
+              </div>
+
+              <div className={`${card} p-5`}>
+                <SupplierCreditTarget bills={target.bills} preview={target.preview} error={target.error}
+                  billId={billId} accountId={accountId} onBillId={setBillId} onAccountId={setAccountId} />
               </div>
 
               {/* Section 2 — Line Items */}

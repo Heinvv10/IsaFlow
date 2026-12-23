@@ -13,6 +13,9 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import React from 'react';
 import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 
+vi.mock('@/components/accounting/ap/useSupplierCreditPreview', () => ({
+  useSupplierCreditPreview: () => ({ preview: { application: [], remainder: 0, billRefusal: null }, bills: [], error: '', reload: () => {} }),
+}));
 vi.mock('@/lib/apiFetch', async () => (await import('../helpers/apiJsonOverMock')).mockedApiFetchModule());
 useApiJsonOverMock();
 vi.mock('next/router', () => ({ useRouter: () => ({ query: { creditNoteId: 'cn-1', id: 'cn-1' }, push: vi.fn() }) }));

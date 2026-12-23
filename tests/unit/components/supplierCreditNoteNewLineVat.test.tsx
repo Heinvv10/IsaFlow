@@ -21,6 +21,16 @@ vi.mock('@/components/accounting/supplier-invoices/SupplierSelect', () => ({
   ),
 }));
 
+// The choice of bill or account and what posting would lower have their own test (supplierCreditNoteTarget.test.tsx).
+vi.mock('@/components/accounting/ap/useSupplierCreditPreview', () => ({
+  useSupplierCreditPreview: () => ({ preview: { application: [] }, bills: [], error: '', reload: () => {} }),
+}));
+vi.mock('@/components/accounting/ap/SupplierCreditTarget', () => ({
+  SupplierCreditTarget: ({ onAccountId }: { onAccountId: (id: string) => void }) => (
+    <button type="button" onClick={() => onAccountId('acc-1')}>pick-account</button>
+  ),
+}));
+
 import { apiFetch } from '@/lib/apiFetch';
 import NewSupplierCreditNotePage from '../../../pages/accounting/supplier-credit-notes/new';
 
@@ -50,6 +60,7 @@ describe('new supplier credit note: VAT per line', () => {
     fetchMock.mockResolvedValueOnce(new Response(JSON.stringify({ success: true, data: { id: 'cn-1' } }), { status: 201 }));
     render(<NewSupplierCreditNotePage />);
     fireEvent.click(screen.getByText('pick-supplier'));
+    fireEvent.click(screen.getByText('pick-account'));
     setLine(0, '1000', 'standard');
     fireEvent.click(screen.getByRole('button', { name: /add line/i }));
     setLine(1, '500', 'zero_rated');

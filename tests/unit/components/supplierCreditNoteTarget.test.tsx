@@ -1,0 +1,107 @@
+/**
+ * The new supplier credit note says what it is for before saving: a bill, or else an account, with the bills posting will lower.
+ * It sends what it showed, and shows the list again when the server says the bills have changed.
+ */
+import { useApiJsonOverMock } from '../helpers/apiJsonOverMock';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import React from 'react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+
+const router = vi.hoisted(() => ({ query: {} as Record<string, string>, push: vi.fn(async () => true) }));
+vi.mock('@/lib/apiFetch', async () => (await import('../helpers/apiJsonOverMock')).mockedApiFetchModule());
+useApiJsonOverMock();
+vi.mock('next/router', () => ({ useRouter: () => router }));
+vi.mock('@/components/layout/AppLayout', () => ({
+  AppLayout: ({ children }: { children: React.ReactNode }) => <div>{children}</div>,
+}));
+vi.mock('@/components/accounting/supplier-invoices/SupplierSelect', () => ({
+  SupplierSelect: ({ onChange }: { onChange: (id: string) => void }) => (
+    <button type="button" onClick={() => onChange('sup-1')}>pick-supplier</button>
+  ),
+}));
+vi.mock('@/components/ui', async (orig) => ({
+  ...(await orig<object>()),
+  AccountPicker: ({ onChange }: { onChange: (id: string) => void }) => (
+    <button type="button" onClick={() => onChange('acc-1')}>pick-account</button>
+  ),
+}));
+
+import { apiFetch } from '@/lib/apiFetch';
+import NewSupplierCreditNotePage from '../../../pages/accounting/supplier-credit-notes/new';
+
+const fetchMock = apiFetch as unknown as ReturnType<typeof vi.fn>;
+const bills = [{ id: 'bill-1', invoiceNumber: 'INV-1', status: 'paid', totalAmount: 500, outstanding: 0 }];
+const json = (status: number, body: unknown) => new Response(JSON.stringify(body), { status });
+let previews: string[] = [];
+let posted: Record<string, unknown>[] = [];
+let answer = () => json(201, { success: true, data: { id: 'cn-1' } });
+
+beforeEach(() => {
+  router.query = {};
+  previews = [];
+  posted = [];
+  answer = () => json(201, { success: true, data: { id: 'cn-1' } });
+  fetchMock.mockReset();
+  fetchMock.mockImplementation(async (url: string, init?: RequestInit) => {
+    if (init?.method === 'POST') { posted.push(JSON.parse(String(init.body)) as Record<string, unknown>); return answer(); }
+    previews.push(url);
+    const named = url.includes('billId=bill-1');
+    return json(200, { success: true, data: {
+      bills, billRefusal: null, remainder: named ? 100 : 0,
+      application: named ? [] : [{ invoiceId: 'bill-2', invoiceNumber: 'INV-2', amount: 100 }],
+    } });
+  });
+});
+
+const fill = () => {
+  fireEvent.change(screen.getByPlaceholderText('Item description'), { target: { value: 'Returned goods' } });
+  fireEvent.change(screen.getByLabelText('Line 1 unit price'), { target: { value: '100' } });
+};
+const press = (name: RegExp) => {
+  const button = screen.getByRole('button', { name });
+  button.addEventListener('click', (e) => e.preventDefault(), { once: true });
+  fireEvent.click(button);
+  fireEvent.submit(document.querySelector('form')!);
+};
+
+describe('new supplier credit note: what it is for', () => {
+  it('without a bill, names the bills posting will lower, requires an account, and sends what it showed', async () => {
+    render(<NewSupplierCreditNotePage />);
+    fireEvent.click(screen.getByText('pick-supplier'));
+    fill();
+    expect(await screen.findByText(/INV-2 by/)).toBeDefined();
+    press(/post credit note/i);
+    expect(await screen.findByText('Choose the bill being credited, or the account to credit')).toBeDefined();
+    expect(posted).toHaveLength(0);
+    fireEvent.click(screen.getByText('pick-account'));
+    press(/post credit note/i);
+    await waitFor(() => expect(posted).toHaveLength(1));
+    expect(posted[0]).toMatchObject({ glAccountId: 'acc-1', expectedApplication: [{ invoiceId: 'bill-2', amount: 100 }] });
+    expect(posted[0]).not.toHaveProperty('supplierInvoiceId');
+  });
+
+  it('arrives from a bill with it chosen, says the rest stays on account, and sends the bill and no account', async () => {
+    router.query = { supplierId: 'sup-1', billId: 'bill-1' };
+    render(<NewSupplierCreditNotePage />);
+    fill();
+    expect(await screen.findByText(/stay as a credit on the supplier/)).toBeDefined();
+    expect(screen.queryByText('pick-account')).toBeNull();
+    press(/post credit note/i);
+    await waitFor(() => expect(posted).toHaveLength(1));
+    expect(posted[0]).toMatchObject({ supplierInvoiceId: 'bill-1', expectedApplication: [] });
+    expect(posted[0]).not.toHaveProperty('glAccountId');
+  });
+
+  it('reads the list again when the server says the open bills changed', async () => {
+    answer = () => json(409, { success: false, error: { code: 'CONFLICT', message: 'The open bills have changed, look again. Nothing was posted.', details: { reason: 'OPEN_BILLS_CHANGED' } } });
+    render(<NewSupplierCreditNotePage />);
+    fireEvent.click(screen.getByText('pick-supplier'));
+    fireEvent.click(screen.getByText('pick-account'));
+    fill();
+    await screen.findByText(/INV-2 by/);
+    const before = previews.length;
+    press(/post credit note/i);
+    expect(await screen.findByText(/open bills have changed/)).toBeDefined();
+    await waitFor(() => expect(previews.length).toBeGreaterThan(before));
+  });
+});

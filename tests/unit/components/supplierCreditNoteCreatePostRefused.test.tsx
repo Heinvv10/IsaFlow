@@ -24,6 +24,16 @@ vi.mock('@/components/accounting/supplier-invoices/SupplierSelect', () => ({
   ),
 }));
 
+// The choice of bill or account and what posting would lower have their own test (supplierCreditNoteTarget.test.tsx).
+vi.mock('@/components/accounting/ap/useSupplierCreditPreview', () => ({
+  useSupplierCreditPreview: () => ({ preview: { application: [] }, bills: [], error: '', reload: () => {} }),
+}));
+vi.mock('@/components/accounting/ap/SupplierCreditTarget', () => ({
+  SupplierCreditTarget: ({ onAccountId }: { onAccountId: (id: string) => void }) => (
+    <button type="button" onClick={() => onAccountId('acc-1')}>pick-account</button>
+  ),
+}));
+
 import { apiFetch } from '@/lib/apiFetch';
 import NewSupplierCreditNotePage from '../../../pages/accounting/supplier-credit-notes/new';
 
@@ -45,6 +55,7 @@ function post() {
 
 function fillAndPost() {
   fireEvent.click(screen.getByText('pick-supplier'));
+  fireEvent.click(screen.getByText('pick-account'));
   fireEvent.change(screen.getByPlaceholderText('Item description'), { target: { value: 'Returned goods' } });
   fireEvent.change(document.querySelectorAll<HTMLInputElement>('input[inputmode="decimal"]')[1]!, { target: { value: '100' } });
   post();
@@ -94,6 +105,7 @@ describe('new supplier credit note — the real click path', () => {
     fetchMock.mockResolvedValueOnce(new Response(JSON.stringify({ success: true, data: { id: 'cn-1' } }), { status: 200 }));
     render(<NewSupplierCreditNotePage />);
     fireEvent.click(screen.getByText('pick-supplier'));
+  fireEvent.click(screen.getByText('pick-account'));
     fireEvent.change(screen.getByPlaceholderText('Item description'), { target: { value: 'Returned goods' } });
     fireEvent.change(document.querySelectorAll<HTMLInputElement>('input[inputmode="decimal"]')[1]!, { target: { value: '100' } });
     expect(document.querySelector('form')!.checkValidity()).toBe(true);
@@ -105,6 +117,7 @@ describe('new supplier credit note — the real click path', () => {
   it('a form with a lone "." in the unit price is invalid: the real click posts nothing', async () => {
     render(<NewSupplierCreditNotePage />);
     fireEvent.click(screen.getByText('pick-supplier'));
+  fireEvent.click(screen.getByText('pick-account'));
     fireEvent.change(screen.getByPlaceholderText('Item description'), { target: { value: 'Returned goods' } });
     fireEvent.change(document.querySelectorAll<HTMLInputElement>('input[inputmode="decimal"]')[1]!, { target: { value: '.' } });
     expect(document.querySelector('form')!.checkValidity()).toBe(false);

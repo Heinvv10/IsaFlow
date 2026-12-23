@@ -1,0 +1,47 @@
+/** Posting a saved supplier credit note draft: the page says what it will lower first, and posts only that. */
+import { useApiJsonOverMock } from '../helpers/apiJsonOverMock';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import React from 'react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+
+vi.mock('@/lib/apiFetch', async () => (await import('../helpers/apiJsonOverMock')).mockedApiFetchModule());
+useApiJsonOverMock();
+vi.mock('next/router', () => ({ useRouter: () => ({ query: { id: 'cn-1' }, push: vi.fn() }) }));
+vi.mock('@/components/layout/AppLayout', () => ({ AppLayout: ({ children }: { children: React.ReactNode }) => <div>{children}</div> }));
+vi.mock('@/components/accounting/approvals/DocumentApprovalPanel', () => ({ DocumentApprovalPanel: () => null }));
+
+import { apiFetch } from '@/lib/apiFetch';
+import Page from '../../../pages/accounting/supplier-credit-notes/[id]';
+
+const fetchMock = apiFetch as unknown as ReturnType<typeof vi.fn>;
+const json = (body: unknown) => new Response(JSON.stringify(body), { status: 200 });
+const note = { id: 'cn-1', creditNoteNumber: 'CN-1', status: 'draft', supplierId: 'sup-1', supplierInvoiceId: 'bill-1',
+  subtotal: 100, taxRate: 15, taxAmount: 15, totalAmount: 115, creditDate: '2026-07-04', createdAt: '2026-07-04' };
+let patched: Record<string, unknown>[] = [];
+let previewUrl = '';
+
+beforeEach(() => {
+  patched = [];
+  fetchMock.mockReset();
+  fetchMock.mockImplementation(async (url: string, init?: RequestInit) => {
+    if (init?.method === 'PATCH') { patched.push(JSON.parse(String(init.body)) as Record<string, unknown>); return json({ success: true, data: note }); }
+    if (url.includes('preview')) {
+      previewUrl = url;
+      return json({ success: true, data: { bills: [], billRefusal: null, remainder: 15, application: [{ invoiceId: 'bill-1', invoiceNumber: 'INV-1', amount: 100 }] } });
+    }
+    return json({ success: true, data: note });
+  });
+});
+
+describe('supplier credit note draft: Post', () => {
+  it('shows what posting will lower and sends exactly that', async () => {
+    render(<Page />);
+    expect(await screen.findByText(/INV-1 by/)).toBeDefined();
+    expect(previewUrl).toContain('supplierId=sup-1&billId=bill-1&total=115.00');
+    const post = screen.getByRole('button', { name: /^post$/i });
+    await waitFor(() => expect(post.hasAttribute('disabled')).toBe(false));
+    fireEvent.click(post);
+    await waitFor(() => expect(patched).toHaveLength(1));
+    expect(patched[0]).toEqual({ id: 'cn-1', action: 'post', expectedApplication: [{ invoiceId: 'bill-1', invoiceNumber: 'INV-1', amount: 100 }] });
+  });
+});
