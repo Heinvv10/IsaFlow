@@ -397,10 +397,11 @@ describe('item VAT on the lines', () => {
   });
 });
 
-describe('1005 does not add warehouses.location_type (Phase C adds it)', () => {
-  it('the column is absent and the migration text does not create it', async () => {
-    expect((await pool.query(`SELECT 1 FROM information_schema.columns WHERE table_name = 'warehouses' AND column_name = 'location_type'`)).rowCount).toBe(0);
+describe('1005 does not add warehouses.location_type (Phase C1 does, migration 1069)', () => {
+  it('the 1005 text does not create it; the column that is there is 1069\'s, checked', async () => {
     expect(MIGRATION).not.toMatch(/location_type/);
+    const check = (await pool.query(`SELECT pg_get_constraintdef(oid) AS def FROM pg_constraint WHERE conname = 'warehouses_location_type_check'`)).rows;
+    expect(check).toEqual([{ def: expect.stringMatching(/warehouse.*site.*vehicle/) }]);
   });
 });
 

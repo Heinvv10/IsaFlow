@@ -10,7 +10,7 @@ import { dropBillFixture, openRequest, seedBillFixture, type BillFixture } from 
 import { callTool, dropGrnExtras, dropMaintExtras, grnArgs } from './helpers/grnHarness';
 import { waitUntilBlocked } from './helpers/lockWait';
 import { dropStock, move, movementsOf, moves, onHand, seedItemPo, seedStockItem, type Move } from './helpers/stockWorld';
-import { ensureDefaultWarehouse, prepareStock, writeStock } from '@/modules/accounting/services/items/stockLedgerService';
+import { ensureDefaultWarehouse, prepareStock, prepareStockReversal, writeStock } from '@/modules/accounting/services/items/stockLedgerService';
 import { mergeEntities } from '@/modules/accounting/services/core/duplicateMergeService';
 import { createGoodsReceivedTool as create } from '@/lib/mcp/tools/writeCreateGoodsReceived';
 import { updateItemTool } from '@/lib/mcp/tools/itemWriteTools';
@@ -58,6 +58,19 @@ describe('stock races', () => {
     await b.rollback();
     expect(await onHand(pool, item)).toBe('0');
     expect(await movementsOf(pool, item)).toHaveLength(2);
+  });
+
+  it('two reversals of one source: the second waits, finds it reversed and has nothing to write', async () => {
+    const item = await seedStockItem(pool, f);
+    const source = { type: 'test_document', id: await move(pool, f, [receiveInto(item, 3)]) };
+    const [a, b] = [await openRequest(pool, f, f.owner), await openRequest(pool, f, f.owner)];
+    await a.run(async () => writeStock((await prepareStockReversal(f.co, source))!, source, f.owner));
+    const second = settle(b.run(() => prepareStockReversal(f.co, source)));
+    await waitUntilBlocked(pool, b.pid);
+    await a.commit();
+    expect(await second).toEqual({ value: null, err: undefined });
+    await b.rollback();
+    expect(await onHand(pool, item)).toBe('0');
   });
 
   it('two documents naming the same items in opposite order both complete, ten rounds', async () => {

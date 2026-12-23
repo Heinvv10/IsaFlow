@@ -86,6 +86,19 @@ describe('never below zero (rule 7)', () => {
     expect(await onHand(pool, item)).toBe('5');
   });
 
+  it('a legacy product row that also names the item is not part of its stock', async () => {
+    const product = String((await pool.query("INSERT INTO products (company_id, code, name) VALUES ($1, $2, 'p') RETURNING id", [f.co, `L-${item.slice(0, 6)}`])).rows[0].id);
+    try {
+      await pool.query("INSERT INTO stock_movements (company_id, product_id, item_id, warehouse_id, movement_type, quantity, movement_date) VALUES ($1, $2, $3, $4, 'purchase', 50, '2026-06-01')", [f.co, product, item, wh]);
+      await expect(move(pool, f, [out(1, '2026-06-02')])).rejects.toMatchObject({ shortfalls: [{ balance: '-1' }] });
+      await move(pool, f, [inn(2, '2026-06-01')]);
+      expect(await onHand(pool, item)).toBe('2');
+    } finally {
+      await pool.query('DELETE FROM stock_movements WHERE product_id = $1', [product]);
+      await pool.query('DELETE FROM products WHERE id = $1', [product]);
+    }
+  });
+
   it('a future date is refused; an untracked item writes nothing', async () => {
     await expect(move(pool, f, [inn(1, '2999-01-01')])).rejects.toMatchObject({ refusal: 'future_stock_date' });
     const plain = await seedStockItem(pool, f, false);
