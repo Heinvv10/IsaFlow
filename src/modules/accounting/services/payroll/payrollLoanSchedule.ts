@@ -58,10 +58,13 @@ export interface LoanPayment {
   createdAt: Date;
 }
 
-/** A first deduction before the loan's start month is skipped by every pay run, so creating one is refused. */
+/**
+ * Creating a loan whose first deduction is before its start month is refused. A pay run takes only its own month's instalment, so an
+ * earlier one is taken only if that month's run is still open and is recalculated; otherwise it is skipped.
+ */
 export class LoanFirstPeriodError extends Error {
   constructor() {
-    super("The first deduction can't be before the month the loan starts.");
+    super("The first deduction can't be before the month the loan starts. For an earlier pay run that is still open, use a start date in that month.");
     this.name = 'LoanFirstPeriodError';
   }
 }
