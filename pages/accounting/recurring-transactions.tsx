@@ -178,7 +178,7 @@ export default function RecurringTransactionsPage() {
               <div className="p-2 rounded-lg bg-teal-500/10"><RefreshCw className="h-6 w-6 text-teal-500" /></div>
               <div>
                 <h1 className="text-2xl font-bold text-[var(--ff-text-primary)]">Recurring Transactions</h1>
-                <p className="text-sm text-[var(--ff-text-secondary)]">Automate repeating journals, invoices, and more. Run Now creates one transaction, and any missed period is skipped.</p>
+                <p className="text-sm text-[var(--ff-text-secondary)]">Automate repeating journals, invoices, and more. A missed period is skipped.</p>
               </div>
             </div>
             <button onClick={openCreate} className={BTN_PRIMARY}><Plus className="h-4 w-4" /> New Template</button>
