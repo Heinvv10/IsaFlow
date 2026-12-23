@@ -31,6 +31,7 @@ import { createBody } from '@/components/accounting/customer-invoices/newInvoice
 import { InvoicePdfPreview } from '@/components/accounting/customer-invoices/InvoicePdfPreview';
 import { useInvoiceDraftOwner, type LocalDraftData } from '@/components/accounting/customer-invoices/useLocalInvoiceDraft';
 import { InvoiceAutosaveStatus } from '@/components/accounting/customer-invoices/InvoiceAutosaveStatus';
+import type { CreateOutcome } from '@/components/accounting/customer-invoices/useSentCreates';
 import { InvoiceActionBar, KeptDraftOffer, NewInvoiceActions, UnansweredCreateNotice } from '@/components/accounting/customer-invoices/NewInvoiceParts';
 import { stashApproveRefusal, useApproveAndEmail, type SavedInvoice } from '@/components/accounting/customer-invoices/useApproveAndEmail';
 import { useScannedClientMatch } from '@/components/accounting/customer-invoices/useScannedClientMatch';
@@ -134,21 +135,23 @@ export default function NewCustomerInvoicePage() {
     if (doneNow.current) return null;
     if ('problem' in built) { setError(built.problem); return null; }
     setError('');
-    const sent = draft.sending();
-    let answered = false; // the app's own answer: created or refused
+    // The server never reads a line's key: left out, the same content is the same request after a line is typed again.
+    const body = JSON.stringify(built.body, (k, v: unknown) => (k === 'key' ? undefined : v));
+    const sent = draft.sending(body);
+    let outcome: CreateOutcome = 'unknown';
     try {
-      const res = await apiFetch('/api/accounting/customer-invoices-create', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(built.body) });
+      const res = await apiFetch('/api/accounting/customer-invoices-create', { method: 'POST', headers: { 'Content-Type': 'application/json', 'Idempotency-Key': sent.id }, body });
       // A dropped connection, a gateway's page or a failed COMMIT leaves it unknown whether the invoice was created.
-      answered = !res.ok && await res.clone().json().then((j: { success?: boolean; code?: string }) => j.success === false && j.code !== 'COMMIT_FAILED', () => false);
+      if (!res.ok && await res.clone().json().then((j: { success?: boolean; code?: string }) => j.success === false && j.code !== 'COMMIT_FAILED', () => false)) outcome = 'refused';
       await assertOk(res, 'Could not create the invoice - try again');
       const json = await res.json() as { data?: { id?: string; invoiceNumber?: string; shownDigest?: string }; id?: string; invoiceNumber?: string; shownDigest?: string };
       const d = json.data || json;
       if (!d.id) throw new ApiEnvelopeError('The invoice could not be opened - check the invoice list before creating it again');
-      answered = true;
+      outcome = 'created';
       draft.clear();
       return { id: d.id, invoiceNumber: d.invoiceNumber ?? '', approvalContentDigest: d.shownDigest };
       // Unknown outcome: the notice by the Create button says so, and no "try again" here.
-    } catch (e) { if (answered || e instanceof ApiEnvelopeError) setError(apiErrorMessage(e, 'Could not create the invoice - try again')); return null; } finally { sent.settle(answered); }
+    } catch (e) { if (outcome !== 'unknown' || e instanceof ApiEnvelopeError) setError(apiErrorMessage(e, 'Could not create the invoice - try again')); return null; } finally { sent.settle(outcome); }
   };
 
   const resetForm = () => {

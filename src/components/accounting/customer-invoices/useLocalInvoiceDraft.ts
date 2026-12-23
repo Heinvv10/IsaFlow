@@ -12,7 +12,8 @@
  * - Left before the 800 ms are up (Back, a link), the page writes what was typed as it goes; not while a kept draft is
  *   unanswered, and not after the user chose "Leave without them".
  * - A storage that throws is shown, never raised; the next change tries again.
- * - `sending` keeps the form before a create goes out, and marks that create until it is answered (useSentCreates).
+ * - `sending` keeps the form before a create goes out, and marks that create until it is answered; its id is the
+ *   request's Idempotency-Key, the same one again for the same body (useSentCreates).
  * - `clear` after a successful create; sign-out and a company switch clear every draft (AuthContext, CompanyContext).
  */
 import { useCallback, useContext, useEffect, useRef, useState } from 'react';
@@ -24,7 +25,7 @@ import type { InvoiceHeaderForm } from './invoiceHeaderForm';
 import type { InvoiceLine } from './InvoiceLineItemsTable';
 import type { TaxMode } from './taxMode';
 import { useCommitEffect } from './useServerInvoiceAutosave';
-import { useSentCreates } from './useSentCreates';
+import { useSentCreates, type CreateOutcome } from './useSentCreates';
 
 export const LOCAL_DEBOUNCE_MS = 800;
 
@@ -50,8 +51,8 @@ export interface LocalDraft {
   discard: () => void;
   /** The invoice was created: forget the draft, and start again from the form as it is next. */
   clear: () => void;
-  /** A create is about to go out: its id, and `settle` with whether the app answered it (created or refused). */
-  sending: () => { id: string; settle: (answered: boolean) => void };
+  /** A create of `body` is about to go out: its Idempotency-Key, and `settle` with its outcome. */
+  sending: (body: string) => { id: string; settle: (outcome: CreateOutcome) => void };
   saveOut: () => boolean;
   /** Creates from this device with no answer: those invoices may already exist. */
   unanswered: SentCreate[];
@@ -182,9 +183,9 @@ export function useLocalInvoiceDraft(opts: LocalDraftOptions | null): LocalDraft
     setSavedAt(null);
     setFailed(false);
   }, [key, offer]);
-  const sending = useCallback(() => {
+  const sending = useCallback((body: string) => {
     writePending();
-    return start(since.current);
+    return start(since.current, body);
   }, [writePending, start]);
   const unsaved = useCallback(() => {
     if (!key) return isOut();

@@ -1,6 +1,10 @@
 /**
  * Customer Invoice Create API (standalone, not project-linked)
  * POST — create invoice with line items
+ *
+ * Optional Idempotency-Key header (withHttpIdempotency): a repeat of the same request under the same key answers the
+ * first result. It sits outside the flow meter, so a repeat is not charged. Every refusal here is decided before the
+ * first write, as that wrapper requires.
  */
 
 import type { NextApiResponse } from 'next';
@@ -10,6 +14,7 @@ import { apiResponse } from '@/lib/apiResponse';
 import { withAuth, type AuthenticatedNextApiRequest, type CompanyAuthedRequest, withWriteAccess} from '@/lib/auth';
 import { withCsrf } from '@/lib/auth/withCsrf';
 import { withFlowMeter } from '@/lib/billing/withFlowMeter';
+import { withHttpIdempotency } from '@/lib/idempotency/withHttpIdempotency';
 import { getFlowCost } from '@/modules/billing/services/flowOperationCatalog';
 import { log } from '@/lib/logger';
 import { CustomerNotInCompanyError } from '@/modules/accounting/services/core/contactDirectoryService';
@@ -61,11 +66,13 @@ async function handler(req: AuthenticatedNextApiRequest, res: NextApiResponse) {
 }
 
 
+const metered = withFlowMeter('invoice.create', getFlowCost('invoice.create'))(handler);
+
 export default withAuth(
   withErrorHandler(
     withCsrf(
       withWriteAccess(
-        withFlowMeter('invoice.create', getFlowCost('invoice.create'))(handler),
+        withHttpIdempotency('customer-invoices-create', metered) as Parameters<typeof withWriteAccess>[0],
       ),
     ),
   ),

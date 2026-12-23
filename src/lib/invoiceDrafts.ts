@@ -88,7 +88,11 @@ export function removeInvoiceDraft(key: string): boolean {
 
 /** One mark per create sent and not yet answered, under its draft's key, so a clear removes them too. */
 export const sentCreatePrefix = (draftKey: string): string => `${draftKey}:sent:`;
-export interface SentCreate { id: string; sentAt: number }
+/** `id` is the create's Idempotency-Key; `hash` is of the body it sent (absent on a mark kept before there were keys). */
+export interface SentCreate { id: string; sentAt: number; hash?: string }
+
+const isSentMark = (v: unknown): v is true | { hash: string } =>
+  v === true || (typeof v === 'object' && v !== null && typeof (v as { hash?: unknown }).hash === 'string');
 
 export function readSentCreates(draftKey: string): SentCreate[] {
   if (typeof window === 'undefined') return [];
@@ -98,8 +102,8 @@ export function readSentCreates(draftKey: string): SentCreate[] {
     for (let i = 0; i < window.localStorage.length; i++) {
       const k = window.localStorage.key(i);
       if (!k?.startsWith(prefix)) continue;
-      const mark = readInvoiceDraft(k, (v): v is true => v === true);
-      if (mark) found.push({ id: k.slice(prefix.length), sentAt: mark.savedAt });
+      const mark = readInvoiceDraft(k, isSentMark);
+      if (mark) found.push({ id: k.slice(prefix.length), sentAt: mark.savedAt, ...(mark.data !== true && { hash: mark.data.hash }) });
     }
   } catch {
     return found; // unreadable storage: what was read so far
