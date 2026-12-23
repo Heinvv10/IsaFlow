@@ -10,7 +10,10 @@ import { Button } from '@/components/ui/Button';
 import { Input } from '@/components/ui/Input';
 import { Select } from '@/components/ui/Select';
 import { holidayKey, type RowSave, type RunInputs } from '@/components/payroll/useRunInputs';
-import { describeHolidayPay, isWeekday, salariedHolidayPay } from '@/modules/accounting/services/payroll/payrollHolidayPay';
+import type { RunDetail } from '@/components/payroll/useRunDetail';
+import {
+  describeHolidayPay, isSunday, isWeekday, publicHolidaysBetween, salariedHolidayPay, sundayPayNote,
+} from '@/modules/accounting/services/payroll/payrollHolidayPay';
 import { formatDisplayDate } from '@/utils/dateFormat';
 import { formatCurrency } from '@/utils/formatters';
 
@@ -32,6 +35,15 @@ function parseHours(text: string): number | null {
   const t = text.trim().replace(',', '.');
   const hours = /^\d{1,2}(\.\d{1,2})?$/.test(t) ? Number(t) : NaN;
   return hours > 0 && hours <= 24 ? hours : null;
+}
+
+/** A final run takes no more entries: holiday work found after it goes on a correction. Monthly regular runs with a holiday only. */
+export function RunHolidayFinalNote({ run }: { run: Pick<RunDetail, 'status' | 'payFrequency' | 'runKind' | 'periodMonth' | 'periodYear'> }) {
+  const month = `${run.periodYear}-${String(run.periodMonth).padStart(2, '0')}`;
+  const final = run.status === 'approved' || run.status === 'paid';
+  if (!final || (run.payFrequency ?? 'monthly') !== 'monthly' || run.runKind === 'off_cycle') return null;
+  if (publicHolidaysBetween(`${month}-01`, `${month}-31`).length === 0) return null;
+  return <p className={`${NOTE} rounded-lg border border-[var(--ff-border-primary)] px-4 py-2`}>This run is final. Public holiday work found now goes on a correction, not on this run.</p>;
 }
 
 export function RunHolidayPanel({ holiday, names, saves, resets, onCommit }: Props) {
@@ -105,6 +117,7 @@ export function RunHolidayPanel({ holiday, names, saves, resets, onCommit }: Pro
               Adds {formatCurrency(pay.amountCents / 100)}. {describeHolidayPay(work)}, at {formatCurrency(rate)} an hour.
             </p>
           )}
+          {employee && date && !ordinaryDay && isSunday(date) && <p className="text-sm text-amber-700 dark:text-amber-400">{sundayPayNote(date)}</p>}
           {work && employee?.aboveThreshold && !work.ordinaryDay && (
             <p className="text-sm text-amber-700 dark:text-amber-400">
               They earn above the BCEA earnings threshold, so s18(3) does not apply to a day they do not ordinarily work. Add this only if the contract or policy says so.

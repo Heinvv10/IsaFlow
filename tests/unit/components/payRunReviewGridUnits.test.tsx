@@ -28,6 +28,31 @@ const units = (rows: Array<Record<string, unknown>> = [], more: Record<string, u
 beforeEach(() => { fetchMock.mockReset(); vi.stubGlobal('fetch', fetchMock); });
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 
+describe('public holiday work on a final run', () => {
+  const final = (over: Record<string, unknown>) => runBody({ lines: [line('1', 'Riaan Smit')], periodMonth: 12, periodYear: 2026, ...over });
+  const note = /This run is final\. Public holiday work found now goes on a correction/;
+
+  it.each([['approved'], ['paid']])('says so on an %s monthly run with a holiday in it', async (status) => {
+    const done = final({ status, payFrequency: 'monthly' });
+    serve(() => { throw new Error('nothing is saved'); }, { run: done });
+    render(<PayrollRunDetailPage />);
+    expect(await screen.findByText(note)).toBeTruthy();
+  });
+
+  it.each([
+    ['still open', { status: 'calculated', payFrequency: 'monthly' }],
+    ['weekly', { status: 'approved', payFrequency: 'weekly' }],
+    ['off-cycle', { status: 'approved', payFrequency: 'monthly', runKind: 'off_cycle' }],
+    ['of a month with no holiday', { status: 'approved', payFrequency: 'monthly', periodMonth: 10 }],
+  ])('says nothing on a run %s', async (_name, over) => {
+    const other = final(over);
+    serve(() => { throw new Error('nothing is saved'); }, { run: other });
+    render(<PayrollRunDetailPage />);
+    await screen.findByText('Line items');
+    expect(screen.queryByText(note)).toBeNull();
+  });
+});
+
 describe('overtime hours', () => {
   it('sends hours at the picked multiplier and what the cell held, never an amount', async () => {
     const held = { employeeId: 'e-1', kind: 'overtime', multiplier: 1.5, quantity: 10, amount: 1730.7 };

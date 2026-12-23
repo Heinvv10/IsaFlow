@@ -6,13 +6,14 @@
 import { formatMoney } from '@/lib/money/formatMoney';
 import { fmtDate } from '@/lib/fmtDate';
 import { formatDisplayDate } from '@/utils/dateFormat';
-import { publicHolidaysBetween } from './payrollHolidayPay';
+import { isSunday, publicHolidaysBetween, sundayPayNote } from './payrollHolidayPay';
 import { bceaThresholdNoticeAt, regularAnnualEarnings } from './payrollRunInputUnits';
 import type { EmployeeComponent, PayrollEmployee, ValidationResult } from './payrollTypes';
 
 export const HOLIDAY_ABOVE_BCEA_THRESHOLD = 'HOLIDAY_ABOVE_BCEA_THRESHOLD';
 export const DOUBLE_TIME_IN_HOLIDAY_PERIOD = 'DOUBLE_TIME_IN_HOLIDAY_PERIOD';
 export const HOLIDAY_TERMS_CHANGED = 'HOLIDAY_TERMS_CHANGED';
+export const HOLIDAY_ON_SUNDAY = 'HOLIDAY_ON_SUNDAY';
 
 /** Never paid silently, never dropped silently: the amount stays on the line, which cannot be approved. */
 export function holidayTermsErrors(
@@ -21,11 +22,13 @@ export function holidayTermsErrors(
   return components.flatMap((c): ValidationResult[] => {
     if (!c.holiday) return [];
     const { date } = c.holiday;
+    const flags = [['Taxable', c.component.isTaxable], ['UIF', c.component.isUifApplicable], ['SDL', c.component.isSdlApplicable]];
+    const off = flags.filter(([, on]) => !on).map(([name]) => name);
     const why = [
       employee.payBasis !== 'monthly' && 'they are no longer on a fixed salary',
       (employee.payFrequency ?? 'monthly') !== 'monthly' && 'they are no longer paid monthly',
       (date < fmtDate(employee.startDate) || (employee.endDate != null && date > fmtDate(employee.endDate))) && 'they were not employed on that day',
-      !(c.component.isTaxable && c.component.isUifApplicable && c.component.isSdlApplicable) && 'its earning is no longer taxable, UIF and SDL applicable',
+      off.length > 0 && `switch on ${off.join(', ')} on the earning "${c.component.name}" (code 3607) again`,
     ].filter(Boolean);
     return why.length === 0 ? [] : [{ code: HOLIDAY_TERMS_CHANGED, severity: 'error',
       message: `Public holiday work on ${formatDisplayDate(date)} no longer fits: ${why.join('; ')}. Remove it under Public holiday work on the pay run, `
@@ -50,6 +53,11 @@ export function holidayLineWarnings({ components, payBasis, start, end, periodsI
     out.push({ code: DOUBLE_TIME_IN_HOLIDAY_PERIOD, severity: 'warning',
       message: `Hours at 2x are captured and this period has a public holiday (${holidays.map((d) => formatDisplayDate(d)).join(', ')}). `
         + '2x is for Sunday work. Work on a public holiday belongs under Public holiday work: the salary already pays the day, so 2x on top pays it three times.' });
+  }
+  for (const c of components) {
+    if (c.holiday && !c.holiday.ordinaryDay && isSunday(c.holiday.date)) {
+      out.push({ code: HOLIDAY_ON_SUNDAY, severity: 'warning', message: sundayPayNote(c.holiday.date) });
+    }
   }
   const notice = bceaThresholdNoticeAt(end);
   const annual = regularAnnualEarnings(components, periodsInYear);

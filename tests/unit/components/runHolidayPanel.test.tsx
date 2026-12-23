@@ -83,6 +83,15 @@ describe('RunHolidayPanel', () => {
     expect(screen.getByText(/s18\(3\) does not apply/)).toBeTruthy();
   });
 
+  it('warns on a holiday that is a Sunday not ordinarily worked, before anything is sent', () => {
+    show({ offered: true, componentId: 'c-ot', dates: ['2026-08-09'], rows: [],
+      employees: [{ employeeId: 'e-1', hourlyRates: { '2026-08-09': RATE }, dayHours: 8, startDate: '2020-01-01', endDate: null, aboveThreshold: false }] } as never);
+    enter('09 Aug 2026', '10');
+    expect(screen.getByText(/Sunday pay \(BCEA s16\) may be higher/)).toBeTruthy();
+    choose('A day they ordinarily work?', 'Yes');
+    expect(screen.queryByText(/Sunday pay \(BCEA s16\) may be higher/)).toBeNull();
+  });
+
   it('lists what is captured and removes it', () => {
     show(holiday([{ employeeId: 'e-1', date: '2026-12-25', hoursWorked: 8, dayHours: 8, ordinaryDay: true, hoursOnTop: 8, amount: 923.04 }]));
     fireEvent.click(screen.getByRole('button', { name: 'Remove public holiday work, Riaan Smit, 25 Dec 2026' }));

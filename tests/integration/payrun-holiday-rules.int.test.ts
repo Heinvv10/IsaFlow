@@ -106,6 +106,47 @@ describe('only the pay-run panel changes or removes a holiday row', () => {
   });
 });
 
+describe('the panel holds only the live rows of its own run', () => {
+  const january = async () => {
+    const made = await fx.call(createRun as Route, 'POST', '/api/payroll/runs', undefined, { body: { month: 1, year: 2027 } });
+    expect(made.statusCode, said(made.body)).toBe(201);
+    return String(made.body.data!.id);
+  };
+
+  /** Were the row still this run's, a changed pay basis would refuse its approval over it. */
+  const notHeld = async () => {
+    await employee(`pay_basis = 'hourly', hourly_rate = 100`);
+    expect((await fx.recalculate(dec)).statusCode).toBe(200);
+    expect(await refusal()).not.toBe('holiday_terms_changed');
+    await employee(`pay_basis = 'monthly', hourly_rate = NULL`);
+  };
+
+  it('a row moved to another month leaves the old one and is listed, and removed, where it now sits', async () => {
+    await holiday('2026-12-25', 8);
+    const jan = await january();
+    await pool.query(`UPDATE payroll_employee_components SET effective_from = '2027-01-01', effective_to = '2027-01-31' WHERE employee_id = $1 AND holiday_date IS NOT NULL`, [state.employee]);
+    expect((await holidayState()).rows).toEqual([]);
+    await notHeld();
+    const again = await holiday('2026-12-25', 8);
+    expect([again.statusCode, said(again.body).includes('different pay period')], said(again.body)).toEqual([409, true]);
+    expect((await holidayState(jan)).rows).toMatchObject([{ date: '2026-12-25' }]);
+    const gone = await holiday('2026-12-25', null, eightHours, jan);
+    expect(gone.statusCode, said(gone.body)).toBe(200);
+    expect(await stored()).toEqual([]);
+  });
+
+  it('a cancelled row is not listed, holds nothing, and the date can be captured again', async () => {
+    await holiday('2026-12-25', 8);
+    await pool.query(`UPDATE payroll_employee_components SET effective_to = effective_from - 1 WHERE employee_id = $1 AND holiday_date IS NOT NULL`, [state.employee]);
+    expect((await holidayState()).rows).toEqual([]);
+    await notHeld();
+    const again = await holiday('2026-12-25', 8);
+    expect(again.statusCode, said(again.body)).toBe(200);
+    expect(await stored()).toMatchObject([{ amount: 923.08, from: '2026-12-01', to: '2026-12-31' }]);
+    expect((await line(dec)).gross).toBe(20923.08);
+  });
+});
+
 describe('a row a paid run read', () => {
   it('stays: it is that run\'s history, even from another run\'s panel', async () => {
     expect((await holiday('2026-12-25', 8)).statusCode).toBe(200);
@@ -113,10 +154,20 @@ describe('a row a paid run read', () => {
     const approved = await fx.doApprove(dec, (plan.body.data as { planHash: string }).planHash);
     expect(approved.statusCode, said(approved.body)).toBe(200);
     await employee(`pay_frequency = 'weekly'`);
-    const made = await fx.call(createRun as Route, 'POST', '/api/payroll/runs', undefined, { body: { frequency: 'weekly', periodStart: '2026-12-21' } });
-    expect(made.statusCode, said(made.body)).toBe(201);
-    const res = await holiday('2026-12-25', null, eightHours, String(made.body.data!.id));
+    // The week that reads the month's once-offs (it holds the 1st) owns the row; a later week does not.
+    const week = async (periodStart: string) => {
+      const made = await fx.call(createRun as Route, 'POST', '/api/payroll/runs', undefined, { body: { frequency: 'weekly', periodStart } });
+      expect(made.statusCode, said(made.body)).toBe(201);
+      return String(made.body.data!.id);
+    };
+    const first = await week('2026-11-30');
+    expect((await holidayState(first)).rows).toMatchObject([{ date: '2026-12-25' }]);
+    const res = await holiday('2026-12-25', null, eightHours, first);
     expect([res.statusCode, said(res.body).includes('already paid')], said(res.body)).toEqual([400, true]);
+    const later = await week('2026-12-21');
+    expect((await holidayState(later)).rows).toEqual([]);
+    const elsewhere = await holiday('2026-12-25', null, eightHours, later);
+    expect([elsewhere.statusCode, said(elsewhere.body).includes('not on this run')], said(elsewhere.body)).toEqual([400, true]);
     expect(await stored()).toHaveLength(1);
   });
 });
@@ -172,11 +223,12 @@ describe('when the terms it was captured under no longer hold', () => {
     await removeIt();
   });
 
-  it('the earning no longer counts for UIF: the same', async () => {
+  it('the earning no longer counts for UIF: the same, and the line names what to switch on', async () => {
     await holiday('2026-12-25', 8);
     await pool.query('UPDATE payroll_components SET is_uif_applicable = FALSE WHERE id = $1', [state.comp.overtime]);
     await blockedUntilRemoved();
     expect(await errorsOf(dec)).toContain('HOLIDAY_TERMS_CHANGED');
+    expect(said((await line(dec)).validation_results)).toContain('switch on UIF on the earning');
     await removeIt();
   });
 });

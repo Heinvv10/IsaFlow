@@ -40,27 +40,25 @@ export interface RunHolidayInputs {
 /** A fixed salary: the pay basis that already holds the holiday's ordinary day, at any pay frequency. */
 export const isSalaried = (e: Pick<PayrollEmployee, 'payBasis'>): boolean => e.payBasis === 'monthly';
 
-/** The dates whose stored rows a run lists and may remove: its calendar month, and its own days where they reach past it. */
-export function holidayListRange(period: RunPeriod): { from: string; to: string } {
-  const run = monthBounds(period);
-  const month = monthBounds({ year: period.year, month: period.month });
-  return { from: run.from < month.from ? run.from : month.from, to: run.to > month.to ? run.to : month.to };
-}
-
 /**
- * The live holiday rows of the company's employees (all of them when `employeeIds` is null) dated from `from` to `to`, each
- * with whether it sits on the run's key.
+ * A run's own holiday rows: the LIVE ones (not cancelled, not replaced) dated in its window, which is what it reads. With
+ * `date` (the write): whatever row of those employees holds that holiday, live or not and wherever it sits; `live` says
+ * which, `in_run` whether it is this run's, `on_key` whether it sits on the run's row key.
  */
-export async function holidayRows(db: TxSql, companyId: string, period: RunPeriod, employeeIds: string[] | null, from: string, to: string): Promise<DbRow[]> {
+export async function holidayRows(db: TxSql, companyId: string, period: RunPeriod, employeeIds: string[] | null, date: string | null = null): Promise<DbRow[]> {
   const key = monthBounds(period);
   return (await db`
     SELECT pec.id, pec.employee_id, pec.quantity, pec.amount, pec.holiday_date, pec.holiday_hours_worked, pec.holiday_day_hours, pec.holiday_ordinary_day,
            pec.effective_from, pec.effective_to, pec.is_recurring, pec.superseded_at, e.first_name, e.last_name,
+           (pec.effective_to IS NULL OR pec.effective_to >= pec.effective_from) AS live,
+           (pec.effective_from >= ${key.from}::date AND pec.effective_from <= ${key.to}::date) AS in_run,
            (pec.effective_from = ${key.from}::date AND pec.effective_to = ${key.to}::date AND pec.is_recurring = FALSE) AS on_key
       FROM payroll_employee_components pec
       JOIN payroll_employees e ON e.id = pec.employee_id AND e.company_id = ${companyId}::uuid
      WHERE (${employeeIds}::uuid[] IS NULL OR pec.employee_id = ANY(${employeeIds}::uuid[])) AND pec.superseded_at IS NULL
-       AND pec.holiday_date BETWEEN ${from}::date AND ${to}::date
+       AND (pec.holiday_date = ${date}::date OR (${date}::date IS NULL AND pec.holiday_date IS NOT NULL
+         AND pec.effective_from >= ${key.from}::date AND pec.effective_from <= ${key.to}::date
+         AND (pec.effective_to IS NULL OR pec.effective_to >= pec.effective_from)))
      ORDER BY pec.holiday_date, pec.employee_id
   `) as DbRow[];
 }
@@ -93,9 +91,8 @@ export async function readRunHoliday(
       aboveThreshold: threshold != null && regularAnnualEarnings(recurring, PERIODS_A_YEAR[e.payFrequency] ?? 12) > threshold,
     });
   }
-  // A monthly run lists every row of its month, on it or not, so none is paid or dropped unseen.
-  const range = holidayListRange(period);
-  const rows = (await holidayRows(sql, companyId, period, offered ? null : employees.map((e) => e.id), range.from, range.to)).map((r) => ({
+  // A monthly run lists every row of its month, whether or not the employee is on it, so none is paid or dropped unseen.
+  const rows = (await holidayRows(sql, companyId, period, offered ? null : employees.map((e) => e.id))).map((r) => ({
     employeeId: String(r.employee_id), employeeName: `${String(r.first_name)} ${String(r.last_name)}`,
     date: fmtDate(r.holiday_date as Date | string), hoursWorked: Number(r.holiday_hours_worked),
     dayHours: Number(r.holiday_day_hours), ordinaryDay: r.holiday_ordinary_day === true, hoursOnTop: Number(r.quantity), amount: Number(r.amount),

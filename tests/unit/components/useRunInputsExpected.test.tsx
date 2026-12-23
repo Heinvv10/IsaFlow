@@ -29,7 +29,64 @@ const answer = (hours: number, amount: number) => ok(inputsBody(runBody(), input
 beforeEach(() => vi.stubGlobal('fetch', fetchMock));
 afterEach(() => { cleanup(); fetchMock.mockReset(); vi.unstubAllGlobals(); });
 
+/** A server holding one employee's Basic cell, refusing as the real one does when the expected value is not the stored one. */
+function basicCellServer() {
+  const cell = { amount: 100 as number, quantity: null as number | null };
+  const inputsNow = () => ({
+    amounts: [{ employeeId: 'e-1', componentId: 'c-basic', conflict: false, ...cell }],
+    hours: { componentId: 'c-basic', problem: null, duplicates: [], employees: [{ employeeId: 'e-1', unit: 'hour', rate: 50, componentId: 'c-basic' }] },
+  });
+  const refused = () => new Response(JSON.stringify({ success: false, error: { code: 'CONFLICT', message: 'changed' } }), { status: 409 });
+  const put = async (init: RequestInit) => {
+    const b = JSON.parse(String(init.body)) as { quantity?: number; amount?: number; expectedQuantity?: number | null; expectedAmount?: number };
+    if (b.quantity === undefined) {
+      if (b.expectedAmount !== cell.amount) return refused();
+      Object.assign(cell, { amount: b.amount, quantity: null });
+    } else {
+      if (b.expectedQuantity !== cell.quantity || (cell.quantity === null && b.expectedAmount !== cell.amount)) return refused();
+      Object.assign(cell, { amount: b.quantity * 50, quantity: b.quantity });
+    }
+    return ok(inputsBody(runBody(), inputsNow()));
+  };
+  return { cell, put, inputsNow };
+}
+
 describe('useRunInputs: the expected value', () => {
+  async function basicCell(put?: (server: ReturnType<typeof basicCellServer>, init: RequestInit) => Promise<Response>) {
+    const server = basicCellServer();
+    serve((init) => (put ? put(server, init) : server.put(init)), { inputs: server.inputsNow() });
+    const onRun = vi.fn();
+    const hook = renderHook(() => useRunInputs(RUN_ID, true, onRun));
+    await waitFor(() => expect(hook.result.current.inputs).not.toBeNull());
+    return { ...hook, server };
+  }
+
+  it('includes the user\'s own save still in the queue: an amount then hours for one person are both saved', async () => {
+    const { result, server } = await basicCell();
+    await act(async () => {
+      result.current.commit('e-1', 'c-basic', 50000);
+      result.current.commitHours('e-1', 800);
+      await result.current.drained();
+    });
+    expect(server.cell).toEqual({ amount: 400, quantity: 8 });
+    expect(Object.values(result.current.saves).map((s) => s.state)).toEqual(['saved', 'saved']);
+  });
+
+  it('a colleague\'s change between those two is still refused', async () => {
+    const { result, server } = await basicCell(async (s, init) => {
+      const answer = await s.put(init);
+      if (puts().length === 1) s.cell.amount = 999; // the colleague, after the first save was answered
+      return answer;
+    });
+    await act(async () => {
+      result.current.commit('e-1', 'c-basic', 50000);
+      result.current.commitHours('e-1', 800);
+      await result.current.drained();
+    });
+    expect(server.cell).toEqual({ amount: 999, quantity: null });
+    expect(result.current.saves['e-1:hours']!.state).toBe('error');
+  });
+
   it('is the one on screen at the click, though an earlier save answers with a colleague\'s change first', async () => {
     let release!: (r: Response) => void;
     let n = 0;

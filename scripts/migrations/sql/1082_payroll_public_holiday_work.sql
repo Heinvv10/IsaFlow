@@ -20,8 +20,9 @@
 --   FROM payroll_run_headers h
 --   JOIN payroll_employees e ON e.company_id = h.company_id
 --   JOIN payroll_employee_components pec ON pec.employee_id = e.id AND pec.superseded_at IS NULL
---    AND pec.holiday_date >= make_date(h.period_year, h.period_month, 1)
---    AND pec.holiday_date < make_date(h.period_year, h.period_month, 1) + INTERVAL '1 month'
+--    AND pec.holiday_date IS NOT NULL AND (pec.effective_to IS NULL OR pec.effective_to >= pec.effective_from)
+--    AND pec.effective_from >= make_date(h.period_year, h.period_month, 1)
+--    AND pec.effective_from < make_date(h.period_year, h.period_month, 1) + INTERVAL '1 month'
 --  WHERE h.pay_frequency = e.pay_frequency
 --     OR EXISTS (SELECT 1 FROM payroll_run_lines l WHERE l.run_id = h.id AND l.employee_id = e.id)
 --  ORDER BY h.company_id, h.period_year, h.period_month
