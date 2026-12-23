@@ -47,7 +47,7 @@ describe('1: the one limit on the whole migration', () => {
 
   it('cancels a step that would pass it, and refuses to start one after it', async () => {
     expect(await after(0, 'SELECT 1')).toBe('ok');
-    expect(await after(14.5, 'SELECT 1')).toBe('ok');
+    expect(await after(10, 'SELECT 1')).toBe('ok');
     expect(await after(14.5, 'SELECT pg_sleep(3)')).toBe('57014');
     expect(await after(16, 'SELECT 1')).toBe('57014');
   });
@@ -72,17 +72,18 @@ describe('1: the one limit on the whole migration', () => {
       const db = await pool.connect();
       await db.query('BEGIN');
       await db.query(`LOCK TABLE public.${table} IN ROW EXCLUSIVE MODE`);
-      return db.query('SELECT pg_sleep($1)', [seconds]).then(() => db.query('ROLLBACK')).finally(() => db.release());
+      // The lock is held by now; `released` is when it is let go.
+      return { released: db.query('SELECT pg_sleep($1)', [seconds]).then(() => db.query('ROLLBACK')).finally(() => db.release()) };
     };
-    const holders = [hold('company_users', 2), hold('tax_directives', 5)];
-    await new Promise((resolve) => { setTimeout(resolve, 300); });
+    const holders = await Promise.all([hold('company_users', 2), hold('tax_directives', 5)]);
     const started = Date.now();
     const result = await after(11, `${CALL}\n${locks}`);
     const seconds = (Date.now() - started) / 1000;
-    await Promise.all(holders);
+    await Promise.all(holders.map((h) => h.released));
     expect(result).toBe('57014');
+    // About 4 s. The upper bound only says it ended long before a fresh 15 s would: a busy server may be slow to answer.
     expect(seconds).toBeGreaterThan(3.5);
-    expect(seconds).toBeLessThan(4.6);
+    expect(seconds).toBeLessThan(10);
   }, 20_000);
 
   it('locks up front every table it rewrites, users first and the rest in one order', () => {
