@@ -7,6 +7,7 @@ import { useEffect, useRef, type ReactNode, type RefObject } from 'react';
 import Link from 'next/link';
 import { AlertCircle, ArrowLeft, FileText, Info, Loader2, Send } from 'lucide-react';
 import { formatSavedAgo } from '@/components/ui/AutosaveStatus';
+import { formatDisplayDateTime } from '@/utils/dateFormat';
 
 export function KeptDraftOffer({ savedAt, disabled, onRestore, onDiscard }: { savedAt: number; disabled: boolean; onRestore: () => void; onDiscard: () => void }) {
   return (
@@ -15,6 +16,21 @@ export function KeptDraftOffer({ savedAt, disabled, onRestore, onDiscard }: { sa
       <span className="ml-auto flex gap-2">
         <button type="button" onClick={onRestore} disabled={disabled} className="px-3 py-1 rounded-lg bg-brand-600 hover:bg-brand-700 text-white text-xs font-semibold">Restore</button>
         <button type="button" onClick={onDiscard} disabled={disabled} className="px-3 py-1 rounded-lg border border-amber-400 text-xs font-semibold">Discard</button>
+      </span>
+    </div>
+  );
+}
+
+/** Dismiss moves the focus to the action bar, so it does not fall to the body with the notice. */
+export function UnansweredCreateNotice({ sent, onDismiss }: { sent: readonly { sentAt: number }[]; onDismiss: () => void }) {
+  const times = sent.map((s) => formatDisplayDateTime(new Date(s.sentAt))).join('; ');
+  const many = sent.length > 1;
+  return (
+    <div role="alert" className="p-3 bg-amber-50 dark:bg-amber-900/20 rounded-xl border border-amber-200 dark:border-amber-800 text-amber-800 dark:text-amber-300 text-sm flex flex-wrap items-center gap-2">
+      <AlertCircle className="h-4 w-4 flex-shrink-0" />No confirmation received for {many ? `${sent.length} invoices` : 'the invoice'} sent to be created: {times}. {many ? 'The invoices' : 'The invoice'} may already exist: check the invoice list before creating {many ? 'them' : 'it'} again.
+      <span className="ml-auto flex gap-3 text-xs font-semibold">
+        <Link href="/accounting/customer-invoices" className="underline">Invoice list</Link>
+        <button type="button" onClick={(e) => { e.currentTarget.closest<HTMLElement>('[role="group"]')?.focus(); onDismiss(); }}>Dismiss</button>
       </span>
     </div>
   );
@@ -59,12 +75,13 @@ function useClearOfBar(bar: RefObject<HTMLDivElement>) {
   }, [bar]);
 }
 
-/** The bar at the bottom of the viewport: `status` (autosave, notes) on the left, the buttons on the right. */
-export function InvoiceActionBar({ status, children }: { status: ReactNode; children: ReactNode }) {
+/** The bar at the bottom of the viewport: `status` (autosave, notes) left, the buttons right, `notice` above both. */
+export function InvoiceActionBar({ status, notice, children }: { status: ReactNode; notice?: ReactNode; children: ReactNode }) {
   const bar = useRef<HTMLDivElement>(null);
   useClearOfBar(bar);
   return (
-    <div ref={bar} role="group" aria-label="Invoice actions" className="sticky bottom-0 z-20 border-t border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 px-4 sm:px-6 xl:px-8 py-3">
+    <div ref={bar} role="group" aria-label="Invoice actions" tabIndex={-1} className="sticky bottom-0 z-20 border-t border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 px-4 sm:px-6 xl:px-8 py-3">
+      {notice && <div className="max-w-screen-2xl mx-auto mb-3">{notice}</div>}
       <div className="max-w-screen-2xl mx-auto flex flex-col sm:flex-row sm:items-center gap-x-4 gap-y-2">
         {/* The status takes what the buttons leave and wraps inside it; the buttons never drop under it. */}
         <div className="flex-1 min-w-0 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs">{status}</div>

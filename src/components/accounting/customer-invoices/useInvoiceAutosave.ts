@@ -4,7 +4,7 @@
  *   mode 'local'   the new page: the form kept in this browser until create (useLocalInvoiceDraft.ts).
  *   mode 'server'  the edit page: the draft PUT, never create (useServerInvoiceAutosave.ts).
  *
- * While a change is unsaved, or a save is out, leaving asks first, and refusing is never an error:
+ * While a change is unsaved, or a save (or the new page's create) is out, leaving asks first, and refusing is never an error:
  *   - closing or reloading the tab: `beforeunload`;
  *   - back and forward with a change that will be kept as the page goes are not asked: the page goes, and the work
  *     is kept as it goes (the edit page PUTs the change being typed, the new page writes its draft; each hook, on
@@ -141,7 +141,7 @@ function useLeaveGuard(guarded: Guarded): void {
   }, [router]);
 }
 
-/** The new page's draft is written as the page goes whatever autosave is waiting on (useLocalInvoiceDraft); no PUTs. */
+/** The new page's draft is written as the page goes whatever autosave is waiting on (useLocalInvoiceDraft): nothing held. */
 const never = () => false;
 
 export function useInvoiceAutosave(opts: LocalDraftOptions): LocalDraft;
@@ -153,6 +153,6 @@ export function useInvoiceAutosave(opts: LocalDraftOptions | ServerAutosaveOptio
   const current = opts.mode === 'local' ? local : server;
   useLeaveGuard(opts.mode === 'server'
     ? { unsaved: server.unsaved, leaveWithout: server.leaveWithout, heldBack: server.heldBack, saveOut: server.saveOut }
-    : { unsaved: local.unsaved, leaveWithout: local.leaveWithout, heldBack: never, saveOut: never });
+    : { unsaved: local.unsaved, leaveWithout: local.leaveWithout, heldBack: never, saveOut: local.saveOut });
   return current;
 }
