@@ -2,20 +2,23 @@
  * The draft run's banner of FibreFlow hours that were held (#1662, plan ruling 6; GET /api/payroll/runs/[id]/external-hours):
  * each worker by name and payroll code, with why none of their hours were sent or which lines were not, so payroll enters
  * them by hand or fixes the cause and FibreFlow locks the week again. It also says how many written lines assumed the company
- * schedule for shift or flexible staff, so payroll checks them. Nothing renders when there is neither.
+ * schedule for shift or flexible staff, and names the permanent staff taken as full-time for want of weekly hours, so payroll
+ * checks them. Nothing renders when there is none of these. `onFullTime` tells the page which of the run's employees those
+ * are, so the grid marks their rows.
  */
 import { useCallback, useEffect, useState } from 'react';
 import { AlertTriangle } from 'lucide-react';
 import { apiErrorMessage, apiJson } from '@/lib/apiFetch';
 import { formatDisplayDate } from '@/utils/dateFormat';
 import { ExternalHoursLinkAgain } from './ExternalHoursLinkAgain';
+import { formatCurrency } from '@/utils/formatters';
 
 interface HeldWorker {
   workerRef: string;
   workerName: string;
   payrollCode: string | null;
   reason: string | null;
-  lines: { workDate: string; hourType: string; hours: number; reason: string }[];
+  lines: { workDate: string; hourType: string; hours: number; reason: string; proposal?: { amount: number; basis: string } }[];
   lockId: string;
   version: number;
   periodStart: string;
@@ -23,29 +26,38 @@ interface HeldWorker {
   link?: 'missing' | 'relinked' | null;
 }
 
+interface FullTimeAssumed { workerRef: string; workerName: string; payrollCode: string | null; employeeId: string | null; lines: number }
+
+/** The employees of one run treated as full-time for want of weekly hours. */
+export interface RunFullTime { runId: string; employeeIds: ReadonlySet<string> }
+
 const TYPE_LABEL: Record<string, string> = {
   ordinary: 'ordinary time', overtime: 'overtime', sunday: 'Sunday work', public_holiday: 'public holiday work',
   public_holiday_off: 'public holiday not worked',
   leave: 'leave', sick: 'sick leave', unpaid: 'unpaid time',
 };
 
-export function ExternalHoursBanner({ runId }: { runId: string }) {
+export function ExternalHoursBanner({ runId, onFullTime }: { runId: string; onFullTime?: (found: RunFullTime) => void }) {
   const [held, setHeld] = useState<HeldWorker[]>([]);
   const [error, setError] = useState('');
   const [assumed, setAssumed] = useState({ workers: 0, lines: 0 });
   const [notice, setNotice] = useState('');
+  const [fullTime, setFullTime] = useState<FullTimeAssumed[]>([]);
 
   const load = useCallback(async () => {
     try {
       const data = (await apiJson(`/api/payroll/runs/${runId}/external-hours`, undefined, 'Could not load the FibreFlow hours held back')) as
-        { held?: HeldWorker[]; onCompanySchedule?: { workers: number; lines: number } };
+        { held?: HeldWorker[]; onCompanySchedule?: { workers: number; lines: number }; assumedFullTime?: FullTimeAssumed[] };
       setHeld(Array.isArray(data?.held) ? data.held : []);
       setAssumed(data?.onCompanySchedule ?? { workers: 0, lines: 0 });
+      const found = Array.isArray(data?.assumedFullTime) ? data.assumedFullTime : [];
+      setFullTime(found);
+      onFullTime?.({ runId, employeeIds: new Set(found.flatMap((w) => (w.employeeId ? [w.employeeId] : []))) });
       setError('');
     } catch (err) {
       setError(apiErrorMessage(err, 'Could not load the FibreFlow hours held back'));
     }
-  }, [runId]);
+  }, [runId, onFullTime]);
   useEffect(() => { void load(); }, [load]);
 
   const schedule = assumed.lines > 0 && (
@@ -54,8 +66,18 @@ export function ExternalHoursBanner({ runId }: { runId: string }) {
       {' '}on the run {assumed.lines === 1 ? 'rests' : 'rest'} on the company schedule (Monday to Friday). Check {assumed.lines === 1 ? 'it' : 'them'} before approving.
     </p>
   );
-  if (held.length === 0 && !error && !schedule) return null;
-  if (held.length === 0 && !error) return <section aria-label="FibreFlow hours to check" className="rounded-lg border border-amber-500/40 bg-amber-500/5 p-4">{schedule}</section>;
+  const fullTimeNote = fullTime.length > 0 && (
+    <p className="text-sm text-[var(--ff-text-secondary)]">
+      {fullTime.length} permanent staff without weekly hours {fullTime.length === 1 ? 'is' : 'are'} treated as full-time:{' '}
+      {fullTime.map((w) => `${w.workerName}${w.payrollCode ? ` (${w.payrollCode})` : ''}, ${w.lines === 1 ? '1 line' : `${w.lines} lines`}`).join('; ')}.
+      {' '}Check before approving.
+    </p>
+  );
+  if (held.length === 0) {
+    if (error) return <p role="alert" className="text-sm text-red-700 dark:text-red-400">{error}</p>;
+    if (!schedule && !fullTimeNote) return null;
+    return <section aria-label="FibreFlow hours to check" className="rounded-lg border border-amber-500/40 bg-amber-500/5 p-4 space-y-2">{schedule}{fullTimeNote}</section>;
+  }
   return (
     <section aria-label="FibreFlow hours held back" className="rounded-lg border border-amber-500/40 bg-amber-500/5 p-4 space-y-3">
       <h2 className="flex items-center gap-2 text-sm font-semibold text-[var(--ff-text-primary)]">
@@ -83,6 +105,11 @@ export function ExternalHoursBanner({ runId }: { runId: string }) {
             {w.lines.map((l) => (
               <p key={`${l.workDate}|${l.hourType}`} className="text-[var(--ff-text-secondary)]">
                 {formatDisplayDate(l.workDate)}: {l.hours.toFixed(2)} hours of {TYPE_LABEL[l.hourType] ?? l.hourType}. {l.reason}
+                {l.proposal && (
+                  <span className="block text-[var(--ff-text-primary)] tabular-nums">
+                    Proposed: {formatCurrency(l.proposal.amount)} on top of salary. {l.proposal.basis}. Not on the run until you record it under Public holiday work.
+                  </span>
+                )}
               </p>
             ))}
           </li>
@@ -90,6 +117,7 @@ export function ExternalHoursBanner({ runId }: { runId: string }) {
       </ul>
       {schedule}
       {notice && <p role="status" className="text-sm text-[var(--ff-text-primary)]">{notice}</p>}
+      {fullTimeNote}
       {error && <p role="alert" className="text-sm text-red-700 dark:text-red-400">{error}</p>}
     </section>
   );

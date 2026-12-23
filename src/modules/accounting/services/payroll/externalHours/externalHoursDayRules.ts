@@ -15,6 +15,7 @@ const NOT_ORDINARY: Record<Exclude<OrdinaryDay, 'yes'>, string> = {
   sunday: 'Sunday is not an ordinary working day of the company schedule',
   part_time: 'Part-time: the company schedule does not set their working days',
   short_hours: 'Their weekly hours in FibreFlow are under the full company week, so the company schedule does not set their working days',
+  hours_unknown: 'FibreFlow records no weekly hours for them and their contract is not permanent, so the company schedule does not set their working days',
   contract_unknown: 'FibreFlow records no contract type that shows full-time work, so the company schedule does not set their working days',
   not_employed: 'FibreFlow does not record them as employed on this date',
   unknown: 'FibreFlow did not say this is an ordinary working day',
@@ -52,7 +53,8 @@ export function workedHolidayReason({ hours, ordinaryDay, dayHours }: ExternalHo
   const minimum = ordinary ? Math.max(2 * day, day + worked) : day + worked;
   if (terms.payBasis === 'monthly') {
     return `Worked public holiday on a monthly salary: the salary already pays an ordinary day, so IsaFlow does not add 2x on top. BCEA s18 needs `
-      + `at least ${hrs(ordinary ? minimum - day : minimum)} hours' pay on top of the salary: enter at least that by hand.`;
+      + `at least ${hrs(ordinary ? minimum - day : minimum)} hours' pay on top of the salary: record it under Public holiday work on a monthly pay `
+      + 'run (on a weekly or fortnightly run, work it out and enter it by hand).';
   }
   if (2 * worked >= minimum) return null;
   const made = ordinary ? `double an ordinary day of ${hrs(day)} hours` : `an ordinary day of ${hrs(day)} hours plus the ${hrs(worked)} worked`;

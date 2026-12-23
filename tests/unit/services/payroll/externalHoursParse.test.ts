@@ -66,13 +66,13 @@ describe('parseExternalHoursPush', () => {
 
   it('takes the day length and the company-schedule mark; left out, they are unsaid and false', () => {
     const p = parseExternalHoursPush(body({ lines: [
-      line({ hour_type: 'public_holiday', ordinary_day: 'short_hours', day_hours: 8, assumed_schedule: true }),
+      line({ hour_type: 'public_holiday', ordinary_day: 'short_hours', day_hours: 8, assumed_schedule: true, assumed_full_time: true }),
       line({ work_date: '2026-12-15', day_hours: null }),
     ] }));
-    expect(p.lines.map((l) => [l.ordinaryDay, l.dayHours, l.assumedSchedule])).toEqual([['short_hours', 8, true], ['unknown', null, false]]);
+    expect(p.lines.map((l) => [l.ordinaryDay, l.dayHours, l.assumedSchedule, l.assumedFullTime])).toEqual([['short_hours', 8, true, true], ['unknown', null, false, false]]);
   });
 
-  it.each([{ day_hours: 0 }, { day_hours: 25 }, { day_hours: '8' }, { assumed_schedule: 1 }, { assumed_schedule: null }])('refuses %o', (over) => {
+  it.each([{ day_hours: 0 }, { day_hours: 25 }, { day_hours: '8' }, { assumed_schedule: 1 }, { assumed_schedule: null }, { assumed_full_time: 'yes' }])('refuses %o', (over) => {
     expect(refusal(body({ lines: [line(over)] })).code).toBe('INVALID_PAYLOAD');
   });
 

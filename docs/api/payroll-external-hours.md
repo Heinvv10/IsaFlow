@@ -31,10 +31,11 @@ The token reaches only its own company. A body naming another company is refused
 - `version` goes up each time the week is locked again. The same version sent again is answered from the record (`replayed: true`). The same version with different hours is refused (`VERSION_CONFLICT`), and so is an older version (`STALE_VERSION`).
 - One line per worker, date and hour type. Hours are above 0, at most 24 a day per worker, and have at most two decimals. The period is at most 31 days, and every `work_date` falls inside it.
 - Four line fields may be left out. They are read when the week is locked, never inferred from attendance:
-  - `ordinary_day`: whether the date is one of the worker's ordinary working days, by the company schedule (weekdays only, per the owner's ruling of 23 Dec). `yes`, `saturday`, `sunday`, `part_time`, `short_hours` (weekly hours under the full company week), `contract_unknown` (no contract type that shows full-time work), `not_employed` (not employed on that date) or `unknown`. Left out: `unknown`.
+  - `ordinary_day`: whether the date is one of the worker's ordinary working days, by the company schedule (weekdays only, per the owner's ruling of 23 Dec). `yes`, `saturday`, `sunday`, `part_time`, `hours_unknown` (no weekly hours recorded and the contract is not permanent), `short_hours` (weekly hours under the full company week), `contract_unknown` (no contract type that shows full-time work), `not_employed` (not employed on that date) or `unknown`. Left out: `unknown`.
   - `day_fraction`: 0 to 1. 1 is a full day: the APPROVED hours reach that day's scheduled paid hours. An approval of fewer hours is part of a day. Left out: unsaid.
   - `day_hours`: the company schedule's ordinary paid hours in a weekday, on a `public_holiday` line. Left out: the line is held.
   - `assumed_schedule`: `true` for a shift or flexible worker, whose own working days are not recorded. The run banner counts these lines.
+  - `assumed_full_time`: `true` for a permanent worker with no weekly hours recorded, taken as full-time. The run banner names them.
 - The first time a worker matches, `payroll_code` must equal the IsaFlow employee number, and the link between `worker_ref` and that employee is stored. Later pushes follow the link: a changed `payroll_code` does not move or hold the worker. A link that was stored and is gone is not matched again by code: a person links the worker again from the run banner (below).
 - When both sides have an ID number, the two must match, at every push.
 - Lines dated after the employee's last working day (end date) are held; lines up to and including it are sent.
@@ -69,7 +70,7 @@ The minimum is at least double the day's wage, or the day's wage plus the time w
 - When a held worker had hours on the draft run from an earlier version, they come off and `reason` ends with the number (hours, days or both): `8.00 hours from the previous push were removed; enter them by hand or fix the link.` A run past draft refuses the whole push instead.
 - `sent`: the worker's hours were written, except the lines in `heldLines`, which are entered by hand. `sent` and `held` count workers, not lines.
 
-The draft run shows held workers and held lines in a banner, and how many written lines rest on the company schedule for shift or flexible staff.
+The draft run shows held workers and held lines in a banner, and how many written lines rest on the company schedule for shift or flexible staff, and names the permanent staff taken as full-time for want of weekly hours.
 
 ### Link again
 

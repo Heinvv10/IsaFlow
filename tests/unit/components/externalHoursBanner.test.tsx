@@ -83,6 +83,26 @@ describe('ExternalHoursBanner', () => {
     expect(screen.getByRole('button', { name: 'Link again' })).toBeTruthy();
   });
 
+  it('names the permanent staff without weekly hours that are treated as full-time, with nothing else to show', async () => {
+    fetchMock.mockResolvedValue(json({ held: [], assumedFullTime: [
+      { workerRef: 'ff-1', workerName: 'Thandi M', payrollCode: 'E017', lines: 2 },
+      { workerRef: 'ff-2', workerName: 'Sipho K', payrollCode: null, lines: 1 },
+    ] }));
+    render(<ExternalHoursBanner runId="r1" />);
+    const note = await screen.findByText(/2 permanent staff without weekly hours are treated as full-time/);
+    expect(note.textContent).toContain('Thandi M (E017), 2 lines; Sipho K, 1 line.');
+    expect(screen.queryByText(/hours held back/)).toBeNull();
+  });
+
+  it('shows the proposed amount of a held holiday line, saying it is not on the run', async () => {
+    fetchMock.mockResolvedValue(json({ held: [{ ...worker('ff-4', 'Lerato N', 'E020', ''), reason: null, lines: [
+      { workDate: '2026-12-16', hourType: 'public_holiday', hours: 8, reason: 'Held.', proposal: { amount: 923.04, basis: 'Salary already holds one day (8.00 h); 8.00 h added' } },
+    ] }] }));
+    render(<ExternalHoursBanner runId="r1" />);
+    const proposal = await screen.findByText(/Proposed:/);
+    expect(proposal.textContent).toMatch(/923[.,]04 on top of salary\. Salary already holds one day.*Not on the run until you record it/);
+  });
+
   it('renders nothing when no worker was held', async () => {
     fetchMock.mockResolvedValue(json({ held: [] }));
     const { container } = render(<ExternalHoursBanner runId="r1" />);

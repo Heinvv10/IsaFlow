@@ -50,7 +50,7 @@ export async function unitRows(db: TxSql, companyId: string, period: RunPeriod, 
       FROM payroll_employee_components pec
       JOIN payroll_employees e ON e.id = pec.employee_id AND e.company_id = ${companyId}::uuid
      WHERE pec.employee_id = ANY(${employeeIds}::uuid[]) AND pec.superseded_at IS NULL
-       AND (pec.rate_multiplier IS NOT NULL OR pec.quantity_unit = 'km')
+       AND (pec.rate_multiplier IS NOT NULL OR pec.quantity_unit = 'km') AND pec.holiday_date IS NULL
        AND pec.effective_from <= ${to}::date AND (pec.effective_to IS NULL OR pec.effective_to >= ${from}::date)
      ORDER BY pec.employee_id, pec.quantity_unit, pec.rate_multiplier, pec.id
   `) as DbRow[];
@@ -79,9 +79,11 @@ async function kmToDateOf(companyId: string, period: RunPeriod, employeeIds: str
  * The monthly basic overtime is priced on: the recurring amount of the employee's one Basic Salary, picked as the hours are
  * (payrollRunHoursRead.hoursComponentOf: the only 3601, else the one named "Basic Salary"). Other 3601 earnings (allowances,
  * leave pay, corrections) are not the basic (review #1580 M2). 0 when none can be told: the write then refuses overtime.
+ * `on` (public holiday work): the basic in force that day, not the one in force at the period's end.
  */
-export async function monthlyBasicOf(companyId: string, employee: PayrollEmployee, period: RunPeriod): Promise<number> {
-  const recurring = (await getEmployeeComponents(employee.id, companyId, payrollRunReadDate(period), period.start)).filter((c) => c.isRecurring !== false);
+export async function monthlyBasicOf(companyId: string, employee: PayrollEmployee, period: RunPeriod, on?: string): Promise<number> {
+  const recurring = (await getEmployeeComponents(employee.id, companyId, on ?? payrollRunReadDate(period), on ?? period.start))
+    .filter((c) => c.isRecurring !== false);
   const distinct = [...new Map(recurring.map((c) => [c.component.id, c.component])).values()];
   const found = hoursComponentOf(distinct);
   if (!('component' in found)) return 0;

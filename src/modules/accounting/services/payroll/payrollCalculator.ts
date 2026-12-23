@@ -17,6 +17,8 @@ import { pspComponentResults, pspDirectiveResults, pspPayeBase } from './pspLine
 import { validateEmploymentTerms } from './validationEngine';
 import { hoursValidation, runHoursOf } from './payrollRunHours';
 import { overtimeThresholdWarnings, PERIODS_A_YEAR, splitTravelRows } from './payrollRunInputUnits';
+import { holidayLineWarnings, holidayTermsErrors, labelHolidayRows } from './payrollHolidayLine';
+import { periodBoundsOf } from './payrollRecurringShare';
 import { costLineEti } from './payrollLineEti';
 import { OffCycleEtiBasisError, offCycleEti, offCycleEtiRefusal } from './payrollOffCycleMonth';
 import { lineClassification } from './payrollLineClassification';
@@ -60,7 +62,7 @@ const round2 = (n: number): number => Math.round(n * 100) / 100;
 export function calculatePayrollLine(input: PayrollLineInput): PayrollLineResult {
   const { employee, period, taxYear, annualPayrollEstimate } = input;
   // RI: a km row is split into the part within the prescribed rate and the taxed excess (payrollRunInputUnits).
-  const components = splitTravelRows(input.components, taxYear);
+  const components = labelHolidayRows(splitTravelRows(input.components, taxYear));
 
   const periodDate = new Date(period.year, period.month - 1, 28);
   // SARS grants the age rebates for the whole year of assessment to an
@@ -72,6 +74,8 @@ export function calculatePayrollLine(input: PayrollLineInput): PayrollLineResult
   const acc = accumulateComponents(components);
   const { grossPay, allEarnings, employerMedicalFees, directivePaye, uifLeviable, sdlLeviable, totalDeductions, medicalSchemeFees, loanInstalments, retirementContributions, donations, breakdown, warnings, earningParts, employeeMedicalFees } = acc;
   warnings.push(...overtimeThresholdWarnings(input.components, `${period.year}-${String(period.month).padStart(2, '0')}-28`, PERIODS_A_YEAR[employee.payFrequency] ?? 12));
+  warnings.push(...holidayTermsErrors(input.components, employee));
+  warnings.push(...holidayLineWarnings({ components: input.components, payBasis: employee.payBasis, ...periodBoundsOf(period), periodsInYear: PERIODS_A_YEAR[employee.payFrequency] ?? 12 }));
   let { periodicTaxable, annualPayments } = acc;
 
   // A month counts as a periodic-remuneration period when periodic remuneration

@@ -28,6 +28,31 @@ const units = (rows: Array<Record<string, unknown>> = [], more: Record<string, u
 beforeEach(() => { fetchMock.mockReset(); vi.stubGlobal('fetch', fetchMock); });
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 
+describe('public holiday work on a final run', () => {
+  const final = (over: Record<string, unknown>) => runBody({ lines: [line('1', 'Riaan Smit')], periodMonth: 12, periodYear: 2026, ...over });
+  const note = /This run is final\. Public holiday work found now goes on a correction/;
+
+  it.each([['approved'], ['paid']])('says so on an %s monthly run with a holiday in it', async (status) => {
+    const done = final({ status, payFrequency: 'monthly' });
+    serve(() => { throw new Error('nothing is saved'); }, { run: done });
+    render(<PayrollRunDetailPage />);
+    expect(await screen.findByText(note)).toBeTruthy();
+  });
+
+  it.each([
+    ['still open', { status: 'calculated', payFrequency: 'monthly' }],
+    ['weekly', { status: 'approved', payFrequency: 'weekly' }],
+    ['off-cycle', { status: 'approved', payFrequency: 'monthly', runKind: 'off_cycle' }],
+    ['of a month with no holiday', { status: 'approved', payFrequency: 'monthly', periodMonth: 10 }],
+  ])('says nothing on a run %s', async (_name, over) => {
+    const other = final(over);
+    serve(() => { throw new Error('nothing is saved'); }, { run: other });
+    render(<PayrollRunDetailPage />);
+    await screen.findByText('Line items');
+    expect(screen.queryByText(note)).toBeNull();
+  });
+});
+
 describe('overtime hours', () => {
   it('sends hours at the picked multiplier and what the cell held, never an amount', async () => {
     const held = { employeeId: 'e-1', kind: 'overtime', multiplier: 1.5, quantity: 10, amount: 1730.7 };
@@ -41,11 +66,20 @@ describe('overtime hours', () => {
     expect(body(0)).toEqual({ employeeId: 'e-1', units: { kind: 'overtime', multiplier: 1.5, quantity: 12, ratePerKm: null, expectedQuantity: 10 } });
   });
 
+  it('where holiday work has no entry of its own (not a monthly run), 2x is for public holidays too', async () => {
+    const inputs = { ...units(), holiday: { offered: false, componentId: null, dates: [], employees: [], rows: [] } };
+    serve(() => ok(inputsBody(run, inputs)), { run, inputs });
+    render(<PayrollRunDetailPage />);
+    await cell('Riaan Smit', 'Overtime hours at 1.5x');
+    fireEvent.click(screen.getByRole('combobox', { name: 'Overtime rate' }));
+    expect(screen.getByRole('option', { name: '2x: Sunday or public holiday (s16, s18)' })).toBeTruthy();
+  });
+
   it('the 2x picker binds the column to the 2x row; an employee with no hourly rate cannot enter overtime', async () => {
     serve(() => ok(inputsBody(run, units())), { run, inputs: units() });
     render(<PayrollRunDetailPage />);
     await cell('Riaan Smit', 'Overtime hours at 1.5x');
-    choose(screen.getByRole('combobox', { name: 'Overtime rate' }), '2x: Sunday or public holiday (s16, s18)');
+    choose(screen.getByRole('combobox', { name: 'Overtime rate' }), '2x: Sunday (s16)');
     const input = await cell('Riaan Smit', 'Overtime hours at 2x');
     type(input, '8');
     fireEvent.blur(input);

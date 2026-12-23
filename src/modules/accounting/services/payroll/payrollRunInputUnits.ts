@@ -31,21 +31,26 @@ export const TRAVEL_EXCESS_CODE = '3722';
 export const OVERTIME_ABOVE_BCEA_THRESHOLD = 'OVERTIME_ABOVE_BCEA_THRESHOLD';
 
 /**
- * BCEA s6(3) earnings thresholds a year, by the date each took effect. UNVERIFIED against the Gazette text (read through
- * secondary sources only): R261 748.45 from 1 April 2025; R269 600.90 from 1 May 2026 (GN 7384, GG 54544, 17 April 2026).
- * The warning is advice, so an unverified figure gives a caution, never a refusal.
+ * BCEA s6(3) earnings thresholds a year, by the date each took effect, checked against the Gazette text. Both notices exclude
+ * employees above the figure from ss9, 10, 11, 12, 14, 15, 16, 17(2) and 18(3) (not s18(2)). "Earnings" is regular annual
+ * remuneration before deductions, without employer contributions, subsistence and transport allowances, achievement awards
+ * and overtime pay. The warnings are advice: a caution, never a refusal.
  */
-const BCEA_THRESHOLDS: ReadonlyArray<{ from: string; annual: number }> = [
-  { from: '2025-04-01', annual: 261_748.45 },
-  { from: '2026-05-01', annual: 269_600.9 },
+const BCEA_THRESHOLDS: ReadonlyArray<{ from: string; annual: number; source: string }> = [
+  { from: '2025-04-01', annual: 261_748.45, source: 'GN R.5970, Government Gazette 52232, 7 March 2025' },
+  { from: '2026-05-01', annual: 269_600.9, source: 'GN 7384, Government Gazette 54544, 17 April 2026' },
 ];
 
-export function bceaThresholdAt(dateIso: string): number | null {
-  return [...BCEA_THRESHOLDS].reverse().find((t) => t.from <= dateIso)?.annual ?? null;
+/** The notice in force on a date: its figure and where it was gazetted; null before the first one held here. */
+export function bceaThresholdNoticeAt(dateIso: string): { annual: number; source: string } | null {
+  return [...BCEA_THRESHOLDS].reverse().find((t) => t.from <= dateIso) ?? null;
 }
 
+export const bceaThresholdAt = (dateIso: string): number | null => bceaThresholdNoticeAt(dateIso)?.annual ?? null;
+
 const cents = (n: number) => Math.round(n * 100);
-const isOvertime = (c: EmployeeComponent) => c.rateMultiplier != null && c.quantityUnit === 'hour';
+// A public holiday row (payrollHolidayPay) carries a multiplier too, but is not overtime at a multiplier.
+const isOvertime = (c: EmployeeComponent) => c.rateMultiplier != null && c.quantityUnit === 'hour' && !c.holiday;
 const isTravel = (c: EmployeeComponent) => c.quantityUnit === 'km' && c.component.componentType === 'earning';
 
 /** Rows the hours-and-days machinery (payrollRunHours, the grid's hours cell) must leave alone: overtime and km. */
@@ -57,11 +62,11 @@ export const overtimeAmountCents = (hours: number, hourlyRate: number, multiplie
   Math.round((Math.round(hours * 100) * Math.round(hourlyRate * 100) * multiplier) / 100);
 
 /**
- * The hourly rate overtime is priced at, to the cent; null when it cannot be told (the write refuses, naming what is missing).
- * A salaried employee's rate is the period's basic over the period's hours: hours a week x 52 / the periods a year (12 monthly,
+ * The ordinary hourly rate, unrounded; null when it cannot be told (the write refuses, naming what is missing). A salaried
+ * employee's rate is the period's basic over the period's hours: hours a week x 52 / the periods a year (12 monthly,
  * 26 fortnightly, 52 weekly; FQc), so a weekly basic is not divided as if it were a month's.
  */
-export function overtimeHourlyRate(
+export function exactHourlyRate(
   employee: Pick<PayrollEmployee, 'payBasis' | 'hourlyRate' | 'dailyRate' | 'hoursPerDay' | 'hoursPerWeek'> & { payFrequency?: string }, periodBasic: number,
 ): number | null {
   const periods = PERIODS_A_YEAR[employee.payFrequency ?? 'monthly'];
@@ -71,7 +76,13 @@ export function overtimeHourlyRate(
   const rate = employee.payBasis === 'hourly' ? employee.hourlyRate
     : employee.payBasis === 'daily' ? (employee.dailyRate != null && employee.hoursPerDay ? employee.dailyRate / employee.hoursPerDay : null)
       : employee.hoursPerWeek && periodBasic > 0 ? periodBasic / (employee.hoursPerWeek * weeksPerPeriod) : null;
-  return rate == null || !(rate > 0) ? null : cents(rate) / 100;
+  return rate == null || !(rate > 0) ? null : rate;
+}
+
+/** The hourly rate overtime is priced at: the ordinary rate to the cent. */
+export function overtimeHourlyRate(employee: Parameters<typeof exactHourlyRate>[0], periodBasic: number): number | null {
+  const rate = exactHourlyRate(employee, periodBasic);
+  return rate == null ? null : cents(rate) / 100;
 }
 
 /**
@@ -106,20 +117,34 @@ export function splitTravelRows(components: EmployeeComponent[], taxYear: number
 /** Periods a year of each pay frequency; a run pays only employees of its own frequency, so the employee's is the run's. */
 export const PERIODS_A_YEAR: Record<string, number> = { monthly: 12, fortnightly: 26, weekly: 52 };
 
+// GN R.5970 and GN 7384, "earnings": subsistence and transport allowances and payments for overtime worked are not
+// remuneration. SARS codes (999m_sars_source_codes, local and foreign twin): travel and reimbursive travel, subsistence,
+// overtime. An allowance captured under another code (3713, 3714) is counted: nothing says what it is for.
+const NOT_EARNINGS_CODES = new Set(['3701', '3751', '3702', '3752', '3703', '3753', '3722', '3772',
+  '3704', '3754', '3705', '3755', '3715', '3765', '3716', '3766', '3607', '3657']);
+
+/**
+ * A year of the line's regular earnings, for the s6(3) threshold: periodic earnings, leaving out overtime, holiday work,
+ * travel and the codes above.
+ */
+export function regularAnnualEarnings(components: EmployeeComponent[], periodsInYear: number): number {
+  return components.filter((c) => c.component.componentType === 'earning' && !isOvertime(c) && !c.holiday && !isTravel(c)
+    && !NOT_EARNINGS_CODES.has(normaliseSarsCode(c.component.sarsSourceCode)) && payeTreatment(c.component.sarsSourceCode) === 'periodic')
+    .reduce((t, c) => t + c.amount, 0) * periodsInYear;
+}
+
 /**
  * OVERTIME_ABOVE_BCEA_THRESHOLD: overtime at a multiplier for an employee whose regular earnings, a year, pass the s6(3)
  * threshold. Regular = periodic earnings: an annual payment (3605 bonus) or a lump sum is not annualised (review #1580 L2).
  */
 export function overtimeThresholdWarnings(components: EmployeeComponent[], periodEndIso: string, periodsInYear: number): ValidationResult[] {
   const overtime = components.filter(isOvertime);
-  const threshold = bceaThresholdAt(periodEndIso);
-  if (overtime.length === 0 || threshold == null) return [];
-  const regular = components.filter((c) => c.component.componentType === 'earning' && !isOvertime(c) && !isTravel(c)
-    && payeTreatment(c.component.sarsSourceCode) === 'periodic')
-    .reduce((t, c) => t + c.amount, 0);
-  if (regular * periodsInYear <= threshold) return [];
+  const notice = bceaThresholdNoticeAt(periodEndIso);
+  if (overtime.length === 0 || notice == null) return [];
+  const annual = regularAnnualEarnings(components, periodsInYear);
+  if (annual <= notice.annual) return [];
   return [{ code: OVERTIME_ABOVE_BCEA_THRESHOLD, severity: 'warning',
-    message: `Overtime is paid at ${overtime.map((c) => `${c.rateMultiplier}x`).join(' and ')}, but this employee earns about ${formatMoney(regular * periodsInYear)} a year, `
-      + `above the BCEA earnings threshold of ${formatMoney(threshold)} (s6(3) determination; figure not verified against the Gazette). `
+    message: `Overtime is paid at ${overtime.map((c) => `${c.rateMultiplier}x`).join(' and ')}, but this employee earns about ${formatMoney(annual)} a year, `
+      + `above the BCEA earnings threshold of ${formatMoney(notice.annual)} (${notice.source}). `
       + 'The BCEA overtime rates do not bind above it: pay a multiplier only if the contract says so.' }];
 }

@@ -10,7 +10,7 @@ import type { ExternalHoursLine, HourType } from '@/modules/accounting/services/
 
 const l = (hourType: HourType, hours: number, workDate = '2026-12-14', more: Partial<ExternalHoursLine> = {}): ExternalHoursLine => ({
   workerRef: 's1', workerName: 'T M', payrollCode: 'VF1', idNumber: null, workDate, hourType, hours,
-  ordinaryDay: 'yes', dayFraction: 1, dayHours: 8, assumedSchedule: false, ...more,
+  ordinaryDay: 'yes', dayFraction: 1, dayHours: 8, assumedSchedule: false, assumedFullTime: false, ...more,
 });
 const hourly: MappingTerms = { payBasis: 'hourly', ordinarilyWorksSundays: false, startDate: null, endDate: null, hoursPerDay: null };
 const daily: MappingTerms = { ...hourly, payBasis: 'daily', hoursPerDay: 8 };
@@ -204,5 +204,18 @@ describe('mapWorker — one day pay a date, employment and the company-schedule 
     expect(mapWorker(lines, daily, one).onCompanySchedule).toBe(2);
     expect(mapWorker(lines, hourly, one).onCompanySchedule).toBe(1);
     expect(mapWorker(lines, salaried, one).onCompanySchedule).toBe(0);
+  });
+
+  it('counts the same way the sent lines that rest on full-time assumed for want of weekly hours', () => {
+    const lines = [l('ordinary', 8), l('public_holiday_off', 8, '2026-12-16'), l('overtime', 2, '2026-12-17'),
+      l('ordinary', 4, '2026-12-18', { dayFraction: 0.5 })].map((x) => ({ ...x, assumedFullTime: true }));
+    expect(mapWorker(lines, daily, one).onAssumedFullTime).toBe(2);
+    expect(mapWorker(lines, hourly, one).onAssumedFullTime).toBe(1);
+    expect(mapWorker(lines, salaried, one).onAssumedFullTime).toBe(0);
+  });
+
+  it.each(['hours_unknown', 'contract_unknown', 'short_hours'] as const)('holds a day-paid day answered %s', (ordinaryDay) => {
+    const lines = [l('ordinary', 8, '2026-12-14', { ordinaryDay })];
+    expect(mapWorker(lines, daily, one).heldLines).toHaveLength(1);
   });
 });
