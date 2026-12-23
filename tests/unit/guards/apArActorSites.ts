@@ -54,7 +54,7 @@ export const AP_AR_SITES: Readonly<Record<string, Readonly<Record<number, string
     78: "si.notes, si.created_by, si.approved_by, si.approved_at,",
   },
   "src/modules/accounting/services/ap/supplierInvoiceService.ts": {
-    163: "cost_center_id, notes, created_by,",
+    167: "cost_center_id, notes, created_by,",
   },
   "src/modules/accounting/services/ap/supplierInvoiceWorkflowService.ts": {
     99: "SET status = 'approved', approved_by = ${userId}, approved_at = NOW()",

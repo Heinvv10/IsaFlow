@@ -56,6 +56,17 @@ export interface LoanPayment {
   createdAt: Date;
 }
 
+/** A first deduction before the loan's start month is skipped by every pay run, so creating one is refused. */
+export class LoanFirstPeriodError extends Error {
+  constructor() {
+    super("The first deduction can't be before the month the loan starts.");
+    this.name = 'LoanFirstPeriodError';
+  }
+}
+export function assertFirstPeriodNotBeforeStart(startDate: Date, year: number, month: number): void {
+  if (year * 12 + month - 1 < startDate.getUTCFullYear() * 12 + startDate.getUTCMonth()) throw new LoanFirstPeriodError();
+}
+
 export class LoanNotFoundError extends Error {
   constructor(id: string) {
     super(`Loan ${id} not found`);
