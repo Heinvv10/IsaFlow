@@ -30,10 +30,8 @@ const valueOf = (v: unknown): string =>
 export const templateLineKey = (l: TemplateLineFigures): string => JSON.stringify([descOf(l.description), valueOf(l.quantity), valueOf(l.unitPrice)]);
 
 /** The figures alone. On a TYPED template the VAT type is one of them: a line sent with none is known by its description only. */
-function figuresKey(l: TemplateLineFigures, typed: boolean): string | null {
-  const type = typed ? normaliseVatType(l.vatType) : null;
-  return typed && type === null ? null : JSON.stringify([valueOf(l.quantity), valueOf(l.unitPrice), type]);
-}
+const figuresKey = (l: TemplateLineFigures, typed: boolean): string =>
+  JSON.stringify([valueOf(l.quantity), valueOf(l.unitPrice), typed ? normaliseVatType(l.vatType) : null]);
 
 /**
  * Each sent line's stored line (its index), or null; each stored line is taken once. First the lines of the same
@@ -46,7 +44,7 @@ export function matchTemplateLines(sent: readonly TemplateLineFigures[], stored:
   for (const keyOf of [templateLineKey, (l: TemplateLineFigures) => figuresKey(l, typed)]) {
     const [a, b] = [sent.map(keyOf), stored.map(keyOf)];
     const take = (i: number, j: number) => { if (j >= 0) { used.add(j); out[i] = j; } };
-    const free = (i: number, j: number) => a[i] !== null && b[j] === a[i] && !used.has(j);
+    const free = (i: number, j: number) => b[j] === a[i] && !used.has(j);
     out.forEach((m, i) => { if (m === null && free(i, i)) take(i, i); });
     out.forEach((m, i) => { if (m === null) take(i, b.findIndex((_, j) => free(i, j))); });
   }

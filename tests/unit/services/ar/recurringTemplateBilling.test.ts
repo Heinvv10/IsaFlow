@@ -18,6 +18,7 @@ vi.mock('@/modules/accounting/services/ar/invoiceLineCodingGuard', () => ({ asse
 
 import { switchTemplateMode } from '@/components/accounting/recurringInvoices/recurringModeSwitch';
 import { lineVatTypes } from '@/components/accounting/customer-invoices/formVat';
+import { templateLinesBody } from '@/components/accounting/recurringInvoices/recurringFormVat';
 import { bill, createRow, DATE, editRow, legacyRow, previousRelease, type PageState } from '../../helpers/recurringBilling';
 
 const line = (description: string, quantity: unknown, unitPrice: unknown) => ({ description, quantity, unitPrice });
@@ -77,6 +78,16 @@ describe('a template that holds more than 2 decimals', () => {
       expect({ subtotal: row.subtotal, tax: row.tax_amount, total: row.total_amount }).toEqual(figures);
       expect(await bill(row)).toEqual(figures);
     }
+  });
+
+  it('the page holds a line that comes to under a cent, not a price under a cent: 1 000 x R0.004 is R4.00', async () => {
+    const sent = (quantity: number) => {
+      const lines = [{ key: 'a', ...line('Units', quantity, 0.004) as { description: string; quantity: number; unitPrice: number } }];
+      return templateLinesBody(lines, 'exclusive', ['standard'], DATE);
+    };
+    expect(sent(1000)).toHaveProperty('body.lineItems.0.unitPrice', 0.004);
+    expect(sent(1)).toEqual({ problem: '"Units" comes to under a cent - enter a higher price' });
+    expect(await bill(await createRow([line('Units', 1000, 0.004)]))).toEqual({ subtotal: 4, tax: 0.6, total: 4.6 });
   });
 
   it('a company not registered for VAT: 1 000 x 1.005 is R1 005.00 with no VAT, renamed or created', async () => {
