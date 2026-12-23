@@ -228,10 +228,11 @@ interface ShownTemplate { loaded: LoadedTemplate | undefined; lines: readonly Te
 
 /** A changed template's saved total beside what its lines come to now, or null where they are the same. */
 export function changedTotal(a: ShownTemplate): { notice: string } | null {
-  if (!a.loaded || untouched(a.lines, a.mode, a.loaded, a.types)) return null;
+  const saved = a.loaded?.figures.total;
+  if (saved === undefined || untouched(a.lines, a.mode, a.loaded, a.types)) return null;
   const { total } = formTotals(a.lines.map(billedTemplateLine), a.types, a.mode, a.date);
-  return cents(total) === cents(a.loaded.figures.total) ? null
-    : { notice: `Saved total ${formatMoney(a.loaded.figures.total)}; these lines come to ${formatMoney(total)}. Save Changes stores the new total.` };
+  return cents(total) === cents(saved) ? null
+    : { notice: `Saved total ${formatMoney(saved)}; these lines come to ${formatMoney(total)}. Save Changes stores the new total.` };
 }
 
 /**
