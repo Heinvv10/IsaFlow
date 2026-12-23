@@ -104,6 +104,39 @@ converts an absolute count to a delta movement. `reconcile_inventory` compares t
 account; the expected difference is 0.00. Open before Phase C (to be grilled then): the inventory and GRNI accounts, and
 how a receipt and a bill on the same PO line avoid a double debit.
 
+### Phase C ruling and split (Hein, 2026-12-23): quantities and GL value
+
+Built in two parts. **C1 is quantities only and posts nothing.** C2 adds GL value behind `inventory_mode` and starts only after Hein
+has decided the accounts and the receipt-versus-bill double debit. The ledger is `stock_movements`, as decided above; the
+`inventory_movements` table proposed in `docs/plans/inventory-integration-plan.md` is not built.
+
+**Opt-in.** Everything in C1 applies only to an item with `inventory_tracked = true` (default false). A receipt of any other line
+behaves exactly as before.
+
+**C1 rules**
+
+1. A tracked item's stock is the signed sum of its `stock_movements` rows. `items.current_qty` is a cache of that sum, written only by
+   the stock ledger service in the same transaction. The items API no longer writes `current_qty` for a tracked item.
+2. `stock_movements` accepts a row with `item_id` and no `product_id`. An item row must have `company_id`, `movement_date` and
+   `warehouse_id`. Legacy product rows are untouched. Item rows are append-only: a correction is a reversing row.
+3. C1 records no cost on item rows (NULL, never 0). Perpetual mode starts from an opening stock import at its cutover date, so it
+   never needs a cost for an earlier quantity.
+4. A receipt writes one `grn` movement for each line whose PO line names a tracked item, for the quantity received, dated the received
+   date. Cancelling a receipt reverses the movements that receipt wrote, and no others: a receipt taken before the item was tracked
+   wrote none, so it reverses none.
+5. Issues, transfers, adjustments and stocktakes are `stock_documents` (number, date, reason, cost centres, business unit, status) with
+   movements as their lines. The header is where C2 will attach the journal.
+6. A stocktake records the counted quantity and writes the difference as a movement. A count that agrees writes no movement.
+7. Stock never goes negative. A movement is refused when it would take the item's running balance in that warehouse below zero on its
+   own date or any later date. This also applies to cancelling a receipt whose stock has since been issued, and to back-dated rows.
+   Back-dating is otherwise allowed in C1. A future date is refused.
+8. Locks: a caller's own locks first (PO, then its lines), then the item rows `FOR UPDATE` in id order, under the 5 s row-lock budget.
+   Item rows are locked before any balance is read.
+9. Each company has its own warehouses. The seeded rows with no company are never used or returned. A company's default warehouse is
+   created the first time one is needed.
+
+**C1 slices:** (1) migration, ledger service, receipt and cancel; (2) stock documents service and MCP tools; (3) screens and reports.
+
 ## Phase D — Sage migration
 
 Re-runs are idempotent through `external_ref`. `import_opening_stock` is a separate tool: perpetual mode only, it refuses
