@@ -54,8 +54,6 @@ describe('templateLineKey and matchTemplateLines', () => {
   it('two typed lines alike but for their type, re-ordered: each is the stored line of its own type', () => {
     const stored = [{ description: 'A', quantity: 1, unitPrice: 5, vatType: 'exempt' }, { description: 'A', quantity: 1, unitPrice: 5, vatType: 'standard' }];
     expect(matchTemplateLines([stored[1]!, stored[0]!], stored, true)).toEqual([1, 0]);
-    // One that names no type takes what the typed one leaves.
-    expect(matchTemplateLines([{ description: 'A', quantity: 1, unitPrice: 5 }, stored[0]!], stored, true)).toEqual([1, 0]);
   });
 });
 
@@ -64,24 +62,41 @@ describe('compareTemplate: the VAT type a line sent with none keeps', () => {
   const stored = [units(1.004, 'standard'), units(1, 'exempt')];
   const types = (sent: ReturnType<typeof units>[], s = stored) => compareTemplate(sent, s, { amountsAre: 'exclusive', storedMode: 'exclusive', storedTaxRate: 15 }).types;
 
-  it('is its own stored line\'s, by the exact price, wherever it is sent', () => {
-    expect(types([units(1.004), units(1)])).toEqual(['standard', 'exempt']);
-    expect(types([units(1), units(1.004)])).toEqual(['exempt', 'standard']);
-    expect(types([units(2, 'standard'), units(1.004)])).toEqual([undefined, 'standard']);
-    expect(types([units(1)])).toEqual(['exempt']);
+  /** The types of the lines sent, checked to be the same line by line when they are sent the other way round. */
+  const both = (sent: ReturnType<typeof units>[], s = stored) => {
+    const out = types(sent, s);
+    expect(types([...sent].reverse(), s)).toEqual([...out].reverse());
+    return out;
+  };
+
+  it('is that of the one stored line it is: the same description, quantity and exact price', () => {
+    expect(both([units(1.004), units(1)])).toEqual(['standard', 'exempt']);
+    expect(both([units(2, 'standard'), units(1.004)])).toEqual([undefined, 'standard']);
+    expect(both([units(1)])).toEqual(['exempt']);
+    expect(both([{ ...units(1), description: ' UNITS ' }])).toEqual(['exempt']);
   });
-  it('is the type of its place where only that line changed', () => {
-    expect(types([units(1.004), units(3)])).toEqual(['standard', 'exempt']);
-    expect(types([units(3), units(1)])).toEqual(['standard', 'exempt']);
+  it('is asked for (null) for a changed or a new line, beside lines of one type too', () => {
+    expect(both([units(1.004), units(3)])).toEqual(['standard', null]);
+    expect(both([units(1.004), { ...units(1), quantity: 999 }])).toEqual(['standard', null]);
+    expect(both([units(1.004), { ...units(1), description: 'Usage' }])).toEqual(['standard', null]);
+    expect(both([units(1), units(9)], [units(1, 'standard')])).toEqual(['standard', null]);
   });
-  it('is not guessed: lines alike but for their type, or a changed line that may be either', () => {
-    expect(types([units(3), units(1.004)])).toEqual([null, 'standard']);
-    expect(types([units(1)], [units(1, 'standard'), units(1, 'exempt')])).toEqual([null]);
-    expect(types([units(1.004), units(1), { ...units(5), description: 'New' }])).toEqual(['standard', 'exempt', null]);
+  it('is asked for where two stored or two sent lines are alike, of one type or two, one of them typed or not', () => {
+    for (const second of ['standard', 'exempt']) {
+      const alike = [units(1, 'standard'), units(1, second)];
+      expect(both([units(1)], alike)).toEqual([null]);
+      expect(both([units(1), units(1)], alike)).toEqual([null, null]);
+      expect(both([units(1), units(1, second)], alike)).toEqual([null, undefined]);
+    }
+    expect(both([units(1), units(1)])).toEqual([null, null]);
+    expect(both([units(1), units(1, 'exempt')])).toEqual([null, undefined]);
   });
-  it('beside standard lines only: a changed line stays standard, a new one has none (the default chain)', () => {
-    const all = [units(1, 'standard'), { ...units(2, 'standard'), description: 'Fee' }];
-    expect(types([{ ...units(9), description: 'Fee' }, units(1), { ...units(5), description: 'New' }], all)).toEqual(['standard', 'standard', undefined]);
+  it('is the header rate\'s where one is sent; a legacy template\'s is its one rate, a no-VAT template has none', () => {
+    const of = (s: object[], o: Partial<Parameters<typeof compareTemplate>[2]>) => compareTemplate([units(1), units(3)], s, { amountsAre: 'exclusive', storedMode: 'exclusive', storedTaxRate: 15, ...o }).types;
+    expect(of(stored, { taxRate: 0 })).toEqual(['zero_rated', 'zero_rated']);
+    expect(of([units(1)], { storedMode: null })).toEqual(['standard', 'standard']);
+    expect(of([units(1)], { storedMode: null, storedTaxRate: 0 })).toEqual(['zero_rated', 'zero_rated']);
+    expect(of([units(1)], { storedTaxRate: 0 })).toEqual([undefined, undefined]);
   });
 });
 

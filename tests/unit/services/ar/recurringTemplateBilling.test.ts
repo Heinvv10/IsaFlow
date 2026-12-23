@@ -82,16 +82,17 @@ describe('an untouched line beside any edit', () => {
   const EXEMPT = { ...units(1, 'exempt'), amount: 1000, taxAmount: 0, taxRate: 0 };
   const two = (): Row => ({ line_items: [{ ...STANDARD }, { ...EXEMPT }], subtotal: 2004, tax_amount: 150.6, total_amount: 2154.6, tax_rate: 15, amounts_are: 'exclusive', client_id: 'c1' });
 
-  it('two lines of one description, 1 000 x R1.004 standard and 1 000 x R1.00 exempt: each keeps its type and figures when it names none', async () => {
+  it('two lines of one description, 1 000 x R1.004 standard and 1 000 x R1.00 exempt: each keeps its type and figures when it names none; changed, it names its type', async () => {
     const moved = await createRow([units(2, 'standard'), units(1.004)], { stored: two() });
     expect(moved.line_items[1]).toEqual(STANDARD);
     expect(await bill(moved)).toEqual({ subtotal: 3004, tax: 450.6, total: 3454.6 });
     expect((await createRow([units(1), units(1.004)], { stored: two() })).line_items).toEqual([EXEMPT, STANDARD]);
     expect(await bill(await createRow([units(1.004)], { stored: two() }))).toEqual({ subtotal: 1004, tax: 150.6, total: 1154.6 });
     expect(await bill(await createRow([units(1)], { stored: two() }))).toEqual({ subtotal: 1000, tax: 0, total: 1000 });
-    const changed = await createRow([units(1.004), units(3)], { stored: two() });
+    const changed = await createRow([units(1.004), units(3, 'exempt')], { stored: two() });
     expect(changed.line_items).toEqual([STANDARD, { ...units(3, 'exempt'), amount: 3000, taxAmount: 0, taxRate: 0 }]);
-    await expect(createRow([units(3), units(1.004)], { stored: two() })).rejects.toThrow(/^Line 1: which saved line this is cannot be told.*send its vatType/);
+    await expect(createRow([units(1.004), units(3)], { stored: two() })).rejects.toThrow('Line 2: pick the VAT type (standard, zero_rated or exempt).');
+    await expect(createRow([units(3), units(1.004)], { stored: two() })).rejects.toThrow('Line 1: pick the VAT type (standard, zero_rated or exempt).');
   });
 
   it.each([
@@ -112,7 +113,7 @@ describe('an untouched line beside any edit', () => {
     expect(saved.line_items[0]).toEqual({ ...old, vatType: 'standard', amount: 5, taxAmount: 0.75, taxRate: 15 });
     expect(await bill(saved)).toEqual({ subtotal: 205, tax: 30.75, total: 235.75 });
     // Typed now: the next edit of the other line sets nothing on it at all.
-    const next = await priceRecurringLines('co', { clientId: 'c1', date: DATE, lines: [line('Units', 1000, 0.005), line('Fee', 1, 300)], amountsAre: 'exclusive', stored: { ...saved } });
+    const next = await priceRecurringLines('co', { clientId: 'c1', date: DATE, lines: [line('Units', 1000, 0.005), { ...line('Fee', 1, 300), vatType: 'standard' }], amountsAre: 'exclusive', stored: { ...saved } });
     expect(next.plan).toEqual([{ index: 0, description: 'Units', fields: {} },
       { index: null, description: 'Fee', fields: { quantity: 1, unitPrice: 300, vatType: 'standard', amount: 300, taxAmount: 45, taxRate: 15 } }]);
   });

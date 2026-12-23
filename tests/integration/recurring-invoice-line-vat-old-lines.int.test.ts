@@ -105,7 +105,8 @@ describeIfDisposable('a recurring template line saved with more than 2 decimals'
     await save(id, { amountsAre: 'exclusive', lineItems: sent(300, 'standard') });
     expect(await tmpl(id)).toMatchObject({ subtotal: 305, tax: 45.75, total: 350.75 });
     expect(await element(id, 0)).toBe(typed);
-    await save(id, { amountsAre: 'exclusive', lineItems: sent(400).reverse() });
+    // The untouched line may leave its type out; the changed one names it.
+    await save(id, { amountsAre: 'exclusive', lineItems: [{ ...fee, unitPrice: 400, vatType: 'standard' }, sent(400)[0]] });
     expect(await tmpl(id)).toMatchObject({ subtotal: 405, tax: 60.75, total: 465.75 });
     expect(await element(id, 1)).toBe(typed);
     await due(id);
@@ -121,6 +122,24 @@ describeIfDisposable('a recurring template line saved with more than 2 decimals'
     await save(id, { amountsAre: 'exclusive', lineItems: [{ ...units, unitPrice: 2, vatType: 'standard' }, units] });
     expect(await element(id, 1)).toBe(own);
     expect(await tmpl(id)).toMatchObject({ subtotal: 3004, tax: 450.6, total: 3454.6 });
+  });
+
+  it('a new, changed or doubled line sent without its type is a 400 naming it, in either order, and nothing is written', async () => {
+    const [std, free] = [{ ...fee, vatType: 'standard' }, { ...fee, vatType: 'exempt' }];
+    const id = await create(ctx.f.fx.companyId, ctx.f.fx.customerId, { amountsAre: 'exclusive', lineItems: [std, free, { ...fee, description: 'Rent', vatType: 'exempt' }] });
+    const before = await lineText(id);
+    const rent = { ...fee, description: 'Rent' };
+    // The line that needs its type comes first in each body, then last.
+    for (const lineItems of [[fee, std, rent], [fee, fee, rent], [{ ...rent, unitPrice: 200 }, std, free], [{ ...fee, description: 'New' }, std, free, rent]]) {
+      for (const [sent, n] of [[lineItems, 1], [[...lineItems].reverse(), lineItems[1] === fee ? 2 : lineItems.length]] as const) {
+        const r = await call('PUT', await versioned({ id, amountsAre: 'exclusive', lineItems: sent }));
+        expect([r.state.statusCode, (r.state.body as { error: { message: string } }).error.message])
+          .toEqual([400, `Line ${n}: pick the VAT type (standard, zero_rated or exempt).`]);
+      }
+    }
+    expect(await lineText(id)).toBe(before);
+    await save(id, { amountsAre: 'exclusive', lineItems: [rent, free, std] });
+    expect(await tmpl(id)).toMatchObject({ subtotal: 300, tax: 15, total: 315 });
   });
 
   it('a no-VAT template of a company not registered, resent with taxRate 0 and no noVat, is saved and its lines are left as they were', async () => {

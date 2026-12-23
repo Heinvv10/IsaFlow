@@ -13,6 +13,9 @@
  * (lines of description / quantity / unitPrice and a header taxRate of 15 or 0) keeps working: its lines are typed
  * standard / zero-rated. An edit that changes no amount (the quantities, unit prices, types and mode as stored; a
  * description or the order may change) keeps the stored figures (a legacy template stays legacy).
+ * An edit of a TYPED template (each line with its VAT type) names the vatType of every new or changed line: a line sent
+ * without one keeps its type only when it is exactly one stored line (the same description, quantity and unit price, no
+ * other stored or sent line alike), else 400 INVOICE_LINE_VAT_REFUSED naming the line. The order never matters.
  * An edit body that leaves `description` out keeps it; null or '' clears it. taxRate / amountsAre only with lineItems.
  * `version` (the template's, as loaded): an edit based on an older one is a 409 RECURRING_INVOICE_EDIT_CONFLICT; an edit
  * that sends `lineItems` without a version is a 409 RECURRING_INVOICE_PAGE_OUTDATED (a page or client from before the

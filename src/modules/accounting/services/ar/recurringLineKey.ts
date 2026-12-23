@@ -26,7 +26,7 @@ export const isPlainDecimal = (v: unknown): boolean => (typeof v === 'string' ? 
 
 export interface TemplateLineFigures { description?: unknown; quantity?: unknown; unitPrice?: unknown; vatType?: unknown }
 
-export const descOf = (d: unknown): string => (typeof d === 'string' ? d.trim().toLowerCase() : '');
+const descOf = (d: unknown): string => (typeof d === 'string' ? d.trim().toLowerCase() : '');
 
 /** A stored or sent figure's value as text; 'NaN' for one that is no number. */
 const valueOf = (v: unknown): string =>
@@ -39,17 +39,17 @@ const figuresKey = (l: TemplateLineFigures, typed: boolean): string =>
   JSON.stringify([valueOf(l.quantity), valueOf(l.unitPrice), typed ? normaliseVatType(l.vatType) : null]);
 
 /**
- * Each sent line's stored line (its index), or null; each stored line is taken once. First the lines of the same
- * description and figures (on a TYPED template, those of the same VAT type before any other), then those of the same
- * figures only (a line described differently); in each round the stored line in its own place first, then the first free
- * one (so a re-order matches every line).
+ * Each sent line's stored line (its index), or null; each stored line is taken once. First the lines that are the same in
+ * all of it (on a TYPED template the VAT type too, so the order sent never decides which is kept), then those of the same
+ * description and figures (another type), then those of the same figures only (a line described differently); in each
+ * round the stored line in its own place first, then the first free one. It gives no line a type: compareTemplate does.
  */
 export function matchTemplateLines(sent: readonly TemplateLineFigures[], stored: readonly TemplateLineFigures[], typed: boolean): (number | null)[] {
   const used = new Set<number>();
   const out: (number | null)[] = sent.map(() => null);
   const figures = (l: TemplateLineFigures) => figuresKey(l, typed);
   const whole = (l: TemplateLineFigures) => templateLineKey(l) + figures(l);
-  for (const keyOf of [...(typed ? [whole] : []), templateLineKey, figures]) {
+  for (const keyOf of [whole, templateLineKey, figures]) {
     const [a, b] = [sent.map(keyOf), stored.map(keyOf)];
     const take = (i: number, j: number) => { if (j >= 0) { used.add(j); out[i] = j; } };
     const free = (i: number, j: number) => b[j] === a[i] && !used.has(j);

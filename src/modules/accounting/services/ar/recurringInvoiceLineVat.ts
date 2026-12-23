@@ -5,10 +5,11 @@
  *
  *   type     a line `vatType` (standard, zero_rated, exempt); else the LEGACY header `taxRate` (what the old page and API
  *            callers send) read line by line: the standard rate on the template's date -> standard, 0 -> zero_rated,
- *            anything else refused; never both. Else, on an edit, the type of the stored line it is
- *            (recurringTemplateUnchanged.compareTemplate, the ONE match everything here reads: a TYPED template's own
- *            line, asked for by its number when it cannot be told; a LEGACY template's one rate, above 0 standard, else
- *            zero_rated); else the default chain (the customer's zero-rated / exempt default, standard).
+ *            anything else refused; never both. Else, on an edit (recurringTemplateUnchanged.compareTemplate, `types`):
+ *            on a TYPED template the type of the one stored line it is, unchanged (description, quantity and price, no
+ *            other stored or sent line alike); any other line is refused by its number: a new or changed line names its
+ *            type. A LEGACY template's line takes its one rate (above 0 standard, else zero_rated). Else (create) the
+ *            default chain (the customer's zero-rated / exempt default, standard).
  *   price    invoiceLineVatPricing.priceInvoiceVat in `amountsAre` (exclusive | inclusive; an edit naming none keeps the
  *            stored mode), as an ordinary invoice: a new or changed line's quantity and unit price hold at most 2
  *            decimals and come to at least a cent, else refused by its number (recurringLineKey.lineProblem). A line
@@ -141,6 +142,12 @@ export async function priceRecurringLines(companyId: string, args: {
   const storedMode: AmountsAre | null = stored?.amounts_are === 'inclusive' || stored?.amounts_are === 'exclusive' ? stored.amounts_are : null;
   const storedRate = Number(stored?.tax_rate ?? 0);
   const edit = stored ? compareTemplate(sent, raw, { amountsAre, storedMode, taxRate: args.noVat === true ? undefined : headerRate, storedTaxRate: storedRate }) : null;
+  // A line sent with no type that is not exactly one stored line of a typed template is asked for its type, before a keep
+  // too. (Not registered for VAT: no type is needed. noVat has its own refusal below.)
+  const untyped = args.noVat === true ? -1 : (edit?.types.indexOf(null) ?? -1);
+  if (untyped >= 0 && (await invoiceVatParties(companyId, args.clientId)).registered) {
+    throw new InvoiceLineVatRefusal(`Line ${shownPosition(sent[untyped]!.lineNo, untyped + 1)}: pick the VAT type (standard, zero_rated or exempt).`);
+  }
   // A line left as it was saved is not judged again; any other is held to the invoice line's rules (see the header).
   const judged = lines.flatMap((l, i) => (edit?.left[i] ? [] : [{ description: l.description, quantity: l.quantity, unitPrice: l.unitPrice, lineNo: shownPosition(sent[i]!.lineNo, i + 1) }]));
   await assertValidLines(companyId, judged);
@@ -173,16 +180,10 @@ export async function priceRecurringLines(companyId: string, args: {
   if (registered && args.noVat === true) {
     throw new InvoiceLineVatRefusal('This company is now registered for VAT: reload the page and pick each line\'s VAT type.');
   }
-  // A changed edit: a line sent with no type (and no header rate) keeps the type of the stored line it is. The stored
-  // lines are not handed to the shared pricing, whose own match rounds a price to cents.
-  const pricedLines = edit && registered && headerRate === undefined ? lines.map((l, i) => {
-    const type = edit.types[i];
-    if (type === null) {
-      throw new InvoiceLineVatRefusal(`Line ${shownPosition(sent[i]!.lineNo, i + 1)}: which saved line this is cannot be told, so neither can its VAT type: `
-        + 'send its vatType (standard, zero_rated or exempt).');
-    }
-    return type === undefined ? l : { ...l, vatType: type };
-  }) : lines;
+  // A line sent with no type (and no header rate) takes the one compareTemplate gives it. The stored lines are not handed
+  // to the shared pricing, whose own match rounds a price to cents.
+  const pricedLines = registered && headerRate === undefined
+    ? lines.map((l, i) => ({ ...l, vatType: l.vatType ?? edit?.types[i] })) : lines;
   const priced = await priceQuoteLines(companyId, {
     clientId: args.clientId, quoteDate: args.date, lines: pricedLines.map((l) => ({ ...l, ...billedLine(l) })), amountsAre, document: 'recurring invoice',
   });
