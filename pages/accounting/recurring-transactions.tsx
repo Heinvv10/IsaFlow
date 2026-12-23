@@ -25,7 +25,7 @@ type ExecResult = { entityType: string; entityId: string; posted: boolean } | 'e
 
 const DEFAULT_FORM: TemplateFormState = {
   name: '', entityType: 'journal_entry', frequency: 'monthly',
-  nextRunDate: localISODate(), anchorDay: null, storedDate: null, storedRunDay: null,
+  nextRunDate: localISODate(), anchorDay: null, storedDate: null, storedRunDay: null, version: null,
   isActive: true, autoPost: false, templateData: '{}',
 };
 
@@ -71,7 +71,7 @@ export default function RecurringTransactionsPage() {
     setEditId(t.id);
     setForm({
       name: t.name, entityType: t.entityType, frequency: t.frequency,
-      nextRunDate: t.nextRunDate ?? localISODate(), anchorDay: null, storedDate: t.nextRunDate, storedRunDay: t.runDay,
+      nextRunDate: t.nextRunDate ?? localISODate(), anchorDay: null, storedDate: t.nextRunDate, storedRunDay: t.runDay, version: t.version,
       isActive: t.isActive, autoPost: t.autoPost,
       templateData: JSON.stringify(t.templateData, null, 2),
     });
@@ -103,6 +103,7 @@ export default function RecurringTransactionsPage() {
     } catch (err) {
       log.error('Failed to save recurring template', { error: err }, 'recurring-page');
       setFormError(apiErrorMessage(err, 'Could not save the template - try again'));
+      void fetchTemplates(); // a refusal as out of date: reopening the template must show it as it is now
     } finally {
       setSaving(false);
     }
