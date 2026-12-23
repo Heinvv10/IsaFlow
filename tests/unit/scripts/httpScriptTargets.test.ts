@@ -11,7 +11,13 @@ vi.mock('../../../scripts/_qa', async (original) => ({
 
 import { main as walkthrough, walkthroughBaseUrl } from '../../../scripts/qa-http-walkthrough';
 import { main as pentest, pentestBaseUrl } from '../../../scripts/pentest-admin';
-import { get, patch, post } from '../../../scripts/pentest-admin-tests';
+import { get, patch, post, runT01, runT02, runT03, runT04 } from '../../../scripts/pentest-admin-tests';
+import { runT05, runT06, runT07, runT08, runT09 } from '../../../scripts/pentest-admin-suites';
+import { HttpClient } from '../../../scripts/qa-http/client';
+import { HttpFindings } from '../../../scripts/qa-http/types';
+import {
+  journeyApprovalsFilter, journeyPaymentValidation, journeyPracticeUsers, journeyWorkItems,
+} from '../../../scripts/qa-http/journeys';
 
 const REFUSED = [
   'https://isaflow.co.za', 'https://www.isaflow.co.za', 'https://app.isaflow.co.za', 'https://admin.isaflow.co.za',
@@ -93,4 +99,77 @@ it('the pentest never follows a redirect off the dev server', async () => {
   await post(DEFAULT, '/x', {});
   await patch(DEFAULT, '/x', {});
   expect(fetchMock.mock.calls.map(([, init]) => init?.redirect)).toEqual(['manual', 'manual', 'manual']);
+});
+
+describe('a redirect is never a pass', () => {
+  const jwt = `h.${Buffer.from('{}').toString('base64url')}.s`;
+  const cfg = { baseUrl: DEFAULT, adminJwt: jwt, regularJwt: jwt, companyId: 'c', userId: 'u' };
+  const redirect = (status = 307) => new Response(null, { status, headers: { location: 'https://app.isaflow.co.za/login' } });
+
+  it.each([301, 302, 303, 307, 308])('the pentest helpers throw on HTTP %i', async (status) => {
+    fetchMock.mockImplementation(async () => redirect(status));
+    for (const send of [() => get(DEFAULT, '/x'), () => post(DEFAULT, '/x', {}), () => patch(DEFAULT, '/x', {})]) {
+      await expect(send()).rejects.toThrow(`HTTP ${status} redirect to https://app.isaflow.co.za/login`);
+    }
+  });
+
+  it.each([
+    { run: runT01, count: 16 }, { run: runT02, count: 16 }, { run: runT03, count: 7 }, { run: runT04, count: 5 },
+    { run: runT05, count: 1 }, { run: runT06, count: 2 }, { run: runT07, count: 3 }, { run: runT08, count: 5 },
+    { run: runT09, count: 1 },
+  ])('$run.name records every redirected check as ERROR', async ({ run, count }) => {
+    fetchMock.mockImplementation(async () => redirect());
+    const cases = await run(cfg);
+    expect(cases.map((c) => c.result)).toEqual(Array(count).fill('ERROR'));
+    for (const c of cases) expect(c.detail).toContain('HTTP 307 redirect');
+  });
+
+  it('T-05 does not pass when only the PATCH is redirected', async () => {
+    fetchMock.mockImplementation(async (_url, init) => (init?.method === 'PATCH' ? redirect() : Response.json({ data: {} })));
+    expect((await runT05(cfg))[0]?.result).toBe('ERROR');
+  });
+
+  it('T-05 still passes when the schema answers 400', async () => {
+    fetchMock.mockImplementation(async (_url, init) => Response.json({ data: {} }, { status: init?.method === 'PATCH' ? 400 : 200 }));
+    expect((await runT05(cfg))[0]?.result).toBe('PASS');
+  });
+
+  it('T-06 keeps an earlier failure when a later check is redirected', async () => {
+    fetchMock.mockImplementationOnce(async () => Response.json({ data: { role: 'super_admin' } }));
+    fetchMock.mockImplementation(async () => redirect());
+    expect((await runT06(cfg)).map((c) => c.result)).toEqual(['FAIL', 'ERROR']);
+  });
+
+  it('T-09 does not pass on a 429 when other requests were redirected', async () => {
+    fetchMock.mockImplementationOnce(async () => new Response(null, { status: 429 }));
+    fetchMock.mockImplementation(async () => redirect());
+    expect((await runT09(cfg))[0]?.result).toBe('ERROR');
+  });
+
+  it('the pentest exits 1 when its only problem is a redirected check', async () => {
+    const log = vi.spyOn(console, 'log').mockImplementation(() => undefined);
+    fetchMock.mockImplementation(async (url, init) => {
+      const path = String(url);
+      if (path.endsWith('/api/health/test-database')) return Response.json({ testDatabase: true });
+      if (path.endsWith('/api/admin/alert-settings') && init?.method === 'PATCH') return redirect();
+      if (path.endsWith('/bulk-action') && init?.headers && 'X-Admin-Request' in init.headers) return new Response(null, { status: 400 });
+      if (path.endsWith('/api/admin/health') && init?.headers && 'X-Admin-Request' in init.headers) return new Response(null, { status: 429 });
+      return new Response(null, { status: 401 });
+    });
+    vi.stubEnv('REGULAR_JWT', jwt);
+    await expect(pentest()).rejects.toThrow('exit 1');
+    expect(log.mock.calls.flat().join('\n')).toContain('0 failed, 1 inconclusive (error)');
+  });
+
+  it('the walkthrough records no pass, and does not follow the redirect', async () => {
+    vi.spyOn(console, 'log').mockImplementation(() => undefined);
+    fetchMock.mockImplementation(async () => redirect());
+    const client = new HttpClient(DEFAULT);
+    const findings = new HttpFindings();
+    for (const journey of [journeyWorkItems, journeyPracticeUsers, journeyPaymentValidation, journeyApprovalsFilter]) {
+      await journey(client, findings);
+    }
+    expect(findings.all().map((f) => f.verdict)).toEqual(['FAIL', 'FAIL', 'BLOCKED', 'FAIL']);
+    expect(fetchMock.mock.calls.every(([, init]) => init?.redirect === 'manual')).toBe(true);
+  });
 });
