@@ -12,14 +12,19 @@
  * - Left before the 800 ms are up (Back, a link), the page writes what was typed as it goes; not while a kept draft is
  *   unanswered, and not after the user chose "Leave without them".
  * - A storage that throws is shown, never raised; the next change tries again.
- * - `sending` keeps the form before a create goes out, and marks that create until it is answered; its id is the
- *   request's Idempotency-Key, the same one again for the same body (useSentCreates).
- * - `clear` after a successful create; sign-out and a company switch clear every draft (AuthContext, CompanyContext).
+ * - Each form has an id, made when it starts, kept in its draft and brought back with it. `newForm` starts another
+ *   (a reset, a scan, "a new invoice from these details"): an id is never shared by two forms started apart.
+ * - `sending` keeps the form before a create goes out, marks that create until it is answered (useSentCreates), and
+ *   gives its Idempotency-Key: the form's id and the body, so only the same form sending the same content repeats one.
+ * - `clear` after a successful create; `drop` when the server says the form was saved before. Sign-out and a company
+ *   switch clear every draft (AuthContext, CompanyContext).
  */
 import { useCallback, useContext, useEffect, useRef, useState } from 'react';
+import { v4 as uuid, v5 as uuidOf } from 'uuid';
 import { AuthContext } from '@/contexts/AuthContext';
 import { CompanyContext } from '@/contexts/CompanyContext';
 import type { AutosaveState } from '@/components/ui/AutosaveStatus';
+import { UUID_RE } from '@/lib/validation';
 import { INVOICE_DRAFT_GENERATION_KEY, invoiceDraftGeneration, invoiceDraftsClearedSince, invoiceDraftKey, readInvoiceDraft, removeInvoiceDraft, writeInvoiceDraft, type SentCreate, type StoredDraft } from '@/lib/invoiceDrafts';
 import type { InvoiceHeaderForm } from './invoiceHeaderForm';
 import type { InvoiceLine } from './InvoiceLineItemsTable';
@@ -29,7 +34,8 @@ import { useSentCreates, type CreateOutcome } from './useSentCreates';
 
 export const LOCAL_DEBOUNCE_MS = 800;
 
-export interface LocalDraftData { form: InvoiceHeaderForm; lines: InvoiceLine[]; taxMode: TaxMode }
+/** `formId` is the hook's own; a draft kept before forms had ids has none. */
+export interface LocalDraftData { form: InvoiceHeaderForm; lines: InvoiceLine[]; taxMode: TaxMode; formId?: string }
 
 export interface LocalDraftOptions {
   mode: 'local';
@@ -51,8 +57,12 @@ export interface LocalDraft {
   discard: () => void;
   /** The invoice was created: forget the draft, and start again from the form as it is next. */
   clear: () => void;
-  /** A create of `body` is about to go out: its Idempotency-Key, and `settle` with its outcome. */
-  sending: (body: string) => { id: string; settle: (outcome: CreateOutcome) => void };
+  /** A create of `body` is about to go out (`what` names it in a warning): its Idempotency-Key, and `settle` with its outcome. */
+  sending: (body: string, what: string) => { key: string; settle: (outcome: CreateOutcome) => void };
+  /** What is on the form from now on is another request than anything sent from it. */
+  newForm: () => void;
+  /** The form on screen is an invoice the server already has: not kept or offered again, and nothing to lose. */
+  drop: () => void;
   saveOut: () => boolean;
   /** Creates from this device with no answer: those invoices may already exist. */
   unanswered: SentCreate[];
@@ -74,6 +84,7 @@ export const isLocalDraftData = (v: unknown): v is LocalDraftData =>
 /** User-restorable state only: editing a line drops this internal default-tracking marker even when typed back blank. */
 const comparableDraft = (d: LocalDraftData | null): string | null => d && JSON.stringify({
   ...d,
+  formId: undefined,
   lines: d.lines.map(({ discountFromDefault: _defaultTracking, accountFromDefault: _accountTracking, ...line }) => line),
 });
 
@@ -89,7 +100,9 @@ const CLEARED_ELSEWHERE = 'This draft is no longer kept: signed out or company s
 
 export function useLocalInvoiceDraft(opts: LocalDraftOptions | null): LocalDraft {
   const key = opts?.companyId && opts.userId ? invoiceDraftKey(opts.companyId, opts.userId) : null;
-  const json = opts ? JSON.stringify(opts.snapshot) : null;
+  const [formId, setFormId] = useState<string>(() => uuid());
+  const snapshot = opts ? { ...opts.snapshot, formId } : null;
+  const json = snapshot && JSON.stringify(snapshot);
   const latest = useRef<{ json: string | null; data: LocalDraftData | null }>({ json: null, data: null });
   const comparableBaseline = useRef<string | null>(null);
   const written = useRef<string | null>(null);
@@ -107,7 +120,7 @@ export function useLocalInvoiceDraft(opts: LocalDraftOptions | null): LocalDraft
   useCommitEffect(() => {
     // A real change after "Leave without them" (even one typed back to the same text) ends it: the form is kept again.
     if (discarded.current !== null && json !== latest.current.json) discarded.current = null;
-    latest.current = { json, data: opts?.snapshot ?? null };
+    latest.current = { json, data: snapshot };
   });
   useEffect(() => {
     if (!rebase.current || json === null) return;
@@ -164,29 +177,39 @@ export function useLocalInvoiceDraft(opts: LocalDraftOptions | null): LocalDraft
 
   const onRestore = opts?.onRestore;
   const restore = useCallback(() => {
-    if (offer && onRestore) onRestore(offer.data);
+    if (offer && onRestore) {
+      onRestore(offer.data);
+      if (offer.data.formId && UUID_RE.test(offer.data.formId)) setFormId(offer.data.formId);
+    }
     setOffer(null);
   }, [offer, onRestore]);
+  const newForm = useCallback(() => setFormId(uuid()), []);
   const discard = useCallback(() => {
     if (key) removeInvoiceDraft(key);
     setOffer(null);
   }, [key]);
-  const clear = useCallback(() => {
+  const drop = useCallback(() => {
     if (timer.current) clearTimeout(timer.current);
     timer.current = null;
     if (!offer && key) removeInvoiceDraft(key); // an unanswered kept draft is not this invoice: it stays, still offered
-    written.current = latest.current.json; // nothing unsaved now; the next render's form is the new start
-    rebase.current = true;
-    discarded.current = null;
-    since.current = invoiceDraftGeneration(); // the next form starts after any clear already seen
-    setClearedElsewhere(false);
+    written.current = latest.current.json; // nothing unsaved now
+    setWrittenJson(latest.current.json);
     setSavedAt(null);
     setFailed(false);
   }, [key, offer]);
-  const sending = useCallback((body: string) => {
-    writePending();
-    return start(since.current, body);
-  }, [writePending, start]);
+  const clear = useCallback(() => {
+    drop();
+    rebase.current = true; // the next render's form is the new start
+    discarded.current = null;
+    since.current = invoiceDraftGeneration(); // the next form starts after any clear already seen
+    setClearedElsewhere(false);
+  }, [drop]);
+  const sending = useCallback((body: string, what: string) => {
+    // The form as sent is what a reload brings back, even if another tab's took its place since it was written.
+    if (!writer.current.offered && discarded.current === null) writeNow();
+    const requestKey = uuidOf(body, formId);
+    return { key: requestKey, settle: start(since.current, requestKey, what).settle };
+  }, [writeNow, start, formId]);
   const unsaved = useCallback(() => {
     if (!key) return isOut();
     const cleared = invoiceDraftsClearedSince(since.current);
@@ -206,5 +229,5 @@ export function useLocalInvoiceDraft(opts: LocalDraftOptions | null): LocalDraft
     : failed || clearedElsewhere ? 'error'
       : writtenJson !== null && json !== writtenJson ? 'dirty'
         : savedAt !== null ? 'saved' : null;
-  return { state, savedAt, error: clearedElsewhere ? CLEARED_ELSEWHERE : failed ? FAILED : null, offer: offer ? { savedAt: offer.savedAt } : null, restore, discard, clear, sending, saveOut: isOut, unanswered, dismissUnanswered: dismiss, unsaved, current, leaveWithout, leftWithout };
+  return { state, savedAt, error: clearedElsewhere ? CLEARED_ELSEWHERE : failed ? FAILED : null, offer: offer ? { savedAt: offer.savedAt } : null, restore, discard, clear, drop, newForm, sending, saveOut: isOut, unanswered, dismissUnanswered: dismiss, unsaved, current, leaveWithout, leftWithout };
 }

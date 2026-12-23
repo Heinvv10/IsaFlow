@@ -103,6 +103,81 @@ describe('one key, one invoice', () => {
     expect(again.headers.get('x-flow-cost')).toBeUndefined();
   });
 
+  it('only a repeated answer says it is one', async () => {
+    const k = key();
+    const first = await create(bodyFor(f), k);
+    expect(first.headers.get('idempotent-replayed')).toBeUndefined();
+    expect((await create(bodyFor(f), k)).headers.get('idempotent-replayed')).toBe('true');
+    expect((await create(bodyFor(f))).headers.get('idempotent-replayed')).toBeUndefined();
+  });
+
+  it('a key on another method is not answered with the stored create', async () => {
+    const k = key();
+    expect((await create(bodyFor(f), k)).state.statusCode).toBe(201);
+    const before = await written();
+    const put = await callRoute(customerInvoicesCreate, tokens[a]!, f, 'PUT', bodyFor(f),
+      '/api/accounting/customer-invoices-create', {}, { 'idempotency-key': k });
+    expect(put.state.statusCode).toBe(405);
+    expect(await written()).toEqual(before);
+  });
+
+  it('a repeat is not answered without a valid CSRF token or once write access is gone', async () => {
+    const k = key();
+    const first = await create(bodyFor(f), k, f, b);
+    expect(first.state.statusCode).toBe(201);
+    const badToken = await callRoute(customerInvoicesCreate, tokens[b]!, f, 'POST', bodyFor(f),
+      '/api/accounting/customer-invoices-create', {}, { 'idempotency-key': k, 'x-csrf-token': 'another-token' });
+    expect(badToken.state.statusCode).toBe(403);
+    expect(JSON.stringify(badToken.state.body)).not.toContain(idOf(first));
+    const role = (value: string) => pool.query('UPDATE company_users SET role = $3 WHERE company_id = $1 AND user_id = $2', [f, b, value]);
+    await role('viewer');
+    try {
+      const viewer = await create(bodyFor(f), k, f, b);
+      expect(viewer.state.statusCode).toBe(403);
+      expect(JSON.stringify(viewer.state.body)).not.toContain(idOf(first));
+    } finally {
+      await role('admin');
+    }
+  });
+
+  const untimed = (r: Result) => {
+    const { meta: _timestamp, ...body } = r.state.body as Record<string, unknown>;
+    return { status: r.state.statusCode, body };
+  };
+  /** A database error inside the create: the answer a key gets is the one without a key, and nothing is kept. */
+  const sameAsWithoutKey = async (body: unknown, status: number) => {
+    const k = key();
+    const before = await written();
+    const plain = await create(body);
+    const keyed = await create(body, k);
+    expect(plain.state.statusCode, JSON.stringify(plain.state.body)).toBe(status);
+    expect(untimed(keyed)).toEqual(untimed(plain));
+    expect(keyed.headers.get('retry-after')).toBe(plain.headers.get('retry-after'));
+    expect({ ...(await written()), claims: await claims(k) }).toEqual({ ...before, claims: 0 });
+    return { plain, keyed };
+  };
+
+  it('a SQL error inside the create is answered the same with a key', async () => {
+    await sameAsWithoutKey(bodyFor(f, 'a NUL \u0000 the database refuses'), 500);
+  });
+
+  it('a held invoice number is answered the same with a key, and the retry creates once', async () => {
+    const before = await written();
+    const holder = await pool.connect();
+    try {
+      await holder.query('BEGIN');
+      await holder.query(`SELECT 1 FROM company_document_numbers
+        WHERE company_id = $1 AND document_type = 'customer_invoice' FOR UPDATE`, [f]);
+      const { plain } = await sameAsWithoutKey(bodyFor(f), 503);
+      expect(plain.headers.get('retry-after')).toBeDefined();
+    } finally {
+      await holder.query('ROLLBACK');
+      holder.release();
+    }
+    expect((await create(bodyFor(f), key())).state.statusCode).toBe(201);
+    expect(await written()).toEqual(oneMore(before));
+  }, 60_000);
+
   it('two requests at once: one creates, the other gets the same answer', async () => {
     const k = key();
     const before = await written();

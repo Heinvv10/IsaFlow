@@ -67,13 +67,14 @@ async function handler(req: AuthenticatedNextApiRequest, res: NextApiResponse) {
 
 
 const metered = withFlowMeter('invoice.create', getFlowCost('invoice.create'))(handler);
+const once = withHttpIdempotency('customer-invoices-create', metered);
+/** Only a POST goes through the key: a stored 201 is no answer to another method. */
+const keyed = (req: Parameters<typeof metered>[0], res: NextApiResponse) => (req.method === 'POST' ? once : metered)(req, res);
 
 export default withAuth(
   withErrorHandler(
     withCsrf(
-      withWriteAccess(
-        withHttpIdempotency('customer-invoices-create', metered) as Parameters<typeof withWriteAccess>[0],
-      ),
+      withWriteAccess(keyed as Parameters<typeof withWriteAccess>[0]),
     ),
   ),
 );
