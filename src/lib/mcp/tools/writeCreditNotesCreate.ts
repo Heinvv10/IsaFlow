@@ -46,7 +46,7 @@ export const createCreditNoteTool: McpTool = {
       client_id: { type: 'string', description: 'Customer UUID — required when type is "customer"' },
       supplier_id: { type: 'string', description: 'Supplier UUID — required when type is "supplier"' },
       customer_invoice_id: { type: 'string', description: 'Invoice this note credits; auto-applied at approve' },
-      supplier_invoice_id: { type: 'string', description: 'Supplier invoice this note credits; auto-applied at approve' },
+      supplier_invoice_id: { type: 'string', description: 'Supplier invoice this note credits; auto-applied at approve. A bill taken on as an opening balance also needs gl_account_id and tax_amount or tax_rate (the VAT on the supplier\'s credit note; 0 if it was never claimed)' },
       gl_account_id: {
         type: 'string',
         description: 'Supplier notes only: the GL account credited when the note is not linked to a bill, or for what the '
@@ -133,7 +133,8 @@ export const createCreditNoteTool: McpTool = {
     if (mirrorArgs.mirror && taxAmountArg !== undefined) return toolError('tax_amount cannot be given with mirror_bill: the bill gives the VAT');
     if (type === 'supplier') {
       if (!supplierInvoiceId && !glAccountId) return toolError(NEEDS_BILL_OR_ACCOUNT);
-      const billRefusal = supplierInvoiceId ? await billCreditRefusal(ctx.companyId, supplierInvoiceId, 'create') : null;
+      const billRefusal = supplierInvoiceId ? await billCreditRefusal(ctx.companyId, supplierInvoiceId, { glAccountId: glAccountId ?? null,
+        vatGiven: taxRate !== undefined || taxAmountArg !== undefined, mirror: mirrorArgs.mirror }) : null;
       if (billRefusal) return toolError(billRefusal);
     }
     const mirror = mirrorArgs.mirror

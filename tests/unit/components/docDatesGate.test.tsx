@@ -12,7 +12,7 @@ import { ok } from '../helpers/d2CensusG4';
 import { typeDate } from '../helpers/dateFields';
 
 vi.mock('@/components/accounting/ap/useSupplierCreditPreview', () => ({
-  useSupplierCreditPreview: () => ({ preview: { application: [], remainder: 0, billRefusal: null }, bills: [], error: '', reload: () => {} }),
+  useSupplierCreditPreview: () => ({ preview: { application: [], remainder: 0, billRefusal: null }, bills: [], error: '', openingBalance: false, reload: () => {} }),
 }));
 vi.mock('@/components/accounting/ap/SupplierCreditTarget', () => ({
   SupplierCreditTarget: ({ onAccountId }: { onAccountId: (id: string) => void }) => (

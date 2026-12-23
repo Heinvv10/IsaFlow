@@ -10,6 +10,7 @@ import { createSupplierInvoice } from '@/modules/accounting/services/ap/supplier
 import { approveSupplierInvoice } from '@/modules/accounting/services/ap/supplierInvoiceWorkflowService';
 import { createCreditNote } from '@/modules/accounting/services/ar/creditNoteService';
 import { approveCreditNote } from '@/modules/accounting/services/ar/creditNoteApproveService';
+import { createJournalEntry, postJournalEntry } from '@/modules/accounting/services/gl/journalEntryService';
 import { createAndPostAsPreviewed, previewSupplierCredit } from '@/modules/accounting/services/ap/supplierCreditNotePreview';
 import { isDisposableDb } from '../helpers/assertDisposableDb';
 import { billState, dropFixture, inTx, seedBill, seedFixture, seedSupplier, type Fixture } from './helpers/l1FifoFixture';
@@ -134,5 +135,34 @@ describeIfDisposable('supplier credit note: the chosen bill, or what was shown',
       await expect(inTx(fx, () => createCreditNote(fx.companyId, input(s, id, 10), fx.userId))).rejects.toThrow();
     }
     expect(await notesOf(s)).toBe(0);
+  });
+
+  it('an opening balance of R115 credited by R23 with VAT: the supplier goes down by 23, input VAT by 3, the chosen account by 20', async () => {
+    const s = await seedSupplier(fx, 'takeon');
+    const named = await seedBill(fx, { number: 'TAKEON', date: '2026-06-01', total: 115, supplierId: s });
+    const accounts = (await sql`
+      SELECT id, account_code FROM gl_accounts WHERE company_id = ${fx.companyId}::UUID AND account_code IN ('2100', '1140')`) as Row[];
+    const code = (c: string) => String(accounts.find((a) => a.account_code === c)!.id);
+    const equity = String(((await sql`
+      INSERT INTO gl_accounts (company_id, account_code, account_name, account_type, account_subtype, normal_balance, is_active)
+      VALUES (${fx.companyId}::UUID, '3900', ${`OBE ${fx.tag}`}, 'equity', 'opening_balance_equity', 'credit', true) RETURNING id`) as Row[])[0]!.id);
+    await inTx(fx, async () => {
+      const je = await createJournalEntry(fx.companyId, { entryDate: '2026-06-01', description: 'Take-on', source: 'auto_migration',
+        lines: [{ glAccountId: equity, debit: 115, credit: 0 }, { glAccountId: code('2100'), debit: 0, credit: 115 }] }, fx.userId);
+      await postJournalEntry(fx.companyId, je.id, fx.userId);
+      await sql`UPDATE supplier_invoices SET gl_journal_entry_id = ${je.id}::UUID WHERE id = ${named}::UUID AND company_id = ${fx.companyId}::UUID`;
+    });
+    const credit = { type: 'supplier' as const, supplierId: s, supplierInvoiceId: named, creditDate: '2026-06-10', subtotal: 20 };
+    await expect(inTx(fx, () => createCreditNote(fx.companyId, { ...credit, taxAmount: 3 }, fx.userId))).rejects.toThrow(/opening balance/);
+    await expect(inTx(fx, () => createCreditNote(fx.companyId, { ...credit, glAccountId: expenseId }, fx.userId))).rejects.toThrow(/its VAT is not known/);
+    const draft = await inTx(fx, () => createCreditNote(fx.companyId, { ...credit, glAccountId: expenseId, taxRate: 15, taxAmount: 3 }, fx.userId));
+    await inTx(fx, () => approveCreditNote(fx.companyId, draft.id, fx.userId));
+    const lines = (await sql`
+      SELECT jl.gl_account_id, (jl.debit - jl.credit)::float AS net FROM credit_notes cn
+      JOIN gl_journal_lines jl ON jl.journal_entry_id = cn.gl_journal_entry_id
+      WHERE cn.id = ${draft.id}::UUID AND cn.company_id = ${fx.companyId}::UUID`) as Row[];
+    expect(Object.fromEntries(lines.map((l) => [String(l.gl_account_id), Number(l.net)])))
+      .toEqual({ [code('2100')]: 23, [code('1140')]: -3, [expenseId]: -20 });
+    expect(await paid(named)).toBe(23);
   });
 });

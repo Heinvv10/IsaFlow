@@ -16,6 +16,7 @@ import { withAuth, type AuthenticatedNextApiRequest, type CompanyAuthedRequest, 
 import { withCsrf } from '@/lib/auth/withCsrf';
 import { log } from '@/lib/logger';
 import { respondIfLockTimeout } from '@/lib/apiDocumentLock';
+import { supplierBillKind } from '@/modules/accounting/services/ap/supplierOpeningBill';
 import { priceSupplierCreditLines } from '@/modules/accounting/services/ap/supplierCreditNoteLines';
 import {
   OpenBillsChangedError, approveAsPreviewed, createAndPostAsPreviewed, parseExpectedApplication,
@@ -125,6 +126,11 @@ async function handler(req: AuthenticatedNextApiRequest, res: NextApiResponse) {
       if ('error' in priced) return apiResponse.badRequest(res, priced.error);
       const expected = parseExpectedApplication((req.body as { expectedApplication?: unknown }).expectedApplication);
       if (expected === 'invalid') return apiResponse.badRequest(res, 'expectedApplication must be a list of { invoiceId, amount }');
+      // An opening balance's VAT is for the person to choose: no line is priced as standard by default.
+      if (supplierInvoiceId && lineItems.some((l: { vatType?: unknown }) => !l.vatType)
+        && await supplierBillKind(companyId, String(supplierInvoiceId)) === 'opening') {
+        return apiResponse.badRequest(res, 'This bill came in as an opening balance: choose the VAT type on every line.');
+      }
 
       const input = {
         type: 'supplier' as const,

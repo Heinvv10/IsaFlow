@@ -34,10 +34,12 @@ const bills = [{ id: 'bill-1', invoiceNumber: 'INV-1', status: 'paid', totalAmou
 const json = (status: number, body: unknown) => new Response(JSON.stringify(body), { status });
 let previews: string[] = [];
 let posted: Record<string, unknown>[] = [];
+let openingBalance = false;
 let answer = () => json(201, { success: true, data: { id: 'cn-1' } });
 
 beforeEach(() => {
   router.query = {};
+  openingBalance = false;
   previews = [];
   posted = [];
   answer = () => json(201, { success: true, data: { id: 'cn-1' } });
@@ -47,7 +49,7 @@ beforeEach(() => {
     previews.push(url);
     const named = url.includes('billId=bill-1');
     return json(200, { success: true, data: {
-      bills, billRefusal: null, remainder: named ? 100 : 0,
+      bills, billRefusal: null, openingBalance, remainder: named ? 100 : 0,
       application: named ? [] : [{ invoiceId: 'bill-2', invoiceNumber: 'INV-2', amount: 100 }],
     } });
   });
@@ -103,5 +105,24 @@ describe('new supplier credit note: what it is for', () => {
     press(/post credit note/i);
     expect(await screen.findByText(/open bills have changed/)).toBeDefined();
     await waitFor(() => expect(previews.length).toBeGreaterThan(before));
+  });
+  it('an opening balance: says what to use, and the account and VAT type are chosen by the person', async () => {
+    openingBalance = true;
+    router.query = { supplierId: 'sup-1', billId: 'bill-1' };
+    render(<NewSupplierCreditNotePage />);
+    expect(await screen.findByText(/This bill came in as an opening balance/)).toBeDefined();
+    fill();
+    const vat = screen.getByLabelText('Line 1 VAT type') as HTMLSelectElement;
+    await waitFor(() => expect(vat.value).toBe(''));
+    press(/save as draft/i);
+    expect(await screen.findByText('Choose the account to credit')).toBeDefined();
+    fireEvent.click(screen.getByText('pick-account'));
+    press(/save as draft/i);
+    expect(await screen.findByText('Choose the VAT type on every line')).toBeDefined();
+    expect(posted).toHaveLength(0);
+    fireEvent.change(vat, { target: { value: 'standard' } });
+    press(/save as draft/i);
+    await waitFor(() => expect(posted).toHaveLength(1));
+    expect(posted[0]).toMatchObject({ supplierInvoiceId: 'bill-1', glAccountId: 'acc-1', lineItems: [{ vatType: 'standard' }] });
   });
 });

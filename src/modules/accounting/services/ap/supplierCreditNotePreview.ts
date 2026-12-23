@@ -12,6 +12,7 @@ import { UNAPPLICABLE_STATUSES } from '../shared/creditNoteApplicationWrites';
 import { listCreditNoteAllocations, type CreditNoteApplicationLine } from '../shared/creditNoteFifo';
 import { fetchOpenSupplierBills } from './supplierAutoAllocate';
 import { billCreditRefusal } from './supplierCreditNoteRules';
+import { supplierBillKind } from './supplierOpeningBill';
 
 export interface CreditableBill { id: string; invoiceNumber: string; status: string; totalAmount: number; outstanding: number }
 
@@ -23,6 +24,8 @@ export interface SupplierCreditPreview {
   remainder: number;
   /** Why the chosen bill cannot be credited. */
   billRefusal: string | null;
+  /** The chosen bill came in as an opening balance: the account and each line's VAT type are for the person to choose. */
+  openingBalance: boolean;
 }
 
 export async function previewSupplierCredit(
@@ -40,7 +43,8 @@ export async function previewSupplierCredit(
   }));
   const floor = invoiceFloor('supplier');
   const application: SupplierCreditPreview['application'] = [];
-  const billRefusal = billId ? await billCreditRefusal(companyId, billId, 'create') : null;
+  const billRefusal = billId ? await billCreditRefusal(companyId, billId) : null;
+  const openingBalance = billId ? await supplierBillKind(companyId, billId) === 'opening' : false;
   if (billId) {
     // A named bill takes what it has open and no other bill takes the rest.
     const bill = bills.find((b) => b.id === billId);
@@ -53,7 +57,7 @@ export async function previewSupplierCredit(
     }
   }
   const applied = application.reduce((sum, a) => round2(sum + a.amount), 0);
-  return { bills, application, remainder: billRefusal ? 0 : Math.max(0, round2(total - applied)), billRefusal };
+  return { openingBalance, bills, application, remainder: billRefusal ? 0 : Math.max(0, round2(total - applied)), billRefusal };
 }
 
 export class OpenBillsChangedError extends Error {

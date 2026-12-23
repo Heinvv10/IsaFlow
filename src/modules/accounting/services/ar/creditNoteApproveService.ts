@@ -88,7 +88,7 @@ export async function approveCreditNote(
     // refusal (ApprovalRequiredError, answered 409) has written nothing.
     await assertApprovalCleared(companyId, creditNoteApprovalType(String(cn.type)), id);
     // Before any write: a draft raised before the rule is refused here, with what to do.
-    if (String(cn.type) === 'supplier' && cn.supplier_invoice_id) await assertBillCanBeCredited(companyId, String(cn.supplier_invoice_id), 'post');
+    if (String(cn.type) === 'supplier' && cn.supplier_invoice_id) await assertBillCanBeCredited(companyId, String(cn.supplier_invoice_id), { noteId: id });
     // 988: a mirror_bill note is re-checked against the VAT its bill still carries (under the bill's key, pre-write).
     await assertMirroredNoteVatStands(companyId, {
       id, number: String(cn.credit_note_number), type: String(cn.type), subtotal: Number(cn.subtotal), taxAmount: Number(cn.tax_amount),

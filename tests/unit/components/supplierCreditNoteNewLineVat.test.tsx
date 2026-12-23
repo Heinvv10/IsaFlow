@@ -23,7 +23,7 @@ vi.mock('@/components/accounting/supplier-invoices/SupplierSelect', () => ({
 
 // The choice of bill or account and what posting would lower have their own test (supplierCreditNoteTarget.test.tsx).
 vi.mock('@/components/accounting/ap/useSupplierCreditPreview', () => ({
-  useSupplierCreditPreview: () => ({ preview: { application: [] }, bills: [], error: '', reload: () => {} }),
+  useSupplierCreditPreview: () => ({ preview: { application: [] }, bills: [], error: '', openingBalance: false, reload: () => {} }),
 }));
 vi.mock('@/components/accounting/ap/SupplierCreditTarget', () => ({
   SupplierCreditTarget: ({ onAccountId }: { onAccountId: (id: string) => void }) => (

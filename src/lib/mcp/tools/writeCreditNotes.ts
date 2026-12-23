@@ -117,7 +117,7 @@ export const approveCreditNoteTool: McpTool = {
 
     // Answered from a read like the refusals above: a bill the note can no longer be posted against.
     if (note.type === 'supplier' && note.supplierInvoiceId) {
-      const billRefusal = await billCreditRefusal(ctx.companyId, note.supplierInvoiceId, 'post');
+      const billRefusal = await billCreditRefusal(ctx.companyId, note.supplierInvoiceId, { noteId: id });
       if (billRefusal) return toolError(billRefusal);
     }
 

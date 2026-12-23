@@ -20,14 +20,15 @@ import {
 const C = '11111111-1111-4111-8111-111111111111';
 const B = '22222222-2222-4222-8222-222222222222';
 const ok = { is_drc: false, gl_journal_entry_id: 'je', currency_code: 'ZAR', currency: 'ZAR' };
+const newNote = { glAccountId: null, vatGiven: true, mirror: false };
 
 beforeEach(() => { bill.row = { ...ok }; });
 
 describe('billCreditRefusal', () => {
   it('lets a posted bill in the company currency through, and leaves a bill it cannot see to the link check', async () => {
-    expect(await billCreditRefusal(C, B, 'create')).toBeNull();
+    expect(await billCreditRefusal(C, B, newNote)).toBeNull();
     bill.row = null;
-    expect(await billCreditRefusal(C, B, 'create')).toBeNull();
+    expect(await billCreditRefusal(C, B, newNote)).toBeNull();
   });
 
   it.each([
@@ -37,13 +38,13 @@ describe('billCreditRefusal', () => {
     ['a bill with no journal', { gl_journal_entry_id: null }, 'no posted journal'],
   ])('refuses %s', async (_what, over, words) => {
     bill.row = { ...ok, ...over };
-    expect(await billCreditRefusal(C, B, 'create')).toContain(words);
-    await expect(assertBillCanBeCredited(C, B, 'create')).rejects.toBeInstanceOf(SupplierCreditNoteRefusal);
+    expect(await billCreditRefusal(C, B, newNote)).toContain(words);
+    await expect(assertBillCanBeCredited(C, B, newNote)).rejects.toBeInstanceOf(SupplierCreditNoteRefusal);
   });
 
   it('tells the person posting a draft to cancel it', async () => {
     bill.row = { ...ok, is_drc: true };
-    expect(await billCreditRefusal(C, B, 'post')).toContain('Cancel this draft and ask your accountant.');
-    expect(await billCreditRefusal(C, B, 'create')).not.toContain('Cancel this draft');
+    expect(await billCreditRefusal(C, B, { noteId: 'n' })).toContain('Cancel this draft and ask your accountant.');
+    expect(await billCreditRefusal(C, B, newNote)).not.toContain('Cancel this draft');
   });
 });

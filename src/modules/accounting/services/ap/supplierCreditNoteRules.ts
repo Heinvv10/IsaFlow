@@ -5,6 +5,7 @@
  */
 import { sql } from '@/lib/neon';
 import { loadCompanyCurrency } from '../shared/documentCurrency';
+import { supplierBillKind } from './supplierOpeningBill';
 
 export const NEEDS_BILL_OR_ACCOUNT = 'A supplier credit note needs a bill or an account: name the bill it credits '
   + '(supplierInvoiceId, MCP supplier_invoice_id) or the account to credit (glAccountId, MCP gl_account_id).';
@@ -37,14 +38,44 @@ async function billProblem(companyId: string, billId: string): Promise<string | 
   return null;
 }
 
-/** The refusal as a sentence, for a caller that answers from a read; null when the bill can be credited. */
-export async function billCreditRefusal(companyId: string, billId: string, when: 'create' | 'post'): Promise<string | null> {
-  const problem = await billProblem(companyId, billId);
-  if (!problem) return null;
-  return `${problem} ${when === 'post' ? 'Cancel this draft and ask your accountant.' : 'Ask your accountant.'}`;
+/** What a note being created gives, or the draft being posted (read here). */
+export type CreditNoteGiven =
+  | { glAccountId: string | null; vatGiven: boolean; mirror: boolean }
+  | { noteId: string };
+
+export const OPENING_NEEDS_ACCOUNT = 'This bill came in as an opening balance, so it has no lines to take an account from: '
+  + 'name the account to credit (glAccountId, MCP gl_account_id).';
+export const OPENING_NEEDS_VAT = 'This bill came in as an opening balance, so its VAT is not known: give the VAT on the '
+  + 'supplier\'s credit note (MCP tax_amount or tax_rate; 0 if the VAT on this bill was never claimed).';
+
+async function openingProblem(companyId: string, billId: string, given: CreditNoteGiven): Promise<string | null> {
+  const kind = await supplierBillKind(companyId, billId);
+  if (kind === 'posted') return null;
+  if (kind === 'unclear') return 'This bill\'s take-on journal is not one a supplier credit note can follow.';
+  let facts: { glAccountId: string | null; vatGiven: boolean; mirror: boolean };
+  if ('noteId' in given) {
+    const [note] = (await sql`
+      SELECT gl_account_id, vat_basis FROM credit_notes WHERE id = ${given.noteId}::UUID AND company_id = ${companyId}::UUID
+    `) as { gl_account_id: string | null; vat_basis: string | null }[];
+    // A draft's VAT is the figure it was saved and reviewed with.
+    facts = { glAccountId: note?.gl_account_id ?? null, vatGiven: true, mirror: (note?.vat_basis ?? 'rate') !== 'rate' };
+  } else facts = given;
+  if (facts.mirror) return 'This bill came in as an opening balance, so there is no posted VAT for mirror_bill to follow.';
+  if (!facts.glAccountId) return OPENING_NEEDS_ACCOUNT;
+  return facts.vatGiven ? null : OPENING_NEEDS_VAT;
 }
 
-export async function assertBillCanBeCredited(companyId: string, billId: string, when: 'create' | 'post'): Promise<void> {
-  const refusal = await billCreditRefusal(companyId, billId, when);
+/** The refusal as a sentence, for a caller that answers from a read; null when the bill can be credited. */
+export async function billCreditRefusal(companyId: string, billId: string, given?: CreditNoteGiven): Promise<string | null> {
+  const problem = await billProblem(companyId, billId) ?? (given ? await openingProblem(companyId, billId, given) : null);
+  if (!problem) return null;
+  if (problem === OPENING_NEEDS_ACCOUNT || problem === OPENING_NEEDS_VAT) {
+    return given && 'noteId' in given ? `${problem} Cancel this draft and raise it again.` : problem;
+  }
+  return `${problem} ${given && 'noteId' in given ? 'Cancel this draft and ask your accountant.' : 'Ask your accountant.'}`;
+}
+
+export async function assertBillCanBeCredited(companyId: string, billId: string, given: CreditNoteGiven): Promise<void> {
+  const refusal = await billCreditRefusal(companyId, billId, given);
   if (refusal) throw new SupplierCreditNoteRefusal(refusal);
 }

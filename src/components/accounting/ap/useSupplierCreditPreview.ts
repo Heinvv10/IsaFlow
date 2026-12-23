@@ -35,6 +35,8 @@ export function useSupplierCreditPreview(supplierId: string, billId: string, tot
     /** The last list read for this supplier, so the bill choice does not empty while an amount is typed. */
     bills: held.key.startsWith(`${supplierId}|`) ? held.preview?.bills ?? [] : [],
     error: fresh ? held.error : '',
+    /** Holds while an amount is typed: it depends on the chosen bill only. */
+    openingBalance: held.key.startsWith(`${supplierId}|${billId}|`) && held.preview?.openingBalance === true,
     reload: useCallback(() => setVersion((v) => v + 1), []),
   };
 }

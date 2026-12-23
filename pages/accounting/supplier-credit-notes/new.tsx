@@ -4,33 +4,30 @@
 import { useEffect, useState } from 'react';
 import { useRouter } from 'next/router';
 import { AppLayout } from '@/components/layout/AppLayout';
-import { Plus, Trash2, Loader2, Receipt, FileText } from 'lucide-react';
+import { Loader2, Receipt, FileText } from 'lucide-react';
 import { formatCurrency } from '@/utils/formatters';
 import { apiFetch, assertOk, apiErrorMessage } from '@/lib/apiFetch';
 import { log } from '@/lib/logger';
 import { SupplierSelect } from '@/components/accounting/supplier-invoices/SupplierSelect';
+import { SupplierCreditLines, type CreditLine } from '@/components/accounting/ap/SupplierCreditLines';
 import { SupplierCreditTarget } from '@/components/accounting/ap/SupplierCreditTarget';
 import { useSupplierCreditPreview } from '@/components/accounting/ap/useSupplierCreditPreview';
 import { localISODate } from '@/lib/dateUtils';
 import { PageHeader, DateField } from '@/components/ui';
 import { useDateGate } from '@/hooks/useDateGate';
-import { AmountInput } from '@/components/ui/AmountInput';
 import { isRatedDate } from '@/lib/vat/standardRate';
-import { DOCUMENT_LINE_VAT_TYPES, vatTypeLabel } from '@/modules/accounting/services/shared/vatTypes';
 import { lineAmount, vatDocumentTotals, vatLineAmounts } from '@/modules/accounting/services/shared/vatLineAmounts';
-
-interface LineItem { description: string; quantity: number; unitPrice: number; vatType: (typeof DOCUMENT_LINE_VAT_TYPES)[number] }
 
 const inp = 'w-full px-3 py-2 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg text-sm text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-amber-500/30 focus:border-amber-500 transition-colors';
 const lbl = 'block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1.5';
 const card = 'bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-sm';
 
 /** The line's amount as the server prices it; 0 while a field is mid-edit (empty, NaN, absurd). */
-const pricedAmount = (li: LineItem): number =>
+const pricedAmount = (li: CreditLine): number =>
   (Number.isFinite(li.quantity) && Number.isFinite(li.unitPrice) && Math.abs(li.quantity * li.unitPrice) < 1e13
     ? lineAmount(li.quantity, li.unitPrice) : 0);
 
-const emptyLine = (): LineItem => ({ description: '', quantity: 1, unitPrice: 0, vatType: 'standard' });
+const emptyLine = (chooseVat = false): CreditLine => ({ description: '', quantity: 1, unitPrice: 0, vatType: chooseVat ? '' : 'standard' });
 
 export default function NewSupplierCreditNotePage() {
   const router = useRouter();
@@ -48,13 +45,13 @@ export default function NewSupplierCreditNotePage() {
     description: '',
     notes: '',
   });
-  const [lineItems, setLineItems] = useState<LineItem[]>([emptyLine()]);
+  const [lineItems, setLineItems] = useState<CreditLine[]>([emptyLine()]);
 
   // As the server prices it (shared/vatLineAmounts): VAT per line, by its type, at the rate of the credit date.
   // A date mid-edit has no rate to read and must not throw in render: preview at today's until it is whole.
   const vatDate = isRatedDate(form.creditDate) ? form.creditDate : localISODate();
   const { subtotal, vat: vatAmount, total } = vatDocumentTotals(lineItems.map((li) => {
-    return vatLineAmounts(pricedAmount(li), li.vatType, vatDate);
+    return vatLineAmounts(pricedAmount(li), li.vatType || 'zero_rated', vatDate);
   }));
 
   const [billId, setBillId] = useState('');
@@ -68,7 +65,12 @@ export default function NewSupplierCreditNotePage() {
     setBillId(fromBill);
   }, [fromSupplier, fromBill]);
 
-  const updateLine = (idx: number, patch: Partial<LineItem>) =>
+  // Choosing an opening balance empties every line's VAT type for the person to choose; leaving it restores the usual one.
+  useEffect(() => {
+    setLineItems(prev => prev.map(li => ({ ...li, vatType: target.openingBalance ? '' : li.vatType || 'standard' })));
+  }, [target.openingBalance]);
+
+  const updateLine = (idx: number, patch: Partial<CreditLine>) =>
     setLineItems(prev => prev.map((li, i) => i === idx ? { ...li, ...patch } : li));
   const removeLine = (idx: number) => {
     if (lineItems.length === 1) return;
@@ -85,6 +87,8 @@ export default function NewSupplierCreditNotePage() {
     if (keptDraftId) { await openDraft(keptDraftId); return; }
     if (!form.supplierId) { setError('Please select a supplier'); return; }
     if (!billId && !accountId) { setError('Choose the bill being credited, or the account to credit'); return; }
+    if (target.openingBalance && !accountId) { setError('Choose the account to credit'); return; }
+    if (lineItems.some(li => !li.vatType)) { setError('Choose the VAT type on every line'); return; }
     if (submitAction === 'post' && !target.preview) { setError('Wait for the list of bills this will lower, then post'); return; }
     if (lineItems.some(li => !li.description.trim())) { setError('All line items need a description'); return; }
     if (lineItems.some(li => li.quantity <= 0 || li.unitPrice <= 0)) {
@@ -99,7 +103,8 @@ export default function NewSupplierCreditNotePage() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           supplierId: form.supplierId,
-          ...(billId ? { supplierInvoiceId: billId } : { glAccountId: accountId }),
+          ...(billId ? { supplierInvoiceId: billId } : {}),
+          ...(!billId || target.openingBalance ? { glAccountId: accountId } : {}),
           ...(submitAction === 'post' ? { expectedApplication: target.preview!.application } : {}),
           creditDate: form.creditDate,
           reference: form.reference || undefined,
@@ -179,57 +184,11 @@ export default function NewSupplierCreditNotePage() {
 
               <div className={`${card} p-5`}>
                 <SupplierCreditTarget bills={target.bills} preview={target.preview} error={target.error}
-                  billId={billId} accountId={accountId} onBillId={setBillId} onAccountId={setAccountId} />
+                  billId={billId} accountId={accountId} openingBalance={target.openingBalance} onBillId={setBillId} onAccountId={setAccountId} />
               </div>
 
-              {/* Section 2 — Line Items */}
-              <div className={`${card} overflow-hidden`}>
-                <div className="px-5 py-4 border-b border-slate-100 dark:border-slate-800 flex items-center justify-between">
-                  <h3 className="text-sm font-semibold text-slate-900 dark:text-white flex items-center gap-2">
-                    <span className="w-5 h-5 rounded bg-amber-500/10 flex items-center justify-center text-amber-500 text-xs font-bold">2</span>
-                    Line Items
-                  </h3>
-                  <button type="button" onClick={() => setLineItems(prev => [...prev, emptyLine()])} className="inline-flex items-center gap-1 text-xs px-2.5 py-1.5 rounded-lg bg-brand-600 hover:bg-brand-700 text-white font-semibold transition-colors">
-                    <Plus className="h-3 w-3" /> Add Line
-                  </button>
-                </div>
-                <div className="rounded-xl border border-slate-200 dark:border-slate-800 overflow-hidden max-lg:overflow-x-auto m-3">
-                  <table className="w-full text-sm">
-                    <thead className="bg-slate-50 dark:bg-slate-800/60">
-                      <tr>
-                        <th className="px-3 py-2 text-left text-xs font-semibold text-slate-500 dark:text-slate-400">Description</th>
-                        <th className="px-3 py-2 text-right text-xs font-semibold text-slate-500 dark:text-slate-400 w-20">Qty</th>
-                        <th className="px-3 py-2 text-right text-xs font-semibold text-slate-500 dark:text-slate-400 w-28">Unit Price</th>
-                        <th className="px-3 py-2 text-left text-xs font-semibold text-slate-500 dark:text-slate-400 w-36">VAT Type</th>
-                        <th className="px-3 py-2 text-right text-xs font-semibold text-slate-500 dark:text-slate-400 w-28">Total</th>
-                        <th className="w-9" />
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
-                      {lineItems.map((li, idx) => (
-                        <tr key={idx} className="group hover:bg-slate-50/50 dark:hover:bg-slate-800/20 transition-colors">
-                          <td className="px-2 py-2"><input type="text" value={li.description} onChange={e => updateLine(idx, { description: e.target.value })} placeholder="Item description" className={inp} required /></td>
-                          <td className="px-2 py-2"><AmountInput aria-label={`Line ${idx + 1} quantity`} min={0.001} decimals={3} value={li.quantity} onValueChange={n => updateLine(idx, { quantity: n })} className={`${inp} text-right`} /></td>
-                          <td className="px-2 py-2"><AmountInput aria-label={`Line ${idx + 1} unit price`} placeholder="0.00" min={0} decimals={6} value={li.unitPrice} onValueChange={n => updateLine(idx, { unitPrice: n })} className={`${inp} text-right`} /></td>
-                          <td className="px-2 py-2">
-                            <select name="vatType" aria-label={`Line ${idx + 1} VAT type`} value={li.vatType} onChange={e => updateLine(idx, { vatType: e.target.value as LineItem['vatType'] })} className={inp}>
-                              {DOCUMENT_LINE_VAT_TYPES.map(v => <option key={v} value={v}>{vatTypeLabel(v, vatDate)}</option>)}
-                            </select>
-                          </td>
-                          <td className="px-3 py-2 text-right tabular-nums text-xs font-semibold text-slate-700 dark:text-slate-300">
-                            {formatCurrency(pricedAmount(li))}
-                          </td>
-                          <td className="px-2 py-2">
-                            <button type="button" aria-label={`Remove line ${idx + 1}`} onClick={() => removeLine(idx)} disabled={lineItems.length === 1} className="p-1.5 rounded-lg text-slate-700 dark:text-slate-300 hover:text-red-500 hover:bg-red-50 dark:hover:bg-red-900/20 transition-colors opacity-0 group-hover:opacity-100 disabled:opacity-20">
-                              <Trash2 className="h-3.5 w-3.5" />
-                            </button>
-                          </td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
-              </div>
+              <SupplierCreditLines lines={lineItems} vatDate={vatDate} amountOf={pricedAmount} className={card} inputClassName={inp}
+                onAdd={() => setLineItems(prev => [...prev, emptyLine(target.openingBalance)])} onChange={updateLine} onRemove={removeLine} />
 
               {/* Section 3 — Notes */}
               <div className={`${card} p-5`}>

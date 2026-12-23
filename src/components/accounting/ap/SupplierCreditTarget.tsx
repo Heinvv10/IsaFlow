@@ -10,13 +10,14 @@ interface Props {
   error: string;
   billId: string;
   accountId: string;
+  openingBalance: boolean;
   onBillId: (id: string) => void;
   onAccountId: (id: string) => void;
 }
 
 const field = 'w-full px-3 py-2 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg text-sm text-slate-900 dark:text-slate-100';
 
-export function SupplierCreditTarget({ bills, preview, error, billId, accountId, onBillId, onAccountId }: Props) {
+export function SupplierCreditTarget({ bills, preview, error, billId, accountId, openingBalance, onBillId, onAccountId }: Props) {
   return (
     <div className="space-y-3">
       <div>
@@ -30,7 +31,14 @@ export function SupplierCreditTarget({ bills, preview, error, billId, accountId,
           ))}
         </select>
       </div>
-      {billId ? <p className="text-xs text-slate-500 dark:text-slate-400">The account and cost centre come from the bill&apos;s lines.</p>
+      {openingBalance && (
+        <p className="text-sm text-amber-700 dark:text-amber-400">
+          This bill came in as an opening balance. Use the VAT on the supplier&apos;s credit note. If the VAT on this bill was never
+          claimed, choose no VAT.
+        </p>
+      )}
+      {billId && !openingBalance
+        ? <p className="text-xs text-slate-500 dark:text-slate-400">The account and cost centre come from the bill&apos;s lines.</p>
         : <AccountPicker label="Account to credit" value={accountId || null} onChange={(v) => onAccountId(v ?? '')} />}
       <SupplierCreditApplication preview={preview} error={error} />
     </div>

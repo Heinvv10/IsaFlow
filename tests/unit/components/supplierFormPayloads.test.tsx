@@ -13,7 +13,7 @@ import NewSupplierCreditNote from '../../../pages/accounting/supplier-credit-not
 
 // The choice of bill or account has its own test (supplierCreditNoteTarget.test.tsx).
 vi.mock('@/components/accounting/ap/useSupplierCreditPreview', () => ({
-  useSupplierCreditPreview: () => ({ preview: { application: [], remainder: 0, billRefusal: null }, bills: [], error: '', reload: () => {} }),
+  useSupplierCreditPreview: () => ({ preview: { application: [], remainder: 0, billRefusal: null }, bills: [], error: '', openingBalance: false, reload: () => {} }),
 }));
 vi.mock('@/components/accounting/ap/SupplierCreditTarget', () => ({
   SupplierCreditTarget: ({ onAccountId }: { onAccountId: (id: string) => void }) => (

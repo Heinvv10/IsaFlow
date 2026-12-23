@@ -130,7 +130,10 @@ export async function createCreditNote(companyId: string,
     const ackMatches = vatBasis === 'mirror_bill_ack' ? JSON.stringify(input.vatAckMatches ?? []) : null;
     if (input.type === 'supplier') {
       if (!input.supplierInvoiceId && !glAccountId) throw new CreditNoteLinkError(NEEDS_BILL_OR_ACCOUNT);
-      if (input.supplierInvoiceId) await assertBillCanBeCredited(companyId, input.supplierInvoiceId, 'create');
+      if (input.supplierInvoiceId) {
+        await assertBillCanBeCredited(companyId, input.supplierInvoiceId, { glAccountId,
+          vatGiven: input.taxRate !== undefined || input.taxAmount !== undefined, mirror: vatBasis !== 'rate' });
+      }
       // 892: the note's own account follows the bill-line rule; header tags are refused on a linked note.
       if (glAccountId) await assertBillLineAccounts(companyId, [glAccountId]);
       assertSupplierNoteHeaderTags({ supplierInvoiceId: input.supplierInvoiceId || null,

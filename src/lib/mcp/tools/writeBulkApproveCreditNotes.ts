@@ -181,7 +181,7 @@ export const bulkApproveCreditNotesTool: McpTool = {
     for (const p of unrefused) {
       const state = states.get(p.id);
       if (refusals.has(p.id) || state?.documentType !== 'supplier' || !state.lockGroup) continue;
-      const why = await billCreditRefusal(ctx.companyId, state.lockGroup, 'post');
+      const why = await billCreditRefusal(ctx.companyId, state.lockGroup, { noteId: p.id });
       if (why) refusals.set(p.id, `bill_cannot_be_credited: ${why}`);
     }
     const postable = partitioned.postable.filter((p) => !refusals.has(p.id));

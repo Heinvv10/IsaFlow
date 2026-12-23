@@ -39,6 +39,7 @@ import {
 } from '../ar/invoiceRevenueLines';
 import { CreditNoteDimensionRefusal } from '../ar/creditNoteHeaderTags';
 import { assertBillLineAccounts } from './billLineAccountGuard';
+import { classifyBill, takeOnRoleIds, type BillKindRow } from './supplierOpeningBill';
 
 export interface SupplierCreditNotePosting {
   id: string;
@@ -116,14 +117,16 @@ export async function creditNoteExpenseJournalLines(
   }
   const billLegs = (await sql`
     SELECT jl.id AS journal_line_id, jl.gl_account_id, a.is_active, a.account_subtype,
-           jl.project_id, jl.cc1_id, jl.cc2_id, jl.bu_id, jl.debit - jl.credit AS net
+           jl.project_id, jl.cc1_id, jl.cc2_id, jl.bu_id, jl.debit - jl.credit AS net, je.source,
+           EXISTS (SELECT 1 FROM supplier_invoice_items i WHERE i.supplier_invoice_id = si.id) AS has_items
     FROM supplier_invoices si
     JOIN gl_journal_lines jl
       ON jl.journal_entry_id = si.gl_journal_entry_id AND jl.company_id = si.company_id
+    JOIN gl_journal_entries je ON je.id = jl.journal_entry_id AND je.company_id = jl.company_id
     JOIN gl_accounts a ON a.id = jl.gl_account_id AND a.company_id = jl.company_id
     WHERE si.id = ${note.supplierInvoiceId}::UUID AND si.company_id = ${companyId}::UUID
     ORDER BY jl.created_at, jl.id
-  `) as BillJournalLegRow[];
+  `) as (BillJournalLegRow & BillKindRow)[];
   // What the live earlier notes took, per bill journal line.
   const taken = (await sql`
     SELECT a.journal_line_id, SUM(a.amount) AS amount
@@ -146,7 +149,10 @@ export async function creditNoteExpenseJournalLines(
   const roles = new Set([accounts.payableAccountId, accounts.vatInputAccountId]
     .filter((v): v is string => Boolean(v)).map((v) => v.toLowerCase()));
   const takenByLine = new Map(taken.map((r) => [String(r.journal_line_id), Number(r.amount)]));
-  const legs = billExpenseLegs(billLegs, roles, takenByLine, fallback);
+  // An opening balance has no expense to reverse: the note's own account takes the net, never opening balance equity.
+  const openingBalance = billLegs[0]?.source === 'auto_migration'
+    && classifyBill(billLegs, await takeOnRoleIds(companyId)) === 'opening';
+  const legs = openingBalance ? [] : billExpenseLegs(billLegs, roles, takenByLine, fallback);
   const out = allocateCreditNote(legs, note.amount, note.number, fallback, legacy.map((e) => Number(e.subtotal)), 'credit');
   return { lines: out.lines, allocations: out.allocations };
 }
