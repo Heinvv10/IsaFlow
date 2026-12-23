@@ -1,4 +1,4 @@
-import type { FileTotals } from '@/modules/accounting/services/bank/bankStatementUnchecked';
+import { allImportedLine, couldNotBeRead, type FileTotals } from '@/modules/accounting/services/bank/bankStatementUnchecked';
 import { formatCurrency } from '@/utils/formatters';
 
 export type AccountMatchStatus = 'match' | 'mismatch' | 'inconclusive' | 'parse_error';
@@ -21,12 +21,17 @@ export interface BulkPreviewResponse {
   uncheckedFile?: FileTotals;
 }
 
-/** The preview's line for such a file. */
-export const uncheckedLine = ({ newLines, totalIn, totalOut }: FileTotals) => (newLines === 0
-  ? 'All lines in this file are already imported.'
-  : `These amounts could not be checked against balances. ${newLines} new ${newLines === 1 ? 'line' : 'lines'} in this file, `
-    + `${formatCurrency(totalIn)} in, ${formatCurrency(totalOut)} out. Compare the totals with your statement.`
-    + ' This import will not post anything automatically.');
+export { allImportedLine };
+
+/** The preview's line for such a file. The totals leave out its lines the account holds and those not read. */
+export const uncheckedLine = ({ newLines, totalIn, totalOut }: FileTotals, alreadyImported: number, unread: number) => {
+  const lines = newLines === 1 ? 'line' : 'lines';
+  const compare = alreadyImported > 0
+    ? `These totals cover the new ${lines} only. Before you import, compare them with the ${lines} on your statement not imported yet.`
+    : 'Before you import, compare these totals with your statement.';
+  return `These amounts could not be checked against balances. ${newLines} new ${lines} in this file, `
+    + `${formatCurrency(totalIn)} in, ${formatCurrency(totalOut)} out. ${unread > 0 ? `${couldNotBeRead(unread)} ` : ''}${compare} This import will not post anything automatically.`;
+};
 
 export interface BulkCommitResponse {
   filename: string;
