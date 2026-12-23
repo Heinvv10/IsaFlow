@@ -6,7 +6,8 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 
 vi.mock('@/lib/apiFetch', async () => (await import('../helpers/apiJsonOverMock')).mockedApiFetchModule());
 useApiJsonOverMock();
-vi.mock('next/router', () => ({ useRouter: () => ({ query: { id: 'cn-1' }, push: vi.fn() }) }));
+const query = vi.hoisted(() => ({ id: 'cn-1' } as Record<string, string>));
+vi.mock('next/router', () => ({ useRouter: () => ({ query, push: vi.fn() }) }));
 vi.mock('@/components/layout/AppLayout', () => ({ AppLayout: ({ children }: { children: React.ReactNode }) => <div>{children}</div> }));
 vi.mock('@/components/accounting/approvals/DocumentApprovalPanel', async (orig) => ({ ...(await orig<object>()), DocumentApprovalPanel: () => null }));
 
@@ -22,6 +23,7 @@ let previewUrl = '';
 
 beforeEach(() => {
   patched = [];
+  delete query.keepNotSaved;
   fetchMock.mockReset();
   fetchMock.mockImplementation(async (url: string, init?: RequestInit) => {
     if (init?.method === 'PATCH') { patched.push(JSON.parse(String(init.body)) as Record<string, unknown>); return json({ success: true, data: note }); }
@@ -43,5 +45,11 @@ describe('supplier credit note draft: Post', () => {
     fireEvent.click(post);
     await waitFor(() => expect(patched).toHaveLength(1));
     expect(patched[0]).toEqual({ id: 'cn-1', action: 'post', autoApply: 'fifo', expectedApplication: [{ invoiceId: 'bill-1', invoiceNumber: 'INV-1', amount: 100 }] });
+  });
+
+  it('arriving from a refused create-and-post, says the keep-on-account choice was not saved', async () => {
+    query.keepNotSaved = '1';
+    render(<Page />);
+    expect(await screen.findByText(/was not saved: choose it again before you post/)).toBeDefined();
   });
 });

@@ -56,6 +56,8 @@ function isRealIsoDate(v: string): boolean {
   return !Number.isNaN(d.getTime()) && d.toISOString().slice(0, 10) === v;
 }
 
+const KEEP_NOT_SAVED = 'The choice to keep it on the supplier\'s account was not saved: choose it again when you post.';
+
 async function handler(req: AuthenticatedNextApiRequest, res: NextApiResponse) {
   const { companyId } = req as CompanyAuthedRequest;
   const userId = req.user.id;
@@ -157,7 +159,8 @@ async function handler(req: AuthenticatedNextApiRequest, res: NextApiResponse) {
         // R-035: the draft STAYS — a 409 is committed by withAuth — so the answer names it for the client to submit for approval.
         if ('approval' in result) {
           const { approval, note } = result;
-          return apiResponse.conflict(res, approval.message, {
+          const lost = parsedOnCreate === 'none' ? ` ${KEEP_NOT_SAVED}` : '';
+          return apiResponse.conflict(res, `${approval.message}${lost}`, {
             reason: approval.reason, requiredRole: approval.requiredRole, requestId: approval.requestId, creditNoteId: note.id,
           });
         }

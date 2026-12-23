@@ -238,6 +238,9 @@ export default function SupplierCreditNoteDetailPage() {
           approval={note.approval} onChanged={loadNote} />
 
         <div className="p-6 space-y-6">
+          {draft && router.query.keepNotSaved === '1' && (
+            <p role="alert" className="text-sm text-amber-400">Your choice to keep this credit on the supplier&apos;s account was not saved: choose it again before you post.</p>
+          )}
           {draft && !draft.supplierInvoiceId && <SupplierCreditKeepChoice keep={keep} onKeep={setKeep} />}
           {draft && <SupplierCreditApplication preview={target.preview} error={target.error} />}
           {/* Info cards */}

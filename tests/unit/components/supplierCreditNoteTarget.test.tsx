@@ -141,4 +141,21 @@ describe('new supplier credit note: what it is for', () => {
     await waitFor(() => expect(posted).toHaveLength(1));
     expect(posted[0]).toMatchObject({ autoApply: 'none', expectedApplication: [] });
   });
+
+  it('keep on account is for posting now only: no draft, and a post held for approval says the choice was not saved', async () => {
+    answer = () => json(409, { success: false, error: { code: 'CONFLICT', message: 'Needs owner approval.', details: { reason: 'APPROVAL_REQUIRED', creditNoteId: 'cn-9' } } });
+    render(<NewSupplierCreditNotePage />);
+    fireEvent.click(screen.getByText('pick-supplier'));
+    fireEvent.click(screen.getByText('pick-account'));
+    fill();
+    await screen.findByText(/INV-2 by/);
+    fireEvent.click(screen.getByLabelText(/Keep on the supplier/));
+    expect((screen.getByRole('button', { name: /save as draft/i }) as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.submit(document.querySelector('form')!);
+    expect(await screen.findByText(/A draft cannot keep the credit on account/)).toBeDefined();
+    expect(posted).toHaveLength(0);
+    await screen.findByText(/will lower no bill/);
+    press(/post credit note/i);
+    await waitFor(() => expect(router.push).toHaveBeenCalledWith('/accounting/supplier-credit-notes/cn-9?keepNotSaved=1'));
+  });
 });

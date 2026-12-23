@@ -45,7 +45,7 @@ export function SupplierCreditTarget({ bills, preview, error, billId, accountId,
         : <AccountPicker label="Account to credit" value={accountId || null} onChange={(v) => onAccountId(v ?? '')} />}
       {!billId && <SupplierCreditKeepChoice keep={keep} onKeep={onKeep} />}
       {!billId && keep && (
-        <p className="text-xs text-slate-500 dark:text-slate-400">A saved draft does not keep this choice: make it again when you post.</p>
+        <p className="text-xs text-slate-500 dark:text-slate-400">A draft cannot hold this choice, so it can only be posted now.</p>
       )}
       <SupplierCreditApplication preview={preview} error={error} />
     </div>

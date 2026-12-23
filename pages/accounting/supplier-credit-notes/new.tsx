@@ -80,8 +80,9 @@ export default function NewSupplierCreditNotePage() {
     setLineItems(prev => prev.filter((_, i) => i !== idx));
   };
 
+  // A kept draft cannot hold the keep-on-account choice; its page says to make it again.
   const openDraft = async (id: string) => {
-    try { await router.push(`/accounting/supplier-credit-notes/${id}`); } catch (e) { log.warn('navigation failed', { error: e }, 'supplier-credit-notes-new'); }
+    try { await router.push(`/accounting/supplier-credit-notes/${id}${keepOnAccount ? '?keepNotSaved=1' : ''}`); } catch (e) { log.warn('navigation failed', { error: e }, 'supplier-credit-notes-new'); }
   };
 
   const handleSubmit = async (e: React.FormEvent<HTMLFormElement>) => {
@@ -89,6 +90,7 @@ export default function NewSupplierCreditNotePage() {
     if (dates.blocked) return;
     if (keptDraftId) { await openDraft(keptDraftId); return; }
     if (!form.supplierId) { setError('Please select a supplier'); return; }
+    if (submitAction === 'draft' && keepOnAccount) { setError('A draft cannot keep the credit on account. Post it now, or choose to lower open bills.'); return; }
     if (!billId && !accountId) { setError('Choose the bill being credited, or the account to credit'); return; }
     if (target.openingBalance && !accountId) { setError('Choose the account to credit'); return; }
     if (lineItems.some(li => !li.vatType)) { setError('Choose the VAT type on every line'); return; }
@@ -232,7 +234,7 @@ export default function NewSupplierCreditNotePage() {
                       {isSubmitting && submitAction === 'post' ? <Loader2 className="h-4 w-4 animate-spin" /> : null}
                       Post Credit Note
                     </button>
-                    <button type="submit" onClick={() => setSubmitAction('draft')} disabled={isSubmitting} className="w-full py-2.5 border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-400 hover:bg-slate-50 dark:hover:bg-slate-800 font-medium rounded-xl transition-colors disabled:opacity-50 flex items-center justify-center gap-2 text-sm">
+                    <button type="submit" onClick={() => setSubmitAction('draft')} disabled={isSubmitting || keepOnAccount} className="w-full py-2.5 border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-400 hover:bg-slate-50 dark:hover:bg-slate-800 font-medium rounded-xl transition-colors disabled:opacity-50 flex items-center justify-center gap-2 text-sm">
                       {isSubmitting && submitAction === 'draft' ? <Loader2 className="h-4 w-4 animate-spin" /> : null}
                       Save as Draft
                     </button>

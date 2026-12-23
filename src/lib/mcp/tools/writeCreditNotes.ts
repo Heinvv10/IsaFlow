@@ -71,7 +71,7 @@ export const approveCreditNoteTool: McpTool = {
         type: 'string',
         enum: [...CREDIT_NOTE_AUTO_APPLY],
         description:
-          '"fifo" (default) applies the remainder to the entity\'s open documents oldest first; "linked" applies only to the linked document; "none" applies nothing (the credit stays on account).',
+          '"fifo" (default) applies the remainder to the entity\'s open documents oldest first; "linked" applies only to the linked document; "none" applies nothing (the credit stays on account). A draft does not store a keep-on-account choice: pass "none" here, or fifo applies.',
       },
       idempotency_key: { type: 'string' },
     },
