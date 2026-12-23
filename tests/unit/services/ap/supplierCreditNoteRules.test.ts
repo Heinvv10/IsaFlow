@@ -4,25 +4,30 @@
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-const bill = vi.hoisted(() => ({ row: null as Record<string, unknown> | null }));
+const bill = vi.hoisted(() => ({ row: null as Record<string, unknown> | null, standing: true }));
+vi.mock('@/modules/accounting/services/shared/journalChainHead', () => ({
+  findJournalChainHead: vi.fn(async () => ({ kind: 'head', id: 'je', standing: bill.standing })),
+}));
+vi.mock('@/modules/accounting/services/ap/supplierOpeningBill', () => ({ supplierBillKind: vi.fn(async () => 'posted') }));
 vi.mock('@/lib/neon', () => ({
   sql: vi.fn(async (strings: TemplateStringsArray) => {
     const q = strings.join('?');
     if (q.includes('functional_currency')) return [{ functional_currency: 'ZAR', fx_documents_enabled: true }];
+    if (q.includes('LEFT JOIN credit_notes')) return [{ net: '60.00', vat: '9.00' }];
     return q.includes('FROM supplier_invoices') && bill.row ? [bill.row] : [];
   }),
 }));
 
 import {
-  SupplierCreditNoteRefusal, assertBillCanBeCredited, billCreditRefusal,
+  SupplierCreditNoteRefusal, assertBillCanBeCredited, assertWithinBill, billCreditRefusal,
 } from '@/modules/accounting/services/ap/supplierCreditNoteRules';
 
 const C = '11111111-1111-4111-8111-111111111111';
 const B = '22222222-2222-4222-8222-222222222222';
-const ok = { is_drc: false, gl_journal_entry_id: 'je', currency_code: 'ZAR', currency: 'ZAR' };
+const ok = { is_drc: false, gl_journal_entry_id: 'je', currency_code: 'ZAR', currency: 'ZAR', status: 'approved', deleted_at: null };
 const newNote = { glAccountId: null, vatGiven: true, mirror: false };
 
-beforeEach(() => { bill.row = { ...ok }; });
+beforeEach(() => { bill.row = { ...ok }; bill.standing = true; });
 
 describe('billCreditRefusal', () => {
   it('tells a person whose bill has no journal what to do instead', async () => {
@@ -43,10 +48,24 @@ describe('billCreditRefusal', () => {
     ['a foreign bill, even with the switch on', { currency_code: 'USD' }, 'This bill is in USD'],
     ['a foreign bill named only by the legacy column', { currency: 'eur' }, 'This bill is in EUR'],
     ['a bill with no journal', { gl_journal_entry_id: null }, 'no posted journal'],
+    ['a deleted bill', { deleted_at: new Date() }, 'was deleted'],
+    ['a cancelled bill', { status: 'cancelled' }, 'is cancelled'],
+    ['a draft bill', { status: 'draft' }, 'is draft'],
   ])('refuses %s', async (_what, over, words) => {
     bill.row = { ...ok, ...over };
     expect(await billCreditRefusal(C, B, newNote)).toContain(words);
     await expect(assertBillCanBeCredited(C, B, newNote)).rejects.toBeInstanceOf(SupplierCreditNoteRefusal);
+  });
+
+  it('refuses a bill whose journal is reversed or not posted', async () => {
+    bill.standing = false;
+    expect(await billCreditRefusal(C, B, newNote)).toContain('reversed or not posted');
+  });
+
+  it('a note without its own account is held to what is left of the bill, net and VAT separately', async () => {
+    await expect(assertWithinBill(C, B, { net: 60, vat: 9 })).resolves.toBeUndefined();
+    await expect(assertWithinBill(C, B, { net: 60.01, vat: 0 })).rejects.toThrow(/left to credit/);
+    await expect(assertWithinBill(C, B, { net: 10, vat: 9.01 })).rejects.toThrow(/left to credit/);
   });
 
   it('tells the person posting a draft to cancel it', async () => {

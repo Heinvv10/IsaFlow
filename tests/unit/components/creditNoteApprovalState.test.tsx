@@ -48,12 +48,14 @@ const PAGES = [
   { name: 'customer note page', Page: CreditNoteDetailPage, type: 'customer' as const, post: 'Approve & Post GL', docType: 'customer_credit_note' },
   { name: 'supplier note page', Page: SupplierCreditNoteDetailPage, type: 'supplier' as const, post: 'Post', docType: 'supplier_credit_note' },
   // The customer page loads any note by id: a supplier note there is submitted as one.
-  { name: 'customer page, supplier note', Page: CreditNoteDetailPage, type: 'supplier' as const, post: 'Approve & Post GL', docType: 'supplier_credit_note' },
+  // It does not post a supplier note itself: it links to the supplier page, which shows what posting lowers.
+  { name: 'customer page, supplier note', Page: CreditNoteDetailPage, type: 'supplier' as const, post: 'Review and post', docType: 'supplier_credit_note' },
 ];
 
-describe.each(PAGES)('$name — approval state', ({ Page, type, post, docType }) => {
+describe.each(PAGES)('$name — approval state', ({ name, Page, type, post, docType }) => {
+  const linksOut = name === 'customer page, supplier note';
   beforeEach(() => { fetchMock.mockReset(); });
-  const postButton = () => screen.queryByRole('button', { name: new RegExp(`^${post}$`) });
+  const postButton = () => screen.queryByRole(linksOut ? 'link' : 'button', { name: new RegExp(`^${post}$`) });
 
   it('required: says who must approve, offers Submit, hides the post button', async () => {
     fetchMock.mockResolvedValueOnce(ok(note(type, 'required')));
@@ -90,9 +92,10 @@ describe.each(PAGES)('$name — approval state', ({ Page, type, post, docType })
     render(<Page />);
     expect(await screen.findByText(/approved by an? owner/i)).toBeDefined();
     expect(postButton()).not.toBeNull();
+    if (linksOut) expect(postButton()!.getAttribute('href')).toBe('/accounting/supplier-credit-notes/cn-1');
   });
 
-  it('a post that races into a 409 shows the refusal and, reloaded, offers Submit', async () => {
+  it.skipIf(name === 'customer page, supplier note')('a post that races into a 409 shows the refusal and, reloaded, offers Submit', async () => {
     fetchMock.mockResolvedValueOnce(ok(note(type, 'approved')));
     render(<Page />);
     const message = `${type === 'customer' ? 'Customer' : 'Supplier'} credit note CN-0001 changed after it was approved; submit it for approval again (rule: Owner signs).`;

@@ -35,11 +35,13 @@ const json = (status: number, body: unknown) => new Response(JSON.stringify(body
 let previews: string[] = [];
 let posted: Record<string, unknown>[] = [];
 let openingBalance = false;
+let billLeft: { net: number; vat: number } | null = null;
 let answer = () => json(201, { success: true, data: { id: 'cn-1' } });
 
 beforeEach(() => {
   router.query = {};
   openingBalance = false;
+  billLeft = null;
   previews = [];
   posted = [];
   answer = () => json(201, { success: true, data: { id: 'cn-1' } });
@@ -50,7 +52,7 @@ beforeEach(() => {
     if (url.includes('autoApply=none')) return json(200, { success: true, data: { bills, billRefusal: null, openingBalance, remainder: 100, application: [] } });
     const named = url.includes('billId=bill-1');
     return json(200, { success: true, data: {
-      bills, billRefusal: null, openingBalance, remainder: named ? 100 : 0,
+      bills, billRefusal: null, openingBalance, billLeft: named ? billLeft : null, remainder: named ? 100 : 0,
       application: named ? [] : [{ invoiceId: 'bill-2', invoiceNumber: 'INV-2', amount: 100 }],
     } });
   });
@@ -157,5 +159,36 @@ describe('new supplier credit note: what it is for', () => {
     await screen.findByText(/will lower no bill/);
     press(/post credit note/i);
     await waitFor(() => expect(router.push).toHaveBeenCalledWith('/accounting/supplier-credit-notes/cn-9?keepNotSaved=1'));
+  });
+
+  it('more than is left of the bill: says so, asks for the account of the rest and sends it', async () => {
+    billLeft = { net: 60, vat: 9 };
+    router.query = { supplierId: 'sup-1', billId: 'bill-1' };
+    render(<NewSupplierCreditNotePage />);
+    fill();
+    expect(await screen.findByText(/excluding VAT and .* VAT of this bill is left/)).toBeDefined();
+    press(/post credit note/i);
+    expect(await screen.findByText('Choose the account for the rest, or lower the amounts')).toBeDefined();
+    expect(posted).toHaveLength(0);
+    fireEvent.click(screen.getByText('pick-account'));
+    press(/post credit note/i);
+    await waitFor(() => expect(posted).toHaveLength(1));
+    expect(posted[0]).toMatchObject({ supplierInvoiceId: 'bill-1', glAccountId: 'acc-1' });
+  });
+
+  it('No VAT is offered for an opening balance bill only', async () => {
+    openingBalance = true;
+    router.query = { supplierId: 'sup-1', billId: 'bill-1' };
+    render(<NewSupplierCreditNotePage />);
+    await screen.findByText(/This bill came in as an opening balance/);
+    expect(screen.getByRole('option', { name: 'No VAT' })).toBeDefined();
+  });
+
+  it('an ordinary bill offers no No VAT', async () => {
+    router.query = { supplierId: 'sup-1', billId: 'bill-1' };
+    render(<NewSupplierCreditNotePage />);
+    fill();
+    await screen.findByText(/stay as a credit on the supplier/);
+    expect(screen.queryByRole('option', { name: 'No VAT' })).toBeNull();
   });
 });

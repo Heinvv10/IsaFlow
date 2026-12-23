@@ -6,7 +6,10 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const db = vi.hoisted(() => ({ bills: [] as Record<string, unknown>[], applied: [] as { invoiceId: string; amount: number }[], refusal: null as string | null }));
 vi.mock('@/lib/neon', () => ({ sql: vi.fn(async () => db.bills), withSavepoint: vi.fn(async (_n: string, fn: () => Promise<unknown>) => fn()) }));
-vi.mock('@/modules/accounting/services/ap/supplierCreditNoteRules', () => ({ billCreditRefusal: vi.fn(async () => db.refusal) }));
+vi.mock('@/modules/accounting/services/ap/supplierCreditNoteRules', () => ({
+  billCreditRefusal: vi.fn(async () => db.refusal), billJournalStands: vi.fn(async () => false),
+  billLeftToCredit: vi.fn(async () => ({ net: 90, vat: 0 })),
+}));
 vi.mock('@/modules/accounting/services/ar/creditNoteService', () => ({ approveCreditNote: vi.fn(async () => ({ id: 'cn' })), createCreditNote: vi.fn() }));
 vi.mock('@/modules/accounting/services/shared/creditNoteFifo', () => ({ listCreditNoteAllocations: vi.fn(async () => db.applied) }));
 vi.mock('@/modules/accounting/services/ap/supplierAutoAllocate', () => ({
@@ -49,6 +52,22 @@ describe('previewSupplierCredit', () => {
   it('kept on account: no bill is lowered and the whole credit remains', async () => {
     const p = await previewSupplierCredit('c', 's', null, 80, 'none');
     expect([p.application, p.remainder]).toEqual([[], 80]);
+  });
+
+  it('"linked" with no bill lowers nothing, as posting does', async () => {
+    const p = await previewSupplierCredit('c', 's', null, 80, 'linked');
+    expect([p.application, p.remainder]).toEqual([[], 80]);
+  });
+
+  it('does not promise the last cent, which posting counts as used', async () => {
+    const p = await previewSupplierCredit('c', 's', 'old', 30.01);
+    expect([p.application[0]?.amount, p.remainder]).toEqual([30, 0]);
+  });
+
+  it('does not offer a bill whose journal is reversed', async () => {
+    db.bills = [...db.bills, { ...row('gone', 'approved', 10, 10), gl_journal_entry_id: 'je', journal_status: 'posted', reversed_at: new Date() }];
+    const p = await previewSupplierCredit('c', 's', null, 1);
+    expect(p.bills.map((b) => b.id)).toEqual(['new', 'paid', 'old']);
   });
 
   it('says why a bill cannot be credited and plans nothing', async () => {

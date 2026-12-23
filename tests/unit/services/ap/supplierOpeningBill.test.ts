@@ -23,8 +23,14 @@ describe('classifyBill', () => {
     expect(classifyBill([equity, expense, ap], roles)).toBe('unclear');
     expect(classifyBill([row('obe', null, { has_items: true }), ap], roles)).toBe('unclear');
   });
-  it('any other journal, or none, is never taken for one', () => {
-    expect(classifyBill([{ ...equity, source: 'manual' }, ap], roles)).toBe('posted');
+  it('knows equity by the account type when the role has moved to another account', () => {
+    const moved = row('old-obe', null, { account_type: 'equity' });
+    expect(classifyBill([moved, ap], roles)).toBe('opening');
+  });
+  it('any other journal that would put the credit on equity is refused, never taken for one', () => {
+    expect(classifyBill([{ ...equity, source: 'manual' }, ap], roles)).toBe('unclear');
+    expect(classifyBill([row('cap', null, { source: 'manual', account_type: 'equity' }), ap], roles)).toBe('unclear');
+    expect(classifyBill([{ ...expense, source: 'manual' }, ap], roles)).toBe('posted');
     expect(classifyBill([], roles)).toBe('posted');
   });
 });

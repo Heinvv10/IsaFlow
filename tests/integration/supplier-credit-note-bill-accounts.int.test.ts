@@ -108,14 +108,16 @@ describeIfDisposable('supplier credit notes reverse the bill\'s own accounts (89
     const b = await bill([{ amount: 1000, glAccountId: acct.cos! }], s);
     const n1 = await draft(s, b, 600);
     await approve(n1);
-    const n2 = await draft(s, b, 600);
+    // Only 400 of the bill is left: without an account of its own the note is refused, never sent to default expense.
+    await expect(draft(s, b, 600)).rejects.toThrow(/left to credit/);
+    const n2 = await draft(s, b, 600, { glAccountId: acct.own! });
     await approve(n2);
-    expect(await noteJournal(n2)).toMatchObject({ '5010': 400, '6000': 200 });
+    expect(await noteJournal(n2)).toMatchObject({ '5010': 400, '5030': 200 });
     await inTx(fx, () => cancelCreditNote(fx.companyId, n1, fx.userId, 'issued in error'));
     const n3 = await draft(s, b, 600);
     await approve(n3);
     expect(await noteJournal(n3)).toMatchObject({ '5010': 600 });
-    expect((await noteJournal(n3))['6000']).toBeUndefined();
+    expect((await noteJournal(n3))['5030']).toBeUndefined();
   });
 
   it('a bill with no journal is refused: there is nothing for the note to reverse', async () => {
@@ -144,11 +146,11 @@ describeIfDisposable('supplier credit notes reverse the bill\'s own accounts (89
   it('concurrent approvals of two notes on one bill are serialised: the leg is never over-credited', async () => {
     const s = await seedSupplier(fx, 'concurrent');
     const b = await bill([{ amount: 1000, glAccountId: acct.cos! }], s);
-    const [n1, n2] = [await draft(s, b, 700), await draft(s, b, 700)];
+    const [n1, n2] = [await draft(s, b, 700, { glAccountId: acct.own! }), await draft(s, b, 700, { glAccountId: acct.own! })];
     await Promise.all([approve(n1!), approve(n2!)]);
     const j1 = await noteJournal(n1!);
     const j2 = await noteJournal(n2!);
     expect((j1['5010'] ?? 0) + (j2['5010'] ?? 0)).toBe(1000);
-    expect((j1['6000'] ?? 0) + (j2['6000'] ?? 0)).toBe(400);
+    expect((j1['5030'] ?? 0) + (j2['5030'] ?? 0)).toBe(400);
   });
 });

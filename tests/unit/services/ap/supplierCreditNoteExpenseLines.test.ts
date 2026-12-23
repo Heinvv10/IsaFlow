@@ -109,12 +109,17 @@ describe('linked to a bill with a journal', () => {
     expect(credits((await run(250)).lines)).toEqual({ [COS]: 150, [ASSET]: 100 });
   });
 
-  it('a second note takes only what the first left; the rest goes to default_expense, untagged', async () => {
+  it('without an account of its own a note for more than the legs carry is refused, never sent to default_expense', async () => {
+    legs = bill([leg('jl-1', COS, 100)], 0);
+    await expect(run(150)).rejects.toThrow(/name the account for the rest/);
+  });
+
+  it('a second note takes only what the first left; the rest goes to its own account, untagged', async () => {
     legs = bill([leg('jl-1', COS, 600, { cc1_id: 'fno-ft' }), leg('jl-2', OVERHEADS, 400)], 0);
     taken = [{ journal_line_id: 'jl-1', amount: 600 }, { journal_line_id: 'jl-2', amount: 300 }];
-    const { lines, allocations } = await run(300);
-    expect(credits(lines)).toEqual({ [OVERHEADS]: 100, [DEFAULT]: 200 });
-    expect(allocations.find((a) => a.isExcess)).toMatchObject({ glAccountId: DEFAULT, amount: 200, journalLineId: null, cc1Id: null });
+    const { lines, allocations } = await run(300, { glAccountId: NOTE_ACCOUNT });
+    expect(credits(lines)).toEqual({ [OVERHEADS]: 100, [NOTE_ACCOUNT]: 200 });
+    expect(allocations.find((a) => a.isExcess)).toMatchObject({ glAccountId: NOTE_ACCOUNT, amount: 200, journalLineId: null, cc1Id: null });
   });
 
   it('the excess goes to the note\'s own account when it names one', async () => {
@@ -126,7 +131,7 @@ describe('linked to a bill with a journal', () => {
   it('notes approved before 892 (no rows) are replayed against the legs', async () => {
     legs = bill([leg('jl-1', COS, 500), leg('jl-2', OVERHEADS, 500)], 0);
     legacy = [{ subtotal: 800 }];
-    expect(credits((await run(300)).lines)).toEqual({ [COS]: 100, [OVERHEADS]: 100, [DEFAULT]: 100 });
+    expect(credits((await run(300, { glAccountId: NOTE_ACCOUNT })).lines)).toEqual({ [COS]: 100, [OVERHEADS]: 100, [NOTE_ACCOUNT]: 100 });
   });
 
   it('a leg whose account was deactivated is credited on the fallback, keeping its tags', async () => {
@@ -149,10 +154,10 @@ describe('linked to a bill with a journal', () => {
 });
 
 describe('no usable bill', () => {
-  it('a bill with no journal: the whole net goes to the note\'s account, else default_expense', async () => {
+  it('a bill with no journal: the whole net goes to the note\'s account, else refused', async () => {
     legs = [];
     expect(credits((await run(100, { glAccountId: NOTE_ACCOUNT })).lines)).toEqual({ [NOTE_ACCOUNT]: 100 });
-    expect(credits((await run(100)).lines)).toEqual({ [DEFAULT]: 100 });
+    await expect(run(100)).rejects.toThrow(/name the account for the rest/);
   });
 
   it('unlinked, naming an account: one credit there carrying the header CC1 / CC2 / BU, no reads', async () => {

@@ -7,10 +7,11 @@
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { sql } from '@/lib/neon';
 import { createSupplierInvoice } from '@/modules/accounting/services/ap/supplierInvoiceService';
+import { cancelSupplierInvoice } from '@/modules/accounting/services/ap/supplierInvoiceCancelFlow';
 import { approveSupplierInvoice } from '@/modules/accounting/services/ap/supplierInvoiceWorkflowService';
 import { createCreditNote } from '@/modules/accounting/services/ar/creditNoteService';
 import { approveCreditNote } from '@/modules/accounting/services/ar/creditNoteApproveService';
-import { createJournalEntry, postJournalEntry } from '@/modules/accounting/services/gl/journalEntryService';
+import { createJournalEntry, postJournalEntry, reverseJournalEntry } from '@/modules/accounting/services/gl/journalEntryService';
 import { approveCreditNoteTool } from '@/lib/mcp/tools/writeCreditNotes';
 import type { McpToolContext } from '@/lib/mcp/types';
 import supplierCreditNotesRoute from '../../pages/api/accounting/supplier-credit-notes';
@@ -45,8 +46,10 @@ const input = (supplierId: string, billId: string | undefined, subtotal: number)
 const notesOf = async (supplierId: string): Promise<number> => Number(((await sql`
   SELECT COUNT(*) AS n FROM credit_notes WHERE company_id = ${fx.companyId}::UUID AND supplier_id = ${supplierId}::UUID`) as Row[])[0]!.n);
 const paid = async (id: string) => (await billState(fx, id)).amountPaid;
-const post = (supplierId: string, billId: string | undefined, subtotal: number, expected?: { invoiceId: string; amount: number }[]) =>
-  inTx(fx, () => createAndPostAsPreviewed(fx.companyId, fx.userId, input(supplierId, billId, subtotal), expected));
+const post = (supplierId: string, billId: string | undefined, subtotal: number, expected?: { invoiceId: string; amount: number }[],
+  glAccountId?: string) => inTx(fx, () => createAndPostAsPreviewed(fx.companyId, fx.userId,
+  { ...input(supplierId, billId, subtotal), ...(glAccountId ? { glAccountId } : {}) }, expected));
+const later = () => new Promise<'waiting'>((r) => setTimeout(() => r('waiting'), 700));
 
 describeIfDisposable('supplier credit note: the chosen bill, or what was shown', () => {
   beforeAll(async () => {
@@ -76,7 +79,8 @@ describeIfDisposable('supplier credit note: the chosen bill, or what was shown',
     const shown = await inTx(fx, () => previewSupplierCredit(fx.companyId, s, named, 90));
     expect(shown.application.map((a) => [a.invoiceId, a.amount])).toEqual([[named, 60]]);
     expect(shown.remainder).toBe(30);
-    const result = await post(s, named, 90, shown.application);
+    await expect(post(s, named, 90, shown.application)).rejects.toThrow(/left to credit/);
+    const result = await post(s, named, 90, shown.application, expenseId);
     expect('posted' in result).toBe(true);
     expect(await paid(named)).toBe(60);
     expect(await paid(older)).toBe(0);
@@ -150,6 +154,56 @@ describeIfDisposable('supplier credit note: the chosen bill, or what was shown',
       await expect(inTx(fx, () => createCreditNote(fx.companyId, input(s, id, 10), fx.userId))).rejects.toThrow();
     }
     expect(await notesOf(s)).toBe(0);
+  });
+
+  it('refuses a deleted bill, a status that is not in the books and a reversed journal, and does not offer the reversed one', async () => {
+    const s = await seedSupplier(fx, 'dead');
+    const [deleted, cancelled, reversed] = [await bill(s, 10), await bill(s, 20), await bill(s, 30)];
+    await sql`UPDATE supplier_invoices SET deleted_at = NOW() WHERE id = ${deleted}::UUID AND company_id = ${fx.companyId}::UUID`;
+    await sql`UPDATE supplier_invoices SET status = 'draft' WHERE id = ${cancelled}::UUID AND company_id = ${fx.companyId}::UUID`;
+    const [row] = (await sql`SELECT gl_journal_entry_id AS je FROM supplier_invoices WHERE id = ${reversed}::UUID`) as Row[];
+    await inTx(fx, () => reverseJournalEntry(fx.companyId, String(row!.je), fx.userId));
+    for (const [id, why] of [[deleted, /was deleted/], [cancelled, /is draft/], [reversed, /reversed or not posted/]] as const) {
+      await expect(inTx(fx, () => createCreditNote(fx.companyId, input(s, id, 5), fx.userId))).rejects.toThrow(why);
+    }
+    const shown = await inTx(fx, () => previewSupplierCredit(fx.companyId, s, null, 5));
+    expect(shown.bills.map((b) => b.id)).toEqual([]);
+  });
+
+  it('a cancel that has the bill first makes the posting wait, then refuse', async () => {
+    const s = await seedSupplier(fx, 'cancel-first');
+    const named = await bill(s, 100);
+    const note = await inTx(fx, () => createCreditNote(fx.companyId, input(s, named, 40), fx.userId));
+    let release!: () => void;
+    const held = new Promise<void>((r) => { release = r; });
+    let cancelled!: () => void;
+    const didCancel = new Promise<void>((r) => { cancelled = r; });
+    const cancel = inTx(fx, async () => { await cancelSupplierInvoice(fx.companyId, named, fx.userId); cancelled(); await held; });
+    await didCancel;
+    const posting = inTx(fx, () => approveCreditNote(fx.companyId, note.id, fx.userId, { autoApply: 'none' }));
+    posting.catch(() => undefined);
+    expect(await Promise.race([posting.then(() => 'done', () => 'done'), later()])).toBe('waiting');
+    release();
+    await cancel;
+    await expect(posting).rejects.toThrow(/is cancelled/);
+  });
+
+  it('a posting that has the bill first makes the cancel wait until the note is in the books', async () => {
+    const s = await seedSupplier(fx, 'post-first');
+    const named = await bill(s, 100);
+    const note = await inTx(fx, () => createCreditNote(fx.companyId, input(s, named, 40), fx.userId));
+    let release!: () => void;
+    const held = new Promise<void>((r) => { release = r; });
+    let posted!: () => void;
+    const didPost = new Promise<void>((r) => { posted = r; });
+    const posting = inTx(fx, async () => { await approveCreditNote(fx.companyId, note.id, fx.userId, { autoApply: 'none' }); posted(); await held; });
+    await didPost;
+    const cancel = inTx(fx, () => cancelSupplierInvoice(fx.companyId, named, fx.userId));
+    const outcome = cancel.then(() => 'done', () => 'done');
+    expect(await Promise.race([outcome, later()])).toBe('waiting');
+    release();
+    await posting;
+    await outcome;
   });
 
   it('an opening balance of R115 credited by R23 with VAT: the supplier goes down by 23, input VAT by 3, the chosen account by 20', async () => {
