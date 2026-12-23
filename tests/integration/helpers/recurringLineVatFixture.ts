@@ -76,6 +76,12 @@ export const tmpl = async (id: string) => ((await sql`
   SELECT subtotal::FLOAT8 AS subtotal, tax_amount::FLOAT8 AS tax, total_amount::FLOAT8 AS total, tax_rate::FLOAT8 AS rate,
          amounts_are, line_items, run_count, next_run_date::TEXT AS next_run
   FROM recurring_invoices WHERE id = ${id}::UUID`) as Record<string, unknown>[])[0]!;
+/** A PUT body as the current edit page sends it: with the template's version (recurringInvoiceEditBasis), unless it names one. */
+export async function versioned(b: unknown): Promise<unknown> {
+  if (typeof b !== 'object' || b === null || 'version' in b) return b;
+  const rows = (await sql`SELECT version FROM recurring_invoices WHERE id::TEXT = ${String((b as { id?: unknown }).id ?? '')}`) as { version: number }[];
+  return { ...b, version: rows[0] ? Number(rows[0].version) : 1 };
+}
 export const lineText = async (id: string) => String(((await sql`SELECT line_items::TEXT AS t FROM recurring_invoices WHERE id = ${id}::UUID`) as { t: string }[])[0]!.t);
 export const authors = async (id: string) => ((await sql`SELECT content_authors::TEXT[] AS a FROM recurring_invoices WHERE id = ${id}::UUID`) as { a: string[] }[])[0]!.a;
 export const pick = (rows: Record<string, unknown>[]) => rows.map((r) => [r.vat_type, r.price, r.amount, r.tax, r.rate]);

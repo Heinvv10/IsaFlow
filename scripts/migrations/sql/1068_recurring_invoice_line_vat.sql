@@ -27,18 +27,25 @@
 --                                   nothing else (not a run, not a pause): the edit page sends the version it loaded and
 --                                   a save from an older one is refused (recurringInvoiceEditBasis), so a stale page
 --                                   cannot write its lines over someone else's save.
---   trg_recurring_invoices_line_edit_version  BEFORE UPDATE OF line_items: on a template written since this migration
---                                   (amounts_are set), refuses any update that CHANGES line_items without bumping the
---                                   version. Every edit of the new code bumps the version in the very statement that
---                                   writes the lines (the PUT's UPDATE, or rearrangeTemplateLines for a kept re-order);
---                                   code from before this migration never does, so its edit of such a template (the
---                                   colour still serving it during a deploy, or after a code-only rollback: lines with
---                                   no types, GET-copied lines with stale per-line VAT, a mix) is refused whatever shape
---                                   it writes. Not judged: a legacy template (amounts_are NULL, which old and new code
---                                   both write as before; the new code typing one also bumps), and any update that
---                                   leaves line_items as it is (the run's advance, a pause, a customer merge, an edit
---                                   of the name or dates). The older build answers its own generic 400 ('Update
---                                   failed') to this refusal; the error MESSAGE says what happened, since drivers log it.
+--   trg_recurring_invoices_line_edit_version  BEFORE INSERT, and BEFORE UPDATE OF line_items or the header figures
+--                                   (subtotal, tax_amount, total_amount, tax_rate). Stops the build from before this
+--                                   migration (the colour still serving it during a deploy, or after a code-only rollback)
+--                                   from writing a template the run would then mint wrong:
+--                                   (1) a row WITHOUT amounts_are whose line_items carry a vatType (inserted, or its lines
+--                                       changed): the current page's lines posted to the previous API, stored as legacy
+--                                       with one header rate on top (an inclusive R115 line billed R132.25). The previous
+--                                       page's own lines (no types) still write a legacy template as before;
+--                                   (2) on a template written since this migration (amounts_are set), any update that
+--                                       changes line_items OR a header figure without bumping the version. Every edit of
+--                                       the new code bumps the version in the very statement that writes them (the PUT's
+--                                       UPDATE, or rearrangeTemplateLines for a kept re-order); code from before this
+--                                       migration never does, so its edit is refused whatever it writes (untyped lines,
+--                                       GET-copied lines with stale per-line VAT, identical lines with a header
+--                                       recalculated at one rate). Not judged: a legacy template's update (amounts_are
+--                                       NULL, lines without types), and updates that touch neither the lines nor the
+--                                       figures (the run's advance, a pause, a customer merge, an edit of the name or dates).
+--                                   The older build answers its own generic 400 ('Update failed') to this refusal; the
+--                                   error MESSAGE says what happened, since drivers log it.
 --                                   SECURITY INVOKER: no app_definer_reviews row (930).
 --
 -- Backwards compatible: amounts_are is nullable with no default, so the colour still serving old code keeps writing
@@ -100,9 +107,20 @@ SECURITY INVOKER
 SET search_path = pg_catalog, public, pg_temp
 AS $$
 BEGIN
-  IF OLD.amounts_are IS NOT NULL
-     AND NEW.line_items IS DISTINCT FROM OLD.line_items
-     AND NEW.version IS NOT DISTINCT FROM OLD.version THEN
+  -- (1) Typed lines on a template without a VAT mode: inserted, or its lines changed.
+  IF NEW.amounts_are IS NULL
+     AND (TG_OP = 'INSERT' OR NEW.line_items IS DISTINCT FROM OLD.line_items)
+     AND jsonb_path_exists(NEW.line_items, '$[*] ? (exists(@.vatType))') THEN
+    RAISE EXCEPTION 'recurring invoice %: this template was written by an out-of-date page or client; reload and try again', NEW.id
+      USING ERRCODE = '23514', CONSTRAINT = 'recurring_invoices_line_edit_version';
+  END IF;
+  -- (2) A per-line VAT template's lines or figures changed without a version bump.
+  IF TG_OP = 'UPDATE'
+     AND OLD.amounts_are IS NOT NULL
+     AND NEW.version IS NOT DISTINCT FROM OLD.version
+     AND (NEW.line_items IS DISTINCT FROM OLD.line_items
+          OR NEW.subtotal IS DISTINCT FROM OLD.subtotal OR NEW.tax_amount IS DISTINCT FROM OLD.tax_amount
+          OR NEW.total_amount IS DISTINCT FROM OLD.total_amount OR NEW.tax_rate IS DISTINCT FROM OLD.tax_rate) THEN
     RAISE EXCEPTION 'recurring invoice %: this template was edited by an out-of-date page or client; reload and try again', OLD.id
       USING ERRCODE = '23514', CONSTRAINT = 'recurring_invoices_line_edit_version';
   END IF;
@@ -110,7 +128,8 @@ BEGIN
 END;
 $$;
 DROP TRIGGER IF EXISTS trg_recurring_invoices_line_edit_version ON public.recurring_invoices;
-CREATE TRIGGER trg_recurring_invoices_line_edit_version BEFORE UPDATE OF line_items ON public.recurring_invoices
+CREATE TRIGGER trg_recurring_invoices_line_edit_version
+  BEFORE INSERT OR UPDATE OF line_items, subtotal, tax_amount, total_amount, tax_rate ON public.recurring_invoices
   FOR EACH ROW EXECUTE FUNCTION public.recurring_invoices_line_edit_version_guard();
 ALTER TABLE public.recurring_invoices ENABLE ALWAYS TRIGGER trg_recurring_invoices_line_edit_version;
 REVOKE ALL ON FUNCTION public.recurring_invoices_line_edit_version_guard() FROM PUBLIC;

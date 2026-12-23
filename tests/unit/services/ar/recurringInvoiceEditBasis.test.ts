@@ -1,7 +1,8 @@
 /**
  * What a recurring invoice template edit must be based on before anything is written (recurringInvoiceEditBasis):
- *   - the template's `version` as the page loaded it: a save from an older version is a 409 (another editor saved since);
- *     a body with no version (an API caller) is accepted;
+ *   - the template's `version` as the page loaded it: a save from an older version is a 409 (it changed since); a body
+ *     that sends lines with no version is a 409 too (a page from before the version, for every kind of template); a body
+ *     with no lines and no version (a header-only API edit) is accepted;
  *   - a template whose stored lines carry VAT types cannot be saved with lines that carry no type and no amounts mode:
  *     that is an out-of-date page (one from before per-line VAT), a 409 asking to reload.
  */
@@ -23,9 +24,15 @@ describe('assertEditBasis: the version the page loaded', () => {
     expect(e.code).toBe('RECURRING_INVOICE_EDIT_CONFLICT');
     expect(e.message).toBe('This template changed since you opened it (it may have been saved already). Reload to see the latest version, then make your change again.');
   });
-  it('accepts the current version, and a body with no version (API callers)', () => {
+  it('accepts the current version, and a header-only body with no version (no lines)', () => {
     expect(() => assertEditBasis({ version: 3, templateName: 'x' }, typed)).not.toThrow();
-    expect(() => assertEditBasis({ templateName: 'x' }, typed)).not.toThrow();
+    expect(() => assertEditBasis({ templateName: 'x', endDate: '2027-12-31' }, typed)).not.toThrow();
+  });
+  it.each([['typed', typed], ['legacy', legacy], ['no-VAT', noVat]])('refuses lines sent with no version (%s template): reload', (_k, stored) => {
+    const e = conflict(() => assertEditBasis({ lineItems: [{ description: 'A', quantity: 2, unitPrice: 100, vatType: 'standard' }], amountsAre: 'exclusive' }, stored));
+    expect(e.code).toBe('RECURRING_INVOICE_PAGE_OUTDATED');
+    expect(e.message).toBe('This page is out of date: reload it, then make your change again.');
+    expect(() => assertEditBasis({ version: 3, lineItems: [{ description: 'A', quantity: 2, unitPrice: 100, vatType: 'standard' }], amountsAre: 'exclusive' }, stored)).not.toThrow();
   });
   it.each([['3'], [3.5], [true], [-1]])('refuses a version that is not a whole number (%j)', (version) => {
     expect(() => assertEditBasis({ version }, typed)).toThrow(RecurringInvoiceEditError);
@@ -33,7 +40,7 @@ describe('assertEditBasis: the version the page loaded', () => {
 });
 
 describe('assertEditBasis: an out-of-date page', () => {
-  const oldShape = { lineItems: [{ description: 'A', quantity: 1, unitPrice: 115 }] };
+  const oldShape = { version: 3, lineItems: [{ description: 'A', quantity: 1, unitPrice: 115 }] };
   it('refuses typed stored lines resent with no type and no amounts mode', () => {
     const e = conflict(() => assertEditBasis(oldShape, typed));
     expect(e.code).toBe('RECURRING_INVOICE_PAGE_OUTDATED');
@@ -41,7 +48,7 @@ describe('assertEditBasis: an out-of-date page', () => {
   });
   it('accepts the same lines with an amounts mode, a type on a line, or a header taxRate', () => {
     expect(() => assertEditBasis({ ...oldShape, amountsAre: 'inclusive' }, typed)).not.toThrow();
-    expect(() => assertEditBasis({ lineItems: [{ ...oldShape.lineItems[0], vatType: 'standard' }] }, typed)).not.toThrow();
+    expect(() => assertEditBasis({ version: 3, lineItems: [{ ...oldShape.lineItems[0], vatType: 'standard' }] }, typed)).not.toThrow();
     // The documented API shape names the header taxRate: an explicit rate, priced as before.
     expect(() => assertEditBasis({ ...oldShape, taxRate: 15 }, typed)).not.toThrow();
   });

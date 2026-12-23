@@ -9,8 +9,13 @@ import { sql } from '@/lib/neon';
 import recurringInvoices from '../../pages/api/accounting/recurring-invoices';
 import { isDisposableDb } from '../helpers/assertDisposableDb';
 import type { LineRevenueFixture } from './helpers/lineRevenueFixture';
-import { callRoute } from './r035-approval.helpers';
+import { callRoute as route } from './r035-approval.helpers';
+import { versioned } from './helpers/recurringLineVatFixture';
 import { URL, create, setupRecurringVat, teardownRecurringVat, tmpl } from './helpers/recurringLineVatFixture';
+
+// The current edit page always sends the template's version (recurringInvoiceEditBasis): every PUT here does too.
+const callRoute: typeof route = async (handler, token, companyId, method, b, url, ...rest) =>
+  route(handler, token, companyId, method, method === 'PUT' ? await versioned(b) : b, url, ...rest);
 
 vi.mock('@/modules/accounting/services/ar/recurringInvoiceLineVat', async (load) => ({
   ...(await load<typeof import('@/modules/accounting/services/ar/recurringInvoiceLineVat')>()),

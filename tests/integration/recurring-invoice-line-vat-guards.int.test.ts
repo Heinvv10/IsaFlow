@@ -35,7 +35,10 @@ let tokens: Record<string, string> = {};
 let user = '';
 
 const version = async (id: string) => Number(((await sql`SELECT version FROM recurring_invoices WHERE id = ${id}::UUID`) as { version: number }[])[0]!.version);
-const put = (companyId: string, b: Record<string, unknown>) => callRoute(recurringInvoices, tokens[user]!, companyId, 'PUT', b, URL);
+// The current edit page's PUT: based on the template's version unless the body names one (`version: undefined`: a page
+// or client from before the version).
+const put = async (companyId: string, b: Record<string, unknown>) =>
+  callRoute(recurringInvoices, tokens[user]!, companyId, 'PUT', 'version' in b ? b : { ...b, version: await version(String(b.id)) }, URL);
 const std = (unitPrice: number, extra: Record<string, unknown> = {}) => ({ description: 'Retainer', quantity: 1, unitPrice, vatType: 'standard', ...extra });
 
 describeIfDisposable('per-line VAT on recurring invoices: what an edit must be based on', () => {
@@ -174,7 +177,7 @@ describeIfDisposable('per-line VAT on recurring invoices: what an edit must be b
   it('a typed template saved by an out-of-date page (no types, no mode) is a 409; the same write in SQL is refused by the trigger', async () => {
     const id = await create(f.fx.companyId, f.fx.customerId, { amountsAre: 'inclusive', lineItems: [std(115)] });
     const before = await lineText(id);
-    const r = await put(f.fx.companyId, { id, templateName: 'Renamed', lineItems: [{ description: 'Retainer', quantity: 1, unitPrice: 115 }] });
+    const r = await put(f.fx.companyId, { id, version: undefined, templateName: 'Renamed', lineItems: [{ description: 'Retainer', quantity: 1, unitPrice: 115 }] });
     expect(r.state.statusCode).toBe(409);
     expect(body(r).error?.details?.code).toBe('RECURRING_INVOICE_PAGE_OUTDATED');
     expect(await lineText(id)).toBe(before);
@@ -204,6 +207,30 @@ describeIfDisposable('per-line VAT on recurring invoices: what an edit must be b
     await pool.query("UPDATE recurring_invoices SET amounts_are = NULL, version = version + 1 WHERE id = $1", [id]);
     await pool.query(`UPDATE recurring_invoices SET line_items = '[{"description": "Other", "quantity": 1, "unitPrice": 100}]'::JSONB, subtotal = 100 WHERE id = $1`, [id]);
     expect(((await tmpl(id)).line_items as Record<string, unknown>[])[0]).toEqual({ description: 'Other', quantity: 1, unitPrice: 100 });
+  });
+
+  it('the trigger refuses an older build\'s INSERT of typed lines as a legacy template, and its header-only recalculation', async () => {
+    const insert = (lines: unknown[], tax: number, total: number) => pool.query(
+      `INSERT INTO recurring_invoices (company_id, template_name, client_id, frequency, next_run_date, line_items, subtotal, tax_rate, tax_amount, total_amount, created_by)
+       VALUES ($1, 'Old build', $2, 'monthly', '2026-12-01', $3::JSONB, 115, 15, $4, $5, $6) RETURNING id`,
+      [f.fx.companyId, f.fx.customerId, JSON.stringify(lines), tax, total, f.fx.userId]);
+    // The new page's inclusive R115 line posted to the previous API: stored as legacy with R17.25 VAT on top.
+    await expect(insert([{ description: 'Retainer', quantity: 1, unitPrice: 115, vatType: 'standard' }], 17.25, 132.25))
+      .rejects.toMatchObject({ code: '23514', message: expect.stringContaining('out-of-date page or client; reload and try again') });
+    // The previous page's own lines (no types) still insert as a legacy template.
+    const legacyId = String((await insert([{ description: 'Retainer', quantity: 1, unitPrice: 115 }], 17.25, 132.25)).rows[0]!.id);
+    expect((await tmpl(legacyId)).amounts_are).toBeNull();
+    // An inclusive R115 template: the previous API resends its lines unchanged but recalculates the header to R132.25.
+    const id = await create(f.fx.companyId, f.fx.customerId, { amountsAre: 'inclusive', lineItems: [std(115)] });
+    const before = await tmpl(id);
+    await expect(pool.query('UPDATE recurring_invoices SET line_items = line_items, subtotal = 115, tax_amount = 17.25, total_amount = 132.25 WHERE id = $1', [id]))
+      .rejects.toMatchObject({ code: '23514' });
+    await expect(pool.query('UPDATE recurring_invoices SET tax_rate = 14 WHERE id = $1', [id])).rejects.toMatchObject({ code: '23514' });
+    expect(await tmpl(id)).toMatchObject({ total: before.total, tax: before.tax, rate: before.rate });
+    // The new code's full re-price (it bumps the version) goes through.
+    const r = await put(f.fx.companyId, { id, version: await version(id), amountsAre: 'inclusive', lineItems: [std(230)] });
+    expect(r.state.statusCode, JSON.stringify(r.state.body)).toBe(200);
+    expect((await tmpl(id)).total).toBe(230);
   });
 
   it('a null unit price is refused on create and on edit, never stored as 0', async () => {

@@ -36,7 +36,7 @@ beforeEach(() => {
 });
 afterEach(() => { cleanup(); });
 
-type Sent = { amountsAre?: string; taxRate?: number; description?: string; lineItems: Array<Record<string, unknown>> };
+type Sent = { amountsAre?: string; taxRate?: number; noVat?: boolean; description?: string; lineItems: Array<Record<string, unknown>> };
 const sentWith = async (method: string): Promise<Sent> => {
   await waitFor(() => expect(vi.mocked(apiFetch).mock.calls.filter(([, i]) => i?.method === method)).toHaveLength(1));
   return JSON.parse(String(vi.mocked(apiFetch).mock.calls.find(([, i]) => i?.method === method)![1]!.body)) as Sent;
@@ -175,7 +175,23 @@ describe('edit recurring invoice', () => {
     await submit(/Save Changes/);
     const b = await sentWith('PUT');
     expect('taxRate' in b).toBe(false);
+    expect('noVat' in b).toBe(false);
     expect(b.lineItems[0]!.vatType).toBeUndefined();
+  });
+
+  it('the same template with its line replaced by an identical new one: re-priced with no VAT (sends noVat)', async () => {
+    template = { ...base, amountsAre: null, taxRate: 15, subtotal: 1000, taxAmount: 150, totalAmount: 1150, lineItems: [{ description: 'Retainer', quantity: 1, unitPrice: 1000 }] };
+    page(<EditRecurringInvoicePage />, 'none');
+    await screen.findByDisplayValue('Retainer');
+    fireEvent.click(screen.getByRole('button', { name: /Add line/ }));
+    fireEvent.change(screen.getByLabelText('Description, line 2'), { target: { value: 'Retainer' } });
+    fireEvent.change(screen.getByLabelText('Unit price, line 2'), { target: { value: '1000' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Remove line 1' }));
+    await waitFor(() => expect(screen.getByRole('region', { name: 'Invoice totals' }).textContent?.replace(/\s/g, '')).toContain('R1000.00'));
+    await submit(/Save Changes/);
+    const b = await sentWith('PUT');
+    expect(b.noVat).toBe(true);
+    expect(b.lineItems).toEqual([{ description: 'Retainer', quantity: 1, unitPrice: 1000, lineNo: 1 }]);
   });
 
   it('a save that adds no line is not held while the customer\'s VAT default is still being read', async () => {

@@ -13,11 +13,19 @@
  * (lines of description / quantity / unitPrice and a header taxRate of 15 or 0) keeps working: its lines are typed
  * standard / zero-rated. An edit that resends the lines as stored keeps their figures (a legacy template stays legacy).
  * An edit body that leaves `description` out keeps it; null or '' clears it. taxRate / amountsAre only with lineItems.
- * `version` (the template's, as loaded): an edit based on an older one is a 409 RECURRING_INVOICE_EDIT_CONFLICT; a body
- * without it is accepted (API callers). A TYPED template's lines sent with no vatType, no amountsAre and no taxRate (a page
- * from before per-line VAT) is a 409 RECURRING_INVOICE_PAGE_OUTDATED. A NO-VAT template of a company registered since needs
- * each changed line's vatType, a header taxRate included (400 INVOICE_LINE_VAT_REFUSED). The PUT answers the new version.
- * `noVat: true` (the page priced with no VAT: it read the company as not registered) on a company registered now: 400. A line's quantity and unitPrice must be numbers.
+ * `version` (the template's, as loaded): an edit based on an older one is a 409 RECURRING_INVOICE_EDIT_CONFLICT; an edit
+ * that sends `lineItems` without a version is a 409 RECURRING_INVOICE_PAGE_OUTDATED (a page or client from before the
+ * version: reload), for every template; an edit with no lines (the name, the dates) may leave it out. A TYPED template's
+ * lines sent with no vatType, no amountsAre and no taxRate is that 409 too. A NO-VAT template of a company registered since
+ * needs each changed line's vatType, a header taxRate included (400 INVOICE_LINE_VAT_REFUSED). A line's quantity and
+ * unitPrice must be numbers (a number or a numeric string; null, '' or a boolean is a 400).
+ * `noVat: true` (create and edit): the page priced the lines with NO VAT because it read the company as not registered.
+ * The edit page sends it only when it re-prices lines (a save that leaves the lines as loaded sends none and is kept as
+ * stored). The server prices such a body with no VAT, never keeps the stored figures for it, and refuses it (400
+ * INVOICE_LINE_VAT_REFUSED) when the company is registered now; a noVat that is not a boolean, or one sent with a taxRate
+ * or a line's vatType, is a 400.
+ * The PUT answers `{ updated, version, template }`: the new version and the template as now stored (`template` null if
+ * that read failed; the edit is saved either way).
  */
 
 import type { NextApiResponse } from 'next';

@@ -55,8 +55,11 @@ async function template(c: string, customer: string, o: Opts): Promise<string> {
   return id;
 }
 
-const put = (c: string, body: Record<string, unknown>) =>
-  callRoute(recurringInvoices, tokens[user]!, c, 'PUT', body, '/api/accounting/recurring-invoices');
+// The current edit page's PUT: with the template's version (recurringInvoiceEditBasis), unless the body names one.
+const put = async (c: string, body: Record<string, unknown>) => {
+  const v = (await pool.query('SELECT version FROM recurring_invoices WHERE id::TEXT = $1', [String(body.id ?? '')])).rows[0] as { version: number } | undefined;
+  return callRoute(recurringInvoices, tokens[user]!, c, 'PUT', 'version' in body ? body : { ...body, version: v ? Number(v.version) : 1 }, '/api/accounting/recurring-invoices');
+};
 const row = async (id: string) => (await pool.query(
   `SELECT end_date::text AS end_date, next_run_date::text AS next_run_date, status, tax_rate::float AS tax_rate, tax_amount::float AS tax_amount,
           total_amount::float AS total_amount, subtotal::float AS subtotal, template_name

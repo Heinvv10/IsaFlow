@@ -4,8 +4,10 @@
  *
  *   version  the template's `version` (migration 1068), bumped by every edit and by nothing else (not by a run, nor a
  *            pause): a body naming an older one was loaded before someone else's save, and would put the lines that page
- *            shows back over that save: RECURRING_INVOICE_EDIT_CONFLICT. A body with no version (an API or MCP caller that
- *            does not send one) is accepted, as before 1068.
+ *            shows back over that save: RECURRING_INVOICE_EDIT_CONFLICT. A body that sends LINES with no version, for any
+ *            template (typed, no-VAT or legacy), is a page or client from before the version (it may hold prices someone
+ *            has changed since): RECURRING_INVOICE_PAGE_OUTDATED, reload. A body with no lines and no version (a
+ *            header-only edit: the name, the dates) is accepted, as before 1068. The edit page always sends the version.
  *   shape    a template whose stored lines carry VAT types, saved with lines that name no type and no amounts mode: the
  *            shape of an edit page from before per-line VAT (still open in a tab across a release). Priced, it would read
  *            the lines' VAT-inclusive prices as net and add VAT again: RECURRING_INVOICE_PAGE_OUTDATED, reload. Refused
@@ -28,6 +30,9 @@ const given = (v: unknown): boolean => v !== undefined && v !== null;
 const rec = (v: unknown): Record<string, unknown> => (typeof v === 'object' && v !== null ? v as Record<string, unknown> : {});
 
 export function assertEditBasis(body: Record<string, unknown>, stored: DbRow): void {
+  if (Array.isArray(body.lineItems) && !given(body.version)) {
+    throw new RecurringInvoiceEditConflict('RECURRING_INVOICE_PAGE_OUTDATED', 'This page is out of date: reload it, then make your change again.');
+  }
   if (given(body.version)) {
     if (typeof body.version !== 'number' || !Number.isSafeInteger(body.version) || body.version < 1) {
       throw new RecurringInvoiceEditError('version must be the whole number the template was loaded with');

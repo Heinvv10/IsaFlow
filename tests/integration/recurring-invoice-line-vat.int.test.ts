@@ -49,8 +49,11 @@ describeIfDisposable('per-line VAT on recurring invoices', () => {
   afterAll(async () => { await teardownRecurringVat(); });
 
   it('migration 1068: a legacy-shaped row is stored as sent; a typed line without its VAT or of an unknown type is refused', async () => {
-    const legacy = await plantLegacy([{ description: 'Old caller', quantity: 1, unitPrice: 10, vatType: 'whatever' }], { subtotal: 10, rate: 15, tax: 1.5, total: 11.5 });
+    const legacy = await plantLegacy([{ description: 'Old caller', quantity: 1, unitPrice: 10, note: 'kept' }], { subtotal: 10, rate: 15, tax: 1.5, total: 11.5 });
     expect((await tmpl(legacy)).amounts_are).toBeNull();
+    // Lines carrying a vatType are only stored with amounts_are set (an older build would store them as legacy).
+    await expect(plantLegacy([{ description: 'Old caller', quantity: 1, unitPrice: 10, vatType: 'whatever' }], { subtotal: 10, rate: 15, tax: 1.5, total: 11.5 }))
+      .rejects.toMatchObject({ code: '23514' });
     const typed = (line: Record<string, unknown>) => pool.query(
       `INSERT INTO recurring_invoices (company_id, template_name, client_id, frequency, next_run_date, line_items, amounts_are, created_by)
        VALUES ($1, 'Forged', $2, 'monthly', CURRENT_DATE, $3::JSONB, 'exclusive', $4)`, [f.fx.companyId, f.fx.customerId, JSON.stringify([line]), f.fx.userId]);
@@ -92,9 +95,9 @@ describeIfDisposable('per-line VAT on recurring invoices', () => {
   });
 
   it('a LEGACY template mints what the run wrote before 1068: untyped lines at its one rate, NULL amounts_are, the legacy journal', async () => {
-    // 3 x 33.333 = 99.999 -> 100.00 per line (the legacy float round), at the header's 14%; a stray vatType key is ignored.
+    // 3 x 33.333 = 99.999 -> 100.00 per line (the legacy float round), at the header's 14%.
     const id = await plantLegacy([
-      { description: 'Hours', quantity: 3, unitPrice: 33.333, vatType: 'exempt' }, { description: 'Retainer', quantity: 1, unitPrice: 800 },
+      { description: 'Hours', quantity: 3, unitPrice: 33.333 }, { description: 'Retainer', quantity: 1, unitPrice: 800 },
     ], { subtotal: 900, rate: 14, tax: 126, total: 1026 });
     const run = await inTx(f.fx, () => runRecurringInvoice(f.fx.companyId, id, f.fx.userId));
     expect(pick(await invLines(run.invoiceId))).toEqual([[null, 33.33, 100, null, 14], [null, 800, 800, null, 14]]);
@@ -161,7 +164,8 @@ describeIfDisposable('per-line VAT on recurring invoices', () => {
   it('the generate action answers a refusal with its message and code, writing nothing', async () => {
     const id = await create(f.fx.companyId, f.fx.customerId, { lineItems: [{ description: 'Std', quantity: 1, unitPrice: 100, vatType: 'standard' }] });
     await due(id);
-    await sql`UPDATE recurring_invoices SET tax_amount = 16, total_amount = 116 WHERE id = ${id}::UUID`;
+    // Figures forged apart from the lines (a version-bumping writer, so the 1068 trigger lets it through).
+    await sql`UPDATE recurring_invoices SET tax_amount = 16, total_amount = 116, version = version + 1 WHERE id = ${id}::UUID`;
     const r = await callRoute(recurringAction, tokens[user]!, f.fx.companyId, 'POST', { action: 'generate', id }, '/api/accounting/recurring-invoices-action');
     expect(r.state.statusCode).toBe(400);
     expect(JSON.stringify(r.state.body)).toMatch(/totals disagree with its lines/);
