@@ -52,6 +52,13 @@ describe('the Purchases by Item page', () => {
     expect(product.querySelector('[data-label="Avg Cost"]')!.className.split(' ')).not.toContain('max-lg:!hidden');
   });
 
+  it('on a phone card, a row without a category has no empty Category line', async () => {
+    await show();
+    const classes = (name: RegExp | string) => screen.getByText(name).closest('tr')!.querySelector('[data-label="Category"]')!.className.split(' ');
+    expect(classes(/^Not linked to/)).toContain('max-lg:!hidden');
+    expect(classes('Widget')).not.toContain('max-lg:!hidden');
+  });
+
   it('says closed orders count in full', async () => {
     await show();
     expect(screen.getByText(/Closed orders count at their full ordered quantity, even if not everything was delivered/)).toBeTruthy();
