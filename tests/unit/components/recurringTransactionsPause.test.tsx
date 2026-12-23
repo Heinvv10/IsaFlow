@@ -22,7 +22,7 @@ import RecurringTransactionsPage from '../../../pages/accounting/recurring-trans
 const T = '11111111-1111-4111-8111-111111111111';
 const template = (isActive: boolean) => ({
   id: T, name: 'Rent', entityType: 'supplier_invoice', frequency: 'monthly', nextRunDate: '2026-12-01', lastRunDate: null,
-  isActive, autoPost: true, templateData: { supplierId: 'x', lines: [{ amount: 100 }] },
+  isActive, autoPost: true, version: 7, templateData: { supplierId: 'x', lines: [{ amount: 100 }] },
 });
 const json = (status: number, body: unknown) => new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
 let putAnswer: Response;
@@ -69,5 +69,30 @@ describe('recurring transactions page: what a late run does (#2031)', () => {
   it('says that a late run makes one document and later missed periods are skipped', async () => {
     render(<RecurringTransactionsPage />);
     expect(await screen.findByText(/A late run makes one document; later missed periods are skipped/)).toBeTruthy();
+  });
+});
+
+describe('recurring transactions page: saving a form that has gone out of date', () => {
+  const openAndSave = async () => {
+    render(<RecurringTransactionsPage />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Edit Rent' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Save Template' }));
+    await waitFor(() => expect(puts()).toHaveLength(1));
+  };
+
+  it('the edit sends the version it loaded', async () => {
+    await openAndSave();
+    expect(JSON.parse(String(puts()[0]![1]!.body))).toMatchObject({ id: T, version: 7 });
+  });
+
+  it('a refused save shows the reason, keeps what was typed and reloads the list', async () => {
+    putAnswer = json(409, { success: false, error: { code: 'CONFLICT', message: 'Nothing was saved: this template has run since.' } });
+    render(<RecurringTransactionsPage />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Edit Rent' }));
+    fireEvent.change(screen.getByDisplayValue('Rent'), { target: { value: 'Rent, typed just now' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save Template' }));
+    expect(await screen.findByText(/Nothing was saved: this template has run since/)).toBeTruthy();
+    expect(screen.getByDisplayValue('Rent, typed just now')).toBeTruthy();
+    await waitFor(() => expect(vi.mocked(apiFetch).mock.calls.filter(([, init]) => !init?.method)).toHaveLength(2));
   });
 });

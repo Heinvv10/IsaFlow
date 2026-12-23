@@ -20,6 +20,7 @@ import {
 import type { JournalLineInput } from '../../types/gl.types';
 import { isHeaderAccountRefusal } from '../gl/headerAccountGuard';
 import { assertRunDay, nextRun, runDayFor } from './recurringTemplateSchedule';
+import { assertTemplateEditBasis } from './recurringTemplateEditBasis';
 
 export { calculateNextRunDate } from './recurringTemplateSchedule';
 
@@ -34,6 +35,8 @@ export interface RecurringTemplate {
   lastRunDate: string | null;
   /** The day of the month runs use (31 while nextRunDate reads 28 February); null for daily and weekly. */
   runDay: number | null;
+  /** Moved by every change of the row (migration 1075); an edit names the one it loaded. */
+  version: number;
   isActive: boolean;
   autoPost: boolean;
   createdBy: string;
@@ -72,6 +75,7 @@ function mapRow(row: DbRow): RecurringTemplate {
     lastRunDate: row.last_run_date ? String(row.last_run_date) : null,
     runDay: runDayFor(row.next_run_date ? fmtDate(row.next_run_date) : null, String(row.frequency),
       row.anchor_day == null ? null : Number(row.anchor_day)),
+    version: Number(row.version),
     isActive: Boolean(row.is_active),
     autoPost: Boolean(row.auto_post),
     createdBy: String(row.created_by),
@@ -115,7 +119,7 @@ export async function createRecurringTemplate(
 export async function updateRecurringTemplate(
   companyId: string,
   id: string,
-  updates: Partial<TemplateInput>,
+  updates: Partial<TemplateInput> & { version?: number | null },
   /**
    * R-035 PR4 review F1: an author of what the template bills when the edit
    * changes it. R-035 PR6 round 3: for a journal template a NAME change counts
@@ -124,14 +128,7 @@ export async function updateRecurringTemplate(
   editedBy: string,
 ): Promise<RecurringTemplate> {
   const data = updates.templateData ? JSON.stringify(updates.templateData) : null;
-  if (updates.anchorDay != null) {
-    const stored = (await sql`
-      SELECT next_run_date::TEXT AS date, frequency FROM recurring_transaction_templates
-      WHERE id = ${id}::UUID AND company_id = ${companyId} FOR UPDATE
-    `) as DbRow[];
-    if (!stored[0]) throw new Error('Template not found');
-    assertRunDay(updates.nextRunDate ?? (stored[0].date as string | null), updates.frequency ?? String(stored[0].frequency), updates.anchorDay);
-  }
+  await assertTemplateEditBasis(companyId, id, updates);
   const rows = (await sql`
     UPDATE recurring_transaction_templates SET
       content_authors = CASE WHEN (${data}::JSONB IS NOT NULL AND template_data IS DISTINCT FROM ${data}::JSONB)

@@ -26,6 +26,8 @@ export interface TemplateFormState {
   /** The saved template's date and run day, shown while the date is unchanged. */
   storedDate: string | null;
   storedRunDay: number | null;
+  /** The saved template's version, sent back with the edit; null for a new one. */
+  version: number | null;
   isActive: boolean;
   autoPost: boolean;
   templateData: string;
@@ -157,7 +159,7 @@ export function RecurringModal({ form, isEdit, saving, formError, onChange, onSa
   );
 }
 
-export function buildTemplateInput(form: TemplateFormState): Partial<TemplateInput> & { id?: string } {
+export function buildTemplateInput(form: TemplateFormState): Partial<TemplateInput> & { id?: string; version?: number } {
   const parsedData = JSON.parse(form.templateData || '{}') as Record<string, unknown>;
   return {
     name: form.name,
@@ -168,5 +170,6 @@ export function buildTemplateInput(form: TemplateFormState): Partial<TemplateInp
     isActive: form.isActive,
     autoPost: form.autoPost,
     templateData: parsedData,
+    ...(form.version !== null ? { version: form.version } : {}),
   };
 }

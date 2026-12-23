@@ -15,6 +15,7 @@ vi.mock('@/modules/accounting/services/core/recurringTransactionService', async 
 import { sql } from '@/lib/neon';
 import { createRecurringTemplate, updateRecurringTemplate } from '@/modules/accounting/services/core/recurringTransactionService';
 import handler from '../../../pages/api/accounting/recurring-transactions';
+import { RecurringTemplateEditConflict } from '@/modules/accounting/services/core/recurringTemplateEditBasis';
 import { assertRunDay } from '@/modules/accounting/services/core/recurringTemplateSchedule';
 const call = async (method: string, body: unknown) => {
   const req = { method, query: {}, body, companyId: C, companyRole: 'manager', user: { id: U } } as unknown as NextApiRequest;
@@ -58,6 +59,29 @@ describe('a chosen run day (#2031)', () => {
     }
     expect(createRecurringTemplate).toHaveBeenCalledTimes(1);
     expect(updateRecurringTemplate).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('a save from an older copy of the template', () => {
+  const id = '55555555-5555-4555-8555-555555555555';
+  const stored = () => vi.mocked(sql).mockImplementation(permissionSql(db, (t) => t.includes('recurring_transaction_templates') ? [{ entity_type: 'supplier_invoice', auto_post: false }] : []) as never);
+
+  it('the loaded version reaches the service and a conflict is answered 409 with its code', async () => {
+    db.members.set(`${C}:${U}`, 'owner');
+    stored();
+    vi.mocked(updateRecurringTemplate).mockReset().mockRejectedValueOnce(new RecurringTemplateEditConflict('RECURRING_TEMPLATE_EDIT_CONFLICT', 'Changed since you opened it.'));
+    const r = await call('PUT', { id, name: 'Rent', version: 4 });
+    expect(vi.mocked(updateRecurringTemplate).mock.calls[0]![2]).toMatchObject({ version: 4 });
+    expect(r.statusCode).toBe(409);
+    expect(JSON.stringify(r.sent)).toContain('RECURRING_TEMPLATE_EDIT_CONFLICT');
+    expect(JSON.stringify(r.sent)).toContain('Changed since you opened it.');
+  });
+
+  it('a version that is not a positive whole number is refused 400', async () => {
+    stored();
+    vi.mocked(updateRecurringTemplate).mockClear();
+    for (const version of ['4', 0, 1.5]) expect((await call('PUT', { id, name: 'Rent', version })).statusCode).toBe(400);
+    expect(updateRecurringTemplate).not.toHaveBeenCalled();
   });
 });
 

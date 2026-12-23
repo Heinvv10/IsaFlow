@@ -23,6 +23,7 @@ import {
   updateRecurringTemplate,
   deleteRecurringTemplate,
 } from '@/modules/accounting/services/core/recurringTransactionService';
+import { RecurringTemplateEditConflict } from '@/modules/accounting/services/core/recurringTemplateEditBasis';
 import { RecurringRunDayError } from '@/modules/accounting/services/core/recurringTemplateSchedule';
 
 /**
@@ -42,6 +43,8 @@ const FlagFields = z.object({
   autoPost: z.boolean().nullable().optional(),
   // A chosen day of the month, stored as anchor_day.
   anchorDay: z.number().int().min(1).max(31).nullable().optional(),
+  // The template's version as the edit form loaded it.
+  version: z.number().int().positive().nullable().optional(),
 }).passthrough();
 
 const AUTO_POST_WHAT: Readonly<Record<string, string>> = { journal_entry: 'journals', customer_invoice: 'customer invoices', supplier_invoice: 'supplier invoices' };
@@ -82,7 +85,7 @@ async function handler(req: AuthenticatedNextApiRequest, res: NextApiResponse) {
   if (req.method === 'POST' || req.method === 'PUT') {
     const flags = FlagFields.safeParse(req.body ?? {});
     if (!flags.success) {
-      return apiResponse.badRequest(res, 'entityType must be journal_entry, customer_invoice or supplier_invoice, autoPost true or false, and anchorDay 1 to 31');
+      return apiResponse.badRequest(res, 'entityType must be journal_entry, customer_invoice or supplier_invoice, autoPost true or false, anchorDay 1 to 31 and version a positive whole number');
     }
   }
 
@@ -131,7 +134,7 @@ async function handler(req: AuthenticatedNextApiRequest, res: NextApiResponse) {
     if (!stored) return apiResponse.notFound(res, 'Recurring template');
     delete updates.entityType; // never changed by the update (the service ignores it); not trusted either
     // Any edit of a template that will post (stored type; the body's autoPost, else the stored one), but a pause.
-    const pausing = Object.keys(updates).length === 1 && updates.isActive === false;
+    const pausing = Object.keys(updates).filter((k) => k !== 'version').length === 1 && updates.isActive === false;
     const refused = pausing ? null : await autoPostRefusal(companyId, req.user.id, stored.type, updates.autoPost ?? stored.autoPost);
     if (refused) return apiResponse.forbidden(res, refused);
     try {
@@ -143,6 +146,7 @@ async function handler(req: AuthenticatedNextApiRequest, res: NextApiResponse) {
       return apiResponse.success(res, item);
     } catch (err) {
       if (respondIfLockTimeout(res, err)) return;
+      if (err instanceof RecurringTemplateEditConflict) return apiResponse.conflict(res, err.message, { code: err.code });
       if (err instanceof RecurringRunDayError) return apiResponse.badRequest(res, err.message);
       log.error('Recurring template update failed', { error: err }, 'recurring-api');
       return apiResponse.badRequestFromError(res, err, 'Update failed');

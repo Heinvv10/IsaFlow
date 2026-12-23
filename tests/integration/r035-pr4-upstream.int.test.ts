@@ -150,8 +150,8 @@ describe('recurring transactions (autoPost)', () => {
       name: 'R035 AR auto', entityType: 'customer_invoice', frequency: 'monthly', autoPost: true,
       nextRunDate: new Date().toISOString().slice(0, 10), templateData: data(customer, 100),
     }, '/api/accounting/recurring-transactions');
-    const templateId = dataOf<{ id: string }>(created).id;
-    expect((await as(u.author, c, recurringTxns as never, 'PUT', { id: templateId, templateData: data(customer, 100_000) },
+    const { id: templateId, version } = dataOf<{ id: string; version: number }>(created);
+    expect((await as(u.author, c, recurringTxns as never, 'PUT', { id: templateId, version, templateData: data(customer, 100_000) },
       '/api/accounting/recurring-transactions')).state.statusCode).toBe(200);
     const { rows: [t] } = await pool.query('SELECT content_authors::TEXT[] AS a FROM recurring_transaction_templates WHERE id = $1', [templateId]);
     expect(t.a).toEqual([u.runner, u.author]);

@@ -82,7 +82,7 @@ describe('single-date components', () => {
   it('RecurringModal: a refused next run date blocks Save', () => {
     const onChange = vi.fn();
     const onSave = vi.fn();
-    const form: TemplateFormState = { name: 'T', entityType: 'journal_entry', frequency: 'monthly', nextRunDate: '', anchorDay: null, storedDate: null, storedRunDay: null, isActive: true, autoPost: false, templateData: '{}' };
+    const form: TemplateFormState = { name: 'T', entityType: 'journal_entry', frequency: 'monthly', nextRunDate: '', anchorDay: null, storedDate: null, storedRunDay: null, version: null, isActive: true, autoPost: false, templateData: '{}' };
     render(<RecurringModal form={form} isEdit={false} saving={false} formError={null} onChange={onChange} onSave={onSave} onClose={vi.fn()} />);
     typeDate(box(/next run date/i), '5 Oct 2031');
     expect(onChange).toHaveBeenLastCalledWith({ nextRunDate: '2031-10-05' });
