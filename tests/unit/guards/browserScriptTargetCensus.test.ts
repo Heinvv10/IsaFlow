@@ -7,7 +7,7 @@
  * imports Playwright or Puppeteer, and is read as syntax, so comments do not count. Files are read, never run.
  *
  * Named limits: a guarded script that then navigates to an address it assembles from pieces or takes from another
- * variable, a browser started as a child process of a JS/TS file, and scripts that call production without a browser.
+ * variable, a saved state changed after it was judged (its file or its object), a browser started as a child process of a JS/TS file, and scripts that call production without a browser.
  */
 import { execFileSync } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
@@ -69,22 +69,71 @@ export function takesGuardedTarget(src: string): boolean {
   }));
 }
 
-/** A script that restores a saved session must have the guard judge it: its cookies can belong to production. */
-export function restoresUnjudgedSession(src: string): boolean {
+/** The file with its names resolved, so two variables that share a name stay apart. No library or import is loaded. */
+function bind(src: string): { file: ts.SourceFile; checker: ts.TypeChecker } {
   const file = parse(src);
-  const all = nodes(file);
-  const restores = all.some((n) => (ts.isPropertyAssignment(n) || ts.isShorthandPropertyAssignment(n)) && n.name.getText() === 'storageState');
-  const judged = importsFromGuard(file).has('assertDevStorageState')
-    && all.some((n) => ts.isCallExpression(n) && n.expression.getText() === 'assertDevStorageState');
-  return restores && !judged;
+  const program = ts.createProgram(['script.ts'], { noLib: true, noResolve: true, types: [] }, {
+    getSourceFile: (name) => (name === 'script.ts' ? file : undefined), fileExists: (name) => name === 'script.ts',
+    readFile: () => undefined, writeFile: () => undefined, getDefaultLibFileName: () => 'lib.d.ts', getCurrentDirectory: () => '',
+    getCanonicalFileName: (name) => name, useCaseSensitiveFileNames: () => true, getNewLine: () => '\n',
+  });
+  return { file, checker: program.getTypeChecker() };
 }
 
-/** Every string that is a production address: an isaflow.co.za host, or a loopback URL the guard refuses. */
+/**
+ * A script that restores a saved session must have the guard judge it: its cookies can belong to production. Each restore
+ * needs its own `assertDevStorageState(<the same state>);` statement, earlier in a block that encloses the restore, so it
+ * always runs first; `if (state)` around it is fine. The same state is the same `const`, or the same string.
+ */
+export function restoresUnjudgedSession(src: string): boolean {
+  const { file, checker } = bind(src);
+  const all = nodes(file);
+  const sameState = (a: ts.Node, b: ts.Node): boolean => {
+    if (ts.isStringLiteralLike(a) && ts.isStringLiteralLike(b)) return a.text === b.text;
+    if (!ts.isIdentifier(a) || !ts.isIdentifier(b)) return false;
+    const symbolOf = (n: ts.Identifier): ts.Symbol | undefined => (ts.isShorthandPropertyAssignment(n.parent)
+      ? checker.getShorthandAssignmentValueSymbol(n.parent) : checker.getSymbolAtLocation(n));
+    const symbol = symbolOf(a);
+    const declared = symbol?.valueDeclaration;
+    return !!declared && symbol === symbolOf(b) && (ts.getCombinedNodeFlags(declared) & ts.NodeFlags.Const) !== 0;
+  };
+  const guard = importsFromGuard(file);
+  const judgements = all.flatMap((n) => {
+    if (!ts.isCallExpression(n) || !ts.isIdentifier(n.expression) || n.expression.text !== 'assertDevStorageState' || !guard.has(n.expression.text)
+      || !checker.getSymbolAtLocation(n.expression)?.declarations?.some(ts.isImportSpecifier)) return [];
+    const state = n.arguments[0];
+    return state && ts.isExpressionStatement(n.parent) ? [{ state, statement: n.parent }] : [];
+  });
+  const runsBefore = (judged: ts.Expression, statement: ts.Statement, restore: ts.Node): boolean => {
+    let at: ts.Node = statement;
+    for (;;) {
+      const branch = ts.isBlock(at.parent) ? at.parent : at;
+      const test = branch.parent;
+      if (!test || !ts.isIfStatement(test) || test.thenStatement !== branch || !sameState(test.expression, judged)) break;
+      at = test;
+    }
+    const block = at.parent;
+    return (ts.isBlock(block) || ts.isSourceFile(block)) && at.end <= restore.pos && restore.end <= block.end;
+  };
+  return all.some((n) => {
+    if (!ts.isPropertyAssignment(n) && !ts.isShorthandPropertyAssignment(n)) return false;
+    if (!(ts.isIdentifier(n.name) || ts.isStringLiteralLike(n.name)) || n.name.text !== 'storageState') return false;
+    const restored = ts.isPropertyAssignment(n) ? n.initializer : n.name;
+    return !judgements.some((j) => sameState(j.state, restored) && runsBefore(j.state, j.statement, n));
+  });
+}
+
+/**
+ * Every string that is a production address: an isaflow.co.za host, or a loopback URL the guard refuses. A template is
+ * judged by the text before its first `${}` once that settles the port: the address has ended (`/`, `?`, `#`), or the port
+ * has four digits (`:3111${path}`; no dev port is longer). `localhost:${port}` and `localhost:3${n}` settle nothing.
+ */
 export function productionTargets(src: string): string[] {
   return nodes(parse(src)).flatMap((n) => {
     if (!ts.isStringLiteralLike(n) && !ts.isTemplateHead(n) && !ts.isTemplateMiddleOrTemplateTail(n)) return [];
     if (PRODUCTION_HOST.test(n.text)) return [n.text];
-    if (!ts.isStringLiteralLike(n) || !/^https?:\/\/(?:localhost|127\.0\.0\.1)(?![\w.-])/i.test(n.text)) return [];
+    const settled = ts.isStringLiteralLike(n) || (ts.isTemplateHead(n) && /^https?:\/\/(?:[^/?#]+[/?#]|[^/?#]+:\d{4,}$)/i.test(n.text));
+    if (!settled || !/^https?:\/\/(?:localhost|127\.0\.0\.1)(?![\w.-])/i.test(n.text)) return [];
     try { assertDevOrCiBaseUrl(n.text); return []; } catch { return [n.text]; }
   });
 }
@@ -178,9 +227,44 @@ describe('the rules', () => {
     expect(productionTargets("// https://app.isaflow.co.za\nconst A = 'admin@isaflow.co.za'; const B = 'http://localhost:3200/x'; const C = `http://localhost:${p}`;")).toEqual([]);
   });
 
-  it('refuse a saved session nobody judged', () => {
-    expect(restoresUnjudgedSession('await b.newContext({ storageState });')).toBe(true);
-    expect(restoresUnjudgedSession("await b.newContext({ storageState: 'x.json' });")).toBe(true);
-    expect(restoresUnjudgedSession("import { assertDevStorageState } from '../tests/e2e/helpers/devTarget.ts';\nassertDevStorageState(s);\nawait b.newContext({ storageState: s });")).toBe(false);
+  it('find a production port before a dynamic path, and leave a dynamic port alone', () => {
+    for (const [template, head] of [
+      ['http://localhost:3111/${p}', 'http://localhost:3111/'], ['http://127.0.0.1:3112/x/${p}?q=${q}', 'http://127.0.0.1:3112/x/'],
+      ['http://localhost:3101?next=${p}', 'http://localhost:3101?next='], ['http://localhost/${p}', 'http://localhost/'],
+      ['http://localhost:3111${p}', 'http://localhost:3111'],
+    ]) expect(productionTargets(`await page.goto(\`${template}\`);`), template).toEqual([head]);
+    for (const template of ['http://localhost:3200/${p}', 'http://localhost:3200${p}', 'http://localhost:${port}/x', 'http://localhost:3${n}/x',
+      'http://localhost${suffix}', 'http://localhost.example/${p}']) expect(productionTargets(`await page.goto(\`${template}\`);`), template).toEqual([]);
+  });
+
+  describe('for a saved session', () => {
+    const judge = "import { assertDevStorageState } from '../tests/e2e/helpers/devTarget.ts';\n";
+    const open = (state: string): string => `await b.newContext({ storageState: ${state} });\n`;
+
+    it.each([
+      ['the same const', `${judge}const s = process.env.S;\nassertDevStorageState(s);\n${open('s')}`],
+      ['the same path', `${judge}assertDevStorageState('x.json');\n${open("'x.json'")}`],
+      ['two contexts, each judged', `${judge}const a = f(); const c = g();\nassertDevStorageState(a);\n${open('a')}assertDevStorageState(c);\n${open('c')}`],
+      ['one state restored twice', `${judge}const a = f();\nassertDevStorageState(a);\n${open('a')}${open('a')}`],
+      ['judged when set, spread when set', `${judge}const storageState = f();\nif (storageState) { log(); assertDevStorageState(storageState); }\nawait b.newContext({ ...(storageState ? { storageState } : {}) });`],
+      ['judged at the top, restored in a function', `${judge}const s = f();\nassertDevStorageState(s);\nasync function main() { ${open('s')} }`],
+      ['only saved, never restored', "await ctx.storageState({ path: 'x.json' });"],
+    ])('accept %s', (_name, src) => expect(restoresUnjudgedSession(src)).toBe(false));
+
+    it.each([
+      ['nobody judged', 'const storageState = f();\nawait b.newContext({ storageState });'],
+      ['a path nobody judged', open("'x.json'")],
+      ['a quoted key', "await b.newContext({ 'storageState': 'x.json' });"],
+      ['a second context with another state', `${judge}const a = f(); const c = g();\nassertDevStorageState(a);\n${open('a')}${open('c')}`],
+      ['a second context with another path', `${judge}assertDevStorageState('a.json');\n${open("'a.json'")}${open("'c.json'")}`],
+      ['judged after it is restored', `${judge}const s = f();\n${open('s')}assertDevStorageState(s);`],
+      ['judged in another function', `${judge}const s = f();\nfunction check() { assertDevStorageState(s); }\n${open('s')}`],
+      ['judged only on some other condition', `${judge}const s = f();\nif (process.env.CI) assertDevStorageState(s);\n${open('s')}`],
+      ['judged only when it is unset', `${judge}const s = f();\nif (s) { log(); } else { assertDevStorageState(s); }\n${open('s')}`],
+      ['a refusal that is caught', `${judge}const s = f();\ntry { assertDevStorageState(s); } catch { log(); }\n${open('s')}`],
+      ['an inner variable of the same name', `${judge}const s = f();\nassertDevStorageState(s);\nasync function main() { const s = g(); ${open('s')} }`],
+      ['a variable that can be reassigned', `${judge}let s = f();\nassertDevStorageState(s);\ns = g();\n${open('s')}`],
+      ['a guard of its own', `const s = f();\nfunction assertDevStorageState() {}\nassertDevStorageState(s);\n${open('s')}`],
+    ])('refuse %s', (_name, src) => expect(restoresUnjudgedSession(src)).toBe(true));
   });
 });
