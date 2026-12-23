@@ -26,7 +26,7 @@ const oldestLineNote = (line: number) => `Line ${line} could not be checked, bec
 export const beforeImport = (note: string) => note.replace('nothing was posted', 'nothing will be posted').replace('does not post', 'will not post');
 
 /** A plain number as the parsers read it in full. No part of it can match the same text two ways at length. */
-const PLAIN = /^[+-]?[\s\u00A0]*(?:(?:(?:\d{1,3}(?:[\s\u00A0,]\d{3})+|\d+)(?:\.\d{1,2}0*|,\d{2})?)|\.\d{1,2}0*)$/;
+export const PLAIN = /^[+-]?[\s\u00A0]*(?:(?:(?:\d{1,3}(?:[\s\u00A0,]\d{3})+|\d+)(?:\.\d{1,2}0*|,\d{2})?)|\.\d{1,2}0*)$/;
 /** A figure and its decimals. One class before the point, so there is one way to match. */
 const DECIMALS = /^[+\-\d\s\u00A0,]*\.(\d+)$/;
 /** A figure printed with cents. */
@@ -42,7 +42,7 @@ const TOTAL_LABEL = /^(?:totals?|total (?:debits?|credits?|transactions)):?$/i;
 const OPENING_LABEL = /^(?:(?:statement )?opening balance|opening bal|previous balance|(?:balance |bal )?brought forward|balance b\/f)\s*:?$/i;
 const CLOSING_LABEL = /^(?:closing balance|(?:balance )?carried forward)\s*:?$/i;
 const AVAILABLE_LABEL = /^available (?:balance|funds)\s*:?$/i;
-const SHORT_FORWARD = /^(?:(?:balance )?c\/f|b\/f)$/i;
+export const SHORT_FORWARD = /^(?:(?:balance )?c\/f|b\/f)$/i;
 const TEXT_NAME = /^(?:description.*|narrative|details|.*ref(?:erence)?(?: no| number)?)?$/i;
 
 const refuse = (what: string): never => { throw new StatementNotImportableError(`${what} ${AGAIN}`); };
@@ -50,19 +50,19 @@ const refuseNoAmount = (line: number): never => {
   throw new StatementNotImportableError(`Line ${line} has a date and a description but no amount. If it is not a transaction,`
     + ' delete that line from the file and import it again. Otherwise export the statement from your bank again.');
 };
-const bare = (cell = '') => {
+export const bare = (cell = '') => {
   if (cell.length > LONGEST_FIGURE) return cell;
   const text = cell.replace(/^["']|["']$/g, '').trim();
   return text === '-' ? '' : dropResidue(text);
 };
-const fitsFigure = (text: string, pattern: RegExp) => text.length <= LONGEST_FIGURE && pattern.test(text);
+export const fitsFigure = (text: string, pattern: RegExp) => text.length <= LONGEST_FIGURE && pattern.test(text);
 const tooFine = (text: string) => /[1-9]/.test(DECIMALS.exec(text)?.[1]?.slice(2) ?? '');
 const quoted = (text: string) => `"${text.slice(0, 30)}"`;
-const labelOf = (text: string) => (OPENING_LABEL.test(text) ? 'opening' : CLOSING_LABEL.test(text) ? 'closing'
+export const labelOf = (text: string) => (OPENING_LABEL.test(text) ? 'opening' : CLOSING_LABEL.test(text) ? 'closing'
   : AVAILABLE_LABEL.test(text) ? 'available' : undefined);
 
 /** The column whose header names it as a running balance; null when there is none, or the layout reads another one. */
-function balanceColumn(read: CsvRead): number | null {
+export function balanceColumn(read: CsvRead): number | null {
   const header = read.lines[read.header] ?? [];
   const running = (i: number) => isRunningBalanceName(header[i] ?? '');
   if (read.positional) return read.balanceColumn !== null && running(read.balanceColumn) ? read.balanceColumn : null;
