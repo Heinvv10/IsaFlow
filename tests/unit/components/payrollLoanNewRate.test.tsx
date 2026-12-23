@@ -63,6 +63,12 @@ describe('New payroll loan rate', () => {
     expect(h.posted).toHaveLength(0);
   });
 
+  it('the preview says what is wrong with a rate of 201, not that the principal or term is missing', async () => {
+    await fillForm('201');
+    expect(screen.queryByText('Fill principal + term to preview.')).toBeNull();
+    expect(screen.getByTestId('preview-empty').textContent).toContain('from 0 to 200');
+  });
+
   it('interest free: the rate is disabled and 0 is posted, even after a rate was typed', async () => {
     const c = await fillForm('15');
     fireEvent.change(c.querySelectorAll('select')[1]!, { target: { value: 'interest_free' } });

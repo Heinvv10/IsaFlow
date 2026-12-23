@@ -211,7 +211,7 @@ export default function NewLoanPage() {
               Schedule preview {schedule.length > 0 && <span className="text-[var(--ff-text-secondary)] font-normal">({schedule.length} periods, total {formatCurrency(schedule.reduce<number>((s: number, r) => s + r.installment, 0))})</span>}
             </div>
             {schedule.length === 0 ? (
-              <div className="p-6 text-center text-sm text-[var(--ff-text-secondary)]">Fill principal + term to preview.</div>
+              <div data-testid="preview-empty" className="p-6 text-center text-sm text-[var(--ff-text-secondary)]">{rate.ok ? 'Fill principal + term to preview.' : rate.error}</div>
             ) : (
               <div className="max-h-[28rem] overflow-auto max-lg:max-h-none">
                 <table className="w-full text-sm table-cards">
