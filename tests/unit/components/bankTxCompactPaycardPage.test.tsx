@@ -64,14 +64,15 @@ afterEach(() => { cleanup(); });
 const label = rowLabel(TXS[0]!);
 const notesHeader = () => screen.getByRole('columnheader', { name: 'Notes' });
 const compactButton = () => screen.getByRole('button', { name: 'Compact view' });
-const pick = (combo: string, option: string) => {
+/** Opens a row's dropdown and chooses; waits for the option, whose list may still be loading. */
+const pick = async (combo: string, option: string) => {
   fireEvent.click(screen.getByRole('combobox', { name: `${combo}, ${label}` }));
-  fireEvent.click(within(screen.getByRole('listbox')).getByRole('option', { name: option }));
+  fireEvent.click(await within(screen.getByRole('listbox')).findByRole('option', { name: option }));
 };
-/** The row is drawn and every reference list the dropdowns read has arrived. */
+/** The row is drawn, with its dimension dropdowns (the company setting has arrived). */
 async function ready() {
   await screen.findByRole('combobox', { name: `Cost centre 1, ${label}` });
-  await waitFor(() => expect(vi.mocked(apiFetch).mock.calls.some(c => String(c[0]).includes('business-units'))).toBe(true));
+  await screen.findByRole('combobox', { name: `Business unit, ${label}` });
 }
 
 describe('compact view by account kind', () => {
@@ -106,9 +107,9 @@ describe('saving from the compact view goes through the existing API', () => {
   it('a CC1 and an account change are saved per row, then Accept posts that row with them', async () => {
     render(<BankTransactionsPage />);
     await ready();
-    await waitFor(() => { pick('Cost centre 1', 'FNOVF Velocity North'); expect(posted().length).toBeGreaterThan(0); });
-    expect(posted().at(-1)).toEqual({ action: 'save_dimensions', bankTransactionId: 't1', cc1Id: 'cc1a', cc2Id: null, buId: null });
-    pick('Business unit', 'Gauteng');
+    await pick('Cost centre 1', 'FNOVF Velocity North');
+    await waitFor(() => expect(posted().at(-1)).toEqual({ action: 'save_dimensions', bankTransactionId: 't1', cc1Id: 'cc1a', cc2Id: null, buId: null }));
+    await pick('Business unit', 'Gauteng');
     await waitFor(() => expect(posted().at(-1)).toEqual({ action: 'save_dimensions', bankTransactionId: 't1', cc1Id: 'cc1a', cc2Id: null, buId: 'bu1' }));
     fireEvent.click(screen.getByRole('button', { name: `Unallocated. Choose account, ${label}` }));
     fireEvent.click(await screen.findByRole('button', { name: /^6200\s*Fuel$/ }));
