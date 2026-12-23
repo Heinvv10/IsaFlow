@@ -130,8 +130,11 @@ behaves exactly as before.
 7. Stock never goes negative. A movement is refused when it would take the item's running balance in that warehouse below zero on its
    own date or any later date. This also applies to cancelling a receipt whose stock has since been issued, and to back-dated rows.
    Back-dating is otherwise allowed in C1. A future date is refused.
-8. Locks: a caller's own locks first (PO, then its lines), then the item rows `FOR UPDATE` in id order, under the 5 s row-lock budget.
-   Item rows are locked before any balance is read.
+8. Locks: a caller's own locks first (PO, then its lines), then the item rows `FOR NO KEY UPDATE` in id order, under the 5 s row-lock
+   budget. Item rows are locked before any balance is read. Not `FOR UPDATE` (amended 2026-12-23): it conflicts with the `FOR KEY
+   SHARE` lock that every document line naming the item takes through its foreign key, so a receipt of items A and B could deadlock
+   with an invoice naming B then A. `FOR NO KEY UPDATE` still makes two stock writers of one item wait for each other. To keep it,
+   the ledger's own UPDATE of `items` names no key column, and `items` has no `BEFORE UPDATE` row trigger.
 9. Each company has its own warehouses. The seeded rows with no company are never used or returned. A company's default warehouse is
    created the first time one is needed.
 

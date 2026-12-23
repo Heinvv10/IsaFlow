@@ -12,6 +12,9 @@ import { waitUntilBlocked } from './helpers/lockWait';
 import { dropStock, move, movementsOf, moves, onHand, seedItemPo, seedStockItem, type Move } from './helpers/stockWorld';
 import { ensureDefaultWarehouse, prepareStock, prepareStockReversal, writeStock } from '@/modules/accounting/services/items/stockLedgerService';
 import { mergeEntities } from '@/modules/accounting/services/core/duplicateMergeService';
+import { receiveGoods } from '@/modules/accounting/services/ap/goodsReceivedService';
+import { updateItem } from '@/modules/accounting/services/items/itemService';
+import { applyItemPlan } from '@/modules/accounting/services/items/itemUpsertService';
 import { createGoodsReceivedTool as create } from '@/lib/mcp/tools/writeCreateGoodsReceived';
 import { updateItemTool } from '@/lib/mcp/tools/itemWriteTools';
 
@@ -135,5 +138,75 @@ describe('stock races', () => {
     await a.commit();
     expect((await merging).err).toMatchObject({ code: 'ITEM_STOCK_REFUSED' });
     await b.rollback();
+  });
+
+  describe('a document line naming the items (its foreign key holds them FOR KEY SHARE)', () => {
+    /** An open transaction of another document: `add(item)` writes a line naming it. */
+    async function document(items: number) {
+      const po = await seedItemPo(pool, f, Array.from({ length: items }, () => null));
+      const req = await openRequest(pool, f, f.owner);
+      return { req, add: (itemId: string, line: number) => req.client.query('UPDATE po_items SET item_id = $2 WHERE id = $1', [po.items[line], itemId]) };
+    }
+
+    it('a receipt of A then B and an open document naming B then A both complete', async () => {
+      const [a, b] = [await seedStockItem(pool, f), await seedStockItem(pool, f)].sort() as [string, string];
+      const po = await seedItemPo(pool, f, [a, b]);
+      const doc = await document(2);
+      const rec = await openRequest(pool, f, f.owner);
+      await doc.add(b, 0);
+      const receiving = settle(rec.run(() => receiveGoods(f.co, {
+        purchaseOrderId: po.po, receivedDate: '2026-06-20', items: po.items.map((poItemId) => ({ poItemId, quantityReceived: 1 })),
+      }, f.owner)));
+      // Written (the lock modes agree) or stuck behind the document, already holding A: either way the document now names A.
+      await Promise.race([receiving, waitUntilBlocked(pool, rec.pid).catch(() => undefined)]);
+      const naming = settle(doc.add(a, 1));
+      expect({ receipt: (await receiving).err, document: (await naming).err }).toEqual({ receipt: undefined, document: undefined });
+      await rec.commit();
+      await doc.req.commit();
+      expect([await onHand(pool, a), await onHand(pool, b)]).toEqual(['1', '1']);
+    }, 20_000);
+
+    it('an item edit that keeps the code does not wait for it (no BEFORE UPDATE trigger on items)', async () => {
+      const item = await seedStockItem(pool, f);
+      const doc = await document(1);
+      const edit = await openRequest(pool, f, f.owner);
+      try {
+        await doc.add(item, 0);
+        await edit.client.query("SET LOCAL lock_timeout = '1s'");
+        expect((await settle(edit.run(() => updateItem(f.co, { id: item, description: 'edited' })))).err).toBeUndefined();
+      } finally { await edit.rollback(); await doc.req.rollback(); }
+    });
+  });
+
+  describe('what changed while the lock was waited for is read from the locked row', () => {
+    /** Runs `fn` in a request that blocks on `item` while `change` is uncommitted, then lets `change` commit. */
+    async function behind<T>(item: string, change: string, fn: () => Promise<T>) {
+      const [holder, b] = [await pool.connect(), await openRequest(pool, f, f.owner)];
+      try {
+        await holder.query('BEGIN');
+        await holder.query(`UPDATE items SET ${change} WHERE id = $1`, [item]);
+        const waiting = settle(b.run(fn));
+        await waitUntilBlocked(pool, b.pid);
+        await holder.query('COMMIT');
+        return await waiting;
+      } finally { await holder.query('ROLLBACK'); holder.release(); await b.rollback(); }
+    }
+
+    it('tracking turned off: the receipt writes no movement', async () => {
+      const item = await seedStockItem(pool, f);
+      expect(await behind(item, 'inventory_tracked = false', () => prepareStock(f.co, moves([receiveInto(item, 1)])))).toEqual({ value: null, err: undefined });
+    });
+
+    it('tracking turned on: the quantity edit is refused', async () => {
+      const item = await seedStockItem(pool, f, false);
+      expect((await behind(item, 'inventory_tracked = true', () => updateItem(f.co, { id: item, current_qty: 9 }))).err).toMatchObject({ field: 'current_qty' });
+    });
+
+    it('deleted: the merge and the item update are refused', async () => {
+      const [keep, dup] = [await seedStockItem(pool, f), await seedStockItem(pool, f)];
+      expect((await behind(keep, 'deleted_at = now()', () => mergeEntities(f.co, 'item', keep, dup, f.owner, {} as never))).err?.message).toContain('not found');
+      const plan = [{ index: 0, outcome: 'updated', itemId: dup, code: 'x', changed: ['description'], values: { description: 'y' } }] as unknown as Parameters<typeof applyItemPlan>[1];
+      expect((await behind(dup, 'deleted_at = now()', () => applyItemPlan(f.co, plan))).err).toMatchObject({ code: 'item_deleted' });
+    });
   });
 });

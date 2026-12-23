@@ -24,6 +24,7 @@ import {
   type CreateItemInput,
   type UpdateItemInput,
 } from '@/modules/accounting/services/items/itemService';
+import { isUuidParam } from '@/lib/validation';
 import { ItemStockRefusal } from '@/modules/accounting/services/items/itemStockGuards';
 import { expandBundle } from '@/modules/accounting/services/items/itemBundleService';
 
@@ -126,10 +127,11 @@ async function handler(req: CompanyAuthedRequest, res: NextApiResponse) {
   /* ------------------------------------------------------------------ */
   if (req.method === 'PUT') {
     const body = req.body as Record<string, unknown>;
-    const id = String(body.id || '');
+    const id = body.id;
     if (!id) {
       return apiResponse.validationError(res, { id: 'Item id is required' });
     }
+    if (!isUuidParam(id)) return apiResponse.validationError(res, { id: 'Item id must be a UUID' });
 
     const exists = await itemExists(companyId, id);
     if (!exists) return apiResponse.notFound(res, 'Item', id);
@@ -189,10 +191,11 @@ async function handler(req: CompanyAuthedRequest, res: NextApiResponse) {
   /* ------------------------------------------------------------------ */
   if (req.method === 'DELETE') {
     const body = req.body as Record<string, unknown>;
-    const id = String(body.id || '');
+    const id = body.id;
     if (!id) {
       return apiResponse.validationError(res, { id: 'Item id is required' });
     }
+    if (!isUuidParam(id)) return apiResponse.validationError(res, { id: 'Item id must be a UUID' });
 
     const exists = await itemExists(companyId, id);
     if (!exists) return apiResponse.notFound(res, 'Item', id);

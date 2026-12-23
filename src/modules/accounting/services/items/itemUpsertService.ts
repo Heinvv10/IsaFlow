@@ -11,7 +11,7 @@ import { sql, withSavepoint } from '@/lib/neon';
 import type { DbRow } from '@/lib/neon';
 import { log } from '@/lib/logger';
 import { loadUpsertContext } from './itemUpsertContext';
-import { lockStockItems, syncItemQuantities } from './stockLedgerService';
+import { lockStockItems } from './stockLedgerService';
 import { planItemRows, type ItemPlan, type PlanInputRow, type PlannedItemRow } from './itemUpsertPlan';
 
 /** `dryRun` plans without row locks on the accounts it inspects (a preview must not queue behind, or block, an account merge). */
@@ -106,7 +106,12 @@ export async function applyItemPlan(companyId: string, planned: PlannedItemRow[]
   const ids = new Map<number, string>();
   await withSavepoint('items_apply', async () => {
     // Every item it will update, in id order, as the stock ledger locks them: two writers of the same items never wait on each other.
-    await lockStockItems(companyId, planned.flatMap((p) => (p.outcome === 'updated' ? [p.itemId as string] : [])), { trackedOnly: false });
+    // The plan read them before the lock, so an item deleted since is refused here.
+    const updates = planned.filter((p) => p.outcome === 'updated');
+    const locked = await lockStockItems(companyId, updates.map((p) => p.itemId as string), { trackedOnly: false });
+    updates.forEach((p, i) => {
+      if (!locked[i] || locked[i]!.deleted) throw new ItemWriteConflict(p.index, 'item_deleted', 'this item was deleted while the batch was running');
+    });
     for (const p of planned) {
       try {
         if (p.outcome === 'created') ids.set(p.index, await insertItem(companyId, p));
@@ -118,9 +123,6 @@ export async function applyItemPlan(companyId: string, planned: PlannedItemRow[]
         throw conflictOf(err, p.index) ?? err;
       }
     }
-    // An item starts being tracked: from here on current_qty is its ledger sum, not what the items API last wrote.
-    const started = planned.flatMap((p) => (p.outcome === 'updated' && p.values.inventory_tracked === true ? [p.itemId as string] : []));
-    if (started.length > 0) await syncItemQuantities(companyId, started);
   });
   log.info('Items written', { companyId, rows: planned.length, written: ids.size }, 'accounting');
   return ids;

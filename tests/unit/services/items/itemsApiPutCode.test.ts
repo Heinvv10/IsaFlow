@@ -20,7 +20,7 @@ vi.mock('@/modules/accounting/services/items/itemService', () => ({
 
 import { ItemStockRefusal } from '@/modules/accounting/services/items/itemStockGuards';
 import { MAX_CODE_LENGTH } from '@/modules/accounting/services/items/itemCatalogTypes';
-import { checkCodeDuplicate, createItem, updateItem } from '@/modules/accounting/services/items/itemService';
+import { checkCodeDuplicate, createItem, itemExists, updateItem } from '@/modules/accounting/services/items/itemService';
 // eslint-disable-next-line @typescript-eslint/ban-ts-comment
 // @ts-ignore — pages/ is outside src/ so the @/ alias won't resolve; relative path needed
 import route from '../../../../pages/api/accounting/items';
@@ -59,6 +59,18 @@ describe('items PUT code', () => {
     expect(JSON.stringify(res.body)).toContain('"current_qty":"tracked"');
     vi.mocked(updateItem).mockRejectedValueOnce(new Error('boom'));
     await expect(put({ id: ID, current_qty: 5 })).rejects.toThrow('boom');
+  });
+
+  it('refuses an id that is not a canonical uuid on PUT and DELETE, before any query', async () => {
+    for (const id of [`{${ID}}`, ID.replace(/-/g, ''), [ID], 'x']) {
+      for (const method of ['PUT', 'DELETE']) {
+        const res = await call(method, { id, current_qty: 5 });
+        expect(res.statusCode, `${method} ${String(id)}`).toBe(422);
+        expect(JSON.stringify(res.body)).toContain('Item id must be a UUID');
+      }
+    }
+    expect(itemExists).not.toHaveBeenCalled();
+    expect(updateItem).not.toHaveBeenCalled();
   });
 
   it('refuses a blank code and writes nothing', async () => {

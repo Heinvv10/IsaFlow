@@ -22,6 +22,16 @@ describe('movement types', () => {
   });
 });
 
+describe('the database\'s own sum (items_current_qty_is_stock)', () => {
+  it('signs every movement type as the ledger does', () => {
+    const newest = sourceFiles().filter((f) => f.file.startsWith('scripts/migrations/sql/') && f.text.includes('FUNCTION public.items_current_qty_is_stock()'))
+      .sort((a, b) => a.file.localeCompare(b.file, 'en', { numeric: true })).at(-1)!;
+    const signed = (then: string) => newest.text.match(new RegExp(`WHEN sm\\.movement_type IN \\(([^)]*)\\) THEN ${then}sm\\.quantity`))![1]!.match(/[a-z_]+/g)!.sort();
+    expect(signed('')).toEqual([...INBOUND_MOVEMENT_TYPES].sort());
+    expect(signed('-')).toEqual([...OUTBOUND_MOVEMENT_TYPES].sort());
+  });
+});
+
 describe('items.current_qty', () => {
   it('is written by the stock ledger and the items API service only (rule 1; the service refuses it for a tracked item)', () => {
     const writes = sourceFiles().filter((f) => !f.file.startsWith('scripts/migrations/')

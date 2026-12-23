@@ -5,7 +5,7 @@
  */
 import { sql } from '@/lib/neon';
 import type { DbRow } from '@/lib/neon';
-import { RowLockTimeoutError, withRowLockBudget } from '../core/rowLockBudget';
+import { ROW_LOCK_BUDGET_MS, RowLockTimeoutError, withRowLockBudget } from '../core/rowLockBudget';
 import { lockStockItems } from './stockLedgerService';
 
 /** The refused field and why; the routes answer a 4xx with it. */
@@ -23,7 +23,8 @@ export class ItemStockRefusal extends Error {
  */
 export async function assertItemStockEdit(companyId: string, itemId: string, edit: { currentQty: boolean; toService: boolean }): Promise<void> {
   if (!edit.currentQty && !edit.toService) return;
-  if (!(await lockStockItems(companyId, [itemId], { trackedOnly: true })).has(itemId.toLowerCase())) return;
+  const [item] = await lockStockItems(companyId, [itemId], { trackedOnly: false });
+  if (!item?.tracked) return;
   if (edit.currentQty) {
     throw new ItemStockRefusal('current_qty', 'This item is tracked: its quantity on hand comes from its stock movements and cannot be set here');
   }
@@ -34,22 +35,23 @@ export async function assertItemStockEdit(companyId: string, itemId: string, edi
 /**
  * An item's stock rows are never moved to another item (append-only), so the duplicate of a merge may have none; the item that has
  * them is the one to keep. Locks as a receipt does, lines then items: the PO lines naming the duplicate, then both items FOR NO KEY
- * UPDATE (enough to hold off the ledger's FOR UPDATE, without blocking a document line's foreign key).
+ * UPDATE (`lockStockItems`: two of those exclude each other, and neither blocks a document line's foreign key). Both items must still
+ * be there, undeleted, once they are locked: another merge or a delete may have committed while this waited.
  */
 export async function assertItemMergeKeepsStock(companyId: string, primaryId: string, duplicateId: string): Promise<void> {
-  await withRowLockBudget(async () => {
-    await sql`
+  const deadline = Date.now() + ROW_LOCK_BUDGET_MS;
+  await withRowLockBudget(async () => sql`
       SELECT pi.id FROM po_items pi JOIN purchase_orders po ON po.id = pi.purchase_order_id
-       WHERE po.company_id = ${companyId}::uuid AND pi.item_id = ${duplicateId}::uuid ORDER BY pi.id FOR UPDATE OF pi`;
-    await sql`
-      SELECT id FROM items WHERE company_id = ${companyId}::uuid AND id = ANY(${[primaryId, duplicateId]}::uuid[]) ORDER BY id FOR NO KEY UPDATE`;
-  }, () => new RowLockTimeoutError('An item being merged'));
-  const has = new Set(((await sql`
-    SELECT DISTINCT item_id::text AS item_id FROM stock_movements
-     WHERE company_id = ${companyId}::uuid AND product_id IS NULL AND item_id = ANY(${[primaryId, duplicateId]}::uuid[])
-  `) as DbRow[]).map((r) => String(r.item_id)));
-  if (!has.has(duplicateId.toLowerCase())) return;
-  throw new ItemStockRefusal('duplicateId', has.has(primaryId.toLowerCase())
+       WHERE po.company_id = ${companyId}::uuid AND pi.item_id = ${duplicateId}::uuid ORDER BY pi.id FOR UPDATE OF pi`,
+  () => new RowLockTimeoutError('A purchase order line of an item being merged'), { deadline });
+  const items = await lockStockItems(companyId, [primaryId, duplicateId], { trackedOnly: false, deadline });
+  if (items.some((i) => !i || i.deleted)) throw new Error('One or both items not found for this company');
+  const has = ((await sql`
+    SELECT EXISTS (SELECT 1 FROM stock_movements WHERE company_id = ${companyId}::uuid AND product_id IS NULL AND item_id = ${primaryId}::uuid) AS kept,
+           EXISTS (SELECT 1 FROM stock_movements WHERE company_id = ${companyId}::uuid AND product_id IS NULL AND item_id = ${duplicateId}::uuid) AS duplicate
+  `) as DbRow[])[0]!;
+  if (!has.duplicate) return;
+  throw new ItemStockRefusal('duplicateId', has.kept
     ? 'Both items have stock movements, so they cannot be merged. Nothing was changed'
     : 'The duplicate has stock movements, which stay with their item. Merge the other way: keep the item that has the stock. Nothing was changed');
 }

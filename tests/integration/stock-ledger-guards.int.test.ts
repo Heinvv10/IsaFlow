@@ -1,29 +1,17 @@
 /**
  * The stock ledger's rules in the service and in the database (Phase C1 slice 1, migration 1069; docs/design/items-inventory-po-mcp.md
  * rules 1-3, 7-9), real PostgreSQL, as app_user: never negative on the day or later, one line one movement, tenant isolation, append-only
- * rows, no cost, and what the item master may no longer do. Fixture route: isaflow_schema_fixture (assertDisposable). Never skips.
+ * rows, no cost. What the item master may no longer do: stock-ledger-item-master.int.test.ts. Fixture route: isaflow_schema_fixture (assertDisposable). Never skips.
  */
 import { readFileSync } from 'node:fs';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { Pool, type PoolClient } from 'pg';
 import { assertDisposable } from './mfa-impersonation-postgres.helpers';
-import { callRoute, dropBillFixture, openRequest, seedBillFixture, type BillFixture } from './helpers/budgetBillFixture';
-import { callTool, dropGrnExtras, dropMaintExtras } from './helpers/grnHarness';
+import { dropBillFixture, openRequest, seedBillFixture, type BillFixture } from './helpers/budgetBillFixture';
+import { dropGrnExtras, dropMaintExtras } from './helpers/grnHarness';
 import { outcome } from './helpers/lockWait';
-import { dropStock, move, movementsOf, moves, onHand, seedItemPo, seedStockItem, seedWarehouse } from './helpers/stockWorld';
+import { dropStock, move, movementsOf, moves, onHand, seedStockItem, seedWarehouse } from './helpers/stockWorld';
 import { prepareStock, prepareStockReversal, writeStock } from '@/modules/accounting/services/items/stockLedgerService';
-import { updateItem } from '@/modules/accounting/services/items/itemService';
-import { mergeEntities } from '@/modules/accounting/services/core/duplicateMergeService';
-import { purgeExpiredDeletes } from '@/modules/accounting/services/core/softDeletePurge';
-import { getStockValuation } from '@/modules/accounting/services/items/stockValuationService';
-import { WIPE_STEPS, deleteSql } from '../../scripts/lib/demoReseed/wipePlan';
-import { updateItemTool } from '@/lib/mcp/tools/itemWriteTools';
-// eslint-disable-next-line @typescript-eslint/ban-ts-comment
-// @ts-ignore -- pages/ is outside the src alias
-import itemsRoute from '../../pages/api/accounting/items';
-// eslint-disable-next-line @typescript-eslint/ban-ts-comment
-// @ts-ignore -- pages/ is outside the src alias
-import mergeRoute from '../../pages/api/accounting/duplicates-merge';
 
 assertDisposable();
 const MIGRATION = readFileSync('scripts/migrations/sql/1069_stock_ledger_item_rows.sql', 'utf8');
@@ -188,94 +176,6 @@ describe('the database refuses, as app_user', () => {
       expect(p, role).toEqual({ d: false, u: false });
     }
     expect((await pool.query('SELECT * FROM public.app_service_policy_drift()')).rows).toEqual([]);
-  });
-});
-
-describe('the item master', () => {
-  const put = (body: Record<string, unknown>) => callRoute(itemsRoute, f, f.owner, '/api/accounting/items', { id: item, ...body }, { method: 'PUT' });
-  const isTracked = async () => (await pool.query('SELECT inventory_tracked FROM items WHERE id = $1', [item])).rows[0].inventory_tracked;
-
-  it('PUT current_qty is refused for a tracked item, with nothing else of the edit written, and still set on an untracked one', async () => {
-    await move(pool, f, [inn(5, '2026-06-01')]);
-    const refused = await put({ current_qty: 99, description: 'changed' });
-    expect(refused.statusCode).toBe(422);
-    expect(JSON.stringify(refused.body)).toContain('cannot be set here');
-    expect((await pool.query('SELECT description, trim_scale(current_qty)::text AS q FROM items WHERE id = $1', [item])).rows[0]).toMatchObject({ q: '5', description: expect.not.stringMatching('changed') });
-    expect((await put({ description: 'renamed' })).statusCode).toBe(200);
-    const plain = await seedStockItem(pool, f, false);
-    expect((await put({ id: plain, current_qty: 7 })).statusCode).toBe(200);
-    expect(await onHand(pool, plain)).toBe('7');
-  });
-
-  it('tracking stays on once there are movements: REST service, MCP update_item, a raw UPDATE; without movements it goes off', async () => {
-    await move(pool, f, [inn(5, '2026-06-01')]);
-    expect((await put({ item_type: 'service' })).statusCode).toBe(422);
-    for (const patch of [{ inventory_tracked: false }, { inventory_tracked: false, item_type: 'service' }]) {
-      for (const dry_run of [true, false]) {
-        const r = await callTool(pool, f, updateItemTool, { item_id: item, ...patch, dry_run }, { scopes: ['write:items'] });
-        expect(r.isError, r.text).toBe(true);
-        expect(r.text).toContain('has_stock_movements');
-      }
-    }
-    expect(await asApp(f, (c) => c.query('UPDATE items SET inventory_tracked = false WHERE id = $1', [item]))).toBe('23514:items_keep_tracking_with_stock');
-    expect(await isTracked()).toBe(true);
-    item = await seedStockItem(pool, f);
-    expect((await put({ item_type: 'service' })).statusCode).toBe(200);
-    expect(await isTracked()).toBe(false);
-  });
-
-  it('turning tracking on makes current_qty the ledger\'s sum, not what the items API last wrote', async () => {
-    item = await seedStockItem(pool, f, false);
-    await pool.query('UPDATE items SET current_qty = 12 WHERE id = $1', [item]);
-    const r = await callTool(pool, f, updateItemTool, { item_id: item, inventory_tracked: true }, { scopes: ['write:items'] });
-    expect(r.isError, r.text).toBe(false);
-    expect(await onHand(pool, item)).toBe('0');
-  });
-
-  it('a merge is refused when the duplicate has stock rows, before anything moves; the other way round it goes through', async () => {
-    const dup = await seedStockItem(pool, f);
-    const po = await seedItemPo(pool, f, [dup]);
-    await move(pool, f, [inn(5, '2026-06-01', { itemId: dup })]);
-    const merge = (primaryId: string, duplicateId: string) => callRoute(mergeRoute, f, f.owner, '/api/accounting/duplicates-merge', { entityType: 'item', primaryId, duplicateId });
-    const refused = await merge(item, dup);
-    expect(refused.statusCode).toBe(400);
-    expect(JSON.stringify(refused.body)).toContain('Merge the other way');
-    expect((await pool.query('SELECT item_id FROM po_items WHERE id = $1', [po.items[0]])).rows[0].item_id).toBe(dup);
-    expect((await merge(dup, item)).statusCode).toBe(200);
-    expect(await onHand(pool, dup)).toBe('5');
-    item = await seedStockItem(pool, f);
-    await move(pool, f, [inn(1, '2026-06-01')]);
-    expect(JSON.stringify((await merge(item, dup)).body)).toContain('Both items have stock movements');
-  });
-
-  it('the purge keeps a deleted item that has stock rows; the stock valuation does not count them; the demo wipe removes them', async () => {
-    await move(pool, f, [inn(5, '2026-06-01')]);
-    await move(pool, f, [out(1, '2026-06-02')]);
-    const v = await (async () => { const req = await openRequest(pool, f, f.owner); try { return await req.run(() => getStockValuation(f.co, '2026-12-31')); } finally { await req.rollback(); } })();
-    expect(v).toMatchObject({ rows: [], totalQuantity: 0, disclosures: [] });
-    await pool.query("UPDATE items SET deleted_at = now() - interval '1 hour' WHERE id = $1", [item]);
-    const req = await openRequest(pool, f, f.owner);
-    await req.run(() => purgeExpiredDeletes(f.co));
-    await req.commit();
-    expect((await pool.query('SELECT 1 FROM items WHERE id = $1', [item])).rowCount).toBe(1);
-    const c = await pool.connect();
-    try {
-      await c.query('BEGIN');
-      const doc = (await c.query("SELECT id FROM stock_movements WHERE item_id = $1 AND movement_type = 'grn'", [item])).rows[0].id;
-      expect(doc).toBeTruthy();
-      await c.query(deleteSql(WIPE_STEPS.find((s) => s.table === 'stock_movements')!), [f.co]);
-      expect((await c.query('SELECT count(*)::int AS n FROM stock_movements WHERE company_id = $1', [f.co])).rows[0].n).toBe(0);
-    } finally { await c.query('ROLLBACK'); c.release(); }
-  });
-
-  it('updateItem and mergeEntities refuse by themselves, whoever calls them', async () => {
-    await move(pool, f, [inn(5, '2026-06-01')]);
-    const other = await seedStockItem(pool, f);
-    const req = await openRequest(pool, f, f.owner);
-    try {
-      await expect(req.run(() => updateItem(f.co, { id: item, current_qty: 1 }))).rejects.toMatchObject({ field: 'current_qty' });
-      await expect(req.run(() => mergeEntities(f.co, 'item', other, item, f.owner, {} as never))).rejects.toMatchObject({ field: 'duplicateId' });
-    } finally { await req.rollback(); }
   });
 });
 

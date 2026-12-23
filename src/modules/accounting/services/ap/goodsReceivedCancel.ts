@@ -25,7 +25,7 @@
  * leave an item below zero on that day or a later one (its stock has since been issued) is refused: insufficient_stock, naming the
  * items. A receipt taken before its items were tracked wrote no movement, so its cancel reverses none.
  *
- * Locks: the PO row FOR UPDATE -> its po_items FOR UPDATE -> the items it put into stock FOR UPDATE -> (in the function) the note FOR UPDATE, every wait under ONE row-lock
+ * Locks: the PO row FOR UPDATE -> its po_items FOR UPDATE -> the items it put into stock FOR NO KEY UPDATE -> (in the function) the note FOR UPDATE, every wait under ONE row-lock
  * budget (5 s, `withRowLockBudget`: PURCHASE_ORDER_LOCK_TIMEOUT for the PO rows, ROW_LOCK_TIMEOUT for the note; typed, retryable,
  * nothing written). NO number lock 620 (merge-gate finding 5): the cancel assigns no number, and it only ever frees an external
  * reference (live -> cancelled), so a create's check under 620 reads a note it cannot be wrong about, with the partial unique index

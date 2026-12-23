@@ -3,7 +3,7 @@
  * quantities only, posts nothing; rules in docs/design/items-inventory-po-mcp.md "Phase C ruling and split", schema in migration 1069).
  *
  * Two steps, because withAuth commits a 4xx, so every refusal must come before the caller's first write:
- *   1. `prepareStock` / `prepareStockReversal`: lock the item rows FOR UPDATE in id order (5 s row-lock budget), then judge. Writes
+ *   1. `prepareStock` / `prepareStockReversal`: lock the item rows FOR NO KEY UPDATE in id order (5 s row-lock budget), then judge. Writes
  *      nothing. The caller holds its own locks first (a receipt: the PO, then its lines).
  *   2. `writeStock`: insert the rows and refresh `current_qty`. Same transaction, so the locks still hold.
  *
@@ -59,20 +59,32 @@ export class PreparedStock {
   static checked(companyId: string, movements: readonly StockMovement[]): PreparedStock { return new PreparedStock(companyId, movements); }
 }
 
+/** An item as its locked row says it is; `id` is the database's spelling. */
+export interface LockedItem { id: string; tracked: boolean; deleted: boolean }
+
 /**
- * Lock the company's items among `itemIds` FOR UPDATE in id order and return the ids locked. `trackedOnly` leaves untracked items
- * alone: not locked, not returned. An item whose tracking is switched while this waits is judged as it is once the lock is held.
+ * Lock the company's items among `itemIds` in id order. Answers position by position: the item `itemIds[i]` names, or null when it is
+ * none of this company's. PostgreSQL does the matching, because it reads spellings of a uuid (`{...}`, no hyphens) that text comparison
+ * misses: never look a caller's id up in what this returns. `trackedOnly` leaves untracked items alone (null, not locked).
+ *
+ * After a wait every column is the locked row's, the tracking filter included: PostgreSQL re-reads it once the lock is held.
+ *
+ * FOR NO KEY UPDATE, not FOR UPDATE: a document line naming an item holds its row FOR KEY SHARE through the foreign key, which only
+ * FOR UPDATE conflicts with, and a line naming the same items in the other order would then deadlock with a receipt. For the same
+ * reason the ledger's UPDATE of items sets current_qty alone, and the triggers on items are AFTER triggers (migration 1069).
  */
 export async function lockStockItems(
   companyId: string, itemIds: readonly string[], opts: { trackedOnly: boolean; deadline?: number },
-): Promise<Set<string>> {
-  if (itemIds.length === 0) return new Set();
+): Promise<Array<LockedItem | null>> {
+  if (itemIds.length === 0) return [];
   const rows = await withRowLockBudget(async () => (await sql`
-    SELECT id::text AS id FROM items
-     WHERE company_id = ${companyId}::uuid AND id = ANY(${[...new Set(itemIds)]}::uuid[]) AND (inventory_tracked OR NOT ${opts.trackedOnly}::boolean)
-     ORDER BY id FOR UPDATE
+    SELECT id::text AS id, inventory_tracked, deleted_at IS NOT NULL AS deleted, array_positions(${[...itemIds]}::uuid[], id) AS places FROM items
+     WHERE company_id = ${companyId}::uuid AND id = ANY(${[...itemIds]}::uuid[]) AND (inventory_tracked OR NOT ${opts.trackedOnly}::boolean)
+     ORDER BY id FOR NO KEY UPDATE
   `) as DbRow[], () => new RowLockTimeoutError('A stock item'), { deadline: opts.deadline });
-  return new Set(rows.map((r) => String(r.id)));
+  const locked: Array<LockedItem | null> = itemIds.map(() => null);
+  for (const r of rows) for (const place of r.places as number[]) locked[place - 1] = { id: String(r.id), tracked: r.inventory_tracked === true, deleted: r.deleted === true };
+  return locked;
 }
 
 /** The company's warehouse with this id, active. Another company's, a seeded one with no company, or none at all is refused alike. */
@@ -158,8 +170,8 @@ async function judged(companyId: string, movements: readonly StockMovement[]): P
  * when none is left. Every named warehouse must already be the company's (`assertCompanyWarehouse`).
  */
 export async function prepareStock(companyId: string, movements: readonly StockMovement[], opts: { deadline?: number } = {}): Promise<PreparedStock | null> {
-  const tracked = await lockStockItems(companyId, movements.map((m) => m.itemId), { trackedOnly: true, deadline: opts.deadline });
-  const mine = movements.filter((m) => tracked.has(m.itemId));
+  const locked = await lockStockItems(companyId, movements.map((m) => m.itemId), { trackedOnly: true, deadline: opts.deadline });
+  const mine = movements.flatMap((m, i) => { const item = locked[i]; return item ? [{ ...m, itemId: item.id }] : []; });
   if (mine.length === 0) return null;
   const main = mine.some((m) => m.warehouseId === null) ? await defaultWarehouseId(companyId) : null;
   return judged(companyId, mine.map((m) => (m.warehouseId === null ? { ...m, warehouseId: main } : m)));
@@ -200,7 +212,7 @@ export async function prepareStockReversal(companyId: string, source: StockSourc
 }
 
 /** `current_qty` of these items := the signed sum of their item rows, over every warehouse. The caller holds the item locks. */
-export async function syncItemQuantities(companyId: string, itemIds: readonly string[]): Promise<void> {
+async function syncItemQuantities(companyId: string, itemIds: readonly string[]): Promise<void> {
   await sql`
     UPDATE items i SET current_qty = COALESCE((
       SELECT sum(CASE WHEN sm.movement_type = ANY(${INBOUND}::text[]) THEN sm.quantity WHEN sm.movement_type = ANY(${OUTBOUND}::text[]) THEN -sm.quantity END)

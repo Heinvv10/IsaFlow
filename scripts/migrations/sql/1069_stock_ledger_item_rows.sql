@@ -27,9 +27,17 @@
 --                           name the duplicate (duplicateMergeService). Nothing in the app deletes a movement (census 2026-12-23).
 --     stock_movements_item_rows_append_only (BEFORE UPDATE, every role): an item row is never updated, nor a product row made into
 --                           one. No role is exempt, so there is no role test to steer.
---   items_keep_tracking_with_stock (BEFORE UPDATE OF inventory_tracked, item_type): tracking is not turned off on an item that has
---                           stock movements, whichever path writes it. It runs after the row lock is held, so it sees a movement a
+--   items_keep_tracking_with_stock (AFTER UPDATE OF inventory_tracked, item_type): tracking is not turned off on an item that has
+--                           stock movements, whichever path writes it. It runs with the row lock held, so it sees a movement a
 --                           concurrent receipt committed while the update waited.
+--   items_current_qty_is_stock (AFTER INSERT OR UPDATE OF current_qty, inventory_tracked, on a tracked item): current_qty is the signed
+--                           sum of the item's own rows, whoever writes it; any other value is refused. An update that leaves the value
+--                           as it was passes, so an item tracked before this migration with a quantity typed in by hand can still be
+--                           edited (its first stock movement corrects it). Turning tracking on sets the sum, replacing what was typed.
+--                           It guards items only: a movement inserted by raw SQL without refreshing the item is not caught.
+--   Both are AFTER triggers on purpose. With a BEFORE UPDATE row trigger on the table PostgreSQL picks the row lock from the columns
+--                           an UPDATE names, not from the values that change, so every item edit (they all name `code`) would lock
+--                           FOR UPDATE and wait on, or deadlock with, document lines that hold the item FOR KEY SHARE.
 --   warehouses        location_type (warehouse / site / vehicle, default warehouse); one default per company
 --                     (warehouses_company_default_key). The unique code per company (warehouses_company_id_code_key, 244b) and row
 --                     security (tenant_isolation, FORCE) already exist and are not touched. The seeded MAIN row has no company: no
@@ -48,8 +56,11 @@
 --   its item merge UPDATEs item_id only, which app_user keeps; on an item row that UPDATE is refused and the merge rolls back whole.
 --   It cancels a goods received note WITHOUT reversing its stock movements: after a code-only rollback, a note whose movements the new
 --   code wrote must not be cancelled until the new code is back (the stock would stay on hand).
+--   Its item edit names current_qty in every UPDATE and passes while the value is unchanged; a PUT that sends another quantity for a
+--   tracked item is refused with 23514 (a 500 there, nothing written). Its bulk upsert may turn tracking on.
 --
 -- Rollback (down SQL; roll the code back first, and only while there is no item row: they are the stock record):
+--   DROP TRIGGER IF EXISTS items_current_qty_is_stock ON public.items; DROP FUNCTION IF EXISTS public.items_current_qty_is_stock();
 --   DROP TRIGGER IF EXISTS items_keep_tracking_with_stock ON public.items; DROP FUNCTION IF EXISTS public.items_keep_tracking_with_stock();
 --   DROP TRIGGER IF EXISTS stock_movements_item_rows_append_only ON public.stock_movements;
 --   DROP FUNCTION IF EXISTS public.stock_movements_item_rows_append_only();
@@ -206,10 +217,37 @@ BEGIN
   IF EXISTS (SELECT 1 FROM public.stock_movements sm WHERE sm.item_id = NEW.id) THEN
     RAISE EXCEPTION 'an item with stock movements stays tracked' USING ERRCODE = '23514', CONSTRAINT = 'items_keep_tracking_with_stock';
   END IF;
-  RETURN NEW;
+  RETURN NULL;
 END $$;
 REVOKE ALL ON FUNCTION public.items_keep_tracking_with_stock() FROM PUBLIC;
 DROP TRIGGER IF EXISTS items_keep_tracking_with_stock ON public.items;
-CREATE TRIGGER items_keep_tracking_with_stock BEFORE UPDATE OF inventory_tracked, item_type ON public.items
+CREATE TRIGGER items_keep_tracking_with_stock AFTER UPDATE OF inventory_tracked, item_type ON public.items
   FOR EACH ROW WHEN (OLD.inventory_tracked AND NOT NEW.inventory_tracked) EXECUTE FUNCTION public.items_keep_tracking_with_stock();
 ALTER TABLE public.items ENABLE ALWAYS TRIGGER items_keep_tracking_with_stock;
+
+-- ── A tracked item's current_qty is the sum of its stock rows ────────────────────────────────────────────────────
+-- The two type lists are INBOUND_MOVEMENT_TYPES / OUTBOUND_MOVEMENT_TYPES of stockValuationService.ts (stockWritersCensus.test.ts).
+CREATE OR REPLACE FUNCTION public.items_current_qty_is_stock() RETURNS trigger
+LANGUAGE plpgsql SECURITY INVOKER SET search_path = pg_catalog, public, pg_temp AS $$
+DECLARE
+  unchanged boolean := TG_OP = 'UPDATE' AND NEW.current_qty IS NOT DISTINCT FROM OLD.current_qty;
+  on_hand numeric;
+BEGIN
+  IF unchanged AND OLD.inventory_tracked THEN RETURN NULL; END IF;
+  SELECT COALESCE(sum(CASE
+           WHEN sm.movement_type IN ('purchase', 'return_in', 'adjustment_in', 'transfer_in', 'grn', 'issue_reversal') THEN sm.quantity
+           WHEN sm.movement_type IN ('sale', 'return_out', 'adjustment_out', 'transfer_out', 'write_off', 'issue', 'grn_reversal') THEN -sm.quantity END), 0)
+    INTO on_hand FROM public.stock_movements sm WHERE sm.company_id = NEW.company_id AND sm.item_id = NEW.id AND sm.product_id IS NULL;
+  IF NEW.current_qty IS NOT DISTINCT FROM on_hand THEN RETURN NULL; END IF;
+  IF unchanged THEN -- tracking was turned on: from here on the quantity is the ledger's
+    UPDATE public.items SET current_qty = on_hand WHERE id = NEW.id;
+    RETURN NULL;
+  END IF;
+  RAISE EXCEPTION 'the quantity on hand of a tracked item is the sum of its stock movements (%), not %', on_hand, NEW.current_qty
+    USING ERRCODE = '23514', CONSTRAINT = 'items_current_qty_is_stock';
+END $$;
+REVOKE ALL ON FUNCTION public.items_current_qty_is_stock() FROM PUBLIC;
+DROP TRIGGER IF EXISTS items_current_qty_is_stock ON public.items;
+CREATE TRIGGER items_current_qty_is_stock AFTER INSERT OR UPDATE OF current_qty, inventory_tracked ON public.items
+  FOR EACH ROW WHEN (NEW.inventory_tracked) EXECUTE FUNCTION public.items_current_qty_is_stock();
+ALTER TABLE public.items ENABLE ALWAYS TRIGGER items_current_qty_is_stock;
