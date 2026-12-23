@@ -6,12 +6,12 @@ import { buildSchedule, fringeBenefitOf } from '@/modules/accounting/services/pa
 describe('parseLoanRatePercent', () => {
   it.each([
     ['15', 0.15], ['15.5', 0.155], ['15,5', 0.155], [' 15 % ', 0.15], ['0.15', 0.0015], ['7.25', 0.0725],
-    ['0', 0], ['', 0], ['   ', 0], ['200', 2], ['15.', 0.15],
+    ['0', 0], ['', 0], ['   ', 0], ['200', 2], ['15.', 0.15], ['.5', 0.005], [',5', 0.005], ['.25', 0.0025],
   ])('reads %j as the fraction %f', (text, rate) => {
     expect(parseLoanRatePercent(text)).toEqual({ ok: true, rate });
   });
 
-  it.each(['abc', '-1', '-15', '15abc', '1e1', '.', '15.555', '201', '1,000.5', '%'])('refuses %j', (text) => {
+  it.each(['abc', '-1', '-15', '15abc', '1e1', '.', ',', '.555', '.5.5', '15.555', '201', '1,000.5', '%'])('refuses %j', (text) => {
     expect(parseLoanRatePercent(text)).toEqual({ ok: false, error: expect.stringContaining('e.g. 15') });
   });
 });

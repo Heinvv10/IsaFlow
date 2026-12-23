@@ -43,6 +43,7 @@ describe('New payroll loan rate', () => {
     expect(rateBox().placeholder).toBe('e.g. 15');
     expect(rateBox().value).toBe('15');
     expect(firstInterest(c)).toContain('150');
+    expect(screen.queryByText(/For 15%, enter 15/)).toBeNull();
     create();
     await waitFor(() => expect(h.posted).toHaveLength(1));
     expect(h.posted[0]!.annualInterestRate).toBe(0.15);

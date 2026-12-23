@@ -10,7 +10,7 @@ export type LoanRateParse = { ok: true; rate: number } | { ok: false; error: str
 export function parseLoanRatePercent(text: string): LoanRateParse {
   const value = text.trim().replace(/\s*%$/, '').replace(',', '.');
   if (text.trim() === '') return { ok: true, rate: 0 };
-  if (!/^\d+(\.\d{0,2})?$/.test(value) || Number(value) > MAX_PERCENT) {
+  if (!/^(\d+(\.\d{0,2})?|\.\d{1,2})$/.test(value) || Number(value) > MAX_PERCENT) {
     return { ok: false, error: `Enter the annual rate as a percentage from 0 to ${MAX_PERCENT} with at most 2 decimals, e.g. 15` };
   }
   return { ok: true, rate: Math.round(Number(value) * 100) / 10000 };
