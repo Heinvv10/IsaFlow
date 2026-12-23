@@ -5,6 +5,7 @@
  * page then says which invoice that was instead of acting as if something new had been made.
  */
 import { act, cleanup, fireEvent, render, renderHook, screen, within } from '@testing-library/react';
+import { useState } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { apiFetch } from '@/lib/apiFetch';
 import { AuthContext } from '@/contexts/AuthContext';
@@ -161,11 +162,16 @@ describe('which form it is', () => {
     await fill();
     await advance(1_000);
     await create(); // tab A, waiting
-    const theirs = renderHook(() => useLocalInvoiceDraft({ mode: 'local', companyId: 'co-1', userId: 'u-1',
-      snapshot: { form: { clientId: '' } as never, lines: [], taxMode: 'exclusive' } as LocalDraftData, onRestore: () => undefined })).result;
+    // Tab B: opens blank and restores the same draft, so it makes its own key from that form and the same body.
+    const theirs = renderHook(() => {
+      const [snapshot, onRestore] = useState({ form: { clientId: '' }, lines: [], taxMode: 'exclusive' } as unknown as LocalDraftData);
+      return useLocalInvoiceDraft({ mode: 'local', companyId: 'co-1', userId: 'u-1', snapshot, onRestore });
+    }).result;
+    act(() => { theirs.current.restore(); });
     let retry!: ReturnType<typeof theirs.current.sending>;
-    act(() => { retry = theirs.current.sending(sent()[0]!.key); }); // tab B sends the same request,
-    create1(sent()[0]!.key); // which the server saves,
+    act(() => { retry = theirs.current.sending(sent()[0]!.body, 'Client'); }); // sends the same request,
+    expect(retry.key).toBe(sent()[0]!.key);
+    create1(retry.key); // which the server saves,
     act(() => { refuse(); });
     await settle();
     act(() => { retry.settle('unknown'); }); // and whose answer is lost
@@ -173,6 +179,7 @@ describe('which form it is', () => {
     expect(screen.getByText(NOTICE)).toBeTruthy();
     await restore();
     await create();
+    expect(sent().at(-1)).toEqual(sent()[0]);
     expect(made).toBe(1);
   });
 
@@ -207,19 +214,41 @@ describe('which form it is', () => {
     expect(second).toEqual(first);
   });
 
-  it('a draft kept before forms had ids is restored and sends a key', async () => {
+  it.each([
+    ['kept before forms had ids', (data: Record<string, unknown>) => { delete data.formId; }],
+    ['whose stored id is not an id', (data: Record<string, unknown>) => { data.formId = 'not an id'; }],
+  ])('a draft %s is restored and sends a key', async (_which, spoil) => {
     server();
     await open();
     await fill();
     await advance(1_000);
     const stored = JSON.parse(localStorage.getItem(KEY)!) as { data: Record<string, unknown> };
-    delete stored.data.formId;
+    spoil(stored.data);
     localStorage.setItem(KEY, JSON.stringify(stored));
     await reload();
     await restore();
     await create();
     expect(sent()[0]!.key).toMatch(UUID);
     expect(made).toBe(1);
+  });
+
+  it('a new id alone is not an edit: a scan that changes nothing keeps no draft', async () => {
+    server();
+    await open();
+    await press('Scan');
+    await advance(1_000);
+    expect(localStorage.getItem(KEY)).toBeNull();
+  });
+
+  it('a page left open past midnight: the blank form after Save & New is not kept as a draft', async () => {
+    server();
+    await open();
+    await fill();
+    act(() => { vi.setSystemTime(Date.now() + 24 * 60 * 60 * 1000); }); // the next blank form carries another date
+    await saveAndNew();
+    await advance(1_000);
+    expect(made).toBe(1);
+    expect(localStorage.getItem(KEY)).toBeNull();
   });
 
   it('a line removed and typed again is the same content', async () => {
@@ -374,6 +403,19 @@ describe('the answer is an earlier send\'s', () => {
     expect(calls('invoice-email')).toHaveLength(0);
     expect(screen.queryByRole('dialog')).toBeNull();
     expect(h.push).not.toHaveBeenCalled();
+  });
+
+  it('the new-invoice page opened again after it says nothing about the earlier invoice', async () => {
+    server('lost');
+    await open();
+    await fill();
+    await create();
+    await create();
+    expect(screen.getByText(SAVED)).toBeTruthy();
+    act(() => { (h.router as { events: { emit: (e: string, url: string) => void } }).events.emit('routeChangeComplete', '/accounting/customer-invoices/new'); });
+    await settle();
+    expect(screen.queryByText(SAVED)).toBeNull();
+    expect((screen.getByRole('button', { name: /^create invoice$/i }) as HTMLButtonElement).disabled).toBe(false);
   });
 
   it('the details can be used for a new invoice, deliberately', async () => {
