@@ -49,6 +49,17 @@ function residue(expr: string | null): string {
   return e;
 }
 
+// 1069: 27 child tables under one policy shape, the parent's company_id.
+const PARENT_JOIN_1069 = Object.fromEntries([
+  'account_reporting_group_members', 'analytics_events', 'analytics_sessions', 'asset_depreciation_schedule',
+  'asset_disposals', 'bank_feed_sync_log', 'customer_invoice_items', 'customer_payment_allocations',
+  'customer_quote_lines', 'customer_sales_order_items', 'delivery_note_lines', 'gl_account_balances',
+  'loan_rate_points', 'loan_schedule_rows', 'pay_package_components', 'payment_allocations',
+  'payroll_employee_components', 'payroll_loan_payments', 'payroll_loan_schedule', 'po_items', 'project_expenses',
+  'project_tasks', 'supplier_invoice_items', 'supplier_payment_allocations', 'supplier_purchase_order_items',
+  'supplier_statement_lines', 'webhook_deliveries',
+].map((t) => [`${t}.tenant_isolation_via_parent`, 'tenant through the parent row (1069); the FK requires the parent']));
+
 // Every app_user/PUBLIC policy with a predicate claims cannot satisfy, and why
 // app_service's USING (true) on the same commands grants nothing a forger lacks.
 const REVIEWED: Record<string, string> = {
@@ -61,6 +72,9 @@ const REVIEWED: Record<string, string> = {
   'payroll_run_lines.tenant_isolation_via_parent_delete': 'tenant through the parent run header (1011)',
   'portal_payment_links.tenant_isolation_via_parent': 'tenant through the parent row; the FK requires the parent',
   'procurement_documents.tenant_isolation_via_parent': 'tenant through the parent row, plus eight entity_type values (1021 added goods_received, and the legacy goods_receipt_note through the same parent): a service path could write another entity_type, data only, no reach',
+  ...PARENT_JOIN_1069,
+  'document_links.tenant_isolation_via_parent': 'tenant through the parent document (1069), plus procurement_documents\' own entity_type values: data only, no reach',
+  'loan_rate_points.system_curve_points_read': 'SELECT only; the points of the shared system curves, reference data for every company (1069)',
   'company_invitations.invites_by_token': 'SELECT only; invites_tenant admits the same rows to forged claims',
   'oauth_apps.oauth_apps_dynamic_read': 'SELECT only; oauth_apps_owner (ALL) admits every row to a forged owner id',
   'entity_changes.entity_changes_read': 'SELECT only; the CASE is the caller\'s company role, which forged claims of an owner satisfy',
