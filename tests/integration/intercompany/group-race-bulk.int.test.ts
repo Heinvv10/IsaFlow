@@ -28,6 +28,25 @@ async function withWorld(fn: (w: World) => Promise<void>) {
   const w = await buildWorld(pool);
   try { await fn(w); } finally { await w.drop(); }
 }
+/**
+ * The changer polls, so one look at its wait event can fall between two sleeps. Look repeatedly: any look that finds it blocked on
+ * a lock fails at once; it passes on a PgSleep seen `POLL_FROM_MS` or more after the start, so polling first and blocking later
+ * fails too. `settled` true means the statement ended, which fails as well.
+ */
+const POLL_FROM_MS = 400, POLL_LIMIT_MS = 5000;
+async function expectPolling(pid: number, settled: () => boolean) {
+  const start = Date.now();
+  const seen = new Set<string>();
+  while (Date.now() - start < POLL_LIMIT_MS && !settled()) {
+    const row = (await pool.query('SELECT wait_event_type, wait_event FROM pg_stat_activity WHERE pid = $1', [pid])).rows[0];
+    const now = `${row?.wait_event_type}/${row?.wait_event}`;
+    if (row?.wait_event_type === 'Lock') throw new Error(`backend ${pid} is blocked on a lock (${now}); it must poll`);
+    if (row?.wait_event === 'PgSleep' && Date.now() - start >= POLL_FROM_MS) return;
+    seen.add(now);
+    await sleep(10);
+  }
+  throw new Error(`backend ${pid} was not seen polling (PgSleep) ${settled() ? 'before its statement ended' : `within ${POLL_LIMIT_MS} ms`}; saw ${[...seen].join(', ')}`);
+}
 /** A send on `id` from `from` to `to` with a 1.5 s lock timeout: a stall shows as an error. */
 async function send(id: string, from: string, to: string) {
   const s = await openSession(U.ab, from);
@@ -67,8 +86,7 @@ describe('a bulk leave holds nothing while it waits', () => {
         const pid = (await bulk.query('SELECT pg_backend_pid() AS pid')).rows[0].pid as number;
         let done = false;
         const bulkRun = settle(bulk.query(LEAVE_COMPANY, [w.d])).then((x) => { done = true; return x; });
-        await sleep(300);
-        expect((await pool.query("SELECT wait_event FROM pg_stat_activity WHERE pid = $1", [pid])).rows[0]?.wait_event).toBe('PgSleep');
+        await expectPolling(pid, () => done);
         await t.query("SELECT set_config('app.current_company_id', $1, true)", [w.c]);
         await t.query(SEND, [w.conn.cd, w.c, w.d]);                                // needs d: free, because the bulk holds nothing
         await t.query('COMMIT');
@@ -130,9 +148,9 @@ describe('the candidate connections are not waited for while another is held (bo
         const leaver = await pool.connect();
         try {
           const pid = (await leaver.query('SELECT pg_backend_pid() AS pid')).rows[0].pid as number;
-          const run = settle(leaver.query(LEAVE_COMPANY, [w.d]));
-          await sleep(400);
-          expect((await pool.query('SELECT wait_event FROM pg_stat_activity WHERE pid = $1', [pid])).rows[0]?.wait_event).toBe('PgSleep');   // polling, not blocked
+          let done = false;
+          const run = settle(leaver.query(LEAVE_COMPANY, [w.d])).finally(() => { done = true; });
+          await expectPolling(pid, () => done);                                                 // polling, not blocked
           await send(w.conn[probeKey], sender[probeKey][0], sender[probeKey][1]);                // the other candidate: free, nobody holds it
           await held.query('COMMIT');
           expect(await run).toBe('ok');
