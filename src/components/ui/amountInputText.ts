@@ -3,19 +3,19 @@
 /** With `decimals` >= 3 a lone comma and exactly three digits ("1,234") is ambiguous (thousands or a 3-decimal quantity): it is returned unchanged, so the field refuses it. */
 /**
  * "R 1 234,56" -> "1234.56"; "1,234.50" -> "1234.50"; "1,234" -> "1234"; "12,5" -> "12.5". Anything else is left for the caller to refuse.
- * A thousands group never starts with 0, so the comma in "0,500" is a decimal one: "0.500". Below 1, zeros past `decimals`
- * are dropped ("0.500" -> "0.50" at 2); "1.500" is not touched, because its dot could be a thousands separator.
- * With both separators the same holds: "0,500.00" reads as "0,500", and "0.500,25" has no reading, so it is left to be refused.
+ * A lone comma after 0, 00 or 000 is a decimal comma: "0,500" -> "0.500". Below 1, zeros past `decimals` are dropped
+ * ("0.500" -> "0.50" at 2); "1.500" is not touched, because its dot could be a thousands separator.
+ * With both separators the last one is the decimal, whatever the first group: "0,500.00" -> "0500.00", five hundred.
  */
 export function normaliseAmountText(raw: string, decimals = 2): string {
   let t = raw.replace(/[Rr]/g, '').replace(/[\s  ]/g, '');
   if (t.includes(',') && t.includes('.')) {
-    if (t.startsWith('0')) return /^\d+[.,]\d{3}[.,]0+$/.test(t) ? normaliseAmountText(t.replace(/[.,]0+$/, ''), decimals) : t;
     const decimalIsComma = t.lastIndexOf(',') > t.lastIndexOf('.');
-    t = decimalIsComma ? t.replace(/\./g, '').replace(',', '.') : t.replace(/,/g, '');
-  } else if (t.includes(',')) {
-    if (decimals >= 3 && /^[1-9]\d{0,2},\d{3}$/.test(t)) return t;
-    t = /^[1-9]\d{0,2}(,\d{3})+$/.test(t) ? t.replace(/,/g, '') : t.replace(',', '.');
+    return decimalIsComma ? t.replace(/\./g, '').replace(',', '.') : t.replace(/,/g, '');
+  }
+  if (t.includes(',')) {
+    if (decimals >= 3 && /^(?!0+,)\d{1,3},\d{3}$/.test(t)) return t;
+    t = /^(?!0+,\d{3}$)\d{1,3}(,\d{3})+$/.test(t) ? t.replace(/,/g, '') : t.replace(',', '.');
   }
   // An all-zero "0.000" is left alone: it is refused at 2 decimals, as before.
   return t.replace(new RegExp(`^(0*\\.(?=\\d*[1-9])\\d{${decimals}})0+$`), '$1');
