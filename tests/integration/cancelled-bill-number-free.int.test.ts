@@ -127,6 +127,8 @@ describe('lookups by number skip the freed bill', () => {
     const list = await inTx(fx, () => getSupplierInvoices(fx.companyId, { limit: 200 }));
     const flags = list.invoices.filter((i) => i.id === old || i.id === live).map((i) => i.isPossibleDuplicate);
     expect(flags).toEqual([false, false]);
+    const filtered = await inTx(fx, () => getSupplierInvoices(fx.companyId, { limit: 200, possibleDuplicate: true }));
+    expect(filtered.invoices.filter((i) => i.id === old || i.id === live)).toHaveLength(0);
   });
 
   it('the Sage staging import adopts the live bill, not the cancelled one', async () => {
