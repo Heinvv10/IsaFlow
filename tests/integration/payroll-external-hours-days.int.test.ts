@@ -8,7 +8,8 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } 
 import { Pool } from 'pg';
 import { assertDisposable } from './mfa-impersonation-postgres.helpers';
 import { externalHoursFixture, type Line } from './payroll-external-hours.helpers';
-import { calculatedRun } from './w3-01-payroll.helpers';
+import createRun from '../../pages/api/payroll/runs/index';
+import { calculatedRun, type Route } from './w3-01-payroll.helpers';
 
 /** The pay basis the match read, when it is already stale by the time the run is written. */
 const stale = vi.hoisted(() => ({ basis: null as 'hourly' | 'daily' | null }));
@@ -131,13 +132,33 @@ describe('a public holiday worked: 2x only where 2x meets BCEA s18', () => {
   it('on a monthly salary the banner proposes what the holiday entry would add, and writes nothing', async () => {
     await pool.query(`UPDATE payroll_employees SET pay_basis = 'monthly', hourly_rate = NULL, hours_per_week = 40, hours_per_day = 8 WHERE id = $1`, [state.employee]);
     const basic = (await pool.query(`SELECT id FROM payroll_components WHERE company_id = $1 AND sars_source_code = '3601'`, [state.coA])).rows[0]!.id as string;
-    await h.fx.addRow(basic, 20000, '2026-01-01', null, true);
+    await h.fx.addRow(basic, 20000, '2026-01-01', '2026-12-19', true);
+    await h.fx.addRow(basic, 30000, '2026-12-20', null, true); // a raise after the holiday: not the rate of the 16th
     const dec = await calculatedRun(h.fx.call, 12);
     ok(await post(body([at('2026-12-16', 8)], 1, 'ff-week:2026-12-14', { start: '2026-12-14', end: '2026-12-20' })));
     const banner = (await h.held(dec)).body.data as unknown as { held: Array<{ lines: Array<{ proposal?: unknown }> }> };
-    // R20 000 over 40 hours a week is R115.38 an hour; one day of 8 hours on top.
-    expect(banner.held[0]!.lines[0]!.proposal).toEqual({ amount: 923.04, basis: expect.stringMatching(/8\.00 h added/) });
+    // R20 000 over 40 hours a week; one day of 8 hours on top, rounded once.
+    expect(banner.held[0]!.lines[0]!.proposal).toEqual({ amount: 923.08, basis: expect.stringMatching(/8\.00 h added/) });
     expect(await cells()).toEqual([]);
+  });
+});
+
+describe('holiday work is recorded on monthly runs only', () => {
+  it('a weekly run proposes nothing and does not send payroll to an entry it does not have', async () => {
+    await pool.query(`UPDATE payroll_employees SET pay_basis = 'monthly', pay_frequency = 'weekly', hourly_rate = NULL, hours_per_week = 40, hours_per_day = 8
+                       WHERE id = $1`, [state.employee]);
+    const basic = (await pool.query(`SELECT id FROM payroll_components WHERE company_id = $1 AND sars_source_code = '3601'`, [state.coA])).rows[0]!.id as string;
+    await h.fx.addRow(basic, 5000, '2026-01-01', null, true);
+    const made = await h.fx.call(createRun as Route, 'POST', '/api/payroll/runs', undefined, { body: { frequency: 'weekly', periodStart: '2026-12-14' } });
+    expect(made.statusCode, JSON.stringify(made.body)).toBe(201);
+    const week = String(made.body.data!.id);
+    expect((await h.fx.recalculate(week)).statusCode).toBe(200);
+    const sent = line('2026-12-16', 'public_holiday', 8, { ordinary_day: 'yes', day_hours: 8 });
+    const data = ok(await post(body([sent], 1, 'ff-week:2026-12-14', { start: '2026-12-14', end: '2026-12-20' })));
+    expect(heldOf(data)[0]!.reason).toMatch(/monthly pay run.*weekly or fortnightly/);
+    const banner = (await h.held(week)).body.data as unknown as { held: Array<{ lines: Array<{ proposal?: unknown }> }> };
+    expect(banner.held[0]!.lines).toHaveLength(1);
+    expect(banner.held[0]!.lines[0]!.proposal).toBeUndefined();
   });
 });
 
