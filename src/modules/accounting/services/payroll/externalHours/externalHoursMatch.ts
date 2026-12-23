@@ -48,7 +48,7 @@ function employeeOf(r: DbRow): MatchedEmployee {
 }
 
 /** The refs an earlier push matched to an employee: a link was stored for each. */
-async function matchedBefore(companyId: string, refs: readonly string[]): Promise<Set<string>> {
+export async function matchedBefore(companyId: string, refs: readonly string[]): Promise<Set<string>> {
   const rows = (await sql`
     SELECT DISTINCT w.worker_ref FROM payroll_external_hours_workers w
       JOIN payroll_external_hours_pushes p ON p.id = w.push_id AND p.company_id = w.company_id

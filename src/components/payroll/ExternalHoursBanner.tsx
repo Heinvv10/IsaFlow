@@ -8,6 +8,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { AlertTriangle } from 'lucide-react';
 import { apiErrorMessage, apiJson } from '@/lib/apiFetch';
 import { formatDisplayDate } from '@/utils/dateFormat';
+import { ExternalHoursLinkAgain } from './ExternalHoursLinkAgain';
 
 interface HeldWorker {
   workerRef: string;
@@ -19,6 +20,7 @@ interface HeldWorker {
   version: number;
   periodStart: string;
   periodEnd: string;
+  link?: 'missing' | 'relinked' | null;
 }
 
 const TYPE_LABEL: Record<string, string> = {
@@ -31,6 +33,7 @@ export function ExternalHoursBanner({ runId }: { runId: string }) {
   const [held, setHeld] = useState<HeldWorker[]>([]);
   const [error, setError] = useState('');
   const [assumed, setAssumed] = useState({ workers: 0, lines: 0 });
+  const [notice, setNotice] = useState('');
 
   const load = useCallback(async () => {
     try {
@@ -72,6 +75,11 @@ export function ExternalHoursBanner({ runId }: { runId: string }) {
               </span>
             </p>
             {w.reason && <p className="text-[var(--ff-text-secondary)]">{w.reason}</p>}
+            {w.link === 'missing' && (
+              <ExternalHoursLinkAgain runId={runId} workerRef={w.workerRef} workerName={w.workerName}
+                onLinked={(message) => { setNotice(message); void load(); }} />
+            )}
+            {w.link === 'relinked' && <p className="text-[var(--ff-text-primary)]">Linked again. Lock the week in FibreFlow again to send the hours.</p>}
             {w.lines.map((l) => (
               <p key={`${l.workDate}|${l.hourType}`} className="text-[var(--ff-text-secondary)]">
                 {formatDisplayDate(l.workDate)}: {l.hours.toFixed(2)} hours of {TYPE_LABEL[l.hourType] ?? l.hourType}. {l.reason}
@@ -81,6 +89,7 @@ export function ExternalHoursBanner({ runId }: { runId: string }) {
         ))}
       </ul>
       {schedule}
+      {notice && <p role="status" className="text-sm text-[var(--ff-text-primary)]">{notice}</p>}
       {error && <p role="alert" className="text-sm text-red-700 dark:text-red-400">{error}</p>}
     </section>
   );

@@ -3,7 +3,7 @@
  * (or that they have none), the week and the server's reason; with nothing held it renders nothing; a failed load says so.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { ExternalHoursBanner } from '@/components/payroll/ExternalHoursBanner';
 
 const fetchMock = vi.fn();
@@ -52,6 +52,35 @@ describe('ExternalHoursBanner', () => {
     render(<ExternalHoursBanner runId="r2" />);
     expect(await screen.findByText(/1 line for 1 shift or flexible worker on the run rests on the company schedule/)).toBeTruthy();
     expect(screen.getByText('FibreFlow hours held back for 1 worker')).toBeTruthy();
+  });
+
+  it('offers "Link again" only where the link is missing, sends the number typed, and then says to lock the week again', async () => {
+    const gone = { ...worker('ff-1', 'Thandi M', 'E017', 'Link is gone.'), link: 'missing' };
+    const other = { ...worker('ff-2', 'Sipho K', 'E018', 'Two workers reach one employee.'), link: null };
+    fetchMock.mockResolvedValueOnce(json({ held: [gone, other] }))
+      .mockResolvedValueOnce(json({ employeeName: 'Thandi Mokoena', employeeNumber: 'E099', idNumberChecked: false }))
+      .mockResolvedValue(json({ held: [{ ...gone, link: 'relinked' }, other] }));
+    render(<ExternalHoursBanner runId="r1" />);
+    const input = await screen.findByLabelText('Employee number for Thandi M');
+    expect(screen.queryByLabelText('Employee number for Sipho K')).toBeNull();
+    fireEvent.change(input, { target: { value: ' E099 ' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Link again' }));
+    expect((await screen.findByRole('status')).textContent).toBe('Thandi M is linked to Thandi Mokoena (E099). '
+      + 'No ID numbers could be compared: check it is the right person. Lock the week in FibreFlow again to send the hours.');
+    const [url, init] = fetchMock.mock.calls[1]!;
+    expect([url, init.method, JSON.parse(String(init.body))]).toEqual(['/api/payroll/runs/r1/external-hours', 'POST', { workerRef: 'ff-1', employeeNumber: 'E099' }]);
+    expect(await screen.findByText(/^Linked again\./)).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Link again' })).toBeNull();
+  });
+
+  it('shows why a link was refused and keeps the form', async () => {
+    fetchMock.mockResolvedValueOnce(json({ held: [{ ...worker('ff-1', 'Thandi M', 'E017', 'Link is gone.'), link: 'missing' }] }))
+      .mockResolvedValue(json({ code: 'CONFLICT', message: 'The ID number FibreFlow sent for this worker is not the one on employee E099.' }, 409));
+    render(<ExternalHoursBanner runId="r1" />);
+    fireEvent.change(await screen.findByLabelText('Employee number for Thandi M'), { target: { value: 'E099' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Link again' }));
+    expect((await screen.findByRole('alert')).textContent).toMatch(/ID number/);
+    expect(screen.getByRole('button', { name: 'Link again' })).toBeTruthy();
   });
 
   it('renders nothing when no worker was held', async () => {

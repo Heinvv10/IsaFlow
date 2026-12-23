@@ -21,6 +21,8 @@ export interface HeldWorker {
   version: number;
   periodStart: string;
   periodEnd: string;
+  /** 'missing': the stored link is gone and can be made again; 'relinked': made again since this push, lock the week again. */
+  link: 'missing' | 'relinked' | null;
 }
 
 export interface RunHeldHours {
@@ -39,13 +41,22 @@ export async function heldWorkersForRun(companyId: string, runId: string): Promi
   if (run.run_kind !== 'regular') return { held: [], onCompanySchedule: { workers: 0, lines: 0 } };
   const rows = (await sql`
     WITH latest AS (
-      SELECT DISTINCT ON (external_lock_id) id, external_lock_id, version, period_start, period_end
+      SELECT DISTINCT ON (external_lock_id) id, external_lock_id, version, period_start, period_end, created_at
         FROM payroll_external_hours_pushes
        WHERE company_id = ${companyId}::uuid AND source = ${EXTERNAL_HOURS_SOURCE}
        ORDER BY external_lock_id, version DESC
     )
     SELECT w.worker_ref, w.worker_name, w.payroll_code, w.employee_id::text AS employee_id, w.reason, w.held_lines,
-           w.status, w.company_schedule_lines, l.external_lock_id, l.version, l.period_start, l.period_end
+           w.status, w.company_schedule_lines, l.external_lock_id, l.version, l.period_start, l.period_end,
+           CASE
+             WHEN w.employee_id IS NOT NULL THEN NULL
+             WHEN EXISTS (SELECT 1 FROM payroll_external_employee_links k WHERE k.company_id = w.company_id
+                           AND k.source = ${EXTERNAL_HOURS_SOURCE} AND k.external_ref = w.worker_ref AND k.created_at > l.created_at) THEN 'relinked'
+             WHEN NOT EXISTS (SELECT 1 FROM payroll_external_employee_links k WHERE k.company_id = w.company_id
+                               AND k.source = ${EXTERNAL_HOURS_SOURCE} AND k.external_ref = w.worker_ref)
+              AND EXISTS (SELECT 1 FROM payroll_external_hours_workers m WHERE m.company_id = w.company_id
+                           AND m.worker_ref = w.worker_ref AND m.employee_id IS NOT NULL) THEN 'missing'
+           END AS link_state
       FROM latest l
       JOIN payroll_external_hours_workers w ON w.push_id = l.id AND w.company_id = ${companyId}::uuid
       LEFT JOIN payroll_employees e ON e.id = w.employee_id AND e.company_id = ${companyId}::uuid
@@ -60,6 +71,7 @@ export async function heldWorkersForRun(companyId: string, runId: string): Promi
     employeeId: r.employee_id == null ? null : String(r.employee_id), reason: r.reason == null ? null : String(r.reason),
     lines: r.held_lines as HeldLine[], lockId: String(r.external_lock_id),
     version: Number(r.version), periodStart: fmtDate(r.period_start as string), periodEnd: fmtDate(r.period_end as string),
+    link: (r.link_state ?? null) as HeldWorker['link'],
   }));
   return { held, onCompanySchedule: { workers: assumed.length, lines: assumed.reduce((a, b) => a + b, 0) } };
 }

@@ -11,6 +11,7 @@ One push = one FibreFlow week lock version (`ff_week_lock_id`, `version`). It is
 ## Caller contract
 - `POST /api/payroll/external-hours` (`pages/api/payroll/external-hours.ts`): Bearer token only (`write:payroll-inputs`, `PAYROLL_INPUTS_SCOPE`), then `withPayrollModule` + `withPayrollDetailAccess`. A cookie session is refused `TOKEN_REQUIRED` (the route has no CSRF wrapper).
 - `GET /api/payroll/runs/[id]/external-hours` (`heldWorkersForRun`): `{ held, onCompanySchedule }` for the run's banner (`ExternalHoursBanner`).
+- `POST` on the same route (cookie session, CSRF, payroll write): `linkAgain` (`externalHoursRelink.ts`).
 
 ## Main signatures
 - `parseExternalHoursPush(body): ExternalHoursPush` (pure; strict keys; `UNKNOWN_HOUR_TYPE` names the type, worker and date).
@@ -28,7 +29,7 @@ One push = one FibreFlow week lock version (`ff_week_lock_id`, `version`). It is
 - **Held lines** (`heldLines`): leave, sick, unpaid on a monthly salary, and any line dated after the employee's `end_date` (the last day itself is sent). The worker's other hours are written; a re-lock that turns sent hours into a held line takes them off the run. A worker whose every line is held is `held`.
 - **Company schedule**: lines flagged `assumed_schedule` (shift or flexible staff) that are written and rest on it are counted per worker (`company_schedule_lines`) for the banner.
 - **Held workers** (nothing written, `reason`): no payroll code, no employee with it, ID numbers that disagree, an employee already linked to another worker, a stored link that is gone, two workers reaching one employee (by link or code: both held); not in the run's population, or final pay already paid (`notOnRunReason`); and a worker the grid refused (a hand edit since FibreFlow wrote the cell is a CHANGED refusal: the hand edit stays, the reason gives both numbers).
-- **Match**: first `payroll_code = employee_number`; the match is stored (`payroll_external_employee_links`) and the link then wins over a changed code. ID numbers must agree where both are present, at every push. An earlier push's matched ref with no link is held, never re-matched.
+- **Match**: first `payroll_code = employee_number`; the match is stored (`payroll_external_employee_links`) and the link then wins over a changed code. ID numbers must agree where both are present, at every push. An earlier push's matched ref with no link is held, never re-matched. Only `linkAgain` makes it again: ID numbers compared (the push keeps a sha256 only, migration 1081), audit row `payroll_external_link`, no hours written until the next version.
 - **Removed hours**: hours and days a re-lock takes off the run for a held worker are stated in the reason and kept (`removed_hours`, `removed_days`) while they stay held.
 - **Runs**: a day goes to the regular, non-cancelled run of the employee's pay frequency covering it. `draft` and `calculated` are open (every grid write recalculates); approved or later refuses the whole push `RUN_NOT_DRAFT`; no run yet is `RUN_NOT_OPEN` (retryable).
 - **One lock per day**: a push whose dates overlap another lock id already received is refused `LOCK_OVERLAP` (the same day under two locks would pay twice).

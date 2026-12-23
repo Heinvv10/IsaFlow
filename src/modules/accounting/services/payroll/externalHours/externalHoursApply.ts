@@ -20,6 +20,7 @@ import { PayrollRunInputRefusedError } from '../payrollRunInputRefused';
 import { setRunHours } from '../payrollRunHoursInput';
 import { setRunUnits } from '../payrollRunUnitsInput';
 import { mapWorker, totalsOf } from './externalHoursMapping';
+import { idNumberHash } from './externalHoursRelink';
 import { matchWorkers, storeLinks, type MatchOutcome, type WorkerIdentity } from './externalHoursMatch';
 import { carriedOf, cellKey, planWrites, type CellWrite } from './externalHoursPlan';
 import { assertOpen, notOnRunReason, periodKey, regularRuns, runFor, runOfPeriod, type RunSlot } from './externalHoursRuns';
@@ -159,7 +160,7 @@ export async function applyExternalHours(push: ExternalHoursPush, companyId: str
     const kept = `FibreFlow's earlier hours for this worker are still on the run. ${why}`;
     const same = p ? workers.find((w) => w.workerRef === p.workerRef) : undefined;
     if (same) same.reason = `${same.reason} ${kept}`;
-    else workers.push({ workerRef: p?.workerRef ?? employeeId, workerName: p?.workerName ?? 'Previously sent worker', payrollCode: p?.payrollCode ?? null, employeeId, employeeNumber: null, status: 'held', reason: kept, heldLines: [], totals: null, removedHours: 0, removedDays: 0, onCompanySchedule: 0 });
+    else workers.push({ workerRef: p?.workerRef ?? employeeId, workerName: p?.workerName ?? 'Previously sent worker', payrollCode: p?.payrollCode ?? null, employeeId, employeeNumber: null, status: 'held', reason: kept, heldLines: [], totals: null, removedHours: 0, removedDays: 0, onCompanySchedule: 0, idNumberSha256: null });
   }
   noteRemoved(workers, before, prior.filter((c) => c.lockId === push.lockId), [...next.values()], refusedOf);
   workers.sort((a, b) => a.workerName.localeCompare(b.workerName) || a.workerRef.localeCompare(b.workerRef));
@@ -167,7 +168,7 @@ export async function applyExternalHours(push: ExternalHoursPush, companyId: str
   const result: PushResult = {
     pushId: randomUUID(), lockId: push.lockId, version: push.version, replayed: false,
     sent: workers.filter((w) => w.status === 'sent').length, held: workers.filter((w) => w.status === 'held').length,
-    workers: workers.map(({ totals: _t, removedHours: _h, removedDays: _d, onCompanySchedule: _s, ...w }) => w),
+    workers: workers.map(({ totals: _t, removedHours: _h, removedDays: _d, onCompanySchedule: _s, idNumberSha256: _i, ...w }) => w),
   };
   await insertPush({ companyId, periodStart: push.periodStart, periodEnd: push.periodEnd, sha256: push.sha256, createdBy: actor.userId, result, workers, contributions });
   log.info('FibreFlow hours applied', { companyId, lockId: push.lockId, version: push.version, sent: result.sent, held: result.held }, 'payrollExternalHours');
@@ -210,7 +211,7 @@ function buildWorkers(
   return matches.map((m) => {
     const totals = totalsOf(groups.get(m.worker.workerRef)!.lines);
     const e = m.employee;
-    const base = { workerRef: m.worker.workerRef, workerName: m.worker.workerName, payrollCode: m.worker.payrollCode, employeeId: e?.id ?? null, employeeNumber: e?.employeeNumber ?? null, heldLines: linesHeld.get(m.worker.workerRef) ?? [], totals, removedHours: 0, removedDays: 0 };
+    const base = { workerRef: m.worker.workerRef, workerName: m.worker.workerName, payrollCode: m.worker.payrollCode, employeeId: e?.id ?? null, employeeNumber: e?.employeeNumber ?? null, heldLines: linesHeld.get(m.worker.workerRef) ?? [], totals, removedHours: 0, removedDays: 0, idNumberSha256: idNumberHash(m.worker.idNumber) };
     // Every line held is a held worker: nothing of theirs is on the run.
     const all = base.heldLines.length > 0 && base.heldLines.length === groups.get(m.worker.workerRef)!.lines.length;
     const rule = m.held ?? ruleHeld.get(m.worker.workerRef) ?? (all ? NOTHING_SENT : null);

@@ -35,7 +35,7 @@ The token reaches only its own company. A body naming another company is refused
   - `day_fraction`: 0 to 1. 1 is a full day: the APPROVED hours reach that day's scheduled paid hours. An approval of fewer hours is part of a day. Left out: unsaid.
   - `day_hours`: the company schedule's ordinary paid hours in a weekday, on a `public_holiday` line. Left out: the line is held.
   - `assumed_schedule`: `true` for a shift or flexible worker, whose own working days are not recorded. The run banner counts these lines.
-- The first time a worker matches, `payroll_code` must equal the IsaFlow employee number, and the link between `worker_ref` and that employee is stored. Later pushes follow the link: a changed `payroll_code` does not move or hold the worker. A link that was stored and is gone is not matched again by code.
+- The first time a worker matches, `payroll_code` must equal the IsaFlow employee number, and the link between `worker_ref` and that employee is stored. Later pushes follow the link: a changed `payroll_code` does not move or hold the worker. A link that was stored and is gone is not matched again by code: a person links the worker again from the run banner (below).
 - When both sides have an ID number, the two must match, at every push.
 - Lines dated after the employee's last working day (end date) are held; lines up to and including it are sent.
 
@@ -70,6 +70,10 @@ The minimum is at least double the day's wage, or the day's wage plus the time w
 - `sent`: the worker's hours were written, except the lines in `heldLines`, which are entered by hand. `sent` and `held` count workers, not lines.
 
 The draft run shows held workers and held lines in a banner, and how many written lines rest on the company schedule for shift or flexible staff.
+
+### Link again
+
+For a worker whose stored link is gone, the banner asks for the employee number (`POST /api/payroll/runs/{id}/external-hours` with `{ workerRef, employeeNumber }`: a signed-in person with payroll write access, not a token). The ID number FibreFlow last sent for the worker must match that employee's when both are known, the link and who made it go to the audit log, and the hours are sent when FibreFlow locks the week again.
 
 A whole-push refusal writes nothing. It returns `error.details = { code, retryable }`:
 

@@ -16,6 +16,8 @@ export const PAYROLL_AUDIT_ENTITY_TYPES: readonly string[] = [
   'payroll_employee',
   'payroll_employee_component',
   'payroll_explanation',
+  // #1662: a FibreFlow worker linked again to an employee names that employee.
+  'payroll_external_link',
   'payroll_fringe_benefit',
   'payroll_garnishee_order',
   'payroll_payslips',
