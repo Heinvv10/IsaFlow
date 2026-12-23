@@ -14,7 +14,7 @@ import { main as walkthrough, walkthroughBaseUrl } from '../../../scripts/qa-htt
 import { main as pentest, pentestBaseUrl } from '../../../scripts/pentest-admin';
 import { get, patch, post, runT01, runT02, runT03, runT04 } from '../../../scripts/pentest-admin-tests';
 import { runT05, runT06, runT07, runT08, runT09 } from '../../../scripts/pentest-admin-suites';
-import { HttpClient } from '../../../scripts/qa-http/client';
+import { authAndSwitchCompany, HttpClient } from '../../../scripts/qa-http/client';
 import { HttpFindings } from '../../../scripts/qa-http/types';
 import {
   journeyApprovalsFilter, journeyPaymentValidation, journeyPracticeUsers, journeyWorkItems,
@@ -173,7 +173,7 @@ describe('a redirect is never a pass', () => {
   it.each([301, 302, 303, 307, 308])('the pentest helpers throw on HTTP %i', async (status) => {
     fetchMock.mockImplementation(async () => redirect(status));
     for (const send of [() => get(DEFAULT, '/x'), () => post(DEFAULT, '/x', {}), () => patch(DEFAULT, '/x', {})]) {
-      await expect(send()).rejects.toThrow(`HTTP ${status} redirect to https://app.isaflow.co.za/login`);
+      await expect(send()).rejects.toThrow(`HTTP ${status} redirect to https://app.isaflow.co.za;`);
     }
   });
 
@@ -238,5 +238,58 @@ describe('a redirect is never a pass', () => {
     }
     expect(findings.all().map((f) => f.verdict)).toEqual(['FAIL', 'FAIL', 'BLOCKED', 'FAIL']);
     expect(fetchMock.mock.calls.every(([, init]) => init?.redirect === 'manual')).toBe(true);
+  });
+});
+
+describe('no secret reaches the output', () => {
+  const cfg = { baseUrl: DEFAULT, adminJwt: 'JWTSECRET', regularJwt: 'JWTSECRET', companyId: 'c', userId: 'u' };
+  const redirectTo = (location: string) => async () => new Response(`Redirecting to ${location}`, { status: 302, headers: { location } });
+
+  it.each([
+    { location: 'https://user:SECRET@auth.example.com:8443/SECRET?code=SECRET#frag', shown: 'redirect to https://auth.example.com:8443;' },
+    { location: '/callback?code=SECRET#frag', shown: `redirect to ${DEFAULT};` },
+    { location: 'http://[SECRET?code=SECRET#frag', shown: 'redirect to (unreadable location);' },
+    { location: 'isaflow://callback?code=SECRET#frag', shown: 'redirect to (location withheld);' },
+  ])('a redirect to $location is reported by origin only', async ({ location, shown }) => {
+    fetchMock.mockImplementation(redirectTo(location));
+    for (const c of [...await runT01(cfg), ...await runT03(cfg)]) {
+      expect(c.detail).toContain('HTTP 302');
+      expect(c.detail).toContain(shown);
+      expect(c.detail).not.toMatch(/SECRET|frag|[?#]/);
+    }
+  });
+
+  it('the pentest prints no request query when the request is answered', async () => {
+    fetchMock.mockImplementation(async () => Response.json({ data: [] }));
+    for (const c of await runT03(cfg)) expect(c.detail).toMatch(/^path=[^?#]+ → HTTP 200, rows=0$/);
+  });
+
+  it('a header fetch refuses is not quoted', async () => {
+    fetchMock.mockImplementation(async (_url, init) => { new Headers(init?.headers); throw new Error('header was accepted'); });
+    const [first] = await runT02({ ...cfg, regularJwt: 'JWT\nSECRET' });
+    expect(first?.detail).toBe(`Error: GET ${DEFAULT}/api/admin/dashboard-stats → request failed (TypeError)`);
+    const client = new HttpClient(DEFAULT);
+    client.jar.set('isaflow_auth', 'JWT\nSECRET');
+    await expect(client.request('GET', '/x?code=SECRET')).rejects.toThrow(`GET ${DEFAULT}/x → request failed (TypeError)`);
+  });
+
+  it('the walkthrough keeps redirect destinations and session cookies out of its findings', async () => {
+    vi.spyOn(console, 'log').mockImplementation(() => undefined);
+    fetchMock.mockImplementation(async () => new Response('/login?code=SECRET#frag', {
+      status: 307, headers: { location: '/login?code=SECRET#frag', 'set-cookie': 'isaflow_auth=SECRET' },
+    }));
+    const findings = new HttpFindings();
+    await journeyWorkItems(new HttpClient(DEFAULT), findings);
+    expect(findings.all()).toHaveLength(1);
+    expect(JSON.stringify(findings.all())).not.toMatch(/SECRET|frag|setCookies/);
+  });
+
+  it('a failed walkthrough login prints the status, not the credentials or the response', async () => {
+    const log = vi.spyOn(console, 'log').mockImplementation(() => undefined);
+    const error = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    fetchMock.mockImplementation(async () => Response.json({ token: 'SECRET' }, { status: 401 }));
+    await expect(authAndSwitchCompany(new HttpClient(DEFAULT), 'SECRET@example.com', 'SECRET', 'c')).rejects.toThrow('exit 1');
+    expect(error.mock.calls).toEqual([['[auth] login failed: HTTP 401']]);
+    expect(JSON.stringify(log.mock.calls)).not.toContain('SECRET');
   });
 });
