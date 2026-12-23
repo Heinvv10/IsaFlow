@@ -130,6 +130,23 @@ describe('paging the payments from the group', () => {
     expect(button('Previous')).toBeEnabled();
   });
 
+  it('a later page counted after others handled earlier rows keeps the pager: Previous works and the total covers the rows shown', async () => {
+    render(section('open'));
+    await screen.findByText('Showing 1-100 of 201');
+    // rows and total are read separately: the rows of page two, then a total of 100
+    vi.mocked(apiFetch).mockImplementationOnce(async () =>
+      envelope({ items: lists.open!.slice(100, 200), total: 100, allocationCount: 100, loanClearingEnabled: true }));
+    fireEvent.click(button('Next'));
+    await screen.findByText('SP-101');
+    expect(screen.getByText('Showing 101-200 of 200')).toBeInTheDocument();
+    expect(button('Next')).toBeDisabled();
+    expect(button('Previous')).toBeEnabled();
+    fireEvent.click(button('Previous'));
+    await screen.findByText('Showing 1-100 of 201');
+    expect(screen.getByText('SP-1')).toBeInTheDocument();
+    expect(loads().at(-1)).toBe('filter=open&limit=100&offset=0');
+  });
+
   it('the largest offset is the largest one the API accepts', () => {
     expect(parseInboxQuery({ offset: String(INBOX_MAX_OFFSET) })).toMatchObject({ ok: true, value: { offset: INBOX_MAX_OFFSET } });
     expect(parseInboxQuery({ offset: String(INBOX_MAX_OFFSET + 1) }).ok).toBe(false);

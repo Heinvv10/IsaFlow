@@ -148,9 +148,10 @@ export function AllocationInboxSection({ filter, canWrite, onNotice, onCount }: 
             ))}
           </tbody>
         </table>
-        {page && page.total > items.length && (
+        {/* rows and total are read separately: a later page keeps its way back even when the total no longer reaches it */}
+        {page && (page.total > items.length || page.from > 0) && (
           <div className="flex items-center justify-between px-5 py-3 border-t border-slate-200 dark:border-slate-800 text-sm text-ink-muted">
-            <span>Showing {page.from + 1}-{page.from + items.length} of {page.total}</span>
+            <span>Showing {page.from + 1}-{page.from + items.length} of {Math.max(page.total, page.from + items.length)}</span>
             <div className="flex gap-2">
               <Button variant="secondary" size="sm" aria-label="Previous payments from your group" disabled={page.from !== offset || offset === 0}
                 onClick={() => setOffset(offset - LIMIT)}>Previous</Button>
