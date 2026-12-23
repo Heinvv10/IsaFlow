@@ -320,7 +320,6 @@
   "src/modules/accounting/services/payroll/payrollCasualLimit.ts": [
    {"line":55,"text":"(SELECT MAX(p.period_year * 12 + p.period_month) FROM payroll_loan_payments p WHERE p.loan_id = l.id)","class":"S","owner":"FQb1","why":"a loan's last repayment period: MAX over its payments, so several runs in a month do not change it"},
    {"line":58,"text":"FROM payroll_loan_payments p WHERE p.loan_id = l.id), '[]'::jsonb) AS repaid","class":"S","owner":"FQb1","why":"what each run repaid, summed for months before the one judged: every run of a month counts"},
-   {"line":74,"text":"FROM payroll_run_lines l","class":"S","owner":"FQb1","why":"the employees of one run, by run id; their loans are judged in the run's period month (loans on weekly refused, §0a.11)"},
    {"line":75,"text":"JOIN payroll_run_headers h ON h.id = l.run_id","class":"S","owner":"FQb1","why":"the run's own header, by run id"}
   ],
   "src/modules/accounting/services/payroll/payrollLoanApply.ts": [
