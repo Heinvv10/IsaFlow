@@ -68,7 +68,7 @@ beforeAll(async () => {
   await ensureDocumentNumbers(company);
 });
 
-afterEach(() => { vi.useRealTimers(); });
+afterEach(() => { vi.useRealTimers(); vi.unstubAllEnvs(); });
 
 afterAll(async () => {
   try {
@@ -92,6 +92,8 @@ it.each([
 ] as const)('at 00:30 South African time a %s template due that day runs, dated that day', async (entityType, table) => {
   // 22:30 UTC on 28 February: still February in UTC and on a UTC database, already March in South Africa. The year is
   // ahead of the database's CURRENT_DATE, so only the day the service passes in can make the template due.
+  // The server's zone is set to UTC, so a date taken from the server's own clock would read 28 February.
+  vi.stubEnv('TZ', 'UTC');
   vi.useFakeTimers({ toFake: ['Date'] });
   vi.setSystemTime(new Date('2031-02-28T22:30:00Z'));
   const id = await seedTemplate(`SAST ${entityType}`, entityType, '2031-03-01');
