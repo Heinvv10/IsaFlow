@@ -20,6 +20,18 @@ describe('a pause or a resume', () => {
   });
 });
 
+describe('a pause or a resume from a stale list', () => {
+  it.each([true, false])('isActive %s with an OLD version is not refused: a run must never stop someone pausing', async (isActive) => {
+    vi.mocked(sql).mockClear();
+    await expect(check({ isActive, version: 2 })).resolves.toBeUndefined();
+    expect(sql).not.toHaveBeenCalled();
+  });
+
+  it('isActive with another field and an old version is still refused', async () => {
+    await expect(check({ isActive: false, name: 'Renamed', version: 2 })).rejects.toMatchObject({ code: 'RECURRING_TEMPLATE_EDIT_CONFLICT' });
+  });
+});
+
 describe('any other edit without a version', () => {
   it.each([
     { name: 'Renamed' }, { nextRunDate: '2027-03-31' }, { templateData: {} }, { frequency: 'weekly' as const },

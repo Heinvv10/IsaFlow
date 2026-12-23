@@ -342,3 +342,18 @@ it('a weekly template takes no day of the month, on create or on an edit, and no
   await expect(edit(id, { name: 'No', anchorDay: 28 })).rejects.toThrow(/weekly template has no day/);
   expect(await schedule(id)).toMatchObject({ next: '2034-02-28', anchor: null });
 });
+
+it('after a run, a pause and a resume sent with the old version still go through; another field with them is refused', async () => {
+  const id = await seedTemplate('Stale pause', 'customer_invoice', '2026-01-31');
+  const version = await versionOf(id);
+  await inTx(() => executeRecurring(company, id, user));
+  const active = async () => (await pool.query('SELECT is_active FROM recurring_transaction_templates WHERE id=$1', [id])).rows[0].is_active;
+
+  await inTx(() => updateRecurringTemplate(company, id, { isActive: false, version }, user));
+  expect.soft(await active()).toBe(false);
+  await inTx(() => updateRecurringTemplate(company, id, { isActive: true, version }, user));
+  expect.soft(await active()).toBe(true);
+  await expect(inTx(() => updateRecurringTemplate(company, id, { isActive: false, name: 'No', version }, user)))
+    .rejects.toMatchObject({ code: 'RECURRING_TEMPLATE_EDIT_CONFLICT' });
+  expect(await active()).toBe(true);
+});

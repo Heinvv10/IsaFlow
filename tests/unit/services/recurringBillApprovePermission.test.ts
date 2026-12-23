@@ -197,6 +197,8 @@ describe('creating or switching on an autoPost supplier-invoice template', () =>
     storedTemplate = { entity_type: 'supplier_invoice', auto_post: true };
     expect((await call('PUT', { id: T, isActive: false })).statusCode).toBe(200);
     expect(vi.mocked(updateRecurringTemplate).mock.calls[0]![2]).toEqual({ isActive: false });
+    // A version sent with it changes nothing: it is still only a pause (#2049).
+    expect((await call('PUT', { id: T, isActive: false, version: 1 })).statusCode).toBe(200);
     vi.mocked(updateRecurringTemplate).mockClear();
     expect((await call('PUT', { id: T, isActive: false, name: 'Rent 2' })).statusCode).toBe(403);
     expect((await call('PUT', { id: T, isActive: true })).statusCode).toBe(403);
