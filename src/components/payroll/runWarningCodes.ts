@@ -26,6 +26,8 @@ export const GROUP_LABEL: Record<string, string> = {
   LOAN_FRINGE_NOT_RECORDED: 'Loan fringe benefit not recorded — add the 3801 earning under Setup → Pay Components, then recalculate',
   UIF_CLAWBACK: 'A clawback reduced this month\'s UIF pay: check the earlier month\'s UI-19 / EMP201 for an over-declaration',
   OVERTIME_ABOVE_BCEA_THRESHOLD: 'Overtime multiplier paid above the BCEA earnings threshold — the BCEA rates do not bind; check the contract',
+  DOUBLE_TIME_IN_HOLIDAY_PERIOD: 'Hours at 2x in a period with a public holiday: 2x is for Sunday work; holiday work of salaried staff goes under Public holiday work, or the day is paid three times',
+  HOLIDAY_ABOVE_BCEA_THRESHOLD: 'Public holiday pay for a day not ordinarily worked, above the BCEA earnings threshold: s18(3) does not apply; check the contract',
   // W22 (wave 7 FW1): Seventh Schedule para 7(4) values the vehicle per month; SARS G02 Rev 16 states no weekly figure. Not blocking.
   // A 53rd weekly / 27th fortnightly pay day carries nil (twelve monthly values a year, #1973 rulings); its line message says so.
   FRINGE_PERIOD_VALUE_UNVERIFIED: 'A company vehicle on a weekly or fortnightly line: its twelve monthly values are spread over the year\'s 52 (or 26) pay days, so a 53rd (or 27th) pay day, or a pay day another run already carries, carries none. SARS states no per-period figure, so the conversion is unverified',
@@ -40,6 +42,8 @@ export const OWN_FIGURES: ReadonlySet<string> = new Set([
   'RECURRING_NEEDS_PRO_RATA', // the component and its dates
   'UIF_CLAWBACK', // the clawback and the UIF pay left
   'OVERTIME_ABOVE_BCEA_THRESHOLD', // the employee's earnings a year
+  'HOLIDAY_ABOVE_BCEA_THRESHOLD', // the employee's earnings a year
+  'DOUBLE_TIME_IN_HOLIDAY_PERIOD', // the period's holidays
   'FRINGE_PERIOD_VALUE_UNVERIFIED', // the vehicle's monthly and period values
 ]);
 
