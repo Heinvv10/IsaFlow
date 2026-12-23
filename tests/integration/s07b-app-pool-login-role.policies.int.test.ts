@@ -49,16 +49,19 @@ function residue(expr: string | null): string {
   return e;
 }
 
-// 1069: 27 child tables under one policy shape, the parent's company_id.
+// 1069: 28 child tables, one policy per command, tenant through the parent row.
 const PARENT_JOIN_1069 = Object.fromEntries([
   'account_reporting_group_members', 'analytics_events', 'analytics_sessions', 'asset_depreciation_schedule',
   'asset_disposals', 'bank_feed_sync_log', 'customer_invoice_items', 'customer_payment_allocations',
-  'customer_quote_lines', 'customer_sales_order_items', 'delivery_note_lines', 'gl_account_balances',
+  'customer_quote_lines', 'customer_sales_order_items', 'delivery_note_lines', 'document_links', 'gl_account_balances',
   'loan_rate_points', 'loan_schedule_rows', 'pay_package_components', 'payment_allocations',
   'payroll_employee_components', 'payroll_loan_payments', 'payroll_loan_schedule', 'po_items', 'project_expenses',
   'project_tasks', 'supplier_invoice_items', 'supplier_payment_allocations', 'supplier_purchase_order_items',
   'supplier_statement_lines', 'webhook_deliveries',
-].map((t) => [`${t}.tenant_isolation_via_parent`, 'tenant through the parent row (1069); the FK requires the parent']));
+].flatMap((t) => ['select', 'insert', 'update', 'delete'].map((cmd) => [`${t}.tenant_isolation_via_parent_${cmd}`,
+  t === 'document_links'
+    ? 'tenant through the parent document (1069), plus procurement_documents\' own entity_type values: data only, no reach'
+    : 'tenant through the parent row (1069); the FK requires the parent'])));
 
 // Every app_user/PUBLIC policy with a predicate claims cannot satisfy, and why
 // app_service's USING (true) on the same commands grants nothing a forger lacks.
@@ -73,7 +76,6 @@ const REVIEWED: Record<string, string> = {
   'portal_payment_links.tenant_isolation_via_parent': 'tenant through the parent row; the FK requires the parent',
   'procurement_documents.tenant_isolation_via_parent': 'tenant through the parent row, plus eight entity_type values (1021 added goods_received, and the legacy goods_receipt_note through the same parent): a service path could write another entity_type, data only, no reach',
   ...PARENT_JOIN_1069,
-  'document_links.tenant_isolation_via_parent': 'tenant through the parent document (1069), plus procurement_documents\' own entity_type values: data only, no reach',
   'loan_rate_points.system_curve_points_read': 'SELECT only; the points of the shared system curves, reference data for every company (1069)',
   'company_invitations.invites_by_token': 'SELECT only; invites_tenant admits the same rows to forged claims',
   'oauth_apps.oauth_apps_dynamic_read': 'SELECT only; oauth_apps_owner (ALL) admits every row to a forged owner id',

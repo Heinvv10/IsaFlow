@@ -1,18 +1,25 @@
 -- 1069: row security on 28 tenant child tables that have no company_id of their own.
 --
 -- Tier 2 audit, 2026-12-23. app_user could read and write every company's rows in these tables: the only barrier was
--- the SQL the application writes. This puts each one under ENABLE + FORCE with one app_user policy that takes the
--- tenant from the parent row, as 497 does (tenant_isolation_via_parent, FOR ALL):
---   USING       the parent's company is one the session's user is a member of;
---   WITH CHECK  the parent's company is the active company (app.current_company_id()).
+-- the SQL the application writes. This puts each one under ENABLE + FORCE with app_user policies that take the tenant
+-- from the parent row, one per command as 1011 does (tenant_isolation_via_parent_select, _insert, _update, _delete):
+--   select  USING                 the parent's company is one the session's user is a member of;
+--   insert  WITH CHECK            the parent's company is the ACTIVE company (app.current_company_id());
+--   update  USING and WITH CHECK  the same: neither the old parent nor the new one may be another company's;
+--   delete  USING                 the same.
+-- 497's single FOR ALL policy is not enough for a user of two companies: PostgreSQL judges a DELETE, and the old row of
+-- an UPDATE, by USING alone, so with A active they could delete B's rows or move them to A.
 -- Every parent is itself under ENABLE + FORCE with an app_user policy (asserted below), and that policy also applies to
--- the subqueries here, so a forged active company alone satisfies no WITH CHECK (497's "second barrier").
+-- the subqueries here, so a forged active company alone satisfies no write policy (497's "second barrier").
 --
--- COST. The policy is one primary-key probe of the parent per row the query reads. That is cheap when the query reaches
--- the child through its fk index, and three live tables had none: this adds it to customer_invoice_items (invoice_id),
+-- COST. A read is one primary-key probe of the parent per row the query reads. That is cheap when the query reaches the
+-- child through its fk index, and three live tables had none: this adds it to customer_invoice_items (invoice_id),
 -- customer_quote_lines (quote_id) and customer_sales_order_items (sales_order_id). Without it even a one-invoice read
 -- scans the table, the planner prices a probe for every row, and that turns JIT on (~340 ms at 200,000 lines, against
 -- ~0.5 ms with the index). An unfiltered scan of a whole large table still pays the JIT cost.
+-- An UPDATE or DELETE with a WHERE must pass the select policy as well as its own, so it makes one more probe per row than
+-- under a FOR ALL policy. Its rows are still found through the fk index: changing or deleting one invoice's 10 lines
+-- among 200,000 takes about 1 ms, and 200 upserts of gl_account_balances 25-40 ms (23-32 ms under FOR ALL).
 -- 1011's `fk IN (SELECT ...)` avoids JIT but hashes every parent of every company the user belongs to on each statement:
 -- the ledger trigger reads and updates gl_account_balances once per journal line, and 200 lines took 1,480 ms (20
 -- companies, 6,000 accounts) against 34 ms for EXISTS.
@@ -26,8 +33,8 @@
 --   analytics_events               analytics_websites, like analytics_sessions: website_id is NOT NULL on both. A website
 --                                  with no company (IsaFlow's own) is now hidden from app_user; its readers are the admin
 --                                  pages (platform_admin) and its writers the public tracker (app_service).
---   document_links                 procurement_documents, which has no company_id: USING reads it through its own policy
---                                  (497, 1021), and WITH CHECK repeats that policy's seven entity types.
+--   document_links                 procurement_documents, which has no company_id: the select policy reads it through its own
+--                                  policy (497, 1021), and the write policies repeat that policy's entity types.
 --   loan_rate_points               loan_rate_curves. The points of a SYSTEM curve (is_system, no company) stay readable
 --                                  through a second, SELECT-only policy. loan_rate_curves' own policy hides system curves
 --                                  from app_user, so that policy asks the definer loan_system_rate_curve_ids(). app_user
@@ -74,11 +81,15 @@ CREATE INDEX IF NOT EXISTS idx_customer_invoice_items_invoice ON public.customer
 CREATE INDEX IF NOT EXISTS idx_customer_quote_lines_quote ON public.customer_quote_lines (quote_id);
 CREATE INDEX IF NOT EXISTS idx_customer_sales_order_items_order ON public.customer_sales_order_items (sales_order_id);
 
--- ── the 27 tables whose parent carries company_id ────────────────────────────
+-- ── the four policies on each table ──────────────────────────────────────────
+-- 27 parents carry company_id. document_links' parent does not: its two predicates are written out below.
 
 DO $$
 DECLARE
-  r record;
+  r        record;
+  v_member text;
+  v_active text;
+  v_policy text;
 BEGIN
   FOR r IN SELECT * FROM (VALUES
     ('account_reporting_group_members', 'group_id',            'account_reporting_groups'),
@@ -107,24 +118,59 @@ BEGIN
     ('supplier_payment_allocations',    'payment_id',          'supplier_payments'),
     ('supplier_purchase_order_items',   'purchase_order_id',   'supplier_purchase_orders'),
     ('supplier_statement_lines',        'reconciliation_id',   'supplier_statement_reconciliations'),
-    ('webhook_deliveries',              'webhook_id',          'webhook_endpoints')
+    ('webhook_deliveries',              'webhook_id',          'webhook_endpoints'),
+    ('document_links',                  'document_id',         'procurement_documents')
   ) AS v(child, fk, parent) LOOP
+    IF r.child = 'document_links' THEN
+      v_member := 'EXISTS (SELECT 1 FROM public.procurement_documents d WHERE d.id = document_links.document_id)';
+      v_active := $predicate$EXISTS (
+        SELECT 1 FROM public.procurement_documents d
+         WHERE d.id = document_links.document_id
+           AND CASE
+             WHEN d.entity_type = 'supplier_invoice' THEN EXISTS (
+               SELECT 1 FROM public.supplier_invoices p WHERE p.id = d.entity_id AND p.company_id = app.current_company_id())
+             WHEN d.entity_type = 'customer_invoice' THEN EXISTS (
+               SELECT 1 FROM public.customer_invoices p WHERE p.id = d.entity_id AND p.company_id = app.current_company_id())
+             WHEN d.entity_type = 'supplier_payment' THEN EXISTS (
+               SELECT 1 FROM public.supplier_payments p WHERE p.id = d.entity_id AND p.company_id = app.current_company_id())
+             WHEN d.entity_type = 'customer_payment' THEN EXISTS (
+               SELECT 1 FROM public.customer_payments p WHERE p.id = d.entity_id AND p.company_id = app.current_company_id())
+             WHEN d.entity_type = 'credit_note' THEN EXISTS (
+               SELECT 1 FROM public.credit_notes p WHERE p.id = d.entity_id AND p.company_id = app.current_company_id())
+             WHEN d.entity_type = 'purchase_order' THEN EXISTS (
+               SELECT 1 FROM public.purchase_orders p WHERE p.id = d.entity_id AND p.company_id = app.current_company_id())
+             WHEN d.entity_type IN ('goods_received', 'goods_receipt_note') THEN EXISTS (
+               SELECT 1 FROM public.goods_received_notes p WHERE p.id = d.entity_id AND p.company_id = app.current_company_id())
+             ELSE false
+           END
+      )$predicate$;
+    ELSE
+      v_member := format($predicate$EXISTS (
+        SELECT 1 FROM public.%3$I p
+         WHERE p.id = %1$I.%2$I
+           AND p.company_id IN (SELECT company_id FROM public.company_users WHERE user_id = auth.uid())
+      )$predicate$, r.child, r.fk, r.parent);
+      v_active := format($predicate$EXISTS (
+        SELECT 1 FROM public.%3$I p
+         WHERE p.id = %1$I.%2$I AND p.company_id = app.current_company_id()
+      )$predicate$, r.child, r.fk, r.parent);
+    END IF;
+
     EXECUTE format('ALTER TABLE public.%I ENABLE ROW LEVEL SECURITY', r.child);
     EXECUTE format('ALTER TABLE public.%I FORCE ROW LEVEL SECURITY', r.child);
-    EXECUTE format('DROP POLICY IF EXISTS tenant_isolation_via_parent ON public.%I', r.child);
-    EXECUTE format($policy$
-      CREATE POLICY tenant_isolation_via_parent ON public.%1$I
-        FOR ALL TO app_user
-        USING (EXISTS (
-          SELECT 1 FROM public.%3$I p
-           WHERE p.id = %1$I.%2$I
-             AND p.company_id IN (SELECT company_id FROM public.company_users WHERE user_id = auth.uid())
-        ))
-        WITH CHECK (EXISTS (
-          SELECT 1 FROM public.%3$I p
-           WHERE p.id = %1$I.%2$I AND p.company_id = app.current_company_id()
-        ))
-    $policy$, r.child, r.fk, r.parent);
+    -- The unsuffixed name is this migration's first draft (FOR ALL), in case a test database still has it.
+    FOREACH v_policy IN ARRAY ARRAY['tenant_isolation_via_parent', 'tenant_isolation_via_parent_select',
+      'tenant_isolation_via_parent_insert', 'tenant_isolation_via_parent_update', 'tenant_isolation_via_parent_delete'] LOOP
+      EXECUTE format('DROP POLICY IF EXISTS %I ON public.%I', v_policy, r.child);
+    END LOOP;
+    EXECUTE format('CREATE POLICY tenant_isolation_via_parent_select ON public.%I FOR SELECT TO app_user USING (%s)',
+                   r.child, v_member);
+    EXECUTE format('CREATE POLICY tenant_isolation_via_parent_insert ON public.%I FOR INSERT TO app_user WITH CHECK (%s)',
+                   r.child, v_active);
+    EXECUTE format('CREATE POLICY tenant_isolation_via_parent_update ON public.%I FOR UPDATE TO app_user USING (%s) WITH CHECK (%s)',
+                   r.child, v_active, v_active);
+    EXECUTE format('CREATE POLICY tenant_isolation_via_parent_delete ON public.%I FOR DELETE TO app_user USING (%s)',
+                   r.child, v_active);
   END LOOP;
 END $$;
 
@@ -132,36 +178,6 @@ DROP POLICY IF EXISTS system_curve_points_read ON public.loan_rate_points;
 CREATE POLICY system_curve_points_read ON public.loan_rate_points
   FOR SELECT TO app_user
   USING (curve_id IN (SELECT public.loan_system_rate_curve_ids()));
-
--- ── document_links ───────────────────────────────────────────────────────────
-
-ALTER TABLE public.document_links ENABLE ROW LEVEL SECURITY;
-ALTER TABLE public.document_links FORCE ROW LEVEL SECURITY;
-DROP POLICY IF EXISTS tenant_isolation_via_parent ON public.document_links;
-CREATE POLICY tenant_isolation_via_parent ON public.document_links
-  FOR ALL TO app_user
-  USING (EXISTS (SELECT 1 FROM public.procurement_documents d WHERE d.id = document_links.document_id))
-  WITH CHECK (EXISTS (
-    SELECT 1 FROM public.procurement_documents d
-     WHERE d.id = document_links.document_id
-       AND CASE
-         WHEN d.entity_type = 'supplier_invoice' THEN EXISTS (
-           SELECT 1 FROM public.supplier_invoices p WHERE p.id = d.entity_id AND p.company_id = app.current_company_id())
-         WHEN d.entity_type = 'customer_invoice' THEN EXISTS (
-           SELECT 1 FROM public.customer_invoices p WHERE p.id = d.entity_id AND p.company_id = app.current_company_id())
-         WHEN d.entity_type = 'supplier_payment' THEN EXISTS (
-           SELECT 1 FROM public.supplier_payments p WHERE p.id = d.entity_id AND p.company_id = app.current_company_id())
-         WHEN d.entity_type = 'customer_payment' THEN EXISTS (
-           SELECT 1 FROM public.customer_payments p WHERE p.id = d.entity_id AND p.company_id = app.current_company_id())
-         WHEN d.entity_type = 'credit_note' THEN EXISTS (
-           SELECT 1 FROM public.credit_notes p WHERE p.id = d.entity_id AND p.company_id = app.current_company_id())
-         WHEN d.entity_type = 'purchase_order' THEN EXISTS (
-           SELECT 1 FROM public.purchase_orders p WHERE p.id = d.entity_id AND p.company_id = app.current_company_id())
-         WHEN d.entity_type IN ('goods_received', 'goods_receipt_note') THEN EXISTS (
-           SELECT 1 FROM public.goods_received_notes p WHERE p.id = d.entity_id AND p.company_id = app.current_company_id())
-         ELSE false
-       END
-  ));
 
 -- ── the service pool's mirrors, in this transaction ──────────────────────────
 
@@ -177,7 +193,9 @@ DECLARE
 BEGIN
   WITH mine AS (
     SELECT pol.oid, pol.polrelid FROM pg_catalog.pg_policy pol
-     WHERE pol.polname = 'tenant_isolation_via_parent' AND pol.polrelid = ANY (ARRAY[
+     WHERE (pol.polname, pol.polcmd) IN (('tenant_isolation_via_parent_select', 'r'), ('tenant_isolation_via_parent_insert', 'a'),
+                                         ('tenant_isolation_via_parent_update', 'w'), ('tenant_isolation_via_parent_delete', 'd'))
+       AND pol.polrelid = ANY (ARRAY[
       'public.account_reporting_group_members', 'public.analytics_events', 'public.analytics_sessions',
       'public.asset_depreciation_schedule', 'public.asset_disposals', 'public.bank_feed_sync_log',
       'public.customer_invoice_items', 'public.customer_payment_allocations', 'public.customer_quote_lines',
@@ -190,7 +208,7 @@ BEGIN
      ]::regclass[])
   )
   SELECT string_agg(x.problem, '; ') INTO v FROM (
-    SELECT format('%s policies, expected 28', count(*)) AS problem FROM mine HAVING count(*) <> 28
+    SELECT format('%s policies, expected 112 (28 tables, 4 commands)', count(*)) AS problem FROM mine HAVING count(*) <> 112
     UNION
     SELECT format('%s is not under ENABLE + FORCE row security', c.relname)
       FROM mine
@@ -201,7 +219,8 @@ BEGIN
     UNION
     SELECT format('unexpected policy %s on %s', p.polname, p.polrelid::regclass)
       FROM mine JOIN pg_catalog.pg_policy p ON p.polrelid = mine.polrelid
-     WHERE p.polname NOT IN ('tenant_isolation_via_parent', 'system_curve_points_read')
+     WHERE p.polname NOT IN ('tenant_isolation_via_parent_select', 'tenant_isolation_via_parent_insert',
+                             'tenant_isolation_via_parent_update', 'tenant_isolation_via_parent_delete', 'system_curve_points_read')
        AND p.polroles && ARRAY[0::oid, 'app_user'::regrole::oid]
   ) x;
   IF v IS NOT NULL THEN

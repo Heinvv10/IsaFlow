@@ -131,6 +131,28 @@ describe('1069: writes', () => {
     expect(await counts()).toEqual(all(5));
     expect(await outcomes((ch) => insert(c, ch.table, childRow(ch, B.parent[ch.parent]!, 4)))).toEqual(everywhere('42501'));
   });
+
+  it('a member of both changes, moves and deletes only the active company\'s rows', async () => {
+    await insert(c, 'company_users', { company_id: B.company, user_id: A.user, role: 'admin' });
+    const set = (ch: (typeof CHILDREN)[number], from: Tenant, to: Tenant) =>
+      c.query(`UPDATE ${ch.table} SET ${ch.fk} = $2 WHERE ${ch.fk} = $1`, [from.parent[ch.parent], to.parent[ch.parent]]);
+    const del = (ch: (typeof CHILDREN)[number], t: Tenant) =>
+      c.query(`DELETE FROM ${ch.table} WHERE ${ch.fk} = $1`, [t.parent[ch.parent]]);
+    for (const [active, other] of [[A, B], [B, A]] as const) {
+      await become(A.user, active.company);
+      expect(await outcomes((ch) => set(ch, active, active))).toEqual(everywhere('ok'));
+      expect(await outcomes((ch) => set(ch, other, other))).toEqual(everywhere('no rows'));
+      expect(await outcomes((ch) => set(ch, other, active))).toEqual(everywhere('no rows'));
+      expect(await outcomes((ch) => set(ch, active, other))).toEqual(everywhere('42501'));
+      expect(await outcomes((ch) => del(ch, active))).toEqual(everywhere('ok'));
+      expect(await outcomes((ch) => del(ch, other))).toEqual(everywhere('no rows'));
+    }
+    // With no WHERE the select policy is not consulted: the delete policy alone has to keep B's rows.
+    await become(A.user, A.company);
+    for (const t of TABLES) await c.query(`DELETE FROM ${t}`);
+    expect(await counts([A])).toEqual(all(0));
+    expect(await counts([B])).toEqual(all(3));
+  });
 });
 
 describe('1069: the tables with their own rule', () => {
@@ -161,6 +183,15 @@ describe('1069: the tables with their own rule', () => {
         `INSERT INTO document_links (document_id, linked_entity_type, linked_entity_id) VALUES ($1, 'purchase_order', $2) RETURNING id`,
         [doc, A.parent.purchase_orders]));
       expect([type, await link(own), await link(other)]).toEqual([type, 'ok', '42501']);
+
+      // A member of both, with A active, reads both links and deletes only A's.
+      await c.query('RESET ROLE');
+      if (type === 'supplier_invoice') await insert(c, 'company_users', { company_id: B.company, user_id: A.user, role: 'admin' });
+      for (const doc of [own, other]) await insert(c, 'document_links', { document_id: doc, linked_entity_type: 'purchase_order', linked_entity_id: doc });
+      await become(A.user, A.company);
+      expect((await c.query('SELECT 1 FROM document_links WHERE document_id = ANY($1)', [[own, other]])).rowCount, type).toBe(2);
+      const unlink = (doc: string) => outcome(() => c.query('DELETE FROM document_links WHERE document_id = $1', [doc]));
+      expect([type, await unlink(own), await unlink(other)]).toEqual([type, 'ok', 'no rows']);
     }
   });
 });

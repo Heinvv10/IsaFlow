@@ -26,7 +26,8 @@ BEGIN
     'supplier_statement_lines', 'webhook_deliveries'
   ] LOOP
     FOREACH p IN ARRAY ARRAY[
-      'tenant_isolation_via_parent', 'system_curve_points_read',
+      'tenant_isolation_via_parent_select', 'tenant_isolation_via_parent_insert', 'tenant_isolation_via_parent_update',
+      'tenant_isolation_via_parent_delete', 'system_curve_points_read',
       'app_service_select', 'app_service_insert', 'app_service_update', 'app_service_delete'
     ] LOOP
       EXECUTE format('DROP POLICY IF EXISTS %I ON public.%I', p, t);
