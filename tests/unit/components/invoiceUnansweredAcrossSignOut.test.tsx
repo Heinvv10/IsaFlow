@@ -8,7 +8,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { useSentCreates } from '@/components/accounting/customer-invoices/useSentCreates';
 import { UnansweredCreateNotice } from '@/components/accounting/customer-invoices/NewInvoiceParts';
 import { clearTenantClientState } from '@/lib/auth/clearTenantClientState';
-import { invoiceDraftGeneration, invoiceDraftKey, sentCreatePrefix, writeInvoiceDraft } from '@/lib/invoiceDrafts';
+import { dropOtherSentCreates, invoiceDraftGeneration, invoiceDraftKey, sentCreatePrefix, writeInvoiceDraft } from '@/lib/invoiceDrafts';
 
 vi.mock('@/lib/logger', () => ({ log: { info: vi.fn(), error: vi.fn(), warn: vi.fn(), debug: vi.fn() } }));
 vi.mock('next/link', () => ({ default: ({ children, href }: { children: React.ReactNode; href: string }) => <a href={href}>{children}</a> }));
@@ -129,6 +129,24 @@ describe('after a forced sign-out', () => {
     }
   });
 
+  // Read straight from storage: reading through the hook would remove an expired mark itself and hide a kept one.
+  it('the clean-up removes an expired mark instead of keeping it cut down', () => {
+    const past = Date.now() - 24 * HOUR - 1;
+    plantMark({ key: 'named', what: 'Acme Trading, R 98765.43' }, past, 'named');
+    plantMark({ key: 'bare' }, past, 'bare');
+    plantMark(true, past, 'keyless');
+    plantMark({ key: 'young' }, Date.now(), 'young');
+    act(() => { clearTenantClientState(); });
+    expect(invoiceEntries()).toEqual([`${sentCreatePrefix(KEY)}young`]);
+  });
+
+  it('a mark from before request keys lasts 24 hours too', () => {
+    plantMark(true, Date.now() - 24 * HOUR + 60_000, 'young');
+    plantMark(true, Date.now() - 24 * HOUR - 1, 'old');
+    expect(tab().result.current.unanswered.map((c) => c.id)).toEqual(['young']);
+    expect(invoiceEntries()).toEqual([`${sentCreatePrefix(KEY)}young`]);
+  });
+
   it.each([
     ['Dismiss', (page: ReturnType<typeof lostSend>['page']) => { page.result.current.dismiss(); }],
   ])('%s removes the kept mark too', (_how, remove) => {
@@ -147,6 +165,23 @@ describe('after a forced sign-out', () => {
     expect(invoiceEntries()).toHaveLength(1);
     act(() => { sent.settle('created'); });
     expect(invoiceEntries()).toEqual([]);
+  });
+});
+
+describe('the removal at the start of a session', () => {
+  it.each([
+    ['before the company is known', undefined, ['own-here', 'own-elsewhere']],
+    ['once the company is known', 'co-1', ['own-here']],
+  ])('%s takes only marks, never a draft', (_when, company, left) => {
+    const drafts = [KEY, invoiceDraftKey('co-2', 'u-1'), invoiceDraftKey('co-1', 'u-2')];
+    for (const key of drafts) localStorage.setItem(key, '{"savedAt":1,"data":{}}');
+    const marks = {
+      'own-here': KEY, 'own-elsewhere': invoiceDraftKey('co-2', 'u-1'), 'another-user': invoiceDraftKey('co-1', 'u-2'),
+    };
+    for (const [id, key] of Object.entries(marks)) localStorage.setItem(sentCreatePrefix(key) + id, '{"savedAt":1,"data":true}');
+    dropOtherSentCreates('u-1', company);
+    expect(invoiceEntries().filter((k) => !k.includes(':sent:')).sort()).toEqual([...drafts].sort());
+    expect(invoiceEntries().filter((k) => k.includes(':sent:')).map((k) => k.split(':').pop()).sort()).toEqual([...left].sort());
   });
 });
 
