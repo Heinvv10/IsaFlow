@@ -224,7 +224,7 @@ export default function RecurringTransactionsPage() {
                           <td className="px-4 py-3 text-[var(--ff-text-secondary)]">{FREQ_LABELS[t.frequency]}</td>
                           <td className="px-4 py-3 text-[var(--ff-text-secondary)]">
                             {t.nextRunDate ? formatDisplayDate(t.nextRunDate) : '—'}
-                            {t.runDay != null && <div className="text-xs">{runDayText(t.runDay)}</div>}
+                            {t.runDay != null && <div className="text-xs min-w-[11rem]">{runDayText(t.runDay)}</div>}
                           </td>
                           <td className="px-4 py-3 text-[var(--ff-text-secondary)]">
                             {t.lastRunDate ? formatDisplayDate(t.lastRunDate) : '—'}
