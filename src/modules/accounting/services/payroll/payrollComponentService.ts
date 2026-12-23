@@ -32,6 +32,15 @@ export async function listComponents(companyId: string): Promise<PayrollComponen
   return rows.map(mapComponent);
 }
 
+/** What mapEmployeeComponent reads, shared by every query that feeds it: a column left out of one must never read as null. */
+const COMPONENT_COLUMNS = `
+      pec.id AS assignment_id, pec.amount, pec.is_recurring, pec.quantity, pec.quantity_unit, pec.rate_multiplier,
+      pec.holiday_date, pec.holiday_hours_worked, pec.holiday_day_hours, pec.holiday_ordinary_day,
+      pec.percent_of_rfi, pec.employer_fund_as_cash, pec.db_member_category_factor, pec.db_member_retired, pec.db_fund_member_contribution,
+      pec.effective_from, pec.effective_to,
+      pc.id, pc.name, pc.sars_source_code, pc.component_type,
+      pc.is_taxable, pc.is_uif_applicable, pc.is_sdl_applicable, pc.paid_outside_payroll, pc.counts_as_rfi`;
+
 /**
  * The employee's components a run (or the termination base) reads on `asOf`, a calendar day 'YYYY-MM-DD', bound as
  * given: no Date, so no zone can move it. A pay run passes payrollRunReadDate(period), the last day of its period.
@@ -63,10 +72,7 @@ export async function getEmployeeComponents(
   const replacedApportioned = onceOffSuccessorApportionedSql(periodStart ?? `${asOf.slice(0, 8)}01`, asOf);
   const rows = (await sql`
     SELECT
-      pec.id AS assignment_id, pec.amount, pec.is_recurring, pec.quantity, pec.quantity_unit, pec.rate_multiplier, pec.percent_of_rfi, pec.employer_fund_as_cash, pec.db_member_category_factor, pec.db_member_retired, pec.db_fund_member_contribution,
-      pec.effective_from, pec.effective_to,
-      pc.id, pc.name, pc.sars_source_code, pc.component_type,
-      pc.is_taxable, pc.is_uif_applicable, pc.is_sdl_applicable, pc.paid_outside_payroll, pc.counts_as_rfi
+      ${sql.unsafe(COMPONENT_COLUMNS)}
     FROM payroll_employee_components pec
     JOIN payroll_components pc ON pc.id = pec.component_id
     JOIN payroll_employees pe ON pe.id = pec.employee_id
@@ -130,10 +136,7 @@ export async function recurringEarningsEndedInPeriod(
 ): Promise<EmployeeComponent[]> {
   const rows = (await sql`
     SELECT
-      pec.id AS assignment_id, pec.amount, pec.is_recurring, pec.quantity, pec.quantity_unit, pec.rate_multiplier, pec.holiday_date, pec.holiday_hours_worked, pec.holiday_day_hours, pec.holiday_ordinary_day, pec.percent_of_rfi, pec.employer_fund_as_cash, pec.db_member_category_factor, pec.db_member_retired, pec.db_fund_member_contribution,
-      pec.effective_from, pec.effective_to,
-      pc.id, pc.name, pc.sars_source_code, pc.component_type,
-      pc.is_taxable, pc.is_uif_applicable, pc.is_sdl_applicable, pc.paid_outside_payroll, pc.counts_as_rfi
+      ${sql.unsafe(COMPONENT_COLUMNS)}
     FROM payroll_employee_components pec
     JOIN payroll_components pc ON pc.id = pec.component_id AND pc.company_id = ${companyId}::uuid
     JOIN payroll_employees pe ON pe.id = pec.employee_id AND pe.company_id = ${companyId}::uuid
@@ -161,6 +164,8 @@ export async function recurringEarningsEndedInPeriod(
 
 /** One payroll_employee_components row joined to its component, as the run reads it (getEmployeeComponents, W29's ending rows). */
 export function mapEmployeeComponent(r: Row): EmployeeComponent {
+  // An unselected column is undefined, not NULL: paying on as if there were no holiday would be silent.
+  if (r.holiday_date === undefined) throw new Error('mapEmployeeComponent: the query did not select the holiday columns (COMPONENT_COLUMNS)');
   return {
     component: mapComponent(r),
     amount: Number(r.amount),

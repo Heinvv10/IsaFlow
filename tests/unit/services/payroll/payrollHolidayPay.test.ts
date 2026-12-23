@@ -7,6 +7,7 @@
  */
 import { describe, expect, it } from 'vitest';
 import { etiHoursOf } from '@/modules/accounting/services/payroll/etiHours';
+import { mapEmployeeComponent } from '@/modules/accounting/services/payroll/payrollComponentService';
 import { calculatePayrollLine } from '@/modules/accounting/services/payroll/payrollCalculator';
 import {
   describeHolidayPay, holidayExtraHoursWorked, holidayHoursOnTop, publicHolidaysBetween, salariedHolidayPay,
@@ -74,6 +75,14 @@ describe('the public holidays of a period', () => {
   it('keeps to the period, across a year end', () => {
     expect(publicHolidaysBetween('2026-12-28', '2027-01-03')).toEqual(['2027-01-01']);
     expect(publicHolidaysBetween('2026-11-01', '2026-11-30')).toEqual([]);
+  });
+});
+
+describe('a component row read without the holiday columns', () => {
+  it('throws rather than reading as no holiday', () => {
+    const row = { id: 'x', assignment_id: 'a', amount: 1, component_type: 'earning' };
+    expect(() => mapEmployeeComponent(row)).toThrow(/did not select the holiday columns/);
+    expect(mapEmployeeComponent({ ...row, holiday_date: null }).holiday).toBeUndefined();
   });
 });
 
