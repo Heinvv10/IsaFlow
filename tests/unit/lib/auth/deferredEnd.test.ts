@@ -10,7 +10,7 @@ const h = vi.hoisted(() => ({ captureException: vi.fn() }));
 vi.mock('@sentry/nextjs', () => ({ captureException: h.captureException }));
 vi.mock('@/lib/logger', () => ({ log: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() } }));
 
-import { answerInstead, answerThrow, deferEnd, replayEnd, reportFinalizeFailure } from '@/lib/auth/deferredEnd';
+import { answerInstead, answerThrow, deferEnd, forgetEnd, replayEnd, reportFinalizeFailure } from '@/lib/auth/deferredEnd';
 import { log } from '@/lib/logger';
 import { ImpersonationForbiddenError } from '@/lib/auth/impersonationGuard';
 
@@ -211,5 +211,24 @@ describe('reportFinalizeFailure (R-176)', () => {
     reportFinalizeFailure(req, res().r as never, 'not an Error', { ...ctx, component: 'extensionAuth' });
     expect(vi.mocked(log.error).mock.calls[0]![2]).toBe('extensionAuth');
     expect(vi.mocked(log.error).mock.calls[0]![1]).toMatchObject({ message: 'not an Error' });
+  });
+});
+
+describe('forgetEnd', () => {
+  it.each([0, 1])('drops the held end of response %i only, while another is held at the same time', (dropped) => {
+    const both = [res(), res()].map((one, i) => {
+      const held = deferEnd(one.r as never);
+      return { ...one, held, answer: `answer ${i}` };
+    });
+    for (const { r, answer } of both) r.end(answer);
+    const one = both[dropped]!;
+    const other = both[1 - dropped]!;
+
+    forgetEnd(one.r as never);
+    one.r.end('the error instead');
+    for (const { r, held } of both) replayEnd(r as never, held, { source: 'test' });
+
+    expect(one.ends).toEqual([['the error instead']]);
+    expect(other.ends).toEqual([[other.answer]]);
   });
 });

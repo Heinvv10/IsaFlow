@@ -50,9 +50,9 @@ async function open() {
   );
   await advance(0);
 }
-async function fill() {
+async function fill(work = 'Work') {
   await pick('Client', /Client/);
-  type(description(), 'Work');
+  type(description(), work);
   type(screen.getAllByLabelText(/^Unit price/)[0]!, '100');
 }
 /** A real reload runs no unmount effects: what the device holds is what it held as the page went. */
@@ -201,7 +201,7 @@ describe('each create has its own mark', () => {
     await fill();
     await create();
     await reload();
-    await fill();
+    await fill('Another invoice');
     fireEvent.click(screen.getByRole('button', { name: /save & new/i }));
     await settle();
     expect(calls('customer-invoices-create')).toHaveLength(2);
@@ -225,7 +225,7 @@ describe('each create has its own mark', () => {
   it('another tab\'s answered create leaves this one\'s warning', async () => {
     serveInvoice();
     const first = otherTab();
-    act(() => { first.current.sending(); }); // never answered: that tab is reloaded
+    act(() => { first.current.sending('theirs'); }); // never answered: that tab is reloaded
     await open();
     await fill();
     await create();
@@ -239,18 +239,18 @@ describe('each create has its own mark', () => {
     await open();
     const other = otherTab();
     let sent!: ReturnType<typeof other.current.sending>;
-    act(() => { sent = other.current.sending(); });
+    act(() => { sent = other.current.sending('theirs'); });
     storageChanged();
     expect(screen.getByRole('alert').textContent).toContain('04 Mar 2026, 10:05');
     expect(other.current.unanswered).toHaveLength(0); // its own create, still out
-    act(() => { sent.settle(true); });
+    act(() => { sent.settle('created'); });
     storageChanged();
     expect(screen.queryByText(NOTICE)).toBeNull();
   });
 
   it('clearing the draft keeps the warning', async () => {
     const tab = otherTab();
-    act(() => { tab.current.sending().settle(false); });
+    act(() => { tab.current.sending('theirs').settle('unknown'); });
     act(() => { tab.current.clear(); });
     expect(tab.current.unanswered).toHaveLength(1);
   });

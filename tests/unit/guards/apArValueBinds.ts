@@ -38,7 +38,7 @@ export const AP_AR_VALUE_BINDS: Readonly<Record<string, Readonly<Record<number, 
     256: "${createdBy}, ${createdBy}, NOW(), NOW()",
   },
   "src/modules/accounting/services/ap/supplierInvoiceService.ts": {
-    174: "${input.notes || null}, ${userId},",
+    178: "${input.notes || null}, ${userId},",
   },
   "src/modules/accounting/services/ap/supplierPaymentService.ts": {
     222: "${input.reference || null}, ${input.description || null}, ${userId}",

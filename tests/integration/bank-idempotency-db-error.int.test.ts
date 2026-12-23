@@ -1,5 +1,6 @@
 /**
- * A database error that aborts the request transaction is answered the same with an Idempotency-Key as without one.
+ * A database error that aborts the request transaction is answered the same with an Idempotency-Key as without one,
+ * also when it is storing the answer that fails: one whole error answer, nothing kept, and a resend stores it once.
  * Real PostgreSQL, real withAuth and real HTTP: a second answer written over the first only shows on the wire.
  */
 import http from 'node:http';
@@ -7,8 +8,11 @@ import { apiResolver } from 'next/dist/server/api-utils/node/api-resolver';
 import { Pool } from 'pg';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 
-/** The statement matching `at` is replaced by one that raises `code` in PostgreSQL, so the transaction really aborts. */
-const fault = vi.hoisted(() => ({ at: null as RegExp | null, code: '', fired: 0 }));
+/**
+ * The statement matching `at` is replaced by one that raises `code` in PostgreSQL, so the transaction really aborts,
+ * or by `instead`.
+ */
+const fault = vi.hoisted(() => ({ at: null as RegExp | null, code: '', instead: '', fired: 0 }));
 vi.mock('@/lib/neon', async (orig) => {
   const real = await orig<Record<string, unknown>>();
   type Sql = (strings: TemplateStringsArray, ...values: unknown[]) => unknown;
@@ -16,7 +20,7 @@ vi.mock('@/lib/neon', async (orig) => {
   const sql = Object.assign((strings: TemplateStringsArray, ...values: unknown[]) => {
     if (!fault.at?.test(strings.join('?'))) return realSql(strings, ...values);
     fault.fired += 1;
-    const raise = `DO $$ BEGIN RAISE EXCEPTION 'injected' USING ERRCODE = '${fault.code}'; END $$`;
+    const raise = fault.instead || `DO $$ BEGIN RAISE EXCEPTION 'injected' USING ERRCODE = '${fault.code}'; END $$`;
     return realSql(Object.assign([raise], { raw: [raise] }) as unknown as TemplateStringsArray); // lazy, as the real one
   }, realSql);
   return { ...real, sql };
@@ -24,6 +28,7 @@ vi.mock('@/lib/neon', async (orig) => {
 
 import * as bulk from '../../pages/api/accounting/bank-bulk-accept';
 import * as manual from '../../pages/api/accounting/bank-transactions-manual';
+import * as transfers from '../../pages/api/accounting/bank-transfers';
 import * as changeVat from '../../pages/api/accounting/bank-transactions-change-vat';
 import { bankCompany, cleanupBankControlsA, type BankCompany } from './bank-controls-a.helpers';
 import { assertDisposable } from './mfa-impersonation-postgres.helpers';
@@ -31,7 +36,10 @@ import { callRoute, createUser } from './r035-approval.helpers';
 import { dataOf } from './r035-pr2.helpers';
 
 assertDisposable();
-const ROUTES = { 'bank-bulk-accept': bulk, 'bank-transactions-change-vat': changeVat };
+const ROUTES = {
+  'bank-bulk-accept': bulk, 'bank-transactions-change-vat': changeVat,
+  'bank-transactions-manual': manual, 'bank-transfers': transfers,
+};
 type Route = keyof typeof ROUTES;
 const csrf = 'idem-csrf-0123456789-0123456789-0123456789';
 const pool = new Pool({ connectionString: process.env.DATABASE_URL });
@@ -82,10 +90,14 @@ async function post(f: BankCompany, route: Route, body: unknown, key?: string) {
   return { status: res.status, retryAfter: res.headers.get('retry-after'), body: json };
 }
 
+const newCompany = () => bankCompany(pool, [[user, 'admin']], companies);
+const manualBody = (f: BankCompany, amount: number) => ({ type: 'spend', bankAccountId: f.bank, date: '2026-09-01', amount,
+  allocationType: 'account', contraAccountId: f.expA, reference: 'IDEM', description: 'IDEM' });
+
 /** One company with a request ready to send and the number of journals it stores when it goes through. */
 const ready: Record<Route, () => Promise<{ f: BankCompany; body: unknown; adds: number }>> = {
   'bank-bulk-accept': async () => {
-    const f = await bankCompany(pool, [[user, 'admin']], companies);
+    const f = await newCompany();
     await pool.query(`INSERT INTO bank_auto_post_settings(company_id, enabled, min_confidence, amount_cap, llm_enabled,
       llm_min_confidence, llm_amount_cap) VALUES($1, false, 0.90, 0, false, 0.95, 0)`, [f.c]);
     for (const amount of [-101, -102]) {
@@ -98,12 +110,19 @@ const ready: Record<Route, () => Promise<{ f: BankCompany; body: unknown; adds: 
     return { f, body: { action: 'confirm', previewToken: dataOf<{ previewToken: string }>(seen).previewToken }, adds: 2 };
   },
   'bank-transactions-change-vat': async () => {
-    const f = await bankCompany(pool, [[user, 'admin']], companies);
-    const made = await callRoute(manual.default, tokens[user]!, f.c, 'POST', { type: 'spend', bankAccountId: f.bank,
-      date: '2026-09-01', amount: 103, allocationType: 'account', contraAccountId: f.expA, reference: 'IDEM',
-      description: 'IDEM' }, '/api/accounting/bank-transactions-manual');
+    const f = await newCompany();
+    const made = await callRoute(manual.default, tokens[user]!, f.c, 'POST', manualBody(f, 103),
+      '/api/accounting/bank-transactions-manual');
     const id = dataOf<{ bankTransactionId: string }>(made).bankTransactionId;
     return { f, body: { transactionIds: [id], vatCode: 'exempt' }, adds: 2 }; // the reversal and the new journal
+  },
+  'bank-transactions-manual': async () => {
+    const f = await newCompany();
+    return { f, body: manualBody(f, 104), adds: 1 };
+  },
+  'bank-transfers': async () => {
+    const f = await newCompany();
+    return { f, body: { fromAccountId: f.bank, toAccountId: f.bank2, amount: 105, transferDate: '2026-09-01', reference: 'IDEM' }, adds: 1 };
   },
 };
 
@@ -131,7 +150,7 @@ async function check(route: Route, failing: (f: BankCompany, send: () => Promise
 }
 
 const injected = (at: RegExp, code: string) => async (_f: BankCompany, send: () => Promise<void>) => {
-  Object.assign(fault, { at, code, fired: 0 });
+  Object.assign(fault, { at, code, instead: '', fired: 0 });
   try { await send(); } finally { fault.at = null; }
   expect(fault.fired).toBe(2); // once per send: the pattern still names a statement the route runs
 };
@@ -158,4 +177,43 @@ describe('a database error with an Idempotency-Key', () => {
         holder.release();
       }
     }, 503, '2'), 60_000);
+});
+
+/** The handler has answered; then writing that answer onto the claim fails. */
+async function storeFails(route: Route, how: { code?: string; instead?: string }, status: number, code: string,
+  retryAfter: string | null) {
+  const { f, body, adds } = await ready[route]();
+  const before = await journals(f);
+  const key = crypto.randomUUID();
+  Object.assign(fault, { at: /UPDATE http_idempotency_keys SET status_code/, code: '', instead: '', fired: 0, ...how });
+  let failed: Awaited<ReturnType<typeof post>>;
+  try { failed = await post(f, route, body, key); } finally { fault.at = null; }
+  expect(fault.fired).toBe(1);
+  expect(failed).toMatchObject({ status, retryAfter, body: { success: false } }); // a cut-off body stays a string
+  expect(JSON.stringify(failed.body)).toContain(code);
+  expect(await journals(f)).toBe(before);
+  expect(await claims(f, key)).toBe(0);
+  const retry = await post(f, route, body, key);
+  expect(retry).toMatchObject({ body: { success: true } });
+  expect([200, 201]).toContain(retry.status);
+  expect(await journals(f)).toBe(before + adds);
+  expect(await post(f, route, body, key)).toEqual(retry);
+  expect(await journals(f)).toBe(before + adds);
+}
+
+describe('storing the answer fails', () => {
+  it('bank transfer, statement cancelled: the whole 500', () => storeFails(
+    'bank-transfers', { code: '57014' }, 500, 'INTERNAL_SERVER_ERROR', null), 60_000);
+
+  it('manual bank transaction, deadlock: the whole 503 with Retry-After', () => storeFails(
+    'bank-transactions-manual', { code: '40P01' }, 503, 'ROW_LOCK_TIMEOUT', '2'), 60_000);
+
+  it('change VAT, lock timeout: the whole 503 with Retry-After', () => storeFails(
+    'bank-transactions-change-vat', { code: '55P03' }, 503, 'ROW_LOCK_TIMEOUT', '2'), 60_000);
+
+  it('bulk accept, statement cancelled: the whole 500', () => storeFails(
+    'bank-bulk-accept', { code: '57014' }, 500, 'INTERNAL_SERVER_ERROR', null), 60_000);
+
+  it('no claim left to store it on: rolled back, not posted twice by the resend', () => storeFails(
+    'bank-transfers', { instead: 'SELECT 1 WHERE false' }, 500, 'INTERNAL_SERVER_ERROR', null), 60_000);
 });
