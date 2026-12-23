@@ -16,6 +16,9 @@ const fmt = (n: number) => formatMoney(n);
 
 interface Row { id: string; kind: 'product' | 'item' | 'unlinked'; itemCode: string; name: string; category: string; poCount: number; qtyOrdered: number; totalCost: number; avgCost: number; }
 
+// A product and a catalogue item can share a code and a name.
+const KIND_LABEL: Partial<Record<Row['kind'], string>> = { product: 'Product', item: 'Catalogue item' };
+
 export default function PurchasesByItemReport() {
   const [rows, setRows] = useState<Row[]>([]);
   const [loading, setLoading] = useState(true);
@@ -62,7 +65,7 @@ export default function PurchasesByItemReport() {
               <div className="p-2 rounded-lg bg-orange-500/10"><ShoppingCart className="h-6 w-6 text-orange-500" /></div>
               <div>
                 <h1 className="text-2xl font-bold text-[var(--ff-text-primary)]">Purchases by Item</h1>
-                <p className="text-sm text-[var(--ff-text-secondary)]">Ordered per product or item, excl. VAT. Draft, unapproved and cancelled orders are not counted. Closed orders count at their full ordered quantity, even if not everything was delivered.</p>
+                <p className="text-sm text-[var(--ff-text-secondary)]">Ordered per product or item, excl. VAT. Draft, unapproved and cancelled orders are not counted. Closed orders count at their full ordered quantity, even if not everything was delivered. Purchase orders only: bills without an order, supplier credit notes and returns are not included.</p>
               </div>
             </div>
             <div className="flex items-center gap-3 max-lg:flex-wrap">
@@ -99,7 +102,7 @@ export default function PurchasesByItemReport() {
                     {rows.map(r => (
                       <tr key={`${r.kind}-${r.id}`} className="hover:bg-teal-500/[0.04]">
                         <td className="px-4 py-3 font-mono text-xs text-[var(--ff-text-tertiary)]">{r.kind === 'unlinked' ? <span className="lg:hidden">Unlinked lines</span> : r.itemCode}</td>
-                        <td data-label="Item" className="px-4 py-3 text-[var(--ff-text-primary)] font-medium">{r.name}</td>
+                        <td data-label="Item" className="px-4 py-3 text-[var(--ff-text-primary)] font-medium"><span>{r.name}{KIND_LABEL[r.kind] && <span className="text-xs font-normal text-[var(--ff-text-tertiary)]"> {KIND_LABEL[r.kind]}</span>}</span></td>
                         <td data-label="Category" className={`px-4 py-3 text-[var(--ff-text-secondary)]${r.category ? '' : ' max-lg:!hidden'}`}>{r.category}</td>
                         <td data-label="POs" className="px-4 py-3 text-right tabular-nums text-[var(--ff-text-secondary)]">{r.poCount}</td>
                         <td data-label="Qty Ordered" className="px-4 py-3 text-right tabular-nums text-[var(--ff-text-primary)]">{r.qtyOrdered}</td>

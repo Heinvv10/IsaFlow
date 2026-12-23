@@ -6,6 +6,7 @@
  *   - another company's PO is not counted, even for a user of both companies;
  *   - only approved / partially_received / received / closed orders count;
  *   - a closed order counts in full, even with nothing received;
+ *   - the cost is the line total: after discount, before VAT;
  *   - the category is the product's / item's category name (else products.category), never another company's;
  *   - both date bounds are inclusive; the CSV carries the same figures, summed exactly.
  * Each case has its own month. Fixture route: isaflow_schema_fixture (assertDisposable). Never skips.
@@ -138,6 +139,15 @@ describe('a closed order', () => {
     const received = await pool.query('SELECT quantity_received::float AS q FROM po_items WHERE id = $1', [made.items[0]]);
     expect(received.rows[0].q).toBe(0);
     expect((await report('2026-06-01', '2026-06-30')).map((r) => [r.poCount, r.qtyOrdered, r.totalCost])).toEqual([[1, 6, 12]]);
+  });
+});
+
+describe('the amount', () => {
+  it('is the line total: after discount, before VAT', async () => {
+    const i = await item(`V-${tag()}`);
+    const made = await po('2026-04-10', [{ qty: 3, price: 10, item: i }]);
+    await pool.query('UPDATE po_items SET line_total = 27, tax_rate = 15, tax_amount = 4.05 WHERE id = $1', [made.items[0]]);
+    expect((await report('2026-04-01', '2026-04-30')).map((r) => [r.qtyOrdered, r.totalCost, r.avgCost])).toEqual([[3, 27, 9]]);
   });
 });
 
