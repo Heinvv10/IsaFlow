@@ -122,8 +122,8 @@ describe('bulk import panel: a file whose lines are all imported already', () =>
 
 describe('bulk import panel: the texts round the queue', () => {
   it.each([
-    [['a.csv'], '1 file has no embedded account number. It will be imported into Bank.'],
-    [['a.csv', 'b.csv'], '2 files have no embedded account number. They will be imported into Bank.'],
+    [['a.csv'], 'The account number of 1 file could not be compared. It will be imported into Bank.'],
+    [['a.csv', 'b.csv'], 'The account numbers of 2 files could not be compared. They will be imported into Bank.'],
   ])('counts the files without an account number: %s', async (names, say) => {
     const { container } = pick({}, names, { accountMatch: 'inconclusive' });
     await waitFor(() => expect(container.textContent).toContain(say));

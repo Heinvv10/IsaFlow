@@ -100,7 +100,7 @@ function StatusPill({ row }: { row: BulkImportRowState }) {
     case 'match':
       return <Pill icon={<CheckCircle2 className="h-3 w-3" />} text="Ready" tone="success" />;
     case 'inconclusive':
-      return <Pill icon={<CheckCircle2 className="h-3 w-3" />} text="No acct # — using selected" tone="info" />;
+      return <Pill icon={<CheckCircle2 className="h-3 w-3" />} text="Account not compared, using selected" tone="info" />;
     case 'mismatch':
       return <Pill icon={<AlertCircle className="h-3 w-3" />} text="Wrong account" tone="danger" />;
     case 'parse_error':

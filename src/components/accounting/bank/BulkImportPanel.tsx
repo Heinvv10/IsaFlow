@@ -166,7 +166,8 @@ export function BulkImportPanel({ initialAccountId }: { initialAccountId?: strin
         // A file with nothing new says only that; an unchecked one has its comparison in place of the note.
         importNotes: allImported(data) ? [allImportedLine(data.totalParsed, data.warnings?.length ?? 0)] : data.uncheckedFile ? undefined : data.notes,
         unreadLines: data.totalParsed > 0 && data.warnings?.length ? data.warnings : undefined,
-        hadNothingNew: undefined,
+        // A file the server cannot read is a failed reading too.
+        hadNothingNew: data.accountMatch === 'parse_error' && (r.hadNothingNew || allImported(r)),
         compareNote: data.uncheckedFile && !allImported(data) ? uncheckedLine(data.uncheckedFile, data.duplicatesVsDb, data.warnings?.length ?? 0) : undefined,
         // Stash hashes on a non-rendered field via index by row id.
         ...(data.rowHashes ? { _rowHashes: data.rowHashes } as unknown as Partial<BulkImportRowState> : {}),
@@ -425,8 +426,8 @@ export function BulkImportPanel({ initialAccountId }: { initialAccountId?: strin
 
       {stats.inconclusiveCount > 0 && bankAccount && (
         <div className="rounded-lg border border-sky-500/30 bg-sky-500/5 px-3 py-2 text-xs text-sky-400">
-          {stats.inconclusiveCount} {stats.inconclusiveCount === 1 ? 'file has' : 'files have'} no
-          {' '}embedded account number. {stats.inconclusiveCount === 1 ? 'It' : 'They'} will be imported into{' '}
+          {stats.inconclusiveCount === 1 ? 'The account number of 1 file' : `The account numbers of ${stats.inconclusiveCount} files`}
+          {' '}could not be compared. {stats.inconclusiveCount === 1 ? 'It' : 'They'} will be imported into{' '}
           <span className="font-medium">{bankAccount.accountName}</span>.
         </div>
       )}

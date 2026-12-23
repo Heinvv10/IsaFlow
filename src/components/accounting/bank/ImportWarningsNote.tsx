@@ -16,6 +16,7 @@ const SHOW_AT_MOST = 50;
 export function ImportWarningsNote({ warnings, heading }: { warnings: readonly string[]; heading?: string }) {
   const [open, setOpen] = useState(warnings.length <= OPEN_UP_TO);
   if (warnings.length === 0) return null;
+  const shown = open || warnings.length <= OPEN_UP_TO; // a later reading may be short, with no toggle to open it
   return (
     <div className="ml-6 rounded border border-rose-500/30 bg-rose-500/5 px-2 py-1.5 text-xs text-rose-600 dark:text-rose-400">
       {warnings.length > OPEN_UP_TO ? (
@@ -26,7 +27,7 @@ export function ImportWarningsNote({ warnings, heading }: { warnings: readonly s
       ) : (
         <p className="font-medium">{heading ?? 'Imported with problems'}</p>
       )}
-      {open && (
+      {shown && (
         <ul className="mt-1 space-y-0.5 break-words">
           {warnings.slice(0, SHOW_AT_MOST).map((w, i) => <li key={i}>{w}</li>)}
           {warnings.length > SHOW_AT_MOST && <li>… and {warnings.length - SHOW_AT_MOST} more</li>}
