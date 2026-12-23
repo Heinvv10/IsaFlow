@@ -19,7 +19,7 @@ import {
 } from './recurringTransactionInvoices';
 import type { JournalLineInput } from '../../types/gl.types';
 import { isHeaderAccountRefusal } from '../gl/headerAccountGuard';
-import { nextRunAfter } from './recurringTemplateSchedule';
+import { nextRun } from './recurringTemplateSchedule';
 
 export { calculateNextRunDate } from './recurringTemplateSchedule';
 
@@ -89,12 +89,13 @@ export async function createRecurringTemplate(
 ): Promise<RecurringTemplate> {
   const rows = (await sql`
     INSERT INTO recurring_transaction_templates
-      (company_id, name, entity_type, template_data, frequency, next_run_date, is_active, auto_post, created_by,
-       content_authors)
+      (company_id, name, entity_type, template_data, frequency, next_run_date, anchor_day, is_active, auto_post,
+       created_by, content_authors)
     VALUES (
       ${companyId}, ${input.name}, ${input.entityType},
       ${JSON.stringify(input.templateData)}::JSONB,
       ${input.frequency}, ${input.nextRunDate ?? null},
+      EXTRACT(DAY FROM ${input.nextRunDate ?? null}::DATE)::SMALLINT,
       ${input.isActive ?? true}, ${input.autoPost ?? false}, ${userId}, ARRAY[${userId}::UUID]
     )
     RETURNING *
@@ -124,6 +125,9 @@ export async function updateRecurringTemplate(
       name          = COALESCE(${updates.name ?? null}, name),
       frequency     = COALESCE(${updates.frequency ?? null}, frequency),
       next_run_date = COALESCE(${updates.nextRunDate ?? null}::DATE, next_run_date),
+      -- Only a CHANGED date: the edit form sends a clamped date back unchanged, which must not become the anchor.
+      anchor_day    = CASE WHEN COALESCE(${updates.nextRunDate ?? null}::DATE, next_run_date) IS DISTINCT FROM next_run_date
+        THEN EXTRACT(DAY FROM ${updates.nextRunDate ?? null}::DATE)::SMALLINT ELSE anchor_day END,
       is_active     = COALESCE(${updates.isActive ?? null}, is_active),
       auto_post     = COALESCE(${updates.autoPost ?? null}, auto_post),
       template_data = COALESCE(${data}::JSONB, template_data)
@@ -233,10 +237,11 @@ export async function executeRecurring(
   }
 
   // Advance from the date the template was due on, not from the day it was run, so it keeps its place in the month.
-  const nextDate = nextRunAfter(fmtDate(row.next_run_date) || today, template.frequency, today);
+  const next = nextRun(fmtDate(row.next_run_date) || today, template.frequency, today,
+    row.anchor_day == null ? null : Number(row.anchor_day));
   await sql`
     UPDATE recurring_transaction_templates
-    SET last_run_date = ${today}::DATE, next_run_date = ${nextDate}::DATE
+    SET last_run_date = ${today}::DATE, next_run_date = ${next.nextRunDate}::DATE, anchor_day = ${next.anchorDay}::SMALLINT
     WHERE id = ${templateId}::UUID AND company_id = ${companyId}
   `;
 
