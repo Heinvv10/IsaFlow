@@ -132,6 +132,11 @@ describe('generateCipcFilingGuide — the filing deadline is the end of the sixt
     ['2026-12-31', '2027-06-30'], // read 1 July
     ['2027-02-28', '2027-08-31'], // read 28 August, three days early
     ['2028-02-29', '2028-08-31'],
+    ['2026-03-31', '2026-09-30'], // read 1 October
+    ['2026-06-30', '2026-12-31'], // read 30 December, a day early
+    ['2026-09-30', '2027-03-31'], // read 30 March
+    ['2028-02-28', '2028-08-31'], // a leap year's 28 February is not its month end; the month is what counts
+    ['2099-08-31', '2100-02-28'], // 2100 is not a leap year
   ])('year end %s is due %s', async (endDate, due) => {
     requireFiscalYear.mockReset().mockResolvedValue({ fiscalYear: 2025, startDate: '2025-01-01', endDate });
     expect((await generateCipcFilingGuide('co-1', 'doc-1')).filingDeadline).toBe(due);
