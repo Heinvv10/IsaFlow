@@ -8,7 +8,7 @@ import { VatLineGrid } from '@/components/accounting/vat-lines/VatLineGrid';
 import type { LineVatTypeOrNone } from '@/components/accounting/customer-invoices/formVat';
 import type { TaxMode } from '@/components/accounting/customer-invoices/taxMode';
 import type { useTaxModeSwitch } from '@/components/accounting/customer-invoices/useTaxModeSwitch';
-import { blankTemplateLine, pricedTemplateLine, TEMPLATE_DECIMALS, type keptFigures, type TemplateFormLine } from './recurringFormVat';
+import { billedTemplateLine, blankTemplateLine, type keptFigures, type TemplateFormLine } from './recurringFormVat';
 
 interface Props {
   lines: TemplateFormLine[];
@@ -19,16 +19,18 @@ interface Props {
   date: string;
   customerVat: string | null;
   defaultUnknown: boolean;
-  /** recurringFormVat.keptFigures, on an edit: the stored figures shown instead, and the sentence saying so. */
-  kept?: ReturnType<typeof keptFigures>;
+  /** On an edit: recurringFormVat.keptFigures (the stored figures shown instead, and the sentence saying so), else changedTotal. */
+  kept?: ReturnType<typeof keptFigures> | { notice: string; figures?: undefined };
+  /** recurringFormVat.templateLineNotes: a sentence under a line, by its key. */
+  notes?: Readonly<Record<string, string>>;
 }
 
-export function LineItemsSection({ lines, setLines, types, mode, modeSwitch, date, customerVat, defaultUnknown, kept }: Props) {
+export function LineItemsSection({ lines, setLines, types, mode, modeSwitch, date, customerVat, defaultUnknown, kept, notes }: Props) {
   return (
     <div className="space-y-2 min-w-0">
       <VatLineGrid lines={lines} setLines={setLines} blank={blankTemplateLine} types={types} mode={mode} modeSwitch={modeSwitch}
         date={date} customerVat={customerVat} label="Recurring invoice line items" storedTotals={kept?.figures}
-        priced={pricedTemplateLine} decimals={TEMPLATE_DECIMALS} />
+        billed={lines.map(billedTemplateLine)} lineNotes={notes} />
       {defaultUnknown && mode !== 'none' && (
         <p role="status" className="text-xs text-amber-700 dark:text-amber-300">The customer&apos;s VAT default could not be read: pick a VAT type for each new line before saving.</p>
       )}

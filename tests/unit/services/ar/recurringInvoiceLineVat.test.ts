@@ -246,15 +246,12 @@ describe('edit: an unchanged edit keeps the stored figures', () => {
     expect(await price([{ description: 'Fee', quantity: 2, unitPrice: 100 }], { stored: noVat, amountsAre: 'exclusive' })).toMatchObject({ tax: 0, total: 200 });
   });
 
-  it('an exact decimal price change is a change: 1 000 x R1.00 -> R1.005 is re-priced at R1 005.00 (not kept)', async () => {
+  it('a price changed by less than a cent is a change, refused by its line (never kept, never rounded)', async () => {
     const thousand = { amounts_are: 'exclusive', subtotal: 1000, tax_amount: 150, total_amount: 1150, tax_rate: 15,
       line_items: [{ description: 'Units', quantity: 1000, unitPrice: 1, vatType: 'standard', amount: 1000, taxAmount: 150, taxRate: 15 }] };
-    const p = await price([{ description: 'Units', quantity: 1000, unitPrice: 1.005, vatType: 'standard' }], { stored: thousand, amountsAre: 'exclusive' });
-    expect(p.kept).toBe(false);
-    expect(figures(p)).toMatchObject({ subtotal: 1005, tax: 150.75, total: 1155.75 });
-    // No rounding before the compare or the multiplication: R1.004 is another price than R1.00.
-    expect(await price([{ description: 'Units', quantity: 1000, unitPrice: 1.004, vatType: 'standard' }], { stored: thousand, amountsAre: 'exclusive' }))
-      .toMatchObject({ kept: false, subtotal: 1004, tax: 150.6, total: 1154.6 });
+    for (const unitPrice of [1.005, 1.004]) {
+      await expect(price([{ description: 'Units', quantity: 1000, unitPrice, vatType: 'standard' }], { stored: thousand, amountsAre: 'exclusive' })).rejects.toThrow(/^Line 1: use a price in cents/);
+    }
   });
 
   it('a LEGACY 1 000 x R1.005 template changed to R1.01 is a change, re-priced at R1 161.50 (API shape, no type)', async () => {

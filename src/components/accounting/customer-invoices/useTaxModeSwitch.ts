@@ -10,7 +10,7 @@
 import { useEffect, useState } from 'react';
 import { useVatRegistrationOrDefault } from '@/hooks/useVatRegistration';
 import { vatModeFor, type FormVatLine, type LineVatTypeOrNone } from './formVat';
-import { switchTaxMode, taxModesFor, type ModeSwitch } from './taxModeSwitch';
+import { switchTaxMode, taxModesFor } from './taxModeSwitch';
 import type { TaxMode } from './taxMode';
 
 export interface TaxModeSwitchArgs<L extends FormVatLine & { description?: string }> {
@@ -19,8 +19,6 @@ export interface TaxModeSwitchArgs<L extends FormVatLine & { description?: strin
   /** Each line's VAT type as the page resolves it (formVat.lineVatTypes). */
   types: readonly LineVatTypeOrNone[];
   date: string; currencyCode?: string;
-  /** The switch itself, where the document has its own (a recurring template); default taxModeSwitch.switchTaxMode. */
-  switchMode?: (lines: readonly L[], s: ModeSwitch) => { mode: TaxMode; lines: L[] } | { problem: string };
   /** After a switch that went through. */
   onSwitched?: () => void;
 }
@@ -32,7 +30,7 @@ export function useTaxModeSwitch<L extends FormVatLine & { description?: string 
   const input = JSON.stringify([a.lines.map((l) => [l.quantity, l.unitPrice, l.discount ?? 0]), a.types, a.date, from, registered, a.currencyCode ?? 'ZAR']);
   useEffect(() => { if (refused && refused.input !== input) setRefused(null); }, [input, refused]);
   const pick = (mode: TaxMode) => {
-    const s = (a.switchMode ?? switchTaxMode)(a.lines, { from, to: mode, date: a.date, types: a.types, registered, currencyCode: a.currencyCode });
+    const s = switchTaxMode(a.lines, { from, to: mode, date: a.date, types: a.types, registered, currencyCode: a.currencyCode });
     if ('problem' in s) { setRefused({ text: s.problem, input }); return; }
     setRefused(null);
     a.onSwitched?.();

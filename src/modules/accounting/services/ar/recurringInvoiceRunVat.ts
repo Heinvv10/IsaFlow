@@ -4,8 +4,8 @@
  * exactly as before 1068 (one header rate over its lines), whatever keys its JSON carries.
  *
  *   TYPED (every line has vatType + taxAmount): each line keeps its stored type and unit price and the template's mode,
- *     priced at the INVOICE date by the template's own rule (recurringLinePricing: quantity x unit price as entered,
- *     rounded once on the line, then its VAT) and held to the poster's check (assertPricedPostable), as a typed sales order converts (quoteInvoiceVat.sourceInvoiceVat). On the
+ *     priced at the INVOICE date by the invoice's own pricing (invoiceLineVatPricing.priceInvoiceVat; a line saved with
+ *     more than 2 decimals at its amount, recurringLineKey.billedLine) and held to the poster's check (assertPricedPostable), as a typed sales order converts (quoteInvoiceVat.sourceInvoiceVat). On the
  *     rate the template was saved at that is its stored figures exactly; across a change of the statutory rate the
  *     invoice charges the rate on its own date (an exclusive line keeps its net, an inclusive one its gross), logged.
  *     A company no longer registered for VAT cannot invoice a standard line (INVOICE_VAT_NOT_REGISTERED); its
@@ -24,13 +24,13 @@
 import { log } from '@/lib/logger';
 import type { DbRow } from '@/lib/neon';
 import { assertPricedPostable, invoiceVatParties, resolveInvoiceVat } from './invoiceLineVatDefaults';
-import type { AmountsAre, VatPricedHeader, VatPricedLine } from './invoiceLineVatPricing';
+import { priceInvoiceVat, type AmountsAre, type VatPricedHeader, type VatPricedLine } from './invoiceLineVatPricing';
 import { InvoiceLineVatRefusal, InvoiceVatNotRegisteredRefusal, storedLineVatType, type DocumentLineVatType } from './invoiceLineVatTypes';
 import { lineVatShape } from './invoiceVatLegs';
 import { assertAggregateAgrees, parseLineItems, RecurringInvoiceTemplateError } from './recurringInvoiceTemplate';
 import { exactCents } from '../shared/vatLineAmounts';
 import { storedLineItems } from './recurringInvoiceLineVat';
-import { priceRecurringVat } from './recurringLinePricing';
+import { billedLine } from './recurringLineKey';
 
 export type RecurringRunVat =
   | { kind: 'legacy' }
@@ -84,17 +84,17 @@ export async function recurringRunVat(companyId: string, id: string, ri: DbRow, 
     throw new RecurringInvoiceTemplateError(`Recurring invoice ${id}: some of its lines carry a VAT type and some do not. `
       + 'Edit the template and save it again so every line is priced by its VAT type.');
   }
-  const qtyPrice = base.map((l) => ({ quantity: l.quantity, unitPrice: l.unitPrice }));
+  const qtyPrice = base.map(billedLine);
   const clientId = ri.client_id ? String(ri.client_id) : null;
   const withDescriptions = (p: { lines: VatPricedLine[]; header: VatPricedHeader }): RecurringRunVat =>
-    ({ kind: 'priced', header: p.header, lines: p.lines.map((l, i) => ({ ...l, description: base[i]!.description })) });
+    ({ kind: 'priced', header: p.header, lines: p.lines.map((l, i) => ({ ...l, qty: base[i]!.quantity, price: base[i]!.unitPrice, description: base[i]!.description })) });
 
   if (shape === 'legacy') {
     if ((await invoiceVatParties(companyId, clientId)).registered) {
       throw new InvoiceLineVatRefusal(`Recurring invoice ${id} was saved without VAT, when this company was not registered for VAT, `
         + 'but it is now registered for VAT: edit the template and give each line its VAT type before it runs again.');
     }
-    const p = priceRecurringVat(qtyPrice, { typed: false }, invoiceDate, 'exclusive');
+    const p = priceInvoiceVat(qtyPrice, { typed: false }, invoiceDate, 'exclusive');
     assertAggregateAgrees(id, { subtotal: p.header.subtotal, taxAmount: p.header.tax, totalAmount: p.header.total }, ri, base.length);
     return withDescriptions(p);
   }
@@ -107,7 +107,7 @@ export async function recurringRunVat(companyId: string, id: string, ri: DbRow, 
     throw new InvoiceVatNotRegisteredRefusal(`Recurring invoice ${id} charges VAT, but this company is no longer registered for VAT, `
       + 'so its invoices carry none: the template cannot be invoiced as priced. Edit the template and save it again without VAT.');
   });
-  const p = priceRecurringVat(qtyPrice, vat, invoiceDate, mode);
+  const p = priceInvoiceVat(qtyPrice, vat, invoiceDate, mode);
   assertPricedPostable(p, invoiceDate);
   assertTypedAgrees(id, ri, typed, p.lines, mode);
   if (exactCents(p.header.total) !== exactCents(Number(ri.total_amount)) || exactCents(p.header.tax) !== exactCents(Number(ri.tax_amount))) {

@@ -19,8 +19,8 @@
  * version: reload), for every template; an edit with no lines (the name, the dates) may leave it out. A TYPED template's
  * lines sent with no vatType, no amountsAre and no taxRate is that 409 too. A NO-VAT template of a company registered since
  * needs each changed line's vatType, a header taxRate included (400 INVOICE_LINE_VAT_REFUSED). A line's quantity and
- * unitPrice must be numbers (a number or a numeric string; null, '' or a boolean is a 400); they are kept as entered, and
- * their product is rounded once to the cent on the line (1 000 x 1.005 bills 1 005.00).
+ * unitPrice must be numbers (a number or a numeric string; null, '' or a boolean is a 400) of at most 2 decimals that come
+ * to at least a cent, else a 400 naming the line; a line already saved with more decimals may be resent as it is.
  * `noVat: true` (create and edit): the page priced the lines with NO VAT because it read the company as not registered.
  * The edit page sends it only when it re-prices lines (a save that leaves the lines as loaded sends none and is kept as
  * stored). The server prices such a body with no VAT, never keeps the stored figures for it, and refuses it (400

@@ -2,8 +2,8 @@
  * The figures customer invoices, quotes and sales orders price to, pinned to the cent: a table of (quantity, price,
  * discount, mode, type) through the shared pricer (invoiceLineVatPricing.priceInvoiceVat), the pages' totals, the quote
  * and sales-order pricing and the "Amounts are" switch. These documents round the quantity and the unit price to their
- * 2-decimal columns BEFORE multiplying (1 000 x 1.005 = 1 010.00). A recurring template has its own rule
- * (recurringLinePricing: multiplied as entered, 1 005.00), which must never move one of these.
+ * 2-decimal columns BEFORE multiplying (1 000 x 1.005 = 1 010.00). A recurring template's line saved with more decimals is
+ * billed at its own amount (recurringLineKey.billedLine), which must never move one of these.
  */
 import { describe, expect, it, vi } from 'vitest';
 

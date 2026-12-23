@@ -120,19 +120,6 @@ describeIfDisposable('per-line VAT on recurring invoices', () => {
     expect(await invHead(run.invoiceId)).toMatchObject({ subtotal: 1205, tax: 180.75, total: 1385.75 });
   });
 
-  it('a template CREATED with 1 000 x 1.005 stores that price and bills R1 005.00 net, its journal with it', async () => {
-    const id = await create(f.fx.companyId, f.fx.customerId, { amountsAre: 'exclusive', lineItems: [{ description: 'Units', quantity: 1000, unitPrice: 1.005, vatType: 'standard' }] });
-    const t = await tmpl(id);
-    expect(t).toMatchObject({ subtotal: 1005, tax: 150.75, total: 1155.75 });
-    expect((t.line_items as Record<string, unknown>[])[0]).toMatchObject({ quantity: 1000, unitPrice: 1.005, amount: 1005, taxAmount: 150.75 });
-    await due(id);
-    const run = await inTx(f.fx, () => runRecurringInvoice(f.fx.companyId, id, f.fx.userId));
-    expect(pick(await invLines(run.invoiceId))).toEqual([['standard', 1.01, 1005, 150.75, 15]]);
-    const head = await invHead(run.invoiceId);
-    expect(head).toMatchObject({ subtotal: 1005, tax: 150.75, total: 1155.75 });
-    expect(await journalLegs(f, String(head.gl_journal_entry_id))).toEqual([L('1100', 1155.75, 0), L('2120', 0, 150.75, { vat: 'standard' }), L('4000', 0, 1005, { vat: 'standard' })]);
-  });
-
   it('a TYPED Including template keeps the gross price and backs the VAT out per line (3 x R10 = R30.00)', async () => {
     const id = await create(f.fx.companyId, f.fx.customerId, { amountsAre: 'inclusive', lineItems: [{ description: 'Day rate', quantity: 3, unitPrice: 10, vatType: 'standard' }] });
     expect(await tmpl(id)).toMatchObject({ subtotal: 26.09, tax: 3.91, total: 30, amounts_are: 'inclusive' });

@@ -5,9 +5,9 @@
  *   mintTyped   a per-line-VAT invoice, due by the customer's terms, else the company default (migration 960), from the
  *               invoice date the run writes, as the legacy arm dates its own, from what recurringInvoiceRunVat priced: header subtotal / tax / total / tax_rate
  *               (the highest line rate) and amounts_are; each item its type, VAT, NET amount and rate, in the template's
- *               line order (line_position, migration 956), as a typed sales order's invoice is written. The quantity
- *               and unit price are the template's as entered: the item's columns hold them to 2 decimals (1 000 x
- *               R1.005 shows R1.01), its amount is the template line's (R1 005.00), as the legacy arm's always was.
+ *               line order (line_position, migration 956), as a typed sales order's invoice is written. A line
+ *               saved with more than 2 decimals keeps its amount; the item's columns round its quantity and price, as
+ *               the legacy arm's.
  *   finishRun   approve through the canonical path (the GL journal), unless an enforced approval rule holds it as a
  *               draft (R-035 PR4), then advance the schedule. Unchanged from the legacy run.
  */

@@ -7,6 +7,7 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { useApiJsonOverMock } from '../helpers/apiJsonOverMock';
+import { pickOption } from '../helpers/kitPick';
 import { apiFetch } from '@/lib/apiFetch';
 import { CompanyContext } from '@/contexts/CompanyContext';
 import EditRecurringInvoicePage from '@/../pages/accounting/recurring-invoices/[id]';
@@ -175,6 +176,8 @@ describe('edit recurring invoice: saves', () => {
   describe('a legacy template with a price of more than 2 decimals (1 000 x R1.005)', () => {
     const wide = () => ({ ...base, version: 1, amountsAre: null, taxRate: 15, subtotal: 1105, taxAmount: 165.75, totalAmount: 1270.75,
       lineItems: [{ description: 'Retainer', quantity: 1000, unitPrice: 1.005 }, { description: 'Fee', quantity: 1, unitPrice: 100 }] });
+    const AS_SAVED = 'This line has a price with more than 2 decimals and is billed as saved. Changing it needs a price in cents.';
+    const IN_CENTS = /^Line 1: use a price in cents \(2 decimals\), or a larger quantity unit/;
     /** Each line's own total, as the grid shows it. */
     const totals = () => screen.getAllByRole('row').slice(1).map((r) => within(r).getAllByRole('cell').at(-2)!.textContent!.replace(/^Total/, '').replace(/\s/g, ' '));
 
@@ -183,12 +186,44 @@ describe('edit recurring invoice: saves', () => {
       await open();
       const price = () => (screen.getByLabelText('Unit price, line 1') as HTMLInputElement).value;
       expect([price(), totals()]).toEqual(['1.005', ['R 1 005.00', 'R 100.00']]);
+      expect(screen.getByLabelText('Description, line 1').getAttribute('aria-describedby')).toBe(screen.getByText(AS_SAVED).id);
+      expect(screen.queryByText(/^Saved total/)).toBeNull();
       fireEvent.change(screen.getByLabelText('Unit price, line 2'), { target: { value: '200' } });
       await waitFor(() => expect(totals()).toEqual(['R 1 005.00', 'R 200.00']));
       expect(price()).toBe('1.005');
+      expect(screen.getByText(AS_SAVED)).toBeTruthy();
+      expect(screen.getByText(/^Saved total R\s1\s270\.75; these lines come to R\s1\s385\.75\./)).toBeTruthy();
       await submit();
       await waitFor(() => expect(puts()).toHaveLength(1));
       expect(putBody(0).lineItems).toMatchObject([{ quantity: 1000, unitPrice: 1.005, vatType: 'standard' }, { unitPrice: 200, vatType: 'standard' }]);
+    });
+
+    it('its quantity changed: it asks for a price in cents, under the line and on Save, which sends nothing; a price in cents saves', async () => {
+      template = wide();
+      await open();
+      const price = screen.getByLabelText('Unit price, line 1');
+      fireEvent.change(screen.getByLabelText('Quantity, line 1'), { target: { value: '900' } });
+      expect(await screen.findByText(IN_CENTS)).toBeTruthy();
+      expect(screen.queryByText(AS_SAVED)).toBeNull();
+      await submit();
+      await waitFor(() => expect(screen.getAllByText(IN_CENTS)).toHaveLength(2));
+      expect(puts()).toHaveLength(0);
+      fireEvent.change(price, { target: { value: '1.01' } });
+      await submit();
+      await waitFor(() => expect(puts()).toHaveLength(1));
+      expect(putBody(0).lineItems[0]).toMatchObject({ quantity: 900, unitPrice: 1.01 });
+    });
+
+    it('"Amounts are" cannot change until its price is in cents: the sentence says so, prices and mode stay', async () => {
+      template = wide();
+      await open();
+      await pickOption('Amounts are', /Including VAT/);
+      expect(await screen.findByText(/^Line 1 has a quantity or price with more than 2 decimals\. Enter it again with 2 decimals/)).toBeTruthy();
+      expect((screen.getByLabelText('Unit price, line 2') as HTMLInputElement).value).toBe('100');
+      fireEvent.change(screen.getByLabelText('Unit price, line 1'), { target: { value: '1' } });
+      await waitFor(() => expect(screen.queryByText(/^Line 1 has a quantity or price/)).toBeNull());
+      await pickOption('Amounts are', /Including VAT/);
+      await waitFor(() => expect((screen.getByLabelText('Unit price, line 2') as HTMLInputElement).value).toBe('115'));
     });
 
     it('a name-only save is sent as stored (kept: the 1.005 line untouched)', async () => {

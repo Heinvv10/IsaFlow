@@ -17,7 +17,7 @@
  * Pure: safe in a client bundle.
  */
 import { normaliseVatType } from '../shared/vatTypes';
-import { matchTemplateLines, type TemplateLineFigures } from './recurringLineKey';
+import { lineProblem, matchTemplateLines, type TemplateLineFigures } from './recurringLineKey';
 import type { AmountsAre } from './invoiceLineVatPricing';
 
 export type TemplateSentLine = TemplateLineFigures;
@@ -25,13 +25,35 @@ export interface TemplateStoredLine extends TemplateLineFigures { taxAmount?: un
 
 const given = (v: unknown): boolean => v !== undefined && v !== null;
 
+interface EditBasis { amountsAre: AmountsAre; storedMode: AmountsAre | null; taxRate?: number; storedTaxRate: number }
+
+/** A legacy template (no stored mode) is untyped whatever keys its lines carry. */
+const isUntyped = (stored: readonly TemplateStoredLine[], opts: EditBasis): boolean =>
+  opts.storedMode === null || stored.every((s) => !given(s.vatType));
+
+const ofRate = (rate: number): string => (rate > 0 ? 'standard' : 'zero_rated');
+
+/**
+ * Each sent line that is a stored line a new one could not be (recurringLineKey.lineProblem: more than 2 decimals, under a
+ * cent) LEFT AS IT IS, whatever else the edit changes: its figures match, its VAT type (a legacy line's is its template's
+ * one rate) and the mode are the stored ones. Such a line is billed as saved; any other is held to lineProblem.
+ */
+export function oldLinesLeft(sent: readonly TemplateSentLine[], stored: readonly TemplateStoredLine[], opts: EditBasis): boolean[] {
+  const untyped = isUntyped(stored, opts);
+  const matches = matchTemplateLines(sent, stored, !untyped);
+  return sent.map((l, i) => {
+    const s = stored[matches[i] ?? -1];
+    if (!s || !lineProblem({ quantity: Number(s.quantity), unitPrice: Number(s.unitPrice) }) || opts.amountsAre !== (opts.storedMode ?? 'exclusive')) return false;
+    const type = given(l.vatType) ? normaliseVatType(l.vatType) : opts.taxRate === undefined ? null : ofRate(opts.taxRate);
+    return type === null || type === (untyped ? (opts.storedMode === null ? ofRate(opts.storedTaxRate) : null) : normaliseVatType(s.vatType));
+  });
+}
+
 export function templateLinesUnchanged(
-  sent: readonly TemplateSentLine[], stored: readonly TemplateStoredLine[],
-  opts: { amountsAre: AmountsAre; storedMode: AmountsAre | null; taxRate?: number; storedTaxRate: number },
+  sent: readonly TemplateSentLine[], stored: readonly TemplateStoredLine[], opts: EditBasis,
 ): number[] | null {
   if (stored.length === 0 || sent.length !== stored.length) return null;
-  // A legacy template (no stored mode) is untyped whatever keys its lines carry.
-  const untyped = opts.storedMode === null || stored.every((s) => !given(s.vatType));
+  const untyped = isUntyped(stored, opts);
   if (untyped) {
     if (opts.amountsAre === 'inclusive' || sent.some((l) => given(l.vatType))) return null;
     if (opts.taxRate !== undefined && opts.taxRate !== opts.storedTaxRate) return null;

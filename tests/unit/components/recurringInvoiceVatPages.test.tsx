@@ -51,8 +51,6 @@ const summary = (label: string) => {
   return (hit?.children[1]!.textContent ?? `no row ${label}`).replace(/[^\d.]/g, '');
 };
 
-const lineTotal = () => within(screen.getAllByRole('row')[1]!).getAllByRole('cell').at(-2)!.textContent!.replace(/[^\d.]/g, '');
-
 async function fillNew(qty: string, price: string) {
   const select = screen.getByLabelText('Customer *') as HTMLSelectElement;
   await waitFor(() => expect(select.querySelectorAll('option').length).toBeGreaterThan(1));
@@ -87,30 +85,24 @@ describe('new recurring invoice', () => {
     expect(b.lineItems[0]).toMatchObject({ quantity: 3, unitPrice: 10, vatType: 'standard' });
   });
 
-  // Quantity x price as entered, rounded once: 1 000 x R1.005 is R1 005.00 in the line, the summary and the body.
-  it.each([
-    ['bi-monthly', '1005.00', ['1005.00', '150.75', '1155.75']],
-    ['none', '1005.00', ['1005.00', '0.00', '1005.00']],
-  ])('1 000 x R1.005 (VAT period %s): the price stays R1.005, the line R%s', async (vatPeriod, line, figures) => {
-    page(<NewRecurringInvoicePage />, vatPeriod);
-    await fillNew('1000', '1.005');
-    expect((screen.getByLabelText('Unit price, line 1') as HTMLInputElement).value).toBe('1.005');
-    expect(lineTotal()).toBe(line);
-    expect([summary('Subtotal'), summary('VAT'), summary('Total per Run')]).toEqual(figures);
+  it('takes prices in cents, as an invoice: a third decimal is refused by its field and Save sends nothing', async () => {
+    page(<NewRecurringInvoicePage />);
+    await fillNew('1000', '1');
+    const price = screen.getByLabelText('Unit price, line 1') as HTMLInputElement;
+    fireEvent.change(price, { target: { value: '1.005' } });
+    expect([price.value, price.getAttribute('aria-invalid'), price.validity.valid]).toEqual(['1', 'true', false]);
     await submit(/Create Recurring Invoice/);
-    expect((await sentWith('POST')).lineItems[0]).toMatchObject({ quantity: 1000, unitPrice: 1.005 });
+    expect(vi.mocked(apiFetch).mock.calls.filter(([, i]) => i?.method === 'POST')).toHaveLength(0);
   });
 
-  it('1 000 x R1.004 switched to Including is R1.1546 for the same R1 154.60, and R1.004 again when switched back', async () => {
+  it('a line that comes to less than a cent is named under it; Save says so and sends nothing', async () => {
     page(<NewRecurringInvoicePage />);
-    await fillNew('1000', '1.004');
-    const price = () => (screen.getByLabelText('Unit price, line 1') as HTMLInputElement).value;
-    await pickOption('Amounts are', /Including VAT/);
-    await waitFor(() => expect(price()).toBe('1.1546'));
-    expect([lineTotal(), summary('Total per Run')]).toEqual(['1004.00', '1154.60']);
-    await pickOption('Amounts are', /Excluding VAT/);
-    await waitFor(() => expect(price()).toBe('1.004'));
-    expect([lineTotal(), summary('Total per Run')]).toEqual(['1004.00', '1154.60']);
+    await fillNew('0.01', '0.4');
+    const text = 'Line 1: comes to less than a cent. Enter a higher quantity or price.';
+    expect(screen.getByLabelText('Description, line 1').getAttribute('aria-describedby')).toBe(screen.getByText(text).id);
+    await submit(/Create Recurring Invoice/);
+    await waitFor(() => expect(screen.getAllByText(text)).toHaveLength(2));
+    expect(vi.mocked(apiFetch).mock.calls.filter(([, i]) => i?.method === 'POST')).toHaveLength(0);
   });
 
   it('a mixed standard + exempt template shows one VAT row per type and sends each line\'s type', async () => {

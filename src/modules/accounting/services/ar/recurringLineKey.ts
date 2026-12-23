@@ -1,23 +1,28 @@
 /**
- * Which stored line of a recurring invoice template a sent line is: the template's OWN rule (quotes, sales orders and the
- * draft edits keep theirs, quoteEditLines / items/itemEditLines). The quantity and the unit price are compared BY VALUE,
- * with no rounding, as the run reads them: 1.5, "1.50" and "1.5" are one number, ".005" is 0.005, and 1 000 x R1.005
- * changed to R1.01 is a change (a template holds what its caller sent). A value that is no number (null, '', true, NaN)
- * matches no number. The description (trimmed, case-blind) only picks between lines of the same figures: it changes no
+ * Which stored line of a recurring invoice template a sent line is, and the figures a template's line may hold: the
+ * template's OWN rule (quotes, sales orders and the draft edits keep theirs, quoteEditLines / items/itemEditLines).
+ *
+ * MATCH. The quantity and the unit price are compared BY VALUE, with no rounding, as the run reads them: 1.5, "1.50" and
+ * "1.5" are one number, ".005" is 0.005, and 1 000 x R1.005 changed to R1.01 is a change. A value that is no number (null,
+ * '', true, NaN) matches no number. The description (trimmed, case-blind) only picks between lines of the same figures: it changes no
  * amount, so a line that is described differently is still that stored line.
+ *
+ * FIGURES. An invoice's item holds a quantity and a unit price of 2 decimals, so a new or changed line does too
+ * (lineProblem). A line saved before that rule may hold more (isWide): left as it is, it is billed as it always was, its
+ * quantity x price rounded once (billedLine), until it is changed.
  *
  * Pure: safe in a client bundle (the edit page asks the same rule, recurringTemplateUnchanged).
  */
 import { normaliseVatType } from '../shared/vatTypes';
+import { previewLineAmount } from './invoiceLineAmount';
 
 const PLAIN = /^[+-]?(\d+(\.\d*)?|\.\d+)$/;
 
 /**
- * Whether a SENT figure is a plain decimal: a finite number that prints as digits with an optional sign and point, or
- * such a string (spaces around it allowed). Hex ('0x10'), an exponent ('1e3', 1e21), '12abc' and a blank are not.
+ * Whether a SENT figure is a plain decimal: a finite number, or text of digits with an optional sign and point (spaces
+ * around it allowed). Text in hex ('0x10') or with an exponent ('1e3'), '12abc' and a blank are not.
  */
-export const isPlainDecimal = (v: unknown): boolean =>
-  PLAIN.test(typeof v === 'number' ? String(v) : typeof v === 'string' ? v.trim() : '');
+export const isPlainDecimal = (v: unknown): boolean => (typeof v === 'string' ? PLAIN.test(v.trim()) : Number.isFinite(v));
 
 export interface TemplateLineFigures { description?: unknown; quantity?: unknown; unitPrice?: unknown; vatType?: unknown }
 
@@ -49,4 +54,22 @@ export function matchTemplateLines(sent: readonly TemplateLineFigures[], stored:
     out.forEach((m, i) => { if (m === null) take(i, b.findIndex((_, j) => free(i, j))); });
   }
   return out;
+}
+
+interface Figures { quantity: number; unitPrice: number }
+const wide = (n: number): boolean => Number.isFinite(n) && Number(n.toFixed(2)) !== n;
+
+/** Whether the line's quantity or unit price holds more than 2 decimals. */
+export const isWide = (l: Figures): boolean => wide(l.quantity) || wide(l.unitPrice);
+
+/** The line as the invoice pricing takes it: a wide one as ONE unit at its amount, which that pricing cannot round again. */
+export const billedLine = ({ quantity, unitPrice }: Figures): Figures =>
+  (isWide({ quantity, unitPrice }) ? { quantity: 1, unitPrice: Math.round(quantity * unitPrice * 100) / 100 } : { quantity, unitPrice });
+
+/** Why a new or changed line cannot be saved (after "Line N: "), or null. A price of 0 is a line at no charge. */
+export function lineProblem(l: Figures): string | null {
+  if (wide(l.unitPrice)) return 'use a price in cents (2 decimals), or a larger quantity unit, for example 4 x R1.00 instead of 1000 x R0.004.';
+  if (wide(l.quantity)) return 'use a quantity with at most 2 decimals.';
+  if (l.quantity > 0 && l.unitPrice > 0 && previewLineAmount(l.quantity, l.unitPrice, 0) === 0) return 'comes to less than a cent. Enter a higher quantity or price.';
+  return null;
 }

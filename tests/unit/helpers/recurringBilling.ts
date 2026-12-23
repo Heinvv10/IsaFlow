@@ -36,9 +36,9 @@ const rowOf = (p: Priced): Row => ({
   tax_rate: p.taxRate, amounts_are: p.amountsAre, client_id: 'c1',
 });
 
-/** A template created through the API. */
-export const createRow = async (lines: Record<string, unknown>[], extra: { amountsAre?: string; taxRate?: number; noVat?: boolean } = {}): Promise<Row> =>
-  rowOf(await priceRecurringLines('co', { clientId: 'c1', date: DATE, lines, amountsAre: extra.amountsAre, taxRate: extra.taxRate, noVat: extra.noVat }));
+/** A template created through the API, or (`stored`) edited through it. */
+export const createRow = async (lines: Record<string, unknown>[], extra: { amountsAre?: string; taxRate?: number; stored?: Row } = {}): Promise<Row> =>
+  rowOf(await priceRecurringLines('co', { clientId: 'c1', date: DATE, lines, amountsAre: extra.amountsAre, taxRate: extra.taxRate, stored: extra.stored && { ...extra.stored } }));
 
 export interface PageState { lines: TemplateFormLine[]; mode: TaxMode }
 

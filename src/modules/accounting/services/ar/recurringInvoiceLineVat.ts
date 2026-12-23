@@ -9,10 +9,12 @@
  *            (quoteEditLines: by place and content; a template line has no id); on an edit of a LEGACY template, the
  *            type of its one rate (above 0 standard, else zero_rated); else the default chain (the customer's
  *            zero-rated / exempt default, standard).
- *   price    recurringLinePricing: the quantity x unit price AS ENTERED, rounded once to the cent on the line, then its VAT
- *            in `amountsAre` (exclusive | inclusive; an edit naming none keeps the stored mode). The line stores its
- *            quantity and unit price as entered (never rounded to 2 decimals); a typed one adds { vatType, amount = NET,
- *            taxAmount, taxRate = its type's rate }; header = the sum of the lines, tax_rate = the highest line rate.
+ *   price    invoiceLineVatPricing.priceInvoiceVat in `amountsAre` (exclusive | inclusive; an edit naming none keeps the
+ *            stored mode), as an ordinary invoice: a new or changed line's quantity and unit price hold at most 2
+ *            decimals and come to at least a cent, else refused by its number (recurringLineKey.lineProblem). A line
+ *            saved with more decimals that the edit leaves as it is (oldLinesLeft) keeps its figures and its amount
+ *            (billedLine), in the saved mode only. A typed line stores { vatType, amount = NET, taxAmount, taxRate = its
+ *            type's rate }; header = the sum of the lines, tax_rate = the highest line rate.
  *   no VAT   a company not registered for VAT writes UNTYPED lines ({ description, quantity, unitPrice }), rate 0,
  *            amounts_are 'exclusive' (set: that is what tells it from a legacy template, recurringInvoiceRunVat).
  *   date     the template's next run date: the date of the invoice it mints next.
@@ -35,9 +37,8 @@ import { sql, type DbRow } from '@/lib/neon';
 import { assertValidLines, LineValidationError, quoteAmountsAre } from './quoteLineChecks';
 import { priceQuoteLines, type QuoteVatLineIn } from './quoteLineTax';
 import type { StoredQuote } from './quoteEditLines';
-import { templateLinesUnchanged } from './recurringTemplateUnchanged';
-import { isPlainDecimal, templateLineKey } from './recurringLineKey';
-import { oneUnit } from './recurringLinePricing';
+import { oldLinesLeft, templateLinesUnchanged } from './recurringTemplateUnchanged';
+import { billedLine, isPlainDecimal, lineProblem, templateLineKey } from './recurringLineKey';
 import { shownPosition } from '@/lib/lineNumbers';
 import { parseTaxRate, RecurringInvoiceEditError } from './recurringInvoiceEdit';
 import { InvoiceLineVatRefusal, type DocumentLineVatType } from './invoiceLineVatTypes';
@@ -113,7 +114,7 @@ function storedTemplateOf(ri: DbRow): StoredQuote {
 
 /**
  * A template line's quantity and unit price must each be a plain decimal (recurringLineKey.isPlainDecimal: a number, or a
- * numeric string from an API body): a missing, blank or null one is refused as required, any other (true, '0x10', '1e21',
+ * numeric string from an API body): a missing, blank or null one is refused as required, any other (true, '0x10', '1e3',
  * '12abc') as not a valid number, never read as Number(null) = 0 or as hex. The description is checked first, as
  * assertValidLines words it.
  */
@@ -150,17 +151,25 @@ export async function priceRecurringLines(companyId: string, args: {
   }
   const headerRate = given(args.taxRate) ? parseTaxRate(args.taxRate) : undefined;
   assertTemplateFigures(sent);
-  await assertValidLines(companyId, sent.map((l) => ({ description: l.description, quantity: Number(l.quantity), unitPrice: Number(l.unitPrice), lineNo: l.lineNo })));
   const amountsAre = quoteAmountsAre(args.amountsAre);
   const lines: QuoteVatLineIn[] = sent.map((l) => ({
     description: String(l.description), quantity: Number(l.quantity), unitPrice: Number(l.unitPrice), vatType: l.vatType, taxRate: headerRate,
   }));
   const stored = args.stored ? storedTemplateOf(args.stored) : undefined;
+  const raw = args.stored ? storedLineItems(args.stored.line_items) : [];
+  const storedMode: AmountsAre | null = args.stored?.amounts_are === 'inclusive' || args.stored?.amounts_are === 'exclusive' ? args.stored.amounts_are : null;
+  const basis = { amountsAre, storedMode, taxRate: headerRate, storedTaxRate: stored?.taxRate ?? 0 };
+  // A line left as it was saved is not judged again; any other is held to the invoice line's rules (see the header).
+  const left = oldLinesLeft(sent, raw, { ...basis, taxRate: args.noVat === true ? undefined : headerRate });
+  const judged = lines.flatMap((l, i) => (left[i] ? [] : [{ description: l.description, quantity: l.quantity, unitPrice: l.unitPrice, lineNo: shownPosition(sent[i]!.lineNo, i + 1) }]));
+  await assertValidLines(companyId, judged);
+  for (const l of judged) {
+    const problem = lineProblem(l);
+    if (problem) throw new LineValidationError(`Line ${l.lineNo}: ${problem}`);
+  }
   // noVat: the page re-priced the lines with no VAT, so it is never a keep (an untouched save sends no noVat).
-  if (stored && args.stored && args.noVat !== true) {
-    const storedMode: AmountsAre | null = args.stored.amounts_are === 'inclusive' || args.stored.amounts_are === 'exclusive' ? args.stored.amounts_are : null;
-    const raw = storedLineItems(args.stored.line_items);
-    const matches = templateLinesUnchanged(sent, raw, { amountsAre, storedMode, taxRate: headerRate, storedTaxRate: stored.taxRate });
+  if (stored && args.noVat !== true) {
+    const matches = templateLinesUnchanged(sent, raw, basis);
     if (matches) {
       // The stored FIGURES are kept, never re-priced; the lines are written as SENT: their order and their descriptions.
       const plan = matches.map((index, i) => ({ index, description: lines[i]!.description }));
@@ -194,10 +203,9 @@ export async function priceRecurringLines(companyId: string, args: {
   const legacyType = args.stored && args.stored.amounts_are == null && headerRate === undefined && args.noVat !== true
     && (await invoiceVatParties(companyId, args.clientId)).registered ? (stored!.taxRate > 0 ? 'standard' : 'zero_rated') : undefined;
   const pricedLines = legacyType ? lines.map((l) => (given(l.vatType) ? l : { ...l, vatType: legacyType })) : lines;
-  // Priced by the template's rule: each line handed over as one unit at its own rounded amount (recurringLinePricing);
   // `sent` = the lines as entered, which is what a typed template's stored lines are matched against.
   const priced = await priceQuoteLines(companyId, {
-    clientId: args.clientId, quoteDate: args.date, lines: pricedLines.map((l) => ({ ...l, ...oneUnit(l) })), sent: pricedLines, amountsAre,
+    clientId: args.clientId, quoteDate: args.date, lines: pricedLines.map((l) => ({ ...l, ...billedLine(l) })), sent: pricedLines, amountsAre,
     stored: headerRate === undefined && args.noVat !== true ? typedStored : undefined, document: 'recurring invoice',
   });
   return {
