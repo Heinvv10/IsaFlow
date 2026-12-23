@@ -99,6 +99,28 @@ export async function getRateCurveWithPoints(
   };
 }
 
+/** A loan names a curve this company cannot use. */
+export class RateCurveNotUsableError extends Error {
+  constructor() {
+    super('Rate curve not found');
+    this.name = 'RateCurveNotUsableError';
+  }
+}
+
+/**
+ * The curve id a loan is created with comes from the request body. loans.curve_id is a plain FK (RI checks bypass RLS) and
+ * loan_rate_points has no company_id and no RLS, so without this the loan's schedule read another company's rates.
+ */
+export async function assertRateCurveUsable(companyId: string, curveId: string | null | undefined): Promise<void> {
+  if (!curveId) return;
+  const rows = (await sql`
+    SELECT 1 FROM loan_rate_curves
+    WHERE id = ${curveId}
+      AND (company_id = ${companyId} OR (is_system = true AND company_id IS NULL))
+  `) as Row[];
+  if (rows.length === 0) throw new RateCurveNotUsableError();
+}
+
 export async function createRateCurve(
   companyId: string,
   input: RateCurveCreateInput,
