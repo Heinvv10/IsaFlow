@@ -50,11 +50,10 @@
  * Pure.
  */
 import { isRatedDate } from '@/lib/vat/standardRate';
-import { identicalLineKey, type QuantityPlaces } from '../items/identicalLineKey';
-import { normaliseVatType, vatRatePctOn } from '../shared/vatTypes';
+import { identicalLineKey } from '../items/itemEditLines';
+import { vatRatePctOn } from '../shared/vatTypes';
 import { storedLineVatType, type DocumentLineVatType } from './invoiceLineVatTypes';
 import type { Quote } from './quoteService';
-import type { AmountsAre } from './invoiceLineVatPricing';
 
 /** A stored line as getQuote maps it. */
 export interface StoredQuoteVatLine {
@@ -114,29 +113,29 @@ const hasId = (l: SentQuoteLine) => l.id !== undefined && l.id !== null && l.id 
 export const normalItem = (v: unknown): string | null => (typeof v === 'string' && v !== '' ? v.toLowerCase() : null);
 const itemOf = (l: SentQuoteLine): string | null => normalItem(l.itemId);
 const sameItem = (l: SentQuoteLine, s: StoredQuoteVatLine) => itemOf(l) !== null && !!s.itemId && itemOf(l) === s.itemId.toLowerCase();
-const key = (l: { description: string; quantity: unknown; unitPrice: unknown }, q: QuantityPlaces) => identicalLineKey(descOf(l.description), l.quantity, l.unitPrice, q);
+const key = (l: { description: string; quantity: unknown; unitPrice: unknown }) => identicalLineKey(descOf(l.description), l.quantity, l.unitPrice);
 /**
  * Whether the item a sent line names is not the stored line's: another item, one added where it had none, or one
  * removed (`itemId` null or ''). An `itemId` left out keeps the stored item (quoteLineTax.lineRefs writes the matched
  * stored line's item), so it is no change.
  */
 const itemChanged = (l: SentQuoteLine, s: StoredQuoteVatLine) => l.itemId !== undefined && itemOf(l) !== (s.itemId ? s.itemId.toLowerCase() : null);
-const identical = (l: SentQuoteLine, s: StoredQuoteVatLine, q: QuantityPlaces) => key(l, q) === key(s, q) && !itemChanged(l, s);
+const identical = (l: SentQuoteLine, s: StoredQuoteVatLine) => key(l) === key(s) && !itemChanged(l, s);
 /**
  * As identical, for the positional resend of a typed quote (round 6 decision): an item ADDED where the stored line had
  * none is no change there (the line's type is kept anyway); an item changed or removed still is. The legacy
  * "unchanged" decision uses identical, where an added item is a change (the line is re-priced).
  */
-const identicalInPlace = (l: SentQuoteLine, s: StoredQuoteVatLine, q: QuantityPlaces) => key(l, q) === key(s, q) && !(itemChanged(l, s) && !!s.itemId);
+const identicalInPlace = (l: SentQuoteLine, s: StoredQuoteVatLine) => key(l) === key(s) && !(itemChanged(l, s) && !!s.itemId);
 /** The same line by its description, whatever item it now names (the policy: the same description is the same line). */
 const sameDescription = (l: SentQuoteLine, s: StoredQuoteVatLine) => descOf(l.description) === descOf(s.description);
 
 /** See the header: the same count, every line of a compatible rate, identical in its place but at most one changed in place. */
-function positionalResend(sent: readonly SentQuoteLine[], stored: readonly StoredQuoteVatLine[], compatible: Fits, q: QuantityPlaces): boolean {
+function positionalResend(sent: readonly SentQuoteLine[], stored: readonly StoredQuoteVatLine[], compatible: Fits): boolean {
   if (sent.length !== stored.length) return false;
   if (sent.some((l, i) => idOf(l.id) !== null && idOf(l.id) !== idOf(stored[i]!.id))) return false;
   if (sent.some((l, i) => !compatible(l, stored[i]!))) return false;
-  const changed = sent.flatMap((l, i) => (idOf(l.id) === null && !identicalInPlace(l, stored[i]!, q) ? [i] : []));
+  const changed = sent.flatMap((l, i) => (idOf(l.id) === null && !identicalInPlace(l, stored[i]!) ? [i] : []));
   // The one change keeps its description or its item; both changed is another line, never this place's type.
   if (changed.length === 0) return true;
   const [c] = changed;
@@ -145,8 +144,7 @@ function positionalResend(sent: readonly SentQuoteLine[], stored: readonly Store
 
 type Fits = (l: SentQuoteLine, s: StoredQuoteVatLine) => boolean;
 
-/** `q`: the places the document's table stores a quantity in (2; a sales order's numeric(12,4) lines 4: identicalLineKey). */
-export function matchQuoteLines(sent: readonly SentQuoteLine[], stored: readonly StoredQuoteVatLine[], date: string, q: QuantityPlaces = 2): LineMatches {
+export function matchQuoteLines(sent: readonly SentQuoteLine[], stored: readonly StoredQuoteVatLine[], date: string): LineMatches {
   const used = new Set<number>();
   const out: (LineMatch | null)[] = sent.map(() => null);
   const compatible = (l: SentQuoteLine, s: StoredQuoteVatLine) => !given(l.taxRate) || Number(l.taxRate) === rateOn(s, date);
@@ -155,7 +153,7 @@ export function matchQuoteLines(sent: readonly SentQuoteLine[], stored: readonly
   // needs a compatible rate, so a line sent by id at another legacy rate keeps its identity but is never unchanged.
   const take = (i: number, j: number) => {
     used.add(j);
-    out[i] = { stored: stored[j]!, identical: identical(sent[i]!, stored[j]!, q) && compatible(sent[i]!, stored[j]!) };
+    out[i] = { stored: stored[j]!, identical: identical(sent[i]!, stored[j]!) && compatible(sent[i]!, stored[j]!) };
   };
   sent.forEach((l, i) => {
     const j = idOf(l.id) !== null ? stored.findIndex((s, k) => free(k) && idOf(s.id) === idOf(l.id)) : -1;
@@ -163,16 +161,16 @@ export function matchQuoteLines(sent: readonly SentQuoteLine[], stored: readonly
   });
   const sensitive = stored.some(nonStandard);
   if (sensitive) {
-    const positional = positionalResend(sent, stored, compatible, q);
+    const positional = positionalResend(sent, stored, compatible);
     if (positional) sent.forEach((_, i) => { if (!out[i]) take(i, i); });
     return { matches: out, sensitive, positional, ambiguous: [] };
   }
-  return { matches: out, sensitive, positional: false, ambiguous: standardOnly(sent, stored, out, free, take, compatible, q) };
+  return { matches: out, sensitive, positional: false, ambiguous: standardOnly(sent, stored, out, free, take, compatible) };
 }
 
 /** Item and account by the standard-only order of decision (see the header); returns the ambiguous lines. */
 function standardOnly(sent: readonly SentQuoteLine[], stored: readonly StoredQuoteVatLine[], out: readonly (LineMatch | null)[],
-  free: (j: number) => boolean, take: (i: number, j: number) => void, compatible: Fits, q: QuantityPlaces): number[] {
+  free: (j: number) => boolean, take: (i: number, j: number) => void, compatible: Fits): number[] {
   const ambiguous: number[] = [];
   const open = (i: number) => !out[i] && !hasId(sent[i]!) && !ambiguous.includes(i);
   const twinsOf = (l: { description: string }) => stored.flatMap((s, j) => (descOf(l.description) === descOf(s.description) ? [j] : []));
@@ -181,12 +179,12 @@ function standardOnly(sent: readonly SentQuoteLine[], stored: readonly StoredQuo
   const fits = (l: SentQuoteLine, j: number) => free(j) && compatible(l, stored[j]!);
   // 0. Unchanged in its own place: an edit that makes another line identical to this one must not take it away.
   sent.forEach((l, i) => {
-    if (open(i) && i < stored.length && fits(l, i) && identical(l, stored[i]!, q)) take(i, i);
+    if (open(i) && i < stored.length && fits(l, i) && identical(l, stored[i]!)) take(i, i);
   });
   // 1. Content: identical to exactly one free stored line, or to interchangeable twins (the first free one).
   sent.forEach((l, i) => {
     if (!open(i)) return;
-    const js = stored.flatMap((s, j) => (fits(l, j) && identical(l, s, q) ? [j] : []));
+    const js = stored.flatMap((s, j) => (fits(l, j) && identical(l, s) ? [j] : []));
     if (oneKind(js)) take(i, js[0]!);
   });
   // 2. Place: the same description at its own place, unless it names an item another free twin of that place carries.
@@ -278,22 +276,5 @@ export function legacyLinesUnchanged(
     const m = matches[i];
     // `identical` includes a compatible rate (matchQuoteLines.take), whatever matched the line: id, place or content.
     return !!m && m.identical && !given(l.vatType);
-  });
-}
-
-/**
- * Whether a TYPED document's edit leaves every line, and the mode, as stored (a sales order's, salesOrderLineVat; a
- * recurring invoice template's, recurringInvoiceLineVat and its pages): the same count, each identical to its match, no
- * other type named, the mode unchanged. Such an edit keeps the stored figures.
- */
-export function typedLinesUnchanged(
-  sent: readonly SentQuoteLine[], stored: readonly StoredQuoteVatLine[], matches: readonly (LineMatch | null)[], amountsAre: AmountsAre, storedMode: AmountsAre | null,
-): boolean {
-  if (stored.length === 0 || stored.some((s) => s.vatType == null || s.taxAmount == null)) return false;
-  if (sent.length !== stored.length || amountsAre !== (storedMode ?? 'exclusive')) return false;
-  return sent.every((l, i) => {
-    const m = matches[i];
-    // `identical` includes a compatible rate (matchQuoteLines.take): a tax_rate other than the type's is a change.
-    return !!m && m.identical && (!given(l.vatType) || normaliseVatType(l.vatType) === storedLineVatType(m.stored.vatType, m.stored.taxRate));
   });
 }

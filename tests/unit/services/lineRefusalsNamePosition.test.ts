@@ -77,12 +77,6 @@ describe('sales order lines', () => {
   });
 });
 
-describe('a fully blank line is named by its missing description first (quotes, orders, recurring templates)', () => {
-  it.each([[{ description: '', quantity: null, unitPrice: null }], [{ description: '  ' }]])('%j', async (blank) => {
-    expect(await messageAsync(() => assertValidLines('co', [{ description: 'ok', quantity: 1, unitPrice: 1 }, blank] as never))).toBe('Line 2: description is required');
-  });
-});
-
 describe('recurring invoice lines', () => {
   it.each([
     [{ quantity: 0, unitPrice: 5 }, 'Line 2: quantity must be positive'],

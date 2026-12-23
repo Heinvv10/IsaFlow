@@ -152,7 +152,7 @@ describe('an edit', () => {
     const loaded = loadedTemplate(typedRow);
     const pre = (mode: TaxMode) => templateLinesBody(loaded.lines, mode, lineVatTypes(loaded.lines, null), '1990-01-01', { loaded });
     // It IS a kept save (so the refusal below is the kept path's own date hold, not the priced path's heldVatLines).
-    expect(untouched(loaded.lines, 'exclusive', loaded, '1990-01-01', lineVatTypes(loaded.lines, null))).toBe(true);
+    expect(untouched(loaded.lines, 'exclusive', loaded, lineVatTypes(loaded.lines, null))).toBe(true);
     expect(pre('exclusive')).toEqual({ problem: 'The next run date is before VAT began: enter a later date' });
     expect('body' in pre('none')).toBe(true);
   });
@@ -162,8 +162,8 @@ describe('an edit', () => {
       lineItems: [{ description: 'Old', quantity: 1, unitPrice: 100, vatType: 'zero_rated', amount: 100, taxAmount: 0, taxRate: 0 }] };
     const loaded = loadedTemplate(zr);
     const fresh = [{ ...blankTemplateLine(), description: 'Old', quantity: 1, unitPrice: 100 }];
-    expect(untouched(fresh, 'exclusive', loaded, DATE, lineVatTypes(fresh, 'exempt'))).toBe(false);
-    expect(untouched(fresh, 'exclusive', loaded, DATE, lineVatTypes(fresh, 'zero_rated'))).toBe(true);
+    expect(untouched(fresh, 'exclusive', loaded, lineVatTypes(fresh, 'exempt'))).toBe(false);
+    expect(untouched(fresh, 'exclusive', loaded, lineVatTypes(fresh, 'zero_rated'))).toBe(true);
     const out = templateLinesBody(fresh, 'exclusive', lineVatTypes(fresh, 'exempt'), DATE, { loaded });
     expect('body' in out && out.body.lineItems[0]!.vatType).toBe('exempt');
   });

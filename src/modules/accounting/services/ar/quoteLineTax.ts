@@ -31,7 +31,6 @@ import {
   type StoredQuoteVatLine,
 } from './quoteEditLines';
 import { typedLinesProblem } from './invoiceVatLegs';
-import type { QuantityPlaces } from '../items/identicalLineKey';
 import { LineValidationError, quoteAmountsAre } from './quoteLineChecks';
 import { applyItemLineDefaults, ItemLineRefusal } from '../items/itemLineDefaults';
 import { resolveEditLineItemsAccountId } from '../items/itemEditLines';
@@ -163,8 +162,6 @@ export async function priceQuoteLines(companyId: string, args: {
   sent?: readonly QuoteVatLineIn[];
   /** Default 'quote'. */
   document?: PricedDocument;
-  /** The places the document stores a quantity in, for "identical" (quoteEditLines.matchQuoteLines); default 2. */
-  quantityPlaces?: QuantityPlaces;
 }): Promise<PricedQuote> {
   const doc = args.document ?? 'quote';
   const amountsAre = quoteAmountsAre(args.amountsAre);
@@ -173,7 +170,7 @@ export async function priceQuoteLines(companyId: string, args: {
   }
   // Matched on the lines as sent: an item inherited from "the first identical stored line" is itself a guess.
   const sent = args.sent ?? args.lines;
-  const matched = args.stored ? matchQuoteLines(sent, args.stored.lines, args.quoteDate, args.quantityPlaces) : undefined;
+  const matched = args.stored ? matchQuoteLines(sent, args.stored.lines, args.quoteDate) : undefined;
   const matches = matched?.matches;
   if (args.stored && matches && legacyLinesUnchanged(sent, args.stored.lines, matches, args.amountsAre)) {
     const { subtotal, tax, total, taxRate } = args.stored;

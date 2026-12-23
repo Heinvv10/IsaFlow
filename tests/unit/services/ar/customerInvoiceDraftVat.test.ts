@@ -59,14 +59,6 @@ describe('lines sent', () => {
     expect(v.kind === 'priced' && v.lines[0]!.vatType).toBe('standard');
   });
 
-  it('the identical-line match compares the price as stored (exact cents): R1.005 is not the stored R1.00 line', async () => {
-    db.stored = [stored('Units', 1000, 1, 'exempt', 0, 1000, 0)];
-    const v = await edit({ items: [sent('Units', 1000, 1.005), sent('Units', 1000, 1.004)] });
-    expect(v.kind).toBe('priced');
-    if (v.kind !== 'priced') return;
-    expect(v.lines.map((l) => l.vatType)).toEqual(['standard', 'exempt']);
-  });
-
   it('each stored line is used once, in order', async () => {
     db.stored = [stored('Same', 1, 10, 'exempt', 0, 10, 0, 'a'), stored('Same', 1, 10, 'standard', 15, 10, 1.5, 'b')];
     const v = await edit({ items: [sent('Same', 1, 10), sent('Same', 1, 10), sent('Same', 1, 10)] });

@@ -252,8 +252,38 @@ describe('edit: an unchanged edit keeps the stored figures', () => {
     const p = await price([{ description: 'Units', quantity: 1000, unitPrice: 1.005, vatType: 'standard' }], { stored: thousand, amountsAre: 'exclusive' });
     expect(p.kept).toBe(false);
     expect(figures(p)).toMatchObject({ subtotal: 1010, tax: 151.5, total: 1161.5 });
-    // 1.004 stores as 1.00: the same line, kept.
-    expect((await price([{ description: 'Units', quantity: 1000, unitPrice: 1.004, vatType: 'standard' }], { stored: thousand, amountsAre: 'exclusive' })).kept).toBe(true);
+    // No rounding before the compare: R1.004 is another price than R1.00 (re-priced, and stored at R1.00).
+    const p2 = await price([{ description: 'Units', quantity: 1000, unitPrice: 1.004, vatType: 'standard' }], { stored: thousand, amountsAre: 'exclusive' });
+    expect(p2.kept).toBe(false);
+    expect(figures(p2)).toMatchObject({ subtotal: 1000, tax: 150, total: 1150 });
+  });
+
+  it('a LEGACY 1 000 x R1.005 template changed to R1.01 is a change, re-priced at R1 161.50 (API shape, no type)', async () => {
+    const old = { amounts_are: null, subtotal: 1005, tax_amount: 150.75, total_amount: 1155.75, tax_rate: 15, line_items: [{ description: 'Units', quantity: 1000, unitPrice: 1.005 }] };
+    const p = await price([{ description: 'Units', quantity: 1000, unitPrice: 1.01 }], { stored: old });
+    expect(p.kept).toBe(false);
+    expect(figures(p)).toEqual({ subtotal: 1010, tax: 151.5, total: 1161.5, taxRate: 15, amountsAre: 'exclusive' });
+    expect(p.lineItems[0]).toMatchObject({ unitPrice: 1.01, vatType: 'standard' });
+  });
+
+  it('a LEGACY zero-rated R100 template of a registered company plus an R50 line at the header taxRate 0 saves R150, both zero-rated', async () => {
+    const zero = { amounts_are: null, subtotal: 100, tax_amount: 0, total_amount: 100, tax_rate: 0, line_items: [{ description: 'Fee', quantity: 1, unitPrice: 100 }] };
+    const p = await price([{ description: 'Fee', quantity: 1, unitPrice: 100 }, { description: 'Extra', quantity: 1, unitPrice: 50 }], { stored: zero, taxRate: 0 });
+    expect(figures(p)).toEqual({ subtotal: 150, tax: 0, total: 150, taxRate: 0, amountsAre: 'exclusive' });
+    expect(p.lineItems.map((l) => l.vatType)).toEqual(['zero_rated', 'zero_rated']);
+  });
+
+  it('noVat prices with no VAT, never keeps: a legacy 15% template of a company no longer registered', async () => {
+    db.registered = false;
+    const legacy15 = { amounts_are: null, subtotal: 100, tax_amount: 15, total_amount: 115, tax_rate: 15, line_items: [{ description: 'Fee', quantity: 1, unitPrice: 100 }] };
+    // A name-only save sends the lines as stored, without noVat: kept at its 15%.
+    const kept = await price([{ description: 'Fee', quantity: 1, unitPrice: 100 }], { stored: legacy15 });
+    expect(kept.kept).toBe(true);
+    expect(figures(kept)).toEqual({ subtotal: 100, tax: 15, total: 115, taxRate: 15, amountsAre: null });
+    // The line replaced by an identical new one, priced with no VAT on the page (noVat): re-priced with no VAT.
+    const repriced = await price([{ description: 'Fee', quantity: 1, unitPrice: 100 }], { stored: legacy15, noVat: true });
+    expect(repriced.kept).toBe(false);
+    expect(figures(repriced)).toEqual({ subtotal: 100, tax: 0, total: 100, taxRate: 0, amountsAre: 'exclusive' });
   });
 });
 

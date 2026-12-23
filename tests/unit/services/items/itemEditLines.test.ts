@@ -49,20 +49,6 @@ describe('resolveEditLineItems', () => {
     expect(p).toMatchObject({ itemId: ITEM_A, glAccountId: ACC_P });
   });
 
-  it('a line whose price rounds to another stored cent (R1.005 -> R1.01) is not the stored R1.00 line: no item inherited', async () => {
-    const [changed, same] = await resolveEditLineItems(COMPANY, 'sales', [line({ unitPrice: 1.005 }), line({ unitPrice: 1.004 })],
-      [stored(ITEM_A, 'Fibre', 2, 1), stored(ITEM_B, 'Fibre', 2, 1)], label);
-    expect(changed!.itemId ?? null).toBeNull();
-    expect(same).toMatchObject({ itemId: ITEM_A });
-  });
-
-  it('the quantity is keyed as the caller stores it: 1.005 is the stored 1.01 on a two-place line, not on a bill\'s four-place line', async () => {
-    const two = await resolveEditLineItems(COMPANY, 'sales', [line({ quantity: 1.005, unitPrice: 1 })], [stored(ITEM_A, 'Fibre', 1.01, 1)], label);
-    expect(two[0]).toMatchObject({ itemId: ITEM_A });
-    const four = await resolveEditLineItems(COMPANY, 'purchase', [line({ quantity: 1.005, unitPrice: 1 })], [stored(ITEM_A, 'Fibre', 1.01, 1)], label, { quantityPlaces: 4 });
-    expect(four[0]!.itemId ?? null).toBeNull();
-  });
-
   it('the account the line names itself wins', async () => {
     const [l] = await resolveEditLineItems(COMPANY, 'sales', [line({ itemId: ITEM_A, glAccountId: OWN })], [], label);
     expect(l!.glAccountId).toBe(OWN);

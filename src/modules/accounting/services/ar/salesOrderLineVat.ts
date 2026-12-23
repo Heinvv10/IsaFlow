@@ -15,20 +15,24 @@
  *   edit     an edit that leaves every line as stored keeps the stored lines and figures, never re-priced (unit_price is
  *            numeric(15,2), so a re-price is not guaranteed to land on the figures a quote converted with, and the rate
  *            on a moved date is not the one the customer accepted): a LEGACY order by quoteEditLines.legacyLinesUnchanged
- *            (priceQuoteLines), a TYPED one by quoteEditLines.typedLinesUnchanged (re-exported below; same count, each
- *            identical to its match, no other type named, the mode unchanged). Any other edit prices the whole order (a legacy one is typed).
+ *            (priceQuoteLines), a TYPED one by typedLinesUnchanged below (same count, each identical to its match, no
+ *            other type named, the mode unchanged). Any other edit prices the whole order (a legacy one is typed).
  *
  * Every refusal is raised before the first write: InvoiceLineVatRefusal / InvoiceVatNotRegisteredRefusal (a REST 400
  * with its code), LineValidationError for a line (W1), the mode and the total.
  */
 import { assertValidLines, quoteAmountsAre } from './quoteLineChecks';
 import { priceQuoteLines, type PricedQuote, type QuoteVatLineIn } from './quoteLineTax';
-import { matchQuoteLines, typedLinesUnchanged, type StoredQuote } from './quoteEditLines';
+import { matchQuoteLines, type LineMatch, type StoredQuote } from './quoteEditLines';
+import { normaliseVatType } from '../shared/vatTypes';
 import { storedLineVatType } from './invoiceLineVatTypes';
 import { sourceInvoiceVat, type QuoteInvoiceVat } from './quoteInvoiceVat';
+import type { AmountsAre } from './invoiceLineVatPricing';
 import type { SalesOrder, SalesOrderInput } from './salesOrderService';
 
 export type PricedSalesOrder = Omit<PricedQuote, 'refs'>;
+
+const given = (v: unknown): boolean => v !== undefined && v !== null;
 
 /** W1 (P2.1): each line checked before any write, named by the number on the form (lineNo) as a quote's are. */
 export async function assertValidOrderItems(companyId: string, items: SalesOrderInput['items']): Promise<void> {
@@ -48,8 +52,18 @@ function storedOrderOf(o: SalesOrder): StoredQuote {
   };
 }
 
-/** See the header: a TYPED order's edit that leaves every line, and the mode, as stored (shared with recurring templates). */
-export { typedLinesUnchanged };
+/** See the header: a TYPED order's edit that leaves every line, and the mode, as stored. */
+export function typedLinesUnchanged(
+  sent: readonly QuoteVatLineIn[], stored: StoredQuote['lines'], matches: readonly (LineMatch | null)[], amountsAre: AmountsAre, storedMode: AmountsAre | null,
+): boolean {
+  if (stored.length === 0 || stored.some((s) => s.vatType == null || s.taxAmount == null)) return false;
+  if (sent.length !== stored.length || amountsAre !== (storedMode ?? 'exclusive')) return false;
+  return sent.every((l, i) => {
+    const m = matches[i];
+    // `identical` includes a compatible rate (matchQuoteLines.take): a tax_rate other than the type's is a change.
+    return !!m && m.identical && (!given(l.vatType) || normaliseVatType(l.vatType) === storedLineVatType(m.stored.vatType, m.stored.taxRate));
+  });
+}
 
 /** The order's lines and header as stored (see the header). `stored` = the order being edited. Throws before any write. */
 export async function priceSalesOrderItems(companyId: string, args: {
@@ -62,8 +76,7 @@ export async function priceSalesOrderItems(companyId: string, args: {
   }));
   const stored = args.stored ? storedOrderOf(args.stored) : undefined;
   if (stored && args.stored) {
-    // customer_sales_order_items.quantity is numeric(12,4): a line saved before 1064 can hold four places (0.3333).
-    const { matches } = matchQuoteLines(lines, stored.lines, args.orderDate, 4);
+    const { matches } = matchQuoteLines(lines, stored.lines, args.orderDate);
     if (typedLinesUnchanged(lines, stored.lines, matches, amountsAre, args.stored.amountsAre)) {
       return {
         lines: matches.map((m) => ({
@@ -75,7 +88,7 @@ export async function priceSalesOrderItems(companyId: string, args: {
     }
   }
   const { refs: _refs, ...priced } = await priceQuoteLines(companyId, {
-    clientId: args.customerId, quoteDate: args.orderDate, lines, amountsAre, stored, document: 'sales order', quantityPlaces: 4,
+    clientId: args.customerId, quoteDate: args.orderDate, lines, amountsAre, stored, document: 'sales order',
   });
   return priced;
 }

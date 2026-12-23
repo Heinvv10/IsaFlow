@@ -17,7 +17,6 @@
 import {
   ItemLineRefusal, applyItemLineDefaults, guardDerivedPurchaseRates, itemVatTreatments, type ItemDefaultKind, type ItemDefaultOptions,
 } from './itemLineDefaults';
-import { identicalLineKey, type QuantityPlaces } from './identicalLineKey';
 
 export interface StoredItemLine {
   itemId: string | null;
@@ -39,10 +38,9 @@ interface EditLine {
 }
 
 /** What makes a sent line identical to a stored one (description, quantity, unit price); the invoice edit's VAT type uses it too. */
-export { identicalLineKey };
-
-/** ItemDefaultOptions, and the places the caller's table stores a quantity in (default 2; a supplier bill's is 4). */
-export type EditLineOptions = ItemDefaultOptions & { quantityPlaces?: QuantityPlaces };
+export const identicalLineKey = (description: string, quantity: unknown, unitPrice: unknown): string =>
+  JSON.stringify([description, Number(quantity).toFixed(4), Number(unitPrice).toFixed(2)]);
+const key = identicalLineKey;
 
 export async function resolveEditLineItems<T extends EditLine>(
   companyId: string,
@@ -50,10 +48,8 @@ export async function resolveEditLineItems<T extends EditLine>(
   sent: readonly T[],
   stored: readonly StoredItemLine[],
   label: (index: number) => string,
-  opts: EditLineOptions = {},
+  opts: ItemDefaultOptions = {},
 ): Promise<T[]> {
-  // An identical line's quantity is keyed to the places the caller's table stores (identicalLineKey): 2 unless told 4.
-  const key = (d: string, q: unknown, p: unknown) => identicalLineKey(d, q, p, opts.quantityPlaces ?? 2);
   // A non-string item id (123, true, {}) is not an id to cast: refused here, as the create path refuses it.
   sent.forEach((l, i) => {
     if (l.itemId !== undefined && l.itemId !== null && typeof l.itemId !== 'string') throw new ItemLineRefusal(`${label(i)}.item_id must be a UUID`);
@@ -113,7 +109,7 @@ interface AccountIdEditLine {
 /** The same rule for lines that name their account `accountId` (quote lines). */
 export async function resolveEditLineItemsAccountId<T extends AccountIdEditLine>(
   companyId: string, kind: ItemDefaultKind, sent: readonly T[], stored: readonly StoredItemLine[], label: (index: number) => string,
-  opts: EditLineOptions = {},
+  opts: ItemDefaultOptions = {},
 ): Promise<T[]> {
   const out = await resolveEditLineItems(
     companyId, kind, sent.map((l) => ({ description: l.description, quantity: l.quantity, unitPrice: l.unitPrice, itemId: l.itemId, glAccountId: l.accountId, taxRate: l.taxRate })),
@@ -134,7 +130,7 @@ interface SnakeEditLine {
 /** The same rule for lines in the REST bodies' snake_case (the purchase-order PUT). */
 export async function resolveEditLineItemsSnake<T extends SnakeEditLine>(
   companyId: string, kind: ItemDefaultKind, sent: readonly T[], stored: readonly StoredItemLine[], label: (index: number) => string,
-  opts: EditLineOptions = {},
+  opts: ItemDefaultOptions = {},
 ): Promise<T[]> {
   const out = await resolveEditLineItems(
     companyId, kind, sent.map((l) => ({ description: l.description, quantity: l.quantity, unitPrice: l.unit_price, itemId: l.item_id, glAccountId: l.gl_account_id, taxRate: l.tax_rate })),

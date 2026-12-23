@@ -56,9 +56,9 @@ const storedLines = async (tx: Tx, companyId: string, invoiceId: string): Promis
 
 /** Per sent line, the type of the identical stored line (each used once, in order), or null. */
 function keptTypes(sent: readonly EditVatLine[], stored: readonly Row[]): (ReturnType<typeof storedLineVatType>)[] {
-  const pool = stored.map((r) => ({ key: identicalLineKey(String(r.description), r.quantity, r.unit_price, 2), row: r, used: false }));
+  const pool = stored.map((r) => ({ key: identicalLineKey(String(r.description), r.quantity, r.unit_price), row: r, used: false }));
   return sent.map((l) => {
-    const hit = pool.find((p) => !p.used && p.key === identicalLineKey(l.description, l.quantity, l.unitPrice, 2));
+    const hit = pool.find((p) => !p.used && p.key === identicalLineKey(l.description, l.quantity, l.unitPrice));
     if (!hit) return null;
     hit.used = true;
     return storedLineVatType(hit.row.vat_type, hit.row.tax_rate);

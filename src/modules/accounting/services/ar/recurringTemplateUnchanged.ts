@@ -1,22 +1,44 @@
 /**
  * The ONE "this edit leaves the template as stored" rule of a recurring invoice template, used by the save
  * (recurringInvoiceLineVat) and the edit page (recurringInvoices/recurringFormVat.untouched), so the page never shows
- * figures the save does not write:
- *   UNTYPED stored template (no line carries a type: legacy, amounts_are NULL; or no-VAT, amounts_are set): the lines
- *     resent with no type, each identical to its match (quoteEditLines.legacyLinesUnchanged), never as Including;
- *   TYPED: the lines resent with their types and the stored mode (quoteEditLines.typedLinesUnchanged).
- * "Identical" is quoteEditLines' (trimmed, case-blind description, quantity, 2dp price), matched by matchQuoteLines.
- * Whatever the company's VAT registration is now: an unchanged template is kept, never re-priced or re-typed.
+ * figures the save does not write. Lines are the same by recurringLineKey (exact decimals, no rounding):
+ *   UNTYPED stored template (no line carries a type: legacy, amounts_are NULL; or no-VAT, amounts_are set): the same
+ *     number of lines, each resent with no type and matching a stored line, not as Including, and no header rate other
+ *     than the stored one;
+ *   TYPED (every line typed): the same number of lines, each matching a stored line and naming no other type, the
+ *     stored mode, and no header rate (a header rate re-types every line).
+ * A partly typed template is never unchanged. Whatever the company's VAT registration is now: an unchanged template is
+ * kept, never re-priced or re-typed. Answers the stored line of each sent line (its index), or null for a change.
  *
  * Pure: safe in a client bundle.
  */
-import { legacyLinesUnchanged, typedLinesUnchanged, type LineMatch, type SentQuoteLine, type StoredQuoteVatLine } from './quoteEditLines';
+import { normaliseVatType } from '../shared/vatTypes';
+import { matchTemplateLines, type TemplateLineFigures } from './recurringLineKey';
 import type { AmountsAre } from './invoiceLineVatPricing';
 
+export interface TemplateSentLine extends TemplateLineFigures { vatType?: unknown }
+export interface TemplateStoredLine extends TemplateLineFigures { vatType?: unknown; taxAmount?: unknown }
+
+const given = (v: unknown): boolean => v !== undefined && v !== null;
+
 export function templateLinesUnchanged(
-  sent: readonly SentQuoteLine[], stored: readonly StoredQuoteVatLine[], matches: readonly (LineMatch | null)[],
-  amountsAre: AmountsAre, storedMode: AmountsAre | null,
-): boolean {
-  if (stored.length > 0 && stored.every((s) => s.vatType == null)) return legacyLinesUnchanged(sent, stored, matches, amountsAre);
-  return storedMode !== null && typedLinesUnchanged(sent, stored, matches, amountsAre, storedMode);
+  sent: readonly TemplateSentLine[], stored: readonly TemplateStoredLine[],
+  opts: { amountsAre: AmountsAre; storedMode: AmountsAre | null; taxRate?: number; storedTaxRate: number },
+): number[] | null {
+  if (stored.length === 0 || sent.length !== stored.length) return null;
+  const untyped = stored.every((s) => !given(s.vatType));
+  if (untyped) {
+    if (opts.amountsAre === 'inclusive' || sent.some((l) => given(l.vatType))) return null;
+    if (opts.taxRate !== undefined && opts.taxRate !== opts.storedTaxRate) return null;
+  } else {
+    if (!stored.every((s) => given(s.vatType) && given(s.taxAmount))) return null;
+    if (opts.storedMode === null || opts.amountsAre !== opts.storedMode || opts.taxRate !== undefined) return null;
+  }
+  const matches = matchTemplateLines(sent, stored);
+  const same = sent.every((l, i) => {
+    const j = matches[i];
+    if (j === null || j === undefined) return false;
+    return untyped || !given(l.vatType) || normaliseVatType(l.vatType) === normaliseVatType(stored[j]!.vatType);
+  });
+  return same ? matches as number[] : null;
 }

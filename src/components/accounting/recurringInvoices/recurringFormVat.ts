@@ -28,7 +28,6 @@ import { isRatedDate, standardVatRatePctOn } from '@/lib/vat/standardRate';
 import { vatTotalLabel } from '@/modules/accounting/services/shared/vatLineAmounts';
 import type { TaxMode } from '@/components/accounting/customer-invoices/taxMode';
 import type { AmountsAre } from '@/modules/accounting/services/ar/invoiceLineVatPricing';
-import { matchQuoteLines, type StoredQuoteVatLine } from '@/modules/accounting/services/ar/quoteEditLines';
 import { templateLinesUnchanged } from '@/modules/accounting/services/ar/recurringTemplateUnchanged';
 
 export interface TemplateFormLine extends VatFormLine {
@@ -116,19 +115,18 @@ export function loadedTemplate(found: Record<string, unknown>): LoadedTemplate {
 
 /**
  * Whether the server will KEEP the template as stored for the lines the page would send in its loaded shape: the save's
- * own rule (ar/recurringTemplateUnchanged after quoteEditLines.matchQuoteLines), so the page and the save agree on
+ * own rule (ar/recurringTemplateUnchanged: exact decimals, no rounding), so the page and the save agree on
  * "unchanged" (a trimmed, case-blind description, a reorder). An untyped line whose type was picked, or (while registered)
  * another mode, is a change.
  */
-export function untouched(lines: readonly TemplateFormLine[], mode: TaxMode, loaded: LoadedTemplate | undefined, date: string,
+export function untouched(lines: readonly TemplateFormLine[], mode: TaxMode, loaded: LoadedTemplate | undefined,
   types: readonly LineVatTypeOrNone[]): loaded is LoadedTemplate {
   if (!loaded || loaded.lines.length === 0 || (mode !== 'none' && mode !== loaded.mode)) return false;
   // Each line with the type the grid SHOWS (a new line: the customer's default), as the body sends it.
   const shown = lines.map((l, i) => ({ l, type: types[i] ?? null })).filter(({ l }) => described(l));
   const sent = shown.map(({ l }) => l);
-  const stored: StoredQuoteVatLine[] = loaded.lines.map((l) => ({
-    id: '', description: l.description, quantity: l.quantity, unitPrice: l.unitPrice, amount: 0,
-    taxRate: loaded.untyped ? loaded.figures.rate : l.storedRate ?? 0,
+  const stored = loaded.lines.map((l) => ({
+    description: l.description, quantity: l.quantity, unitPrice: l.unitPrice,
     taxAmount: loaded.untyped ? null : l.storedTaxAmount ?? null, vatType: loaded.untyped ? null : asLineVatType(l.vatType),
   }));
   const plain = sent.map((l) => ({ description: l.description, quantity: l.quantity, unitPrice: l.unitPrice }));
@@ -136,7 +134,7 @@ export function untouched(lines: readonly TemplateFormLine[], mode: TaxMode, loa
   // An untyped line keeps the type it loaded with (a legacy line its rate's, a no-VAT line none); any other is a pick.
   if (loaded.untyped && sent.some((l) => l.vatType !== (l.legacyType ?? null))) return false;
   const body = loaded.untyped ? plain : shown.map(({ type }, i) => ({ ...plain[i]!, vatType: type }));
-  return templateLinesUnchanged(body, stored, matchQuoteLines(body, stored, date, 4).matches, loaded.amountsAre, loaded.amountsAre);
+  return templateLinesUnchanged(body, stored, { amountsAre: loaded.amountsAre, storedMode: loaded.amountsAre, storedTaxRate: loaded.figures.rate }) !== null;
 }
 
 /**
@@ -152,7 +150,7 @@ export function templateLinesBody(lines: readonly TemplateFormLine[], mode: TaxM
     const held = lines.findIndex((l) => l.description.trim() !== '' && followsUnknownDefault(l, true));
     if (held >= 0) return { problem: `Pick a VAT type for line ${held + 1}: the customer's VAT default could not be read.` };
   }
-  const keep = untouched(lines, mode, opts.loaded, date, types);
+  const keep = untouched(lines, mode, opts.loaded, types);
   // Kept as stored: its lines are sent in their loaded shape, so the VAT-type holds do not apply (a no-VAT line has none).
   // The date holds still do: a registered company's next run date must have a VAT rate, kept or not.
   if (keep && mode !== 'none' && date && !isRatedDate(date)) return { problem: 'The next run date is before VAT began: enter a later date' };
@@ -190,7 +188,7 @@ const cents = (n: number): number => Math.round(n * 100);
  */
 export function keptFigures(a: { loaded: LoadedTemplate | undefined; lines: readonly TemplateFormLine[]; mode: TaxMode; types: readonly LineVatTypeOrNone[]; date: string }):
   { figures: { subtotal: number; tax: number; total: number; vatLabel: string }; notice: string } | null {
-  if (!untouched(a.lines, a.mode, a.loaded, a.date, a.types)) return null;
+  if (!untouched(a.lines, a.mode, a.loaded, a.types)) return null;
   const { figures: f, noVat, untyped } = a.loaded;
   const shown = formTotals(a.lines, a.types, a.mode, a.date);
   const blocked = noVat && a.mode !== 'none';

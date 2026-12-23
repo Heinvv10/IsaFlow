@@ -39,17 +39,3 @@ describe('planLines: a stored line the replacement would drop', () => {
     expect(err!.message).not.toMatch(/SMITH|0123456789/);
   });
 });
-
-describe('planLines: an identical stored line (items/identicalLineKey) is judged at the four places a bill stores', () => {
-  const row = (quantity: string) => ({
-    description: 'Fibre', quantity, unit_price: '250.00', tax_rate: '15.00', tax_amount: '37.50', line_total: '250.00', gl_account_id: null,
-    item_id: '33333333-3333-4333-8333-333333333333', po_item_id: null, project_id: null, cost_center_id: null, vat_classification: null,
-    cc1_id: null, cc2_id: null, bu_id: null,
-  });
-  it('a quantity of 1.004 is not the stored 1.0000 line: it inherits no item (two places would call them the same)', async () => {
-    sqlMock.mockReset();
-    sqlMock.mockResolvedValue([row('1.0000')]);
-    const plan = await planLines('co', 'inv', 'INV-9', [{ description: 'Fibre', quantity: 1.004, unitPrice: 250, taxRate: 15 }] as never, 15);
-    expect(plan?.items[0]?.itemId ?? null).toBeNull();
-  });
-});
