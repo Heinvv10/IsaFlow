@@ -71,6 +71,14 @@ describe('the R3 000 limit on casual loans', () => {
     expect((await mark(fits, 'casual_small')).statusCode).toBe(200);
   });
 
+  it('marking a settled loan casual counts its own amount lent with the active casual loans', async () => {
+    await made(1000, 'casual_small');
+    const settled = await made(2500, null);
+    await pool.query(`UPDATE payroll_loans SET status = 'settled', outstanding_balance = 0 WHERE id = $1`, [settled]);
+    expect((await mark(settled, 'casual_small')).statusCode).toBe(400);
+    expect(await stored(settled)).toBeNull();
+  });
+
   it('two requests at the same moment: one wins', async () => {
     // Hold the employee's lock until both requests wait on it, so neither has counted what is owed.
     const key = `payroll_loan_casual:${state.coA}:${state.employee}`;
