@@ -27,13 +27,18 @@ describe('monthly from the 31st', () => {
 });
 
 describe('monthly from 29 and 30 January never skips February', () => {
+  // The table holds no anchor day, so February's month end stays a month end afterwards (advanceDate; #1108).
   it.each([
-    ['2026-01-29', '2026-02-28'],
-    ['2026-01-30', '2026-02-28'],
-    ['2028-01-29', '2028-02-29'],
-    ['2028-01-30', '2028-02-29'],
-  ])('%s → %s', (from, next) => {
-    expect(schedule(from, 'monthly', 1)).toEqual([next]);
+    ['2026-01-29', ['2026-02-28', '2026-03-31', '2026-04-30']],
+    ['2026-01-30', ['2026-02-28', '2026-03-31', '2026-04-30']],
+    ['2028-01-29', ['2028-02-29', '2028-03-31', '2028-04-30']],
+    ['2028-01-30', ['2028-02-29', '2028-03-31', '2028-04-30']],
+  ])('%s', (from, next) => {
+    expect(schedule(from, 'monthly', 3)).toEqual(next);
+  });
+
+  it('a 28th of January also becomes a month end after a 28-day February', () => {
+    expect(schedule('2026-01-28', 'monthly', 2)).toEqual(['2026-02-28', '2026-03-31']);
   });
 });
 

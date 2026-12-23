@@ -64,3 +64,10 @@ describe('recurring transactions page: pause and resume', () => {
     expect(await screen.findByText(/You do not have permission to approve supplier invoices/)).toBeTruthy();
   });
 });
+
+describe('recurring transactions page: what a run does with a missed period (#2031)', () => {
+  it('says that a missed period is skipped', async () => {
+    render(<RecurringTransactionsPage />);
+    expect(await screen.findByText(/Run Now creates one transaction, and any missed period is skipped/)).toBeTruthy();
+  });
+});
