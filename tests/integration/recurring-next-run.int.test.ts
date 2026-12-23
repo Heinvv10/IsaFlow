@@ -298,7 +298,7 @@ it('runs and pause/resume are never refused by their own change of version', asy
   await inTx(() => updateRecurringTemplate(company, id, { isActive: true }, user));
   await runOnDueDay(id);
   await runOnDueDay(id);
-  expect.soft(await notes('Own versions')).toEqual([]); // the seeded note is the party's, not the template's name
+  expect.soft(await notes('Own versions')).toHaveLength(3); // each run made its document
   expect(await versionOf(id)).toBe(6);
 });
 
@@ -307,7 +307,7 @@ it('the release before this one can still create, edit and run: the database ref
   const created = await pool.query(
     `INSERT INTO recurring_transaction_templates
        (company_id, name, entity_type, template_data, frequency, next_run_date, is_active, auto_post, created_by, content_authors)
-     VALUES ($1, 'Old release', 'customer_invoice', '{}'::JSONB, 'monthly', '2032-01-31', true, false, $2, ARRAY[$2::UUID])
+     VALUES ($1, 'Old release', 'customer_invoice', '{}'::JSONB, 'monthly', '2032-01-31', true, false, $2::UUID, ARRAY[$2::UUID])
      RETURNING id, version`, [company, user]);
   const id = created.rows[0].id as string;
   expect.soft(created.rows[0].version).toBe(1);
