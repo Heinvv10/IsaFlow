@@ -69,7 +69,7 @@ import { existingStatementHashes, statementLineHash } from '@/modules/accounting
 import { dateRangeOf } from '@/modules/accounting/services/bank/bankStatementDateRange';
 import { lockBankAccountIngest } from '@/modules/accounting/services/bank/bankIngestLock';
 import { StatementNotImportableError } from '@/modules/accounting/services/bank/bankStatementImportErrors';
-import { totalLineNotes, unreadLineErrors } from '@/modules/accounting/services/bank/bankStatementUnreadLines';
+import { unreadLineErrors } from '@/modules/accounting/services/bank/bankStatementUnreadLines';
 import { BulkCommitSchema } from '@/modules/accounting/services/bank/bankBulkCommitSchema';
 import type { BankCsvParseResult } from '@/modules/accounting/types/bank.types';
 
@@ -265,7 +265,7 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
       // Non-fatal problems the import swallowed (a failed transfer link or auto-post),
       // reported so the user is not told the import was clean.
       warnings: unreadLineErrors(result.errors, parseResult.csvRead).map((e) => e.error),
-      notes: [...(parseResult.checkNote ? [parseResult.checkNote] : []), ...totalLineNotes(parseResult.errors, parseResult.csvRead)], // not problems
+      notes: parseResult.checkNote ? [parseResult.checkNote] : [], // for the user, not a problem with the import
       autoPost: { warnings: result.autoPostWarnings ?? [] }, // dropped cost-centre picks, per bank line
     });
   } catch (insertErr) {

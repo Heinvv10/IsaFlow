@@ -27,7 +27,7 @@
 import { sql } from '@/lib/neon';
 import { log } from '@/lib/logger';
 import { StatementNotImportableError } from './bankStatementImportErrors';
-import { totalLineNotes, unreadLineErrors } from './bankStatementUnreadLines';
+import { unreadLineErrors } from './bankStatementUnreadLines';
 import { agentRefusal, fileTotals, type FileTotals } from './bankStatementUnchecked';
 import { parseStatement, type StatementFileType } from './bankStatementParseService';
 import { beforeImport } from './bankStatementAmountCheck';
@@ -107,9 +107,7 @@ export async function importStatementForAgent(args: AgentImportArgs): Promise<Ag
 
   const parseErrors = unreadLineErrors(parseResult.errors ?? [], parseResult.csvRead);
   const note = parseResult.checkNote;
-  const totals = totalLineNotes(parseResult.errors ?? [], parseResult.csvRead);
-  const said = [...(note ? [args.dryRun ? beforeImport(note) : note] : []), ...totals];
-  const notes = said.length ? { notes: said } : {};
+  const notes = note ? { notes: [args.dryRun ? beforeImport(note) : note] } : {};
   const empty: AgentImportResult = {
     batchId: null, imported: 0, duplicates: 0, parseErrors, dateRange: null, netTotal: 0, ...notes,
   };
@@ -144,7 +142,7 @@ export async function importStatementForAgent(args: AgentImportArgs): Promise<Ag
     fresh.push(tx);
   }
 
-  if (refused) throw new StatementNotImportableError([agentRefusal(fileTotals(fresh), duplicates, parseErrors.length), ...totals].join(' '));
+  if (refused) throw new StatementNotImportableError(agentRefusal(fileTotals(fresh), duplicates, parseErrors.length));
 
   const netTotal = fresh.reduce((sum, tx) => sum + Number(tx.amount), 0);
   const summary = { imported: fresh.length, duplicates, parseErrors, dateRange: range, netTotal, ...notes,

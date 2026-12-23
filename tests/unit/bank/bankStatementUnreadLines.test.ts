@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { parseStatement } from '@/modules/accounting/services/bank/bankStatementParseService';
-import { totalLineNotes, unreadLineErrors } from '@/modules/accounting/services/bank/bankStatementUnreadLines';
+import { unreadLineErrors } from '@/modules/accounting/services/bank/bankStatementUnreadLines';
 import { parseABSAStatement } from '@/modules/accounting/utils/bankCsvParserAbsa';
 import { parseGenericStatement } from '@/modules/accounting/utils/bankCsvParserGeneric';
 import type { CsvRead } from '@/modules/accounting/types/bankParse.types';
@@ -83,7 +83,7 @@ describe('unreadLineErrors', () => {
     ['only zeros in a long number', FEE, '2026-10-08,Opening balance,,0000000,3000.00'],
   ])('lists the line with %s', (_why, header, line) => expect(listed(header, line)).toBe(true));
   const OPENING = (date: string) => `${date},Opening balance,,3000.00`;
-  it.each(['09 Oct 2026', '9 October 2026', '9 Sept 2026', '2026/10/08 00:00', '08/10/2026 14:30:05', '2026-10-08T14:30', '08-10-2026', '20261008'])(
+  it.each(['09 Oct 2026', '9 October 2026', '9 Sept 2026', '2026/10/08 00:00', '08/10/2026 14:30:05', '2026-10-08T14:30', '08-10-2026', '20261008', '9/10/2026', '2026-9-1'])(
     'keeps quiet on a balance line dated %s, in the date column and beside it', (date) => {
       expect(listed(WITH_BALANCE, OPENING(date))).toBe(false);
       expect(listed(VALUE, `2026-10-08,${date},Opening balance,,3000.00`)).toBe(false);
@@ -123,29 +123,17 @@ describe('unreadLineErrors', () => {
   it('lists an ABSA line that repeats the account number in the reference', () => expect(listed(ABSA_REF,
     '4055123456,2026/12/02,Closing balance,4055123456,,1080.00',
     ['4055123456,2026/12/01,Rent,a,-10.00,1090.00', '4055123456,2026/12/02,Fee,b,-10.00,1080.00'], parseABSAStatement)).toBe(true));
-  const PAID_TOTAL = ['2026-10-07,Opening balance,0,3000.00', '2026-10-08,Rent,-10.00,2990.00', '2026-10-09,Fee,-10.00,2980.00'];
   // The check knows a total line by its label and its place; it never adds the lines up, so a wrong total passes too.
-  it.each(['-20.00', '-500.00'])('notes a total line of %s instead of counting it as unread', async (total) => {
-    const read = await parseStatement({ fileType: 'csv', bankFormat: 'generic', csvContent: [WITH_BALANCE, ...PAID_TOTAL, `,Total,${total},`].join('\n') });
-    expect([read.unchecked, read.errors.length]).toEqual([undefined, 1]); // the error stays for what is stored
-    expect(unreadLineErrors(read.errors, read.csvRead)).toEqual([]);
-    expect(totalLineNotes(read.errors, read.csvRead)).toEqual(['This file has a total line whose figure was not checked.']);
+  it.each(['-20.00', '-500.00'])('lists a total line of %s: no total is verified', async (total) => {
+    const read = await parseStatement({ fileType: 'csv', bankFormat: 'generic', csvContent: [WITH_BALANCE,
+      '2026-10-07,Opening balance,0,3000.00', '2026-10-08,Rent,-10.00,2990.00', '2026-10-09,Fee,-10.00,2980.00', `,Total,${total},`].join('\n') });
+    expect([read.unchecked, unreadLineErrors(read.errors, read.csvRead).length]).toEqual([undefined, 1]);
   });
   it.each([
+    [REF_BALANCE, ',,Total,-5000.00,2990.00'],
+    [REF_BALANCE, ',TOTAL,,-5000.00,'],
     [PLAIN, ',Total Energies,-5000.00'],
-    [WITH_BALANCE, ',Total Energies,-5000.00,'],
-    [WITH_BALANCE, '2026-10-09,Total Energies,x5000,'],
-    [WITH_BALANCE, '2026-10-09,Total,x5000,'],
-    [WITH_BALANCE, ',Total,-5000.00,2990.00'],
-  ])('takes no transaction for a total line: %s / %s', (header, line) => {
-    const read = parseGenericStatement(`${header}\n${line}`);
-    expect([unreadLineErrors(read.errors, read.csvRead).length, totalLineNotes(read.errors, read.csvRead)]).toEqual([1, []]);
-  });
-  it('takes no line above the header for a total line', () => {
-    const read = { lines: [['', 'Total', '-10.00', ''], ['Date', 'Description', 'Amount', 'Balance']], txLines: [], header: 1,
-      dateColumn: 0, amountColumns: [2], descriptionColumns: [1], balanceColumn: 3, positional: false } as unknown as CsvRead;
-    expect([unreadLineErrors([{ row: 1 }], read), totalLineNotes([{ row: 1 }], read)]).toEqual([[{ row: 1 }], []]);
-  });
+  ])('lists a line that says total like any other: %s / %s', (header, line) => expect(listed(header, line)).toBe(true));
   it('reads the column names once per file, however many lines are unread', () => {
     /** How often the header and the description columns are read, for a file with that many unread lines. */
     const reads = (unread: number) => {
@@ -182,11 +170,12 @@ describe('unreadLineErrors, one cell of many shapes beside a balance label', () 
       return (digits(day, 1) || digits(day, 2)) && digits(year, 4) ? [Number(year), month, Number(day)] : undefined;
     }
     if (digits(date, 8)) return [Number(date.slice(0, 4)), Number(date.slice(4, 6)), Number(date.slice(6))];
+    const short = (text: string) => digits(text, 1) || digits(text, 2);
     for (const separator of ['-', '/']) {
       const [a = '', b = '', c = '', more] = date.split(separator);
-      if (more !== undefined || !digits(b, 2)) continue;
-      if (digits(a, 4) && digits(c, 2)) return [Number(a), Number(b), Number(c)];
-      if (digits(a, 2) && digits(c, 4)) return [Number(c), Number(b), Number(a)];
+      if (more !== undefined || !short(b)) continue;
+      if (digits(a, 4) && short(c)) return [Number(a), Number(b), Number(c)];
+      if (short(a) && digits(c, 4)) return [Number(c), Number(b), Number(a)];
     }
     return undefined;
   };
@@ -206,7 +195,7 @@ describe('unreadLineErrors, one cell of many shapes beside a balance label', () 
   const cells = ['', 'Rent', 'Cr', 'Closing balance', '-', '½', 'Ⅻ', '٥٠٠', '0', '-0', '0.00', '0,00', '000', '10', '5000', '-5000.00', '20261008', '20261308'];
   const around = [['', ''], ['', ' 14:30'], ['', 'T14:30:05'], ['', ' 24:00'], ['', ' 14:305'], ['', '14:30'], ['', ' 5000'], ['5000 ', '']];
   for (const day of ['9', '09', '29', '31', '40', '00', '5000', '９']) {
-    for (const month of ['Oct', 'SEPT', 'Feb', '10', '02', '13', 'Desember']) {
+    for (const month of ['Oct', 'SEPT', 'Feb', '10', '9', '02', '13', 'Desember']) {
       for (const year of ['2026', '50', '1989', '2101']) {
         for (const a of [' ', '-', '/', '.', '']) {
           for (const b of [' ', '-', '/', '.', '']) {
@@ -228,20 +217,28 @@ describe('unreadLineErrors, one cell of many shapes beside a balance label', () 
   });
 
   it('takes a repeated account cell for an account number only when it is one, masked or not', () => {
-    const account = (cell: string) => [...cell].every((c) => `${DIGITS}*xX• -`.includes(c)) && cell.length >= 6 && cell[0] !== '-'
-      && [...cell].filter((c) => DIGITS.includes(c)).length >= ([...cell].some((c) => '*xX•'.includes(c)) ? 4 : 6);
-    const edges = ['', '*', '**', 'x', 'XXXX', '••', 'R', '-', '.', ',', ' '];
-    const shapes = new Set<string>();
-    for (const a of edges) {
-      for (const digit of ['', '5', '50', '3456', '405512']) {
-        for (const b of edges) for (const more of ['', '5', '50', '3456', '40']) shapes.add(`${a}${digit}${b}${more}`.trim());
+    // Built from parts, so what each cell is follows from the parts and not from reading it the way the source does.
+    const shapes = new Map<string, boolean>();
+    for (const lead of ['', '2', '40', '405512']) {
+      for (const mask of ['', '*', '**', 'x', 'XXXX', '••', '*****']) {
+        for (const gap of ['', ' ', '-']) {
+          for (const tail of ['', '5', '50', '345', '3456', '5000', '405512']) {
+            for (const [before, after] of [['', ''], ['R', ''], ['', '.50'], ['', ',00'], ['-', ''], ['', '-*']]) {
+              const cell = `${before}${lead}${mask}${gap}${tail}${after}`.trim();
+              const long = mask === '' ? lead.length + tail.length >= 6 : mask.length >= 2 && tail.length >= 4;
+              shapes.set(cell, before === '' && after === '' && !cell.startsWith('-') && long);
+            }
+          }
+        }
       }
     }
-    const wrong = [...shapes].filter((cell) => {
+    for (const cell of ['2 * 5000', '*50000', '5000-*']) shapes.set(cell, false);
+    const wrong = [...shapes].filter(([cell, account]) => {
       const lines = [HEADER, ['', 'Closing balance', cell, '', '1080.00'], ['2026-10-08', 'Rent', cell, '', '990.00']];
-      return (unreadLineErrors([{ row: 2 }], read(lines, [2])).length === 0) !== (quiet(cell) || account(cell));
+      return (unreadLineErrors([{ row: 2 }], read(lines, [2])).length === 0) !== (quiet(cell) || account);
     });
     expect(wrong.slice(0, 8)).toEqual([]);
-    expect([...shapes].filter((c) => !quiet(c) && account(c)).length).toBeGreaterThan(50);
+    expect([...shapes].filter(([cell, account]) => account && !quiet(cell)).length).toBeGreaterThan(50);
+    for (const cell of ['2 * 5000', '*50000', '5000-*']) expect(quiet(cell), cell).toBe(false);
   });
 });

@@ -32,7 +32,7 @@ const unreadable = (filename: string) => ({
 const commits: string[] = [];
 
 /** `stored.csv` has every line in the account. `reads` scripts its readings: true parses, false does not, 500 fails. */
-function pick(names: string[], reads: Array<boolean | 500>, extra: object = {}) {
+function pick(names: string[], reads: Array<boolean | 500>) {
   commits.length = 0;
   vi.mocked(apiFetch).mockImplementation(async (url, init) => {
     const { filename } = JSON.parse(String(init?.body)) as { filename: string };
@@ -47,7 +47,6 @@ function pick(names: string[], reads: Array<boolean | 500>, extra: object = {}) 
     return ok({
       filename, detectedBank: 'Generic', extractedAccountNumber: null, accountMatch: 'inconclusive', dateRange: null,
       totalParsed: 3, duplicatesVsDb: stored ? 3 : 0, rowHashes: [filename], sampleTransactions: [], warnings: [], notes: [],
-      ...extra,
     });
   });
   const view = render(<BulkImportPanel />);
@@ -92,14 +91,5 @@ describe('bulk import panel: a second reading answered as unreadable', () => {
   it('says of a file whose account was not compared only that', async () => {
     pick(['fine.csv'], []);
     expect(await screen.findByText('Account not compared')).toBeTruthy();
-  });
-  const TOTAL = 'This file has a total line whose figure was not checked.';
-  it.each([
-    ['a checked file', 'fine.csv', {}],
-    ['a file with nothing new', 'stored.csv', {}],
-    ['an unchecked file', 'fine.csv', { uncheckedFile: { newLines: 3, totalIn: 1, totalOut: 1 } }],
-  ])('keeps the total line note in sight for %s', async (_which, name, more) => {
-    pick([name], [], { notes: ['Some other note', TOTAL], ...more });
-    expect(await screen.findByText(TOTAL)).toBeTruthy();
   });
 });

@@ -44,7 +44,7 @@ import { bankTransactionHash } from '@/modules/accounting/utils/bankTransactionH
 import { compareBankAccountNumbers } from '@/modules/accounting/utils/bankAccountNumberMatch';
 import type { BankCsvParseResult } from '@/modules/accounting/types/bank.types';
 import { beforeImport } from '@/modules/accounting/services/bank/bankStatementAmountCheck';
-import { totalLineNotes, unreadLineErrors } from '@/modules/accounting/services/bank/bankStatementUnreadLines';
+import { unreadLineErrors } from '@/modules/accounting/services/bank/bankStatementUnreadLines';
 import { fileTotals } from '@/modules/accounting/services/bank/bankStatementUnchecked';
 import { existingStatementHashes, statementLineHash } from '@/modules/accounting/services/bank/bankStatementDedupe';
 import { dateRangeOf } from '@/modules/accounting/services/bank/bankStatementDateRange';
@@ -220,7 +220,7 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
     rowHashes,
     sampleTransactions,
     warnings: unreadLineErrors(parseResult.errors, parseResult.csvRead).map(e => e.error),
-    notes: [...(parseResult.checkNote ? [beforeImport(parseResult.checkNote)] : []), ...totalLineNotes(parseResult.errors, parseResult.csvRead)],
+    notes: parseResult.checkNote ? [beforeImport(parseResult.checkNote)] : [],
     ...(parseResult.unchecked ? { uncheckedFile: fileTotals(fresh) } : {}),
   });
 }

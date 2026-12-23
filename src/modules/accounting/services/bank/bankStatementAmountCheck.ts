@@ -94,13 +94,6 @@ function checkAmountCells(read: CsvRead, fields: string[], line: number): void {
   }
 }
 
-/** A total line is its label and figures under the amounts; a repeated header or a page line carries no figure. */
-export function isTotalLine(fields: string[], read: CsvRead, column: number | null): boolean {
-  const total = fields.findIndex((c) => TOTAL_LABEL.test(c));
-  if (total === -1 || (read.descriptionColumns.includes(total) && column !== null && bare(fields[column]) !== '')) return false;
-  return fields.every((c, j) => j === total || bare(c) === '' || ([...read.amountColumns, column].includes(j) && fitsFigure(bare(c), MONEYISH)));
-}
-
 /** Every line of the file is a transaction, a named line, a header, title or footer, or a refusal. */
 function readLines(result: BankCsvParseResult, read: CsvRead, csv: string, column: number | null) {
   const text = csv.replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n');
@@ -233,7 +226,11 @@ function readLines(result: BankCsvParseResult, read: CsvRead, csv: string, colum
     }
     if (label !== -1) return named(fields, label, line);
     if (oddQuote) refuse(unread);
-    if (figure && !isTotalLine(fields, read, column)) found.doubt = true;
+    // A total line is its label and figures under the amounts; a repeated header or a page line carries no figure.
+    const total = fields.findIndex((c) => TOTAL_LABEL.test(c));
+    const isTotal = total !== -1 && !(descriptions.has(total) && column !== null && bare(fields[column]) !== '')
+      && fields.every((c, j) => j === total || bare(c) === '' || (figureColumns.includes(j) && fitsFigure(bare(c), MONEYISH)));
+    if (figure && !isTotal) found.doubt = true;
   });
   return found;
 }

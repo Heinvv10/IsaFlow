@@ -269,7 +269,7 @@ describe('MCP says when to compare, and what the totals of a partly imported fil
 
 describe('a balance line is not reported as a line that could not be read', () => {
   const LINES = [G, '2026-11-01,Opening balance,,1000.00', '2026-11-02,A,-10.00,990.00', '2026-11-03,B,-10.00,980.00',
-    '2026-11-04,C,-10.00,970.00', '2026-11-04,b/f,,', '2026-11-04,Closing balance,,970.00', ',Total,-30.00,'];
+    '2026-11-04,C,-10.00,970.00', '2026-11-04,b/f,,', '2026-11-04,Closing balance,,970.00'];
   const WITH_BALANCES = LINES.join('\n');
   const WITH_STRAY = [...LINES, ',Stray words,12x,'].join('\n');
   const STRAY = [expect.stringMatching(/Invalid date/)];
@@ -279,7 +279,8 @@ describe('a balance line is not reported as a line that could not be read', () =
     const bad = ['', '3 Desember 2026'].flatMap((date) => [`${date},Pay Supplier,Closing balance,-5000.00${balance ? ',' : ''}`, `${date},Pay Supplier,Closing balance`]).concat(',0821234567,Closing balance,,-5000.00');
     return [[`Date,Description,${column},Amount${balance ? ',Balance' : ''}`, ...good, ...bad].join('\n'), Array(5).fill(expect.any(String))] as const;
   }));
-  const CASES = [[WITH_BALANCES, []], [WITH_STRAY, STRAY], ...LOST] as const;
+  const TOTALED = [['Date,Description,Reference,Amount,Balance', ...[990, 980, 970].map((left, i) => `2026-11-0${i + 2},A,x,-10.00,${left}.00`), ',,Total,-5000.00,2990.00', ',TOTAL,,-5000.00,'].join('\n'), Array(2).fill(expect.any(String))] as const;
+  const CASES = [[WITH_BALANCES, []], [WITH_STRAY, STRAY], ...LOST, TOTALED] as const;
   const passesErrorsOn = () => vi.mocked(importParsedTransactions).mockImplementationOnce(
     async (_c, parsed) => ({ batchId: 'b1', transactionCount: 3, errors: parsed.errors }));
   it.each(CASES)('bulk preview lists only the other unread lines', async (csvContent, warnings) => {
@@ -289,13 +290,9 @@ describe('a balance line is not reported as a line that could not be read', () =
     passesErrorsOn();
     expect((await commitFile(csv)).sent.data).toMatchObject({ status: 'imported', warnings });
   });
-  it('notes the total line, and hands the import every parser error, so what is stored is as before', async () => {
-    const say = { notes: expect.arrayContaining(['This file has a total line whose figure was not checked.']) };
-    expect((await post(preview, { csvContent: WITH_BALANCES })).sent.data).toMatchObject(say);
-    expect((await agentImport(WITH_BALANCES, true)).body).toMatchObject(say);
-    passesErrorsOn();
-    expect((await commitFile(WITH_BALANCES)).sent.data).toMatchObject(say);
-    expect(vi.mocked(importParsedTransactions).mock.calls[0]![1].errors.map((e) => e.row)).toContain(LINES.length);
+  it('hands the import what the parser read, errors included, so what is stored is as before', async () => {
+    await commitFile(WITH_BALANCES);
+    expect(vi.mocked(importParsedTransactions).mock.calls[0]![1].errors.length).toBeGreaterThan(0);
   });
   it.each(CASES)('MCP parse_errors holds only the other unread lines', async (csv, errors) => {
     const body = (await agentImport(csv, true)).body as unknown as { parse_errors: Array<{ error: string }> };

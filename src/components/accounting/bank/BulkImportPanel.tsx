@@ -13,7 +13,7 @@ import { runWithConcurrency } from '@/lib/bulkUpload/concurrencyQueue';
 import { findCrossFileDuplicates } from '@/lib/bulkUpload/crossFileDedup';
 import { BankAccountSelector, type BankAccountOption } from './BankAccountSelector';
 import { allImported, BulkImportFileRow, type BulkImportRowState } from './BulkImportFileRow';
-import { allImportedLine, TOTAL_NOTE, uncheckedLine, type BulkPreviewResponse } from './bulkImportTypes';
+import { allImportedLine, uncheckedLine, type BulkPreviewResponse } from './bulkImportTypes';
 import { localISODate } from '@/lib/dateUtils';
 import { commitStatement, type DroppedPickLine } from './commitStatement';
 import { warningMessages } from '@/lib/warningMessages';
@@ -152,7 +152,6 @@ export function BulkImportPanel({ initialAccountId }: { initialAccountId?: strin
   function applyPreview(rowId: string, data: BulkPreviewResponse) {
     setRows(prev => prev.map(r => {
       if (r.id !== rowId) return r;
-      const totals = data.notes?.filter((note) => note === TOTAL_NOTE) ?? []; // said whatever else the file gets
       return {
         ...r,
         phase: 'previewed',
@@ -164,8 +163,8 @@ export function BulkImportPanel({ initialAccountId }: { initialAccountId?: strin
         totalParsed: data.totalParsed,
         duplicatesVsDb: data.duplicatesVsDb,
         dateRange: data.dateRange,
-        // A file with nothing new says that; an unchecked one has its comparison in place of the check's note.
-        importNotes: allImported(data) ? [allImportedLine(data.totalParsed, data.warnings?.length ?? 0), ...totals] : data.uncheckedFile ? totals : data.notes,
+        // A file with nothing new says only that; an unchecked one has its comparison in place of the note.
+        importNotes: allImported(data) ? [allImportedLine(data.totalParsed, data.warnings?.length ?? 0)] : data.uncheckedFile ? undefined : data.notes,
         unreadLines: data.totalParsed > 0 && data.warnings?.length ? data.warnings : undefined,
         // A file the server cannot read is a failed reading too.
         hadNothingNew: data.accountMatch === 'parse_error' && (r.hadNothingNew || allImported(r)),

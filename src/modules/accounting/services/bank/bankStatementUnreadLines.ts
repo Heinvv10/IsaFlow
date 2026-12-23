@@ -1,8 +1,7 @@
 /** Which of a parser's errors a person should hear of. Pure. */
 import { isRealCalendarDate } from '@/lib/validation';
 import type { CsvRead } from '../../types/bankParse.types';
-import { balanceColumn, bare, fitsFigure, isTotalLine, labelOf, PLAIN, SHORT_FORWARD } from './bankStatementAmountCheck';
-import { TOTAL_NOTE } from './bankStatementUnchecked';
+import { balanceColumn, bare, fitsFigure, labelOf, PLAIN, SHORT_FORWARD } from './bankStatementAmountCheck';
 
 const namesBalance = (text: string) => SHORT_FORWARD.test(text) || labelOf(text) === 'opening' || labelOf(text) === 'closing';
 
@@ -11,8 +10,8 @@ const TIME = /[ T](?:[01]\d|2[0-3]):[0-5]\d(?::[0-5]\d)?$/; // 24-hour, behind a
 const MONTHS = 'jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?';
 /** The only date forms that keep a line quiet. */
 const DATE_FORMS = [
-  /^(?<year>\d{4})([-/])(?<month>\d\d)\2(?<day>\d\d)$/,
-  /^(?<day>\d\d)([-/])(?<month>\d\d)\2(?<year>\d{4})$/,
+  /^(?<year>\d{4})([-/])(?<month>\d\d?)\2(?<day>\d\d?)$/,
+  /^(?<day>\d\d?)([-/])(?<month>\d\d?)\2(?<year>\d{4})$/,
   /^(?<year>\d{4})(?<month>\d\d)(?<day>\d\d)$/,
   new RegExp(`^(?<day>\\d\\d?) (?<month>${MONTHS}) (?<year>\\d{4})$`, 'i'),
 ];
@@ -33,9 +32,9 @@ const isHarmless = (cell: string) => !/\p{N}/u.test(cell) || ZERO.test(bare(cell
 /** In the balance column: one figure, or nothing. */
 const isBalance = (cell: string) => bare(cell) === '' || fitsFigure(bare(cell), PLAIN);
 
-/** Six digits or more, or masked: six characters or more with at least four digits. Spaces and hyphens allowed. */
-const isAccountNumber = (cell: string) => /^[\d*xX•][\d*xX• -]{5,}$/.test(cell)
-  && cell.replace(/\D/g, '').length >= (/[*xX•]/.test(cell) ? 4 : 6);
+/** Six digits or more; or masked: two mask signs or more, and four digits at the end. Spaces and hyphens allowed. */
+const isAccountNumber = (cell: string) => (/^\d[\d -]*$/.test(cell) && cell.replace(/\D/g, '').length >= 6)
+  || /^(?!-)(?=(?:[\d -]*[*xX•]){2})[\d*xX• -]*\d{4}$/.test(cell);
 
 /**
  * Per column headed as an account number, the number every transaction line holds there; '' for any other column, or
@@ -69,24 +68,12 @@ function isBalanceLine(fields: string[], read: CsvRead, { balance, accounts, des
   return filled.length === 1 && namesBalance(filled[0]!);
 }
 
-/** A line under the header that the amount check takes as a total line. */
-const isTotalRow = (row: number, read: CsvRead, balance: number | null) =>
-  row - 1 > read.header && isTotalLine(read.lines[row - 1] ?? [], read, balance);
-
 /**
- * The errors of the lines that could not be read: without those on a balance line, where a parser finds no transaction
- * because there is none, and on a total line (totalLineNotes). For what is reported only: what is stored is decided on
- * every error.
+ * The errors without those on a balance line: a parser finds no transaction on one because there is none. For what is
+ * reported only: what is stored is decided on every error.
  */
 export function unreadLineErrors<E extends { row: number }>(errors: E[], read?: CsvRead): E[] {
   if (!read) return errors;
   const columns = columnsOf(read);
-  return errors.filter((e) => !isTotalRow(e.row, read, columns.balance) && !isBalanceLine(read.lines[e.row - 1] ?? [], read, columns));
-}
-
-/** What to say instead of the parser's error on a total line. Its figure is compared with nothing. */
-export function totalLineNotes(errors: Array<{ row: number }>, read?: CsvRead): string[] {
-  if (!read) return [];
-  const balance = balanceColumn(read);
-  return errors.some((e) => isTotalRow(e.row, read, balance)) ? [TOTAL_NOTE] : [];
+  return errors.filter((error) => !isBalanceLine(read.lines[error.row - 1] ?? [], read, columns));
 }
