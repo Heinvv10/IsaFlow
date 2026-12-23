@@ -7,7 +7,7 @@ import { readFileSync } from 'node:fs';
 import { afterAll, beforeAll, beforeEach, afterEach, describe, expect, it } from 'vitest';
 import { Pool, type PoolClient } from 'pg';
 import { assertLocalFixtureDbUrl } from './fixtureDbGuard';
-import { CHILDREN, childRow, insert, seedDocument, seedTenant, type Tenant } from './rls-1069-child-tables.helpers';
+import { CHILDREN, COMPANYLESS_PARENTS, childRow, insert, seedCompanyless, seedDocument, seedTenant, type Child, type Tenant } from './rls-1069-child-tables.helpers';
 
 assertLocalFixtureDbUrl('DATABASE_URL', process.env.DATABASE_URL, ['isaflow_schema_fixture']);
 
@@ -165,6 +165,53 @@ describe('1069: writes', () => {
     for (const t of TABLES) await c.query(`DELETE FROM ${t}`);
     expect(await counts([A])).toEqual(all(0));
     expect(await counts([B])).toEqual(all(3));
+  });
+});
+
+describe('1069: parents without a company', () => {
+  const orphans = CHILDREN.filter((ch) => [...COMPANYLESS_PARENTS, 'procurement_documents'].includes(ch.parent));
+  let none: Tenant['parent'];
+  beforeEach(async () => {
+    none = await seedCompanyless(c);
+    for (const ch of orphans) await insert(c, ch.table, childRow(ch, none[ch.parent]!, 1));
+  });
+  const on = (ch: Child) => none[ch.parent]!;
+  /** What the current role can do to the company-less parents' rows, per table: rows read, then each write's outcome. */
+  async function access() {
+    const out: Record<string, Array<number | string>> = {};
+    for (const ch of orphans) {
+      const read = await c.query(`SELECT 1 FROM ${ch.table} WHERE ${ch.fk} = $1`, [on(ch)]);
+      out[ch.table] = [read.rowCount ?? -1,
+        await outcome(() => insert(c, ch.table, childRow(ch, on(ch), 2))),
+        await outcome(() => c.query(`UPDATE ${ch.table} SET ${ch.fk} = ${ch.fk} WHERE ${ch.fk} = $1`, [on(ch)])),
+        await outcome(() => c.query(`DELETE FROM ${ch.table} WHERE ${ch.fk} = $1`, [on(ch)]))];
+    }
+    return out;
+  }
+  const each = (v: Array<number | string>) => Object.fromEntries(orphans.map((ch) => [ch.table, v]));
+
+  it('the parents that allow a NULL company_id are exactly the ones covered here', async () => {
+    const r = await c.query(`SELECT table_name FROM information_schema.columns WHERE table_schema = 'public'
+      AND column_name = 'company_id' AND is_nullable = 'YES' AND table_name = ANY($1) ORDER BY 1`, [CHILDREN.map((ch) => ch.parent)]);
+    expect(r.rows.map((x) => x.table_name)).toEqual(COMPANYLESS_PARENTS);
+    expect(orphans.map((ch) => ch.table)).toEqual(['analytics_events', 'analytics_sessions', 'asset_depreciation_schedule', 'asset_disposals',
+      'bank_feed_sync_log', 'document_links', 'loan_rate_points', 'po_items', 'project_expenses', 'project_tasks']);
+  });
+
+  it('the service pool reads and writes their rows: platform analytics, system curve points and the rest', async () => {
+    await become(null, null, 'app_service');
+    expect(await access()).toEqual(each([1, 'ok', 'ok', 'ok']));
+  });
+
+  it('no app_user session reads or writes them, except to read a system curve\'s points', async () => {
+    for (const [user, company] of [[A.user, A.company], [A.user, null], [null, null]] as const) {
+      await become(user, company);
+      expect(await access()).toEqual({ ...each([0, '42501', 'no rows', 'no rows']), loan_rate_points: [1, '42501', 'no rows', 'no rows'] });
+    }
+    await become(A.user, A.company);
+    for (const ch of orphans) {
+      expect(await outcome(() => c.query(`UPDATE ${ch.table} SET ${ch.fk} = $2 WHERE ${ch.fk} = $1`, [A.parent[ch.parent], on(ch)])), ch.table).toBe('42501');
+    }
   });
 });
 

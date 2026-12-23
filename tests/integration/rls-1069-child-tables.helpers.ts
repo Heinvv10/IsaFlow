@@ -110,3 +110,21 @@ export async function seedDocument(c: PoolClient, entityType: string, entityId: 
   await insert(c, 'procurement_documents', { id: doc, entity_type: entityType, entity_id: entityId });
   return doc;
 }
+
+/**
+ * The parents whose company_id may be NULL. A goods received note's may too, but its ENABLE ALWAYS trigger refuses one, and
+ * a document has no company_id: it takes the company of what it is filed on, here a company-less purchase order.
+ */
+export const COMPANYLESS_PARENTS = ['analytics_websites', 'assets', 'bank_feed_connections', 'loan_rate_curves', 'projects', 'purchase_orders'];
+
+/** One row without a company in each of those parents (the curve is a system curve), and a document on the order. */
+export async function seedCompanyless(c: PoolClient): Promise<Tenant['parent']> {
+  const parent: Tenant['parent'] = {};
+  for (const table of COMPANYLESS_PARENTS) {
+    parent[table] = id();
+    const own = table === 'loan_rate_curves' ? { name: `System ${parent[table]}`, is_system: true } : PARENTS[table]!(parent);
+    await insert(c, table, { id: parent[table], company_id: null, ...own });
+  }
+  parent.procurement_documents = await seedDocument(c, 'purchase_order', parent.purchase_orders!);
+  return parent;
+}

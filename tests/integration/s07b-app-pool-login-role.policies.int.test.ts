@@ -49,22 +49,46 @@ function residue(expr: string | null): string {
   return e;
 }
 
-// 1069: 28 child tables, one policy per command, tenant through the parent row.
-const PARENT_JOIN_1069 = Object.fromEntries([
-  'account_reporting_group_members', 'analytics_events', 'analytics_sessions', 'asset_depreciation_schedule',
-  'asset_disposals', 'bank_feed_sync_log', 'customer_invoice_items', 'customer_payment_allocations',
-  'customer_quote_lines', 'customer_sales_order_items', 'delivery_note_lines', 'document_links', 'gl_account_balances',
-  'loan_rate_points', 'loan_schedule_rows', 'pay_package_components', 'payment_allocations',
-  'payroll_employee_components', 'payroll_loan_payments', 'payroll_loan_schedule', 'po_items', 'project_expenses',
-  'project_tasks', 'supplier_invoice_items', 'supplier_payment_allocations', 'supplier_purchase_order_items',
-  'supplier_statement_lines', 'webhook_deliveries',
-].flatMap((t) => ['select', 'insert', 'update', 'delete'].map((cmd) => [`${t}.tenant_isolation_via_parent_${cmd}`,
-  t === 'document_links'
-    ? 'tenant through the parent document (1069), plus procurement_documents\' own entity_type values: data only, no reach'
-    : 'tenant through the parent row (1069); the FK requires the parent'])));
+// 1069: child tables, one policy per command, tenant through the parent row.
+const CMDS_1069 = ['select', 'insert', 'update', 'delete'] as const;
+const entries1069 = (table: string, why: (cmd: (typeof CMDS_1069)[number]) => string) =>
+  Object.fromEntries(CMDS_1069.map((cmd) => [`${table}.tenant_isolation_via_parent_${cmd}`, why(cmd)]));
+
+// These parents' company_id is NOT NULL, so the parent the FK requires always names a company a forged claim can name.
+const COMPANY_PARENT_1069 = Object.assign({}, ...[
+  'account_reporting_group_members', 'customer_invoice_items', 'customer_payment_allocations', 'customer_quote_lines',
+  'customer_sales_order_items', 'delivery_note_lines', 'gl_account_balances', 'loan_schedule_rows', 'pay_package_components',
+  'payment_allocations', 'payroll_employee_components', 'payroll_loan_payments', 'payroll_loan_schedule',
+  'supplier_invoice_items', 'supplier_payment_allocations', 'supplier_purchase_order_items', 'supplier_statement_lines',
+  'webhook_deliveries',
+].map((t) => entries1069(t, () => 'tenant through the parent row (1069); the FK requires the parent, whose company_id is NOT NULL')));
+
+// These parents' company_id is nullable. No claim matches a NULL company, so for a company-less parent app_service's
+// mirror DOES reach rows no app_user session can. rls-1069-child-tables.int.test.ts proves both sides, and pins the list.
+const LEGACY_NULL = 'nullable in the schema only: the application gives the parent a company. The mirror would reach the rows of a '
+  + 'company-less one, which app_user cannot; accepted, they belong to no tenant';
+const COMPANYLESS_PARENT_1069 = {
+  ...entries1069('analytics_events', (cmd) => `a platform website (433) has no company, so no claim admits ${cmd} of its events; `
+    + 'app_service does, as intended: the public tracker inserts them and the retention cron deletes them'),
+  ...entries1069('analytics_sessions', (cmd) => `a platform website (433) has no company, so no claim admits ${cmd} of its sessions; `
+    + 'app_service does, as intended: the public tracker upserts them and the retention cron deletes them'),
+  ...entries1069('loan_rate_points', (cmd) => (cmd === 'select'
+    ? 'a system curve has no company; app_user reads its points through system_curve_points_read, so the mirror adds no system point'
+    : `a system curve has no company, so no claim admits ${cmd} of its points; app_service does. Accepted, not needed: migration 393 `
+      + 'seeds them and upsertRatePoints demands a company\'s own curve, but SQL injected on the service pool could change a shared rate')),
+  ...entries1069('asset_depreciation_schedule', () => `assets.company_id is ${LEGACY_NULL}`),
+  ...entries1069('asset_disposals', () => `assets.company_id is ${LEGACY_NULL}`),
+  ...entries1069('bank_feed_sync_log', () => `bank_feed_connections.company_id is ${LEGACY_NULL}`),
+  ...entries1069('po_items', () => `purchase_orders.company_id is ${LEGACY_NULL}`),
+  ...entries1069('project_expenses', () => `projects.company_id is ${LEGACY_NULL}`),
+  ...entries1069('project_tasks', () => `projects.company_id is ${LEGACY_NULL}`),
+  ...entries1069('document_links', () => 'tenant through the parent document, which has no company_id: its entity does. The mirror also reaches '
+    + `links of a document with another entity_type, and of one on a company-less purchase order (purchase_orders.company_id is ${LEGACY_NULL})`),
+};
 
 // Every app_user/PUBLIC policy with a predicate claims cannot satisfy, and why
-// app_service's USING (true) on the same commands grants nothing a forger lacks.
+// app_service's USING (true) on the same commands grants nothing a forger lacks,
+// or what it does grant and why that is accepted.
 const REVIEWED: Record<string, string> = {
   'bank_transaction_attachments.tenant_isolation_via_parent': 'tenant through the parent row; the FK requires the parent',
   'payroll_batch_lines.tenant_isolation_via_parent': 'tenant through the parent row; the FK requires the parent',
@@ -75,7 +99,8 @@ const REVIEWED: Record<string, string> = {
   'payroll_run_lines.tenant_isolation_via_parent_delete': 'tenant through the parent run header (1011)',
   'portal_payment_links.tenant_isolation_via_parent': 'tenant through the parent row; the FK requires the parent',
   'procurement_documents.tenant_isolation_via_parent': 'tenant through the parent row, plus eight entity_type values (1021 added goods_received, and the legacy goods_receipt_note through the same parent): a service path could write another entity_type, data only, no reach',
-  ...PARENT_JOIN_1069,
+  ...COMPANY_PARENT_1069,
+  ...COMPANYLESS_PARENT_1069,
   'loan_rate_points.system_curve_points_read': 'SELECT only; the points of the shared system curves, reference data for every company (1069)',
   'company_invitations.invites_by_token': 'SELECT only; invites_tenant admits the same rows to forged claims',
   'oauth_apps.oauth_apps_dynamic_read': 'SELECT only; oauth_apps_owner (ALL) admits every row to a forged owner id',
