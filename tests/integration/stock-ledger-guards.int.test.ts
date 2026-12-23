@@ -84,6 +84,8 @@ describe('never below zero (rule 7)', () => {
     await expect(move(pool, f, [out('0.2', '2026-06-02'), out('0.1001', '2026-06-02')])).rejects.toMatchObject({ shortfalls: [{ warehouseId: wh, balance: '-0.0001' }] });
     await move(pool, f, [out('0.2', '2026-06-02'), out('0.1', '2026-06-02')]);
     expect(await onHand(pool, item)).toBe('5');
+    // What arrives in one warehouse in the same call does not cover what leaves another.
+    await expect(move(pool, f, [inn(3, '2026-06-02', { warehouseId: site }), out(1, '2026-06-02')])).rejects.toMatchObject({ shortfalls: [{ warehouseId: wh, balance: '-1' }] });
   });
 
   it('a legacy product row that also names the item is not part of its stock', async () => {
