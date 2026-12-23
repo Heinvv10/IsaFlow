@@ -3,7 +3,8 @@ import { sql } from '@/lib/neon';
 import { BillLineAccountRefusal } from './billLineAccountGuard';
 import { normaliseVatType } from '../shared/vatTypes';
 import type { LegTags } from '../ar/invoiceRevenueLines';
-import type { supplierNoteJournalLines } from './supplierCreditNoteJournal';
+import { journalFingerprint, type supplierNoteJournalLines } from './supplierCreditNoteJournal';
+import { SupplierCreditNoteRefusal } from './supplierCreditNoteRules';
 
 export interface PostingPreviewLine { accountCode: string; accountName: string; debit: number; credit: number }
 
@@ -13,7 +14,7 @@ const NO_NOTE = '00000000-0000-0000-0000-000000000000';
 export async function postingPreview(
   companyId: string, billId: string | null, note: { net: number; vat: number; glAccountId: string | null },
   journal: typeof supplierNoteJournalLines, tags: LegTags,
-): Promise<PostingPreviewLine[] | null> {
+): Promise<{ lines: PostingPreviewLine[]; fingerprint: string } | null> {
   let lines: Awaited<ReturnType<typeof journal>>['lines'];
   try {
     ({ lines } = await journal(companyId, {
@@ -21,18 +22,29 @@ export async function postingPreview(
       supplierInvoiceId: billId, glAccountId: note.glAccountId, tags,
     }));
   } catch (err) {
-    // An account the note may not name: posting refuses it with its own sentence.
-    if (err instanceof BillLineAccountRefusal) return null;
+    // An account the note may not name, or one it must name: posting refuses it with its own sentence.
+    if (err instanceof BillLineAccountRefusal || err instanceof SupplierCreditNoteRefusal) return null;
     throw err;
   }
   const accounts = (await sql`
     SELECT id, account_code, account_name FROM gl_accounts
     WHERE company_id = ${companyId}::UUID AND id = ANY(${lines.map((l) => l.glAccountId)}::UUID[])
   `) as { id: string; account_code: string; account_name: string }[];
-  return lines.map((l) => {
+  return { fingerprint: journalFingerprint(lines, !!billId), lines: lines.map((l) => {
     const a = accounts.find((x) => String(x.id) === String(l.glAccountId));
     return { accountCode: a?.account_code ?? '', accountName: a?.account_name ?? '', debit: l.debit, credit: l.credit };
-  });
+  }) };
+}
+
+/** Whether any account the bill debited has been deactivated since. */
+export async function billHasInactiveAccount(companyId: string, billId: string): Promise<boolean> {
+  const [row] = (await sql`
+    SELECT COUNT(*) AS n FROM supplier_invoices si
+    JOIN gl_journal_lines jl ON jl.journal_entry_id = si.gl_journal_entry_id AND jl.company_id = si.company_id AND jl.debit > 0
+    JOIN gl_accounts a ON a.id = jl.gl_account_id AND a.company_id = jl.company_id AND a.is_active = false
+    WHERE si.id = ${billId}::UUID AND si.company_id = ${companyId}::UUID
+  `) as { n: number | string }[];
+  return Number(row?.n ?? 0) > 0;
 }
 
 /** The VAT type of the bill's lines: a line without VAT is its own type when it has one, else zero-rated. '' when they differ. */

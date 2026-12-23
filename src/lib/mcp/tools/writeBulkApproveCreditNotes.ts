@@ -25,7 +25,7 @@
  *
  * Free to call: `approve_credit_note` is `null` in TOOL_FLOW_OPERATIONS.
  */
-import { SupplierCreditNoteRefusal, billCreditRefusal } from '@/modules/accounting/services/ap/supplierCreditNoteRules';
+import { SupplierCreditNoteRefusal, billCapacityRefusals, billCreditRefusal } from '@/modules/accounting/services/ap/supplierCreditNoteRules';
 import type { McpTool } from '../types';
 import { validateSystemAccounts } from '@/modules/accounting/services/gl/systemAccountResolver';
 import {
@@ -211,6 +211,9 @@ export const bulkApproveCreditNotesTool: McpTool = {
     if (args.dry_run === true) {
       // The live run meets the proportional-VAT refusal at approve (a skip); the dry run foresees it, in the live order.
       const split = await proportionalVatRefusals(ctx.companyId, liveOrder(postable, states).map((p) => p.id), autoApply);
+      // Several notes on one bill are counted together, as the live run meets them.
+      const full = await billCapacityRefusals(ctx.companyId, liveOrder(postable, states).map((p) => p.id).filter((id) => !split.has(id)));
+      for (const [id, why] of full) split.set(id, `bill_cannot_take_it: ${why}`);
       const wouldPost = postable.filter((p) => !split.has(p.id));
       const preview = ok({
         dry_run: true,

@@ -61,8 +61,12 @@ export default function NewSupplierCreditNotePage() {
   const [keep, setKeep] = useState(false);
   // Only a note naming no bill has the choice; it is always sent with a posting.
   const keepOnAccount = keep && !billId;
+  // ONE account for the preview and the save: the chosen one when the note needs it, else none. Whether it needs one is read
+  // from the last preview, so it is held beside it.
+  const [accountNeeded, setAccountNeeded] = useState(true);
+  const noteAccount = accountNeeded ? accountId : '';
   const target = useSupplierCreditPreview(form.supplierId, billId, total, keepOnAccount,
-    { net: subtotal, vat: vatAmount, glAccountId: accountId, creditDate: vatDate });
+    { net: subtotal, vat: vatAmount, glAccountId: noteAccount, creditDate: vatDate });
   // "Credit this bill" on a bill page arrives with both.
   const { supplierId: fromSupplier, billId: fromBill } = router.query;
   useEffect(() => {
@@ -73,7 +77,8 @@ export default function NewSupplierCreditNotePage() {
 
   // More than the bill can still take, excluding VAT: the rest needs an account. VAT alone over the bill's is for lowering.
   const overBill = !!billId && !target.openingBalance && !!target.billLeft && subtotal > target.billLeft.net;
-  const needsAccount = !billId || target.openingBalance || overBill;
+  const needsAccount = !billId || target.openingBalance || overBill || target.inactiveAccount;
+  useEffect(() => { setAccountNeeded(needsAccount); }, [needsAccount]);
 
   // The bill's own VAT type, not the standard one, once it is chosen ('' when its lines differ: the person chooses).
   useEffect(() => {
@@ -120,7 +125,7 @@ export default function NewSupplierCreditNotePage() {
         supplierId: form.supplierId,
         ...(billId ? { supplierInvoiceId: billId } : {}),
         ...(needsAccount ? { glAccountId: accountId } : {}),
-        ...(submitAction === 'post' ? { expectedApplication: target.preview!.application, autoApply: keepOnAccount ? 'none' : 'fifo' } : {}),
+        ...(submitAction === 'post' ? { expectedApplication: target.preview!.application, journalFingerprint: target.preview!.journalFingerprint ?? undefined, autoApply: keepOnAccount ? 'none' : 'fifo' } : {}),
         creditDate: form.creditDate,
         reference: form.reference || undefined,
         description: form.description || undefined,
@@ -129,7 +134,7 @@ export default function NewSupplierCreditNotePage() {
         submitAction,
       };
       // The key is this form and what it asks to book (not the list it was shown): sent again, it is the same request.
-      const { expectedApplication: _shown, ...asked } = note as typeof note & { expectedApplication?: unknown };
+      const { expectedApplication: _shown, journalFingerprint: _journal, ...asked } = note as typeof note & { expectedApplication?: unknown; journalFingerprint?: string };
       const res = await apiFetch('/api/accounting/supplier-credit-notes', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', 'Idempotency-Key': uuidOf(JSON.stringify(asked), formId) },
@@ -209,7 +214,7 @@ export default function NewSupplierCreditNotePage() {
               </div>
 
               <SupplierCreditLines noVat={target.openingBalance || target.billVat === 'no_vat'} lines={lineItems} vatDate={vatDate} amountOf={pricedAmount} className={card} inputClassName={inp}
-                onAdd={() => setLineItems(prev => [...prev, emptyLine(target.openingBalance)])} onChange={updateLine} onRemove={removeLine} />
+                onAdd={() => setLineItems(prev => [...prev, { ...emptyLine(target.openingBalance), ...(target.billVat ? { vatType: target.billVat as CreditLine['vatType'] } : {}) }])} onChange={updateLine} onRemove={removeLine} />
 
               {/* Section 3 — Notes */}
               <div className={`${card} p-5`}>

@@ -91,4 +91,10 @@ describe('billCreditRefusal', () => {
     expect(overBillProblem(carrying, note(21, 2), true)).toBeNull();
     expect(overBillProblem(carrying, note(20, 3), true)).toMatch(/Lower the VAT/);
   });
+
+  it('caps the VAT on an excess on whole cents: R33.30 at 15% is R5.00', () => {
+    const left = { net: 0, vat: 0, gross: 0, headerVat: false, billDate: '2026-06-01' };
+    expect(overBillProblem(left, { net: 33.3, vat: 5, hasAccount: true, creditDate: '2026-06-10' })).toBeNull();
+    expect(overBillProblem(left, { net: 33.3, vat: 5.01, hasAccount: true, creditDate: '2026-06-10' })).toMatch(/Lower the VAT/);
+  });
 });

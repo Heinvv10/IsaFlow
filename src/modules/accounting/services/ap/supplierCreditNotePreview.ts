@@ -13,8 +13,8 @@ import { listCreditNoteAllocations, type CreditNoteApplicationLine, type CreditN
 import { fetchOpenSupplierBills } from './supplierAutoAllocate';
 import { NO_TAGS } from '../ar/invoiceRevenueLines';
 import { billCreditRefusal, billJournalStands, billLeftToCredit, overBillProblem } from './supplierCreditNoteRules';
-import { supplierNoteJournalLines } from './supplierCreditNoteJournal';
-import { billVatType, postingPreview, type PostingPreviewLine } from './supplierCreditPostingPreview';
+import { BillChangedError, OpenBillsChangedError, supplierNoteJournalLines } from './supplierCreditNoteJournal';
+import { billHasInactiveAccount, billVatType, postingPreview, type PostingPreviewLine } from './supplierCreditPostingPreview';
 import { supplierBillKind } from './supplierOpeningBill';
 
 export interface CreditableBill { id: string; invoiceNumber: string; status: string; totalAmount: number; outstanding: number }
@@ -27,8 +27,11 @@ export interface SupplierCreditPreview {
   remainder: number;
   /** Why the chosen bill cannot be credited. */
   billRefusal: string | null;
-  /** The journal posting would write, when the note's figures allow one. */
+  /** The journal posting would write, when the note's figures allow one; and what posting compares its own with. */
   posting: PostingPreviewLine[] | null;
+  journalFingerprint: string | null;
+  /** An account the bill was booked to is inactive now: the note needs an account of its own. */
+  inactiveAccount: boolean;
   /** The VAT type the chosen bill's lines carry; '' when they differ, null with no ordinary bill chosen. */
   billVat: string | null;
   /** Why the figures are more than the bill can still take. */
@@ -87,17 +90,14 @@ export async function previewSupplierCredit(
   const remainder = billRefusal || (applied > 0 && rest <= floor) ? 0 : Math.max(0, rest);
   const billVat = billId && !billRefusal && !openingBalance ? await billVatType(companyId, billId) : null;
   const overBill = note && billLeft ? overBillProblem(billLeft, { ...note, hasAccount: !!note.glAccountId }, openingBalance) : null;
-  const posting = note && note.net > 0 && !billRefusal && !overBill && (billId || note.glAccountId)
+  const shown = note && note.net > 0 && !billRefusal && !overBill && (billId || note.glAccountId)
     ? await postingPreview(companyId, billId, note, supplierNoteJournalLines, NO_TAGS) : null;
-  return { openingBalance, bills, application, remainder, billRefusal, billLeft, billVat, overBill, posting };
+  const inactiveAccount = billId && !billRefusal ? await billHasInactiveAccount(companyId, billId) : false;
+  return { openingBalance, bills, application, remainder, billRefusal, billLeft, billVat, overBill, inactiveAccount,
+    posting: shown?.lines ?? null, journalFingerprint: shown?.fingerprint ?? null };
 }
 
-export class OpenBillsChangedError extends Error {
-  constructor() {
-    super('The open bills have changed, look again. Nothing was posted.');
-    this.name = 'OpenBillsChangedError';
-  }
-}
+export { BillChangedError, OpenBillsChangedError };
 
 /** The `expectedApplication` of a request: absent, the list the preview showed, or `invalid`. */
 export function parseExpectedApplication(value: unknown): CreditNoteApplicationLine[] | undefined | 'invalid' {
@@ -114,8 +114,10 @@ type ApproveOpts = Parameters<typeof approveCreditNote>[3];
 
 /** Approve, and keep it only if it applied exactly what was shown. Without `expected` it is a plain approve. */
 export async function approveAsPreviewed(
-  companyId: string, id: string, userId: string, opts: ApproveOpts, expected: CreditNoteApplicationLine[] | undefined,
+  companyId: string, id: string, userId: string, approveOpts: ApproveOpts, expected: CreditNoteApplicationLine[] | undefined,
+  fingerprint?: string,
 ): Promise<CreditNote> {
+  const opts = fingerprint ? { ...approveOpts, journalFingerprint: fingerprint } : approveOpts;
   if (!expected) return approveCreditNote(companyId, id, userId, opts);
   return withSavepoint('cn_as_previewed', async () => {
     const posted = await approveCreditNote(companyId, id, userId, opts);
@@ -132,12 +134,12 @@ export type CreatedAndPosted = { posted: CreditNote } | { note: CreditNote; appr
  */
 export async function createAndPostAsPreviewed(
   companyId: string, userId: string, input: CreditNoteCreateInput, expected: CreditNoteApplicationLine[] | undefined,
-  autoApply: CreditNoteAutoApply = 'fifo',
+  autoApply: CreditNoteAutoApply = 'fifo', fingerprint?: string,
 ): Promise<CreatedAndPosted> {
   return withSavepoint('cn_create_previewed', async (): Promise<CreatedAndPosted> => {
     const note = await createCreditNote(companyId, input, userId);
     try {
-      return { posted: await approveAsPreviewed(companyId, note.id, userId, { autoApply }, expected) };
+      return { posted: await approveAsPreviewed(companyId, note.id, userId, { autoApply }, expected, fingerprint) };
     } catch (err) {
       // Refused before approve writes anything, so the draft is all there is to keep.
       if (!(err instanceof ApprovalRequiredError)) throw err;

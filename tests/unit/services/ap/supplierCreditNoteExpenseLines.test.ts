@@ -134,9 +134,9 @@ describe('linked to a bill with a journal', () => {
     expect(credits((await run(300, { glAccountId: NOTE_ACCOUNT })).lines)).toEqual({ [COS]: 100, [OVERHEADS]: 100, [NOTE_ACCOUNT]: 100 });
   });
 
-  it('a leg whose account was deactivated is credited on the fallback, keeping its tags', async () => {
+  it('a leg whose account was deactivated is never credited on default expense: without a named account the note is refused', async () => {
     legs = bill([leg('jl-1', COS, 100, { is_active: false, cc1_id: 'fno-ft' })], 0);
-    expect(credits((await run(100)).lines)).toEqual({ [`${DEFAULT}/fno-ft`]: 100 });
+    await expect(run(100)).rejects.toThrow(/inactive now/);
   });
 
   it('a discount leg on the bill is reversed as a debit on its own account', async () => {

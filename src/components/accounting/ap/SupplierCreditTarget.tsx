@@ -46,7 +46,10 @@ export function SupplierCreditTarget({ bills, preview, error, billId, accountId,
         </p>
       )}
       {preview?.overBill && <p className="text-sm text-amber-700 dark:text-amber-400">{preview.overBill}</p>}
-      {billId && !openingBalance && !overBill
+      {billId && preview?.inactiveAccount && (
+        <p className="text-sm text-amber-700 dark:text-amber-400">An account this bill was booked to is inactive now. Choose the account to credit.</p>
+      )}
+      {billId && !openingBalance && !overBill && !preview?.inactiveAccount
         ? <p className="text-xs text-ink-muted">The account and cost centre come from the bill&apos;s lines.</p>
         : <AccountPicker label="Account to credit" value={accountId || null} onChange={(v) => onAccountId(v ?? '')} />}
       {!billId && <SupplierCreditKeepChoice keep={keep} onKeep={onKeep} />}

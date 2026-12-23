@@ -38,6 +38,7 @@ let keys: string[] = [];
 let openingBalance = false;
 let billLeft: { net: number; vat: number } | null = null;
 let billVat: string | null = null;
+let inactiveAccount = false;
 let posting: { accountCode: string; accountName: string; debit: number; credit: number }[] | null = null;
 let answer = () => json(201, { success: true, data: { id: 'cn-1' } });
 
@@ -46,6 +47,7 @@ beforeEach(() => {
   openingBalance = false;
   billLeft = null;
   billVat = null;
+  inactiveAccount = false;
   posting = null;
   previews = [];
   posted = [];
@@ -58,7 +60,7 @@ beforeEach(() => {
     if (url.includes('autoApply=none')) return json(200, { success: true, data: { bills, billRefusal: null, openingBalance, remainder: 100, application: [] } });
     const named = url.includes('billId=bill-1');
     return json(200, { success: true, data: {
-      bills, billRefusal: null, openingBalance, billLeft: named ? billLeft : null, billVat: named ? billVat : null, posting: named ? posting : null,
+      bills, billRefusal: null, openingBalance, billLeft: named ? billLeft : null, billVat: named ? billVat : null, posting: named ? posting : null, journalFingerprint: posting ? 'shown-journal' : null, inactiveAccount,
       overBill: billLeft && Number(new URL(url, 'http://x').searchParams.get('net')) > billLeft.net ? 'This bill can still take R 60.00 excluding VAT.' : null, remainder: named ? 100 : 0,
       application: named ? [] : [{ invoiceId: 'bill-2', invoiceNumber: 'INV-2', amount: 100 }],
     } });
@@ -235,5 +237,40 @@ describe('new supplier credit note: what it is for', () => {
     await waitFor(() => expect(posted).toHaveLength(3));
     expect(keys[0]).toMatch(/^[0-9a-f-]{36}$/);
     expect([keys[1] === keys[0], keys[2] === keys[0]]).toEqual([true, false]);
+  });
+
+  it('the preview and the save carry the same account: none once the amount fits the bill again, and the shown journal', async () => {
+    billLeft = { net: 60, vat: 0 };
+    posting = [{ accountCode: '5010', accountName: 'Cost of sales', debit: 0, credit: 50 }];
+    router.query = { supplierId: 'sup-1', billId: 'bill-1' };
+    render(<NewSupplierCreditNotePage />);
+    fill();
+    fireEvent.click(await screen.findByText('pick-account'));
+    await waitFor(() => expect(previews.at(-1)).toContain('glAccountId=acc-1'));
+    fireEvent.change(screen.getByLabelText('Line 1 unit price'), { target: { value: '50' } });
+    await waitFor(() => expect(previews.at(-1)).toContain('net=50.00'));
+    await waitFor(() => expect(previews.at(-1)).toContain('glAccountId=&'));
+    await screen.findByText(/stay as a credit on the supplier/);
+    press(/post credit note/i);
+    await waitFor(() => expect(posted).toHaveLength(1));
+    expect(posted[0]).not.toHaveProperty('glAccountId');
+    expect(posted[0]).toMatchObject({ journalFingerprint: 'shown-journal' });
+  });
+
+  it('asks for an account when one the bill was booked to is inactive', async () => {
+    inactiveAccount = true;
+    router.query = { supplierId: 'sup-1', billId: 'bill-1' };
+    render(<NewSupplierCreditNotePage />);
+    expect(await screen.findByText(/is inactive now/)).toBeDefined();
+    expect(screen.getByText('pick-account')).toBeDefined();
+  });
+
+  it('a new line takes the bill\'s VAT type', async () => {
+    billVat = 'exempt';
+    router.query = { supplierId: 'sup-1', billId: 'bill-1' };
+    render(<NewSupplierCreditNotePage />);
+    await waitFor(() => expect((screen.getByLabelText('Line 1 VAT type') as HTMLSelectElement).value).toBe('exempt'));
+    fireEvent.click(screen.getByRole('button', { name: /add/i }));
+    expect((screen.getByLabelText('Line 2 VAT type') as HTMLSelectElement).value).toBe('exempt');
   });
 });

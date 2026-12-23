@@ -41,7 +41,8 @@ import { POST_AS_STORED, assertPostsStoredDimensions } from '../gl/dimensions/di
 import {
   assertSupplierNoteHeaderTags, recordCreditNoteExpenseAllocations,
 } from '../ap/supplierCreditNoteExpenseLines';
-import { supplierNoteJournalLines } from '../ap/supplierCreditNoteJournal';
+import { holdOpenSupplierBills } from '../ap/supplierCreditNoteWalkLock';
+import { BillChangedError, journalFingerprint, supplierNoteJournalLines } from '../ap/supplierCreditNoteJournal';
 import { ackMatchesOf, assertMirroredNoteVatStands, isoOf } from '../ap/supplierCreditNoteMirrorApprove';
 import { mirrorApprovedCreditNote } from '../intercompany/outboxService';
 import { syncGroupRowFor } from '../intercompany/mirrorHooks';
@@ -52,7 +53,11 @@ import { syncGroupRowFor } from '../intercompany/mirrorHooks';
  * left credit sitting unconsumed while the same entity's oldest documents aged.
  * 'none' keeps the pre-FIFO behaviour — the linked document only.
  */
-export type ApproveCreditNoteOpts = PostingActorOpts & { autoApply?: CreditNoteAutoApply };
+export type ApproveCreditNoteOpts = PostingActorOpts & {
+  autoApply?: CreditNoteAutoApply;
+  /** A supplier note: the journal the person was shown; another one is refused (`BillChangedError`). */
+  journalFingerprint?: string;
+};
 
 export async function approveCreditNote(
   companyId: string,
@@ -92,6 +97,10 @@ export async function approveCreditNote(
     if (String(cn.type) === 'supplier' && cn.supplier_invoice_id) {
       await holdBillForSupplierNote(companyId, String(cn.supplier_invoice_id),
         { id, net: Number(cn.subtotal), vat: Number(cn.tax_amount ?? 0), hasAccount: !!cn.gl_account_id, creditDate: fmtDate(cn.credit_date) });
+    }
+    // One lock order for linked and unlinked notes: the bills before the journal number, so two approvals cannot deadlock.
+    if (String(cn.type) === 'supplier' && !cn.supplier_invoice_id && cn.supplier_id && (opts?.autoApply ?? 'fifo') === 'fifo') {
+      await holdOpenSupplierBills(companyId, String(cn.supplier_id));
     }
     // 988: a mirror_bill note is re-checked against the VAT its bill still carries (under the bill's key, pre-write).
     await assertMirroredNoteVatStands(companyId, {
@@ -156,6 +165,9 @@ export async function approveCreditNote(
         supplierInvoiceId: cn.supplier_invoice_id ? String(cn.supplier_invoice_id) : null,
         glAccountId: cn.gl_account_id ? String(cn.gl_account_id) : null, tags: supplierTags!,
       }));
+      if (opts?.journalFingerprint && journalFingerprint(lines, !!cn.supplier_invoice_id) !== opts.journalFingerprint) {
+        throw new BillChangedError(); // nothing written yet: the person was shown another journal
+      }
     }
 
     // credit_date comes back from pg as a Date object (or a string on some

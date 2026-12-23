@@ -59,6 +59,8 @@ function isRealIsoDate(v: string): boolean {
 
 const KEEP_NOT_SAVED = 'The choice to keep it on the supplier\'s account was not saved: choose it again when you post.';
 
+const shownJournal = (value: unknown): string | undefined => (typeof value === 'string' && value ? value : undefined);
+
 async function handler(req: AuthenticatedNextApiRequest, res: NextApiResponse) {
   const { companyId } = req as CompanyAuthedRequest;
   const userId = req.user.id;
@@ -94,7 +96,7 @@ async function handler(req: AuthenticatedNextApiRequest, res: NextApiResponse) {
     try {
       const {
         supplierId, supplierInvoiceId, creditDate, reference,
-        description, lineItems, submitAction, glAccountId, autoApply,
+        description, lineItems, submitAction, glAccountId, autoApply, journalFingerprint,
       } = req.body as {
         supplierId?: string;
         supplierInvoiceId?: string;
@@ -109,6 +111,8 @@ async function handler(req: AuthenticatedNextApiRequest, res: NextApiResponse) {
         /** `expectedApplication` is optional: sent, posting applies exactly that or nothing; left out, it applies what is open. */
         /** On 'post': what the credit lowers. Missing is 'fifo' (open bills oldest first; a named bill only); 'none' keeps it on account. */
         autoApply?: string;
+        /** On 'post': the preview's `journalFingerprint`; another journal is refused. Optional. */
+        journalFingerprint?: string;
       };
       const parsedOnCreate = autoApply === undefined ? 'fifo' as const : parseCreditNoteAutoApply(autoApply);
       if (parsedOnCreate === null) return apiResponse.badRequest(res, `autoApply must be one of: ${CREDIT_NOTE_AUTO_APPLY.join(', ')}`);
@@ -157,7 +161,7 @@ async function handler(req: AuthenticatedNextApiRequest, res: NextApiResponse) {
       if (submitAction === 'post') {
         // The same Approve as the pre-write refusal above, asked again where the approval happens (the census sees only this one dominate).
         await assertMayApprove(companyId, userId, 'suppliers', 'supplier credit notes');
-        const result = await createAndPostAsPreviewed(companyId, userId, input, expected, parsedOnCreate);
+        const result = await createAndPostAsPreviewed(companyId, userId, input, expected, parsedOnCreate, shownJournal(journalFingerprint));
         // R-035: the draft STAYS — a 409 is committed by withAuth — so the answer names it for the client to submit for approval.
         if ('approval' in result) {
           const { approval, note } = result;
@@ -200,7 +204,7 @@ async function handler(req: AuthenticatedNextApiRequest, res: NextApiResponse) {
   // ─── PATCH ────────────────────────────────────────────────────────────────
   if (req.method === 'PATCH') {
     try {
-      const { id, action, autoApply } = req.body as { id?: string; action?: string; autoApply?: string };
+      const { id, action, autoApply, journalFingerprint } = req.body as { id?: string; action?: string; autoApply?: string; journalFingerprint?: unknown };
       // Refused rather than coerced: a caller that meant to keep the credit on
       // account must not have it spent by a typo. See creditNoteFifo.
       const parsedAutoApply = autoApply === undefined ? 'fifo' as const : parseCreditNoteAutoApply(autoApply);
@@ -218,7 +222,7 @@ async function handler(req: AuthenticatedNextApiRequest, res: NextApiResponse) {
         await assertMayApprove(companyId, userId, 'suppliers', 'supplier credit notes'); // #1656: pre-write (403)
         const expected = parseExpectedApplication((req.body as { expectedApplication?: unknown }).expectedApplication);
         if (expected === 'invalid') return apiResponse.badRequest(res, 'expectedApplication must be a list of { invoiceId, amount }');
-        const posted = await withJournalDateRefusal(res, () => approveAsPreviewed(companyId, id, userId, { autoApply: parsedAutoApply }, expected));
+        const posted = await withJournalDateRefusal(res, () => approveAsPreviewed(companyId, id, userId, { autoApply: parsedAutoApply }, expected, shownJournal(journalFingerprint)));
         if (posted === JOURNAL_DATE_REFUSED) return;
         return apiResponse.success(res, {
           ...posted,
@@ -272,4 +276,8 @@ async function handler(req: AuthenticatedNextApiRequest, res: NextApiResponse) {
 // A resend under the same Idempotency-Key answers with the first result: a lost answer never books a second note, also when the
 // bill is paid or the credit stays on account (nothing about the bills would differ then). Refusals are pre-write or in a
 // savepoint; the one answer that commits a write and is not a 2xx, the draft an approval rule holds, is kept (keepIdempotentAnswer).
-export default withAuth(withErrorHandler(withCsrf(withWriteAccess(withHttpIdempotency('supplier-credit-notes', handler as never) as never))));
+// The wrapper goes around POST only: it replays by body, so a GET under a reused key would get another note's answer.
+const once = withHttpIdempotency('supplier-credit-notes', handler as never) as unknown as typeof handler;
+const routed: typeof handler = (req, res) => (req.method === 'POST' ? once(req, res) : handler(req, res));
+
+export default withAuth(withErrorHandler(withCsrf(withWriteAccess(routed as never))));

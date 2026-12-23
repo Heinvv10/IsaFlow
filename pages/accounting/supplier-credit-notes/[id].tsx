@@ -90,7 +90,7 @@ export default function SupplierCreditNoteDetailPage() {
       const res = await apiFetch('/api/accounting/supplier-credit-notes', {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ id: note.id, action, ...(action === 'post' ? { expectedApplication: target.preview?.application, autoApply: keepOnAccount ? 'none' : 'fifo' } : {}) }),
+        body: JSON.stringify({ id: note.id, action, ...(action === 'post' ? { expectedApplication: target.preview?.application, journalFingerprint: target.preview?.journalFingerprint ?? undefined, autoApply: keepOnAccount ? 'none' : 'fifo' } : {}) }),
       });
       // R-035: 409 is the approval gate — reload so the page offers Submit for approval.
       if (res.status === 409) { target.reload(); await loadNote(); }

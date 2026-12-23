@@ -70,7 +70,7 @@ export const AP_AR_SITES: Readonly<Record<string, Readonly<Record<number, string
     231: "created_by, approved_by, approved_at, processed_at",
   },
   "src/modules/accounting/services/ar/creditNoteApproveService.ts": {
-    238: "UPDATE credit_notes SET status = ${finalStatus}, approved_by = ${userId},",
+    250: "UPDATE credit_notes SET status = ${finalStatus}, approved_by = ${userId},",
   },
   "src/modules/accounting/services/ar/creditNoteCancelService.ts": {
     159: "SET status = 'cancelled', cancelled_by = ${userId},",

@@ -11,7 +11,7 @@ vi.mock('@/modules/accounting/services/ap/supplierCreditNoteRules', () => ({
   billLeftToCredit: vi.fn(async () => ({ net: 90, vat: 0 })), overBillProblem: vi.fn(() => null),
 }));
 vi.mock('@/modules/accounting/services/ap/supplierOpeningBill', () => ({ supplierBillKind: vi.fn(async () => 'posted') }));
-vi.mock('@/modules/accounting/services/ap/supplierCreditPostingPreview', () => ({ billVatType: vi.fn(async () => 'standard'), postingPreview: vi.fn(async () => null) }));
+vi.mock('@/modules/accounting/services/ap/supplierCreditPostingPreview', () => ({ billVatType: vi.fn(async () => 'standard'), billHasInactiveAccount: vi.fn(async () => false), postingPreview: vi.fn(async () => null) }));
 vi.mock('@/modules/accounting/services/ar/creditNoteService', () => ({ approveCreditNote: vi.fn(async () => ({ id: 'cn' })), createCreditNote: vi.fn() }));
 vi.mock('@/modules/accounting/services/shared/creditNoteFifo', () => ({ listCreditNoteAllocations: vi.fn(async () => db.applied) }));
 vi.mock('@/modules/accounting/services/ap/supplierAutoAllocate', () => ({

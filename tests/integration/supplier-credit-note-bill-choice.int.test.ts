@@ -13,6 +13,8 @@ import { createCreditNote } from '@/modules/accounting/services/ar/creditNoteSer
 import { approveCreditNote } from '@/modules/accounting/services/ar/creditNoteApproveService';
 import { createJournalEntry, postJournalEntry, reverseJournalEntry } from '@/modules/accounting/services/gl/journalEntryService';
 import { approveCreditNoteTool } from '@/lib/mcp/tools/writeCreditNotes';
+import { bulkApproveCreditNotesTool } from '@/lib/mcp/tools/writeBulkApproveCreditNotes';
+import { cancelDraftCreditNote } from '@/modules/accounting/services/ar/creditNoteDraftCancelService';
 import type { McpToolContext } from '@/lib/mcp/types';
 import supplierCreditNotesRoute from '../../pages/api/accounting/supplier-credit-notes';
 import { createAndPostAsPreviewed, previewSupplierCredit } from '@/modules/accounting/services/ap/supplierCreditNotePreview';
@@ -67,6 +69,7 @@ describeIfDisposable('supplier credit note: the chosen bill, or what was shown',
     await sql`DELETE FROM credit_note_allocations WHERE credit_note_id IN (SELECT id FROM credit_notes WHERE company_id = ${c}::UUID)`;
     await sql`DELETE FROM credit_notes WHERE company_id = ${c}::UUID`;
     await sql`DELETE FROM supplier_invoice_items WHERE supplier_invoice_id IN (SELECT id FROM supplier_invoices WHERE company_id = ${c}::UUID)`;
+    await sql`DELETE FROM audit_log WHERE user_id::TEXT = ${fx.userId}`;
     await dropFixtureMember(fx);
     await dropFixture(fx);
     await dropFixture(other);
@@ -352,6 +355,157 @@ describeIfDisposable('supplier credit note: the chosen bill, or what was shown',
     expect(await notesOf(s)).toBe(1);
     expect([await restPost(s, kept, k2), await restPost(s, kept, k2)]).toEqual([201, 201]);
     expect(await notesOf(s)).toBe(2);
+  });
+
+  const accountId = async (code: string) => String(((await sql`
+    SELECT id FROM gl_accounts WHERE company_id = ${fx.companyId}::UUID AND account_code = ${code}`) as Row[])[0]!.id);
+  const journalOf = async (billId: string) => String(((await sql`
+    SELECT gl_journal_entry_id AS id FROM supplier_invoices WHERE id = ${billId}::UUID AND company_id = ${fx.companyId}::UUID`) as Row[])[0]!.id);
+  const draftOn = (s: string, billId: string | undefined, net: number, extra: Record<string, unknown> = {}) =>
+    inTx(fx, () => createCreditNote(fx.companyId, { ...input(s, billId, net), ...extra }, fx.userId));
+  const approve = (id: string) => inTx(fx, () => approveCreditNote(fx.companyId, id, fx.userId));
+
+  it('a bill with more than one VAT type cannot be named; one note per type without a bill posts, and an old draft can be cancelled', async () => {
+    const s = await seedSupplier(fx, 'mixed');
+    const mixed = await bill(s, 100);
+    const old = await draftOn(s, mixed, 10);
+    await sql`INSERT INTO supplier_invoice_items (supplier_invoice_id, description, quantity, unit_price, tax_rate, tax_amount, line_total)
+      VALUES (${mixed}::UUID, 'Standard', 1, 100, 15, 15, 115)`;
+    await expect(draftOn(s, mixed, 10)).rejects.toThrow(/more than one VAT type/);
+    await expect(approve(old.id)).rejects.toThrow(/cancel this draft/);
+    await inTx(fx, () => cancelDraftCreditNote(fx.companyId, old.id, fx.userId));
+    for (const [taxRate, taxAmount] of [[15, 15], [0, 0]] as const) {
+      const note = await draftOn(s, undefined, 100, { taxRate, taxAmount });
+      await approve(note.id);
+    }
+    expect(await notesOf(s)).toBe(3);
+  });
+
+  it('a journal that is no longer the one shown is refused, and the shown one posts', async () => {
+    const s = await seedSupplier(fx, 'fingerprint');
+    const named = await bill(s, 100);
+    await sql`UPDATE supplier_invoices SET amount_paid = total_amount, status = 'paid' WHERE id = ${named}::UUID AND company_id = ${fx.companyId}::UUID`;
+    const other = await accountId('6000').catch(() => expenseId);
+    const figures = { net: 120, vat: 0, glAccountId: other, creditDate: '2026-06-10' };
+    const shown = await inTx(fx, () => previewSupplierCredit(fx.companyId, s, named, 120, 'fifo', figures));
+    await approve((await draftOn(s, named, 80)).id);
+    const stale = inTx(fx, () => createAndPostAsPreviewed(fx.companyId, fx.userId, { ...input(s, named, 120), glAccountId: other },
+      shown.application, 'fifo', shown.journalFingerprint!));
+    await expect(stale).rejects.toThrow(/The bill changed, look again/);
+    const again = await inTx(fx, () => previewSupplierCredit(fx.companyId, s, named, 120, 'fifo', figures));
+    const result = await inTx(fx, () => createAndPostAsPreviewed(fx.companyId, fx.userId, { ...input(s, named, 120), glAccountId: other },
+      again.application, 'fifo', again.journalFingerprint!));
+    expect('posted' in result).toBe(true);
+  });
+
+  it('an inactive account of the bill is never replaced by the default expense account', async () => {
+    const s = await seedSupplier(fx, 'inactive');
+    const gone = String(((await sql`
+      INSERT INTO gl_accounts (company_id, account_code, account_name, account_type, normal_balance, is_active)
+      VALUES (${fx.companyId}::UUID, '5998', ${`Gone ${fx.tag}`}, 'expense', 'debit', true) RETURNING id`) as Row[])[0]!.id);
+    const own = expenseId;
+    expenseId = gone;
+    const named = await bill(s, 100).finally(() => { expenseId = own; });
+    const draft = await draftOn(s, named, 10);
+    await sql`UPDATE gl_accounts SET is_active = false WHERE id = ${gone}::UUID AND company_id = ${fx.companyId}::UUID`;
+    await expect(approve(draft.id)).rejects.toThrow(/inactive now/);
+    expect((await inTx(fx, () => previewSupplierCredit(fx.companyId, s, named, 10))).inactiveAccount).toBe(true);
+    await approve((await draftOn(s, named, 10, { glAccountId: own })).id);
+  });
+
+  it('a reversal of the bill\'s journal that is under way makes the posting wait, then refuse', async () => {
+    const s = await seedSupplier(fx, 'rev-first');
+    const named = await bill(s, 100);
+    const draft = await draftOn(s, named, 10);
+    const je = await journalOf(named);
+    let release!: () => void; const held = new Promise<void>((r) => { release = r; });
+    let done!: () => void; const did = new Promise<void>((r) => { done = r; });
+    const reversal = inTx(fx, async () => { await reverseJournalEntry(fx.companyId, je, fx.userId); done(); await held; });
+    await did;
+    const posting = approve(draft.id).then(() => 'posted', () => 'refused');
+    expect(await Promise.race([posting, later()])).toBe('waiting');
+    release();
+    await reversal;
+    expect(await posting).toBe('refused');
+  });
+
+  it('a posting that has the bill makes a reversal of its journal wait', async () => {
+    const s = await seedSupplier(fx, 'rev-second');
+    const named = await bill(s, 100);
+    const draft = await draftOn(s, named, 10);
+    const je = await journalOf(named);
+    let release!: () => void; const held = new Promise<void>((r) => { release = r; });
+    let done!: () => void; const did = new Promise<void>((r) => { done = r; });
+    const posting = inTx(fx, async () => { await approveCreditNote(fx.companyId, draft.id, fx.userId); done(); await held; });
+    await did;
+    const reversal = inTx(fx, () => reverseJournalEntry(fx.companyId, je, fx.userId)).then(() => 'done', () => 'done');
+    expect(await Promise.race([reversal, later()])).toBe('waiting');
+    release();
+    await posting;
+    await reversal;
+  });
+
+  it('a note naming no bill takes the bills before the journal number, as a linked one does: no deadlock', async () => {
+    const s = await seedSupplier(fx, 'deadlock');
+    const named = await bill(s, 100);
+    const unlinked = await draftOn(s, undefined, 10);
+    let release!: () => void; const held = new Promise<void>((r) => { release = r; });
+    let done!: () => void; const did = new Promise<void>((r) => { done = r; });
+    // Stands for a linked note: it has the bill, then takes a journal number.
+    const linked = inTx(fx, async () => {
+      await sql`SELECT id FROM supplier_invoices WHERE id = ${named}::UUID AND company_id = ${fx.companyId}::UUID FOR UPDATE`;
+      done();
+      await held;
+      await createJournalEntry(fx.companyId, { entryDate: '2026-06-10', description: 'Peer', source: 'manual',
+        lines: [{ glAccountId: expenseId, debit: 1, credit: 0 }, { glAccountId: await accountId('2100'), debit: 0, credit: 1 }] }, fx.userId);
+    });
+    await did;
+    const posting = approve(unlinked.id);
+    await later();
+    release();
+    await expect(Promise.all([linked, posting])).resolves.toBeDefined();
+  });
+
+  it('a dry run counts two drafts on one bill together, as the live run does', async () => {
+    const s = await seedSupplier(fx, 'dry');
+    const named = await bill(s, 100);
+    const [a, b] = [await draftOn(s, named, 60), await draftOn(s, named, 70)];
+    const ctx = { companyId: fx.companyId, userId: fx.userId, tokenJti: 'jti', companyRole: 'owner', scopes: ['write:invoices'] } as unknown as McpToolContext;
+    const out = await inTx(fx, () => bulkApproveCreditNotesTool.handler({ credit_note_ids: [a.id, b.id], dry_run: true, idempotency_key: 'dry' }, ctx));
+    expect(JSON.stringify(out)).toContain('bill_cannot_take_it');
+  });
+
+  it('an opening balance credit cannot go to an equity account, even a named one', async () => {
+    const s = await seedSupplier(fx, 'takeon-eq');
+    const named = await seedBill(fx, { number: 'TAKEON-EQ', date: '2026-06-01', total: 115, supplierId: s });
+    const share = String(((await sql`
+      INSERT INTO gl_accounts (company_id, account_code, account_name, account_type, normal_balance, is_active)
+      VALUES (${fx.companyId}::UUID, '3000', ${`Capital ${fx.tag}`}, 'equity', 'credit', true) RETURNING id`) as Row[])[0]!.id);
+    const obe = await accountId('3900');
+    const control = await accountId('2100');
+    await inTx(fx, async () => {
+      const je = await createJournalEntry(fx.companyId, { entryDate: '2026-06-01', description: 'Take-on', source: 'auto_migration',
+        lines: [{ glAccountId: obe, debit: 115, credit: 0 }, { glAccountId: control, debit: 0, credit: 115 }] }, fx.userId);
+      await postJournalEntry(fx.companyId, je.id, fx.userId);
+      await sql`UPDATE supplier_invoices SET gl_journal_entry_id = ${je.id}::UUID WHERE id = ${named}::UUID AND company_id = ${fx.companyId}::UUID`;
+    });
+    await expect(draftOn(s, named, 20, { glAccountId: share, taxRate: 15, taxAmount: 3 })).rejects.toThrow(/cannot go to an equity account/);
+  });
+
+  it('a GET under a key already used returns what was asked for', async () => {
+    const s = await seedSupplier(fx, 'get-key');
+    const [a, b] = [await draftOn(s, undefined, 10), await draftOn(s, undefined, 20)];
+    const key = crypto.randomUUID();
+    const get = async (id: string) => {
+      let body: unknown;
+      const res = { statusCode: 200, setHeader: () => res, getHeader: () => undefined,
+        status: (c: number) => { res.statusCode = c; return res; }, json: (v: unknown) => { body = v; return res; }, end: () => res };
+      const req = { method: 'GET', url: '/api/accounting/supplier-credit-notes', headers: { 'idempotency-key': key }, query: { id }, companyId: fx.companyId, user: { id: fx.userId } };
+      await inTx(fx, () => (supplierCreditNotesRoute as unknown as (x: unknown, y: unknown) => Promise<void>)(req, res));
+      return JSON.stringify(body);
+    };
+    expect(await get(a.id)).toContain(a.id);
+    expect(await get(b.id)).toContain(b.id);
   });
 
   it('REST: autoApply none keeps the credit on account; missing lowers the oldest open bill; a typo is refused', async () => {

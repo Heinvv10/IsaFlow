@@ -5,11 +5,14 @@
  */
 import { sql } from '@/lib/neon';
 import { formatMoney } from '@/lib/money/formatMoney';
+import { fmtDate } from '@/lib/fmtDate';
 import { standardVatRatePctOn } from '@/lib/vat/standardRate';
+import { withRowLockBudget } from '../core/rowLockBudget';
+import { billVatType } from './supplierCreditPostingPreview';
 import { round2 } from '../shared/autoAllocateStrategy';
 import { lockDocumentJournalAccounts } from '../shared/documentJournalAccountsLock';
 import { findJournalChainHead } from '../shared/journalChainHead';
-import { lockSupplierInvoiceForUpdate } from './supplierInvoiceLock';
+import { lockSupplierInvoiceForUpdate, SupplierInvoiceLockTimeoutError } from './supplierInvoiceLock';
 import { loadCompanyCurrency } from '../shared/documentCurrency';
 import { supplierBillKind } from './supplierOpeningBill';
 
@@ -36,6 +39,9 @@ interface BillFacts {
   status: string; deleted_at: unknown;
 }
 
+const MIXED_VAT = 'This bill has lines of more than one VAT type, so a credit note cannot name it yet. Raise one credit note per '
+  + 'VAT type, without naming a bill, with your own account and that VAT type; cancel this draft first if there is one.';
+
 /** The statuses of a bill that is in the books and may be credited. */
 export const CREDITABLE_BILL_STATUSES = ['approved', 'partially_paid', 'paid'];
 
@@ -56,6 +62,7 @@ async function billProblem(companyId: string, billId: string): Promise<string | 
   if (!CREDITABLE_BILL_STATUSES.includes(bill.status)) {
     return `This bill is ${bill.status.replace(/_/g, ' ')}, and only an approved, part-paid or paid bill can be credited.`;
   }
+  if (await billVatType(companyId, billId) === '') return MIXED_VAT;
   if (bill.is_drc === true) return 'This is a reverse-charge bill, and a supplier credit note cannot be raised against it yet.';
   const { functionalCurrency } = await loadCompanyCurrency(companyId);
   const foreign = [bill.currency_code, bill.currency]
@@ -78,6 +85,8 @@ export const OPENING_NEEDS_ACCOUNT = 'This bill came in as an opening balance, s
 export const OPENING_NEEDS_VAT = 'This bill came in as an opening balance, so its VAT is not known: give the VAT on the '
   + 'supplier\'s credit note (MCP tax_amount or tax_rate; 0 if the VAT on this bill was never claimed).';
 
+const OPENING_NOT_EQUITY = 'This bill came in as an opening balance: the credit cannot go to an equity account. Name another account.';
+
 async function openingProblem(companyId: string, billId: string, given: CreditNoteGiven): Promise<string | null> {
   const kind = await supplierBillKind(companyId, billId);
   if (kind !== 'opening') return null;
@@ -91,6 +100,10 @@ async function openingProblem(companyId: string, billId: string, given: CreditNo
   } else facts = given;
   if (facts.mirror) return 'This bill came in as an opening balance, so there is no posted VAT for mirror_bill to follow.';
   if (!facts.glAccountId) return OPENING_NEEDS_ACCOUNT;
+  const [account] = (await sql`
+    SELECT account_type FROM gl_accounts WHERE id = ${facts.glAccountId}::UUID AND company_id = ${companyId}::UUID
+  `) as { account_type: string }[];
+  if (account?.account_type === 'equity') return OPENING_NOT_EQUITY;
   return facts.vatGiven ? null : OPENING_NEEDS_VAT;
 }
 
@@ -98,7 +111,7 @@ async function openingProblem(companyId: string, billId: string, given: CreditNo
 export async function billCreditRefusal(companyId: string, billId: string, given?: CreditNoteGiven): Promise<string | null> {
   const problem = await billProblem(companyId, billId) ?? (given ? await openingProblem(companyId, billId, given) : null);
   if (!problem) return null;
-  if (problem === OPENING_NEEDS_ACCOUNT || problem === OPENING_NEEDS_VAT || problem === NO_JOURNAL) {
+  if ([OPENING_NEEDS_ACCOUNT, OPENING_NEEDS_VAT, OPENING_NOT_EQUITY, NO_JOURNAL, MIXED_VAT].includes(problem)) {
     return given && 'noteId' in given ? `${problem} Cancel this draft and raise it again.` : problem;
   }
   return `${problem} ${given && 'noteId' in given ? 'Cancel this draft and ask your accountant.' : 'Ask your accountant.'}`;
@@ -108,6 +121,9 @@ export async function assertBillCanBeCredited(companyId: string, billId: string,
   const refusal = await billCreditRefusal(companyId, billId, given);
   if (refusal) throw new SupplierCreditNoteRefusal(refusal);
 }
+
+/** VAT at a percentage, rounded on whole cents: R33.30 at 15% is R5.00, not the R4.99 of the float product. */
+const vatOn = (net: number, pct: number) => Math.round(Math.round(net * 100) * pct / 100) / 100;
 
 export interface BillLeft {
   net: number; vat: number;
@@ -143,7 +159,7 @@ export async function billLeftToCredit(
   for (const note of rows) {
     if (!note.credit_date) continue; // no posted note against the bill
     const excess = openingBalance ? 0 : Number(note.excess ?? 0);
-    const onExcess = excess > 0 ? round2(excess * standardVatRatePctOn(note.credit_date as Date | string) / 100) : 0;
+    const onExcess = vatOn(excess, standardVatRatePctOn(note.credit_date as Date | string));
     net -= Number(note.subtotal) - excess;
     vat -= Math.max(0, Number(note.tax_amount ?? 0) - onExcess);
     gross -= Number(note.subtotal) + Number(note.tax_amount ?? 0);
@@ -163,7 +179,7 @@ export interface NoteFigures { net: number; vat: number; hasAccount: boolean; cr
  */
 function openingProblemWithFigures(left: BillLeft, note: NoteFigures): string | null {
   const vatPct = standardVatRatePctOn(left.billDate);
-  const share = (gross: number) => round2(gross * vatPct / (100 + vatPct));
+  const share = (gross: number) => Math.round(Math.round(gross * 100) * vatPct / (100 + vatPct)) / 100;
   const gross = round2(note.net + note.vat);
   const excess = Math.max(0, round2(gross - left.gross));
   if (excess > 0 && !note.hasAccount) return `This bill can still take ${formatMoney(left.gross)}. Choose an account for the rest, or lower the amount.`;
@@ -183,7 +199,7 @@ export function overBillProblem(left: BillLeft, note: NoteFigures, openingBalanc
   const can = `This bill can still take ${formatMoney(left.net)} excluding VAT and ${formatMoney(left.vat)} VAT.`;
   const excess = Math.max(0, round2(note.net - left.net));
   if (excess > 0 && !note.hasAccount) return `${can} Choose an account for the rest (glAccountId, MCP gl_account_id), or lower the amount.`;
-  const onExcess = excess > 0 ? round2(excess * standardVatRatePctOn(note.creditDate) / 100) : 0;
+  const onExcess = vatOn(excess, standardVatRatePctOn(note.creditDate));
   if (round2(note.vat) > round2(left.vat + onExcess)) return `${can} Lower the VAT on this credit note.`;
   return null;
 }
@@ -196,12 +212,69 @@ export async function assertWithinBill(companyId: string, billId: string, note: 
 }
 
 /**
+ * The bill's journal and the reversals on it, held as a reversal would hold the one it reverses: a direct GL reversal that is
+ * under way finishes first and is then seen, and a later one waits for this posting.
+ */
+async function lockBillJournalChain(companyId: string, billId: string): Promise<void> {
+  await withRowLockBudget(async () => {
+    const [bill] = (await sql`
+      SELECT gl_journal_entry_id AS id FROM supplier_invoices WHERE id = ${billId}::UUID AND company_id = ${companyId}::UUID
+    `) as { id: string | null }[];
+    let head = bill?.id ? String(bill.id) : null;
+    while (head) {
+      await sql`SELECT id FROM gl_journal_entries WHERE id = ${head}::UUID AND company_id = ${companyId}::UUID FOR NO KEY UPDATE`;
+      const [next] = (await sql`
+        SELECT id FROM gl_journal_entries WHERE reversal_of_id = ${head}::UUID AND company_id = ${companyId}::UUID AND status = 'posted'
+      `) as { id: string }[];
+      head = next ? String(next.id) : null;
+    }
+  }, () => new SupplierInvoiceLockTimeoutError(billId));
+}
+
+/**
  * Posting: hold the bill to the end of the transaction, then judge it. The lock order is the bill cancellation's (its journal's
  * accounts, then the bill row), so a cancel or a payment either finishes first and is seen here, or waits for this posting.
  */
 export async function holdBillForSupplierNote(companyId: string, billId: string, note: NoteFigures & { id: string }): Promise<void> {
   await lockDocumentJournalAccounts(companyId, 'supplier_invoices', billId);
   await lockSupplierInvoiceForUpdate(companyId, billId);
+  await lockBillJournalChain(companyId, billId);
   await assertBillCanBeCredited(companyId, billId, { noteId: note.id });
   await assertWithinBill(companyId, billId, note, note.id);
+}
+
+/**
+ * For a dry run: which of these supplier drafts, posted in this order, would no longer fit their bill. The live run judges each
+ * as it posts, after the ones before it; this counts them together the same way and writes nothing.
+ */
+export async function billCapacityRefusals(companyId: string, noteIds: readonly string[]): Promise<Map<string, string>> {
+  const refused = new Map<string, string>();
+  const lefts = new Map<string, { left: BillLeft; opening: boolean }>();
+  for (const noteId of noteIds) {
+    const [n] = (await sql`
+      SELECT supplier_invoice_id, subtotal, tax_amount, gl_account_id, credit_date FROM credit_notes
+      WHERE id = ${noteId}::UUID AND company_id = ${companyId}::UUID AND type = 'supplier' AND supplier_invoice_id IS NOT NULL
+    `) as Record<string, unknown>[];
+    if (!n) continue;
+    const billId = String(n.supplier_invoice_id);
+    let held = lefts.get(billId);
+    if (!held) {
+      const opening = await supplierBillKind(companyId, billId) === 'opening';
+      held = { opening, left: await billLeftToCredit(companyId, billId, null, opening) };
+      lefts.set(billId, held);
+    }
+    const creditDate = n.credit_date as Date | string;
+    const note = { net: Number(n.subtotal), vat: Number(n.tax_amount ?? 0), hasAccount: !!n.gl_account_id,
+      creditDate: creditDate instanceof Date ? fmtDate(creditDate)! : String(creditDate).slice(0, 10) };
+    const problem = overBillProblem(held.left, note, held.opening);
+    if (problem) { refused.set(noteId, problem); continue; }
+    const onExcess = held.opening ? 0 : vatOn(Math.max(0, round2(note.net - held.left.net)), standardVatRatePctOn(note.creditDate));
+    held.left = {
+      ...held.left,
+      net: Math.max(0, round2(held.left.net - note.net)),
+      vat: Math.max(0, round2(held.left.vat - Math.max(0, note.vat - onExcess))),
+      gross: Math.max(0, round2(held.left.gross - note.net - note.vat)),
+    };
+  }
+  return refused;
 }

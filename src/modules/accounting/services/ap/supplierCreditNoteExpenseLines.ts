@@ -19,7 +19,7 @@
  *     earlier notes on the bill took, as `credit_note_expense_allocations`
  *     records it; notes approved before 892 recorded nothing and are REPLAYED
  *     in approval order. A leg whose account was deactivated since is credited
- *     on the fallback account, keeping its tags.
+ *     on the note's own account, keeping its tags; without one the note is refused.
  *  2. What no leg can take: the note's own `gl_account_id`. Without one a note
  *     that names a bill is refused; an unlinked note falls to default_expense;
  *     untagged on a linked note; an unlinked note carries its header CC1 / CC2
@@ -155,6 +155,12 @@ export async function creditNoteExpenseJournalLines(
     && classifyBill(billLegs, await takeOnRoleIds(companyId)) === 'opening';
   const legs = openingBalance ? [] : billExpenseLegs(billLegs, roles, takenByLine, fallback);
   const out = allocateCreditNote(legs, note.amount, note.number, fallback, legacy.map((e) => Number(e.subtotal)), 'credit');
+  // A share of a deactivated account has no home but one the note names: never default expense.
+  const inactive = new Set(billLegs.filter((l) => l.is_active !== true).map((l) => String(l.journal_line_id)));
+  if (!note.glAccountId && out.allocations.some((a) => !a.isExcess && inactive.has(String(a.journalLineId)))) {
+    throw new SupplierCreditNoteRefusal(`An account this bill was booked to is inactive now. Name the account for credit note ${note.number} `
+      + '(glAccountId, MCP gl_account_id); for a draft, cancel it and raise it again with that account.');
+  }
   // What no leg of the bill can take goes to the note's own account, never to default expense.
   if (!note.glAccountId && out.allocations.some((a) => a.isExcess)) {
     throw new SupplierCreditNoteRefusal(`Credit note ${note.number} is for more than this bill's lines still carry. `
