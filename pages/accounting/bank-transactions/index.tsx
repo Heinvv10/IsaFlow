@@ -35,6 +35,7 @@ import { buildBankTxActions } from '@/components/accounting/bank-transactions/us
 import { useRelinkTransfersWithTick, TransferLinkNotice } from '@/components/accounting/bank-transactions/transferLinks';
 import { useBankTxRefData } from '@/components/accounting/bank-transactions/useBankTxRefData';
 import { useBankTxColumnPrefs } from '@/components/accounting/bank-transactions/useBankTxColumnPrefs';
+import { useBankTxCompactView } from '@/components/accounting/bank-transactions/useBankTxCompactView';
 import { useBankLineDetail } from '@/components/accounting/bank-transactions/useBankLineDetail';
 import { DeepLinkNotice } from '@/components/accounting/bank-transactions/DeepLinkNotice';
 import { useBankLineDeepLink } from '@/components/accounting/bank-transactions/useBankLineDeepLink';
@@ -147,6 +148,7 @@ export default function BankTransactionsPage() {
   });
 
   const bank = bankAccounts.find(b => b.id === selectedBank);
+  const { compact, toggleCompact } = useBankTxCompactView(!!bank?.groupId); // grouped accounts (e.g. pay cards) open compact
   const transferTargets: SelectOption[] = transferTargetsFor(bankAccounts, selectedBank); // active accounts only
   // Pending rows are read-only — select-all only ever selects the actionable
   // (non-pending) rows, so "all selected" is judged against that subset too.
@@ -195,7 +197,7 @@ export default function BankTransactionsPage() {
         <BankTxBankCards bankAccounts={bankAccounts} selectedBank={selectedBank} shown={shown} onSelectBank={selectBank} cardOrder={cardOrder}
           onAccountsChanged={() => void refreshSummary()} onShowProvisional={() => changeTab('provisional')} tab={tab} allocationFilter={allocationFilter} onTile={onTile} />
 
-        <BankTxTabs tab={tab} onTab={changeTab} provisionalCount={bank?.counts.provisional ?? 0} />
+        <BankTxTabs tab={tab} onTab={changeTab} provisionalCount={bank?.counts.provisional ?? 0} compact={compact} onToggleCompact={toggleCompact} />
 
         <BankTxFilters
           tab={tab} page={page} total={total} pageSize={PAGE_SIZE} selectedCount={onScreenSelected.size}
@@ -251,7 +253,7 @@ export default function BankTransactionsPage() {
               transactions={transactions} glAccounts={glAccounts} suppliers={suppliers} suppliersLoading={suppliersStatus === 'loading'}
               customers={customers} transferTargets={transferTargets}
               cc1Options={cc1Options} cc2Options={cc2Options} buOptions={buOptions}
-              showCC={showCC} showBU={showBU} selectedIds={selectedIds} rowSelections={rowSelections} busyIds={busy.busy}
+              showCC={showCC} showBU={showBU} compact={compact} selectedIds={selectedIds} rowSelections={rowSelections} busyIds={busy.busy}
               allSelected={allSelected} tab={tab}
               onToggleSelect={toggleSelect}
               onSelectAll={() => setSelectedIds(allSelected ? new Set() : new Set(selectableTxIds))}
