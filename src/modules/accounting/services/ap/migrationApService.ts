@@ -165,7 +165,6 @@ export async function importAPInvoices(
               WHERE company_id = ${companyId}::UUID
                 AND supplier_id = ${supplierId}::UUID
                 AND LOWER(invoice_number) = LOWER(${inv.invoiceNumber})
-                AND NOT (status IS NOT DISTINCT FROM 'cancelled' AND COALESCE(external_ref, '') = '')
               LIMIT 1
             `) as Row[]
           : (await sql`
@@ -176,7 +175,6 @@ export async function importAPInvoices(
                 AND invoice_date = ${inv.invoiceDate}::DATE
                 AND total_amount = ${inv.totalAmount}
                 AND COALESCE(reference, '') = COALESCE(${inv.reference ?? null}, '')
-                AND NOT (status IS NOT DISTINCT FROM 'cancelled' AND COALESCE(external_ref, '') = '')
               LIMIT 1
             `) as Row[];
         if (already.length > 0) {

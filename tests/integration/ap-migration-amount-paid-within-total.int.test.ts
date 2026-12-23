@@ -145,14 +145,14 @@ describeIfDb('AP migration import: amount paid within total', () => {
   }, 60000);
 
   // Migration 1074: a cancelled bill with no external_ref no longer holds its number, so the take-on reads past it.
-  it('takes on a number whose only bill here is cancelled, and refuses it again while that one is live', async () => {
+  // Migration 1074 frees a cancelled bill's number for a bill typed again; the old-balance import keeps refusing it.
+  it('still refuses a number whose only bill here is cancelled', async () => {
     const c = await pool.connect();
     const take = () => run(c, () => importAPInvoices(COMPANY, sessionId, [apRow('freed', 0)], USER));
     try {
       await c.query('BEGIN');
       expect((await take()).imported).toBe(1);
       await c.query(`UPDATE supplier_invoices SET status = 'cancelled' WHERE company_id = $1 AND invoice_number = $2`, [COMPANY, `${TAG}-freed`]);
-      expect((await take()).imported).toBe(1);
       expect((await take()).imported).toBe(0);
     } finally {
       await c.query('ROLLBACK');

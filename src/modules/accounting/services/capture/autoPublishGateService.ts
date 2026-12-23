@@ -20,7 +20,7 @@ import { getRule, type SupplierRule } from './supplierRulesService';
 
 export type GateDecision =
   | { outcome: 'auto_publish'; reason: string; rule: SupplierRule }
-  | { outcome: 'route_review'; reasons: string[]; rule: SupplierRule | null }
+  | { outcome: 'route_review'; reasons: string[]; rule: SupplierRule | null; cancelledWarning?: string }
   | { outcome: 'duplicate_blocked'; hit: DuplicateHit };
 
 export interface GateOptions {
@@ -55,6 +55,11 @@ export async function decide(opts: GateOptions): Promise<GateDecision> {
     invoiceDate,
     vatNumber,
   );
+
+  if (hit?.cancelledWarning) {
+    const rule = await getRule(companyId, supplierId);
+    return { outcome: 'route_review', reasons: [hit.cancelledWarning], rule, cancelledWarning: hit.cancelledWarning };
+  }
 
   if (hit) {
     log.info('Gate decision: duplicate_blocked', {

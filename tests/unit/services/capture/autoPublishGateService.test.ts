@@ -122,6 +122,16 @@ describe('decide', () => {
     expect(result.outcome).toBe('duplicate_blocked');
   });
 
+  it('a match on a cancelled bill only (1074) routes to review with the warning, even under an auto-publish rule', async () => {
+    const cancelledWarning = 'This document matches bill INV-2026-001, which was cancelled. It is saved as a draft for you to check.';
+    vi.mocked(findDuplicate).mockResolvedValue(makeDuplicateHit({ cancelledWarning }));
+    vi.mocked(getRule).mockResolvedValue(makeRule());
+
+    const result = await decide(BASE_OPTS);
+
+    expect(result).toEqual({ outcome: 'route_review', reasons: [cancelledWarning], rule: makeRule(), cancelledWarning });
+  });
+
   // ── Step 2a: route_review — no rule ──────────────────────────────────────
 
   it('returns route_review with reason "no rule" when getRule returns null', async () => {

@@ -12,6 +12,8 @@ import { log } from '@/lib/logger';
 // ── Types ────────────────────────────────────────────────────────────────────
 
 export interface DuplicateHit {
+  /** Set when the only match is a cancelled bill that freed its number (1074): a warning, never a block. */
+  cancelledWarning?: string;
   supplierInvoiceId: string;
   invoiceNumber: string;
   totalAmount: number;
@@ -138,18 +140,29 @@ export async function findDuplicate(
   const fingerprint = computeFingerprint(vatNumber, invoiceNumber, totalAmount);
 
   const exactRows = (await sql`
-    SELECT id, invoice_number, total_amount, invoice_date
+    SELECT id, invoice_number, total_amount, invoice_date,
+           NOT (NOT (status IS NOT DISTINCT FROM 'cancelled' AND COALESCE(external_ref, '') = '')) AS freed
     FROM supplier_invoices
     WHERE company_id = ${companyId}::uuid
       AND supplier_id = ${supplierId}::uuid
       AND duplicate_fingerprint = ${fingerprint}
-      -- Migration 1074: a cancelled bill that freed its number is not the document being scanned again.
-      AND NOT (status IS NOT DISTINCT FROM 'cancelled' AND COALESCE(external_ref, '') = '')
-    ORDER BY created_at DESC
+    ORDER BY freed, created_at DESC
     LIMIT 1
   `) as Row[];
 
-  if (exactRows[0]) {
+  // Migration 1074: an exact match on a freed cancelled bill warns; it blocks nothing, and a live similar bill still does.
+  let cancelled: DuplicateHit | null = null;
+  if (exactRows[0]?.freed) {
+    const row = exactRows[0];
+    cancelled = {
+      supplierInvoiceId: String(row.id),
+      invoiceNumber: String(row.invoice_number ?? ''),
+      totalAmount: Number(row.total_amount),
+      invoiceDate: fmtDate(row.invoice_date),
+      confidence: 1.0,
+      cancelledWarning: `This document matches bill ${String(row.invoice_number ?? '')}, which was cancelled. It is saved as a draft for you to check.`,
+    };
+  } else if (exactRows[0]) {
     const row = exactRows[0];
     log.info('Exact duplicate fingerprint hit', {
       companyId,
@@ -210,5 +223,5 @@ export async function findDuplicate(
     };
   }
 
-  return null;
+  return cancelled;
 }

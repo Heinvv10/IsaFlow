@@ -13,6 +13,8 @@ import { findDuplicate } from '@/modules/accounting/services/intercompany/accept
 import { findDuplicate as findCaptureDuplicate } from '@/modules/accounting/services/capture/captureDeduplicationService';
 import { softDelete, undoDelete } from '@/modules/accounting/services/core/softDeleteService';
 import { assertDisposable } from './mfa-impersonation-postgres.helpers';
+import { linkBillsToPurchaseOrders } from '@/modules/accounting/services/ap/purchaseOrderBillLink';
+import { billedCentsByPo } from '@/modules/accounting/services/ap/purchaseOrderBilled';
 import { as, cleanupWorld, itemsWorld, key, type ItemsWorld } from './helpers/itemsWorld';
 import { body, text } from './helpers/mcpBudgetFixture';
 import { inTx, type Fixture } from './helpers/l1FifoFixture';
@@ -115,16 +117,20 @@ describe('a bill from another system keeps its number when cancelled', () => {
 });
 
 describe('the other places a number is judged (1074)', () => {
-  it('capture: a re-scan of the replacement\'s document is not a duplicate of the cancelled bill, exact or similar', async () => {
+  it('capture: a re-scan of a cancelled bill\'s document warns that it was cancelled and does not block', async () => {
     const n = next();
-    // An amount no other bill here has, so the similar-match arm can only find this one.
+    // An amount no other bill here has, so the similar-match arm can only find these.
     const id = (await create(n, 4000)).id;
     const scan = (number: string) => inTx(fx, () => findCaptureDuplicate(fx.companyId, w.a.supplier, number, 4600, '2026-11-10', null));
-    expect((await scan(n))?.supplierInvoiceId).toBe(id);
-    expect((await scan(`${n}x`))?.supplierInvoiceId).toBe(id);
+    expect(await scan(n)).toMatchObject({ supplierInvoiceId: id });
+    expect((await scan(n))?.cancelledWarning).toBeUndefined();
     await cancel(id);
-    expect(await scan(n)).toBeNull();
+    expect((await scan(n))?.cancelledWarning).toContain(`matches bill ${n}, which was cancelled`);
     expect(await scan(`${n}x`)).toBeNull();
+    // Entered again: the live bill blocks, not the cancelled one.
+    const live = (await create(n, 4000)).id;
+    expect(await scan(n)).toMatchObject({ supplierInvoiceId: live });
+    expect((await scan(n))?.cancelledWarning).toBeUndefined();
   });
 
   it('the Sage staging import marks a row imported against its cancelled bill and creates nothing', async () => {
@@ -151,6 +157,39 @@ describe('the other places a number is judged (1074)', () => {
       .rejects.toThrow(/another bill with this invoice number/);
     const [row] = (await pool.query('SELECT deleted_at FROM supplier_invoices WHERE id = $1', [old])).rows;
     expect(row.deleted_at).not.toBeNull();
+  });
+});
+
+describe('a purchase order and the replacement bill (1074)', () => {
+  it('the replacement links to the same order and only it counts as billed; the old link stays on the cancelled bill', async () => {
+    const n = next();
+    const po = crypto.randomUUID();
+    await pool.query(`INSERT INTO purchase_orders (id, company_id, po_number, supplier_id, order_date, status, subtotal, tax_amount, total)
+      VALUES ($1, $2, $3, $4, '2026-11-01', 'approved', 100, 0, 100)`, [po, fx.companyId, `PO-${n}`, w.a.supplier]);
+    await pool.query(`INSERT INTO po_items (purchase_order_id, description, quantity, unit_price, line_total, gl_account_id)
+      VALUES ($1, 'x', 1, 100, 100, $2)`, [po, w.a.expense]);
+    const link = (billId: string, ref: { system: string; ref: string } | null) => inTx(fx, () => linkBillsToPurchaseOrders(fx.companyId,
+      [{ index: 0, poId: po, poNumber: null, billId, amountCents: 10000, lines: [], ref }],
+      { userId: fx.userId, source: 'mcp', via: 'link_bills_to_purchase_order', closeWhenFullyBilled: false }));
+    const billed = async () => (await inTx(fx, () => billedCentsByPo(fx.companyId, [po]))).get(po) ?? 0;
+    // Draft bills cannot be linked: put each to approved, as far as the link and the billed figure read it.
+    const approved = async () => {
+      const id = (await create(n)).id;
+      await pool.query(`UPDATE supplier_invoices SET status = 'approved' WHERE id = $1`, [id]);
+      return id;
+    };
+    const ref = { system: 'sage', ref: `po-link-${n}` };
+    const old = await approved();
+    await link(old, ref);
+    expect(await billed()).toBe(10000);
+    await pool.query(`UPDATE supplier_invoices SET status = 'cancelled' WHERE id = $1`, [old]);
+    expect(await billed()).toBe(0);
+    const replacement = await approved();
+    await expect(link(replacement, ref)).rejects.toThrow(/already used/);
+    await link(replacement, null);
+    expect(await billed()).toBe(10000);
+    expect((await pool.query('SELECT supplier_invoice_id FROM purchase_order_bill_links WHERE company_id = $1 AND external_ref = $2',
+      [fx.companyId, ref.ref])).rows).toEqual([{ supplier_invoice_id: old }]);
   });
 });
 
