@@ -40,6 +40,7 @@ export const HELD_STALE = 'This run could not be re-read after a failed save. Re
 
 export const hoursKey = (employeeId: string) => `${employeeId}:hours`;
 export const unitsKey = (employeeId: string, kind: string, multiplier: number | null) => `${employeeId}:${kind}${multiplier ?? ''}`;
+export const holidayKey = (employeeId: string, date: string) => `${employeeId}:holiday:${date}`;
 export const cellKey = (employeeId: string, componentId: string) => `${employeeId}:${componentId}`;
 const amountAt = (inputs: RunInputs | null, key: string) => inputs?.amounts.find((a) => cellKey(a.employeeId, a.componentId) === key);
 
@@ -165,6 +166,17 @@ export function useRunInputs(runId: string, active: boolean, onRun: (run: RunDet
     });
   }, [send]);
 
+  /**
+   * A salaried employee's work on a public holiday: the server works out what is owed. It is told what the grid last showed
+   * for that date (null: nothing). `hoursWorked` null removes the row.
+   */
+  const commitHoliday = useCallback((employeeId: string, date: string, hoursWorked: number | null, ordinaryDay: boolean) => {
+    send(holidayKey(employeeId, date), () => {
+      const held = known.current?.holiday.rows.find((r) => r.employeeId === employeeId && r.date === date);
+      return { employeeId, holiday: { date, hoursWorked, ordinaryDay, expected: held ? { hoursWorked: held.hoursWorked, ordinaryDay: held.ordinaryDay } : null } };
+    });
+  }, [send]);
+
   /** The cell holds text MoneyField refused: nothing was sent, and what is on screen is not what is stored. */
   const refuse = useCallback((employeeId: string, componentId: string) => {
     refused.current.add(cellKey(employeeId, componentId));
@@ -194,5 +206,5 @@ export function useRunInputs(runId: string, active: boolean, onRun: (run: RunDet
     return null;
   }, [drained]);
 
-  return { inputs, loadError, saves, resets, commit, commitHours, commitUnits, refuse, forgetRefused, drained, settled };
+  return { inputs, loadError, saves, resets, commit, commitHours, commitUnits, commitHoliday, refuse, forgetRefused, drained, settled };
 }

@@ -45,7 +45,8 @@ export function bceaThresholdAt(dateIso: string): number | null {
 }
 
 const cents = (n: number) => Math.round(n * 100);
-const isOvertime = (c: EmployeeComponent) => c.rateMultiplier != null && c.quantityUnit === 'hour';
+// A public holiday row (payrollHolidayPay) carries a multiplier too, but is not overtime at a multiplier.
+const isOvertime = (c: EmployeeComponent) => c.rateMultiplier != null && c.quantityUnit === 'hour' && !c.holiday;
 const isTravel = (c: EmployeeComponent) => c.quantityUnit === 'km' && c.component.componentType === 'earning';
 
 /** Rows the hours-and-days machinery (payrollRunHours, the grid's hours cell) must leave alone: overtime and km. */
@@ -107,6 +108,16 @@ export function splitTravelRows(components: EmployeeComponent[], taxYear: number
 export const PERIODS_A_YEAR: Record<string, number> = { monthly: 12, fortnightly: 26, weekly: 52 };
 
 /**
+ * A year of the line's regular earnings, for the s6(3) threshold: periodic earnings, leaving out overtime, holiday work
+ * and travel (GN R.5970's definition of earnings leaves out payments for overtime).
+ */
+export function regularAnnualEarnings(components: EmployeeComponent[], periodsInYear: number): number {
+  return components.filter((c) => c.component.componentType === 'earning' && !isOvertime(c) && !c.holiday && !isTravel(c)
+    && payeTreatment(c.component.sarsSourceCode) === 'periodic')
+    .reduce((t, c) => t + c.amount, 0) * periodsInYear;
+}
+
+/**
  * OVERTIME_ABOVE_BCEA_THRESHOLD: overtime at a multiplier for an employee whose regular earnings, a year, pass the s6(3)
  * threshold. Regular = periodic earnings: an annual payment (3605 bonus) or a lump sum is not annualised (review #1580 L2).
  */
@@ -114,12 +125,10 @@ export function overtimeThresholdWarnings(components: EmployeeComponent[], perio
   const overtime = components.filter(isOvertime);
   const threshold = bceaThresholdAt(periodEndIso);
   if (overtime.length === 0 || threshold == null) return [];
-  const regular = components.filter((c) => c.component.componentType === 'earning' && !isOvertime(c) && !isTravel(c)
-    && payeTreatment(c.component.sarsSourceCode) === 'periodic')
-    .reduce((t, c) => t + c.amount, 0);
-  if (regular * periodsInYear <= threshold) return [];
+  const annual = regularAnnualEarnings(components, periodsInYear);
+  if (annual <= threshold) return [];
   return [{ code: OVERTIME_ABOVE_BCEA_THRESHOLD, severity: 'warning',
-    message: `Overtime is paid at ${overtime.map((c) => `${c.rateMultiplier}x`).join(' and ')}, but this employee earns about ${formatMoney(regular * periodsInYear)} a year, `
+    message: `Overtime is paid at ${overtime.map((c) => `${c.rateMultiplier}x`).join(' and ')}, but this employee earns about ${formatMoney(annual)} a year, `
       + `above the BCEA earnings threshold of ${formatMoney(threshold)} (s6(3) determination; figure not verified against the Gazette). `
       + 'The BCEA overtime rates do not bind above it: pay a multiplier only if the contract says so.' }];
 }

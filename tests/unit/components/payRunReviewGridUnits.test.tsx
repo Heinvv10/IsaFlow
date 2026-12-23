@@ -45,7 +45,7 @@ describe('overtime hours', () => {
     serve(() => ok(inputsBody(run, units())), { run, inputs: units() });
     render(<PayrollRunDetailPage />);
     await cell('Riaan Smit', 'Overtime hours at 1.5x');
-    choose(screen.getByRole('combobox', { name: 'Overtime rate' }), '2x: Sunday or public holiday (s16, s18)');
+    choose(screen.getByRole('combobox', { name: 'Overtime rate' }), '2x: Sunday (s16)');
     const input = await cell('Riaan Smit', 'Overtime hours at 2x');
     type(input, '8');
     fireEvent.blur(input);

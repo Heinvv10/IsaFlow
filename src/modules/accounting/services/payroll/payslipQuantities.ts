@@ -9,6 +9,7 @@
  * Ordinary hours are summed from SARS 3601 items with one unit, overtime from 3607 items with one unit. Any other
  * code is not read. Hours and days of one code are never summed (that would invent a figure): that code is null.
  */
+import { holidayExtraHoursWorked, type HolidayWork } from './payrollHolidayPay';
 import { readBreakdown } from './payslipItems';
 
 export interface WorkedQuantity {
@@ -29,7 +30,10 @@ interface Captured { code: string; quantity: number; unit: 'hour' | 'day' }
 function captured(breakdown: unknown): Captured[] {
   const out: Captured[] = [];
   for (const item of readBreakdown(breakdown) as unknown as Array<Record<string, unknown>>) {
-    const quantity = item.quantity;
+    // A public holiday row's quantity is what was paid on top of a salary; the hours to print are those worked beyond the day.
+    const extra = item.holiday ? holidayExtraHoursWorked(item.holiday as HolidayWork) : null;
+    if (extra === 0) continue;
+    const quantity = extra ?? item.quantity;
     const unit = item.quantityUnit;
     // A JSON number only: true, "8" or null are not a captured quantity. 0 is: an entered nil (HD) was worked as nothing, said on the slip.
     if ((unit === 'hour' || unit === 'day') && typeof quantity === 'number' && Number.isFinite(quantity) && quantity >= 0) {

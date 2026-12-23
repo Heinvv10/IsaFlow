@@ -60,6 +60,7 @@ import { describePayRunApproval } from './payRunApprovalControl';
 import { unitOf } from './payrollRunHours';
 import { hoursComponentOf, hoursInputsOf, type RunInputHours } from './payrollRunHoursRead';
 import { readRunInputUnits, type RunInputUnits } from './payrollRunUnitsRead';
+import { readRunHoliday, type RunHolidayInputs } from './payrollRunHolidayRead';
 import type { DocumentApprovalState } from '@/modules/accounting/types/approval.types';
 
 const EDITABLE_EARNING_CODES: ReadonlySet<string> = new Set(['3601', '3606', '3607']);
@@ -123,6 +124,8 @@ export interface RunInputsState {
     hours: RunInputHours;
     /** RI: overtime hours at a multiplier and travel km (payrollRunUnitsRead). */
     units: RunInputUnits;
+    /** A salaried employee's work on a public holiday (payrollRunHolidayRead). */
+    holiday: RunHolidayInputs;
   };
 }
 
@@ -167,7 +170,8 @@ export async function getRunInputs(companyId: string, runId: string): Promise<Ru
     componentId: 'component' in found ? found.component.id : null, problem: 'problem' in found ? found.problem : null, ...hoursInputsOf(employees, quantityRows, 'component' in found ? found.component.id : null),
   };
   const units = await readRunInputUnits(companyId, period, employees);
-  return { run: { ...run, lines, approval }, inputs: { components, employeeIds: employees.map((e) => e.id), ...captured, hours, units } };
+  const holiday = await readRunHoliday(companyId, period, employees, units.overtimeComponentId, units.rates);
+  return { run: { ...run, lines, approval }, inputs: { components, employeeIds: employees.map((e) => e.id), ...captured, hours, units, holiday } };
 }
 
 function assertAmount(amount: number): void {
