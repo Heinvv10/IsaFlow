@@ -1,0 +1,45 @@
+// An interest_free loan charges no interest, so its fringe benefit uses a rate of 0, whatever rate the row holds.
+import { describe, expect, it, vi } from 'vitest';
+import type { TxSql } from '@/lib/neon';
+import { applyLoanToRun } from '@/modules/accounting/services/payroll/payrollLoanApply';
+import { previewLoanToRun } from '@/modules/accounting/services/payroll/payrollLoanPreview';
+import { withholdingFor } from '@/modules/accounting/services/payroll/payrollLoanWithholding';
+
+vi.mock('@/lib/neon', () => ({ sql: vi.fn() }));
+
+const loan = { loanId: 'l1', companyId: 'c1', runId: 'r1', periodYear: 2027, periodMonth: 1, officialRate: 0.085 };
+
+/** One loan of R12 000 outstanding. `method` comes back only when the query asks for it, as in the database. */
+function db(method: string, rate: number): TxSql {
+  return (async (strings: TemplateStringsArray) => {
+    const q = strings.join('?');
+    const columns = {
+      id: 'l1', loan_number: 'L-1', employee_id: 'e1', employee_number: 'E001', status: 'active', annual_interest_rate: rate.toFixed(4),
+      schedule_row_id: 's1', outstanding_balance: '12000', opening_balance: '12000', closing_balance: '11000',
+      interest: '0', principal: '1000', installment: '1000', sequence: 1,
+      ...(/\b(l\.)?method\b/.test(q) ? { method } : {}),
+    };
+    return /^\s*(INSERT|UPDATE)/.test(q) ? [] : [columns];
+  }) as unknown as TxSql;
+}
+
+const readers = {
+  preview: async (d: TxSql) => (await previewLoanToRun(loan, d))!.fringeBenefit,
+  apply: async (d: TxSql) => (await applyLoanToRun(loan, d))!.fringeBenefit,
+  withholding: async (d: TxSql) => (await withholdingFor(loan, { deduction: false, fringe: false }, d))!.fringeBenefit,
+};
+
+describe.each(Object.entries(readers))('low-interest fringe benefit (%s)', (_name, read) => {
+  // R12 000 x (8.5% - rate) / 12
+  it.each([
+    ['interest_free', 0.15, 85],
+    ['interest_free', 0.03, 85],
+    ['interest_free', 0, 85],
+    ['declining_balance', 0.15, 0],
+    ['declining_balance', 0.03, 55],
+    ['straight_line', 0.03, 55],
+    ['declining_balance', 0, 85],
+  ])('%s at a stored %f is R%f', async (method, rate, benefit) => {
+    expect(await read(db(method, rate))).toBe(benefit);
+  });
+});

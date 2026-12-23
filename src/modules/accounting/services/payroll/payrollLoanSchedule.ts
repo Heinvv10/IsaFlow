@@ -72,6 +72,11 @@ export function round2(n: number): number {
   return Math.round(n * 100) / 100;
 }
 
+/** The rate a loan charges: an interest_free loan charges none, whatever rate its row holds. */
+export function chargedLoanRate(method: unknown, annualInterestRate: unknown): number {
+  return method === 'interest_free' ? 0 : Number(annualInterestRate);
+}
+
 /** The month's low-interest-loan fringe benefit (Seventh Schedule §7): the rate shortfall on the opening balance. */
 export function fringeBenefitOf(officialRate: number, loanRate: number, opening: number): number {
   return round2((Math.max(0, officialRate - loanRate) * opening) / 12);
