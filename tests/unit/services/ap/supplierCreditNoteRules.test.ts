@@ -25,6 +25,13 @@ const newNote = { glAccountId: null, vatGiven: true, mirror: false };
 beforeEach(() => { bill.row = { ...ok }; });
 
 describe('billCreditRefusal', () => {
+  it('tells a person whose bill has no journal what to do instead', async () => {
+    bill.row = { ...ok, gl_journal_entry_id: null };
+    const said = await billCreditRefusal(C, B, newNote);
+    expect(said).toContain('without naming a bill, with your own account and VAT');
+    expect(said).toContain('oldest first');
+  });
+
   it('lets a posted bill in the company currency through, and leaves a bill it cannot see to the link check', async () => {
     expect(await billCreditRefusal(C, B, newNote)).toBeNull();
     bill.row = null;

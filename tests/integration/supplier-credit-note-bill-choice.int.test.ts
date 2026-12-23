@@ -165,4 +165,17 @@ describeIfDisposable('supplier credit note: the chosen bill, or what was shown',
       .toEqual({ [code('2100')]: 23, [code('1140')]: -3, [expenseId]: -20 });
     expect(await paid(named)).toBe(23);
   });
+
+  it('a bill settled in full before the move has no journal: it is refused, and a note without a bill stays on the account', async () => {
+    const s = await seedSupplier(fx, 'settled');
+    const settled = await seedBill(fx, { number: 'SET', date: '2026-05-01', total: 115, status: 'paid', supplierId: s });
+    await sql`UPDATE supplier_invoices SET amount_paid = total_amount WHERE id = ${settled}::UUID AND company_id = ${fx.companyId}::UUID`;
+    await expect(inTx(fx, () => createCreditNote(fx.companyId, input(s, settled, 10), fx.userId))).rejects.toThrow(/without naming a bill/);
+    const shown = await inTx(fx, () => previewSupplierCredit(fx.companyId, s, null, 23));
+    expect([shown.application, shown.remainder]).toEqual([[], 23]);
+    const result = await inTx(fx, () => createAndPostAsPreviewed(fx.companyId, fx.userId,
+      { ...input(s, undefined, 20), taxAmount: 3 }, shown.application));
+    expect('posted' in result).toBe(true);
+    expect(await paid(settled)).toBe(115);
+  });
 });

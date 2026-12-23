@@ -19,6 +19,11 @@ export class SupplierCreditNoteRefusal extends Error {
   }
 }
 
+/** Also every bill settled in full before the move to this system: the take-on posts nothing for those. */
+const NO_JOURNAL = 'This bill has no posted journal, so a supplier credit note cannot name it. If it was settled in full before you '
+  + 'moved to this system, raise the credit note without naming a bill, with your own account and VAT: it lowers that supplier\'s '
+  + 'open bills, oldest first, and what is left stays as a credit on the supplier\'s account.';
+
 interface BillFacts { is_drc: boolean | null; gl_journal_entry_id: string | null; currency_code: string | null; currency: string | null }
 
 /** Why the bill cannot be credited, or null. A bill that is not this company's is the link check's to answer. */
@@ -34,7 +39,7 @@ async function billProblem(companyId: string, billId: string): Promise<string | 
     .map((code) => code?.trim().toUpperCase() ?? '')
     .find((code) => code !== '' && code !== functionalCurrency);
   if (foreign) return `This bill is in ${foreign}, and a supplier credit note cannot be raised in that currency yet.`;
-  if (!bill.gl_journal_entry_id) return 'This bill has no posted journal, so there is nothing for a supplier credit note to reverse.';
+  if (!bill.gl_journal_entry_id) return NO_JOURNAL;
   return null;
 }
 
