@@ -196,12 +196,19 @@ export async function assertDevServer(baseUrl: string): Promise<void> {
   const url = new URL(TEST_DATABASE_PATH, assertDevOrCiBaseUrl(baseUrl)).href;
   if (confirmed.has(url)) return;
   const refuse = (why: string): never => { throw new DevTargetError(`the server at ${new URL(url).origin}`, why); };
-  let answer: { testDatabase?: unknown } | null;
+  let res: Response;
   try {
-    const res = await fetch(url, { redirect: 'error', signal: AbortSignal.timeout(ANSWER_MS) });
-    answer = (await res.json()) as { testDatabase?: unknown } | null;
+    res = await fetch(url, { redirect: 'error', signal: AbortSignal.timeout(ANSWER_MS) });
   } catch (e) {
     return refuse(`did not answer ${TEST_DATABASE_PATH} (${e instanceof Error ? e.message : String(e)})`);
+  }
+  if (!res.ok) return refuse(`did not answer ${TEST_DATABASE_PATH} successfully (HTTP ${res.status})`);
+  let answer: { testDatabase?: unknown } | null;
+  try {
+    answer = (await res.json()) as { testDatabase?: unknown } | null;
+  } catch {
+    // The parser's message is not reported: it quotes the body, which may be another application's.
+    return refuse(`did not answer ${TEST_DATABASE_PATH} with readable JSON`);
   }
   if (answer?.testDatabase !== true) return refuse(`does not report a dev or CI database at ${TEST_DATABASE_PATH}`);
   confirmed.add(url);

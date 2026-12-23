@@ -2,6 +2,7 @@
  * The two plain-HTTP scripts that sign in and write (qa-http-walkthrough, pentest-admin) reach a dev server only.
  * `fetch` is replaced in every test, so nothing here touches a server even when the guard is broken.
  */
+import { inspect } from 'node:util';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 vi.mock('../../../scripts/_qa', async (original) => ({
@@ -111,6 +112,23 @@ describe.each([
     fetchMock.mockImplementation(async () => Response.json({ testDatabase: false }));
     await expect(main()).rejects.toThrow(/does not report a dev or CI database/);
     expect(fetchMock.mock.calls.map(([url]) => String(url))).toEqual([`${DEFAULT}/api/health/test-database`]);
+  });
+
+  it.each([404, 500, 503])('sends nothing more when the server says yes with HTTP %i', async (status) => {
+    fetchMock.mockImplementation(async () => Response.json({ testDatabase: true }, { status }));
+    await expect(main()).rejects.toThrow(`successfully (HTTP ${status})`);
+    expect(fetchMock.mock.calls.map(([url]) => String(url))).toEqual([`${DEFAULT}/api/health/test-database`]);
+  });
+
+  it('refuses a server that answers no JSON without quoting its body', async () => {
+    const printed = (['log', 'warn', 'error'] as const).map((m) => vi.spyOn(console, m).mockImplementation(() => undefined));
+    fetchMock.mockImplementation(async () => new Response('SENTINEL'));
+    const error: unknown = await main().catch((e: unknown) => e);
+    // inspect() is what the entry points' console.error(e) prints: message, stack and cause.
+    expect(inspect(error)).toContain(`the server at ${DEFAULT} did not answer /api/health/test-database with readable JSON`);
+    expect(inspect(error)).not.toContain('SENTINEL');
+    expect(inspect(printed.map((p) => p.mock.calls), { depth: null })).not.toContain('SENTINEL');
+    expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 });
 
