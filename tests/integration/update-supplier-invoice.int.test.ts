@@ -216,11 +216,11 @@ describeIfDb('update_supplier_invoice — drafts over a real ledger', () => {
     const number = String(before.invoice_number);
     expect(text(r)).toBe(postedBillEditRefusal({ invoiceNumber: number, status: 'approved', amountPaid: 0 }, { tools: true }));
     expect(text(r)).toContain(`is approved with ${formatMoney(0)} paid`);
-    expect(text(r)).toContain('cancel_supplier_invoice');
+    expect(text(r)).toContain('create_credit_note');
     expect(await snapshot(id)).toEqual(before);
   });
 
-  it('refuses a part-paid bill naming the amount paid and the unapply / re-apply steps, and keeps the payment (#1659)', async () => {
+  it('refuses a part-paid bill naming the amount paid and the corrections, and keeps the payment (#1659)', async () => {
     const id = await draft();
     await inTx(fx, () => approveSupplierInvoice(fx.companyId, id, fx.userId));
     const [p] = (await sql`
@@ -240,8 +240,7 @@ describeIfDb('update_supplier_invoice — drafts over a real ledger', () => {
     expect(text(r)).toBe(postedBillEditRefusal(
       { invoiceNumber: String(before.invoice_number), status: 'partially_paid', amountPaid: 40 }, { tools: true }));
     expect(text(r)).toContain(`is partially paid with ${formatMoney(40)} paid`);
-    expect(text(r)).toContain('1) unapply the payments and credit notes applied to it (unapply_supplier_payment');
-    expect(text(r)).toContain('(apply_payment_to_supplier_invoice, apply_credit_note)');
+    expect(text(r)).toContain('(create_supplier_invoice)');
     expect(await snapshot(id)).toEqual(before);
     const [kept] = (await sql`
       SELECT si.amount_paid::FLOAT8 AS paid, (SELECT count(*)::INT FROM payment_allocations pa WHERE pa.invoice_id = si.id) AS allocs

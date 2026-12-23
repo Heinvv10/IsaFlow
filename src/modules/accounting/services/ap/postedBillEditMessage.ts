@@ -1,12 +1,13 @@
 /**
- * Why a bill past draft cannot be edited, and the steps that change it instead (#1659).
+ * Why a bill past draft cannot be edited, and what corrects it instead (#1659).
  *
  * No writer edits a posted bill: the detail PUT edits draft and pending-approval bills only, MCP
- * update_supplier_invoice drafts only, and a bill takes a payment only once approved. Cancel refuses a
- * bill with anything applied to it, so changing a paid bill is: unapply, cancel, re-enter, re-apply.
+ * update_supplier_invoice drafts only. The corrections offered are the ones that leave the bill and its
+ * payments as they are. Cancel-and-re-enter is NOT offered: several states refuse the cancel after the
+ * payments have been taken off.
  * The REST 400, the MCP refusal and the detail page's notice all say it from here, so they cannot drift.
- * `amountPaid` is the bill's `amount_paid`: payments AND applied credit notes, which is why the unapply
- * and re-apply steps name both. Pure (no database): the page imports it too.
+ * `amountPaid` is the bill's `amount_paid`: payments AND applied credit notes. Pure (no database): the page
+ * imports it too.
  */
 import { formatMoney } from '@/lib/money/formatMoney';
 
@@ -16,36 +17,38 @@ export interface PostedBillEditFacts {
   amountPaid: number;
 }
 
-export type PostedBillEditStep = 'unapply' | 'cancel' | 'reenter' | 'reapply';
+export type PostedBillCorrection = 'tooHigh' | 'tooLow' | 'wrongCoding';
 
-/** What each step says, and the MCP tools that do it. */
-export const POSTED_BILL_EDIT_STEPS: Record<PostedBillEditStep, { text: string; tools: string }> = {
-  unapply: { text: 'unapply the payments and credit notes applied to it', tools: 'unapply_supplier_payment, unapply_credit_note' },
-  cancel: { text: 'cancel the bill', tools: 'cancel_supplier_invoice' },
-  reenter: { text: 're-enter it as a new bill with the corrected figures', tools: 'create_supplier_invoice' },
-  reapply: { text: 'apply the payments and credit notes to the new bill', tools: 'apply_payment_to_supplier_invoice, apply_credit_note' },
+/** What each correction says, and the MCP tool that starts it. */
+export const POSTED_BILL_CORRECTIONS: Record<PostedBillCorrection, { text: string; tool?: string }> = {
+  tooHigh: { text: 'if the bill is too high, a supplier credit note for the difference', tool: 'create_credit_note' },
+  tooLow: { text: 'if it is too low, an additional bill for the difference, under its own invoice number', tool: 'create_supplier_invoice' },
+  wrongCoding: { text: 'if the total is right but the account, cost centre or bill date is wrong, a correcting journal by your accountant' },
 };
 
-/** Below a cent nothing is applied (the column is NUMERIC(15,2)). */
-const NOTHING_APPLIED = 0.005;
+/** Who can do it is left to the company's permissions: the wording is true for a reader who cannot. */
+export const POSTED_BILL_CORRECTIONS_LEAD = 'The bill and its payments stay as they are. Someone who is allowed to can correct it:';
+export const POSTED_BILL_CORRECTIONS_END = 'A credit note or bill takes effect once it is approved.';
 
-/** The steps, in order: a cancelled bill is only re-entered; a bill with nothing applied skips unapply and re-apply. */
-export function postedBillEditSteps(facts: Pick<PostedBillEditFacts, 'status' | 'amountPaid'>): PostedBillEditStep[] {
-  if (facts.status === 'cancelled') return ['reenter'];
-  return facts.amountPaid > NOTHING_APPLIED ? ['unapply', 'cancel', 'reenter', 'reapply'] : ['cancel', 'reenter'];
+const POSTED = new Set(['approved', 'partially_paid', 'paid']);
+
+/** The corrections for a bill in this status: none for a cancelled (or other unposted) one. */
+export function postedBillCorrections(status: string): PostedBillCorrection[] {
+  return POSTED.has(status) ? ['tooHigh', 'tooLow', 'wrongCoding'] : [];
 }
 
 /** "Supplier invoice INV-1 is partially paid with R 500.00 paid, so it cannot be edited." */
 export function postedBillEditHeadline(facts: PostedBillEditFacts): string {
-  return `Supplier invoice ${facts.invoiceNumber} is ${facts.status.replace(/_/g, ' ')} with ${formatMoney(facts.amountPaid)} paid, `
-    + 'so it cannot be edited.';
+  const paid = POSTED.has(facts.status) ? ` with ${formatMoney(facts.amountPaid)} paid` : '';
+  return `Supplier invoice ${facts.invoiceNumber} is ${facts.status.replace(/_/g, ' ')}${paid}, so it cannot be edited.`;
 }
 
-/** The headline and the numbered steps; `tools` names the MCP tool for each step. */
+/** The headline and the corrections; `tools` names the MCP tool where one starts the correction. */
 export function postedBillEditRefusal(facts: PostedBillEditFacts, opts: { tools?: boolean } = {}): string {
-  const steps = postedBillEditSteps(facts).map((s, i) => {
-    const step = POSTED_BILL_EDIT_STEPS[s];
-    return `${i + 1}) ${step.text}${opts.tools ? ` (${step.tools})` : ''}`;
+  const list = postedBillCorrections(facts.status).map((c) => {
+    const { text, tool } = POSTED_BILL_CORRECTIONS[c];
+    return opts.tools && tool ? `${text} (${tool})` : text;
   });
-  return `${postedBillEditHeadline(facts)} To change it: ${steps.join(', ')}.`;
+  if (list.length === 0) return postedBillEditHeadline(facts);
+  return `${postedBillEditHeadline(facts)} ${POSTED_BILL_CORRECTIONS_LEAD} ${list.join('; ')}. ${POSTED_BILL_CORRECTIONS_END}`;
 }

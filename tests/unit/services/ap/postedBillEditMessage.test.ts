@@ -5,37 +5,30 @@
 import { describe, expect, it } from 'vitest';
 import { formatMoney } from '@/lib/money/formatMoney';
 import {
-  postedBillEditHeadline, postedBillEditRefusal, postedBillEditSteps,
+  postedBillEditHeadline, postedBillEditRefusal, postedBillCorrections,
 } from '@/modules/accounting/services/ap/postedBillEditMessage';
 
 describe('postedBillEditMessage', () => {
-  it('a bill with money applied: status, the amount paid and all four steps in order', () => {
+  it('names the status, the amount paid and the corrections that leave payments alone', () => {
     const msg = postedBillEditRefusal({ invoiceNumber: 'INV-7', status: 'partially_paid', amountPaid: 500 });
-    expect(msg).toBe(
-      `Supplier invoice INV-7 is partially paid with ${formatMoney(500)} paid, so it cannot be edited. To change it: `
-      + '1) unapply the payments and credit notes applied to it, 2) cancel the bill, '
-      + '3) re-enter it as a new bill with the corrected figures, 4) apply the payments and credit notes to the new bill.',
-    );
+    expect(msg).toContain('Supplier invoice INV-7 is partially paid with');
+    expect(msg).toContain('supplier credit note for the difference');
+    expect(msg).toContain('an additional bill for the difference, under its own invoice number');
+    expect(msg).toContain('a correcting journal by your accountant');
+    expect(msg).not.toMatch(/cancel|unapply|re-enter|create_/i);
   });
 
-  it('names the MCP tool for each step when asked', () => {
+  it('names the MCP tools only when asked', () => {
     const msg = postedBillEditRefusal({ invoiceNumber: 'INV-7', status: 'paid', amountPaid: 1150 }, { tools: true });
-    expect(msg).toContain(`is paid with ${formatMoney(1150)} paid`);
-    expect(msg).toContain('1) unapply the payments and credit notes applied to it (unapply_supplier_payment, unapply_credit_note)');
-    expect(msg).toContain('2) cancel the bill (cancel_supplier_invoice)');
-    expect(msg).toContain('3) re-enter it as a new bill with the corrected figures (create_supplier_invoice)');
-    expect(msg).toContain('4) apply the payments and credit notes to the new bill (apply_payment_to_supplier_invoice, apply_credit_note)');
+    expect(msg).toContain('(create_credit_note)');
+    expect(msg).toContain('(create_supplier_invoice)');
+    expect(msg).not.toMatch(/cancel|unapply/i);
   });
 
-  it('an approved bill with nothing applied: cancel and re-enter only', () => {
-    expect(postedBillEditSteps({ status: 'approved', amountPaid: 0 })).toEqual(['cancel', 'reenter']);
-    expect(postedBillEditSteps({ status: 'approved', amountPaid: 0.004 })).toEqual(['cancel', 'reenter']);
-    expect(postedBillEditSteps({ status: 'approved', amountPaid: 0.01 })).toEqual(['unapply', 'cancel', 'reenter', 'reapply']);
-    expect(postedBillEditHeadline({ invoiceNumber: 'A', status: 'approved', amountPaid: 0 }))
-      .toBe(`Supplier invoice A is approved with ${formatMoney(0)} paid, so it cannot be edited.`);
-  });
-
-  it('a cancelled bill is only re-entered', () => {
-    expect(postedBillEditSteps({ status: 'cancelled', amountPaid: 0 })).toEqual(['reenter']);
+  it('offers nothing for a bill that is not posted', () => {
+    expect(postedBillCorrections('cancelled')).toEqual([]);
+    expect(postedBillCorrections('disputed')).toEqual([]);
+    expect(postedBillEditRefusal({ invoiceNumber: 'A', status: 'cancelled', amountPaid: 0 }))
+      .toBe('Supplier invoice A is cancelled, so it cannot be edited.');
   });
 });

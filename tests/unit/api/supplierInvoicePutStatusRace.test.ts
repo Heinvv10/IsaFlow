@@ -51,7 +51,7 @@ describe('supplier-invoice PUT — zero-row UPDATE', () => {
     expect(text(res)).toContain('reload');
   });
 
-  it('answers 400 naming the status, the amount paid and the steps when the invoice is not editable (#1659)', async () => {
+  it('answers 400 naming the status, the amount paid and the corrections when the invoice is not editable (#1659)', async () => {
     mocks.getById.mockResolvedValueOnce({ id: INVOICE, invoiceNumber: 'INV-9', status: 'partially_paid', amountPaid: 400 });
     const res = response();
     await handler(put(), res);
@@ -61,6 +61,6 @@ describe('supplier-invoice PUT — zero-row UPDATE', () => {
       postedBillEditRefusal({ invoiceNumber: 'INV-9', status: 'partially_paid', amountPaid: 400 }),
     );
     expect(body.error.message).toContain(`partially paid with ${formatMoney(400)} paid`);
-    expect(body.error.message).toContain('1) unapply the payments');
+    expect(body.error.message).toContain('supplier credit note for the difference');
   });
 });
