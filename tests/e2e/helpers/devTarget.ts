@@ -82,17 +82,18 @@ export function assertDevOrCiBaseUrl(raw: string | undefined, what = 'base URL')
 }
 
 /**
- * For a script that appends its own `/api/...` paths. A path, query or fragment is refused, not dropped: dropping it would
- * send the script's writes to a different application than the one named.
+ * For a script that appends its own `/api/...` paths. The text itself must be `http://host:port`, plus at most one "/".
+ * Anything else is refused, not dropped: URL turns "/app/..", a tab or a backslash into a clean origin, and the script's
+ * writes would then go to a different application than the one named.
  * @returns the origin, without a trailing slash.
  */
 export function assertDevOrCiOrigin(raw: string | undefined, what = 'base URL'): string {
   const checked = assertDevOrCiBaseUrl(raw, what);
-  const url = new URL(checked);
-  if (url.pathname !== '/') throw new DevTargetError(what, `has the path "${url.pathname}"; name the server only, e.g. ${url.origin}`);
-  // Judged on the raw text: URL reports a bare "?" or "#" as empty.
-  if (/[?#]/.test(checked)) throw new DevTargetError(what, `has a query string or fragment; name the server only, e.g. ${url.origin}`);
-  return url.origin;
+  const { origin } = new URL(checked);
+  if (checked !== origin && checked !== `${origin}/`) {
+    throw new DevTargetError(what, `must name the server only, written exactly as ${origin}`);
+  }
+  return origin;
 }
 
 /** @returns `raw` when it is dev's isaflow_dev, or (GITHUB_ACTIONS=true) a loopback isaflow_golden. */

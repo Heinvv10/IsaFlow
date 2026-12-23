@@ -9,6 +9,7 @@ vi.mock('../../../scripts/_qa', async (original) => ({
   loadDotenvLocal: vi.fn(), // never the machine's own .env.local
 }));
 
+import { loadDotenvLocal } from '../../../scripts/_qa';
 import { main as walkthrough, walkthroughBaseUrl } from '../../../scripts/qa-http-walkthrough';
 import { main as pentest, pentestBaseUrl } from '../../../scripts/pentest-admin';
 import { get, patch, post, runT01, runT02, runT03, runT04 } from '../../../scripts/pentest-admin-tests';
@@ -73,14 +74,16 @@ describe('target address', () => {
   });
 
   it.each([
-    ['/fixture', /has the path "\/fixture"/], ['/fixture/', /has the path/], ['//', /has the path/], ['/fixture?x=1', /has the path/],
-    ['?x=1', /query string or fragment/], ['/?x=1', /query string or fragment/], ['/?', /query string or fragment/],
-    ['#top', /query string or fragment/], ['/#top', /query string or fragment/], ['/#', /query string or fragment/],
-  ])('refuses a target ending in %j instead of dropping it', (suffix, why) => {
-    const url = `${DEFAULT}${suffix}`;
-    expect(() => walkthroughBaseUrl({ QA_BASE_URL: url })).toThrow(why);
-    expect(() => pentestBaseUrl([], { PENTEST_BASE_URL: url })).toThrow(why);
-    expect(() => pentestBaseUrl(['--base-url', url], {})).toThrow(why);
+    ...['/fixture', '/fixture/', '//', '/fixture?x=1', '?x=1', '/?x=1', '/?', '?', '#top', '/#top', '/#', '#'].map((s) => DEFAULT + s),
+    ...['/app/..', '/.', '/..', '/./', '/%2e%2e', '\\', '/\\', '\\app\\..', ' ', '/ ', '\n', '\t', '/\u0000'].map((s) => DEFAULT + s),
+    ` ${DEFAULT}`, `\t${DEFAULT}`, 'http://local\thost:3200', 'http://localhost:32\n00',
+    'http://@localhost:3200', 'http://:@localhost:3200', 'http://user:pw@localhost:3200',
+    'http:localhost:3200', 'http:/localhost:3200', 'http:///localhost:3200', 'http:\\\\localhost:3200',
+    'http://local%68ost:3200', 'http://0x7f.1:3200', 'http://localhost:03200', `${DEFAULT},http://localhost:3300`,
+  ])('refuses %j, which is not a bare origin', (url) => {
+    expect(() => walkthroughBaseUrl({ QA_BASE_URL: url })).toThrow(GUARD);
+    expect(() => pentestBaseUrl([], { PENTEST_BASE_URL: url })).toThrow(GUARD);
+    expect(() => pentestBaseUrl(['--base-url', url], {})).toThrow(GUARD);
   });
 
   it('defaults to the dev server', () => {
@@ -108,6 +111,49 @@ describe.each([
     fetchMock.mockImplementation(async () => Response.json({ testDatabase: false }));
     await expect(main()).rejects.toThrow(/does not report a dev or CI database/);
     expect(fetchMock.mock.calls.map(([url]) => String(url))).toEqual([`${DEFAULT}/api/health/test-database`]);
+  });
+});
+
+describe('a target selection that cannot be read stops the run before any request', () => {
+  it.each([
+    { args: ['--base-url'], why: /--base-url needs a value/ },
+    { args: ['--base-url', '--admin-jwt', 'x'], why: /--base-url needs a value/ },
+    { args: ['--admin-jwt', '--base-url', DEFAULT], why: /--admin-jwt needs a value/ },
+    { args: ['--base-url', ''], why: GUARD },
+    { args: ['--base-url', DEFAULT, '--base-url', 'http://localhost:3300'], why: /more than once/ },
+    { args: [`--base-url=${DEFAULT}`], why: /argument 1 is not one of/ },
+    { args: ['--baseurl', DEFAULT], why: /argument 1 is not one of/ },
+    { args: ['--user-id', 'x', DEFAULT], why: /argument 3 is not one of/ },
+  ])('pentest-admin $args', async ({ args, why }) => {
+    vi.stubEnv('PENTEST_BASE_URL', DEFAULT); // the fallback a dropped flag would reach
+    process.argv = ['node', 'test', ...args];
+    await expect(pentest()).rejects.toThrow(why);
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it('pentest-admin does not print a token it cannot place', async () => {
+    process.argv = ['node', 'test', '--admin-jwt=secret-token'];
+    await expect(pentest()).rejects.toThrow(/^(?!.*secret-token)/);
+  });
+
+  it('pentest-admin, empty PENTEST_BASE_URL', async () => {
+    vi.stubEnv('PENTEST_BASE_URL', '');
+    await expect(pentest()).rejects.toThrow(GUARD);
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it('qa-http-walkthrough, empty QA_BASE_URL, even when .env.local would fill it', async () => {
+    vi.stubEnv('QA_BASE_URL', '');
+    vi.mocked(loadDotenvLocal).mockImplementationOnce(() => { process.env.QA_BASE_URL ||= DEFAULT; });
+    await expect(walkthrough()).rejects.toThrow(GUARD);
+    expect(fetchMock).not.toHaveBeenCalled();
+    vi.mocked(loadDotenvLocal).mockReset(); // the once-implementation was never used
+  });
+
+  it('qa-http-walkthrough, any argument', async () => {
+    process.argv = ['node', 'test', '--base-url', 'http://localhost:3300'];
+    await expect(walkthrough()).rejects.toThrow(/takes no arguments/);
+    expect(fetchMock).not.toHaveBeenCalled();
   });
 });
 

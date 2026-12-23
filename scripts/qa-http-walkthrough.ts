@@ -10,6 +10,8 @@
  * refuses every address except http://localhost|127.0.0.1:<3200-3799>, and a server there that does not report a dev or
  * CI database (tests/e2e/helpers/devTarget.ts). Production is refused and there is no override.
  *
+ * It takes no arguments; the target comes from the environment only.
+ *
  * Optional env:
  *   QA_BASE_URL              — default http://localhost:3200
  * Required env (no default for password — fail loudly if missing):
@@ -37,12 +39,14 @@ function requireEnv(name: string): string {
   return v;
 }
 
-/** The origin (no trailing slash) of the dev server to walk through. Throws for anything else, and for a path, query or fragment. */
+/** The origin (no trailing slash) of the dev server to walk through. Throws for anything else; an empty value is not "unset". */
 export function walkthroughBaseUrl(env: Record<string, string | undefined> = process.env): string {
   return assertDevOrCiOrigin(env.QA_BASE_URL ?? DEFAULT_DEV_BASE_URL, 'QA_BASE_URL');
 }
 
 export async function main(): Promise<void> {
+  if (process.argv.length > 2) throw new Error('qa-http-walkthrough takes no arguments; name the dev server in QA_BASE_URL');
+  walkthroughBaseUrl(); // Before .env.local: loadDotenvLocal replaces an empty QA_BASE_URL with the file's value.
   loadDotenvLocal();
   const BASE_URL = walkthroughBaseUrl();
   const EMAIL    = requireEnv('QA_ADMIN_EMAIL');
