@@ -55,4 +55,10 @@ async function handler(req: BearerAuthedRequest, res: NextApiResponse): Promise<
   }
 }
 
-export default withBearerOrCookieAuth(withScope(PAYROLL_INPUTS_SCOPE)(withErrorHandler(withPayrollModule(withPayrollDetailAccess(handler)))));
+// The request log keeps the lock id, version, period and line count only: the lines name every worker, with ID numbers and hour types,
+// and a key the contract does not have could hold the same.
+const LOGGED_FIELDS = ['ff_week_lock_id', 'version', 'period_start', 'period_end', 'lines'];
+
+export default withBearerOrCookieAuth(withScope(PAYROLL_INPUTS_SCOPE)(withErrorHandler(
+  withPayrollModule(withPayrollDetailAccess(handler)), { maskBodyKeys: ['lines'], logBodyFields: LOGGED_FIELDS },
+)));
