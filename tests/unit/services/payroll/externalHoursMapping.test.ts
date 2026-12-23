@@ -10,7 +10,7 @@ import type { ExternalHoursLine, HourType } from '@/modules/accounting/services/
 const l = (hourType: HourType, hours: number, workDate = '2026-12-14'): ExternalHoursLine => ({
   workerRef: 's1', workerName: 'T M', payrollCode: 'VF1', idNumber: null, workDate, hourType, hours,
 });
-const hourly: MappingTerms = { payBasis: 'hourly', ordinarilyWorksSundays: false };
+const hourly: MappingTerms = { payBasis: 'hourly', ordinarilyWorksSundays: false, endDate: null };
 const one = () => 'P';
 const slot = (lines: ExternalHoursLine[], terms = hourly) => mapWorker(lines, terms, one).contributions.get('P');
 
@@ -32,11 +32,11 @@ describe('mapWorker — BCEA multipliers', () => {
   });
 
   it('Sunday is 1.5x for an employee flagged "ordinarily works Sundays"', () => {
-    expect(slot([l('sunday', 6)], { payBasis: 'hourly', ordinarilyWorksSundays: true })).toEqual({ ordinary: 0, overtime_1_5: 600, overtime_2: 0 });
+    expect(slot([l('sunday', 6)], { payBasis: 'hourly', ordinarilyWorksSundays: true, endDate: null })).toEqual({ ordinary: 0, overtime_1_5: 600, overtime_2: 0 });
   });
 
   it('a monthly employee gets overtime, Sunday and holiday pay but no hours (the salary pays them)', () => {
-    const m = slot([l('ordinary', 40), l('overtime', 3), l('sunday', 4), l('public_holiday', 8)], { payBasis: 'monthly', ordinarilyWorksSundays: false });
+    const m = slot([l('ordinary', 40), l('overtime', 3), l('sunday', 4), l('public_holiday', 8)], { payBasis: 'monthly', ordinarilyWorksSundays: false, endDate: null });
     expect(m).toEqual({ ordinary: 0, overtime_1_5: 300, overtime_2: 1200 });
   });
 
@@ -58,7 +58,7 @@ describe('mapWorker — BCEA multipliers', () => {
 });
 
 describe('mapWorker — held lines: the rest of the worker goes through', () => {
-  const monthly: MappingTerms = { payBasis: 'monthly', ordinarilyWorksSundays: false };
+  const monthly: MappingTerms = { payBasis: 'monthly', ordinarilyWorksSundays: false, endDate: null };
 
   it('leave and sick hours are held line by line; the worked hours are sent', () => {
     const r = mapWorker([l('ordinary', 8), l('leave', 8, '2026-12-15'), l('sick', 4, '2026-12-16')], hourly, one);
@@ -78,6 +78,14 @@ describe('mapWorker — held lines: the rest of the worker goes through', () => 
     expect(r.heldLines).toEqual([{ workDate: '2026-12-15', hourType: 'unpaid', hours: 8, reason: expect.stringMatching(/monthly salary/) }]);
   });
 
+  it('lines after the last working day are held and need no pay period; the last day itself is sent', () => {
+    const r = mapWorker([l('ordinary', 8), l('ordinary', 8, '2026-12-15'), l('leave', 8, '2026-12-16')],
+      { ...hourly, endDate: '2026-12-14' }, (date) => { expect(date).toBe('2026-12-14'); return 'P'; });
+    expect(r.contributions.get('P')).toEqual({ ordinary: 800, overtime_1_5: 0, overtime_2: 0 });
+    expect(r.heldLines.map((x) => [x.workDate, x.reason])).toEqual(['2026-12-15', '2026-12-16']
+      .map((d) => [d, expect.stringMatching(/last working day in IsaFlow \(2026-12-14\)/)]));
+  });
+
   it('a week that is only leave sends nothing and needs no pay period', () => {
     const r = mapWorker([l('leave', 8)], hourly, () => { throw new Error('a held line is routed to no run'); });
     expect(r.contributions.size).toBe(0);
@@ -85,7 +93,7 @@ describe('mapWorker — held lines: the rest of the worker goes through', () => 
   });
 
   it('a day-paid worker is held whole: FibreFlow sends hours, not days', () => {
-    const r = mapWorker([l('ordinary', 8), l('leave', 8, '2026-12-15')], { payBasis: 'daily', ordinarilyWorksSundays: false }, one);
+    const r = mapWorker([l('ordinary', 8), l('leave', 8, '2026-12-15')], { payBasis: 'daily', ordinarilyWorksSundays: false, endDate: null }, one);
     expect(r.held).toContain('Paid by the day');
     expect([r.contributions.size, r.heldLines.length]).toEqual([0, 0]);
   });

@@ -9,7 +9,8 @@
 --   payroll_external_hours_pushes  one row per (company, source, FibreFlow lock id, lock version) applied: the payload's
 --     sha256 (a retry of the same version must carry the same lines) and the result answered, which a retry gets back.
 --   payroll_external_hours_workers  per push, every worker FibreFlow sent: sent or held, the reason a held one was not
---     written, the lines held of a sent one, and the totals by FibreFlow type (hours). The draft run's banner lists both.
+--     written, the lines held, the hours taken off the run because the worker is held, and the totals by FibreFlow type
+--     (hours). The draft run's banner lists held workers and held lines.
 --   payroll_external_hours_contributions  per push, what it put on the pay run for each employee and pay period, by
 --     quantity (ordinary hours, overtime at 1.5x, overtime at 2x). The rows of the latest version of every lock add up
 --     to what FibreFlow has written on the run's cells, so a re-lock writes others + its own and expects others + its
@@ -96,6 +97,7 @@ CREATE TABLE IF NOT EXISTS public.payroll_external_hours_workers (
   sick_hours NUMERIC(8,2) NOT NULL DEFAULT 0 CHECK (sick_hours >= 0),
   unpaid_hours NUMERIC(8,2) NOT NULL DEFAULT 0 CHECK (unpaid_hours >= 0),
   held_lines JSONB NOT NULL DEFAULT '[]'::jsonb CHECK (jsonb_typeof(held_lines) = 'array'),
+  removed_hours NUMERIC(8,2) NOT NULL DEFAULT 0 CHECK (removed_hours >= 0),
   CONSTRAINT payroll_external_hours_workers_push_fk FOREIGN KEY (push_id, company_id)
     REFERENCES public.payroll_external_hours_pushes (id, company_id) ON DELETE CASCADE,
   CONSTRAINT payroll_external_hours_workers_reason CHECK ((status = 'held') = (reason IS NOT NULL)),
@@ -163,8 +165,8 @@ GRANT INSERT (company_id, source, external_ref, employee_id, created_by) ON publ
 GRANT INSERT (id, company_id, source, external_lock_id, version, period_start, period_end, payload_sha256, result, created_by)
   ON public.payroll_external_hours_pushes TO app_user;
 GRANT INSERT (push_id, company_id, worker_ref, worker_name, payroll_code, employee_id, status, reason, ordinary_hours,
-  overtime_hours, sunday_hours, public_holiday_hours, leave_hours, sick_hours, unpaid_hours, held_lines)
-  ON public.payroll_external_hours_workers TO app_user;
+  overtime_hours, sunday_hours, public_holiday_hours, leave_hours, sick_hours, unpaid_hours, held_lines,
+  removed_hours) ON public.payroll_external_hours_workers TO app_user;
 GRANT INSERT (push_id, company_id, employee_id, pay_frequency, period_start, period_end, run_id, kind, quantity, carried)
   ON public.payroll_external_hours_contributions TO app_user;
 

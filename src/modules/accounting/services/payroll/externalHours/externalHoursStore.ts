@@ -74,22 +74,37 @@ export async function latestContributions(companyId: string, lockId: string, emp
   }));
 }
 
-/** The worker rows of this lock's latest push, by employee: names a worker the re-lock no longer carries. */
-export async function previousWorkers(companyId: string, lockId: string): Promise<Map<string, { workerRef: string; workerName: string; payrollCode: string | null }>> {
+export interface PreviousWorker {
+  workerRef: string;
+  workerName: string;
+  payrollCode: string | null;
+  employeeId: string | null;
+  status: 'sent' | 'held';
+  removedHours: number;
+}
+
+/** The worker rows of this lock's latest push: who had hours on the run, and what has already come off a held one. */
+export async function previousWorkers(companyId: string, lockId: string): Promise<PreviousWorker[]> {
   const rows = (await sql`
-    SELECT w.employee_id::text AS employee_id, w.worker_ref, w.worker_name, w.payroll_code
+    SELECT w.employee_id::text AS employee_id, w.worker_ref, w.worker_name, w.payroll_code, w.status, w.removed_hours
       FROM payroll_external_hours_workers w
-     WHERE w.company_id = ${companyId}::uuid AND w.employee_id IS NOT NULL
+     WHERE w.company_id = ${companyId}::uuid
        AND w.push_id = (SELECT p.id FROM payroll_external_hours_pushes p
                          WHERE p.company_id = ${companyId}::uuid AND p.source = ${EXTERNAL_HOURS_SOURCE} AND p.external_lock_id = ${lockId}
                          ORDER BY p.version DESC LIMIT 1)
   `) as DbRow[];
-  return new Map(rows.map((r) => [String(r.employee_id), {
+  return rows.map((r) => ({
     workerRef: String(r.worker_ref), workerName: String(r.worker_name), payrollCode: r.payroll_code == null ? null : String(r.payroll_code),
-  }]));
+    employeeId: r.employee_id == null ? null : String(r.employee_id), status: r.status as PreviousWorker['status'],
+    removedHours: Number(r.removed_hours),
+  }));
 }
 
-export interface StoredWorker extends WorkerResult { totals: HourTotals | null }
+export interface StoredWorker extends WorkerResult {
+  totals: HourTotals | null;
+  /** Hours taken off the draft run because this worker is held; repeated while they stay held. */
+  removedHours: number;
+}
 
 /** What this push leaves on a cell; `carried` when it is the previous version's, kept because it could not be taken back. */
 export interface NewContribution extends Omit<Contribution, 'lockId'> { carried: boolean }
@@ -111,10 +126,10 @@ export async function insertPush(args: {
     const hours = (k: keyof HourTotals) => (t?.[k] ?? 0) / 100;
     await sql`
       INSERT INTO payroll_external_hours_workers (push_id, company_id, worker_ref, worker_name, payroll_code, employee_id, status, reason,
-        ordinary_hours, overtime_hours, sunday_hours, public_holiday_hours, leave_hours, sick_hours, unpaid_hours, held_lines)
+        ordinary_hours, overtime_hours, sunday_hours, public_holiday_hours, leave_hours, sick_hours, unpaid_hours, held_lines, removed_hours)
       VALUES (${id}::uuid, ${companyId}::uuid, ${w.workerRef}, ${w.workerName}, ${w.payrollCode}, ${w.employeeId}::uuid, ${w.status}, ${w.reason},
         ${hours('ordinary')}, ${hours('overtime')}, ${hours('sunday')}, ${hours('public_holiday')}, ${hours('leave')}, ${hours('sick')}, ${hours('unpaid')},
-        ${JSON.stringify(w.heldLines)}::jsonb)
+        ${JSON.stringify(w.heldLines)}::jsonb, ${w.removedHours})
     `;
   }
   for (const c of args.contributions) {

@@ -7,6 +7,7 @@
  *   unpaid          -> nothing written: FibreFlow already leaves an unauthorised-absence day with no ordinary hours, so the
  *                      hours are simply not paid. A monthly salary cannot be reduced by hours here, so that LINE is held.
  *   leave, sick     -> IsaFlow leave is not written by this path: the LINE is held, the worked hours go through.
+ * A line dated after the employee's last working day is held; earlier ones are sent.
  * A held line is listed with its reason and entered by hand. A held worker (day-paid) gets nothing from this push.
  */
 import type { ContributionKind, ExternalHoursLine, HeldLine, HourTotals, HourType } from './externalHoursTypes';
@@ -15,6 +16,8 @@ import { KNOWN_HOUR_TYPES } from './externalHoursTypes';
 export interface MappingTerms {
   payBasis: 'monthly' | 'hourly' | 'daily';
   ordinarilyWorksSundays: boolean;
+  /** Their last working day ('YYYY-MM-DD'), or null. */
+  endDate: string | null;
 }
 
 /** Hundredths of an hour per pay-run quantity, per pay period (the period key the caller routed each day to). */
@@ -45,7 +48,10 @@ export function holdReasonOf(terms: MappingTerms): string | null {
 }
 
 /** The reason one line is held while the worker's others are sent, or null. */
-function lineHoldReason(hourType: HourType, terms: MappingTerms): string | null {
+function lineHoldReason({ hourType, workDate }: ExternalHoursLine, terms: MappingTerms): string | null {
+  if (terms.endDate !== null && workDate > terms.endDate) {
+    return `Dated after their last working day in IsaFlow (${terms.endDate}): check the date, or enter it by hand if it is owed.`;
+  }
   if (hourType === 'leave') return 'Leave is not sent from FibreFlow: capture it in IsaFlow leave.';
   if (hourType === 'sick') return 'Sick leave is not sent from FibreFlow: capture it in IsaFlow leave.';
   if (hourType === 'unpaid' && terms.payBasis === 'monthly') {
@@ -73,7 +79,7 @@ export function mapWorker(lines: readonly ExternalHoursLine[], terms: MappingTer
   const heldLines: HeldLine[] = [];
   if (held) return { totals, held, heldLines, contributions };
   for (const l of lines) {
-    const reason = lineHoldReason(l.hourType, terms);
+    const reason = lineHoldReason(l, terms);
     if (reason) {
       heldLines.push({ workDate: l.workDate, hourType: l.hourType, hours: l.hours, reason });
       continue;

@@ -20,7 +20,10 @@ interface HeldWorker {
   periodEnd: string;
 }
 
-const TYPE_LABEL: Record<string, string> = { leave: 'leave', sick: 'sick leave', unpaid: 'unpaid' };
+const TYPE_LABEL: Record<string, string> = {
+  ordinary: 'ordinary time', overtime: 'overtime', sunday: 'Sunday work', public_holiday: 'public holiday work',
+  leave: 'leave', sick: 'sick leave', unpaid: 'unpaid time',
+};
 
 export function ExternalHoursBanner({ runId }: { runId: string }) {
   const [held, setHeld] = useState<HeldWorker[]>([]);

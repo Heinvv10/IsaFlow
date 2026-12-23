@@ -182,7 +182,7 @@ describe('held workers', () => {
     expect(await h.links()).toEqual([{ external_ref: 'ff-staff-1', employee_id: state.employee }]);
     await pool.query("UPDATE payroll_employees SET employee_number = 'W301-1B' WHERE id = $1", [state.employee]);
     const data = ok(await post(body([line('2026-11-02', 'ordinary', 9)], 2)));
-    expect(data.workers![0]).toMatchObject({ status: 'held' });
-    expect(await cells()).toEqual([ordinary(8)]);
+    expect(data.workers![0]).toMatchObject({ status: 'sent', reason: null, employeeId: state.employee });
+    expect(await cells()).toEqual([ordinary(9)]);
   });
 });
