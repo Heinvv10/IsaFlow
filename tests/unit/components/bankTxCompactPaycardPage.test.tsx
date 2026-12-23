@@ -50,8 +50,8 @@ beforeEach(() => {
     if (url.includes('/api/accounting/bank-transactions?')) return ok({ transactions: TXS, total: 2 });
     if (url.includes('accounting-settings')) return ok({ value: 'true' });
     if (url.includes('chart-of-accounts')) return ok([{ id: 'gl1', accountCode: '6200', accountName: 'Fuel' }]);
-    if (url.includes('cc_type=cc1')) return ok({ items: [{ id: 'cc1a', code: 'FNOVF', name: 'Velocity North' }] });
-    if (url.includes('cc_type=cc2')) return ok({ items: [{ id: 'cc2a', code: 'PRJ1', name: 'Mamelodi', fnoCode: 'FNOVF' }] });
+    if (url.includes('cc_type=cc1')) return ok({ items: [{ id: 'cc1a', code: 'CC100', name: 'Region North' }] });
+    if (url.includes('cc_type=cc2')) return ok({ items: [{ id: 'cc2a', code: 'PRJ1', name: 'Project Alpha', fnoCode: 'CC100' }] });
     if (url.includes('business-units')) return ok({ items: [{ id: 'bu1', code: 'NOG', name: 'Gauteng' }] });
     if (url.includes('/api/accounting/suppliers')) return ok([]);
     if (url.includes('/api/accounting/customers')) return ok([]);
@@ -107,7 +107,7 @@ describe('saving from the compact view goes through the existing API', () => {
   it('a CC1 and an account change are saved per row, then Accept posts that row with them', async () => {
     render(<BankTransactionsPage />);
     await ready();
-    await pick('Cost centre 1', 'FNOVF Velocity North');
+    await pick('Cost centre 1', 'CC100 Region North');
     await waitFor(() => expect(posted().at(-1)).toEqual({ action: 'save_dimensions', bankTransactionId: 't1', cc1Id: 'cc1a', cc2Id: null, buId: null }));
     await pick('Business unit', 'Gauteng');
     await waitFor(() => expect(posted().at(-1)).toEqual({ action: 'save_dimensions', bankTransactionId: 't1', cc1Id: 'cc1a', cc2Id: null, buId: 'bu1' }));

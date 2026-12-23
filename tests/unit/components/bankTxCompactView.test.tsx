@@ -19,7 +19,7 @@ const cellOf = (el: Element) => el.closest('td')!;
 const props = (compact: boolean) => tableProps({
   compact,
   transactions: [{ ...TXS[0]!, allocationRuleName: 'Fuel rule' }],
-  cc1Options: [{ id: 'x', code: 'FNOVF', name: 'Velocity Fibre Distribution North' }],
+  cc1Options: [{ id: 'x', code: 'CC100', name: 'Northern Region Distribution Centre' }],
   buOptions: [{ id: 'z', name: 'Network Operations Gauteng Region' }],
   rowSelections: { a: { ...SELECTIONS.a!, cc1Id: 'x', buId: 'z' } },
 });
@@ -73,14 +73,14 @@ describe('bank grid: the description gets the width, the dimension columns are n
     render(<BankTxTable {...props(compact)} />);
     const cc1 = combobox('Cost centre 1').closest('[data-dim-cell]')!;
     expect(cc1.className).toContain('lg:w-20');
-    expect(cc1.getAttribute('title')).toBe('FNOVF Velocity Fibre Distribution North');
+    expect(cc1.getAttribute('title')).toBe('CC100 Northern Region Distribution Centre');
     expect(combobox('Business unit').closest('[data-dim-cell]')!.getAttribute('title')).toBe('Network Operations Gauteng Region');
     // Nothing chosen: no tooltip saying "—".
     expect(combobox('Cost centre 2').closest('[data-dim-cell]')!.getAttribute('title')).toBeNull();
   });
 
   it('an allocated row dimension sits in the same narrow box', () => {
-    render(<BankTxTable {...tableProps({ transactions: [{ ...TXS[4]!, cc1Code: 'FNOVF', cc1Name: 'Velocity Fibre' }] })} />);
-    expect(screen.getByText('FNOVF').closest('[data-dim-cell]')!.className).toContain('lg:w-20');
+    render(<BankTxTable {...tableProps({ transactions: [{ ...TXS[4]!, cc1Code: 'CC100', cc1Name: 'Region North' }] })} />);
+    expect(screen.getByText('CC100').closest('[data-dim-cell]')!.className).toContain('lg:w-20');
   });
 });
