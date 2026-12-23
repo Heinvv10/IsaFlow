@@ -31,18 +31,22 @@ export const TRAVEL_EXCESS_CODE = '3722';
 export const OVERTIME_ABOVE_BCEA_THRESHOLD = 'OVERTIME_ABOVE_BCEA_THRESHOLD';
 
 /**
- * BCEA s6(3) earnings thresholds a year, by the date each took effect. UNVERIFIED against the Gazette text (read through
- * secondary sources only): R261 748.45 from 1 April 2025; R269 600.90 from 1 May 2026 (GN 7384, GG 54544, 17 April 2026).
- * The warning is advice, so an unverified figure gives a caution, never a refusal.
+ * BCEA s6(3) earnings thresholds a year, by the date each took effect, checked against the Gazette text. Both notices exclude
+ * employees above the figure from ss9, 10, 11, 12, 14, 15, 16, 17(2) and 18(3) (not s18(2)). "Earnings" is regular annual
+ * remuneration before deductions, without employer contributions, subsistence and transport allowances, achievement awards
+ * and overtime pay. The warnings are advice: a caution, never a refusal.
  */
-const BCEA_THRESHOLDS: ReadonlyArray<{ from: string; annual: number }> = [
-  { from: '2025-04-01', annual: 261_748.45 },
-  { from: '2026-05-01', annual: 269_600.9 },
+const BCEA_THRESHOLDS: ReadonlyArray<{ from: string; annual: number; source: string }> = [
+  { from: '2025-04-01', annual: 261_748.45, source: 'GN R.5970, Government Gazette 52232, 7 March 2025' },
+  { from: '2026-05-01', annual: 269_600.9, source: 'GN 7384, Government Gazette 54544, 17 April 2026' },
 ];
 
-export function bceaThresholdAt(dateIso: string): number | null {
-  return [...BCEA_THRESHOLDS].reverse().find((t) => t.from <= dateIso)?.annual ?? null;
+/** The notice in force on a date: its figure and where it was gazetted; null before the first one held here. */
+export function bceaThresholdNoticeAt(dateIso: string): { annual: number; source: string } | null {
+  return [...BCEA_THRESHOLDS].reverse().find((t) => t.from <= dateIso) ?? null;
 }
+
+export const bceaThresholdAt = (dateIso: string): number | null => bceaThresholdNoticeAt(dateIso)?.annual ?? null;
 
 const cents = (n: number) => Math.round(n * 100);
 // A public holiday row (payrollHolidayPay) carries a multiplier too, but is not overtime at a multiplier.
@@ -123,12 +127,12 @@ export function regularAnnualEarnings(components: EmployeeComponent[], periodsIn
  */
 export function overtimeThresholdWarnings(components: EmployeeComponent[], periodEndIso: string, periodsInYear: number): ValidationResult[] {
   const overtime = components.filter(isOvertime);
-  const threshold = bceaThresholdAt(periodEndIso);
-  if (overtime.length === 0 || threshold == null) return [];
+  const notice = bceaThresholdNoticeAt(periodEndIso);
+  if (overtime.length === 0 || notice == null) return [];
   const annual = regularAnnualEarnings(components, periodsInYear);
-  if (annual <= threshold) return [];
+  if (annual <= notice.annual) return [];
   return [{ code: OVERTIME_ABOVE_BCEA_THRESHOLD, severity: 'warning',
     message: `Overtime is paid at ${overtime.map((c) => `${c.rateMultiplier}x`).join(' and ')}, but this employee earns about ${formatMoney(annual)} a year, `
-      + `above the BCEA earnings threshold of ${formatMoney(threshold)} (s6(3) determination; figure not verified against the Gazette). `
+      + `above the BCEA earnings threshold of ${formatMoney(notice.annual)} (${notice.source}). `
       + 'The BCEA overtime rates do not bind above it: pay a multiplier only if the contract says so.' }];
 }

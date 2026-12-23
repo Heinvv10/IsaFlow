@@ -8,9 +8,9 @@
  * A salary already pays (a) on an ordinary day, so what is added on top is:
  *   - an ordinary day: the greater of one ordinary day and the hours worked;
  *   - any other day:   one ordinary day plus the hours worked.
- * Above the s6(3) earnings threshold s18(3) does not apply (GN R.5970, Government Gazette 52232, 7 March 2025: excluded
- * from sections 9, 10, 11, 12, 14, 15, 16, 17(2) and 18(3)); s18(2) still does. That is warned, never refused
- * (payrollHolidayLine).
+ * Above the s6(3) earnings threshold s18(3) does not apply (GN 7384, Government Gazette 54544, 17 April 2026, and before it
+ * GN R.5970, Government Gazette 52232, 7 March 2025: excluded from sections 9, 10, 11, 12, 14, 15, 16, 17(2) and 18(3));
+ * s18(2) still does. That is warned, never refused (payrollHolidayLine).
  */
 import { saPublicHolidays } from '@/lib/saPublicHolidays';
 

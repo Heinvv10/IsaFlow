@@ -5,7 +5,7 @@
 import { formatMoney } from '@/lib/money/formatMoney';
 import { formatDisplayDate } from '@/utils/dateFormat';
 import { publicHolidaysBetween } from './payrollHolidayPay';
-import { bceaThresholdAt, regularAnnualEarnings } from './payrollRunInputUnits';
+import { bceaThresholdNoticeAt, regularAnnualEarnings } from './payrollRunInputUnits';
 import type { EmployeeComponent, ValidationResult } from './payrollTypes';
 
 export const HOLIDAY_ABOVE_BCEA_THRESHOLD = 'HOLIDAY_ABOVE_BCEA_THRESHOLD';
@@ -28,12 +28,12 @@ export function holidayLineWarnings({ components, payBasis, start, end, periodsI
       message: `Hours at 2x are captured and this period has a public holiday (${holidays.map((d) => formatDisplayDate(d)).join(', ')}). `
         + '2x is for Sunday work. Work on a public holiday belongs under Public holiday work: the salary already pays the day, so 2x on top pays it three times.' });
   }
-  const threshold = bceaThresholdAt(end);
+  const notice = bceaThresholdNoticeAt(end);
   const annual = regularAnnualEarnings(components, periodsInYear);
-  if (threshold != null && annual > threshold && components.some((c) => c.holiday && !c.holiday.ordinaryDay)) {
+  if (notice != null && annual > notice.annual && components.some((c) => c.holiday && !c.holiday.ordinaryDay)) {
     out.push({ code: HOLIDAY_ABOVE_BCEA_THRESHOLD, severity: 'warning',
       message: `Public holiday pay is captured for a day this employee does not ordinarily work, and they earn about ${formatMoney(annual)} a year, above the `
-        + `BCEA earnings threshold of ${formatMoney(threshold)}. BCEA s18(3) does not apply above it: pay this only if the contract or policy says so.` });
+        + `BCEA earnings threshold of ${formatMoney(notice.annual)} (${notice.source}). BCEA s18(3) does not apply above it: pay this only if the contract or policy says so.` });
   }
   return out;
 }
