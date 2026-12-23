@@ -90,7 +90,7 @@ describe('the link no longer holds: held, and the earlier hours come off the dra
     await pool.query(`UPDATE payroll_employees SET id_number = '9001015009086' WHERE id = $1`, [state.employee]);
     const data = ok(await post(body([line('2026-11-02', 'ordinary', 8, id)], 2)));
     expect(data).toMatchObject({ sent: 0, held: 1 });
-    expect(reasonOf(data)).toMatch(/ID number/);
+    expect(reasonOf(data)).toMatch(/passport number/);
     expect(reasonOf(data)).toContain(removed('8.00'));
     expect(await cells()).toEqual([]);
     expect((await banner())[0]!.reason).toContain(removed('8.00'));

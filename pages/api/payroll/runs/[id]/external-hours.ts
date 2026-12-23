@@ -3,7 +3,8 @@
  * reason (#1662 Phase 1, plan ruling 6), and how many written lines rest on the company schedule: the draft run's banner. Payroll detail (names and reasons) for the roles that may
  * see per-employee pay, as the run's own inputs.
  *
- * POST { workerRef, employeeNumber } — link again a held FibreFlow worker whose stored link is gone (externalHoursRelink).
+ * POST { workerRef, employeeNumber, confirmed?, reason? } — link again a held FibreFlow worker whose stored link is gone
+ * (externalHoursRelink). `linked: false` asks for the confirmation and reason: no ID or passport number could be compared.
  */
 import type { NextApiResponse } from 'next';
 import { withErrorHandler } from '@/lib/api-error-handler';
@@ -27,13 +28,15 @@ async function handler(req: AuthenticatedNextApiRequest, res: NextApiResponse): 
   if (!hours) return apiResponse.notFound(res, 'PayrollRun', id);
   if (req.method === 'GET') return apiResponse.success(res, hours);
 
-  const { workerRef, employeeNumber } = (req.body ?? {}) as Record<string, unknown>;
+  const { workerRef, employeeNumber, confirmed, reason } = (req.body ?? {}) as Record<string, unknown>;
   if (typeof workerRef !== 'string' || !/^[A-Za-z0-9:._-]{1,64}$/.test(workerRef)) return apiResponse.badRequest(res, 'workerRef is required');
   const number = typeof employeeNumber === 'string' ? employeeNumber.trim() : '';
   if (number.length === 0 || number.length > 20) return apiResponse.badRequest(res, 'employeeNumber is required');
+  const why = typeof reason === 'string' ? reason.trim() : '';
+  if (why.length > 300) return apiResponse.badRequest(res, 'Keep the reason under 300 characters');
   try {
     const actor = { userId: req.user.id, userEmail: req.user.email, channel: 'rest' } as const;
-    return apiResponse.success(res, await linkAgain(companyId, { workerRef, employeeNumber: number }, actor));
+    return apiResponse.success(res, await linkAgain(companyId, { workerRef, employeeNumber: number, confirmed: confirmed === true, reason: why }, actor));
   } catch (err) {
     if (respondIfLockTimeout(res, err)) return;
     if (!(err instanceof ExternalLinkRefused)) throw err;

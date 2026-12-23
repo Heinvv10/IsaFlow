@@ -9,6 +9,7 @@ import { sql } from '@/lib/neon';
 import type { DbRow } from '@/lib/neon';
 import { fmtDate } from '@/lib/fmtDate';
 import { withHolidayProposals, type ProposedLine } from './externalHoursProposal';
+import { uncheckedWorkersOf, type UncheckedWorker } from './externalHoursUnchecked';
 import { EXTERNAL_HOURS_SOURCE, type HeldLine } from './externalHoursTypes';
 
 export interface HeldWorker {
@@ -32,6 +33,8 @@ export interface RunHeldHours {
   held: HeldWorker[];
   onCompanySchedule: { workers: number; lines: number };
   assumedFullTime: { workerRef: string; workerName: string; payrollCode: string | null; employeeId: string | null; lines: number }[];
+  /** Linked again with no number to compare, and no push since has had one that agrees. */
+  idNotChecked: UncheckedWorker[];
 }
 
 /** null: no such run in this company. */
@@ -42,7 +45,7 @@ export async function heldWorkersForRun(companyId: string, runId: string): Promi
   `) as DbRow[];
   const run = runs[0];
   if (!run) return null;
-  if (run.run_kind !== 'regular') return { held: [], onCompanySchedule: { workers: 0, lines: 0 }, assumedFullTime: [] };
+  if (run.run_kind !== 'regular') return { held: [], onCompanySchedule: { workers: 0, lines: 0 }, assumedFullTime: [], idNotChecked: [] };
   const rows = (await sql`
     WITH latest AS (
       SELECT DISTINCT ON (external_lock_id) id, external_lock_id, version, period_start, period_end, created_at
@@ -94,5 +97,6 @@ export async function heldWorkersForRun(companyId: string, runId: string): Promi
       lines: onSchedule.reduce((total, r) => total + Number(r.company_schedule_lines), 0),
     },
     assumedFullTime: [...fullTime.values()],
+    idNotChecked: await uncheckedWorkersOf(companyId, run),
   };
 }

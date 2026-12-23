@@ -36,6 +36,15 @@ describe('pay run grid: staff treated as full-time', () => {
     expect(within(rowOf('Riaan Smit')).queryByTitle('Treated as full-time: no weekly hours')).toBeNull();
   });
 
+  it('marks the row of an employee linked with no ID check', async () => {
+    serve(() => { throw new Error('nothing is saved here'); }, { run, externalHours: {
+      held: [], idNotChecked: [{ workerRef: 'ff-1', workerName: 'Riaan', employeeId: 'e-1', employeeNumber: 'E001' }],
+    } });
+    render(<PayrollRunDetailPage />);
+    await waitFor(() => expect(within(rowOf('Riaan Smit')).getByText('ID not checked')).toBeTruthy());
+    expect(within(rowOf('Thandi Nkosi')).queryByText('ID not checked')).toBeNull();
+  });
+
   it('marks nothing when nobody is taken as full-time', async () => {
     serve(() => { throw new Error('nothing is saved here'); }, { run, externalHours: { held: [], assumedFullTime: [] } });
     render(<PayrollRunDetailPage />);

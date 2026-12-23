@@ -5,6 +5,7 @@
  * a 4xx. The sha256 is of the parsed push in a fixed order, so a retry of the same lock version matches whatever
  * order FibreFlow sends its lines in.
  */
+import { normaliseIdentity } from './externalHoursIdentity';
 import { createHash } from 'crypto';
 import {
   ExternalHoursRefused, KNOWN_HOUR_TYPES, ORDINARY_DAY_ANSWERS, UNMAPPED_HOUR_TYPE_REASON,
@@ -16,7 +17,8 @@ const MAX_PERIOD_DAYS = 31;
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const REF_RE = /^[A-Za-z0-9:._-]{1,100}$/;
 const WORKER_REF_RE = /^[A-Za-z0-9:._-]{1,64}$/;
-const ID_NUMBER_RE = /^\d{13}$/;
+/** An ID number (13 digits) or a passport number, once spaces and case are taken out. */
+const ID_NUMBER_RE = /^[A-Z0-9-]{5,30}$/;
 const CONTROL_RE = /[\u0000-\u001F\u007F-\u009F]/;
 const BODY_KEYS = ['company_id', 'ff_week_lock_id', 'version', 'period_start', 'period_end', 'lines'];
 const LINE_KEYS = ['worker_ref', 'worker_name', 'payroll_code', 'id_number', 'work_date', 'hour_type', 'hours'];
@@ -122,8 +124,10 @@ export function parseExternalHoursPush(body: unknown): ExternalHoursPush {
     const workerRef = raw.worker_ref;
     const workerName = text(raw.worker_name, `${at}: worker_name`, 200);
     const payrollCode = optionalText(raw.payroll_code, `${at}: payroll_code`, 20);
-    const idNumber = raw.id_number === null || raw.id_number === '' ? null : String(raw.id_number);
-    if (idNumber !== null && (typeof raw.id_number !== 'string' || !ID_NUMBER_RE.test(idNumber))) throw invalid(`${at}: id_number must be 13 digits, or null`);
+    const idNumber = raw.id_number === null || raw.id_number === '' ? null : normaliseIdentity(raw.id_number);
+    if (raw.id_number !== null && raw.id_number !== '' && (typeof raw.id_number !== 'string' || idNumber === null || !ID_NUMBER_RE.test(idNumber))) {
+      throw invalid(`${at}: id_number must be an ID or passport number (5 to 30 letters and digits), or null`);
+    }
     const workDate = isoDate(raw.work_date, `${at}: work_date`);
     if (workDate < periodStart || workDate > periodEnd) throw invalid(`${at}: work_date ${workDate} is outside ${periodStart} to ${periodEnd}`);
     const where = `${at} (${workerName}, ${workDate})`;

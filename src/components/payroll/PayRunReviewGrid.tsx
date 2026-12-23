@@ -11,6 +11,7 @@
  *
  * Up, Down and Enter move along the column to the next row that has a cell, Tab along the row.
  */
+import type { RunRowMarks } from '@/components/payroll/ExternalHoursBanner';
 import { useEffect, useState, type KeyboardEvent } from 'react';
 import Link from 'next/link';
 import { AutosaveStatus } from '@/components/ui/AutosaveStatus';
@@ -40,7 +41,7 @@ interface Props {
   /** "How was this calculated?" on each statutory cell (EX-core). */
   onExplain?: OnExplain;
   /** Employees treated as full-time for want of weekly hours: their rows are marked (#1662). */
-  fullTimeAssumed?: ReadonlySet<string>;
+  marks?: RunRowMarks;
 }
 
 type Column = 'earning' | 'deduction';
@@ -87,7 +88,7 @@ function ComponentPicker({ column, options, value, onChange }: {
 const hasOvertimeOrCommission = (earnings: RunInputComponent[]) =>
   earnings.some((c) => c.sarsSourceCode === '3606' || c.sarsSourceCode === '3607');
 
-export function PayRunReviewGrid({ runId, lines, inputs, saves, resets, commit, commitHours, commitUnits, commitHoliday, refuse, forgetRefused, onPayslip, onExplain, fullTimeAssumed }: Props) {
+export function PayRunReviewGrid({ runId, lines, inputs, saves, resets, commit, commitHours, commitUnits, commitHoliday, refuse, forgetRefused, onPayslip, onExplain, marks }: Props) {
   const earnings = inputs.components.filter((c) => c.componentType === 'earning');
   const deductions = inputs.components.filter((c) => c.componentType === 'deduction');
   const [pickedEarning, setEarningId] = useState('');
@@ -226,7 +227,7 @@ export function PayRunReviewGrid({ runId, lines, inputs, saves, resets, commit, 
           earning: { head: COLUMN_LABEL.earning, cell: cell('earning', earningId) },
           deduction: deductions.length > 0 ? { head: COLUMN_LABEL.deduction, cell: cell('deduction', deductionId) } : undefined,
           statusCell: save,
-        }} onPayslip={onPayslip} onExplain={onExplain} fullTimeAssumed={fullTimeAssumed} />
+        }} onPayslip={onPayslip} onExplain={onExplain} marks={marks} />
       </div>
     </>
   );

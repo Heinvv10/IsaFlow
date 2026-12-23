@@ -110,8 +110,9 @@ export interface StoredWorker extends WorkerResult {
   onCompanySchedule: number;
   /** Written lines that rest on full-time assumed for want of weekly hours. */
   onAssumedFullTime: number;
-  /** sha256 of the ID number FibreFlow sent, for "link again"; null when it sent none. */
-  idNumberSha256: string | null;
+  /** What comparing the sent ID or passport number gave (externalHoursMatch), for "link again". */
+  idKind: 'id' | 'passport' | null;
+  idMatches: string[];
 }
 
 /** What this push leaves on a cell; `carried` when it is the previous version's, kept because it could not be taken back. */
@@ -136,11 +137,11 @@ export async function insertPush(args: {
       INSERT INTO payroll_external_hours_workers (push_id, company_id, worker_ref, worker_name, payroll_code, employee_id, status, reason,
         ordinary_hours, overtime_hours, sunday_hours, public_holiday_hours, leave_hours, sick_hours, unpaid_hours, public_holiday_off_hours, held_lines,
         removed_hours, removed_days, company_schedule_lines,
-        full_time_assumed_lines, id_number_sha256)
+        full_time_assumed_lines, id_kind, id_matches)
       VALUES (${id}::uuid, ${companyId}::uuid, ${w.workerRef}, ${w.workerName}, ${w.payrollCode}, ${w.employeeId}::uuid, ${w.status}, ${w.reason},
         ${hours('ordinary')}, ${hours('overtime')}, ${hours('sunday')}, ${hours('public_holiday')}, ${hours('leave')}, ${hours('sick')}, ${hours('unpaid')},
         ${hours('public_holiday_off')}, ${JSON.stringify(w.heldLines)}::jsonb, ${w.removedHours}, ${w.removedDays}, ${w.onCompanySchedule},
-        ${w.onAssumedFullTime}, ${w.idNumberSha256})
+        ${w.onAssumedFullTime}, ${w.idKind}, ${w.idMatches}::uuid[])
     `;
   }
   for (const c of args.contributions) {

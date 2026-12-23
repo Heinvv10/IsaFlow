@@ -147,7 +147,7 @@ describe('held workers', () => {
     // ff-5 reaches the same employee as ff-staff-1: both are held rather than paying one person twice.
     expect(data).toMatchObject({ sent: 0, held: 5 });
     const reasons = Object.fromEntries(data.workers!.map((w) => [w.workerRef, String(w.reason)]));
-    expect(reasons['ff-2']).toMatch(/ID number/i);
+    expect(reasons['ff-2']).toMatch(/passport number/i);
     expect(reasons['ff-3']).toMatch(/payroll code/i);
     expect(reasons['ff-4']).toMatch(/ZZ-9/);
     expect(reasons['ff-staff-1']).toMatch(/Two FibreFlow workers/);

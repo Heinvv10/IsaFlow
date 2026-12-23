@@ -3,8 +3,8 @@
  * each worker by name and payroll code, with why none of their hours were sent or which lines were not, so payroll enters
  * them by hand or fixes the cause and FibreFlow locks the week again. It also says how many written lines assumed the company
  * schedule for shift or flexible staff, and names the permanent staff taken as full-time for want of weekly hours, so payroll
- * checks them. Nothing renders when there is none of these. `onFullTime` tells the page which of the run's employees those
- * are, so the grid marks their rows.
+ * checks them, and the workers linked again with no ID check. Nothing renders when there is none of these. `onMarks` tells
+ * the page which of the run's employees are taken as full-time or not ID-checked, so the grid marks their rows.
  */
 import { useCallback, useEffect, useState } from 'react';
 import { AlertTriangle } from 'lucide-react';
@@ -28,8 +28,10 @@ interface HeldWorker {
 
 interface FullTimeAssumed { workerRef: string; workerName: string; payrollCode: string | null; employeeId: string | null; lines: number }
 
-/** The employees of one run treated as full-time for want of weekly hours. */
-export interface RunFullTime { runId: string; employeeIds: ReadonlySet<string> }
+interface Unchecked { workerRef: string; workerName: string; employeeId: string; employeeNumber: string }
+
+/** The employees of one run treated as full-time for want of weekly hours, and those linked with no ID check. */
+export interface RunRowMarks { runId: string; fullTime: ReadonlySet<string>; idNotChecked: ReadonlySet<string> }
 
 const TYPE_LABEL: Record<string, string> = {
   ordinary: 'ordinary time', overtime: 'overtime', sunday: 'Sunday work', public_holiday: 'public holiday work',
@@ -37,27 +39,30 @@ const TYPE_LABEL: Record<string, string> = {
   leave: 'leave', sick: 'sick leave', unpaid: 'unpaid time',
 };
 
-export function ExternalHoursBanner({ runId, onFullTime }: { runId: string; onFullTime?: (found: RunFullTime) => void }) {
+export function ExternalHoursBanner({ runId, onMarks }: { runId: string; onMarks?: (found: RunRowMarks) => void }) {
   const [held, setHeld] = useState<HeldWorker[]>([]);
   const [error, setError] = useState('');
   const [assumed, setAssumed] = useState({ workers: 0, lines: 0 });
   const [notice, setNotice] = useState('');
   const [fullTime, setFullTime] = useState<FullTimeAssumed[]>([]);
+  const [unchecked, setUnchecked] = useState<Unchecked[]>([]);
 
   const load = useCallback(async () => {
     try {
       const data = (await apiJson(`/api/payroll/runs/${runId}/external-hours`, undefined, 'Could not load the FibreFlow hours held back')) as
-        { held?: HeldWorker[]; onCompanySchedule?: { workers: number; lines: number }; assumedFullTime?: FullTimeAssumed[] };
+        { held?: HeldWorker[]; onCompanySchedule?: { workers: number; lines: number }; assumedFullTime?: FullTimeAssumed[]; idNotChecked?: Unchecked[] };
       setHeld(Array.isArray(data?.held) ? data.held : []);
       setAssumed(data?.onCompanySchedule ?? { workers: 0, lines: 0 });
       const found = Array.isArray(data?.assumedFullTime) ? data.assumedFullTime : [];
       setFullTime(found);
-      onFullTime?.({ runId, employeeIds: new Set(found.flatMap((w) => (w.employeeId ? [w.employeeId] : []))) });
+      const notChecked = Array.isArray(data?.idNotChecked) ? data.idNotChecked : [];
+      setUnchecked(notChecked);
+      onMarks?.({ runId, fullTime: new Set(found.flatMap((w) => (w.employeeId ? [w.employeeId] : []))), idNotChecked: new Set(notChecked.map((w) => w.employeeId)) });
       setError('');
     } catch (err) {
       setError(apiErrorMessage(err, 'Could not load the FibreFlow hours held back'));
     }
-  }, [runId, onFullTime]);
+  }, [runId, onMarks]);
   useEffect(() => { void load(); }, [load]);
 
   const schedule = assumed.lines > 0 && (
@@ -73,10 +78,16 @@ export function ExternalHoursBanner({ runId, onFullTime }: { runId: string; onFu
       {' '}Check before approving.
     </p>
   );
+  const uncheckedNote = unchecked.length > 0 && (
+    <p className="text-sm text-[var(--ff-text-primary)]">
+      Linked without an ID check: {unchecked.map((w) => `${w.workerName} (employee ${w.employeeNumber})`).join('; ')}. Check it is the right person
+      before approving. This stays until FibreFlow sends a number that agrees.
+    </p>
+  );
   if (held.length === 0) {
     if (error) return <p role="alert" className="text-sm text-red-700 dark:text-red-400">{error}</p>;
-    if (!schedule && !fullTimeNote) return null;
-    return <section aria-label="FibreFlow hours to check" className="rounded-lg border border-amber-500/40 bg-amber-500/5 p-4 space-y-2">{schedule}{fullTimeNote}</section>;
+    if (!schedule && !fullTimeNote && !uncheckedNote) return null;
+    return <section aria-label="FibreFlow hours to check" className="rounded-lg border border-amber-500/40 bg-amber-500/5 p-4 space-y-2">{uncheckedNote}{schedule}{fullTimeNote}</section>;
   }
   return (
     <section aria-label="FibreFlow hours held back" className="rounded-lg border border-amber-500/40 bg-amber-500/5 p-4 space-y-3">
@@ -115,6 +126,7 @@ export function ExternalHoursBanner({ runId, onFullTime }: { runId: string; onFu
           </li>
         ))}
       </ul>
+      {uncheckedNote}
       {schedule}
       {notice && <p role="status" className="text-sm text-[var(--ff-text-primary)]">{notice}</p>}
       {fullTimeNote}

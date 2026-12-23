@@ -1,14 +1,15 @@
 /**
  * FibreFlow worker -> IsaFlow employee (Hein's plan ruling 6). The link is stored once matched and then wins: a changed
  * payroll code does not move or hold the worker. Without one, FF's payroll_code must equal the employee_number exactly
- * (trimmed, case kept: numbers are unique per company, so no fuzzy match can pick one of two). The ID numbers must agree,
- * where both are given, at EVERY push. A link that was stored and is gone is not matched again by code; two workers of one
+ * (trimmed, case kept: numbers are unique per company, so no fuzzy match can pick one of two). The ID or passport numbers
+ * must agree, where both are given, at EVERY push (spaces and case apart; externalHoursIdentity). A link that was stored and is gone is not matched again by code; two workers of one
  * week reaching one employee are both held. Nothing is matched by name. A worker that cannot be matched is held with the
  * reason, never dropped. Reads only: the new links are written by storeLinks, after every whole-push refusal.
  */
 import { sql } from '@/lib/neon';
 import type { DbRow } from '@/lib/neon';
 import { fmtDate } from '@/lib/fmtDate';
+import { compareIdentity, identitiesOf, identityKind, type IdentityKind } from './externalHoursIdentity';
 import { EXTERNAL_HOURS_SOURCE } from './externalHoursTypes';
 
 export interface WorkerIdentity { workerRef: string; workerName: string; payrollCode: string | null; idNumber: string | null }
@@ -17,7 +18,6 @@ export interface MatchedEmployee {
   id: string;
   employeeNumber: string;
   name: string;
-  idNumber: string | null;
   payBasis: 'monthly' | 'hourly' | 'daily';
   payFrequency: 'monthly' | 'fortnightly' | 'weekly';
   ordinarilyWorksSundays: boolean;
@@ -33,12 +33,14 @@ export interface MatchOutcome {
   held: string | null;
   /** True when this push matched the worker for the first time: storeLinks writes the link. */
   newLink: boolean;
+  /** What comparing the sent number gave, all that is kept of it: its kind, and the company's employees who have it. */
+  idKind: IdentityKind | null;
+  idMatches: string[];
 }
 
 function employeeOf(r: DbRow): MatchedEmployee {
   return {
     id: String(r.id), employeeNumber: String(r.employee_number), name: `${r.first_name} ${r.last_name}`.trim(),
-    idNumber: r.id_number == null || String(r.id_number).trim() === '' ? null : String(r.id_number).trim(),
     payBasis: r.pay_basis as MatchedEmployee['payBasis'], payFrequency: r.pay_frequency as MatchedEmployee['payFrequency'],
     ordinarilyWorksSundays: r.ordinarily_works_sundays === true,
     startDate: r.start_date == null ? null : fmtDate(r.start_date as Date | string),
@@ -70,7 +72,7 @@ export async function matchWorkers(companyId: string, workers: readonly WorkerId
   const linkedTo = new Map(links.map((l) => [String(l.external_ref), String(l.employee_id)]));
   const rows = (await sql`
     SELECT e.id::text AS id, e.employee_number, e.first_name, e.last_name, e.id_number, e.pay_basis, e.pay_frequency,
-           e.ordinarily_works_sundays, e.start_date, e.hours_per_day, e.end_date,
+           e.ordinarily_works_sundays, e.passport_number, e.start_date, e.hours_per_day, e.end_date,
            (SELECT l.external_ref FROM payroll_external_employee_links l
              WHERE l.company_id = e.company_id AND l.source = ${EXTERNAL_HOURS_SOURCE} AND l.employee_id = e.id) AS linked_ref
       FROM payroll_employees e
@@ -90,8 +92,18 @@ export async function matchWorkers(companyId: string, workers: readonly WorkerId
     if (id) count.set(String(id), (count.get(String(id)) ?? 0) + 1);
   }
 
+  const holders = workers.some((w) => w.idNumber !== null) ? (await sql`
+    SELECT id::text AS id, id_number, passport_number FROM payroll_employees
+     WHERE company_id = ${companyId}::uuid AND (id_number IS NOT NULL OR passport_number IS NOT NULL)
+  `) as DbRow[] : [];
+
   return workers.map((worker): MatchOutcome => {
-    const hold = (held: string): MatchOutcome => ({ worker, employee: null, held, newLink: false });
+    const sent = worker.idNumber;
+    const compared = {
+      idKind: sent === null ? null : identityKind(sent),
+      idMatches: sent === null ? [] : holders.filter((e) => identitiesOf(e).includes(sent)).map((e) => String(e.id)),
+    };
+    const hold = (held: string): MatchOutcome => ({ worker, employee: null, held, newLink: false, ...compared });
     const reached = reachOf(worker);
     if (reached && (count.get(String(reached)) ?? 0) > 1) {
       return hold(`Two FibreFlow workers in this week reach IsaFlow employee ${String(byId.get(String(reached))?.employee_number ?? '')}.`);
@@ -111,10 +123,10 @@ export async function matchWorkers(companyId: string, workers: readonly WorkerId
       }
     }
     const employee = employeeOf(row);
-    if (worker.idNumber !== null && employee.idNumber !== null && worker.idNumber !== employee.idNumber) {
-      return hold(`The ID number in FibreFlow does not match IsaFlow employee ${employee.employeeNumber}'s.`);
+    if (compareIdentity(sent, row) === 'differs') {
+      return hold(`The ID or passport number in FibreFlow does not match IsaFlow employee ${employee.employeeNumber}'s.`);
     }
-    return { worker, employee, held: null, newLink: !linked };
+    return { worker, employee, held: null, newLink: !linked, ...compared };
   });
 }
 
