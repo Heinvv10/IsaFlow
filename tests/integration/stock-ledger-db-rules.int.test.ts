@@ -1,5 +1,5 @@
 /**
- * What migration 1069 holds in the database whatever wrote the row (Phase C1 slice 1), real PostgreSQL, as app_user: a receipt is not
+ * What migration 1070 holds in the database whatever wrote the row (Phase C1 slice 1), real PostgreSQL, as app_user: a receipt is not
  * cancelled while its stock is on hand (the previous release would do that after a code-only rollback), a reversal is of the opposite
  * type, no item row lies in the future, no tracked item goes below zero, and a data-only restore still loads.
  * Fixture route: isaflow_schema_fixture (assertDisposable). Never skips.

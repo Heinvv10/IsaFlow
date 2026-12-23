@@ -1,5 +1,5 @@
 /**
- * Stock ledger suites (Phase C1, migration 1069): tracked items on a purchase order, movements through the ledger service as a real
+ * Stock ledger suites (Phase C1, migration 1070): tracked items on a purchase order, movements through the ledger service as a real
  * request writes them (one app_user transaction), and what the tables then hold. Disposable databases only.
  */
 import type { Pool } from 'pg';

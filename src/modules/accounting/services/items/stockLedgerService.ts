@@ -1,6 +1,6 @@
 /**
  * The stock ledger: the ONE writer of an item's `stock_movements` rows and of `items.current_qty` for a tracked item (Phase C1,
- * quantities only, posts nothing; rules in docs/design/items-inventory-po-mcp.md "Phase C ruling and split", schema in migration 1069).
+ * quantities only, posts nothing; rules in docs/design/items-inventory-po-mcp.md "Phase C ruling and split", schema in migration 1070).
  *
  * Two steps, because withAuth commits a 4xx, so every refusal must come before the caller's first write:
  *   1. `prepareStock` / `prepareStockReversal`: lock the item rows FOR NO KEY UPDATE in id order (5 s row-lock budget), then judge. Writes
@@ -26,7 +26,7 @@ export { StockLedgerError } from './stockLedgerErrors';
 const INBOUND = [...INBOUND_MOVEMENT_TYPES] as string[];
 const OUTBOUND = [...OUTBOUND_MOVEMENT_TYPES] as string[];
 
-/** The type that takes each ledger type back. Migration 1069's `reverses_movement_type` is the same map turned round. */
+/** The type that takes each ledger type back. Migration 1070's `reverses_movement_type` is the same map turned round. */
 export const REVERSAL_OF: Record<string, string> = {
   grn: 'grn_reversal', issue: 'issue_reversal', adjustment_in: 'adjustment_out', adjustment_out: 'adjustment_in',
   transfer_in: 'transfer_out', transfer_out: 'transfer_in',
@@ -71,7 +71,7 @@ export interface LockedItem { id: string; code: string; tracked: boolean; delete
  *
  * FOR NO KEY UPDATE, not FOR UPDATE: a document line naming an item holds its row FOR KEY SHARE through the foreign key, which only
  * FOR UPDATE conflicts with, and a line naming the same items in the other order would then deadlock with a receipt. For the same
- * reason the ledger's UPDATE of items sets current_qty alone, and the triggers on items are AFTER triggers (migration 1069).
+ * reason the ledger's UPDATE of items sets current_qty alone, and the triggers on items are AFTER triggers (migration 1070).
  */
 export async function lockStockItems(
   companyId: string, itemIds: readonly string[], opts: { trackedOnly: boolean; deadline?: number },

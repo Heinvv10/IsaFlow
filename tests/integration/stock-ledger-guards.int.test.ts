@@ -1,5 +1,5 @@
 /**
- * The stock ledger's rules in the service and in the database (Phase C1 slice 1, migration 1069; docs/design/items-inventory-po-mcp.md
+ * The stock ledger's rules in the service and in the database (Phase C1 slice 1, migration 1070; docs/design/items-inventory-po-mcp.md
  * rules 1-3, 7-9), real PostgreSQL, as app_user: never negative on the day or later, one line one movement, tenant isolation, append-only
  * rows, no cost. What the item master may no longer do: stock-ledger-item-master.int.test.ts. Fixture route: isaflow_schema_fixture (assertDisposable). Never skips.
  */
@@ -14,7 +14,7 @@ import { dropStock, move, movementsOf, moves, onHand, seedStockItem, seedWarehou
 import { prepareStock, prepareStockReversal, writeStock } from '@/modules/accounting/services/items/stockLedgerService';
 
 assertDisposable();
-const MIGRATION = readFileSync('scripts/migrations/sql/1069_stock_ledger_item_rows.sql', 'utf8');
+const MIGRATION = readFileSync('scripts/migrations/sql/1070_stock_ledger_item_rows.sql', 'utf8');
 const pool = new Pool({ connectionString: process.env.DATABASE_URL, max: 10 });
 let f: BillFixture;
 let g: BillFixture;
@@ -180,7 +180,7 @@ describe('the database refuses, as app_user', () => {
   });
 });
 
-describe('migration 1069', () => {
+describe('migration 1070', () => {
   it('is idempotent on a database with item rows, and folds two defaults of a company into the oldest', async () => {
     await move(pool, f, [inn(5, '2026-06-01')]);
     const c = await pool.connect();

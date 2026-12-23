@@ -1,4 +1,4 @@
--- 1069: Stock ledger on items, Phase C1 slice 1: quantities only, posts nothing (docs/design/items-inventory-po-mcp.md, "Phase C
+-- 1070: Stock ledger on items, Phase C1 slice 1: quantities only, posts nothing (docs/design/items-inventory-po-mcp.md, "Phase C
 -- ruling and split").
 --
 -- WHAT.
@@ -162,9 +162,9 @@ ALTER TABLE public.stock_movements ALTER COLUMN quantity TYPE NUMERIC(19,4);
 DROP TRIGGER IF EXISTS items_current_qty_is_stock ON public.items;
 ALTER TABLE public.items ALTER COLUMN current_qty TYPE NUMERIC(19,4);
 
-COMMENT ON COLUMN public.stock_movements.movement_date IS '1069: the day the stock moved. Set on every item row; NULL on legacy product rows.';
+COMMENT ON COLUMN public.stock_movements.movement_date IS '1070: the day the stock moved. Set on every item row; NULL on legacy product rows.';
 COMMENT ON COLUMN public.items.current_qty IS
-  '1069: for an inventory_tracked item, a cache of the signed sum of its stock_movements item rows, written only by stockLedgerService.';
+  '1070: for an inventory_tracked item, a cache of the signed sum of its stock_movements item rows, written only by stockLedgerService.';
 
 -- ── stock_movements: what a row may be ───────────────────────────────────────────────────────────────────────────
 ALTER TABLE public.stock_movements DROP CONSTRAINT IF EXISTS stock_movements_movement_type_check;
@@ -234,7 +234,7 @@ BEGIN
                   AND NOT EXISTS (SELECT 1 FROM public.warehouses w WHERE w.id = sm.warehouse_id AND w.company_id = sm.company_id)) THEN
     ALTER TABLE public.stock_movements VALIDATE CONSTRAINT stock_movements_company_warehouse_fkey;
   ELSE
-    RAISE NOTICE '1069: stock_movements has row(s) naming a warehouse that is not the company''s; stock_movements_company_warehouse_fkey stays NOT VALID';
+    RAISE NOTICE '1070: stock_movements has row(s) naming a warehouse that is not the company''s; stock_movements_company_warehouse_fkey stays NOT VALID';
   END IF;
 END $$;
 
@@ -265,7 +265,7 @@ BEGIN
   FOREACH r IN ARRAY ARRAY['app_user', 'app_service', 'platform_admin'] LOOP
     CONTINUE WHEN NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = r);
     IF has_table_privilege(r, 'public.stock_movements', 'UPDATE') OR has_table_privilege(r, 'public.stock_movements', 'DELETE') THEN
-      RAISE EXCEPTION '1069: % can still UPDATE or DELETE stock_movements', r;
+      RAISE EXCEPTION '1070: % can still UPDATE or DELETE stock_movements', r;
     END IF;
   END LOOP;
 END $$;
@@ -407,7 +407,7 @@ BEGIN
   ) THEN
     RETURN QUERY SELECT 'receipts_disagree'::text, v_po_status, NULL::text; RETURN;
   END IF;
-  -- 1069: the note's stock goes back with it, never after it (a cancelled note is never cancelled again, so nothing would reverse it later).
+  -- 1070: the note's stock goes back with it, never after it (a cancelled note is never cancelled again, so nothing would reverse it later).
   -- Last, so every refusal above answers as before.
   IF EXISTS (
     SELECT 1 FROM public.stock_movements sm
@@ -459,7 +459,7 @@ BEGIN
   SELECT r.rolname INTO v_owner FROM pg_proc p JOIN pg_roles r ON r.oid = p.proowner
    WHERE p.oid = 'public.goods_received_note_cancel(uuid, text)'::regprocedure AND NOT (r.rolsuper OR r.rolbypassrls);
   IF FOUND THEN
-    RAISE EXCEPTION '1069: % owns goods_received_note_cancel but does not bypass row security, so it could not see a note''s stock movements; give it BYPASSRLS first', v_owner;
+    RAISE EXCEPTION '1070: % owns goods_received_note_cancel but does not bypass row security, so it could not see a note''s stock movements; give it BYPASSRLS first', v_owner;
   END IF;
 END $$;
 

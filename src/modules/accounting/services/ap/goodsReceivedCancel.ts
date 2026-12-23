@@ -24,7 +24,7 @@
  * Stock (Phase C1): the movements the receipt wrote for tracked items are reversed with it, dated as they were. A cancel that would
  * leave an item below zero on that day or a later one (its stock has since been issued) is refused: insufficient_stock, naming the
  * items. A receipt taken before its items were tracked wrote no movement, so its cancel reverses none. The reversal is written BEFORE
- * the function is called, because the function refuses a note whose movements are not reversed (`stock_not_reversed`, migration 1069:
+ * the function is called, because the function refuses a note whose movements are not reversed (`stock_not_reversed`, migration 1070:
  * the previous release does not reverse them); the savepoint undoes it with any later refusal.
  *
  * Locks: the PO row FOR UPDATE -> its po_items FOR UPDATE -> the items it put into stock FOR NO KEY UPDATE -> (in the function) the note FOR UPDATE, every wait under ONE row-lock

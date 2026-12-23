@@ -56,7 +56,7 @@ A GRN does not post to the general ledger. It records quantities only: there is 
 
 Decided: a typed check under a row lock, and the trigger behind it, not a foreign key. Adding the FK means validating whatever production holds (dangling ids are possible after 201) and still would not see the note's status; the trigger judges only rows that become live on a note, so a stored dangling id is untouched until then.
 
-## Stock (Phase C1, migration 1069)
+## Stock (Phase C1, migration 1070)
 
 Applies only to a line whose PO line names an item with `inventory_tracked = true`; quantities only, no cost and no journal. The rules
 are in `items-inventory-po-mcp.md`, "Phase C ruling and split".

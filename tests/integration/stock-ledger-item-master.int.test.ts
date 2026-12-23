@@ -1,5 +1,5 @@
 /**
- * What the item master may do to stock (Phase C1 slice 1, migration 1069; docs/design/items-inventory-po-mcp.md rules 1 and 2), real
+ * What the item master may do to stock (Phase C1 slice 1, migration 1070; docs/design/items-inventory-po-mcp.md rules 1 and 2), real
  * PostgreSQL, as app_user: a tracked item's current_qty is the sum of its movements, tracking stays on once there are any, a merge
  * leaves stock where it is, and no spelling of an item id gets round a guard. Fixture route: isaflow_schema_fixture
  * (assertDisposable). Never skips.
@@ -112,7 +112,7 @@ describe('the item master', () => {
     await move(pool, f, [out(1, '2026-06-02')]);
     const v = await (async () => { const req = await openRequest(pool, f, f.owner); try { return await req.run(() => getStockValuation(f.co, '2026-12-31')); } finally { await req.rollback(); } })();
     expect(v).toMatchObject({ rows: [], totalQuantity: 0, disclosures: [] });
-    // Deleted with stock: refused since 1069, so only a row from before it (or a restore) looks like this.
+    // Deleted with stock: refused since 1070, so only a row from before it (or a restore) looks like this.
     await withUserTriggersOff(pool, 'items', () => pool.query("UPDATE items SET deleted_at = now() - interval '1 hour' WHERE id = $1", [item]));
     const req = await openRequest(pool, f, f.owner);
     await req.run(() => purgeExpiredDeletes(f.co));
@@ -212,7 +212,7 @@ describe('the database keeps a tracked item\'s current_qty at the sum of its mov
     expect(await onHand(pool, item)).toBe('0');
   });
 
-  it('the previous release: an item tracked before 1069 with a typed quantity can still be edited; the first movement corrects it', async () => {
+  it('the previous release: an item tracked before 1070 with a typed quantity can still be edited; the first movement corrects it', async () => {
     // As it stood before the migration: the row is written with the trigger off, its mode put back exactly.
     await withUserTriggersOff(pool, 'items', () => pool.query('UPDATE items SET current_qty = 40 WHERE id = $1', [item]));
     // The previous release's PUT names every column, current_qty included, unchanged.

@@ -201,7 +201,7 @@ async function mergeItems(companyId: string, primaryId: string, duplicateId: str
       AND deleted_at IS NULL
   `;
   if ((check as unknown[]).length !== 2) throw mergedItemGone();
-  // An item's own stock rows are append-only (migration 1069) and stay with it; only legacy product rows are re-pointed below. It also
+  // An item's own stock rows are append-only (migration 1070) and stay with it; only legacy product rows are re-pointed below. It also
   // locks the document lines updated below, before the items: that order is what keeps this from deadlocking with a receipt or a GL merge.
   await assertItemMergeKeepsStock(companyId, primaryId, duplicateId);
 

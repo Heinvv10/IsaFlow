@@ -142,14 +142,14 @@ behaves exactly as before.
 10. Stock is never put on a deleted item, and a tracked item with stock is not deleted (`deleted_at`; the database refuses it too). An
    inactive item is not deleted: it keeps its stock and still receives goods on order, because goods that arrive must be recorded. A tracked item is not merged into an untracked one. A Sage re-import does not change whether an item is tracked.
 
-**What the database holds and what only the service does.** The database (migration 1069) holds: one company per row, append-only rows,
+**What the database holds and what only the service does.** The database (migration 1070) holds: one company per row, append-only rows,
 one reversal per movement with the same item, warehouse and quantity and the opposite type, no future date, no negative
 `items.current_qty`, no deleted item with stock, and no cancelled receipt with stock still on hand. Only the ledger service holds: the balance per warehouse and per
 day, the existence of the source document, and the state of the item and warehouse.
 
-**After a code-only rollback to a release before 1069.** That release cannot cancel a receipt that moved stock (its user reads "Goods
+**After a code-only rollback to a release before 1070.** That release cannot cancel a receipt that moved stock (its user reads "Goods
 received note not found"; nothing is written; cancel it on the new code). A receipt it takes writes NO stock movement and nothing refuses
-it. Once the new code is back, find those receipts with the query in the header of migration 1069, cancel each and receive the goods
+it. Once the new code is back, find those receipts with the query in the header of migration 1070, cancel each and receive the goods
 again. A receipt on a live bill needs the bill cancelled first. It also merges a tracked duplicate into an untracked item; the same header
 has the query and the repair.
 

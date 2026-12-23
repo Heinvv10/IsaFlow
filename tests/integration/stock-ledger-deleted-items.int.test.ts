@@ -68,7 +68,7 @@ describe('a deleted item', () => {
     expect((await callTool(pool, f, create, grnArgs(po, [[0, 1]]))).isError).toBe(false);
   });
 
-  it('that still has stock (deleted before migration 1069, or restored so) does not stop the cancel of its receipt', async () => {
+  it('that still has stock (deleted before migration 1070, or restored so) does not stop the cancel of its receipt', async () => {
     const item = await seedStockItem(pool, f);
     const po = await seedItemPo(pool, f, [item]);
     const r = await callTool(pool, f, create, grnArgs(po, [[0, 3]]));

@@ -15,7 +15,7 @@
  * completeness identity, since it is not in this company's universe — rather
  * than silently attributed to the caller.
  *
- * PRODUCT ROWS ONLY. Since migration 1069 `stock_movements` also holds rows for an ITEM (`item_id`, no `product_id`): the Phase C1
+ * PRODUCT ROWS ONLY. Since migration 1070 `stock_movements` also holds rows for an ITEM (`item_id`, no `product_id`): the Phase C1
  * stock ledger (`stockLedgerService`), quantities with no cost. They never reach this report: it joins on `product_id`, which they
  * do not have. An item's stock is `items.current_qty`; its value waits for Phase C2.
  *
