@@ -32,7 +32,7 @@ import { offCycleReasonOf, payFrequencyOf, runKindOf, runPeriodOf } from './payr
 import { assertFrequencyCostable, frequencyRunOf } from './payrollFrequencyGuard';
 import { loadLineCadences } from './payrollRunCadence';
 import { payDateOf } from './payFrequencyPeriods';
-import { officialRateFor } from './payrollLoanOfficialRate';
+import { officialRateFor, officialRateIsStale, STALE_OFFICIAL_RATE_WARNING } from './payrollLoanOfficialRate';
 import { listOffCycleEmployees, prepareOffCycleComponents, type OffCyclePrepared } from './payrollOffCyclePopulation';
 import { assertOffCycleBeforeClose, OffCycleRunRefusedError } from './payrollOffCycleRun';
 import { OffCycleEtiBasisError } from './payrollOffCycleMonth';
@@ -218,6 +218,7 @@ export async function calculatePayrollRun(
       validationResults: JSON.stringify([
         ...empValidation, ...lineValidation, ...validateEti(employee, line.eti),
         ...line.validationResults, ...terminationWarnings, ...(offCycle ? offCycleGarnisheeNotice(garnishees.get(employee.id)) : []), ...(withheldResults.get(employee.id) ?? []), ...(fringeWarnings.has(employee.id) ? [fringeWarnings.get(employee.id)!] : []),
+        ...(loanApplications.length > 0 && officialRateIsStale(period.year, period.month) ? [STALE_OFFICIAL_RATE_WARNING] : []),
         ...(blockedLoans.has(employee.id) ? [blockedLoanValidation(
           blockedLoans.get(employee.id)!.applications, blockedLoans.get(employee.id)!.rawNet,
           `${employee.firstName} ${employee.lastName}`.trim(),

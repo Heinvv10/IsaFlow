@@ -1,4 +1,5 @@
 /** Employee loan types, errors and the amortisation schedule (moved out of payrollLoanService.ts, unchanged). */
+import { NoOfficialRateError } from './payrollLoanOfficialRate';
 
 export type LoanMethod = 'declining_balance' | 'straight_line' | 'interest_free';
 export type LoanStatus = 'active' | 'settled' | 'written_off' | 'cancelled';
@@ -77,8 +78,15 @@ export function chargedLoanRate(method: unknown, annualInterestRate: unknown): n
   return method === 'interest_free' ? 0 : Number(annualInterestRate);
 }
 
-/** The month's low-interest-loan fringe benefit (Seventh Schedule §7): the rate shortfall on the opening balance. */
-export function fringeBenefitOf(officialRate: number, loanRate: number, opening: number): number {
+/**
+ * The month's low-interest-loan fringe benefit (Seventh Schedule §7): the rate shortfall on the opening balance. With
+ * nothing outstanding there is none; otherwise a period with no official rate is refused.
+ */
+export function fringeBenefitOf(
+  officialRate: number | null, loanRate: number, opening: number, period: { periodYear: number; periodMonth: number },
+): number {
+  if (opening <= 0) return 0;
+  if (officialRate === null) throw new NoOfficialRateError(period.periodYear, period.periodMonth);
   return round2((Math.max(0, officialRate - loanRate) * opening) / 12);
 }
 

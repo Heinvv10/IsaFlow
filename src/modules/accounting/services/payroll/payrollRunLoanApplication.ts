@@ -116,7 +116,7 @@ export interface RunLoanInput {
   runId: string;
   periodYear: number;
   periodMonth: number;
-  officialRate: number;
+  officialRate: number | null;
   /** `payroll_run_headers.journal_entry_id` — non-null means the GL entry is live. */
   journalEntryId: string | null;
   /** The run's employees. A due instalment of anyone else is not taken. */

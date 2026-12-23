@@ -3,13 +3,20 @@
  * the rate stored on the row, so it must be calculated again before approval; an approved run is left as it was.
  * Disposable fixture DB only.
  */
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Pool } from 'pg';
+import * as officialRate from '../../src/modules/accounting/services/payroll/payrollLoanOfficialRate';
 import setupComponents from '../../pages/api/payroll/loans/setup-components';
 import { assertDisposable } from './mfa-impersonation-postgres.helpers';
 import { inputsFixture } from './payrun-period-inputs.helpers';
 import { approve, breakdownOf } from './payrun-noncash-benefit.helpers';
 import type { Route } from './w3-01-payroll.helpers';
+
+// The real table cannot be stale for any period payroll can calculate today, so staleness is switched on here.
+vi.mock('../../src/modules/accounting/services/payroll/payrollLoanOfficialRate', async (original) => {
+  const actual = await original<typeof officialRate>();
+  return { ...actual, officialRateIsStale: vi.fn(actual.officialRateIsStale) };
+});
 
 assertDisposable();
 const pool = new Pool({ connectionString: process.env.DATABASE_URL, max: 4 });
@@ -60,5 +67,26 @@ describe('a run calculated by version 23 with an interest_free loan that holds a
     expect({ line: await fx.line(fx.state.nov), header: await fx.header(fx.state.nov) }).toEqual(stored);
     expect(await benefits()).toEqual([]);
     expect(await version()).toBe(23);
+  });
+});
+
+describe('a run costed when the rate table has had no new row for too long', () => {
+  const warnings = async () => (await pool.query(
+    `SELECT count(*) AS n FROM payroll_run_lines WHERE run_id = $1 AND validation_results::text LIKE '%LOAN_OFFICIAL_RATE_STALE%'`,
+    [fx.state.nov])).rows[0]!.n;
+
+  it('warns on the line with the loan, and only then', async () => {
+    await fx.call(setupComponents as Route, 'POST', '/api/payroll/loans/setup-components', undefined);
+    await fx.addLoan(1000, 'R-STALE', 0.03);
+    await fx.recalculate(fx.state.nov);
+    expect(Number(await warnings())).toBe(0);
+    vi.mocked(officialRate.officialRateIsStale).mockReturnValue(true);
+    try {
+      await fx.recalculate(fx.state.nov);
+      expect(Number(await warnings())).toBe(1);
+      expect((await fx.preview(fx.state.nov)).body.data!.blocker).toBeNull();
+    } finally {
+      vi.mocked(officialRate.officialRateIsStale).mockRestore();
+    }
   });
 });

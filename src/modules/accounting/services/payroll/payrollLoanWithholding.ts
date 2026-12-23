@@ -37,7 +37,7 @@ export interface WithheldLoan {
   missing: Array<'deduction' | 'fringe'>;
 }
 
-export interface LoanInRun { loanId: string; companyId: string; runId: string; periodYear: number; periodMonth: number; officialRate: number }
+export interface LoanInRun { loanId: string; companyId: string; runId: string; periodYear: number; periodMonth: number; officialRate: number | null }
 
 const round2 = (n: number) => Math.round(n * 100) / 100;
 
@@ -76,7 +76,7 @@ async function loanNeeds(loan: LoanInRun, present: LoanComponentsPresent, db: Tx
   const r = rows[0];
   if (!r) return null;
   const instalment = round2(Number(r.interest) + Number(r.principal));
-  const fringeBenefit = fringeBenefitOf(loan.officialRate, chargedLoanRate(r.method, r.annual_interest_rate), Number(r.opening_balance));
+  const fringeBenefit = fringeBenefitOf(loan.officialRate, chargedLoanRate(r.method, r.annual_interest_rate), Number(r.opening_balance), loan);
   const missing = [
     ...(instalment > 0 && !present.deduction ? ['deduction' as const] : []),
     ...(fringeBenefit > 0 && !present.fringe ? ['fringe' as const] : []),
@@ -143,7 +143,7 @@ export function fringeNotRecordedResults(applied: Map<string, ApplyLoanResult[]>
  * has no 3801 earning to carry it; both block approval. Read only (MCP calculate_pay_run's dry run).
  */
 export async function previewWithheldLoans(
-  companyId: string, runId: string, period: { year: number; month: number }, officialRate: number,
+  companyId: string, runId: string, period: { year: number; month: number }, officialRate: number | null,
 ): Promise<WithheldLoan[]> {
   const components = await loadLoanComponents(companyId);
   const present = { deduction: components.deduction != null, fringe: components.fringe != null };

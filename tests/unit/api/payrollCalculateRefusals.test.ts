@@ -38,6 +38,7 @@ import {
   PayrollRunJournalPostedError,
 } from '@/modules/accounting/services/payroll/payrollRunLoanApplication';
 import { UnsupportedTaxYearError } from '@/modules/accounting/services/payroll/taxTables';
+import { NoOfficialRateError } from '@/modules/accounting/services/payroll/payrollLoanOfficialRate';
 import handler from '../../../pages/api/payroll/runs/[id]/calculate';
 
 const RUN = '22222222-2222-4222-8222-222222222222';
@@ -104,6 +105,16 @@ describe('POST /api/payroll/runs/[id]/calculate — loan refusals', () => {
     expect(res.statusCode).toBe(400);
     expect(JSON.stringify(res.sent)).toContain('tax year 2028');
     expect(JSON.stringify(res.sent)).toContain('UNSUPPORTED_TAX_YEAR');
+  });
+
+  it('answers a period with no official rate with 400 and the period, not a 500', async () => {
+    vi.mocked(calculatePayrollRun).mockRejectedValueOnce(new NoOfficialRateError(2023, 5));
+    const { req, res } = mockReqRes();
+
+    await handler(req, res);
+    expect(res.statusCode).toBe(400);
+    expect(JSON.stringify(res.sent)).toContain('No official rate on file for 2023-05');
+    expect(JSON.stringify(res.sent)).toContain('NO_OFFICIAL_RATE');
   });
 
   it('PROPAGATES anything unexpected so the request rolls back', async () => {

@@ -36,7 +36,7 @@ export async function previewLoanToRun(
     loanId: String(row.id), loanNumber: String(row.loan_number), employeeId: String(row.employee_id),
     scheduleRowId: String(row.schedule_row_id), interest: Number(row.interest), principal: Number(row.principal),
     installment: Number(row.installment),
-    fringeBenefit: fringeBenefitOf(input.officialRate, chargedLoanRate(row.method, row.annual_interest_rate), Number(row.opening_balance)),
+    fringeBenefit: fringeBenefitOf(input.officialRate, chargedLoanRate(row.method, row.annual_interest_rate), Number(row.opening_balance), input),
     openingBalance: Number(row.opening_balance), closingBalance: Number(row.closing_balance),
   };
 }

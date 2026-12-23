@@ -13,7 +13,7 @@ export interface ApplyLoanToRunInput {
   periodYear: number;
   periodMonth: number;
   /** SARS official rate (REPO+1%) used to compute fringe benefit. */
-  officialRate: number;
+  officialRate: number | null;
 }
 
 export interface ApplyLoanResult {
@@ -73,7 +73,7 @@ export async function applyLoanToRun(
   // opening/closing balances are not the loan's.
   const balanceBefore = Number(loanRow.outstanding_balance);
 
-  const fringeBenefit = fringeBenefitOf(input.officialRate, chargedLoanRate(loanRow.method, loanRow.annual_interest_rate), opening);
+  const fringeBenefit = fringeBenefitOf(input.officialRate, chargedLoanRate(loanRow.method, loanRow.annual_interest_rate), opening, input);
 
   await db`
     INSERT INTO payroll_loan_payments (
