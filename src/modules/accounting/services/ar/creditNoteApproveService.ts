@@ -8,6 +8,7 @@
  * import surface every caller and test mock already uses.
  */
 
+import { assertBillCanBeCredited } from '../ap/supplierCreditNoteRules';
 import { sql } from '@/lib/neon';
 import { fmtDate } from '@/lib/fmtDate';
 import { log } from '@/lib/logger';
@@ -86,6 +87,8 @@ export async function approveCreditNote(
     // R-035 PR3: under the lock and before any other read or write, so a
     // refusal (ApprovalRequiredError, answered 409) has written nothing.
     await assertApprovalCleared(companyId, creditNoteApprovalType(String(cn.type)), id);
+    // Before any write: a draft raised before the rule is refused here, with what to do.
+    if (String(cn.type) === 'supplier' && cn.supplier_invoice_id) await assertBillCanBeCredited(companyId, String(cn.supplier_invoice_id), 'post');
     // 988: a mirror_bill note is re-checked against the VAT its bill still carries (under the bill's key, pre-write).
     await assertMirroredNoteVatStands(companyId, {
       id, number: String(cn.credit_note_number), type: String(cn.type), subtotal: Number(cn.subtotal), taxAmount: Number(cn.tax_amount),
@@ -215,7 +218,9 @@ export async function approveCreditNote(
     const side = String(cn.type) === 'customer' ? 'customer' as const : 'supplier' as const;
     // auto_apply 'none' applies NOTHING — not even the linked document; the
     // credit stays on account for an explicit apply_credit_note. See creditNoteFifo.
-    const autoApply = opts?.autoApply ?? 'fifo';
+    // A supplier note that names a bill never walks to another one by itself: what the bill cannot take stays on account.
+    const requested = opts?.autoApply ?? 'fifo';
+    const autoApply = side === 'supplier' && cn.supplier_invoice_id && requested === 'fifo' ? 'linked' as const : requested;
     const application: CreditNoteApplication = !settles || autoApply === 'none'
       ? { appliedAmount: 0, lines: [], remainder: Number(cn.total_amount), paidMoved: 0 }
       : await afterJournalWritten(noteNumber, () => applyCreditNote({

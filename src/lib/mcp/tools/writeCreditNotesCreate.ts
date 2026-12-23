@@ -8,6 +8,7 @@
  * `writeCreditNotes` re-exports this tool, so the registry and every test keep
  * one import surface.
  */
+import { NEEDS_BILL_OR_ACCOUNT, billCreditRefusal } from '@/modules/accounting/services/ap/supplierCreditNoteRules';
 import type { McpTool } from '../types';
 import { createCreditNote } from '@/modules/accounting/services/ar/creditNoteService';
 import { creditNoteVatAndTotal, storedCreditNoteRate, typedCreditNoteVat } from '@/modules/accounting/services/ar/creditNoteTypedVat';
@@ -30,7 +31,7 @@ export const createCreditNoteTool: McpTool = {
     'Create a DRAFT credit note. Posts nothing to the ledger — use approve_credit_note (needs write:post) to post it. ' +
     'type "customer" credits a customer and needs client_id (from list_customers); type "supplier" credits a supplier bill and needs supplier_id (from list_suppliers). ' +
     'subtotal is NET of VAT and must be positive — tax_rate (default: the linked invoice\'s or bill\'s rate, else the standard rate on credit_date) is applied on top, and total = subtotal + VAT. ' +
-    'Optionally link the note to the invoice it corrects with customer_invoice_id / supplier_invoice_id; a LINKED note is AUTO-APPLIED at approve, reducing that invoice\'s outstanding balance by up to its outstanding amount. Leave the link out to raise standalone credit. ' +
+    'Optionally link the note to the invoice it corrects with customer_invoice_id / supplier_invoice_id; a LINKED note is AUTO-APPLIED at approve, reducing that invoice\'s outstanding balance by up to its outstanding amount. Leave the link out to raise standalone credit. A supplier note needs supplier_invoice_id or gl_account_id (both refused if absent); a bill that is reverse-charge, in a foreign currency or without a posted journal is refused; a supplier note that names a bill is applied to that bill only, and the rest stays on the supplier\'s account. ' +
     'An identical open draft (same counterparty, linked invoice, date and amount) is REFUSED and its id returned — retrying with a new idempotency_key will not create a second one. ' +
     'When it is genuinely a SECOND credit (two returns on one day for one amount), call again with duplicate_of set to the id the refusal named. ' +
     'A customer note linked to an invoice with a VAT type per line must carry that invoice\'s remaining VAT in proportion to the net it credits (not the rate on its subtotal): leave tax_rate and tax_amount out and it defaults to that figure; a tax_rate that misses it is refused, naming it, and approve_credit_note refuses any other tax_amount. ' +
@@ -130,6 +131,11 @@ export const createCreditNoteTool: McpTool = {
     const mirrorArgs = readMirrorArgs(args, type, supplierInvoiceId);
     if ('error' in mirrorArgs) return toolError(mirrorArgs.error);
     if (mirrorArgs.mirror && taxAmountArg !== undefined) return toolError('tax_amount cannot be given with mirror_bill: the bill gives the VAT');
+    if (type === 'supplier') {
+      if (!supplierInvoiceId && !glAccountId) return toolError(NEEDS_BILL_OR_ACCOUNT);
+      const billRefusal = supplierInvoiceId ? await billCreditRefusal(ctx.companyId, supplierInvoiceId, 'create') : null;
+      if (billRefusal) return toolError(billRefusal);
+    }
     const mirror = mirrorArgs.mirror
       ? await planMirroredSupplierNote(ctx.companyId, supplierInvoiceId!, subtotal, mirrorArgs.ack)
       : null;

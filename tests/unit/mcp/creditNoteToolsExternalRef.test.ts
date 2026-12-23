@@ -18,7 +18,7 @@ import { findByExternalRef, stampExternalRef } from '@/modules/accounting/servic
 import { createCreditNoteTool } from '@/lib/mcp/tools/writeCreditNotes';
 
 const XREF = { external_system: 'sage', external_ref: '3629825983', external_document_number: 'RTN0000080' };
-const supplierArgs = { type: 'supplier', supplier_id: SUPPLIER, credit_date: '2026-11-11', subtotal: 100, ...KEY, ...XREF };
+const supplierArgs = { type: 'supplier', gl_account_id: '66666666-6666-4666-8666-666666666666', supplier_id: SUPPLIER, credit_date: '2026-11-11', subtotal: 100, ...KEY, ...XREF };
 
 describe('create_credit_note — external_ref', () => {
   it('returns the live note with the reference before the duplicate-draft check, and creates nothing', async () => {

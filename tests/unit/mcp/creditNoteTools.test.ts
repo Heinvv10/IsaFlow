@@ -92,7 +92,7 @@ describe('create_credit_note — pre-write guards', () => {
   it('passes a supplier UUID straight through — never coerced to a number', async () => {
     vi.mocked(createCreditNote).mockResolvedValue({ ...draftNote, type: 'supplier' } as never);
     await createCreditNoteTool.handler(
-      { type: 'supplier', credit_date: '2026-06-30', subtotal: 100, supplier_id: SUPPLIER, ...KEY },
+      { type: 'supplier', credit_date: '2026-06-30', subtotal: 100, supplier_id: SUPPLIER, gl_account_id: '66666666-6666-4666-8666-666666666666', ...KEY },
       ctx(),
     );
     expect(createCreditNote).toHaveBeenCalledWith(

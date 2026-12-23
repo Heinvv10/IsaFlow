@@ -30,6 +30,9 @@
  * true source of truth by re-implementing it.
  */
 
+vi.mock('@/modules/accounting/services/ap/billLineAccountGuard', async (orig) => ({
+  ...(await orig<object>()), assertBillLineAccounts: vi.fn(async () => undefined),
+}));
 import { describe, it, expect, vi } from 'vitest';
 import {
   mockSql, mockCreateJournalEntry, COMPANY_ID, CN_ID, USER_ID, JE_ID, sqlCallTouches, setNote, creditNoteRow,
@@ -120,7 +123,7 @@ describe('createCreditNote — supplier_id is a UUID, never coerced to a number'
 
     const note = await createCreditNote(
       COMPANY_ID,
-      { type: 'supplier', supplierId: SUPPLIER_ID, creditDate: '2026-07-04', subtotal: 1000 },
+      { type: 'supplier', supplierId: SUPPLIER_ID, creditDate: '2026-07-04', subtotal: 1000, glAccountId: SUPPLIER_ID },
       USER_ID,
     );
 

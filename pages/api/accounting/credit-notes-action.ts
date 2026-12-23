@@ -6,6 +6,7 @@
  *   anything else (a note approved meanwhile is refused, never reversed).
  */
 
+import { SupplierCreditNoteRefusal } from '@/modules/accounting/services/ap/supplierCreditNoteRules';
 import { z } from 'zod';
 import type { NextApiResponse } from 'next';
 import { withErrorHandler } from '@/lib/api-error-handler';
@@ -119,7 +120,8 @@ async function handler(req: AuthenticatedNextApiRequest, res: NextApiResponse) {
     if (err instanceof ArPostingAfterWriteError) throw err;
     // An application whose documents moved apart from the note (brief step 7): after the writes, so 5xx rolls them back.
     if (err instanceof CreditNoteApplicationDriftError) throw err;
-    if (err instanceof CreditNoteDimensionRefusal || err instanceof MirroredNoteVatRefusal || err instanceof CreditNoteVatSplitRefusal) {
+    if (err instanceof CreditNoteDimensionRefusal || err instanceof MirroredNoteVatRefusal || err instanceof CreditNoteVatSplitRefusal
+      || err instanceof SupplierCreditNoteRefusal) {
       return apiResponse.badRequest(res, err.message, { code: err.code });
     }
     const message = err instanceof Error ? err.message : 'Action failed';

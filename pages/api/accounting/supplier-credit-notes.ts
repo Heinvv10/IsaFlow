@@ -7,6 +7,7 @@
  * PATCH /api/accounting/supplier-credit-notes         - Update status (post / reverse)
  */
 
+import { SupplierCreditNoteRefusal } from '@/modules/accounting/services/ap/supplierCreditNoteRules';
 import type { NextApiResponse } from 'next';
 import { withErrorHandler } from '@/lib/api-error-handler';
 import { apiResponse } from '@/lib/apiResponse';
@@ -211,7 +212,7 @@ async function handler(req: AuthenticatedNextApiRequest, res: NextApiResponse) {
       // Before any write: a supplier or bill the note may not name (FX PR0 adds a foreign bill).
       if (err instanceof CreditNoteLinkError) return apiResponse.badRequest(res, err.message);
       // 892, before any write: the note's own account (bill-line rule), header CC1/CC2/BU on a linked note.
-      if (err instanceof BillLineAccountRefusal || err instanceof CreditNoteDimensionRefusal) {
+      if (err instanceof BillLineAccountRefusal || err instanceof CreditNoteDimensionRefusal || err instanceof SupplierCreditNoteRefusal) {
         return apiResponse.badRequest(res, err.message, { code: err.code });
       }
       log.error('supplier-credit-notes POST failed', { error: err }, 'accounting-api');
@@ -274,7 +275,8 @@ async function handler(req: AuthenticatedNextApiRequest, res: NextApiResponse) {
       }
       // 892: 'post' re-checks the note's own account and its header tags under the row lock, before any write;
       // 988: and a mirror_bill note against its bill's standing VAT, under the bill's key, before any write.
-      if (err instanceof BillLineAccountRefusal || err instanceof CreditNoteDimensionRefusal || err instanceof MirroredNoteVatRefusal) {
+      if (err instanceof BillLineAccountRefusal || err instanceof CreditNoteDimensionRefusal || err instanceof MirroredNoteVatRefusal
+        || err instanceof SupplierCreditNoteRefusal) {
         return apiResponse.badRequest(res, err.message, { code: err.code });
       }
       // 'reverse' runs under the credit-note cancel's flow lock budget (D8 round 10): 503 + Retry-After.

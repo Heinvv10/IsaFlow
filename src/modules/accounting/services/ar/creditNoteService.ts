@@ -7,6 +7,7 @@
  * remains the single import surface every caller and test mock already uses.
  */
 
+import { NEEDS_BILL_OR_ACCOUNT, assertBillCanBeCredited } from '../ap/supplierCreditNoteRules';
 import { sql } from '@/lib/neon';
 import { log } from '@/lib/logger';
 import type { CreditNote, CreditNoteCreateInput, CreditNoteStatus } from '../../types/ar.types';
@@ -128,6 +129,8 @@ export async function createCreditNote(companyId: string,
     }
     const ackMatches = vatBasis === 'mirror_bill_ack' ? JSON.stringify(input.vatAckMatches ?? []) : null;
     if (input.type === 'supplier') {
+      if (!input.supplierInvoiceId && !glAccountId) throw new CreditNoteLinkError(NEEDS_BILL_OR_ACCOUNT);
+      if (input.supplierInvoiceId) await assertBillCanBeCredited(companyId, input.supplierInvoiceId, 'create');
       // 892: the note's own account follows the bill-line rule; header tags are refused on a linked note.
       if (glAccountId) await assertBillLineAccounts(companyId, [glAccountId]);
       assertSupplierNoteHeaderTags({ supplierInvoiceId: input.supplierInvoiceId || null,

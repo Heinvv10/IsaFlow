@@ -25,6 +25,7 @@
  *
  * Free to call: `approve_credit_note` is `null` in TOOL_FLOW_OPERATIONS.
  */
+import { SupplierCreditNoteRefusal, billCreditRefusal } from '@/modules/accounting/services/ap/supplierCreditNoteRules';
 import type { McpTool } from '../types';
 import { validateSystemAccounts } from '@/modules/accounting/services/gl/systemAccountResolver';
 import {
@@ -72,6 +73,7 @@ export function racedReason(err: unknown): string | null {
   if (err instanceof ApprovalRequiredError) return `approval_required: ${err.message}`;
   // 988: a mirror_bill note its bill can no longer carry, refused before any write — a skip.
   if (err instanceof MirroredNoteVatRefusal) return `vat_already_reversed: ${err.message}`;
+  if (err instanceof SupplierCreditNoteRefusal) return `bill_cannot_be_credited: ${err.message}`;
   // A note against a typed invoice whose VAT is not its proportional share (ar/creditNoteTypedSplit), refused before any write — a skip.
   if (err instanceof CreditNoteVatSplitRefusal) return `vat_split_refused: ${err.message}`;
   if (!(err instanceof Error)) return null;
@@ -175,6 +177,13 @@ export const bulkApproveCreditNotesTool: McpTool = {
     const unrefused = partitioned.postable.filter((p) => !approvalRefused.has(p.id));
     const vatRefused = await mirroredVatRefusals(ctx.companyId, liveOrder(unrefused, states).map((p) => p.id));
     const refusals = new Map([...approvalRefused, ...[...vatRefused].map(([id, why]) => [id, `vat_already_reversed: ${why}`] as const)]);
+    // A supplier draft whose bill can no longer be credited, read here so the dry run and the live call skip it alike.
+    for (const p of unrefused) {
+      const state = states.get(p.id);
+      if (refusals.has(p.id) || state?.documentType !== 'supplier' || !state.lockGroup) continue;
+      const why = await billCreditRefusal(ctx.companyId, state.lockGroup, 'post');
+      if (why) refusals.set(p.id, `bill_cannot_be_credited: ${why}`);
+    }
     const postable = partitioned.postable.filter((p) => !refusals.has(p.id));
     const skipped = [...partitioned.skipped, ...partitioned.postable.filter((p) => refusals.has(p.id))
       .map((p) => ({ index: p.index, document_id: p.id, reason: refusals.get(p.id)! }))]
