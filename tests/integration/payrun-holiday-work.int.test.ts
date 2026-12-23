@@ -86,6 +86,29 @@ describe('public holiday work of a salaried employee', () => {
       .rejects.toThrow(/uq_payroll_component_holiday_date/);
   });
 
+  // The calculation reads the stored row back: these fail if its query drops the holiday columns, which mocked rows cannot show.
+  it('the calculated line carries the holiday, and warns above the earnings threshold on a day not ordinarily worked', async () => {
+    await pool.query(`UPDATE payroll_employee_components SET amount = 30000 WHERE employee_id = $1 AND is_recurring`, [state.employee]);
+    expect((await holiday('2026-12-26', 6, false)).statusCode).toBe(200);
+    const l = await line(dec);
+    expect(l.component_breakdown.find((i: { sarsSourceCode: string }) => i.sarsSourceCode === '3607')).toMatchObject({
+      componentName: 'Overtime: public holiday worked 26 Dec 2026', quantity: 14, rateMultiplier: 1,
+      holiday: { date: '2026-12-26', hoursWorked: 6, dayHours: 8, ordinaryDay: false },
+    });
+    const codes = l.validation_results.map((v: { code: string }) => v.code);
+    expect(codes).toContain('HOLIDAY_ABOVE_BCEA_THRESHOLD');
+    expect(codes).not.toContain('OVERTIME_ABOVE_BCEA_THRESHOLD');
+  });
+
+  it('ETI counts the hours worked beyond the day, not the hours paid on top (ETI Act s7(5))', async () => {
+    // Born 2005, employed from June 2026, R4 000 over 30 hours a week (130 a month): 10 hours on an ordinary 8 hour day are
+    // 2 extra hours, 132 in all. The R1 500 flat band of the first 12 months is apportioned: 1500 x 132 / 160.
+    await pool.query(`UPDATE payroll_employees SET date_of_birth = '2005-03-01', start_date = '2026-06-01', id_number = '0503015009080', hours_per_week = 30 WHERE id = $1`, [state.employee]);
+    await pool.query(`UPDATE payroll_employee_components SET amount = 4000 WHERE employee_id = $1 AND is_recurring`, [state.employee]);
+    expect((await holiday('2026-12-25', 10)).statusCode).toBe(200);
+    expect(Number((await pool.query('SELECT eti FROM payroll_run_lines WHERE run_id = $1 AND employee_id = $2', [dec, state.employee])).rows[0]!.eti)).toBe(1237.5);
+  });
+
   it('2x hours in a period with a public holiday warn on the line', async () => {
     const res = await put(dec, { employeeId: state.employee, units: { kind: 'overtime', multiplier: 2, quantity: 8, ratePerKm: null, expectedQuantity: null } });
     expect(res.statusCode).toBe(200);

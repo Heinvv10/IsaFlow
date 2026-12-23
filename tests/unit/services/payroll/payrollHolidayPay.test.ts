@@ -2,11 +2,14 @@
  * Work on a public holiday by a salaried employee. BCEA 75 of 1997 s18(2)(b): on a day they would ordinarily work, at least
  * double the day's wage, or, if greater, the day's wage plus the amount earned for the time worked. s18(3): otherwise the
  * day's wage plus the amount earned. The salary holds one day's wage on an ordinary day, so that much is not paid again.
- * GN R.5970 (Government Gazette 52232, 7 March 2025): above the s6(3) earnings threshold s18(3) does not apply.
+ * GN R.5970 (Government Gazette 52232, 7 March 2025) and GN 7384 (Government Gazette 54544, 17 April 2026): above the s6(3)
+ * earnings threshold s18(3) does not apply.
  * Figures: R20 000 a month over 40 hours a week = R115.38 an hour; a day of 8 hours = R923.04.
  */
 import { describe, expect, it } from 'vitest';
 import { etiHoursOf } from '@/modules/accounting/services/payroll/etiHours';
+import { formatMoney } from '@/lib/money/formatMoney';
+import { mapEmployeeComponent } from '@/modules/accounting/services/payroll/payrollComponentService';
 import { calculatePayrollLine } from '@/modules/accounting/services/payroll/payrollCalculator';
 import {
   describeHolidayPay, holidayExtraHoursWorked, holidayHoursOnTop, publicHolidaysBetween, salariedHolidayPay,
@@ -77,6 +80,14 @@ describe('the public holidays of a period', () => {
   });
 });
 
+describe('a component row read without the holiday columns', () => {
+  it('throws rather than reading as no holiday', () => {
+    const row = { id: 'x', assignment_id: 'a', amount: 1, component_type: 'earning' };
+    expect(() => mapEmployeeComponent(row)).toThrow(/did not select the holiday columns/);
+    expect(mapEmployeeComponent({ ...row, holiday_date: null }).holiday).toBeUndefined();
+  });
+});
+
 describe('the pay line', () => {
   it('adds one day to a salary for a full ordinary day, named with its date, and no extra ETI or payslip hours', () => {
     const result = line([salary(), holidayRow(8)]);
@@ -104,6 +115,15 @@ describe('the pay line', () => {
     expect(warnings([salary(30000), holidayRow(6, false)])).toEqual([HOLIDAY_ABOVE_BCEA_THRESHOLD]);
     expect(warnings([salary(30000), holidayRow(8)])).toEqual([]);
     expect(warnings([salary(20000), holidayRow(6, false)])).toEqual([]);
+  });
+
+  it.each([
+    ['2026-04-01', '2026-04-30', 261_748.45, 'GN R.5970, Government Gazette 52232'],
+    ['2026-12-01', '2026-12-31', 269_600.9, 'GN 7384, Government Gazette 54544'],
+  ])('names the gazetted figure in force at %s..%s and its notice', (start, end, annual, notice) => {
+    const [warning] = holidayLineWarnings({ components: [salary(30000), holidayRow(6, false)], payBasis: 'monthly', start, end, periodsInYear: 12 });
+    expect(warning!.message).toContain(notice);
+    expect(warning!.message).toContain(formatMoney(annual));
   });
 
   it('is not overtime at a multiplier to the overtime threshold warning', () => {
