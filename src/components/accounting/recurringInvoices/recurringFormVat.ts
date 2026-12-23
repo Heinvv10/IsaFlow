@@ -148,8 +148,11 @@ export function untouched(lines: readonly TemplateFormLine[], mode: TaxMode, loa
  */
 export function subCentNote(lines: readonly TemplateFormLine[], mode: TaxMode, loaded: LoadedTemplate | undefined,
   types: readonly LineVatTypeOrNone[]): { index: number; message: string } | null {
-  if (!loaded || !loaded.untyped || loaded.noVat || untouched(lines, mode, loaded, types)) return null;
-  return subCentUntouchedLine(lines, loaded.lines, (i) => i + 1);
+  if (!loaded || !loaded.untyped || loaded.noVat) return null;
+  // Read before `untouched`: its type predicate narrows `loaded` to never on the false side.
+  const storedLines = loaded.lines;
+  if (untouched(lines, mode, loaded, types)) return null;
+  return subCentUntouchedLine(lines, storedLines, (i) => i + 1);
 }
 
 /**
