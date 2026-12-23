@@ -18,7 +18,6 @@
 
 import { log } from '@/lib/logger';
 import { enableMcpConnectorDefault } from '@/lib/mcp/connectorDefault';
-import { enableSupplierBankVerificationDefault } from '@/modules/accounting/services/ap/supplierBankDefaultOn';
 import { generateFiscalYearForDate } from '@/modules/accounting/services/gl/fiscalYearGenerator';
 import { trialEndsAt } from './trialPeriod';
 
@@ -162,9 +161,6 @@ export async function provisionTenant(
      ON CONFLICT (id) DO UPDATE SET email = EXCLUDED.email`,
     [input.ownerUserId, input.email, input.firstName, input.lastName],
   );
-
-  // Supplier bank verification is on by default for a new company (#1661, migration 1069), in this transaction.
-  await enableSupplierBankVerificationDefault(client, companyId, input.ownerUserId);
 
   // The first financial year (the one holding `now`), built from the company's
   // own financial_year_start by the one generator (fiscalYearGenerator). Until

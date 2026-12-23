@@ -188,16 +188,13 @@ describeIfDb('approval_rules / approval_enforcement catalogue (R-035 N1b B)', ()
     expect(Object.fromEntries(rows.map((x) => [x.fn.replace(/^(\w+)\.\1\./, '$1.'), x.md5])), BODY_CHANGED).toEqual(PINNED);
   });
 
-  // supplier_bank_verification_default_on (1069, #1661): inserts one approval_enforcement row (supplier_bank_details) for a
-  // company created in the last 10 minutes, never overwrites, never deletes; not executable by app_user.
-  it('only the four API writers, the fixed pay-run seeder and the bank default-on name either table in a write (static SQL only — see LIMIT)', async () => {
+  it('only the four API writers and fixed pay-run seeder name either table in a write (static SQL only — see LIMIT)', async () => {
     const { rows } = await pool.query(`
       SELECT p.proname FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
       WHERE n.nspname NOT IN ('pg_catalog','information_schema') AND p.prosrc ~* $1
       ORDER BY 1`, [WRITE_STATEMENT]);
     expect(rows.map((x) => x.proname)).toEqual([
-      'approval_enforcement_set', 'approval_rule_create', 'approval_rule_delete', 'approval_rule_update', 'seed_pay_run_approval',
-      'supplier_bank_verification_default_on']);
+      'approval_enforcement_set', 'approval_rule_create', 'approval_rule_delete', 'approval_rule_update', 'seed_pay_run_approval']);
   });
 
   // Since 888 each table carries exactly the change-history capture: AFTER
