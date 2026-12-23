@@ -8,6 +8,7 @@
  *   line under an IRP3(c) may withhold for earlier pay days too (directiveSlotTaken): every directive those fall under is
  *   recorded (wave 7 FW2), its judge date the last pay day it was applied for, so one that ended before the run's own pay
  *   date is not taken to have been used after its end.
+ * - judgedOnSql: the day every reader below judges a recorded use on (a run approved again may apply it for a later day).
  * - regularDirectiveLatestUse: the latest recorded use of a directive (cancel 409, expiry 400, delete 409 read it).
  * - assertRunKeepsItsDirectives: a recalculation of an ever-approved run is REFUSED (409, nothing written: judged before
  *   the first write) when a recorded (employee, directive) of that run would not be applied again: the employee left the
@@ -38,6 +39,19 @@ export class PayrollRunDirectiveUseError extends Error {
   }
 }
 
+/**
+ * The day a recorded use (`u`) is judged on: the later of the recorded day and the day the run's own line now applies that
+ * directive for. A run approved again may cover a later slot, and the record is only ever added to (app_user holds SELECT and
+ * INSERT), so its first day stands. A monthly line names no day (`applied`): the recorded one. GREATEST skips a NULL.
+ */
+const judgedOnSql = () => sql.unsafe(`GREATEST(u.judge_date, (
+      SELECT max((a->>'on')::date)
+      FROM payroll_run_lines l
+      CROSS JOIN LATERAL jsonb_array_elements(CASE WHEN jsonb_typeof(l.validation_results) = 'array' THEN l.validation_results ELSE '[]'::jsonb END) v
+      CROSS JOIN LATERAL jsonb_array_elements(COALESCE(v->'directive'->'applied', '[]'::jsonb)) a
+      WHERE l.run_id = u.run_id AND l.employee_id = u.employee_id AND a->>'id' = u.directive_id::text
+        AND v->>'code' = '${PAYE_OUTSIDE_TABLES}' AND v->>'treatment' = 'directive'))`);
+
 /** Record the regular-pay directives the run's lines (as approved now) were taxed by. Idempotent. */
 export async function recordRegularDirectiveUses(tx: TxSql, companyId: string, runId: string): Promise<void> {
   await tx`
@@ -58,11 +72,11 @@ export async function recordRegularDirectiveUses(tx: TxSql, companyId: string, r
 /** The latest recorded use of the directive: its run (runPeriodLabel, pay date) and judge date, else null. */
 export async function regularDirectiveLatestUse(companyId: string, directiveId: string): Promise<{ period: string; payDate: string; judgeDate: string } | null> {
   const r = ((await sql`
-    SELECT h.period_year, h.period_month, h.pay_frequency, h.period_start, h.period_end, u.judge_date::text AS judge, (${runPayDateSql('h')})::text AS pay_date
+    SELECT h.period_year, h.period_month, h.pay_frequency, h.period_start, h.period_end, (${judgedOnSql()})::text AS judge, (${runPayDateSql('h')})::text AS pay_date
     FROM payroll_run_directive_uses u
     JOIN payroll_run_headers h ON h.id = u.run_id AND h.company_id = u.company_id
     WHERE u.company_id = ${companyId}::uuid AND u.directive_id = ${directiveId}::uuid
-    ORDER BY u.judge_date DESC
+    ORDER BY ${judgedOnSql()} DESC
     LIMIT 1
   `) as DbRow[])[0];
   return r ? { period: runPeriodLabel(r), payDate: String(r.pay_date), judgeDate: String(r.judge) } : null;
@@ -77,17 +91,18 @@ export async function assertRunKeepsItsDirectives(
   const uses = (await sql`
     SELECT u.employee_id, u.directive_id, d.directive_number, e.employee_number,
            -- Applied for an earlier pay day only, and still in force on it.
-           (u.judge_date < ${runPayDateSql('h')} AND d.status = 'approved' AND d.effective_date <= u.judge_date
-            AND ${directiveEndsOnSql('d')} >= u.judge_date) AS earlier_day_kept,
+           (j.day < ${runPayDateSql('h')} AND d.status = 'approved' AND d.effective_date <= j.day
+            AND ${directiveEndsOnSql('d')} >= j.day) AS earlier_day_kept,
            -- Ended at the leave date of an employee who left BEFORE this taxed period: the leaver may leave the run. One applied
            -- for an earlier pay day only ended before this run by itself, on any day.
            (d.status = 'approved' AND ${directiveEndsOnSql('d')} < ${runPayDateSql('h')} AND e.end_date IS NOT NULL
             AND e.end_date < h.period_start
-            AND (u.judge_date < ${runPayDateSql('h')} OR ${directiveEndsOnSql('d')} >= e.end_date)) AS ended_at_leave
+            AND (j.day < ${runPayDateSql('h')} OR ${directiveEndsOnSql('d')} >= e.end_date)) AS ended_at_leave
     FROM payroll_run_directive_uses u
     JOIN payroll_run_headers h ON h.id = u.run_id AND h.company_id = u.company_id
     JOIN tax_directives d ON d.id = u.directive_id AND d.company_id = u.company_id
     JOIN payroll_employees e ON e.id = u.employee_id AND e.company_id = u.company_id
+    CROSS JOIN LATERAL (SELECT ${judgedOnSql()} AS day) j
     WHERE u.company_id = ${companyId}::uuid AND u.run_id = ${runId}::uuid
     ORDER BY e.employee_number
   `) as DbRow[];
@@ -118,7 +133,7 @@ export async function regularDirectiveUsesAfter(companyId: string, directiveId: 
     SELECT h.id, h.status, h.period_start::text AS first_day, h.period_year, h.period_month, h.pay_frequency, h.period_start, h.period_end
     FROM payroll_run_directive_uses u
     JOIN payroll_run_headers h ON h.id = u.run_id AND h.company_id = u.company_id
-    WHERE u.company_id = ${companyId}::uuid AND u.directive_id = ${directiveId}::uuid AND u.judge_date > ${date}::date
+    WHERE u.company_id = ${companyId}::uuid AND u.directive_id = ${directiveId}::uuid AND ${judgedOnSql()} > ${date}::date
     ORDER BY h.period_start, h.id
   `) as DbRow[];
   return rows.map(r => ({
@@ -147,7 +162,7 @@ export async function assertEndDateKeepsDirectiveExits(db: TxSql, companyId: str
     JOIN payroll_run_headers h ON h.id = u.run_id AND h.company_id = u.company_id
     JOIN tax_directives d ON d.id = u.directive_id AND d.company_id = u.company_id
     WHERE u.company_id = ${companyId}::uuid AND u.employee_id = ${employeeId}::uuid
-      AND d.status = 'approved' AND ${directiveEndsOnSql('d')} < u.judge_date
+      AND d.status = 'approved' AND ${directiveEndsOnSql('d')} < ${judgedOnSql()}
   `) as DbRow[];
   const broken = rows.filter(r => !(newEnd < String(r.first_day) && String(r.ends_on) >= newEnd));
   if (broken.length === 0) return;
