@@ -30,7 +30,9 @@ The token reaches only its own company. A body naming another company is refused
 
 - `version` goes up each time the week is locked again. The same version sent again is answered from the record (`replayed: true`). The same version with different hours is refused (`VERSION_CONFLICT`), and so is an older version (`STALE_VERSION`).
 - One line per worker, date and hour type. Hours are above 0, at most 24 a day per worker, and have at most two decimals. The period is at most 31 days, and every `work_date` falls inside it.
-- `payroll_code` must equal the IsaFlow employee number. When both sides have an ID number, the two must match.
+- The first time a worker matches, `payroll_code` must equal the IsaFlow employee number, and the link between `worker_ref` and that employee is stored. Later pushes follow the link: a changed `payroll_code` does not move or hold the worker. A link that was stored and is gone is not matched again by code.
+- When both sides have an ID number, the two must match, at every push.
+- Lines dated after the employee's last working day (end date) are held; lines up to and including it are sent.
 
 ### Hour types
 
@@ -49,8 +51,9 @@ Any other type, including `night` and `public_holiday_off`, refuses the whole pu
 
 `200` returns `{ pushId, lockId, version, replayed, sent, held, workers: [{ workerRef, workerName, payrollCode, employeeId, employeeNumber, status: "sent" | "held", reason, heldLines: [{ workDate, hourType, hours, reason }] }] }`.
 
-- `held`: nothing of this worker's was written; `reason` says why, and `heldLines` is empty.
-- `sent`: the worker's hours were written, except the lines in `heldLines`, which are entered by hand. A worker whose week is all held lines is `sent` with nothing on the run. `sent` and `held` count workers, not lines.
+- `held`: nothing of this worker's is on the run from this push; `reason` says why. When every line was held on its own, `heldLines` lists them; otherwise it is empty. A worker is held whole when they cannot be matched, two workers reach one employee, they are paid by the day, the pay run no longer includes them or their final pay is out, or the run refused the change (a hand edit).
+- When a held worker had hours on the draft run from an earlier version, they come off and `reason` ends with the number: `8.00 hours from the previous push were removed; enter them by hand or fix the link.` A run past draft refuses the whole push instead.
+- `sent`: the worker's hours were written, except the lines in `heldLines`, which are entered by hand. `sent` and `held` count workers, not lines.
 
 The draft run shows held workers and held lines in a banner.
 
