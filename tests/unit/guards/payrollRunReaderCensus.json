@@ -451,6 +451,11 @@
    {"line":11,"text":"SELECT 1 FROM payroll_employee_components nxt","class":"S","owner":"PRA","why":"W29 review #1901 round 3: the one leaver-successor predicate (the next day, by date, no month), used by both readers"},
    {"line":26,"text":"SELECT 1 FROM payroll_employee_components nxt","class":"S","owner":"PRA","why":"W29 review #1901 R6-M2: a once-off replaced the next day by an apportioned recurring row of its component is still read (by date, no month)"}
   ],
+  "src/modules/accounting/services/payroll/payrollOnceOffRun.ts": [
+   {"line":22,"text":"FROM payroll_employee_components pec","class":"S","owner":"FQc","why":"once-off rows by id, against the employee's run lines by date; no month key"},
+   {"line":23,"text":"JOIN payroll_run_headers h ON h.company_id = ${companyId}::uuid","class":"S","owner":"FQc","why":"every approved weekly or fortnightly run by its own dates; no month key"},
+   {"line":58,"text":"SELECT period_start, period_end FROM payroll_run_headers","class":"S","owner":"FQc","why":"the run of one frequency whose own dates hold the once-off's date (overlapping periods are refused at create)"}
+  ],
   "src/modules/accounting/services/payroll/payrollRecurringOverlap.ts": [
    {"line":19,"text":"FROM payroll_employee_components a","class":"S","owner":"PRA","why":"W29 review #1901 round 4: overlapping recurring rows touching the run's own period (periodStart..last), by date"},
    {"line":20,"text":"JOIN payroll_employee_components b ON b.employee_id = a.employee_id AND b.component_id = a.component_id AND b.id <> a.id","class":"S","owner":"PRA","why":"W29 round 4: the other row of the pair, same employee and component"}
