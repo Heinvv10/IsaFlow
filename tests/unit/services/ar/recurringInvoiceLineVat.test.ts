@@ -160,6 +160,13 @@ describe('edit: an unchanged edit keeps the stored figures', () => {
     expect(p.kept).toBe(true);
     expect(figures(p)).toEqual({ subtotal: 1000, tax: 140, total: 1140, taxRate: 14, amountsAre: null });
     expect(p.lineItems).toEqual(legacy.line_items);
+    expect(p.keptPlan).toBeNull(); // nothing at all changed: no write is planned
+  });
+
+  it('a LEGACY template with a stray vatType in its line JSON, renamed only: kept at its 14%, the stored line untouched', async () => {
+    const stray = { ...legacy, subtotal: 100, tax_amount: 14, total_amount: 114, line_items: [{ description: 'Fee', quantity: 1, unitPrice: 100, vatType: 'exempt' }] };
+    expect(await price([{ description: 'Fee', quantity: 1, unitPrice: 100 }], { stored: stray }))
+      .toEqual({ kept: true, keptPlan: null, lineItems: stray.line_items, subtotal: 100, tax: 14, total: 114, taxRate: 14, amountsAre: null });
   });
 
   it('a LEGACY template whose lines changed is typed (a 14% line becomes standard at the date\'s 15%)', async () => {
@@ -191,16 +198,9 @@ describe('edit: an unchanged edit keeps the stored figures', () => {
     expect(p.keptPlan).toEqual([{ index: 0, description: '  RETAINER fee ' }]);
   });
 
-  it('a save that changes nothing at all plans no write (keptPlan null)', async () => {
-    const p = await price([{ description: 'Retainer', quantity: 1, unitPrice: 1000 }], { stored: legacy });
-    expect(p.kept).toBe(true);
-    expect(p.keptPlan).toBeNull();
-  });
-
   it('a KEPT edit (case-only description) keeps the stored glAccountId and every other stored field, ignoring the glAccountId sent', async () => {
     const stored = { ...legacy, line_items: [{ description: 'Retainer', quantity: 1, unitPrice: 1000, glAccountId: 'g1', note: 'x' }] };
-    const p = await price([{ description: 'retainer', quantity: 1, unitPrice: 1000, glAccountId: 'g2' }], { stored });
-    expect(p.lineItems).toEqual([{ description: 'retainer', quantity: 1, unitPrice: 1000, glAccountId: 'g1', note: 'x' }]);
+    expect((await price([{ description: 'retainer', quantity: 1, unitPrice: 1000, glAccountId: 'g2' }], { stored })).lineItems).toEqual([{ description: 'retainer', quantity: 1, unitPrice: 1000, glAccountId: 'g1', note: 'x' }]);
   });
 
   it('a kept edit writes the lines in the order sent, each with its own stored figures', async () => {

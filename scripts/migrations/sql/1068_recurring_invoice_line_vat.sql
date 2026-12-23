@@ -23,18 +23,21 @@
 -- carries vatType and taxAmount both or neither, and a vatType is one of the ledger's (1008 / 1024 / 1064's list).
 -- Nothing is backfilled or re-taxed: a legacy template keeps its figures and its header rate.
 --
---   recurring_invoices.version     INT NOT NULL DEFAULT 1: bumped by every template EDIT (recurring-invoices PUT) and by
---                                   nothing else (not a run, not a pause): the edit page sends the version it loaded and
+--   recurring_invoices.version     INT NOT NULL DEFAULT 1: bumped by every template EDIT (recurring-invoices PUT; on a
+--                                   legacy row also the previous API's edit, by the trigger below) and by nothing else
+--                                   (not a run, not a pause): the edit page sends the version it loaded and
 --                                   a save from an older one is refused (recurringInvoiceEditBasis), so a stale page
 --                                   cannot write its lines over someone else's save.
 --   trg_recurring_invoices_line_edit_version  BEFORE INSERT, and BEFORE UPDATE OF line_items or the header figures
 --                                   (subtotal, tax_amount, total_amount, tax_rate). Stops the build from before this
 --                                   migration (the colour still serving it during a deploy, or after a code-only rollback)
 --                                   from writing a template the run would then mint wrong:
---                                   (1) a row WITHOUT amounts_are whose line_items carry a vatType (inserted, or its lines
---                                       changed): the current page's lines posted to the previous API, stored as legacy
---                                       with one header rate on top (an inclusive R115 line billed R132.25). The previous
---                                       page's own lines (no types) still write a legacy template as before;
+--                                   (1) a row WITHOUT amounts_are whose line_items gain a vatType (inserted with one, or
+--                                       updated to carry one where its lines had none): the current page's lines posted
+--                                       to the previous API, stored as legacy with one header rate on top. The previous
+--                                       page's own lines (no types) still write a legacy template as before, and a row
+--                                       from before this migration whose JSON already held a stray vatType key can still
+--                                       be rewritten (a legacy template is legacy whatever its line JSON holds);
 --                                   (2) on a template written since this migration (amounts_are set), any update that
 --                                       changes line_items OR a header figure without bumping the version. Every edit of
 --                                       the new code bumps the version in the very statement that writes them (the PUT's
@@ -44,6 +47,11 @@
 --                                       recalculated at one rate). Not judged: a legacy template's update (amounts_are
 --                                       NULL, lines without types), and updates that touch neither the lines nor the
 --                                       figures (the run's advance, a pause, a customer merge, an edit of the name or dates).
+--                                   (3) not a refusal: on a LEGACY row (amounts_are NULL before and after), an update that
+--                                       changes line_items or a header figure WITHOUT bumping the version (the previous
+--                                       API's edit) has its version advanced by one here, so a page loaded before it is
+--                                       refused its save as out of date (recurringInvoiceEditBasis). A writer that bumped
+--                                       it already (every edit of the new code) is left as it is: one bump, never two.
 --                                   The older build answers its own generic 400 ('Update failed') to this refusal; the
 --                                   error MESSAGE says what happened, since drivers log it.
 --                                   SECURITY INVOKER: no app_definer_reviews row (930).
@@ -63,6 +71,9 @@
 -- !!!   SELECT count(*) FROM recurring_invoices WHERE amounts_are IS NOT NULL AND status IN ('active', 'paused');
 -- !!! and if it is not 0, treat it as a human-gated incident (roll FORWARD instead, or pause every such template).
 --
+-- A rollback (scripts/rollback-deploy.sh) switches nginx back to the older build while tabs on the new build may be open:
+-- those pages then call the older API, which the trigger protects only partly; an ordinary release routes every request
+-- to the new build after the nginx switch.
 -- Rollback (code first, only while no template is typed): drop the trigger and its function, the three CHECKs,
 -- amounts_are and version. With typed templates present the trigger is what stops the old code damaging them: keep it.
 SET LOCAL lock_timeout = '5s';
@@ -107,10 +118,10 @@ SECURITY INVOKER
 SET search_path = pg_catalog, public, pg_temp
 AS $$
 BEGIN
-  -- (1) Typed lines on a template without a VAT mode: inserted, or its lines changed.
+  -- (1) Typed lines on a template without a VAT mode: inserted, or gained by its lines.
   IF NEW.amounts_are IS NULL
-     AND (TG_OP = 'INSERT' OR NEW.line_items IS DISTINCT FROM OLD.line_items)
-     AND jsonb_path_exists(NEW.line_items, '$[*] ? (exists(@.vatType))') THEN
+     AND jsonb_path_exists(NEW.line_items, '$[*] ? (exists(@.vatType))')
+     AND (TG_OP = 'INSERT' OR NOT jsonb_path_exists(OLD.line_items, '$[*] ? (exists(@.vatType))')) THEN
     RAISE EXCEPTION 'recurring invoice %: this template was written by an out-of-date page or client; reload and try again', NEW.id
       USING ERRCODE = '23514', CONSTRAINT = 'recurring_invoices_line_edit_version';
   END IF;
@@ -123,6 +134,15 @@ BEGIN
           OR NEW.total_amount IS DISTINCT FROM OLD.total_amount OR NEW.tax_rate IS DISTINCT FROM OLD.tax_rate) THEN
     RAISE EXCEPTION 'recurring invoice %: this template was edited by an out-of-date page or client; reload and try again', OLD.id
       USING ERRCODE = '23514', CONSTRAINT = 'recurring_invoices_line_edit_version';
+  END IF;
+  -- (3) A legacy template's lines or figures changed by a writer that did not bump the version: bump it here, once.
+  IF TG_OP = 'UPDATE'
+     AND OLD.amounts_are IS NULL AND NEW.amounts_are IS NULL
+     AND NEW.version IS NOT DISTINCT FROM OLD.version
+     AND (NEW.line_items IS DISTINCT FROM OLD.line_items
+          OR NEW.subtotal IS DISTINCT FROM OLD.subtotal OR NEW.tax_amount IS DISTINCT FROM OLD.tax_amount
+          OR NEW.total_amount IS DISTINCT FROM OLD.total_amount OR NEW.tax_rate IS DISTINCT FROM OLD.tax_rate) THEN
+    NEW.version := OLD.version + 1;
   END IF;
   RETURN NEW;
 END;

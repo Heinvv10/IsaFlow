@@ -134,7 +134,9 @@ export function untouched(lines: readonly TemplateFormLine[], mode: TaxMode, loa
   // An untyped line keeps the type it loaded with (a legacy line its rate's, a no-VAT line none); any other is a pick.
   if (loaded.untyped && sent.some((l) => l.vatType !== (l.legacyType ?? null))) return false;
   const body = loaded.untyped ? plain : shown.map(({ type }, i) => ({ ...plain[i]!, vatType: type }));
-  return templateLinesUnchanged(body, stored, { amountsAre: loaded.amountsAre, storedMode: loaded.amountsAre, storedTaxRate: loaded.figures.rate }) !== null;
+  // A legacy template (loaded with no amounts mode) has no stored mode: legacy whatever its line JSON holds.
+  const storedMode = loaded.untyped && !loaded.noVat ? null : loaded.amountsAre;
+  return templateLinesUnchanged(body, stored, { amountsAre: loaded.amountsAre, storedMode, storedTaxRate: loaded.figures.rate }) !== null;
 }
 
 /**

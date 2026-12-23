@@ -2,7 +2,8 @@
  * The ONE "this edit leaves the template as stored" rule of a recurring invoice template, used by the save
  * (recurringInvoiceLineVat) and the edit page (recurringInvoices/recurringFormVat.untouched), so the page never shows
  * figures the save does not write. Lines are the same by recurringLineKey (exact decimals, no rounding):
- *   UNTYPED stored template (no line carries a type: legacy, amounts_are NULL; or no-VAT, amounts_are set): the same
+ *   UNTYPED stored template (LEGACY: no stored mode, amounts_are NULL, whatever its line JSON holds, a stray vatType
+ *     key included; or no-VAT: amounts_are set and no line carries a type): the same
  *     number of lines, each resent with no type and matching a stored line, not as Including, and no header rate other
  *     than the stored one;
  *   TYPED (every line typed): the same number of lines, each matching a stored line and naming no other type, the
@@ -26,7 +27,8 @@ export function templateLinesUnchanged(
   opts: { amountsAre: AmountsAre; storedMode: AmountsAre | null; taxRate?: number; storedTaxRate: number },
 ): number[] | null {
   if (stored.length === 0 || sent.length !== stored.length) return null;
-  const untyped = stored.every((s) => !given(s.vatType));
+  // A legacy template (no stored mode) is untyped whatever keys its lines carry.
+  const untyped = opts.storedMode === null || stored.every((s) => !given(s.vatType));
   if (untyped) {
     if (opts.amountsAre === 'inclusive' || sent.some((l) => given(l.vatType))) return null;
     if (opts.taxRate !== undefined && opts.taxRate !== opts.storedTaxRate) return null;

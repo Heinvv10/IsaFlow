@@ -62,6 +62,13 @@ describe('templateLinesUnchanged', () => {
     expect(templateLinesUnchanged([{ description: 'Fee', quantity: 1, unitPrice: 100 }], typed, { ...t, taxRate: 15 })).toBeNull();
     expect(templateLinesUnchanged([{ description: 'Fee', quantity: 1, unitPrice: 100.004 }], typed, t)).toBeNull();
   });
+  it('a LEGACY template (no stored mode) is judged untyped whatever its line JSON holds (a stray vatType)', () => {
+    const stray = [{ ...legacy[0]!, vatType: 'exempt', taxAmount: 0 }];
+    expect(templateLinesUnchanged(legacy, stray, opts)).toEqual([0]);
+    // The same JSON with a stored mode is a typed template: a line sent at another type is a change there.
+    expect(templateLinesUnchanged([{ ...legacy[0]!, vatType: 'standard' }], stray, { ...opts, storedMode: 'exclusive' })).toBeNull();
+    expect(templateLinesUnchanged([{ ...legacy[0]!, vatType: 'standard' }], stray, opts)).toBeNull();
+  });
   it('a partly typed template, or no stored lines, is never unchanged', () => {
     const t = { ...opts, storedMode: 'exclusive' as const };
     expect(templateLinesUnchanged([...typed, ...legacy], [...typed, ...legacy], t)).toBeNull();

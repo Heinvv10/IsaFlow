@@ -28,7 +28,7 @@ import type { LineRevenueFixture } from './helpers/lineRevenueFixture';
 import { journalLegs, L } from './helpers/lineVatFixture';
 import { callRoute } from './r035-approval.helpers';
 import {
-  URL, body, create, due, invHead, invLines, invoiceCount, pick, plantLegacy, runRoute, setupRecurringVat, teardownRecurringVat, tmpl,
+  URL, body, create, due, invHead, invLines, invoiceCount, pick, plantHistoricalLegacy, plantLegacy, runRoute, setupRecurringVat, teardownRecurringVat, tmpl,
 } from './helpers/recurringLineVatFixture';
 
 vi.mock('@/modules/accounting/services/ar/invoicePdfSnapshotService', () => ({
@@ -95,9 +95,10 @@ describeIfDisposable('per-line VAT on recurring invoices', () => {
   });
 
   it('a LEGACY template mints what the run wrote before 1068: untyped lines at its one rate, NULL amounts_are, the legacy journal', async () => {
-    // 3 x 33.333 = 99.999 -> 100.00 per line (the legacy float round), at the header's 14%.
-    const id = await plantLegacy([
-      { description: 'Hours', quantity: 3, unitPrice: 33.333 }, { description: 'Retainer', quantity: 1, unitPrice: 800 },
+    // 3 x 33.333 = 99.999 -> 100.00 per line (the legacy float round), at the header's 14%; a stray vatType key (a row
+    // from before 1068) is ignored.
+    const id = await plantHistoricalLegacy([
+      { description: 'Hours', quantity: 3, unitPrice: 33.333, vatType: 'exempt' }, { description: 'Retainer', quantity: 1, unitPrice: 800 },
     ], { subtotal: 900, rate: 14, tax: 126, total: 1026 });
     const run = await inTx(f.fx, () => runRecurringInvoice(f.fx.companyId, id, f.fx.userId));
     expect(pick(await invLines(run.invoiceId))).toEqual([[null, 33.33, 100, null, 14], [null, 800, 800, null, 14]]);

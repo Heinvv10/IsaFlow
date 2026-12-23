@@ -76,6 +76,32 @@ export const tmpl = async (id: string) => ((await sql`
   SELECT subtotal::FLOAT8 AS subtotal, tax_amount::FLOAT8 AS tax, total_amount::FLOAT8 AS total, tax_rate::FLOAT8 AS rate,
          amounts_are, line_items, run_count, next_run_date::TEXT AS next_run
   FROM recurring_invoices WHERE id = ${id}::UUID`) as Record<string, unknown>[])[0]!;
+/**
+ * A LEGACY row as one from before 1068 can hold it: a stray key a caller sent (vatType) in its line JSON. The 1068
+ * trigger refuses a NEW such row, so it is planted with that trigger disabled inside this one transaction only (it is
+ * re-enabled before COMMIT; nothing outside this transaction sees it disabled). The migration is not changed.
+ */
+export async function plantHistoricalLegacy(lines: unknown[], head: { subtotal: number; rate: number; tax: number; total: number }): Promise<string> {
+  const { f, pool } = c();
+  const db = await pool.connect();
+  try {
+    await db.query('BEGIN');
+    await db.query('ALTER TABLE recurring_invoices DISABLE TRIGGER trg_recurring_invoices_line_edit_version');
+    const { rows } = await db.query(`INSERT INTO recurring_invoices (company_id, template_name, client_id, frequency, next_run_date,
+        line_items, subtotal, tax_rate, tax_amount, total_amount, created_by)
+      VALUES ($1, 'Legacy', $2, 'monthly', CURRENT_DATE - 1, $3::JSONB, $4, $5, $6, $7, $8) RETURNING id`,
+      [f.fx.companyId, f.fx.customerId, JSON.stringify(lines), head.subtotal, head.rate, head.tax, head.total, f.fx.userId]);
+    await db.query('ALTER TABLE recurring_invoices ENABLE ALWAYS TRIGGER trg_recurring_invoices_line_edit_version');
+    await db.query('COMMIT');
+    return String((rows[0] as { id: string }).id);
+  } catch (err) {
+    await db.query('ROLLBACK');
+    throw err;
+  } finally {
+    db.release();
+  }
+}
+
 /** A PUT body as the current edit page sends it: with the template's version (recurringInvoiceEditBasis), unless it names one. */
 export async function versioned(b: unknown): Promise<unknown> {
   if (typeof b !== 'object' || b === null || 'version' in b) return b;

@@ -68,6 +68,14 @@ describe('an edit', () => {
     return body(change(loaded.lines), mode ?? loaded.mode, { loaded });
   };
 
+  it('a LEGACY template (amountsAre null) stays legacy whatever its line JSON holds: a stray vatType is ignored, the untouched save is kept', () => {
+    const stray = { ...legacyRow, subtotal: 100, taxAmount: 14, totalAmount: 114, lineItems: [{ description: 'Fee', quantity: 1, unitPrice: 100, vatType: 'exempt' }] };
+    const loaded = loadedTemplate(stray);
+    expect(loaded.lines[0]).toMatchObject({ vatType: 'standard', legacyType: 'standard' });
+    expect(untouched(loaded.lines, 'exclusive', loaded, lineVatTypes(loaded.lines, null))).toBe(true);
+    expect(edit(stray)).toEqual({ amountsAre: 'exclusive', lineItems: [{ description: 'Fee', quantity: 1, unitPrice: 100, lineNo: 1 }] });
+  });
+
   it('loads a legacy or no-VAT line as the type its rate reads as, and a typed line with its own type and rate', () => {
     expect(templateFormLines(legacyRow)[0]).toMatchObject({ vatType: 'standard', legacyType: 'standard', stored: true });
     expect(templateFormLines({ ...legacyRow, taxRate: 0 })[0]).toMatchObject({ vatType: 'zero_rated', legacyType: 'zero_rated' });
