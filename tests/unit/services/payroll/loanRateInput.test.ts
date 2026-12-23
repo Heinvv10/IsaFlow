@@ -1,6 +1,6 @@
 // The loan rate is typed as a percentage (15 = 15%) and stored and calculated as a fraction (0.15).
 import { describe, expect, it } from 'vitest';
-import { parseLoanRatePercent } from '@/modules/accounting/services/payroll/loanRateInput';
+import { fractionAsPercent, parseLoanRatePercent } from '@/modules/accounting/services/payroll/loanRateInput';
 import { buildSchedule, fringeBenefitOf } from '@/modules/accounting/services/payroll/payrollLoanSchedule';
 
 describe('parseLoanRatePercent', () => {
@@ -31,5 +31,11 @@ describe('a loan at 15% a year', () => {
   it('is above the official rate, so it has no fringe benefit; 3% does', () => {
     expect(fringeBenefitOf(0.085, rate, 12000)).toBe(0);
     expect(fringeBenefitOf(0.085, 0.03, 12000)).toBe(55);
+  });
+});
+
+describe('fractionAsPercent', () => {
+  it.each([[0.0015, 0.15], [0.0099, 0.99], [0.0007, 0.07], [0.15, 15]])('shows %f as %f percent', (fraction, percent) => {
+    expect(fractionAsPercent(fraction)).toBe(percent);
   });
 });

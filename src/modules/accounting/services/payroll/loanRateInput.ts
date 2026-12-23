@@ -15,3 +15,8 @@ export function parseLoanRatePercent(text: string): LoanRateParse {
   }
   return { ok: true, rate: Math.round(Number(value) * 100) / 10000 };
 }
+
+/** The stored interest fraction as the percentage the user reads (0.0015 -> 0.15). */
+export function fractionAsPercent(fraction: number): number {
+  return Math.round(fraction * 1_000_000) / 10_000;
+}

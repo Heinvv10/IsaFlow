@@ -11,7 +11,7 @@ import { formatCurrency } from '@/utils/formatters';
 import { Banknote, Save, Loader2 } from 'lucide-react';
 import { localISODate } from '@/lib/dateUtils';
 import { GatedDateField, useDateGate } from '@/components/forms/GatedDateField';
-import { parseLoanRatePercent } from '@/modules/accounting/services/payroll/loanRateInput';
+import { fractionAsPercent, parseLoanRatePercent } from '@/modules/accounting/services/payroll/loanRateInput';
 import { buildSchedule, type LoanMethod } from '@/modules/accounting/services/payroll/payrollLoanSchedule';
 
 interface Employee {
@@ -153,7 +153,7 @@ export default function NewLoanPage() {
                   className="w-full rounded-md bg-[var(--ff-surface-secondary)] border border-[var(--ff-border-primary)] text-sm px-3 py-2 text-[var(--ff-text-primary)] tabular-nums max-lg:min-h-11" />
                 {!rate.ok && <p role="alert" className="mt-1 text-xs text-red-400">{rate.error}</p>}
                 {rate.ok && rate.rate > 0 && rate.rate < 0.01 && (
-                  <p className="mt-1 text-xs text-amber-500">This is {rate.rate * 100}% a year. For 15%, enter 15.</p>
+                  <p className="mt-1 text-xs text-amber-500">This is {fractionAsPercent(rate.rate)}% a year. For 15%, enter 15.</p>
                 )}
               </div>
               <div>
