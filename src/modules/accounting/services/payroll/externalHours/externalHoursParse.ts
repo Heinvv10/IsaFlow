@@ -1,13 +1,14 @@
 /**
- * The push body, judged strictly before anything is read or written (#1662): every key known, each of its type, every
+ * The push body, judged strictly before anything is read or written (#1662): every key known, each of its type (a line's
+ * `ordinary_day` and `day_fraction` may be left out: unsaid), every
  * line inside the locked week, and every hour type one with a ruling. Pure; the route answers ExternalHoursRefused as
  * a 4xx. The sha256 is of the parsed push in a fixed order, so a retry of the same lock version matches whatever
  * order FibreFlow sends its lines in.
  */
 import { createHash } from 'crypto';
 import {
-  ExternalHoursRefused, KNOWN_HOUR_TYPES, UNMAPPED_HOUR_TYPE_REASON,
-  type ExternalHoursLine, type ExternalHoursPush, type HourType,
+  ExternalHoursRefused, KNOWN_HOUR_TYPES, ORDINARY_DAY_ANSWERS, UNMAPPED_HOUR_TYPE_REASON,
+  type ExternalHoursLine, type ExternalHoursPush, type HourType, type OrdinaryDay,
 } from './externalHoursTypes';
 
 export const MAX_LINES = 5000;
@@ -19,12 +20,13 @@ const ID_NUMBER_RE = /^\d{13}$/;
 const CONTROL_RE = /[\u0000-\u001F\u007F-\u009F]/;
 const BODY_KEYS = ['company_id', 'ff_week_lock_id', 'version', 'period_start', 'period_end', 'lines'];
 const LINE_KEYS = ['worker_ref', 'worker_name', 'payroll_code', 'id_number', 'work_date', 'hour_type', 'hours'];
+const OPTIONAL_LINE_KEYS = ['ordinary_day', 'day_fraction'];
 
 const invalid = (message: string) => new ExternalHoursRefused(400, 'INVALID_PAYLOAD', message);
 const isObject = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
 
-function onlyKeys(v: Record<string, unknown>, allowed: string[], what: string): void {
-  const extra = Object.keys(v).filter((k) => !allowed.includes(k));
+function onlyKeys(v: Record<string, unknown>, allowed: string[], what: string, optional: string[] = []): void {
+  const extra = Object.keys(v).filter((k) => !allowed.includes(k) && !optional.includes(k));
   if (extra.length > 0) throw invalid(`Unknown ${what} field: ${extra.join(', ')}`);
   const missing = allowed.filter((k) => !(k in v));
   if (missing.length > 0) throw invalid(`Missing ${what} field: ${missing.join(', ')}`);
@@ -60,6 +62,18 @@ function hundredthsOf(v: unknown, where: string): number {
   return Math.round(v * 100);
 }
 
+function ordinaryDayOf(v: unknown, where: string): OrdinaryDay {
+  if (v === undefined || v === null) return 'unknown';
+  if (!(ORDINARY_DAY_ANSWERS as readonly unknown[]).includes(v)) throw invalid(`${where}: ordinary_day must be ${ORDINARY_DAY_ANSWERS.join(', ')} or null`);
+  return v as OrdinaryDay;
+}
+
+function dayFractionOf(v: unknown, where: string): number | null {
+  if (v === undefined || v === null) return null;
+  if (typeof v !== 'number' || !(v >= 0 && v <= 1)) throw invalid(`${where}: day_fraction must be from 0 to 1, or null`);
+  return v;
+}
+
 function hourTypeOf(v: unknown, where: string): HourType {
   if (typeof v !== 'string') throw invalid(`${where}: hour_type must be text`);
   if ((KNOWN_HOUR_TYPES as readonly string[]).includes(v)) return v as HourType;
@@ -91,7 +105,7 @@ export function parseExternalHoursPush(body: unknown): ExternalHoursPush {
   body.lines.forEach((raw: unknown, i: number) => {
     const at = `Line ${i + 1}`;
     if (!isObject(raw)) throw invalid(`${at} must be an object`);
-    onlyKeys(raw, LINE_KEYS, `${at}`);
+    onlyKeys(raw, LINE_KEYS, `${at}`, OPTIONAL_LINE_KEYS);
     if (typeof raw.worker_ref !== 'string' || !WORKER_REF_RE.test(raw.worker_ref)) throw invalid(`${at}: worker_ref must be 1 to 64 letters, digits or : . _ -`);
     const workerRef = raw.worker_ref;
     const workerName = text(raw.worker_name, `${at}: worker_name`, 200);
@@ -114,7 +128,9 @@ export function parseExternalHoursPush(body: unknown): ExternalHoursPush {
     const total = (dayTotals.get(day) ?? 0) + hours;
     if (total > 2400) throw invalid(`${where}: more than 24 hours on one day`);
     dayTotals.set(day, total);
-    lines.push({ workerRef, workerName, payrollCode, idNumber, workDate, hourType, hours: hours / 100 });
+    const ordinaryDay = ordinaryDayOf(raw.ordinary_day, where);
+    const dayFraction = dayFractionOf(raw.day_fraction, where);
+    lines.push({ workerRef, workerName, payrollCode, idNumber, workDate, hourType, hours: hours / 100, ordinaryDay, dayFraction });
   });
 
   lines.sort((a, b) => a.workerRef.localeCompare(b.workerRef) || a.workDate.localeCompare(b.workDate) || a.hourType.localeCompare(b.hourType));

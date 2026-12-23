@@ -1,6 +1,6 @@
 /**
- * #1662: the FibreFlow hours push is judged strictly before anything is read or written. Unknown hour types (night,
- * a public holiday not worked) refuse the whole push with a named reason; the sha256 ignores line order.
+ * #1662: the FibreFlow hours push is judged strictly before anything is read or written. Unknown hour types (night)
+ * refuse the whole push with a named reason; a line's ordinary-day fields default to unsaid; the sha256 ignores line order.
  */
 import { describe, expect, it } from 'vitest';
 import { parseExternalHoursPush } from '@/modules/accounting/services/payroll/externalHours/externalHoursParse';
@@ -50,8 +50,26 @@ describe('parseExternalHoursPush', () => {
     expect(r.message).toContain('Thabo Mokoena');
   });
 
-  it('a public holiday not worked, and any other type, refuse the whole push', () => {
-    expect(refusal(body({ lines: [line({ hour_type: 'public_holiday_off' })] })).message).toContain('public holiday not worked');
+  it('takes a public holiday not worked, with the ordinary-day fields; unsaid ones are unknown', () => {
+    const p = parseExternalHoursPush(body({ lines: [
+      line({ hour_type: 'public_holiday_off', ordinary_day: 'yes', day_fraction: 1 }),
+      line({ work_date: '2026-12-15' }), line({ work_date: '2026-12-16', ordinary_day: null, day_fraction: null }),
+    ] }));
+    expect(p.lines.map((l) => [l.hourType, l.ordinaryDay, l.dayFraction])).toEqual([
+      ['public_holiday_off', 'yes', 1], ['ordinary', 'unknown', null], ['ordinary', 'unknown', null]]);
+  });
+
+  it.each([{ ordinary_day: 'maybe' }, { ordinary_day: 1 }, { day_fraction: 1.5 }, { day_fraction: -1 }, { day_fraction: '1' }])(
+    'refuses %o', (over) => {
+      expect(refusal(body({ lines: [line(over)] })).code).toBe('INVALID_PAYLOAD');
+    });
+
+  it('the sha256 changes when an ordinary-day answer changes', () => {
+    const sha = (day: string) => parseExternalHoursPush(body({ lines: [line({ ordinary_day: day })] })).sha256;
+    expect(sha('yes')).not.toBe(sha('saturday'));
+  });
+
+  it('any other type refuses the whole push', () => {
     const other = refusal(body({ lines: [line({ hour_type: 'standby' })] }));
     expect(other.code).toBe('UNKNOWN_HOUR_TYPE');
     expect(other.message).toContain('no pay ruling');

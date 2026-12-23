@@ -1,0 +1,99 @@
+/**
+ * A public holiday not worked, and a day-paid worker's days (#1662). The ordinary working pattern is the company schedule,
+ * weekdays only, per the owner's ruling of 23 Dec: FibreFlow says per line whether the day is one (`ordinary_day`) and how
+ * much of it was approved (`day_fraction`). Saturday, part-time and unsaid are held, and so is part of a day: never pro
+ * rata. Fixture: payroll-external-hours.helpers.ts.
+ */
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { Pool } from 'pg';
+import { assertDisposable } from './mfa-impersonation-postgres.helpers';
+import { externalHoursFixture, type Line } from './payroll-external-hours.helpers';
+
+assertDisposable();
+const pool = new Pool({ connectionString: process.env.DATABASE_URL, max: 4 });
+const h = externalHoursFixture(pool);
+const { state, line, body, post, cells } = h;
+const DAY_RATE = 800;
+
+beforeAll(h.fx.setUp);
+beforeEach(h.each);
+afterEach(h.drop);
+afterAll(h.fx.tearDown);
+
+const ok = (res: Awaited<ReturnType<typeof post>>) => { expect(res.statusCode, JSON.stringify(res.body)).toBe(200); return res.body.data!; };
+const heldOf = (data: ReturnType<typeof ok>) => (data.workers![0]!.heldLines as Array<{ workDate: string; reason: string }>);
+const ordinaryDay: Partial<Line> = { ordinary_day: 'yes', day_fraction: 1 };
+const holiday = (date: string, more: Partial<Line> = ordinaryDay) => line(date, 'public_holiday_off', 8, more);
+const worked = (date: string, more: Partial<Line> = ordinaryDay, hours = 8) => line(date, 'ordinary', hours, more);
+const days = (n: number) => ({ code: '3601', quantity: n, amount: n * DAY_RATE, multiplier: null });
+
+const makeDaily = async () => {
+  await pool.query(`UPDATE payroll_employees SET pay_basis = 'daily', daily_rate = $2, hourly_rate = NULL, hours_per_day = 8 WHERE id = $1`,
+    [state.employee, DAY_RATE]);
+  await h.fx.recalculate(state.nov);
+};
+
+describe('a public holiday not worked', () => {
+  it('on an ordinary weekday: an hourly employee gets the scheduled hours at 1x', async () => {
+    const data = ok(await post(body([holiday('2026-11-02')])));
+    expect(data).toMatchObject({ sent: 1, held: 0 });
+    expect(await cells()).toEqual([{ code: '3601', quantity: 8, amount: 800, multiplier: null }]);
+  });
+
+  it('a monthly salary already pays it: nothing is written and nothing is held', async () => {
+    await pool.query(`UPDATE payroll_employees SET pay_basis = 'monthly', hourly_rate = NULL WHERE id = $1`, [state.employee]);
+    const data = ok(await post(body([holiday('2026-11-02'), holiday('2026-11-07', { ordinary_day: 'saturday', day_fraction: 1 })])));
+    expect(data.workers![0]).toMatchObject({ status: 'sent', heldLines: [] });
+    expect(await cells()).toEqual([]);
+  });
+
+  it.each([
+    ['a Saturday', '2026-11-07', { ordinary_day: 'saturday', day_fraction: 1 } as Partial<Line>, /Saturday/],
+    ['a part-timer', '2026-11-03', { ordinary_day: 'part_time', day_fraction: 1 } as Partial<Line>, /Part-time/],
+    ['a line that does not say', '2026-11-03', {} as Partial<Line>, /did not say/],
+  ])('%s is held with the reason', async (_name, date, more, reason) => {
+    const data = ok(await post(body([holiday(date, more)])));
+    expect(data).toMatchObject({ sent: 0, held: 1 });
+    expect(heldOf(data)).toEqual([expect.objectContaining({ workDate: date, reason: expect.stringMatching(reason) })]);
+    expect(await cells()).toEqual([]);
+  });
+});
+
+describe('a day-paid worker', () => {
+  beforeEach(makeDaily);
+
+  it('a full approved day counts one day, worked or a holiday on an ordinary weekday', async () => {
+    const data = ok(await post(body([worked('2026-11-02'), worked('2026-11-03', ordinaryDay, 4), holiday('2026-11-04')])));
+    expect(data).toMatchObject({ sent: 1, held: 0 });
+    expect(await cells()).toEqual([days(3)]);
+  });
+
+  it('part of a day, a Saturday, a part-timer and an unsaid day are held; the full days are sent', async () => {
+    const data = ok(await post(body([
+      worked('2026-11-02'), worked('2026-11-03', { ordinary_day: 'yes', day_fraction: 0.5 }, 4),
+      worked('2026-11-04', { ordinary_day: 'yes', day_fraction: null }), worked('2026-11-05', { ordinary_day: 'part_time', day_fraction: 1 }),
+      worked('2026-11-07', { ordinary_day: 'saturday', day_fraction: 1 }, 5),
+    ])));
+    expect(data.workers![0]).toMatchObject({ status: 'sent' });
+    expect(heldOf(data).map((l) => [l.workDate, l.reason])).toEqual([
+      ['2026-11-03', expect.stringMatching(/Part of a day/)], ['2026-11-04', expect.stringMatching(/full day/)],
+      ['2026-11-05', expect.stringMatching(/Part-time/)], ['2026-11-07', expect.stringMatching(/Saturday/)],
+    ]);
+    expect(await cells()).toEqual([days(1)]);
+  });
+
+  it('overtime is sent beside the days, at the hourly rate of the day rate', async () => {
+    ok(await post(body([worked('2026-11-02'), line('2026-11-02', 'overtime', 2)])));
+    expect(await cells()).toEqual([days(1), { code: '3607', quantity: 2, amount: 300, multiplier: 1.5 }]);
+  });
+
+  it('a re-lock replaces the days, and the days that come off a held worker are said as days', async () => {
+    ok(await post(body([worked('2026-11-02'), worked('2026-11-03')])));
+    ok(await post(body([worked('2026-11-02')], 2)));
+    expect(await cells()).toEqual([days(1)]);
+    const data = ok(await post(body([worked('2026-11-02', { ordinary_day: 'part_time', day_fraction: 1 })], 3)));
+    expect(data).toMatchObject({ sent: 0, held: 1 });
+    expect(String(data.workers![0]!.reason)).toContain('1.00 days from the previous push were removed');
+    expect(await cells()).toEqual([]);
+  });
+});

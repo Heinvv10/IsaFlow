@@ -31,7 +31,7 @@ import {
   CONTRIBUTION_KINDS, ExternalHoursRefused, type ContributionKind, type ExternalHoursLine, type ExternalHoursPush, type HeldLine, type PushResult,
 } from './externalHoursTypes';
 
-const KIND_LABEL: Record<ContributionKind, string> = { ordinary: 'hours', overtime_1_5: 'overtime at 1.5x', overtime_2: 'overtime at 2x' };
+const KIND_LABEL: Record<ContributionKind, string> = { ordinary: 'hours', day: 'days', overtime_1_5: 'overtime at 1.5x', overtime_2: 'overtime at 2x' };
 const hrs = (hundredths: number) => (hundredths / 100).toFixed(2);
 const NOTHING_SENT = 'None of their hours were sent: each line says why.';
 const sumOf = (list: readonly { employeeId: string; quantity: number }[], employeeId: string) =>
@@ -50,7 +50,7 @@ function groupByWorker(lines: readonly ExternalHoursLine[]): Map<string, { ident
 async function writeCell(companyId: string, w: CellWrite & { runId: string }, actor: ComponentChangeActor): Promise<void> {
   const quantity = w.target > 0 ? w.target / 100 : null;
   const expected = w.expected > 0 ? w.expected / 100 : null;
-  if (w.kind === 'ordinary') {
+  if (w.kind === 'ordinary' || w.kind === 'day') { // the run's Basic Salary quantity: hours or days, by pay basis
     await setRunHours(companyId, w.runId, w.employeeId, quantity, { quantity: expected, amount: null }, actor);
     return;
   }
@@ -102,7 +102,6 @@ export async function applyExternalHours(push: ExternalHoursPush, companyId: str
       slots.set(key, run);
       return key;
     });
-    if (mapping.held) { ruleHeld.set(m.worker.workerRef, mapping.held); continue; }
     linesHeld.set(m.worker.workerRef, mapping.heldLines);
     for (const [key, quantities] of mapping.contributions) {
       const run = slots.get(key)!;
@@ -157,7 +156,7 @@ export async function applyExternalHours(push: ExternalHoursPush, companyId: str
     const kept = `FibreFlow's earlier hours for this worker are still on the run. ${why}`;
     const same = p ? workers.find((w) => w.workerRef === p.workerRef) : undefined;
     if (same) same.reason = `${same.reason} ${kept}`;
-    else workers.push({ workerRef: p?.workerRef ?? employeeId, workerName: p?.workerName ?? 'Previously sent worker', payrollCode: p?.payrollCode ?? null, employeeId, employeeNumber: null, status: 'held', reason: kept, heldLines: [], totals: null, removedHours: 0 });
+    else workers.push({ workerRef: p?.workerRef ?? employeeId, workerName: p?.workerName ?? 'Previously sent worker', payrollCode: p?.payrollCode ?? null, employeeId, employeeNumber: null, status: 'held', reason: kept, heldLines: [], totals: null, removedHours: 0, removedDays: 0 });
   }
   noteRemoved(workers, before, prior.filter((c) => c.lockId === push.lockId), [...next.values()], refusedOf);
   workers.sort((a, b) => a.workerName.localeCompare(b.workerName) || a.workerRef.localeCompare(b.workerRef));
@@ -165,7 +164,7 @@ export async function applyExternalHours(push: ExternalHoursPush, companyId: str
   const result: PushResult = {
     pushId: randomUUID(), lockId: push.lockId, version: push.version, replayed: false,
     sent: workers.filter((w) => w.status === 'sent').length, held: workers.filter((w) => w.status === 'held').length,
-    workers: workers.map(({ totals: _t, removedHours: _r, ...w }) => w),
+    workers: workers.map(({ totals: _t, removedHours: _h, removedDays: _d, ...w }) => w),
   };
   await insertPush({ companyId, periodStart: push.periodStart, periodEnd: push.periodEnd, sha256: push.sha256, createdBy: actor.userId, result, workers, contributions });
   log.info('FibreFlow hours applied', { companyId, lockId: push.lockId, version: push.version, sent: result.sent, held: result.held }, 'payrollExternalHours');
@@ -173,8 +172,8 @@ export async function applyExternalHours(push: ExternalHoursPush, companyId: str
 }
 
 /**
- * The hours this push takes off the run for each held worker (those of the employee the previous version wrote them to),
- * added to what came off while they were already held, and said in the reason so payroll sees the total went down.
+ * What this push takes off the run for each held worker (from the employee the previous version wrote it to), added to what
+ * came off while they were already held, and said in the reason so payroll sees the total went down. Days and hours apart.
  */
 function noteRemoved(
   workers: StoredWorker[], before: readonly PreviousWorker[], prior: readonly Contribution[],
@@ -184,12 +183,20 @@ function noteRemoved(
   for (const w of workers) {
     const last = byRef.get(w.workerRef);
     if (w.status !== 'held' || !last) continue;
-    let removed = last.status === 'held' ? Math.round(last.removedHours * 100) : 0;
     const id = last.employeeId;
-    if (id && !refusedOf.has(id)) removed += Math.max(0, sumOf(prior, id) - sumOf(next, id));
-    if (removed === 0) continue;
-    w.removedHours = removed / 100;
-    w.reason = `${w.reason} ${hrs(removed)} hours from the previous push were removed; enter them by hand or fix the link.`;
+    const off = (days: boolean, already: number) => {
+      const carried = last.status === 'held' ? Math.round(already * 100) : 0;
+      if (!id || refusedOf.has(id)) return carried;
+      const mine = (c: { kind: ContributionKind }) => (c.kind === 'day') === days;
+      return carried + Math.max(0, sumOf(prior.filter(mine), id) - sumOf(next.filter(mine), id));
+    };
+    const days = off(true, last.removedDays);
+    const hours = off(false, last.removedHours);
+    if (days === 0 && hours === 0) continue;
+    w.removedDays = days / 100;
+    w.removedHours = hours / 100;
+    const what = [days > 0 ? `${hrs(days)} days` : null, hours > 0 ? `${hrs(hours)} hours` : null].filter(Boolean).join(' and ');
+    w.reason = `${w.reason} ${what} from the previous push were removed; enter them by hand or fix the link.`;
   }
 }
 
@@ -200,7 +207,7 @@ function buildWorkers(
   return matches.map((m) => {
     const totals = totalsOf(groups.get(m.worker.workerRef)!.lines);
     const e = m.employee;
-    const base = { workerRef: m.worker.workerRef, workerName: m.worker.workerName, payrollCode: m.worker.payrollCode, employeeId: e?.id ?? null, employeeNumber: e?.employeeNumber ?? null, heldLines: linesHeld.get(m.worker.workerRef) ?? [], totals, removedHours: 0 };
+    const base = { workerRef: m.worker.workerRef, workerName: m.worker.workerName, payrollCode: m.worker.payrollCode, employeeId: e?.id ?? null, employeeNumber: e?.employeeNumber ?? null, heldLines: linesHeld.get(m.worker.workerRef) ?? [], totals, removedHours: 0, removedDays: 0 };
     // Every line held is a held worker: nothing of theirs is on the run.
     const all = base.heldLines.length > 0 && base.heldLines.length === groups.get(m.worker.workerRef)!.lines.length;
     const rule = m.held ?? ruleHeld.get(m.worker.workerRef) ?? (all ? NOTHING_SENT : null);

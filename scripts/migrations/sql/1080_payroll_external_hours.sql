@@ -9,10 +9,10 @@
 --   payroll_external_hours_pushes  one row per (company, source, FibreFlow lock id, lock version) applied: the payload's
 --     sha256 (a retry of the same version must carry the same lines) and the result answered, which a retry gets back.
 --   payroll_external_hours_workers  per push, every worker FibreFlow sent: sent or held, the reason a held one was not
---     written, the lines held, the hours taken off the run because the worker is held, and the totals by FibreFlow type
+--     written, the lines held, the hours and days taken off the run because the worker is held, and the totals by FibreFlow type
 --     (hours). The draft run's banner lists held workers and held lines.
 --   payroll_external_hours_contributions  per push, what it put on the pay run for each employee and pay period, by
---     quantity (ordinary hours, overtime at 1.5x, overtime at 2x). The rows of the latest version of every lock add up
+--     quantity (ordinary hours, days of a day-paid worker, overtime at 1.5x, overtime at 2x). The rows of the latest version of every lock add up
 --     to what FibreFlow has written on the run's cells, so a re-lock writes others + its own and expects others + its
 --     previous (`carried`: a held worker whose earlier hours could not be taken back keeps them). Keyed by the run's
 --     period, not the run id: a draft run that is deleted and opened again pays the same once-off rows.
@@ -97,7 +97,9 @@ CREATE TABLE IF NOT EXISTS public.payroll_external_hours_workers (
   sick_hours NUMERIC(8,2) NOT NULL DEFAULT 0 CHECK (sick_hours >= 0),
   unpaid_hours NUMERIC(8,2) NOT NULL DEFAULT 0 CHECK (unpaid_hours >= 0),
   held_lines JSONB NOT NULL DEFAULT '[]'::jsonb CHECK (jsonb_typeof(held_lines) = 'array'),
+  public_holiday_off_hours NUMERIC(8,2) NOT NULL DEFAULT 0 CHECK (public_holiday_off_hours >= 0),
   removed_hours NUMERIC(8,2) NOT NULL DEFAULT 0 CHECK (removed_hours >= 0),
+  removed_days NUMERIC(8,2) NOT NULL DEFAULT 0 CHECK (removed_days >= 0),
   CONSTRAINT payroll_external_hours_workers_push_fk FOREIGN KEY (push_id, company_id)
     REFERENCES public.payroll_external_hours_pushes (id, company_id) ON DELETE CASCADE,
   CONSTRAINT payroll_external_hours_workers_reason CHECK ((status = 'held') = (reason IS NOT NULL)),
@@ -113,7 +115,7 @@ CREATE TABLE IF NOT EXISTS public.payroll_external_hours_contributions (
   period_start DATE NOT NULL,
   period_end DATE NOT NULL,
   run_id UUID,
-  kind TEXT NOT NULL CHECK (kind IN ('ordinary', 'overtime_1_5', 'overtime_2')),
+  kind TEXT NOT NULL CHECK (kind IN ('ordinary', 'day', 'overtime_1_5', 'overtime_2')),
   quantity NUMERIC(8,2) NOT NULL CHECK (quantity > 0),
   carried BOOLEAN NOT NULL,
   CONSTRAINT payroll_external_hours_contributions_push_fk FOREIGN KEY (push_id, company_id)
@@ -166,7 +168,7 @@ GRANT INSERT (id, company_id, source, external_lock_id, version, period_start, p
   ON public.payroll_external_hours_pushes TO app_user;
 GRANT INSERT (push_id, company_id, worker_ref, worker_name, payroll_code, employee_id, status, reason, ordinary_hours,
   overtime_hours, sunday_hours, public_holiday_hours, leave_hours, sick_hours, unpaid_hours, held_lines,
-  removed_hours) ON public.payroll_external_hours_workers TO app_user;
+  public_holiday_off_hours, removed_hours, removed_days) ON public.payroll_external_hours_workers TO app_user;
 GRANT INSERT (push_id, company_id, employee_id, pay_frequency, period_start, period_end, run_id, kind, quantity, carried)
   ON public.payroll_external_hours_contributions TO app_user;
 

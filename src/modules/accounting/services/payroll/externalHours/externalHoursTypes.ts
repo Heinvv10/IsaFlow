@@ -11,17 +11,24 @@ export const PAYROLL_INPUTS_SCOPE = 'write:payroll-inputs' as const;
 export const EXTERNAL_HOURS_SOURCE = 'fibreflow' as const;
 
 /**
- * The hour types with a BCEA ruling (Hein, plan ruling 5). Anything else, `night` and `public_holiday_off` included,
- * refuses the whole push with a named reason: nothing is guessed.
+ * The hour types with a BCEA ruling (Hein, plan ruling 5). Anything else, `night` included, refuses the whole push with a
+ * named reason: nothing is guessed.
  */
-export const KNOWN_HOUR_TYPES = ['ordinary', 'overtime', 'sunday', 'public_holiday', 'leave', 'sick', 'unpaid'] as const;
+export const KNOWN_HOUR_TYPES = ['ordinary', 'overtime', 'sunday', 'public_holiday', 'public_holiday_off', 'leave', 'sick', 'unpaid'] as const;
 export type HourType = (typeof KNOWN_HOUR_TYPES)[number];
 
 /** Why a type that FibreFlow may send has no mapping yet (the refusal names it). */
 export const UNMAPPED_HOUR_TYPE_REASON: Readonly<Record<string, string>> = {
   night: 'Night hours have no pay ruling in IsaFlow yet (BCEA s17 night-work allowance is not set up).',
-  public_holiday_off: 'A public holiday not worked has no pay ruling in IsaFlow yet.',
 };
+
+/**
+ * Whether the date is one of the worker's ordinary working days, as FibreFlow read it when the week was locked: the company
+ * schedule, weekdays only (the owner's ruling of 23 Dec). Anything but 'yes' holds a line that needs it. Never inferred
+ * from attendance.
+ */
+export const ORDINARY_DAY_ANSWERS = ['yes', 'saturday', 'part_time', 'unknown'] as const;
+export type OrdinaryDay = (typeof ORDINARY_DAY_ANSWERS)[number];
 
 /** One worker's hours of one type on one day, as FibreFlow locked them. */
 export interface ExternalHoursLine {
@@ -32,6 +39,9 @@ export interface ExternalHoursLine {
   workDate: string;
   hourType: HourType;
   hours: number;
+  ordinaryDay: OrdinaryDay;
+  /** How much of the day was approved: 1 is a full day (a person's decision, or the scheduled hours reached); null unsaid. */
+  dayFraction: number | null;
 }
 
 export interface ExternalHoursPush {
@@ -46,8 +56,8 @@ export interface ExternalHoursPush {
 }
 
 /** The pay-run quantities one employee's hours become (plan ruling 5). */
-export type ContributionKind = 'ordinary' | 'overtime_1_5' | 'overtime_2';
-export const CONTRIBUTION_KINDS: readonly ContributionKind[] = ['ordinary', 'overtime_1_5', 'overtime_2'];
+export type ContributionKind = 'ordinary' | 'day' | 'overtime_1_5' | 'overtime_2';
+export const CONTRIBUTION_KINDS: readonly ContributionKind[] = ['ordinary', 'day', 'overtime_1_5', 'overtime_2'];
 
 /** One worker's totals over the whole push, by FibreFlow's types, in hundredths of an hour. */
 export type HourTotals = Record<HourType, number>;
