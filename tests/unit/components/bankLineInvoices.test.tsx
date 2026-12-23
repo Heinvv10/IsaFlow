@@ -85,6 +85,8 @@ describe('bank line quick view', () => {
     expect(open.getAttribute('target')).toBe('_blank');
     expect(open.getAttribute('rel')).toContain('noopener');
     expect(within(view).getByText(`Paid ${rand(500)} of ${rand(800)} · ${rand(300)} still open · via SP-1`)).toBeTruthy();
+    // A line's amount is before VAT and says so: the bill's total beside it is with VAT.
+    expect(within(view).getByText(rand(900), { exact: false }).textContent?.replace(/\s/g, ' ')).toBe(`${rand(900)} excl. VAT`);
     // The line is fully applied: nothing is left over.
     expect(within(view).queryByText(/not matched to an invoice/)).toBeNull();
   });
@@ -97,6 +99,19 @@ describe('bank line quick view', () => {
     expect(within(view).getByRole('heading', { name: 'Invoices this receipt paid' })).toBeTruthy();
     expect(within(view).getByText(`1 invoice, ${rand(2300)} applied`)).toBeTruthy();
     expect(within(view).getByText(`${rand(200)} of this line is not matched to an invoice.`)).toBeTruthy();
+  });
+
+  it('a payment of exactly 200 bills shows their total; a cut list shows none', async () => {
+    const invoices = Array.from({ length: 200 }, (_, n) => invoice({ id: `b${n}`, number: `M-${n}`, total: 1, applied: 1, lines: [] }));
+    answer = () => ok({ lineAmount: -200, truncated: false, invoices });
+    render(<BankLineDrawerBody tx={{ ...PAID, amount: -200 }} />);
+    expect(await screen.findByText(`200 bills, ${rand(200)} applied`)).toBeTruthy();
+    expect(screen.queryByText(/not matched to an invoice|Only the first/)).toBeNull();
+    cleanup();
+    answer = () => ok({ lineAmount: -201, truncated: true, invoices });
+    render(<BankLineDrawerBody tx={{ ...PAID, amount: -201 }} />);
+    expect(await screen.findByText('Only the first 200 are listed.')).toBeTruthy();
+    expect(screen.queryByText(/200 bills/)).toBeNull();
   });
 
   it('says so when the payment is matched to no invoice', async () => {

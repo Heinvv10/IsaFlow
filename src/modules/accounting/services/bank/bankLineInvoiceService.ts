@@ -97,11 +97,13 @@ export async function getBankLineInvoices(companyId: string, bankTxId: string): 
      CROSS JOIN LATERAL (${sql.unsafe(settledEntitiesSql('bt', true))}) se
      WHERE bt.id = ${bankTxId}::UUID AND bt.company_id = ${companyId}::UUID AND se.entity_type <> 'credit_note'
      ORDER BY se.entity_number, se.entity_id, se.payment_number
-     LIMIT ${SETTLED_DOCUMENTS_MAX}
+     LIMIT ${SETTLED_DOCUMENTS_MAX + 1}
   `) as DbRow[];
+  // One row past the maximum is what says more exist: exactly the maximum is the whole payment.
+  const truncated = rows.length > SETTLED_DOCUMENTS_MAX;
 
   const invoices = new Map<string, BankLineInvoice>();
-  for (const r of rows) {
+  for (const r of rows.slice(0, SETTLED_DOCUMENTS_MAX)) {
     const id = String(r.entity_id);
     const inv = invoices.get(id) ?? {
       type: String(r.entity_type) as BankLineInvoice['type'], id, number: String(r.entity_number ?? ''), partyName: null,
@@ -137,5 +139,5 @@ export async function getBankLineInvoices(companyId: string, bankTxId: string): 
       dimensions: mapLineDimensions(l),
     });
   }
-  return { lineAmount: Number(line.amount), invoices: [...invoices.values()], truncated: rows.length === SETTLED_DOCUMENTS_MAX };
+  return { lineAmount: Number(line.amount), invoices: [...invoices.values()], truncated };
 }
