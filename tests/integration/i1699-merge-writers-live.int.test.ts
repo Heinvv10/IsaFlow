@@ -109,7 +109,7 @@ describe('L2: the writers aad49a02 locked', () => {
 
   it('a supplier credit note (createCreditNote): waits, then refused as not found; none on the merged-away supplier', async () => {
     await withFixture('i1699-l2-cn', async (fx, target) => {
-      const out = await againstMerge(fx, target, () => createCreditNote(fx.co, { type: 'supplier', supplierId: fx.supplier, creditDate: '2026-06-20', subtotal: 50, taxRate: 15 } as never, fx.owner));
+      const out = await againstMerge(fx, target, () => createCreditNote(fx.co, { type: 'supplier', supplierId: fx.supplier, glAccountId: fx.acc.opex, creditDate: '2026-06-20', subtotal: 50, taxRate: 15 } as never, fx.owner));
       expect(out.e).toBeInstanceOf(Error);
       expect((out.e as Error).message).toMatch(/not found/i);
       expect(await count('credit_notes', fx.supplier)).toBe(0);
