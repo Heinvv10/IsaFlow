@@ -162,8 +162,8 @@ export interface NoteFigures { net: number; vat: number; hasAccount: boolean; cr
  * the bill's total less posted notes, VAT only as the share of that excess, with an account.
  */
 function openingProblemWithFigures(left: BillLeft, note: NoteFigures): string | null {
-  const rate = standardVatRatePctOn(left.billDate);
-  const share = (gross: number) => round2(gross * rate / (100 + rate));
+  const vatPct = standardVatRatePctOn(left.billDate);
+  const share = (gross: number) => round2(gross * vatPct / (100 + vatPct));
   const gross = round2(note.net + note.vat);
   const excess = Math.max(0, round2(gross - left.gross));
   if (excess > 0 && !note.hasAccount) return `This bill can still take ${formatMoney(left.gross)}. Choose an account for the rest, or lower the amount.`;
