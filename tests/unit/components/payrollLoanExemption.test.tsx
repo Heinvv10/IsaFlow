@@ -57,6 +57,7 @@ describe('a new loan', () => {
 
   it('carries the benefit unless a reason is chosen', async () => {
     expect((await createLoan()).fringeExemption).toBeNull();
+    expect(screen.getByRole('combobox', { name: LABEL }).textContent).toContain('None: the loan carries the benefit');
   });
 
   it('posts the chosen reason and says what it covers', async () => {
