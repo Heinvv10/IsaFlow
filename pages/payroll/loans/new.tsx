@@ -99,8 +99,9 @@ export default function NewLoanPage() {
   const [annualInterestRate, setAnnualInterestRate] = useState<number>(0);
   const [termMonths, setTermMonths] = useState<number>(12);
   const [method, setMethod] = useState<'declining_balance' | 'straight_line' | 'interest_free'>('declining_balance');
-  const [firstPeriodYear, setFirstPeriodYear] = useState<number>(now.getFullYear());
-  const [firstPeriodMonth, setFirstPeriodMonth] = useState<number>(now.getMonth() + 2 > 12 ? 1 : now.getMonth() + 2);
+  const nextMonth = new Date(now.getFullYear(), now.getMonth() + 1, 1); // December rolls into next year
+  const [firstPeriodYear, setFirstPeriodYear] = useState<number>(nextMonth.getFullYear());
+  const [firstPeriodMonth, setFirstPeriodMonth] = useState<number>(nextMonth.getMonth() + 1);
   const [startDate, setStartDate] = useState<string>(localISODate(now));
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
