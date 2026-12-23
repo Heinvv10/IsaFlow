@@ -1,6 +1,7 @@
 /**
  * Migration 1069: row security on the 28 tenant child tables without a company_id, tenant through the parent row.
- * Two tenants, A with 2 rows and B with 3 in every table. Each test runs in one transaction that is rolled back.
+ * Two tenants, A with 2 rows and B with 3 in every table, and a shared system rate curve with one point, as migration
+ * 393 seeds SA Prime (the CI baseline holds no data, a migrated database does). Each test runs in one transaction that is rolled back.
  */
 import { readFileSync } from 'node:fs';
 import { afterAll, beforeAll, beforeEach, afterEach, describe, expect, it } from 'vitest';
@@ -19,6 +20,8 @@ let pool: Pool;
 let c: PoolClient;
 let A: Tenant;
 let B: Tenant;
+/** The shared system curve. */
+let systemCurve: string;
 
 beforeAll(() => { pool = new Pool({ connectionString: process.env.DATABASE_URL, max: 1 }); });
 afterAll(() => pool.end());
@@ -34,6 +37,9 @@ beforeEach(async () => {
       for (let n = 1; n <= rows; n++) await insert(c, ch.table, childRow(ch, t.parent[ch.parent]!, n));
     }
   }
+  systemCurve = crypto.randomUUID();
+  await insert(c, 'loan_rate_curves', { id: systemCurve, name: `System ${systemCurve}`, is_system: true });
+  await insert(c, 'loan_rate_points', { curve_id: systemCurve, effective_date: '2026-01-01', rate: 0.1 });
 });
 afterEach(async () => {
   await c.query('ROLLBACK');
@@ -76,10 +82,17 @@ async function outcomes(run: (ch: (typeof CHILDREN)[number]) => Promise<{ rowCou
 const everywhere = (v: string) => Object.fromEntries(TABLES.map((t) => [t, v]));
 
 describe('1069: reads', () => {
-  it('a session with no claims and no company sees no row at all in any of the 28 tables', async () => {
+  it('a session with no claims and no company sees no row in any of the 28 tables but the shared curves\' points', async () => {
     expect(TABLES).toHaveLength(28);
+    const shared = (await c.query(`SELECT p.id FROM loan_rate_points p JOIN loan_rate_curves r ON r.id = p.curve_id
+      WHERE r.is_system AND r.company_id IS NULL ORDER BY p.id`)).rows;
+    expect(shared.length).toBeGreaterThan(0);
     await become(null, null);
-    for (const t of TABLES) expect((await c.query(`SELECT count(*)::int AS n FROM ${t}`)).rows[0].n, t).toBe(0);
+    expect(await counts()).toEqual(all(0));
+    for (const t of TABLES.filter((name) => name !== 'loan_rate_points')) {
+      expect((await c.query(`SELECT count(*)::int AS n FROM ${t}`)).rows[0].n, t).toBe(0);
+    }
+    expect((await c.query('SELECT id FROM loan_rate_points ORDER BY id')).rows).toEqual(shared);
   });
 
   it('each tenant sees its own rows and none of the other\'s', async () => {
@@ -157,15 +170,12 @@ describe('1069: writes', () => {
 
 describe('1069: the tables with their own rule', () => {
   it('a system curve\'s points are readable by every company and writable by none', async () => {
-    const curve = crypto.randomUUID();
-    await insert(c, 'loan_rate_curves', { id: curve, name: 'System', is_system: true });
-    await insert(c, 'loan_rate_points', { curve_id: curve, effective_date: '2026-01-01', rate: 0.1 });
     await become(A.user, A.company);
-    const points = () => c.query('SELECT rate FROM loan_rate_points WHERE curve_id = $1', [curve]);
+    const points = () => c.query('SELECT rate FROM loan_rate_points WHERE curve_id = $1', [systemCurve]);
     expect((await points()).rowCount).toBe(1);
-    expect(await outcome(() => insert(c, 'loan_rate_points', { curve_id: curve, effective_date: '2026-01-02', rate: 0.2 }))).toBe('42501');
-    expect(await outcome(() => c.query('UPDATE loan_rate_points SET rate = 9 WHERE curve_id = $1', [curve]))).toBe('no rows');
-    expect(await outcome(() => c.query('DELETE FROM loan_rate_points WHERE curve_id = $1', [curve]))).toBe('no rows');
+    expect(await outcome(() => insert(c, 'loan_rate_points', { curve_id: systemCurve, effective_date: '2026-01-02', rate: 0.2 }))).toBe('42501');
+    expect(await outcome(() => c.query('UPDATE loan_rate_points SET rate = 9 WHERE curve_id = $1', [systemCurve]))).toBe('no rows');
+    expect(await outcome(() => c.query('DELETE FROM loan_rate_points WHERE curve_id = $1', [systemCurve]))).toBe('no rows');
   });
 
   it('a document link follows its document, whatever the document is filed on', async () => {
