@@ -110,8 +110,8 @@ describe('labour by cost centre with a non-cash benefit', () => {
     const setup = await fx.call(setupComponents as Route, 'POST', '/api/payroll/loans/setup-components', undefined);
     expect(setup.body.data).toMatchObject({ created: ['3801'] });
     const b = await fx.addEmployee('NC-B');
-    // 8.5% x opening / 12 = the benefit; the schedule's opening balance decides it.
-    for (const [employeeId, opening] of [[state.employee, 705_882.35], [b, 423_529.41]] as const) {
+    // November 2026: 8.25% x opening / 12 = the benefit; the schedule's opening balance decides it.
+    for (const [employeeId, opening] of [[state.employee, 727_272.73], [b, 436_363.64]] as const) {
       const loan = crypto.randomUUID();
       await pool.query(
         `INSERT INTO payroll_loans (id, company_id, employee_id, loan_number, description, principal, annual_interest_rate, term_months,

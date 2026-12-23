@@ -17,7 +17,7 @@ import type { LineCadence, PayrollEmployee, PayrollLineResult, PayrollPeriod } f
 import type { ApplyLoanResult } from './payrollLoanService';
 import { applyRunLoans } from './payrollRunLoanApplication';
 import { appendLoanComponents, loadLoanComponents } from './payrollRunLoanComponents';
-import { fringeNotRecordedResults, runOfficialRate, withheldLineResults, type WithheldLoan } from './payrollLoanWithholding';
+import { fringeNotRecordedResults, withheldLineResults, type WithheldLoan } from './payrollLoanWithholding';
 import { prepareRunComponents, type PreparedRunEmployee } from './payrollRunComponents';
 import { listSeveranceOnlyRunEmployees } from './payrollSeveranceDirective';
 import { replaceRunLines, type LineInsert } from './payrollRunLineWriter';
@@ -32,6 +32,7 @@ import { offCycleReasonOf, payFrequencyOf, runKindOf, runPeriodOf } from './payr
 import { assertFrequencyCostable, frequencyRunOf } from './payrollFrequencyGuard';
 import { loadLineCadences } from './payrollRunCadence';
 import { payDateOf } from './payFrequencyPeriods';
+import { officialRateFor } from './payrollLoanOfficialRate';
 import { listOffCycleEmployees, prepareOffCycleComponents, type OffCyclePrepared } from './payrollOffCyclePopulation';
 import { assertOffCycleBeforeClose, OffCycleRunRefusedError } from './payrollOffCycleRun';
 import { OffCycleEtiBasisError } from './payrollOffCycleMonth';
@@ -149,7 +150,7 @@ export async function calculatePayrollRun(
   const preparedByEmployee = new Map(prepared.map((item) => [item.employee.id, item]));
   // An off-cycle run pays no loan instalment: its line pays only the bonus or the termination pay-outs.
   const loansByEmployee = offCycle ? new Map<string, ApplyLoanResult[]>() : await applyRunLoans({
-    companyId, runId, periodYear: period.year, periodMonth: period.month, officialRate: runOfficialRate(),
+    companyId, runId, periodYear: period.year, periodMonth: period.month, officialRate: officialRateFor(period.year, period.month),
     journalEntryId: await journalInForceOrNull(companyId, run.journal_entry_id),
     employeeIds: new Set(employees.map(e => e.id)),
     components: { deduction: loanComponents.deduction != null, fringe: loanComponents.fringe != null },

@@ -18,6 +18,7 @@ import type { DbRow, TxSql } from '@/lib/neon';
 import { formatMoney } from '@/lib/money/formatMoney';
 import { fringeBenefitOf, type ApplyLoanResult } from './payrollLoanService';
 import { chargedLoanRate } from './payrollLoanSchedule';
+import { officialRateFor } from './payrollLoanOfficialRate';
 import { listPayrollRunEmployees } from './payrollEmployeeService';
 import { loadLoanComponents, type LoanComponents } from './payrollRunLoanComponents';
 import type { ValidationResult } from './payrollTypes';
@@ -166,7 +167,7 @@ export async function previewWithheldLoans(
 
 /** The loans a calculation of this run does not take, as the MCP calculate_pay_run reports them. */
 export async function withheldLoansReport(companyId: string, run: { id: string; periodYear: number; periodMonth: number }) {
-  const held = await previewWithheldLoans(companyId, run.id, { year: run.periodYear, month: run.periodMonth }, runOfficialRate());
+  const held = await previewWithheldLoans(companyId, run.id, { year: run.periodYear, month: run.periodMonth }, officialRateFor(run.periodYear, run.periodMonth));
   return held.map((w) => ({
     employee_number: w.employeeNumber,
     loan_number: w.loanNumber,
@@ -175,6 +176,3 @@ export async function withheldLoansReport(companyId: string, run: { id: string; 
     withheld: w.missing.includes('deduction'),
   }));
 }
-
-/** The run's official rate, as calculatePayrollRun reads it. */
-export const runOfficialRate = () => Number(process.env.SARS_OFFICIAL_RATE ?? 0.085);

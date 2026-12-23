@@ -20,7 +20,7 @@ beforeEach(fx.freshCompany);
 afterEach(fx.dropCompany);
 afterAll(fx.tearDown);
 
-/** R1 000 outstanding with 15% on the row. 8.5% official rate: the benefit at a rate of 0 is R7.08. */
+/** R1 000 outstanding with 15% on the row. November 2026 is 8.25%, so the benefit at a rate of 0 is R6.88. */
 async function versionTwentyThreeRun() {
   await fx.call(setupComponents as Route, 'POST', '/api/payroll/loans/setup-components', undefined);
   const loan = await fx.addLoan(1000, 'R-FREE', 0.15);
@@ -43,7 +43,7 @@ describe('a run calculated by version 23 with an interest_free loan that holds a
     expect((await fx.header(fx.state.nov)).status).toBe('calculated');
 
     await fx.recalculate(fx.state.nov);
-    expect(await benefits()).toEqual([7.08]);
+    expect(await benefits()).toEqual([6.88]);
     expect((await fx.line(fx.state.nov)).paye).toBeGreaterThan(before.paye);
     await approve(fx, fx.state.nov, 'recalculated run');
     expect((await fx.header(fx.state.nov)).status).toBe('approved');
