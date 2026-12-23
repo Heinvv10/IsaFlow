@@ -21,17 +21,15 @@ describe('item mapping', () => {
     for (const i of parsed().items) expect(validateItemFields(mapSageItem(i)), i.code).toMatchObject({ ok: true });
   });
 
-  it('a Sage service code imports as a service, never tracked; a physical item as physical, never tracked', () => {
-    const svc = mapSageItem(byCode('SVC-005'));
-    expect(svc).toMatchObject({ item_type: 'service', inventory_tracked: false });
-    const phys = mapSageItem(byCode('FIB-0001'));
-    expect(phys).toMatchObject({ item_type: 'physical', inventory_tracked: false });
-    expect(parsed().items.every((i) => mapSageItem(i).inventory_tracked === false)).toBe(true);
+  it('a Sage service code imports as a service, a physical item as physical; inventory_tracked is never sent, so an update cannot turn it off', () => {
+    expect(mapSageItem(byCode('SVC-005'))).toMatchObject({ item_type: 'service' });
+    expect(mapSageItem(byCode('FIB-0001'))).toMatchObject({ item_type: 'physical' });
+    expect(parsed().items.filter((i) => 'inventory_tracked' in mapSageItem(i))).toEqual([]);
   });
 
   it('carries the Sage id as the external reference and the fields as documented', () => {
     expect(mapSageItem(byCode('FIB-0001'))).toEqual({
-      code: 'FIB-0001', description: 'Fibre stock item 1', item_type: 'physical', inventory_tracked: false, is_active: true,
+      code: 'FIB-0001', description: 'Fibre stock item 1', item_type: 'physical', is_active: true,
       external_system: 'sage', external_ref: '50001', category_name: 'Optics', sales_price: 107.5, purchase_price: 63.25,
       vat_on_sales: 'standard', vat_on_purchases: 'standard',
     });

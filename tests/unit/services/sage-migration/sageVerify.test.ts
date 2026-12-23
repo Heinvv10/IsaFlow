@@ -14,7 +14,7 @@ const phase = (...batches: BatchReport[]): PhaseReport => ({ batches, failed: ba
 const itemSend = (n: number, ids: string[]): Send => ({
   entity: 'item', n, tool: 'bulk_upsert_items', args: {}, size: ids.length, present: () => false, labelOf: (id) => `FIB-${id}`,
   absent: (after) => ids.filter((id) => !after.itemRefs.has(id)),
-  itemSent: ids.map((id) => ({ sageId: id, code: `FIB-${id}`, isActive: true, itemType: 'physical', inventoryTracked: false })),
+  itemSent: ids.map((id) => ({ sageId: id, code: `FIB-${id}`, isActive: true, itemType: 'physical' })),
 });
 const catSend = (n: number, ref: string, name: string): Send => ({
   entity: 'category', n, tool: 'upsert_item_category', args: {}, size: 1, present: () => false, labelOf: () => name,

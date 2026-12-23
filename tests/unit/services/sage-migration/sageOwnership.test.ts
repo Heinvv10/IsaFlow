@@ -37,18 +37,18 @@ describe('ownershipProblem', () => {
 });
 
 describe('itemsMismatch: after the items phase, the books hold what was sent', () => {
-  const sent = [{ sageId: '1', code: 'C1', isActive: true, itemType: 'physical', inventoryTracked: false }, { sageId: '2', code: 'C2', isActive: false, itemType: 'service', inventoryTracked: false }];
+  const sent = [{ sageId: '1', code: 'C1', isActive: true, itemType: 'physical' }, { sageId: '2', code: 'C2', isActive: false, itemType: 'service' }];
   const have = (ref: string, over: Record<string, unknown> = {}) => ({ ...owned(ref), code: `C${ref}`, isActive: ref === '1', itemType: ref === '1' ? 'physical' : 'service', ...over });
-  it('every sent row present with the sent code, active flag, type and tracking: no mismatch', () => {
+  it('every sent row present with the sent code, active flag and type: no mismatch', () => {
     expect(itemsMismatch(sent, { items: [have('1'), have('2')] })).toEqual([]);
   });
   it('a row still inactive that was sent active (a replayed answer that wrote nothing) is named, with what differs', () => {
     const m = itemsMismatch(sent, { items: [have('1', { isActive: false }), have('2')] });
     expect(m).toEqual([expect.stringMatching(/C1 \(Sage id 1\).*is_active is false, sent true/)]);
   });
-  it('a different code, type or tracking is named too; a missing row is not this check\'s business (rows-absent is)', () => {
+  it('a different code or type is named too; tracking is not sent, so it is not compared; a missing row is not this check\'s business (rows-absent is)', () => {
     expect(itemsMismatch(sent, { items: [have('1', { code: 'OTHER' }), have('2', { itemType: 'physical' })] })).toHaveLength(2);
-    expect(itemsMismatch(sent, { items: [have('1', { inventoryTracked: true }), have('2')] })).toHaveLength(1);
+    expect(itemsMismatch(sent, { items: [have('1', { inventoryTracked: true }), have('2')] })).toEqual([]);
     expect(itemsMismatch(sent, { items: [have('2')] })).toEqual([]);
   });
 });

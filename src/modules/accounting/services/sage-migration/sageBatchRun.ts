@@ -90,7 +90,7 @@ export function planBatches(plan: MigrationPlan, opts: Pick<MigrationOptions, 'i
     absent: (after) => rows.map((r) => r.sageId).filter((id) => !after.itemRefs.has(id)), runTag: opts.runTag,
     labelOf: (id) => String(rows.find((r) => r.sageId === id)?.row.code ?? id),
     itemRows: rows.map((r) => ({ sageId: r.sageId, code: String(r.row.code) })),
-    itemSent: rows.map((r) => ({ sageId: r.sageId, code: String(r.row.code), isActive: r.row.is_active !== false, itemType: String(r.row.item_type), inventoryTracked: r.row.inventory_tracked === true })),
+    itemSent: rows.map((r) => ({ sageId: r.sageId, code: String(r.row.code), isActive: r.row.is_active !== false, itemType: String(r.row.item_type) })),
   }));
   const purchaseOrders = chunk(plan.purchaseOrders, poSize).map((rows, i): Send => ({
     entity: 'purchase_order', n: i + 1, tool: 'bulk_create_purchase_orders', size: rows.length,

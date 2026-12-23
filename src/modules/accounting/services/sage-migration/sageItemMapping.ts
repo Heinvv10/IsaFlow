@@ -5,7 +5,7 @@
  *   ID                                     external_ref (external_system "sage")
  *   Code / Description                     code / description
  *   Physical false                         item_type "service" (physical true: "physical")
- *   (always)                               inventory_tracked false (Phase C is off; a service can never be tracked)
+ *   (never sent)                           inventory_tracked: a new item is untracked by default, and on an update the choice made in IsaFlow stays
  *   Active                                 is_active
  *   PriceExclusive                         sales_price
  *   LastCost, else AverageCost             purchase_price (rounded to whole cents; a 0 LastCost falls back to AverageCost)
@@ -27,7 +27,6 @@ export function mapSageItem(item: SageItem): Record<string, unknown> {
     code: item.code,
     description: item.description,
     item_type: item.physical ? 'physical' : 'service',
-    inventory_tracked: false,
     is_active: item.active,
     external_system: SAGE_SYSTEM,
     external_ref: item.id,

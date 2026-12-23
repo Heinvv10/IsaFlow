@@ -78,7 +78,7 @@ describe('a line whose item is refused goes without item_code and keeps the suff
 
 describe('an owned item that is present but not sent this run', () => {
   const owned = (over: Record<string, unknown>) => ({
-    ...NONE, items: [{ id: '11111111-1111-4111-8111-111111111111', code: 'FIB-0001-IS', system: 'sage', ref: '50001', deleted: false, itemType: 'physical', inventoryTracked: true, hasMovements: true, isActive: true, ...over }],
+    ...NONE, items: [{ id: '11111111-1111-4111-8111-111111111111', code: 'FIB-0001-IS', system: 'sage', ref: '50001', deleted: false, itemType: 'service', inventoryTracked: false, hasMovements: true, isActive: true, ...over }],
   });
   it('(it is refused as item_has_stock_movements) active: linked BY ITS ID (item_id), never by a code', () => {
     const p = plan(file(), owned({}));

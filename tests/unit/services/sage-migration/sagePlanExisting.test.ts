@@ -141,7 +141,7 @@ describe('M1: a draft PO with no GL account under the block policy is not refuse
   });
 });
 
-describe('#11: an owned item with stock movements is not flipped to another type or to untracked', () => {
+describe('#11: an owned item with stock movements, or tracked, is not flipped to another type', () => {
   const own = (over: Record<string, unknown>) => ({
     items: [{ id: 'i1', code: 'FIB-0001', system: 'sage', ref: '50001', deleted: false, itemType: 'physical', inventoryTracked: true, hasMovements: true, ...over }],
     categories: [], poNumbers: new Map(), budgetPolicy: 'warn', inactiveSuppliers: new Set<string>(),
@@ -151,18 +151,18 @@ describe('#11: an owned item with stock movements is not flipped to another type
     mutate?.(p);
     return planMigration(p, allResolved(), existing).refusals.find((r) => r.label === 'FIB-0001');
   };
-  it('tracked with movements, and the export always sends untracked: refused item_has_stock_movements, naming it', () => {
-    const r = refusal(own({}));
-    expect(r).toMatchObject({ entity: 'item', code: 'item_has_stock_movements' });
-    expect(r!.reasons[0]).toMatch(/item FIB-0001 \(id i1\) has stock movements and is physical, tracked.*untracked/);
-  });
-  it('an untracked physical item with movements that stays physical is fine; so is a tracked item with none', () => {
-    expect(refusal(own({ inventoryTracked: false }))).toBeUndefined();
-    expect(refusal(own({ hasMovements: false }))).toBeUndefined();
+  it('an item that stays physical is sent whether or not it is tracked or has movements, and its row does not name inventory_tracked', () => {
+    for (const over of [{}, { inventoryTracked: false }, { hasMovements: false }]) {
+      expect(refusal(own(over))).toBeUndefined();
+      expect(planMigration(parsed(), allResolved(), own(over)).items.find((i) => i.sageId === '50001')!.row).not.toHaveProperty('inventory_tracked');
+    }
   });
   it('a type flip (physical to a Sage service) on an item with movements is refused, flip or not tracked', () => {
     const toService = (p: ReturnType<typeof parsed>) => { p.items.find((i) => i.id === '50001')!.physical = false; };
-    expect(refusal(own({ inventoryTracked: false }), toService)).toMatchObject({ code: 'item_has_stock_movements' });
+    expect(refusal(own({ inventoryTracked: false }), toService)).toMatchObject({ entity: 'item', code: 'item_has_stock_movements', reasons: [expect.stringMatching(/item FIB-0001 \(id i1\) is physical and has stock movements.*service/)] });
+    expect(refusal(own({}), toService)).toMatchObject({ code: 'item_has_stock_movements' });
+    // Tracked, no movements yet: the tool would refuse the whole batch (service_cannot_be_tracked), so the row is refused here.
+    expect(refusal(own({ hasMovements: false }), toService)).toMatchObject({ code: 'item_is_tracked', reasons: [expect.stringContaining('a tracked item cannot become')] });
     expect(refusal(own({ inventoryTracked: false, hasMovements: false }), toService)).toBeUndefined();
   });
   it('an item the migration does not own is still refused as held, not as has-movements', () => {

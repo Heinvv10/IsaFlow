@@ -31,10 +31,10 @@ export function ownershipProblem(b: BatchReport, rows: readonly PlannedItemRef[]
   return null;
 }
 
-export interface SentItem { sageId: string; code: string; isActive: boolean; itemType: string; inventoryTracked: boolean }
+export interface SentItem { sageId: string; code: string; isActive: boolean; itemType: string }
 
 /**
- * After the items phase: the books must hold what was SENT for the fields a PO line's link depends on (code, active flag, type, tracking).
+ * After the items phase: the books must hold what was SENT for the fields a PO line's link depends on (code, active flag, type).
  * A batch the tool answered "ok" can still leave them different (an answer replayed from an earlier run, a writer in between); then the
  * PO phase, which names these items, is not started. A row missing from the books is the rows-absent check's business, not this one's.
  */
@@ -52,7 +52,6 @@ export function itemsMismatchRows(sent: readonly SentItem[], after: { items: rea
     if (item.code !== row.code) diffs.push(`code is ${JSON.stringify(item.code)}, sent ${JSON.stringify(row.code)}`);
     if (item.isActive !== row.isActive) diffs.push(`is_active is ${item.isActive}, sent ${row.isActive}`);
     if (item.itemType !== row.itemType) diffs.push(`item_type is ${item.itemType}, sent ${row.itemType}`);
-    if (item.inventoryTracked !== row.inventoryTracked) diffs.push(`inventory_tracked is ${item.inventoryTracked}, sent ${row.inventoryTracked}`);
     if (diffs.length > 0) out.push({ code: row.code, text: `${row.code} (Sage id ${row.sageId}): ${diffs.join('; ')}` });
   }
   return out;
