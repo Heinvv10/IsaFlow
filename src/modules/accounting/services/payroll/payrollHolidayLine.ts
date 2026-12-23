@@ -1,15 +1,37 @@
 /**
- * A pay line's public holiday rows (payrollHolidayPay): how they are named on the line and payslip, and the two warnings
- * about them. Neither refuses anything.
+ * A pay line's public holiday rows (payrollHolidayPay): how they are named on the line and payslip, the two warnings about
+ * them (neither refuses anything) and the error that holds the run when the terms they were captured under no longer hold
+ * (payrollRunHolidayGate refuses its approval).
  */
 import { formatMoney } from '@/lib/money/formatMoney';
+import { fmtDate } from '@/lib/fmtDate';
 import { formatDisplayDate } from '@/utils/dateFormat';
 import { publicHolidaysBetween } from './payrollHolidayPay';
 import { bceaThresholdNoticeAt, regularAnnualEarnings } from './payrollRunInputUnits';
-import type { EmployeeComponent, ValidationResult } from './payrollTypes';
+import type { EmployeeComponent, PayrollEmployee, ValidationResult } from './payrollTypes';
 
 export const HOLIDAY_ABOVE_BCEA_THRESHOLD = 'HOLIDAY_ABOVE_BCEA_THRESHOLD';
 export const DOUBLE_TIME_IN_HOLIDAY_PERIOD = 'DOUBLE_TIME_IN_HOLIDAY_PERIOD';
+export const HOLIDAY_TERMS_CHANGED = 'HOLIDAY_TERMS_CHANGED';
+
+/** Never paid silently, never dropped silently: the amount stays on the line, which cannot be approved. */
+export function holidayTermsErrors(
+  components: EmployeeComponent[], employee: Pick<PayrollEmployee, 'payBasis' | 'payFrequency' | 'startDate' | 'endDate'>,
+): ValidationResult[] {
+  return components.flatMap((c): ValidationResult[] => {
+    if (!c.holiday) return [];
+    const { date } = c.holiday;
+    const why = [
+      employee.payBasis !== 'monthly' && 'they are no longer on a fixed salary',
+      (employee.payFrequency ?? 'monthly') !== 'monthly' && 'they are no longer paid monthly',
+      (date < fmtDate(employee.startDate) || (employee.endDate != null && date > fmtDate(employee.endDate))) && 'they were not employed on that day',
+      !(c.component.isTaxable && c.component.isUifApplicable && c.component.isSdlApplicable) && 'its earning is no longer taxable, UIF and SDL applicable',
+    ].filter(Boolean);
+    return why.length === 0 ? [] : [{ code: HOLIDAY_TERMS_CHANGED, severity: 'error',
+      message: `Public holiday work on ${formatDisplayDate(date)} no longer fits: ${why.join('; ')}. Remove it under Public holiday work on the pay run, `
+        + 'or correct what changed, then recalculate.' }];
+  });
+}
 
 export function labelHolidayRows(components: EmployeeComponent[]): EmployeeComponent[] {
   return components.map((c) => (c.holiday
@@ -20,7 +42,8 @@ export function labelHolidayRows(components: EmployeeComponent[]): EmployeeCompo
 export function holidayLineWarnings({ components, payBasis, start, end, periodsInYear }: {
   components: EmployeeComponent[]; payBasis: string; start: string; end: string; periodsInYear: number;
 }): ValidationResult[] {
-  if (payBasis !== 'monthly') return []; // only a fixed salary already holds the day
+  // Only a fixed salary already holds the day, and holiday work is captured on monthly runs only.
+  if (payBasis !== 'monthly' || periodsInYear !== 12) return [];
   const out: ValidationResult[] = [];
   const holidays = publicHolidaysBetween(start, end);
   if (holidays.length > 0 && components.some((c) => !c.holiday && c.rateMultiplier === 2 && c.quantityUnit === 'hour')) {

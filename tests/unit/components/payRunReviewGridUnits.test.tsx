@@ -41,6 +41,15 @@ describe('overtime hours', () => {
     expect(body(0)).toEqual({ employeeId: 'e-1', units: { kind: 'overtime', multiplier: 1.5, quantity: 12, ratePerKm: null, expectedQuantity: 10 } });
   });
 
+  it('where holiday work has no entry of its own (not a monthly run), 2x is for public holidays too', async () => {
+    const inputs = { ...units(), holiday: { offered: false, componentId: null, dates: [], employees: [], rows: [] } };
+    serve(() => ok(inputsBody(run, inputs)), { run, inputs });
+    render(<PayrollRunDetailPage />);
+    await cell('Riaan Smit', 'Overtime hours at 1.5x');
+    fireEvent.click(screen.getByRole('combobox', { name: 'Overtime rate' }));
+    expect(screen.getByRole('option', { name: '2x: Sunday or public holiday (s16, s18)' })).toBeTruthy();
+  });
+
   it('the 2x picker binds the column to the 2x row; an employee with no hourly rate cannot enter overtime', async () => {
     serve(() => ok(inputsBody(run, units())), { run, inputs: units() });
     render(<PayrollRunDetailPage />);

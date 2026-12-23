@@ -170,7 +170,7 @@ export async function getRunInputs(companyId: string, runId: string): Promise<Ru
     componentId: 'component' in found ? found.component.id : null, problem: 'problem' in found ? found.problem : null, ...hoursInputsOf(employees, quantityRows, 'component' in found ? found.component.id : null),
   };
   const units = await readRunInputUnits(companyId, period, employees);
-  const holiday = await readRunHoliday(companyId, period, employees, units.overtimeComponentId, units.rates);
+  const holiday = await readRunHoliday(companyId, period, run.payFrequency, employees, units.overtimeComponentId);
   return { run: { ...run, lines, approval }, inputs: { components, employeeIds: employees.map((e) => e.id), ...captured, hours, units, holiday } };
 }
 

@@ -17,7 +17,7 @@ import { pspComponentResults, pspDirectiveResults, pspPayeBase } from './pspLine
 import { validateEmploymentTerms } from './validationEngine';
 import { hoursValidation, runHoursOf } from './payrollRunHours';
 import { overtimeThresholdWarnings, PERIODS_A_YEAR, splitTravelRows } from './payrollRunInputUnits';
-import { holidayLineWarnings, labelHolidayRows } from './payrollHolidayLine';
+import { holidayLineWarnings, holidayTermsErrors, labelHolidayRows } from './payrollHolidayLine';
 import { periodBoundsOf } from './payrollRecurringShare';
 import { costLineEti } from './payrollLineEti';
 import { OffCycleEtiBasisError, offCycleEti, offCycleEtiRefusal } from './payrollOffCycleMonth';
@@ -74,6 +74,7 @@ export function calculatePayrollLine(input: PayrollLineInput): PayrollLineResult
   const acc = accumulateComponents(components);
   const { grossPay, allEarnings, employerMedicalFees, directivePaye, uifLeviable, sdlLeviable, totalDeductions, medicalSchemeFees, loanInstalments, retirementContributions, donations, breakdown, warnings, earningParts, employeeMedicalFees } = acc;
   warnings.push(...overtimeThresholdWarnings(input.components, `${period.year}-${String(period.month).padStart(2, '0')}-28`, PERIODS_A_YEAR[employee.payFrequency] ?? 12));
+  warnings.push(...holidayTermsErrors(input.components, employee));
   warnings.push(...holidayLineWarnings({ components: input.components, payBasis: employee.payBasis, ...periodBoundsOf(period), periodsInYear: PERIODS_A_YEAR[employee.payFrequency] ?? 12 }));
   let { periodicTaxable, annualPayments } = acc;
 

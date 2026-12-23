@@ -498,6 +498,11 @@
   "src/modules/accounting/services/payroll/payrollRunReopen.ts": [
    {"line":137,"text":"UPDATE payroll_run_headers h","class":"S","owner":"FQb1","why":"write by run id"}
   ],
+  "src/modules/accounting/services/payroll/payrollRunHolidayGate.ts": [
+   {"line":16,"text":"JOIN payroll_run_headers h ON h.id = l.run_id","class":"S","owner":"FQb1","why":"by run id"},
+   {"line":22,"text":"FROM payroll_run_headers h","class":"S","owner":"FQb1","why":"by run id"},
+   {"line":24,"text":"JOIN payroll_employee_components pec ON pec.employee_id = e.id AND pec.superseded_at IS NULL","class":"S","owner":"FQc","why":"holiday rows by their holiday date in the run's month, company-joined; a monthly run is held over any it would not pay as captured"}
+  ],
   "src/modules/accounting/services/payroll/payrollRunHolidayRead.ts": [
    {"line":45,"text":"FROM payroll_employee_components pec","class":"S","owner":"FQc","why":"holiday rows by their holiday date and employee, company-joined; the run-dates key only says whether a row is this run's"}
   ],

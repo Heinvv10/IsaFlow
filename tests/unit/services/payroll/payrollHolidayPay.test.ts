@@ -4,7 +4,8 @@
  * day's wage plus the amount earned. The salary holds one day's wage on an ordinary day, so that much is not paid again.
  * GN R.5970 (Government Gazette 52232, 7 March 2025) and GN 7384 (Government Gazette 54544, 17 April 2026): above the s6(3)
  * earnings threshold s18(3) does not apply.
- * Figures: R20 000 a month over 40 hours a week = R115.38 an hour; a day of 8 hours = R923.04.
+ * Figures: R20 000 a month over 40 hours a week = R115.3846... an hour; a day of 8 hours = R923.08 (rounded once, at the end:
+ * "at least double" is not met by a rate first cut to R115.38).
  */
 import { describe, expect, it } from 'vitest';
 import { etiHoursOf } from '@/modules/accounting/services/payroll/etiHours';
@@ -15,7 +16,10 @@ import {
   describeHolidayPay, holidayExtraHoursWorked, holidayHoursOnTop, publicHolidaysBetween, salariedHolidayPay,
 } from '@/modules/accounting/services/payroll/payrollHolidayPay';
 import { DOUBLE_TIME_IN_HOLIDAY_PERIOD, HOLIDAY_ABOVE_BCEA_THRESHOLD, holidayLineWarnings } from '@/modules/accounting/services/payroll/payrollHolidayLine';
-import { overtimeAmountCents, overtimeThresholdWarnings } from '@/modules/accounting/services/payroll/payrollRunInputUnits';
+import {
+  exactHourlyRate, overtimeAmountCents, overtimeHourlyRate, overtimeThresholdWarnings, regularAnnualEarnings,
+} from '@/modules/accounting/services/payroll/payrollRunInputUnits';
+import { saPublicHolidays } from '@/lib/saPublicHolidays';
 import { quantitiesFromBreakdown } from '@/modules/accounting/services/payroll/payslipQuantities';
 import type { EmployeeComponent, PayrollEmployee } from '@/modules/accounting/services/payroll/payrollTypes';
 
@@ -59,6 +63,16 @@ describe('what is owed on top of the salary', () => {
     expect(salariedHolidayPay(day(8), 100).amountCents).toBe(80000); // a weekly R4 000 over 40 hours
   });
 
+  it('multiplies the unrounded rate and rounds once at the end; overtime keeps its rate to the cent', () => {
+    const rate = exactHourlyRate(employee(), 20000)!;
+    expect(rate.toFixed(6)).toBe('115.384615');
+    expect(salariedHolidayPay(day(8), rate).amountCents).toBe(92308);
+    expect(salariedHolidayPay(day(6, false), rate).amountCents).toBe(161538);
+    // Half a cent goes up, whatever binary fraction the rate is: 0.5 h at R2.01 is R1.005.
+    expect(salariedHolidayPay({ hoursWorked: 0.5, dayHours: 0.5, ordinaryDay: true }, 2.01).amountCents).toBe(101);
+    expect(overtimeHourlyRate(employee(), 20000)).toBe(115.38);
+  });
+
   it('counts as extra hours only what was worked beyond the day the salary already counts', () => {
     expect([day(3), day(8), day(10), day(6, false)].map(holidayExtraHoursWorked)).toEqual([0, 0, 2, 6]);
   });
@@ -76,7 +90,13 @@ describe('the public holidays of a period', () => {
   });
   it('keeps to the period, across a year end', () => {
     expect(publicHolidaysBetween('2026-12-28', '2027-01-03')).toEqual(['2027-01-01']);
-    expect(publicHolidaysBetween('2026-11-01', '2026-11-30')).toEqual([]);
+    expect(publicHolidaysBetween('2026-06-17', '2026-06-30')).toEqual([]);
+  });
+  // Presidency statement, 15 September 2026, s2A of the Public Holidays Act 36 of 1994: the local government election day.
+  it('holds a day the President proclaimed, for pay only: the statutory list that due dates use is unchanged', () => {
+    expect(publicHolidaysBetween('2026-11-01', '2026-11-30')).toEqual(['2026-11-04']);
+    expect(publicHolidaysBetween('2026-09-01', '2026-12-31')).toEqual(['2026-09-24', '2026-11-04', '2026-12-16', '2026-12-25', '2026-12-26']);
+    expect(saPublicHolidays(2026)).not.toContain('2026-11-04');
   });
 });
 
@@ -94,8 +114,10 @@ describe('the pay line', () => {
     expect(result.grossPay).toBe(20923.04);
     const item = result.componentBreakdown.find((i) => i.sarsSourceCode === '3607')!;
     expect(item).toMatchObject({ componentName: 'Overtime: public holiday worked 25 Dec 2026', quantity: 8, rateMultiplier: 1, holiday: { date: '2026-12-25', hoursWorked: 8 } });
-    expect(quantitiesFromBreakdown(result.componentBreakdown).overtime).toBeNull();
-    expect(quantitiesFromBreakdown(line([salary(), holidayRow(6, false, '2026-12-26')]).componentBreakdown).overtime).toEqual({ quantity: 6, unit: 'hour' });
+    // BCEA s33(1)(g)(iii): the hours worked on the holiday are printed as such, once, and not again as overtime.
+    expect(quantitiesFromBreakdown(result.componentBreakdown)).toMatchObject({ overtime: null, publicHoliday: { quantity: 8, unit: 'hour' } });
+    const both = line([salary(), holidayRow(6, false, '2026-12-26'), holidayRow(10), comp('3607', 173.08, { quantity: 1, quantityUnit: 'hour', rateMultiplier: 1.5 })]);
+    expect(quantitiesFromBreakdown(both.componentBreakdown)).toMatchObject({ overtime: { quantity: 1, unit: 'hour' }, publicHoliday: { quantity: 16, unit: 'hour' } });
     expect(etiHoursOf(employee(), december, null, [salary(), holidayRow(8)]).hours).toBe(173.33);
     expect(etiHoursOf(employee(), december, null, [salary(), holidayRow(10)]).hours).toBe(175.33);
   });
@@ -107,8 +129,11 @@ describe('the pay line', () => {
   it('warns when a salaried line has 2x hours in a period with a public holiday, and only then', () => {
     expect(warnings([salary(), doubleTime])).toEqual([DOUBLE_TIME_IN_HOLIDAY_PERIOD]);
     expect(warnings([salary(), doubleTime], 'hourly')).toEqual([]);
-    expect(warnings([salary(), doubleTime], 'monthly', '2026-11-01', '2026-11-30')).toEqual([]);
+    expect(warnings([salary(), doubleTime], 'monthly', '2026-10-01', '2026-10-31')).toEqual([]);
+    expect(warnings([salary(), doubleTime], 'monthly', '2026-11-01', '2026-11-30')).toEqual([DOUBLE_TIME_IN_HOLIDAY_PERIOD]);
     expect(warnings([salary(), holidayRow(8)])).toEqual([]);
+    // Holiday work is captured on monthly runs only: a weekly line is not sent to an entry it does not have.
+    expect(holidayLineWarnings({ components: [salary(), doubleTime], payBasis: 'monthly', start: '2026-12-21', end: '2026-12-27', periodsInYear: 52 })).toEqual([]);
   });
 
   it('above the earnings threshold warns for a day not ordinarily worked (s18(3) excluded), never for an ordinary one', () => {
@@ -124,6 +149,14 @@ describe('the pay line', () => {
     const [warning] = holidayLineWarnings({ components: [salary(30000), holidayRow(6, false)], payBasis: 'monthly', start, end, periodsInYear: 12 });
     expect(warning!.message).toContain(notice);
     expect(warning!.message).toContain(formatMoney(annual));
+  });
+
+  // GN R.5970 and GN 7384: earnings leave out subsistence and transport allowances and payments for overtime worked.
+  it('leaves transport and subsistence allowances and every overtime code out of the earnings', () => {
+    const left = ['3701', '3702', '3703', '3704', '3705', '3715', '3716', '3722', '3751', '3752', '3753', '3754', '3755', '3765', '3766', '3772', '3607', '3657']
+      .map((code) => comp(code, 1000, { isRecurring: true }));
+    expect(regularAnnualEarnings([salary(1000), comp('3713', 10), ...left], 12)).toBe(12120);
+    expect(warnings([salary(22000), comp('3701', 5000), holidayRow(6, false)])).toEqual([]);
   });
 
   it('is not overtime at a multiplier to the overtime threshold warning', () => {

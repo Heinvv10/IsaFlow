@@ -148,9 +148,10 @@ export function PayRunReviewGrid({ runId, lines, inputs, saves, resets, commit, 
   };
 
   const runUnits = inputs.units;
-  // Everyone not paid by the hour or day is on a fixed salary, whose 2x is Sunday work only: holiday work has its own entry.
+  // Everyone not paid by the hour or day is on a fixed salary, whose 2x is Sunday work only where holiday work has its own
+  // entry: on monthly runs.
   const salaried = new Set(inputs.employeeIds.filter((id) => !byUnit.some((e) => e.employeeId === id)));
-  const doubleTime = salaried.size === 0 ? '2x: Sunday or public holiday (s16, s18)'
+  const doubleTime = salaried.size === 0 || inputs.holiday?.offered === false ? '2x: Sunday or public holiday (s16, s18)'
     : salaried.size === inputs.employeeIds.length ? '2x: Sunday (s16)' : '2x: Sunday (salaried); Sunday or public holiday (hourly, daily)';
   const unitCell = (kind: 'overtime' | 'travel') => function UnitCell(l: RunLineAmounts, row: number) {
     const m = kind === 'overtime' ? multiplier : null;
@@ -215,7 +216,7 @@ export function PayRunReviewGrid({ runId, lines, inputs, saves, resets, commit, 
           </p>
         )}
       </div>
-      {inputs.holiday?.employees.length > 0 && (
+      {(inputs.holiday?.employees.length > 0 || inputs.holiday?.rows.length > 0) && (
         <RunHolidayPanel holiday={inputs.holiday} names={new Map(lines.map((l) => [l.employeeId, l.employeeName]))} saves={saves} resets={resets} onCommit={commitHoliday} />
       )}
       <div className="overflow-x-auto" role="region" aria-label="Pay run lines, scrolls sideways" tabIndex={0}>

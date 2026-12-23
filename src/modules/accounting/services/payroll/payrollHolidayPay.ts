@@ -13,6 +13,7 @@
  * s18(2) still does. That is warned, never refused (payrollHolidayLine).
  */
 import { saPublicHolidays } from '@/lib/saPublicHolidays';
+import { formatDisplayDate } from '@/utils/dateFormat';
 
 /** The multiplier a holiday row is stored with: its hours are the ones owed, at the ordinary rate. */
 export const HOLIDAY_WORK_MULTIPLIER = 1;
@@ -38,10 +39,13 @@ export function holidayHoursOnTop({ hoursWorked, dayHours, ordinaryDay }: Worked
   return (ordinaryDay ? Math.max(day, worked) : day + worked) / 100;
 }
 
-/** What is added to the pay, in whole cents, at the employee's ordinary hourly rate. */
+/**
+ * What is added to the pay, at the employee's ordinary hourly rate UNROUNDED (exactHourlyRate): rounded once, to the cent, at
+ * the end, so it is never "less than double" by a rate cut first. Six decimals first take off the binary noise of the product.
+ */
 export function salariedHolidayPay(work: Worked, hourlyRate: number): { hoursOnTop: number; amountCents: number } {
   const hoursOnTop = holidayHoursOnTop(work);
-  return { hoursOnTop, amountCents: Math.round((hundredths(hoursOnTop) * hundredths(hourlyRate)) / 100) };
+  return { hoursOnTop, amountCents: Math.round(Math.round(hundredths(hoursOnTop) * hourlyRate * 1e6) / 1e6) };
 }
 
 /** Hours worked that the salary does not already count as paid hours (ETI s7(5) and the payslip's overtime hours). */
@@ -59,10 +63,28 @@ export function describeHolidayPay(work: Worked): string {
     : `Not a day they ordinarily work: one day (${day} h) and the ${worked} h worked, ${onTop} h added`;
 }
 
-/** The public holidays from `start` to `end`, inclusive (a holiday on a Sunday brings the Monday with it: saPublicHolidays). */
+/**
+ * Days the President declared a public holiday under s2A of the Public Holidays Act 36 of 1994. For PAY only: they are not in
+ * saPublicHolidays, which due dates and working days use. Add a day here only with the declaration it comes from.
+ */
+export const PROCLAIMED_HOLIDAYS: ReadonlyArray<{ date: string; source: string }> = [
+  // Local government election day. https://www.gov.za/news/media-statements/president-cyril-ramaphosa-declares-election-day
+  { date: '2026-11-04', source: 'The Presidency, media statement of 15 September 2026' },
+];
+
+/**
+ * The public holidays from `start` to `end`, inclusive, proclaimed ones included (a holiday on a Sunday brings the Monday
+ * with it: saPublicHolidays).
+ */
 export function publicHolidaysBetween(start: string, end: string): string[] {
   const years = new Set([Number(start.slice(0, 4)), Number(end.slice(0, 4))]);
-  return [...years].flatMap((y) => saPublicHolidays(y)).filter((d) => d >= start && d <= end);
+  const all = new Set([...[...years].flatMap((y) => saPublicHolidays(y)), ...PROCLAIMED_HOLIDAYS.map((h) => h.date)]);
+  return [...all].filter((d) => d >= start && d <= end).sort();
+}
+
+/** Why the employee page, a package and the like leave a holiday row alone: only the pay-run panel knows what it was worked out from. */
+export function holidayRowIsThePanels(date: string): string {
+  return `This is public holiday work (${formatDisplayDate(date)}): change or remove it under Public holiday work on the pay run for that month, not here.`;
 }
 
 /** Monday to Friday: what "a day they ordinarily work" starts as, for the user to change. */
