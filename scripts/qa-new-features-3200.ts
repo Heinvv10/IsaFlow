@@ -95,7 +95,7 @@ function stopUnlessOnDevServer(url: string): void {
 
 /** Navigate and return { url, bodyText, is404, hasError } */
 async function safeNav(page: Page, path: string, onAdminHost = false): Promise<{ url: string; bodyText: string; is404: boolean; hasAppError: boolean }> {
-  await page.goto(`${onAdminHost ? ADMIN_HOST : BASE}${path}`, { waitUntil: 'networkidle', timeout: 20000 });
+  await page.goto(`${onAdminHost ? ADMIN_HOST : BASE}/${path.replace(/^\//, '')}`, { waitUntil: 'networkidle', timeout: 20000 });
   await page.waitForTimeout(2000);
   const url = page.url();
   stopUnlessOnDevServer(url);

@@ -6,8 +6,8 @@
  * the uptime probe, so a search of every script for the host name would refuse those. A JS/TS file uses a browser when it
  * imports Playwright or Puppeteer, and is read as syntax, so comments do not count. Files are read, never run.
  *
- * Named limits: what follows the guarded address in `${BASE}${path}`, a navigation that is not a direct call (an alias of
- * `goto`, `location` set in the page, a clicked link), a saved state changed after it was judged (its file or its object), a browser started as a child process of a JS/TS file, and scripts that call production without a browser.
+ * Named limits: a navigation that is not a direct call (an alias of
+ * `goto`, `location` set in the page, a clicked link), a saved state changed after it was judged (its file or its object), a browser started as a child process of a JS/TS file or through an alias of `launch`, and scripts that call production without a browser.
  */
 import { execFileSync } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
@@ -89,56 +89,76 @@ interface TargetOptions {
   imported?: (from: string, name: string) => boolean;
 }
 
-/** Judges expressions of one file: is this address the guarded constant, that constant with a path, or a relative path? */
-function targetJudge(src: string, options: TargetOptions): { file: ts.SourceFile; declared: (n: ts.Node) => ts.Declaration | undefined; guarded: (e: ts.Expression) => boolean } {
+/** A piece of an address: fixed text, the guarded server itself, or something the file does not settle. */
+type Part = string | typeof SERVER | typeof UNKNOWN;
+const SERVER = Symbol('the guarded server');
+const UNKNOWN = Symbol('unknown');
+
+interface Judge {
+  file: ts.SourceFile;
+  declared: (n: ts.Node) => ts.Declaration | undefined;
+  /** The guarded server, a path on it, or a relative path. */
+  guarded: (e: ts.Expression) => boolean;
+  /** The guarded server or a path on it. */
+  onServer: (e: ts.Expression) => boolean;
+  isRequestContext: (e: ts.Expression) => boolean;
+}
+
+/**
+ * Judges expressions of one file. An address is read as its pieces in order, through `+`, templates and constants, so every
+ * way to write it gets the same answer. An unknown piece may only follow fixed text that has already ended the host:
+ * `${BASE}${x}` can be `http://localhost:3200@host`, and `/${x}` can be `//host`.
+ */
+function targetJudge(src: string, options: TargetOptions): Judge {
   const { file, checker } = bind(src);
   const guard = importsFromGuard(file);
   const declared = (n: ts.Node): ts.Declaration | undefined => {
     const symbol = ts.isShorthandPropertyAssignment(n.parent) ? checker.getShorthandAssignmentValueSymbol(n.parent) : checker.getSymbolAtLocation(n);
     return symbol?.declarations?.[0];
   };
-  const fixed = (text: string): boolean => /^\/(?![/\\])/.test(text) || (!!options.mapsAdminHost && text === ADMIN_HOST);
-  const guarded = (e: ts.Expression): boolean => {
-    if (ts.isParenthesizedExpression(e) || ts.isAsExpression(e) || ts.isNonNullExpression(e)) return guarded(e.expression);
-    if (ts.isStringLiteralLike(e)) return fixed(e.text);
-    if (ts.isConditionalExpression(e)) return guarded(e.whenTrue) && guarded(e.whenFalse);
-    if (ts.isBinaryExpression(e)) return e.operatorToken.kind === ts.SyntaxKind.PlusToken && guarded(e.left);
-    if (ts.isTemplateExpression(e)) {
-      // `/${x}` can become `//host`, and `${BASE}.host` is another host.
-      if (e.head.text) return /^\/[^/\\]/.test(e.head.text);
-      const [first] = e.templateSpans;
-      return !!first && guarded(first.expression) && /^(?:$|[/?#])/.test(first.literal.text);
-    }
+  const partsOf = (e: ts.Expression): Part[] => {
+    if (ts.isParenthesizedExpression(e) || ts.isAsExpression(e) || ts.isNonNullExpression(e)) return partsOf(e.expression);
+    if (ts.isStringLiteralLike(e)) return [e.text];
+    if (ts.isBinaryExpression(e) && e.operatorToken.kind === ts.SyntaxKind.PlusToken) return [...partsOf(e.left), ...partsOf(e.right)];
+    if (ts.isTemplateExpression(e)) return [e.head.text, ...e.templateSpans.flatMap((s) => [...partsOf(s.expression), s.literal.text])];
+    if (ts.isConditionalExpression(e)) return [onServer(e.whenTrue) && onServer(e.whenFalse) ? SERVER : UNKNOWN];
     if (ts.isCallExpression(e)) {
       const from = ts.isIdentifier(e.expression) ? declared(e.expression) : undefined;
-      return !!from && ts.isImportSpecifier(from) && guard.has(from.name.text) && /^(?:assertDevOrCiBaseUrl|devBaseUrl)$/.test(from.name.text);
+      return [!!from && ts.isImportSpecifier(from) && guard.has(from.name.text) && /^(?:assertDevOrCiBaseUrl|devBaseUrl)$/.test(from.name.text) ? SERVER : UNKNOWN];
     }
-    if (!ts.isIdentifier(e)) return false;
+    if (!ts.isIdentifier(e)) return [UNKNOWN];
     const d = declared(e);
     if (d && ts.isImportSpecifier(d)) {
       const from = d.parent.parent.parent.moduleSpecifier as ts.StringLiteral;
-      return !!options.imported?.(from.text, (d.propertyName ?? d.name).text);
+      return [options.imported?.(from.text, (d.propertyName ?? d.name).text) ? SERVER : UNKNOWN];
     }
-    return !!d && ts.isVariableDeclaration(d) && (ts.getCombinedNodeFlags(d) & ts.NodeFlags.Const) !== 0 && !!d.initializer && ts.isIdentifier(d.name) && guarded(d.initializer);
+    return d && ts.isVariableDeclaration(d) && (ts.getCombinedNodeFlags(d) & ts.NodeFlags.Const) !== 0 && d.initializer && ts.isIdentifier(d.name)
+      ? partsOf(d.initializer) : [UNKNOWN];
   };
-  return { file, declared, guarded };
-}
-
-/** Whether the file exports a top-level constant `name` that is a guarded address. */
-export function exportsGuardedTarget(src: string, name: string): boolean {
-  const { file, guarded } = targetJudge(src, {});
-  return file.statements.some((s) => ts.isVariableStatement(s) && (s.declarationList.flags & ts.NodeFlags.Const) !== 0
-    && !!s.modifiers?.some((m) => m.kind === ts.SyntaxKind.ExportKeyword)
-    && s.declarationList.declarations.some((d) => d.name.getText() === name && !!d.initializer && guarded(d.initializer)));
-}
-
-/**
- * Every address the script opens or requests that is not the guarded constant (or a path on it): the argument of any
- * `.goto()`, of `fetch()`, of a verb on a Playwright request context, and every `baseURL` option, which moves relative
- * paths. Anything the rule cannot follow (a parameter, a `let`, process.env) is refused.
- */
-export function unguardedTargets(src: string, options: TargetOptions = {}): string[] {
-  const { file, declared, guarded } = targetJudge(src, options);
+  /** The pieces with neighbouring text joined and the mapped admin host read as the server it is mapped onto. */
+  const address = (e: ts.Expression): Part[] => {
+    const joined: Part[] = [];
+    for (const part of partsOf(e)) {
+      const last = joined[joined.length - 1];
+      if (typeof part === 'string' && typeof last === 'string') joined[joined.length - 1] = last + part;
+      else if (part !== '') joined.push(part);
+    }
+    const [first, ...rest] = joined;
+    if (!options.mapsAdminHost || typeof first !== 'string' || !first.startsWith(ADMIN_HOST)) return joined;
+    const after = first.slice(ADMIN_HOST.length);
+    return after ? [SERVER, after, ...rest] : [SERVER, ...rest];
+  };
+  const onServer = (e: ts.Expression): boolean => {
+    const [first, next] = address(e);
+    return first === SERVER && (next === undefined || (typeof next === 'string' && /^[/?#]/.test(next)));
+  };
+  const guarded = (e: ts.Expression): boolean => {
+    if (ts.isConditionalExpression(e)) return guarded(e.whenTrue) && guarded(e.whenFalse);
+    const [first, next] = address(e);
+    // A URL parser drops tabs and newlines, so `/<tab>/host` is `//host`.
+    if (typeof first === 'string') return (next === undefined ? /^\/(?![/\\\s])/ : /^\/[^/\\\s]/).test(first);
+    return onServer(e);
+  };
   /** `request`, `x.request`, `await x.request.newContext()`, or a constant that holds one. */
   const isRequestContext = (e: ts.Expression): boolean => {
     if (ts.isAwaitExpression(e) || ts.isParenthesizedExpression(e)) return isRequestContext(e.expression);
@@ -148,19 +168,94 @@ export function unguardedTargets(src: string, options: TargetOptions = {}): stri
     const d = declared(e);
     return e.text === 'request' || (!!d && ts.isVariableDeclaration(d) && !!d.initializer && isRequestContext(d.initializer));
   };
+  return { file, declared, guarded, onServer, isRequestContext };
+}
+
+/** Whether the file exports a top-level constant `name` that is the guarded server or a path on it. */
+export function exportsGuardedTarget(src: string, name: string): boolean {
+  const { file, onServer } = targetJudge(src, {});
+  return file.statements.some((s) => ts.isVariableStatement(s) && (s.declarationList.flags & ts.NodeFlags.Const) !== 0
+    && !!s.modifiers?.some((m) => m.kind === ts.SyntaxKind.ExportKeyword)
+    && s.declarationList.declarations.some((d) => d.name.getText() === name && !!d.initializer && onServer(d.initializer)));
+}
+
+/** The name and receiver of a method call, also a quoted one (`page['goto']`). */
+const methodCall = (n: ts.CallExpression): { method: string; on?: ts.Expression } => {
+  const called = n.expression;
+  if (ts.isPropertyAccessExpression(called)) return { method: called.name.text, on: called.expression };
+  if (ts.isElementAccessExpression(called) && ts.isStringLiteralLike(called.argumentExpression)) return { method: called.argumentExpression.text, on: called.expression };
+  return { method: '' };
+};
+const isFetch = (n: ts.CallExpression): boolean => ts.isIdentifier(n.expression) && n.expression.text === 'fetch';
+
+/**
+ * Every address the script opens or requests that is not the guarded constant (or a path on it): the argument of any
+ * `.goto()`, of `fetch()`, of a verb on a Playwright request context, and every `baseURL` option, which moves relative
+ * paths. Anything the rule cannot follow (a parameter, a `let`, process.env) is refused.
+ */
+export function unguardedTargets(src: string, options: TargetOptions = {}): string[] {
+  const { file, guarded, isRequestContext } = targetJudge(src, options);
   return nodes(file).flatMap((n) => {
     if (ts.isPropertyAssignment(n) || ts.isShorthandPropertyAssignment(n)) {
       if (!(ts.isIdentifier(n.name) || ts.isStringLiteralLike(n.name)) || n.name.text !== 'baseURL') return [];
       return guarded(ts.isPropertyAssignment(n) ? n.initializer : n.name) ? [] : [n.getText()];
     }
     if (!ts.isCallExpression(n)) return [];
-    const called = n.expression;
-    const method = ts.isPropertyAccessExpression(called) ? called.name.text
-      : ts.isElementAccessExpression(called) && ts.isStringLiteralLike(called.argumentExpression) ? called.argumentExpression.text : '';
-    const opens = ts.isIdentifier(called) ? called.text === 'fetch'
-      : method === 'goto' || (REQUEST_CALL.test(method) && isRequestContext((called as ts.PropertyAccessExpression | ts.ElementAccessExpression).expression));
+    const { method, on } = methodCall(n);
+    const opens = isFetch(n) || method === 'goto' || (REQUEST_CALL.test(method) && !!on && isRequestContext(on));
     const [target] = n.arguments;
     return opens && !(target && guarded(target)) ? [n.getText()] : [];
+  });
+}
+
+/** The value of `name` in an object literal written in place. Undefined when it is absent, or when a later spread may replace it. */
+const option = (options: ts.Expression | undefined, name: string): ts.Expression | undefined => {
+  if (!options || !ts.isObjectLiteralExpression(options)) return undefined;
+  const last = [...options.properties].reverse().find((p) => ts.isSpreadAssignment(p) || p.name?.getText().replace(/['"]/g, '') === name);
+  return last && ts.isPropertyAssignment(last) ? last.initializer : undefined;
+};
+
+/**
+ * Every request sent from Node that follows redirects. The browser's connection rules do not apply to those, and a 307 or
+ * 308 sends the body on. A Playwright request context needs `maxRedirects: 0`, `fetch` on the server `redirect: 'manual'`
+ * or `'error'`. A `fetch` of a relative path runs in the page: Node refuses it.
+ */
+export function followsRedirects(src: string, options: TargetOptions = {}): string[] {
+  const { file, onServer, isRequestContext } = targetJudge(src, options);
+  return nodes(file).filter(ts.isCallExpression).filter((n) => {
+    const { method, on } = methodCall(n);
+    if (REQUEST_CALL.test(method) && on && isRequestContext(on)) return option(n.arguments[1], 'maxRedirects')?.getText() !== '0';
+    return isFetch(n) && !!n.arguments[0] && onServer(n.arguments[0]) && !/^['"](?:manual|error)['"]$/.test(option(n.arguments[1], 'redirect')?.getText() ?? '');
+  }).map((n) => n.getText());
+}
+
+/**
+ * Every browser the script starts, and whether it can reach only the guarded server: `chromium.launch` whose own `args` are
+ * `devOnlyBrowserArgs(<the guarded server>)`, in place or as a constant, alone or spread among fixed switches. The last
+ * `--host-resolver-rules` wins, so no other may be there. Firefox and WebKit ignore the switches, and a browser reached
+ * over CDP was started without them.
+ */
+export function browserStarts(src: string, options: TargetOptions = {}): Array<{ call: string; devOnly: boolean }> {
+  const { file, declared, onServer } = targetJudge(src, options);
+  const guard = importsFromGuard(file);
+  const devOnlyArgs = (e: ts.Expression): boolean => {
+    if (ts.isIdentifier(e)) {
+      const d = declared(e);
+      return !!d && ts.isVariableDeclaration(d) && (ts.getCombinedNodeFlags(d) & ts.NodeFlags.Const) !== 0 && !!d.initializer && devOnlyArgs(d.initializer);
+    }
+    if (!ts.isCallExpression(e) || !ts.isIdentifier(e.expression) || e.expression.text !== 'devOnlyBrowserArgs' || !guard.has(e.expression.text)) return false;
+    const from = declared(e.expression);
+    return !!from && ts.isImportSpecifier(from) && !!e.arguments[0] && onServer(e.arguments[0]);
+  };
+  const restricts = (args: ts.Expression): boolean => (ts.isArrayLiteralExpression(args)
+    ? args.elements.some(ts.isSpreadElement) && args.elements.every((a) => (ts.isSpreadElement(a) ? devOnlyArgs(a.expression)
+      : ts.isStringLiteralLike(a) && !/^--(?:host-(?:resolver-)?rules|proxy)/.test(a.text)))
+    : devOnlyArgs(args));
+  return nodes(file).filter(ts.isCallExpression).flatMap((n) => {
+    const { method, on } = methodCall(n);
+    if (!/^(?:launch|launchPersistentContext|launchServer|connectOverCDP)$/.test(method)) return [];
+    const args = option(n.arguments[method === 'launchPersistentContext' ? 1 : 0], 'args');
+    return [{ call: n.getText(), devOnly: method !== 'connectOverCDP' && on?.getText() === 'chromium' && !!args && restricts(args) }];
   });
 }
 
@@ -262,11 +357,11 @@ const EXTERNAL: Record<string, RegExp> = {
   'scripts/xero-explore.mjs': /^https:\/\/(?:login|go)\.xero\.com\//,
   'scripts/xero-explore-deep.mjs': /^https:\/\/(?:login|go)\.xero\.com\//,
 };
-/** Map the admin host name onto the guarded dev server (ADMIN_LAUNCH_ARGS), so the name never reaches production. */
-const MAPS_ADMIN_HOST: Record<string, string> = {
-  'scripts/acceptance/entity-onboarding-admin.ts': '[`--host-resolver-rules=MAP admin.isaflow.co.za ${BASE_URL.hostname}:${BASE_URL.port',
-  'scripts/qa-new-features-3200.ts': 'devOnlyBrowserArgs(BASE, new URL(ADMIN_HOST).hostname)',
-};
+/**
+ * Open the admin host name, which their browser takes to the guarded dev server (the alias of devOnlyBrowserArgs). Without
+ * the alias the name does not resolve, so it never reaches production.
+ */
+const MAPS_ADMIN_HOST: readonly string[] = ['scripts/acceptance/entity-onboarding-admin.ts', 'scripts/qa-new-features-3200.ts'];
 
 const all = scriptFiles();
 const uses = new Map(all.filter((f) => /\.[cm]?[jt]sx?$/.test(f)).flatMap((f) => {
@@ -281,22 +376,36 @@ describe('browser script target census', () => {
   it('sees the browser scripts (sanity)', () => {
     expect(launchers).toContain('scripts/market-readiness-ui-audit.mjs');
     expect(launchers).toContain('scripts/acceptance/entity-onboarding-support.ts');
-    expect(browserFiles).toEqual(expect.arrayContaining(Object.keys(MAPS_ADMIN_HOST)));
+    expect(browserFiles).toEqual(expect.arrayContaining([...MAPS_ADMIN_HOST]));
   });
 
   it.each(launchers.filter((f) => !EXTERNAL[f]))('%s takes its target through the dev-target guard', (f) => {
     expect(takesGuardedTarget(read(f)), `${f}: const BASE_URL = assertDevOrCiBaseUrl(...) from tests/e2e/helpers/devTarget`).toBe(true);
   });
 
-  it.each(browserFiles.filter((f) => !EXTERNAL[f]))('%s opens and requests the guarded address only', (f) => {
-    const imported = (from: string, name: string): boolean => {
+  const optionsFor = (f: string): TargetOptions => ({
+    mapsAdminHost: MAPS_ADMIN_HOST.includes(f),
+    imported: (from, name) => {
       const module = path.join(path.dirname(f), from.endsWith('.ts') ? from : `${from}.ts`);
       return from.startsWith('.') && existsSync(path.join(ROOT, module)) && exportsGuardedTarget(read(module), name);
-    };
-    expect(unguardedTargets(read(f), { mapsAdminHost: f in MAPS_ADMIN_HOST, imported })).toEqual([]);
+    },
   });
 
-  it.each(browserFiles.filter((f) => !MAPS_ADMIN_HOST[f]))('%s names no production address', (f) => {
+  it.each(browserFiles.filter((f) => !EXTERNAL[f]))('%s opens and requests the guarded address only', (f) => {
+    expect(unguardedTargets(read(f), optionsFor(f))).toEqual([]);
+  });
+
+  it.each(browserFiles.filter((f) => !EXTERNAL[f]))('%s follows no redirect outside the browser', (f) => {
+    expect(followsRedirects(read(f), optionsFor(f))).toEqual([]);
+  });
+
+  it.each(launchers.filter((f) => !EXTERNAL[f]))('%s starts only browsers that reach the guarded server alone', (f) => {
+    const starts = browserStarts(read(f), optionsFor(f));
+    expect(starts.length).toBeGreaterThan(0);
+    expect(starts.filter((s) => !s.devOnly)).toEqual([]);
+  });
+
+  it.each(browserFiles.filter((f) => !MAPS_ADMIN_HOST.includes(f)))('%s names no production address', (f) => {
     expect(productionTargets(read(f))).toEqual([]);
   });
 
@@ -314,10 +423,8 @@ describe('browser script target census', () => {
     expect(adminPagePaths(read(f))).toEqual([]);
   });
 
-  it.each(Object.entries(MAPS_ADMIN_HOST))('%s maps the admin host onto the guarded server', (f, mapping) => {
-    const src = read(f);
-    expect(src).toContain(`const ADMIN_LAUNCH_ARGS = ${mapping}`);
-    expect(productionTargets(src)).toEqual(['http://admin.isaflow.co.za']);
+  it.each(MAPS_ADMIN_HOST)('%s names no production address but the mapped admin host', (f) => {
+    expect(productionTargets(read(f))).toEqual([ADMIN_HOST]);
   });
 
   it('no shell or Python script that starts a browser names a production address', () => {
@@ -331,9 +438,8 @@ describe('browser script target census', () => {
     expect(read('scripts/qa-new-features-3200.ts')).toMatch(/\n\(async \(\) => \{\n {2}await assertDevServer\(BASE\);\n/);
   });
 
-  it('the feature QA script launches with the admin mapping and stops when any request is for another server', () => {
+  it('the feature QA script stops when any request is for another server', () => {
     const src = read('scripts/qa-new-features-3200.ts');
-    expect(src).toMatch(/chromium\.launch\(\{[^}]*\.\.\.ADMIN_LAUNCH_ARGS\]/);
     expect(src).toMatch(/const url = page\.url\(\);\n {2}stopUnlessOnDevServer\(url\);/);
     const watch = src.indexOf("context.on('request', (request) => stopUnlessOnDevServer(request.url()));");
     expect(watch).toBeGreaterThan(0);
@@ -387,8 +493,11 @@ describe('the rules', () => {
 
     it.each([
       ['the constant', 'await page.goto(BASE);'], ['a path on it', 'await page.goto(`${BASE}/x/${id}`);'], ['a path added', "await page.goto(BASE + '/x');"],
-      ['a constant made from it', 'const url = `${BASE}${route}`;\nawait page.goto(url);'], ['a relative path', "await page.request.get('/api/x'); await fetch(`/api/${x}`);"],
+      ['a constant made from it', 'const url = `${BASE}/${route}`;\nawait page.goto(url);'], ['a relative path', "await page.request.get('/api/x'); await fetch(`/api/${x}`);"],
       ['the guard called in place', "await page.goto(assertDevOrCiBaseUrl('x'));"],
+      ['a path added to a variable', "await page.goto(BASE + '/' + route); await page.goto(BASE + `/x${id}`);"],
+      ['a constant path', "const P = '/x';\nawait page.goto(BASE + P); await page.goto(`${BASE}${P}/${id}`);"], ['a relative path added to', "await page.goto('/x' + id);"],
+      ['the same server either way', 'await page.goto(`${x ? BASE : `${BASE}/y`}/${id}`);'],
       ['a baseURL option', 'await b.newContext({ baseURL: BASE });'], ['other calls of the same names', 'map.get(key); resp.request().method(); params.delete(name);'],
     ])('accept %s', (_name, src) => expect(unguardedTargets(base + src)).toEqual([]));
 
@@ -402,6 +511,12 @@ describe('the rules', () => {
       ['a new request context', 'const api = await request.newContext();\nawait api.get(process.env.QA_URL);'], ['fetch', 'await fetch(process.env.QA_URL);'],
       ['a baseURL option', "await b.newContext({ baseURL: process.env.QA_URL });\nawait page.goto('/x');"], ['a quoted method', "await page['goto'](process.env.QA_URL);"],
       ['a protocol-relative address', "await page.goto('//app.example/x');"], ['a host that starts like it', 'await page.goto(`${BASE}.example/x`);'],
+      ['a variable after a slash, added', "await page.goto('/' + route);"], ['a variable after a slash, in a template', 'await page.goto(`/${route}`);'],
+      ['a slash and a constant that starts with one', "const P = '/app.example';\nawait page.goto('/' + P);"],
+      ['a variable straight after the constant, added', 'await page.goto(BASE + route);'], ['a variable straight after the constant, in a template', 'await page.goto(`${BASE}${route}`);'],
+      ['two variables after the constant', 'await page.goto(`${BASE}${a}${b}/x`);'], ['text that extends the host, added', "await page.goto(BASE + '.example/x');"],
+      ['credentials in front of another host', "await page.goto(BASE + '@app.example/x');"], ['text in front of the constant', "await page.goto('http://app.example/' + BASE);"],
+      ['a variable in front', "await page.goto(route + '/x');"], ['an empty address', 'await page.goto(``);'], ['a tab between two slashes', "await page.goto('/\\t/app.example');"],
       ['the admin host, not mapped', "await page.goto('http://admin.isaflow.co.za');"], ['an import nobody judged', "import { URL2 } from './x';\nawait page.goto(URL2);"],
     ])('refuse %s, though the script has a guarded constant', (_name, src) => {
       expect(takesGuardedTarget(base + src)).toBe(true);
@@ -413,6 +528,47 @@ describe('the rules', () => {
       const imported = (from: string, name: string): boolean => from === './support' && exportsGuardedTarget(`${guard}export const BASE = assertDevOrCiBaseUrl('x');\nexport const RAW = process.env.X;`, name);
       expect(unguardedTargets("import { BASE as B } from './support';\nawait page.goto(`${B}/x`);", { imported })).toEqual([]);
       expect(unguardedTargets("import { RAW } from './support';\nawait page.goto(RAW);", { imported })).toHaveLength(1);
+    });
+  });
+
+  describe('for redirects and launches', () => {
+    const base = "import { assertDevOrCiBaseUrl, devOnlyBrowserArgs } from '../tests/e2e/helpers/devTarget.ts';\nconst BASE = assertDevOrCiBaseUrl('x');\nconst ARGS = devOnlyBrowserArgs(BASE, 'admin.example');\n";
+
+    it.each([
+      'await page.request.post(`${BASE}/x`, { data, maxRedirects: 0 });', "await fetch(BASE, { redirect: 'manual' });", "await fetch(`${BASE}/x`, { redirect: 'error' });",
+      "await page.evaluate(() => fetch('/api/x'));", 'await page.goto(BASE);',
+    ])('accept %s', (src) => expect(followsRedirects(base + src)).toEqual([]));
+
+    it.each([
+      'await page.request.post(`${BASE}/x`, { data });', 'await page.request.get(BASE);', 'await page.request.post(BASE, { maxRedirects: 5 });',
+      'await page.request.post(BASE, { maxRedirects: 0, ...more });', 'await page.request.post(BASE, { maxRedirects: 0, maxRedirects: 3 });',
+      'const api = page.request;\nawait api.post(BASE, options);', 'await fetch(BASE);', "await fetch(BASE, { redirect: 'follow' });",
+    ])('refuse a redirect followed by %s', (src) => expect(followsRedirects(base + src)).toHaveLength(1));
+
+    const devOnly = (src: string): boolean[] => browserStarts(base + src).map((s) => s.devOnly);
+
+    it.each([
+      'await chromium.launch({ headless: true, args: devOnlyBrowserArgs(BASE) });', 'await chromium.launch({ args: ARGS });',
+      "await chromium.launch({ ...more, args: ['--no-sandbox', ...ARGS] });", "await chromium.launchPersistentContext('dir', { args: [...ARGS] });",
+    ])('accept %s', (src) => expect(devOnly(src)).toEqual([true]));
+
+    it.each([
+      ['no args', 'await chromium.launch();'], ['the rules declared but not used', "await chromium.launch({ headless: true, args: ['--no-sandbox'] });"],
+      ['the rules only named in a comment', "await chromium.launch({ args: ['--no-sandbox' /* ...ARGS */] });"], ['the rules under another option', 'await chromium.launch({ env: ARGS });'],
+      ['rules of its own after them', "await chromium.launch({ args: [...ARGS, '--host-resolver-rules=MAP * 127.0.0.1'] });"], ['a switch nobody can read', 'await chromium.launch({ args: [...ARGS, extra] });'],
+      ['options that may replace them', 'await chromium.launch({ args: ARGS, ...more });'], ['options from elsewhere', 'await chromium.launch(options);'],
+      ['the rules for another address', 'await chromium.launch({ args: devOnlyBrowserArgs(process.env.QA_URL) });'], ['an inner constant of the same name', 'const f = () => { const ARGS = []; return chromium.launch({ args: ARGS }); };'],
+      ['a browser that ignores the switches', 'await firefox.launch({ args: ARGS });'], ['a browser that is already running', 'await chromium.connectOverCDP(BASE);'],
+    ])('refuse a browser started with %s', (_name, src) => expect(devOnly(src)).toEqual([false]));
+
+    it('judge each launch of a file', () => expect(devOnly('chromium.launch({ args: ARGS }); chromium.launch({});')).toEqual([true, false]));
+
+    it('notice when the feature QA script stops using the rules it declares', () => {
+      const src = read('scripts/qa-new-features-3200.ts');
+      const without = src.replace(', ...ADMIN_LAUNCH_ARGS]', ']');
+      expect(without).not.toBe(src);
+      expect(without).toContain('const ADMIN_LAUNCH_ARGS = devOnlyBrowserArgs(');
+      expect(browserStarts(without).map((s) => s.devOnly)).toEqual([false]);
     });
   });
 
