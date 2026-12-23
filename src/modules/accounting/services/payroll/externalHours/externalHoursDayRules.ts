@@ -53,7 +53,7 @@ export function workedHolidayReason({ hours, ordinaryDay, dayHours }: ExternalHo
   const minimum = ordinary ? Math.max(2 * day, day + worked) : day + worked;
   if (terms.payBasis === 'monthly') {
     return `Worked public holiday on a monthly salary: the salary already pays an ordinary day, so IsaFlow does not add 2x on top. BCEA s18 needs `
-      + `at least ${hrs(ordinary ? minimum - day : minimum)} hours' pay on top of the salary: enter at least that by hand.`;
+      + `at least ${hrs(ordinary ? minimum - day : minimum)} hours' pay on top of the salary: record it under Public holiday work on the run.`;
   }
   if (2 * worked >= minimum) return null;
   const made = ordinary ? `double an ordinary day of ${hrs(day)} hours` : `an ordinary day of ${hrs(day)} hours plus the ${hrs(worked)} worked`;

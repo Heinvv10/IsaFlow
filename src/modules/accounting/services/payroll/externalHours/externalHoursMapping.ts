@@ -101,7 +101,8 @@ export function mapWorker(lines: readonly ExternalHoursLine[], terms: MappingTer
     const kind = KIND_OF[l.hourType](terms);
     const reason = lineHoldReason(l, terms) ?? (kind && l.hourType === 'public_holiday_off' && workedDates.has(l.workDate) ? ALSO_WORKED : null);
     if (reason) {
-      heldLines.push({ workDate: l.workDate, hourType: l.hourType, hours: l.hours, reason });
+      const day = l.hourType === 'public_holiday' && terms.payBasis === 'monthly' ? { ordinaryDay: l.ordinaryDay } : {};
+      heldLines.push({ workDate: l.workDate, hourType: l.hourType, hours: l.hours, reason, ...day });
       continue;
     }
     if (!kind) continue;

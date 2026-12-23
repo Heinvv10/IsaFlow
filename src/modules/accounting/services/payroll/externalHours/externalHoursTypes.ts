@@ -74,6 +74,8 @@ export interface HeldLine {
   hourType: HourType;
   hours: number;
   reason: string;
+  /** Kept for a holiday worked on a fixed salary, to work out the proposal (externalHoursProposal). */
+  ordinaryDay?: OrdinaryDay;
 }
 
 export interface WorkerResult {

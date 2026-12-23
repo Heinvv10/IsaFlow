@@ -8,6 +8,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } 
 import { Pool } from 'pg';
 import { assertDisposable } from './mfa-impersonation-postgres.helpers';
 import { externalHoursFixture, type Line } from './payroll-external-hours.helpers';
+import { calculatedRun } from './w3-01-payroll.helpers';
 
 /** The pay basis the match read, when it is already stale by the time the run is written. */
 const stale = vi.hoisted(() => ({ basis: null as 'hourly' | 'daily' | null }));
@@ -124,6 +125,18 @@ describe('a public holiday worked: 2x only where 2x meets BCEA s18', () => {
     const data = ok(await post(body([at('2026-11-02', 8)])));
     expect(data).toMatchObject({ sent: 0, held: 1 });
     expect(heldOf(data)[0]!.reason).toMatch(/monthly salary.*at least 8\.00 hours' pay on top/);
+    expect(await cells()).toEqual([]);
+  });
+
+  it('on a monthly salary the banner proposes what the holiday entry would add, and writes nothing', async () => {
+    await pool.query(`UPDATE payroll_employees SET pay_basis = 'monthly', hourly_rate = NULL, hours_per_week = 40, hours_per_day = 8 WHERE id = $1`, [state.employee]);
+    const basic = (await pool.query(`SELECT id FROM payroll_components WHERE company_id = $1 AND sars_source_code = '3601'`, [state.coA])).rows[0]!.id as string;
+    await h.fx.addRow(basic, 20000, '2026-01-01', null, true);
+    const dec = await calculatedRun(h.fx.call, 12);
+    ok(await post(body([at('2026-12-16', 8)], 1, 'ff-week:2026-12-14', { start: '2026-12-14', end: '2026-12-20' })));
+    const banner = (await h.held(dec)).body.data as unknown as { held: Array<{ lines: Array<{ proposal?: unknown }> }> };
+    // R20 000 over 40 hours a week is R115.38 an hour; one day of 8 hours on top.
+    expect(banner.held[0]!.lines[0]!.proposal).toEqual({ amount: 923.04, basis: expect.stringMatching(/8\.00 h added/) });
     expect(await cells()).toEqual([]);
   });
 });

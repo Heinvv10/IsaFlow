@@ -8,6 +8,7 @@
 import { sql } from '@/lib/neon';
 import type { DbRow } from '@/lib/neon';
 import { fmtDate } from '@/lib/fmtDate';
+import { withHolidayProposals, type ProposedLine } from './externalHoursProposal';
 import { EXTERNAL_HOURS_SOURCE, type HeldLine } from './externalHoursTypes';
 
 export interface HeldWorker {
@@ -17,7 +18,8 @@ export interface HeldWorker {
   employeeId: string | null;
   /** Why nothing of theirs was written; null when only `lines` were held. */
   reason: string | null;
-  lines: HeldLine[];
+  /** A holiday worked on a fixed salary may carry what the run's holiday entry would add (never written from here). */
+  lines: ProposedLine[];
   lockId: string;
   version: number;
   periodStart: string;
@@ -33,7 +35,7 @@ export interface RunHeldHours {
 /** null: no such run in this company. */
 export async function heldWorkersForRun(companyId: string, runId: string): Promise<RunHeldHours | null> {
   const runs = (await sql`
-    SELECT period_start, period_end, pay_frequency, run_kind FROM payroll_run_headers
+    SELECT period_month, period_year, period_start, period_end, pay_frequency, run_kind FROM payroll_run_headers
      WHERE company_id = ${companyId}::uuid AND id = ${runId}::uuid
   `) as DbRow[];
   const run = runs[0];
@@ -74,7 +76,7 @@ export async function heldWorkersForRun(companyId: string, runId: string): Promi
     version: Number(r.version), periodStart: fmtDate(r.period_start as string), periodEnd: fmtDate(r.period_end as string),
   }));
   return {
-    held,
+    held: await withHolidayProposals(companyId, run, held),
     onCompanySchedule: {
       workers: new Set(onSchedule.map((r) => String(r.worker_ref))).size,
       lines: onSchedule.reduce((total, r) => total + Number(r.company_schedule_lines), 0),

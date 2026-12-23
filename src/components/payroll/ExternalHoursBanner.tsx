@@ -10,13 +10,14 @@ import { useCallback, useEffect, useState } from 'react';
 import { AlertTriangle } from 'lucide-react';
 import { apiErrorMessage, apiJson } from '@/lib/apiFetch';
 import { formatDisplayDate } from '@/utils/dateFormat';
+import { formatCurrency } from '@/utils/formatters';
 
 interface HeldWorker {
   workerRef: string;
   workerName: string;
   payrollCode: string | null;
   reason: string | null;
-  lines: { workDate: string; hourType: string; hours: number; reason: string }[];
+  lines: { workDate: string; hourType: string; hours: number; reason: string; proposal?: { amount: number; basis: string } }[];
   lockId: string;
   version: number;
   periodStart: string;
@@ -96,6 +97,11 @@ export function ExternalHoursBanner({ runId, onFullTime }: { runId: string; onFu
             {w.lines.map((l) => (
               <p key={`${l.workDate}|${l.hourType}`} className="text-[var(--ff-text-secondary)]">
                 {formatDisplayDate(l.workDate)}: {l.hours.toFixed(2)} hours of {TYPE_LABEL[l.hourType] ?? l.hourType}. {l.reason}
+                {l.proposal && (
+                  <span className="block text-[var(--ff-text-primary)] tabular-nums">
+                    Proposed: {formatCurrency(l.proposal.amount)} on top of salary. {l.proposal.basis}. Not on the run until you record it under Public holiday work.
+                  </span>
+                )}
               </p>
             ))}
           </li>
