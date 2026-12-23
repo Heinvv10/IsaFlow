@@ -16,7 +16,8 @@ import { updateItem } from '@/modules/accounting/services/items/itemService';
 import { assertItemMergeKeepsStock } from '@/modules/accounting/services/items/itemStockGuards';
 import { mergeEntities } from '@/modules/accounting/services/core/duplicateMergeService';
 import { purgeExpiredDeletes } from '@/modules/accounting/services/core/softDeletePurge';
-import { INBOUND_MOVEMENT_TYPES, OUTBOUND_MOVEMENT_TYPES, getStockValuation } from '@/modules/accounting/services/items/stockValuationService';
+import { REVERSAL_OF } from '@/modules/accounting/services/items/stockLedgerService';
+import { INBOUND_MOVEMENT_TYPES, getStockValuation } from '@/modules/accounting/services/items/stockValuationService';
 import { WIPE_STEPS, deleteSql } from '../../scripts/lib/demoReseed/wipePlan';
 import { updateItemTool } from '@/lib/mcp/tools/itemWriteTools';
 // eslint-disable-next-line @typescript-eslint/ban-ts-comment
@@ -111,7 +112,8 @@ describe('the item master', () => {
     await move(pool, f, [out(1, '2026-06-02')]);
     const v = await (async () => { const req = await openRequest(pool, f, f.owner); try { return await req.run(() => getStockValuation(f.co, '2026-12-31')); } finally { await req.rollback(); } })();
     expect(v).toMatchObject({ rows: [], totalQuantity: 0, disclosures: [] });
-    await pool.query("UPDATE items SET deleted_at = now() - interval '1 hour' WHERE id = $1", [item]);
+    // Deleted with stock: refused since 1069, so only a row from before it (or a restore) looks like this.
+    await withUserTriggersOff(pool, 'items', () => pool.query("UPDATE items SET deleted_at = now() - interval '1 hour' WHERE id = $1", [item]));
     const req = await openRequest(pool, f, f.owner);
     await req.run(() => purgeExpiredDeletes(f.co));
     await req.commit();
@@ -195,7 +197,7 @@ describe('the database keeps a tracked item\'s current_qty at the sum of its mov
   });
 
   it('counts every movement type as the ledger does', async () => {
-    for (const type of [...INBOUND_MOVEMENT_TYPES, ...OUTBOUND_MOVEMENT_TYPES].filter((t) => !t.endsWith('_reversal'))) {
+    for (const type of Object.keys(REVERSAL_OF)) {
       item = await seedStockItem(pool, f);
       await move(pool, f, [inn(10, '2026-06-01'), { ...inn(4, '2026-06-02'), movementType: type }]);
       expect(await onHand(pool, item), type).toBe((INBOUND_MOVEMENT_TYPES as readonly string[]).includes(type) ? '14' : '6');

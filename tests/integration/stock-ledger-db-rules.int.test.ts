@@ -11,7 +11,7 @@ import { dropBillFixture, openRequest, seedBillFixture, type BillFixture } from 
 import { callTool, dropGrnExtras, dropMaintExtras, grnArgs, poState } from './helpers/grnHarness';
 import { outcome } from './helpers/lockWait';
 import { dropStock, move, movementsOf, onHand, seedItemPo, seedStockItem, seedWarehouse } from './helpers/stockWorld';
-import { userTriggerModes } from './helpers/triggerModes';
+import { userTriggerModes, withUserTriggersOff } from './helpers/triggerModes';
 import { createGoodsReceivedTool as create } from '@/lib/mcp/tools/writeCreateGoodsReceived';
 import { cancelGoodsReceivedTool as cancel } from '@/lib/mcp/tools/writeCancelGoodsReceived';
 import { REVERSAL_OF } from '@/modules/accounting/services/items/stockLedgerService';
@@ -37,7 +37,8 @@ async function asApp(fn: (c: PoolClient) => Promise<unknown>): Promise<string> {
   try { return await outcome(fn(req.client)); } finally { await req.rollback(); }
 }
 const insertRow = (c: Pick<PoolClient, 'query'>, over: Record<string, unknown> = {}) => {
-  const row: Record<string, unknown> = { company_id: f.co, item_id: item, warehouse_id: wh, movement_type: 'grn', quantity: '5', movement_date: '2026-06-01', unit_cost: null, total_cost: null, ...over };
+  const row: Record<string, unknown> = { company_id: f.co, item_id: item, warehouse_id: wh, movement_type: 'grn', quantity: '5', movement_date: '2026-06-01', unit_cost: null, total_cost: null,
+    reference_type: 'test_document', reference_id: crypto.randomUUID(), source_line_id: crypto.randomUUID(), ...over };
   const cols = Object.keys(row);
   return c.query(`INSERT INTO stock_movements (${cols.join(', ')}) VALUES (${cols.map((_, i) => `$${i + 1}`).join(', ')}) RETURNING id`, Object.values(row));
 };
@@ -54,8 +55,8 @@ describe('a goods received note keeps its stock and its status together', () => 
     const req = await openRequest(pool, f, f.owner);
     try {
       for (const id of reverse) {
-        await req.client.query(`INSERT INTO stock_movements (company_id, item_id, warehouse_id, movement_type, quantity, unit_cost, total_cost, movement_date, reference_type, reference_id, reverses_movement_id)
-          SELECT company_id, item_id, warehouse_id, 'grn_reversal', quantity, NULL, NULL, movement_date, reference_type, reference_id, id FROM stock_movements WHERE id = $1`, [id]);
+        await req.client.query(`INSERT INTO stock_movements (company_id, item_id, warehouse_id, movement_type, quantity, unit_cost, total_cost, movement_date, reference_type, reference_id, source_line_id, reverses_movement_id)
+          SELECT company_id, item_id, warehouse_id, 'grn_reversal', quantity, NULL, NULL, movement_date, reference_type, reference_id, source_line_id, id FROM stock_movements WHERE id = $1`, [id]);
       }
       return (await req.client.query("SELECT outcome FROM public.goods_received_note_cancel($1::uuid, 'old release')", [grn])).rows[0].outcome as string;
     } finally { await req.commit(); }
@@ -120,7 +121,7 @@ describe('a reversal has the opposite type of its original', () => {
         expect(got, `${by} reversing ${type}`).toBe(by === reversal ? 'ok' : '23503:stock_movements_reversal_fkey');
       }
       // A type that reverses nothing.
-      for (const by of ['grn', 'issue', 'purchase', 'sale']) expect(await asApp((c) => insertRow(c, { movement_type: by, reverses_movement_id: id })), `${by} reversing ${type}`).toBe('23514:stock_movements_reversal_shape');
+      for (const by of ['grn', 'issue']) expect(await asApp((c) => insertRow(c, { movement_type: by, reverses_movement_id: id })), `${by} reversing ${type}`).toBe('23514:stock_movements_reversal_shape');
     }
   });
 });
@@ -141,6 +142,65 @@ describe('no item row in the future, no tracked item below zero', () => {
       await insertRow(c, { movement_type: 'issue' });
       await c.query('UPDATE items SET current_qty = -5 WHERE id = $1', [item]);
     })).toBe('23514:items_current_qty_not_negative');
+  });
+});
+
+describe('the item triggers do not depend on what the statement does to its own session', () => {
+  /** RETURNING runs before AFTER ROW triggers: the claims are already changed when they read stock_movements. */
+  const claims = (sub: string | null) => `RETURNING set_config('request.jwt.claims', '${sub ? JSON.stringify({ sub }) : '{}'}', true)`;
+  const update = (set: string, sub: string | null) => asApp((c) => c.query(`UPDATE items SET ${set} WHERE id = $1 ${claims(sub)}`, [item]));
+
+  it('claims cleared or changed to another company\'s user in RETURNING: the quantity, tracking and a delete are refused, in either direction', async () => {
+    const g = await seedBillFixture(pool, 'stock-db-rules-other');
+    try {
+      await move(pool, f, [{ itemId: item, movementType: 'grn', quantity: 10, movementDate: '2026-06-01' }]);
+      for (const sub of [null, crypto.randomUUID(), g.owner]) {
+        for (const set of ['current_qty = 0', 'current_qty = 10', 'inventory_tracked = false', "item_type = 'service', inventory_tracked = false", 'deleted_at = now()']) expect(await update(set, sub), `${set} ${sub}`).toBe('42501');
+      }
+      // Another user of the same company sees the same movements.
+      expect(await update('current_qty = 0', f.manager)).toBe('23514:items_current_qty_is_stock');
+      expect(await update('inventory_tracked = false', f.manager)).toBe('23514:items_keep_tracking_with_stock');
+      expect(await update('current_qty = 10', f.owner)).toBe('ok');
+      const insert = "INSERT INTO items (company_id, code, description, inventory_tracked, current_qty) VALUES ($1, 'BLIND', 'x', true, $2)";
+      expect(await asApp((c) => c.query(`${insert} ${claims(null)}`, [f.co, 0]))).toBe('42501');
+      expect(await asApp((c) => c.query(insert, [f.co, 0]))).toBe('ok');
+      // Turning tracking on: the corrective UPDATE would match no row and leave the typed quantity.
+      item = await seedStockItem(pool, f, false);
+      await pool.query('UPDATE items SET current_qty = -99 WHERE id = $1', [item]);
+      expect(await update('inventory_tracked = true', null)).toBe('42501');
+    } finally { await dropMaintExtras(pool, g); await dropBillFixture(pool, g); }
+  });
+
+  it('a session with no claims that may see every row (the owner, app_service) still edits items', async () => {
+    await move(pool, f, [{ itemId: item, movementType: 'grn', quantity: 10, movementDate: '2026-06-01' }]);
+    const as = async (role: string, set: string) => {
+      const c = await pool.connect();
+      try {
+        await c.query('BEGIN');
+        await c.query(`SET LOCAL ROLE ${role}`);
+        return await outcome(c.query(`UPDATE items SET ${set} WHERE id = $1`, [item]));
+      } finally { await c.query('ROLLBACK'); c.release(); }
+    };
+    for (const role of ['postgres', 'app_service']) {
+      expect(await as(role, 'current_qty = 10'), role).toBe('ok');
+      expect(await as(role, 'current_qty = 9'), role).toBe('23514:items_current_qty_is_stock');
+    }
+  });
+});
+
+describe('deleting a tracked item with stock, whoever writes it (the previous release checks nothing)', () => {
+  it('is refused; at zero, untracked, or deactivated it passes, and a deleted item stays editable', async () => {
+    const set = (what: string, id = item) => asApp((c) => c.query(`UPDATE items SET ${what} WHERE id = $1`, [id]));
+    expect(await set('deleted_at = now()')).toBe('ok');
+    await move(pool, f, [{ itemId: item, movementType: 'grn', quantity: 3, movementDate: '2026-06-01' }]);
+    expect(await set('deleted_at = now()')).toBe('23514:items_deleted_has_no_stock');
+    expect(await set('is_active = false')).toBe('ok');
+    const plain = await seedStockItem(pool, f, false);
+    await pool.query('UPDATE items SET current_qty = 4 WHERE id = $1', [plain]);
+    expect(await set('deleted_at = now()', plain)).toBe('ok');
+    await withUserTriggersOff(pool, 'items', () => pool.query('UPDATE items SET deleted_at = now() WHERE id = $1', [item]));
+    expect(await set("deleted_at = now(), notes = 'n'")).toBe('ok');
+    expect(await set('deleted_at = NULL')).toBe('ok');
   });
 });
 

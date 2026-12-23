@@ -44,6 +44,16 @@ describe('the database\'s own reversal types (stock_movements.reverses_movement_
   });
 });
 
+describe('the types an item row may have (stock_movements_item_row)', () => {
+  it('are the ledger\'s own: every type REVERSAL_OF reverses, and what reverses it', () => {
+    const newest = sourceFiles().filter((f) => f.file.startsWith('scripts/migrations/sql/') && f.text.includes('ADD CONSTRAINT stock_movements_item_row CHECK'))
+      .sort((a, b) => a.file.localeCompare(b.file, 'en', { numeric: true })).at(-1)!;
+    const check = newest.text.match(/ADD CONSTRAINT stock_movements_item_row CHECK \(([\s\S]*?)NOT VALID/)![1]!;
+    const types = check.match(/movement_type IN \(([^)]*)\)/)![1]!.match(/[a-z_]+/g)!;
+    expect(types.sort()).toEqual([...new Set([...Object.keys(REVERSAL_OF), ...Object.values(REVERSAL_OF)])].sort());
+  });
+});
+
 describe('items.current_qty', () => {
   it('is written by the stock ledger and the items API service only (rule 1; the service refuses it for a tracked item)', () => {
     const writes = sourceFiles().filter((f) => !f.file.startsWith('scripts/migrations/')

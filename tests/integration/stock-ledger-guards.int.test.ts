@@ -41,7 +41,7 @@ async function asApp(fx: BillFixture, fn: (c: PoolClient) => Promise<unknown>): 
   const req = await openRequest(pool, fx, fx.owner);
   try { return await outcome(fn(req.client)); } finally { await req.rollback(); }
 }
-const ROW = { company_id: () => f.co, item_id: () => item, warehouse_id: () => wh, movement_type: () => 'grn', quantity: () => '1', movement_date: () => '2026-06-01', unit_cost: () => null, total_cost: () => null } as Record<string, () => unknown>;
+const ROW = { company_id: () => f.co, item_id: () => item, warehouse_id: () => wh, movement_type: () => 'grn', quantity: () => '1', movement_date: () => '2026-06-01', unit_cost: () => null, total_cost: () => null, reference_type: () => 'test_document', reference_id: () => crypto.randomUUID(), source_line_id: () => crypto.randomUUID() } as Record<string, () => unknown>;
 const insertRow = (c: Pick<PoolClient, 'query'>, over: Record<string, unknown> = {}) => {
   const row: Record<string, unknown> = { ...Object.fromEntries(Object.entries(ROW).map(([k, v]) => [k, v()])), ...over };
   const cols = Object.keys(row);
@@ -140,8 +140,9 @@ describe('the database refuses, as app_user', () => {
     } finally { await pool.query('DELETE FROM warehouses WHERE id = $1', [noCompany]); }
   });
 
-  it('an item row without its company, date or warehouse, with a cost, a non-positive or NaN quantity, or a count; a row naming nothing', async () => {
-    const bad: Array<Record<string, unknown>> = [{ movement_date: null }, { warehouse_id: null }, { unit_cost: 0 }, { total_cost: 0 }, { quantity: '0' }, { quantity: '-1' }, { quantity: 'NaN' }, { movement_type: 'count' }];
+  it('an item row without its company, date or warehouse, with a cost, a non-positive or NaN quantity, no source line, or a type the ledger does not write; a row naming nothing', async () => {
+    const bad: Array<Record<string, unknown>> = [{ movement_date: null }, { warehouse_id: null }, { unit_cost: 0 }, { total_cost: 0 }, { quantity: '0' }, { quantity: '-1' }, { quantity: 'NaN' }, { source_line_id: null },
+      ...['count', 'purchase', 'sale', 'return_in', 'return_out', 'write_off'].map((movement_type) => ({ movement_type }))];
     for (const over of bad) expect(await asApp(f, (c) => insertRow(c, over)), JSON.stringify(over)).toBe('23514:stock_movements_item_row');
     // The company-filling trigger finds no product: company_id stays NULL and the row is refused, for the owner too.
     expect(await outcome(insertRow(pool, { company_id: null }))).toBe('23514:stock_movements_item_row');

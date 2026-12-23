@@ -18,9 +18,10 @@
 --     quantity              NUMERIC(15,2) -> NUMERIC(19,4). items.current_qty NUMERIC(12,4) -> NUMERIC(19,4), so the cache holds what
 --                           the rows can (a goods receipt line holds up to 9999999999999.99).
 --     movement_type         gains issue (out), grn_reversal (out) and issue_reversal (in).
---     stock_movements_item_row: an item row (product_id NULL) has company_id, movement_date and warehouse_id, a positive quantity (a
---                           NaN is refused: Postgres sorts it above every number), a type that is a change (never 'count') and NO
---                           COST: unit_cost and total_cost are NULL, not the columns' default 0.
+--     stock_movements_item_row: an item row (product_id NULL) has company_id, movement_date, warehouse_id and source_line_id, a positive
+--                           quantity (a NaN is refused: Postgres sorts it above every number), one of the ledger's own eight types and
+--                           NO COST: unit_cost and total_cost are NULL, not the columns' default 0. A row of another type, or with no
+--                           source line, could not be reversed, so the receipt it names could never be cancelled.
 --     stock_movements_reversal_shape: only an item row reverses, never itself, and only with a type that reverses one; the two
 --                           *_reversal types always do.
 --     stock_movements_not_future: an item row is not dated after today in South Africa (the service's todayInSast). A CHECK may read the
@@ -41,11 +42,16 @@
 --                           sum of the item's own rows, whoever writes it; any other value is refused. An update that leaves the value
 --                           as it was passes, so an item tracked before this migration with a quantity typed in by hand can still be
 --                           edited (its first stock movement corrects it). Turning tracking on sets the sum, replacing what was typed.
---                           A sum below zero is refused too (items_current_qty_not_negative).
+--                           A sum below zero is refused too (items_current_qty_not_negative), and so is deleting (deleted_at) a tracked
+--                           item whose sum is not zero (items_deleted_has_no_stock). Deactivating it (is_active) is allowed.
 --                           It guards items only: a movement inserted by raw SQL without refreshing the item is not caught.
 --                           NOT "enable always", unlike the two triggers above: a data-only restore loads items before their movements
 --                           under session_replication_role = replica, and would be refused. No app role can set that parameter
 --                           (superuser only). The other two fire on UPDATE alone, which a restore does not do.
+--   Both first require that the session can see the item (42501): they read stock_movements through row security, and a statement can
+--                           clear its own claims in RETURNING, which runs before them. No other trigger, CHECK or function here reads a
+--                           table through row security: the CHECKs read their own row, foreign keys are checked as the table owner, the
+--                           append-only trigger reads nothing, and goods_received_note_cancel runs as migration_admin (BYPASSRLS).
 --   Both are AFTER triggers on purpose. With a BEFORE UPDATE row trigger on the table PostgreSQL picks the row lock from the columns
 --                           an UPDATE names, not from the values that change, so every item edit (they all name `code`) would lock
 --                           FOR UPDATE and wait on, or deadlock with, document lines that hold the item FOR KEY SHARE.
@@ -87,6 +93,13 @@
 --       JOIN po_items pi ON pi.id = gi.po_item_id JOIN items i ON i.id = pi.item_id AND i.inventory_tracked
 --      WHERE g.status <> 'cancelled' AND gi.quantity_received > 0 AND g.created_at BETWEEN <rolled back> AND <rolled forward>
 --        AND NOT EXISTS (SELECT 1 FROM stock_movements sm WHERE sm.source_line_id = gi.id);
+--   DELETE. Its soft delete of a tracked item with stock is refused by the trigger (23514, a 500 there, nothing written).
+--   MERGE. It merges a tracked duplicate WITHOUT movements into an untracked item, and nothing refuses it: the lines re-pointed to the
+--   kept item then move no stock. Repair, with the new code back: turn tracking on for the kept item, then repair the receipts taken
+--   meanwhile as above. The merge does not store which item was kept; the application log does ("Item merge complete", primaryId). To
+--   find the duplicates:
+--     SELECT company_id, id, code, deleted_at FROM items
+--      WHERE inventory_tracked AND deleted_at BETWEEN <rolled back> AND <rolled forward> AND notes LIKE '%Merged into another item.%';
 --   Its item edit names current_qty in every UPDATE and passes while the value is unchanged; a PUT that sends another quantity for a
 --   tracked item is refused with 23514 (a 500 there, nothing written). Its bulk upsert may turn tracking on.
 --
@@ -168,7 +181,8 @@ ALTER TABLE public.stock_movements ADD CONSTRAINT stock_movements_item_row CHECK
   product_id IS NOT NULL
   OR (company_id IS NOT NULL AND movement_date IS NOT NULL AND warehouse_id IS NOT NULL
       AND unit_cost IS NULL AND total_cost IS NULL
-      AND quantity > 0 AND quantity <> 'NaN'::numeric AND movement_type <> 'count')) NOT VALID;
+      AND quantity > 0 AND quantity <> 'NaN'::numeric AND source_line_id IS NOT NULL
+      AND movement_type IN ('grn', 'grn_reversal', 'issue', 'issue_reversal', 'adjustment_in', 'adjustment_out', 'transfer_in', 'transfer_out'))) NOT VALID;
 ALTER TABLE public.stock_movements VALIDATE CONSTRAINT stock_movements_item_row;
 
 ALTER TABLE public.stock_movements DROP CONSTRAINT IF EXISTS stock_movements_reversal_shape;
@@ -260,6 +274,11 @@ DROP POLICY IF EXISTS app_service_delete ON public.stock_movements;
 CREATE OR REPLACE FUNCTION public.items_keep_tracking_with_stock() RETURNS trigger
 LANGUAGE plpgsql SECURITY INVOKER SET search_path = pg_catalog, public, pg_temp AS $$
 BEGIN
+  -- Row security applies in here with the claims as they are NOW, and RETURNING runs before this trigger: a statement can change its own
+  -- claims there, and the item's movements would then read as none. Who cannot see the item cannot see its movements (one company, one rule).
+  IF NOT EXISTS (SELECT 1 FROM public.items i WHERE i.id = NEW.id) THEN
+    RAISE EXCEPTION 'the item changed is not visible to this session, so its stock cannot be checked' USING ERRCODE = '42501';
+  END IF;
   IF EXISTS (SELECT 1 FROM public.stock_movements sm WHERE sm.item_id = NEW.id) THEN
     RAISE EXCEPTION 'an item with stock movements stays tracked' USING ERRCODE = '23514', CONSTRAINT = 'items_keep_tracking_with_stock';
   END IF;
@@ -277,9 +296,15 @@ CREATE OR REPLACE FUNCTION public.items_current_qty_is_stock() RETURNS trigger
 LANGUAGE plpgsql SECURITY INVOKER SET search_path = pg_catalog, public, pg_temp AS $$
 DECLARE
   unchanged boolean := TG_OP = 'UPDATE' AND NEW.current_qty IS NOT DISTINCT FROM OLD.current_qty;
+  deleting boolean := TG_OP = 'UPDATE' AND NEW.deleted_at IS NOT NULL AND OLD.deleted_at IS NULL;
   on_hand numeric;
 BEGIN
-  IF unchanged AND OLD.inventory_tracked THEN RETURN NULL; END IF;
+  -- Row security applies in here with the claims as they are NOW, and RETURNING runs before this trigger: a statement can change its own
+  -- claims there, and the item's movements would then read as none. Who cannot see the item cannot see its movements (one company, one rule).
+  IF NOT EXISTS (SELECT 1 FROM public.items i WHERE i.id = NEW.id) THEN
+    RAISE EXCEPTION 'the item changed is not visible to this session, so its stock cannot be checked' USING ERRCODE = '42501';
+  END IF;
+  IF unchanged AND OLD.inventory_tracked AND NOT deleting THEN RETURN NULL; END IF;
   SELECT COALESCE(sum(CASE
            WHEN sm.movement_type IN ('purchase', 'return_in', 'adjustment_in', 'transfer_in', 'grn', 'issue_reversal') THEN sm.quantity
            WHEN sm.movement_type IN ('sale', 'return_out', 'adjustment_out', 'transfer_out', 'write_off', 'issue', 'grn_reversal') THEN -sm.quantity END), 0)
@@ -288,16 +313,23 @@ BEGIN
     RAISE EXCEPTION 'the stock of a tracked item cannot be below zero (its movements add up to %)', on_hand
       USING ERRCODE = '23514', CONSTRAINT = 'items_current_qty_not_negative';
   END IF;
+  IF deleting AND on_hand <> 0 THEN
+    RAISE EXCEPTION 'a tracked item with stock (%) cannot be deleted', on_hand USING ERRCODE = '23514', CONSTRAINT = 'items_deleted_has_no_stock';
+  END IF;
+  IF unchanged AND OLD.inventory_tracked THEN RETURN NULL; END IF;
   IF NEW.current_qty IS NOT DISTINCT FROM on_hand THEN RETURN NULL; END IF;
   IF unchanged THEN -- tracking was turned on: from here on the quantity is the ledger's
     UPDATE public.items SET current_qty = on_hand WHERE id = NEW.id;
+    IF NOT FOUND THEN
+      RAISE EXCEPTION 'the quantity of the item now tracked could not be set from its stock movements' USING ERRCODE = '42501';
+    END IF;
     RETURN NULL;
   END IF;
   RAISE EXCEPTION 'the quantity on hand of a tracked item is the sum of its stock movements (%), not %', on_hand, NEW.current_qty
     USING ERRCODE = '23514', CONSTRAINT = 'items_current_qty_is_stock';
 END $$;
 REVOKE ALL ON FUNCTION public.items_current_qty_is_stock() FROM PUBLIC;
-CREATE TRIGGER items_current_qty_is_stock AFTER INSERT OR UPDATE OF current_qty, inventory_tracked ON public.items
+CREATE TRIGGER items_current_qty_is_stock AFTER INSERT OR UPDATE OF current_qty, inventory_tracked, deleted_at ON public.items
   FOR EACH ROW WHEN (NEW.inventory_tracked) EXECUTE FUNCTION public.items_current_qty_is_stock();
 
 -- ── Cancelling a note: not while its stock is still on hand ──────────────────────────────────────────────────────

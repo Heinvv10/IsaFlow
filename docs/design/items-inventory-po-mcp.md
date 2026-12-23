@@ -125,7 +125,8 @@ behaves exactly as before.
    date. Cancelling a receipt reverses the movements that receipt wrote, and no others: a receipt taken before the item was tracked
    wrote none, so it reverses none.
 5. Issues, transfers, adjustments and stocktakes are `stock_documents` (number, date, reason, cost centres, business unit, status) with
-   movements as their lines. The header is where C2 will attach the journal.
+   movements as their lines. The header is where C2 will attach the journal. Every movement needs its own `source_line_id` (the database
+   requires one, unique per document type), so a transfer has two lines: one out, one in.
 6. A stocktake records the counted quantity and writes the difference as a movement. A count that agrees writes no movement.
 7. Stock never goes negative. A movement is refused when it would take the item's running balance in that warehouse below zero on its
    own date or any later date. This also applies to cancelling a receipt whose stock has since been issued, and to back-dated rows.
@@ -137,18 +138,19 @@ behaves exactly as before.
    the ledger's own UPDATE of `items` names no key column, and `items` has no `BEFORE UPDATE` row trigger.
 9. Each company has its own warehouses. The seeded rows with no company are never used or returned. A company's default warehouse is
    created the first time one is needed. An inactive default (or an inactive `MAIN` that would become it) receives nothing: refused.
-10. Stock is never put on a deleted item, and a tracked item with stock is not deleted. Cancelling a receipt still works if its item was
-   deleted since. A tracked item is not merged into an untracked one. A Sage re-import does not change whether an item is tracked.
+10. Stock is never put on a deleted item, and a tracked item with stock is not deleted (`deleted_at`; the database refuses it too). An
+   inactive item is not deleted: it keeps its stock and still receives goods on order, because goods that arrive must be recorded. A tracked item is not merged into an untracked one. A Sage re-import does not change whether an item is tracked.
 
 **What the database holds and what only the service does.** The database (migration 1069) holds: one company per row, append-only rows,
 one reversal per movement with the same item, warehouse and quantity and the opposite type, no future date, no negative
-`items.current_qty`, and no cancelled receipt with stock still on hand. Only the ledger service holds: the balance per warehouse and per
+`items.current_qty`, no deleted item with stock, and no cancelled receipt with stock still on hand. Only the ledger service holds: the balance per warehouse and per
 day, the existence of the source document, and the state of the item and warehouse.
 
 **After a code-only rollback to a release before 1069.** That release cannot cancel a receipt that moved stock (its user reads "Goods
 received note not found"; nothing is written; cancel it on the new code). A receipt it takes writes NO stock movement and nothing refuses
 it. Once the new code is back, find those receipts with the query in the header of migration 1069, cancel each and receive the goods
-again. A receipt on a live bill needs the bill cancelled first.
+again. A receipt on a live bill needs the bill cancelled first. It also merges a tracked duplicate into an untracked item; the same header
+has the query and the repair.
 
 **C1 slices:** (1) migration, ledger service, receipt and cancel; (2) stock documents service and MCP tools; (3) screens and reports.
 

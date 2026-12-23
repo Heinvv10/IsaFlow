@@ -183,7 +183,8 @@ async function judged(companyId: string, movements: readonly StockMovement[]): P
 
 /**
  * Lock the tracked items among `movements` and judge them. Movements of an untracked item are dropped (C1 is opt-in per item): null
- * when none is left. A tracked item that has been deleted is refused: its stock would be on an item no screen shows. Every named
+ * when none is left. A tracked item that has been deleted is refused: its stock would be on an item no screen shows. An inactive one is
+ * not: goods that arrive are recorded. Every named
  * warehouse must already be the company's (`assertCompanyWarehouse`).
  */
 export async function prepareStock(companyId: string, movements: readonly StockMovement[], opts: { deadline?: number } = {}): Promise<PreparedStock | null> {
@@ -192,7 +193,7 @@ export async function prepareStock(companyId: string, movements: readonly StockM
   if (mine.length === 0) return null;
   const gone = [...new Set(locked.flatMap((i) => (i?.deleted ? [i.code] : [])))];
   if (gone.length > 0) {
-    throw new StockLedgerError(`${gone.length === 1 ? `Item ${gone[0]} has` : `Items ${gone.join(', ')} have`} been deleted, so stock cannot be moved on ${gone.length === 1 ? 'it' : 'them'}. Restore ${gone.length === 1 ? 'the item' : 'the items'} first`, 'item_deleted');
+    throw new StockLedgerError(`${gone.length === 1 ? `Item ${gone[0]} has` : `Items ${gone.join(', ')} have`} been deleted, so stock cannot be moved on ${gone.length === 1 ? 'it' : 'them'}. Leave ${gone.length === 1 ? 'its line' : 'their lines'} out, or put another item on the purchase order line (possible until the order has a receipt)`, 'item_deleted');
   }
   const main = mine.some((m) => m.warehouseId === null) ? await defaultWarehouseId(companyId) : null;
   return judged(companyId, mine.map((m) => (m.warehouseId === null ? { ...m, warehouseId: main } : m)));

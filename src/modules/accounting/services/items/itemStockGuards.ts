@@ -33,14 +33,16 @@ export async function assertItemStockEdit(companyId: string, itemId: string, edi
 }
 
 /**
- * Before an item is deleted (items API DELETE, POST /soft-delete): a tracked one must have no stock, or that stock would sit on an item
- * nothing shows. Holds the item's lock, so a receipt running at the same moment is either counted or waits and is refused itself.
+ * Before `deleted_at` is set (POST /soft-delete): a tracked item must have no stock, or that stock would sit on an item nothing shows.
+ * Deactivating an item is not a delete: an inactive item keeps its stock and still receives goods on order. The item is locked whatever
+ * its flag, so tracking cannot be turned on, and stock received, between this answer and the delete. Trigger items_current_qty_is_stock
+ * refuses the same for any other writer.
  */
 export async function assertItemHasNoStock(companyId: string, itemId: string): Promise<void> {
-  const [item] = await lockStockItems(companyId, [itemId], { trackedOnly: true });
-  if (!item) return;
+  const [item] = await lockStockItems(companyId, [itemId], { trackedOnly: false });
+  if (!item?.tracked) return;
   const onHand = await stockOnHand(companyId, item.id);
-  if (onHand !== '0') throw new ItemStockRefusal('id', `Item ${item.code} has ${onHand} in stock, so it cannot be deleted. Bring its stock to zero first`);
+  if (onHand !== '0') throw new ItemStockRefusal('id', `Item ${item.code} has ${onHand} in stock, so it cannot be deleted. Make it inactive instead, or first cancel the goods receipts its stock came from`);
 }
 
 /**

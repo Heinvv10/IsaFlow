@@ -64,7 +64,8 @@ are in `items-inventory-po-mcp.md`, "Phase C ruling and split".
 - Create writes one `grn` movement per such line for the quantity received (a line with everything rejected writes none), dated the
   received date, in `warehouse_id` or the company's default warehouse. It refuses a future received date (`future_stock_date`) and a
   warehouse that is not an active one of this company (`warehouse_not_found`, judged even when no line is tracked), a tracked item that
-  has been deleted (`item_deleted`: restore it first), and an inactive default warehouse when none is named (`default_warehouse_inactive`).
+  has been deleted (`item_deleted`: leave that line out, or put another item on the PO line while the PO has no receipt; an inactive item
+  is still received), and an inactive default warehouse when none is named (`default_warehouse_inactive`).
 - Cancel writes one reversing movement for each movement the note wrote, on the original's date. It refuses (`insufficient_stock`, with the
   items, days and balances) when that would take an item below zero in that warehouse on that day or a later one. Stock received
   later does not help: what was issued before it came out of this receipt. A note taken before its items were tracked reverses none.

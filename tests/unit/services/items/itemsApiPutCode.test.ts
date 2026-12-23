@@ -20,7 +20,7 @@ vi.mock('@/modules/accounting/services/items/itemService', () => ({
 
 import { ItemStockRefusal } from '@/modules/accounting/services/items/itemStockGuards';
 import { MAX_CODE_LENGTH } from '@/modules/accounting/services/items/itemCatalogTypes';
-import { checkCodeDuplicate, createItem, itemExists, softDeleteItem, updateItem } from '@/modules/accounting/services/items/itemService';
+import { checkCodeDuplicate, createItem, itemExists, updateItem } from '@/modules/accounting/services/items/itemService';
 // eslint-disable-next-line @typescript-eslint/ban-ts-comment
 // @ts-ignore — pages/ is outside src/ so the @/ alias won't resolve; relative path needed
 import route from '../../../../pages/api/accounting/items';
@@ -59,15 +59,6 @@ describe('items PUT code', () => {
     expect(JSON.stringify(res.body)).toContain('"current_qty":"tracked"');
     vi.mocked(updateItem).mockRejectedValueOnce(new Error('boom'));
     await expect(put({ id: ID, current_qty: 5 })).rejects.toThrow('boom');
-  });
-
-  it('answers a refused DELETE of an item with stock the same way', async () => {
-    vi.mocked(softDeleteItem).mockRejectedValueOnce(new ItemStockRefusal('id', 'has 5 in stock'));
-    const res = await call('DELETE', { id: ID });
-    expect(res.statusCode).toBe(422);
-    expect(JSON.stringify(res.body)).toContain('"id":"has 5 in stock"');
-    vi.mocked(softDeleteItem).mockRejectedValueOnce(new Error('boom'));
-    await expect(call('DELETE', { id: ID })).rejects.toThrow('boom');
   });
 
   it('refuses an id that is not a canonical uuid on PUT and DELETE, before any query', async () => {

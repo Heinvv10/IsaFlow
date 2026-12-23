@@ -11,6 +11,7 @@ import { callRoute, dropBillFixture, openRequest, seedBillFixture, type BillFixt
 import { callTool, dropGrnExtras, dropMaintExtras, grnArgs, grnRows, poState, refusal } from './helpers/grnHarness';
 import { waitUntilBlocked } from './helpers/lockWait';
 import { dropStock, move, movementsOf, moves, onHand, seedItemPo, seedStockItem, seedWarehouse } from './helpers/stockWorld';
+import { withUserTriggersOff } from './helpers/triggerModes';
 import { createGoodsReceivedTool as create } from '@/lib/mcp/tools/writeCreateGoodsReceived';
 import { cancelGoodsReceivedTool as cancel } from '@/lib/mcp/tools/writeCancelGoodsReceived';
 import { ensureDefaultWarehouse, lockStockItems, prepareStock } from '@/modules/accounting/services/items/stockLedgerService';
@@ -47,7 +48,7 @@ describe('a deleted item', () => {
     for (const dry_run of [true, false]) {
       const out = refusal((await callTool(pool, f, create, grnArgs(po, [[0, 1], [1, 7]], { dry_run }))).text);
       expect(out).toMatchObject({ code: 'item_deleted', written: false });
-      expect(out.message).toMatch(/STK-DELETED.*Restore/);
+      expect(out.message).toMatch(/STK-DELETED.*Leave its line out/);
     }
     expect((await grnRows(pool, f)).length).toBe(notes);
     expect((await poState(pool, po)).received).toEqual([0, 0]);
@@ -64,11 +65,11 @@ describe('a deleted item', () => {
     expect((await callTool(pool, f, create, grnArgs(po, [[0, 1]]))).isError).toBe(false);
   });
 
-  it('does not stop the cancel of a receipt taken before it was deleted', async () => {
+  it('that still has stock (deleted before migration 1069, or restored so) does not stop the cancel of its receipt', async () => {
     const item = await seedStockItem(pool, f);
     const po = await seedItemPo(pool, f, [item]);
     const r = await callTool(pool, f, create, grnArgs(po, [[0, 3]]));
-    await pool.query('UPDATE items SET deleted_at = now() WHERE id = $1', [item]);
+    await withUserTriggersOff(pool, 'items', () => pool.query('UPDATE items SET deleted_at = now() WHERE id = $1', [item]));
     const undone = await callTool(pool, f, cancel, { grn_id: r.body.grn_id, reason: 'item deleted since' });
     expect(undone.isError, undone.text).toBe(false);
     expect(undone.body.stock_movements_reversed).toBe(1);
@@ -80,21 +81,45 @@ describe('deleting an item with stock', () => {
   const viaItems = (id: string) => callRoute(itemsRoute, f, f.owner, '/api/accounting/items', { id }, { method: 'DELETE' });
   const viaSoftDelete = (entityId: string) => callRoute(softDeleteRoute, f, f.owner, '/api/accounting/soft-delete', { entityType: 'item', entityId });
 
-  it.each([['items DELETE', viaItems, 422], ['POST soft-delete', viaSoftDelete, 400]] as const)('%s refuses it, and takes it at zero stock or untracked', async (_name, del, status) => {
+  it('POST /soft-delete refuses it, naming what can be done, and takes it at zero stock or untracked', async () => {
     const item = await seedStockItem(pool, f);
     await move(pool, f, [inn(item)]);
-    const refused = await del(item);
-    expect(refused.statusCode).toBe(status);
-    expect(JSON.stringify(refused.body)).toContain('has 5 in stock');
+    const refused = await viaSoftDelete(item);
+    expect(refused.statusCode).toBe(400);
+    expect(JSON.stringify(refused.body)).toMatch(/has 5 in stock.*Make it inactive instead/);
     expect(await row(item)).toEqual({ is_active: true, deleted: false });
     await move(pool, f, [{ ...inn(item), movementType: 'issue', movementDate: '2026-06-02' }]);
     const plain = await seedStockItem(pool, f, false);
     await pool.query('UPDATE items SET current_qty = 9 WHERE id = $1', [plain]);
     for (const id of [item, plain]) {
-      const ok = await del(id);
+      const ok = await viaSoftDelete(id);
       expect(ok.statusCode, JSON.stringify(ok.body)).toBe(200);
-      expect(await row(id)).toEqual(del === viaItems ? { is_active: false, deleted: false } : { is_active: true, deleted: true });
+      expect(await row(id)).toEqual({ is_active: true, deleted: true });
     }
+  });
+
+  it('the items API DELETE only deactivates: allowed with stock, and the inactive item still receives what is on order', async () => {
+    const item = await seedStockItem(pool, f);
+    const po = await seedItemPo(pool, f, [item]);
+    await move(pool, f, [inn(item)]);
+    expect((await viaItems(item)).statusCode).toBe(200);
+    expect(await row(item)).toEqual({ is_active: false, deleted: false });
+    const r = await callTool(pool, f, create, grnArgs(po, [[0, 7]]));
+    expect(r.isError, r.text).toBe(false);
+    expect(await onHand(pool, item)).toBe('12');
+    expect((await viaItems(item)).statusCode).toBe(200);
+  });
+
+  it('locks an untracked item too, so tracking and stock cannot arrive between the check and the delete', async () => {
+    const item = await seedStockItem(pool, f, false);
+    const [del, b] = [await openRequest(pool, f, f.owner), await openRequest(pool, f, f.owner)];
+    try {
+      await del.run(() => assertItemHasNoStock(f.co, item));
+      const tracking = settle(b.client.query('UPDATE items SET inventory_tracked = true WHERE id = $1', [item]));
+      await waitUntilBlocked(pool, b.pid);
+      await del.rollback();
+      expect((await tracking).err).toBeUndefined();
+    } finally { await del.rollback(); await b.rollback(); }
   });
 
   it('judges the movements, not a stale current_qty, and waits for a receipt that is writing', async () => {
@@ -104,7 +129,7 @@ describe('deleting an item with stock', () => {
     const deleting = settle(b.run(() => assertItemHasNoStock(f.co, item)));
     await waitUntilBlocked(pool, b.pid);
     const wh = await a.run(() => ensureDefaultWarehouse(f.co));
-    await a.client.query("INSERT INTO stock_movements (company_id, item_id, warehouse_id, movement_type, quantity, unit_cost, total_cost, movement_date) VALUES ($1, $2, $3, 'grn', 2, NULL, NULL, '2026-06-01')", [f.co, item, wh]);
+    await a.client.query("INSERT INTO stock_movements (company_id, item_id, warehouse_id, movement_type, quantity, unit_cost, total_cost, movement_date, reference_type, reference_id, source_line_id) VALUES ($1, $2, $3, 'grn', 2, NULL, NULL, '2026-06-01', 'test_document', gen_random_uuid(), gen_random_uuid())", [f.co, item, wh]);
     await a.commit(); // current_qty still says 0
     expect((await deleting).err).toMatchObject({ code: 'ITEM_STOCK_REFUSED', field: 'id' });
     await b.rollback();
