@@ -158,7 +158,7 @@ export async function planLines(
   return { ...totals, taxRate, inheritedDimensions };
 }
 
-/** Migration 646's index — (company, supplier, number) on live, non-blank rows — as a worded refusal. */
+/** The number index (646, 987, 1074) as a worded refusal: a cancelled bill with no external_ref no longer holds its number. */
 export async function refuseIfNumberTaken(
   companyId: string, invoiceId: string, supplierId: string, invoiceNumber: string,
 ): Promise<void> {
@@ -167,6 +167,7 @@ export async function refuseIfNumberTaken(
     WHERE company_id = ${companyId}::UUID AND supplier_id = ${supplierId}::UUID
       AND invoice_number = ${invoiceNumber} AND invoice_number <> '' AND deleted_at IS NULL
       AND id <> ${invoiceId}::UUID
+      AND NOT (status IS NOT DISTINCT FROM 'cancelled' AND COALESCE(external_ref, '') = '')
     LIMIT 1`) as DbRow[];
   if (taken[0]) {
     throw new SupplierInvoiceDraftUpdateRefusal(

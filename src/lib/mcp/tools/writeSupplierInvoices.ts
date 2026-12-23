@@ -47,7 +47,7 @@ export const createSupplierInvoiceTool: McpTool = {
     'Line amounts are NET of VAT: tax_rate is applied on top of quantity x unit_price. A line with no gl_account_id posts to the company\'s default expense account. ' +
     'Resolve supplier_id with list_suppliers and gl_account_id with list_gl_accounts first. '
     + 'Pass external_system + external_ref (e.g. the Sage id) to make the create idempotent: a live bill already carrying them is returned instead (already_existed: true). '
-    + 'With an external_ref, a supplier\'s invoice_number may repeat an existing bill\'s (a supplier that reused its number on a different document); without one, a repeated number is refused.',
+    + 'With an external_ref, a supplier\'s invoice_number may repeat an existing bill\'s (a supplier that reused its number on a different document); without one, a repeated number is refused, unless the earlier bill was cancelled.',
   scope: 'write:invoices',
   write: true,
   inputSchema: {

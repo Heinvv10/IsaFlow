@@ -220,7 +220,8 @@ export async function commitAPInvoice(
 ): Promise<CommitOutcome> {
   const dupe = (await sql`
     SELECT id FROM supplier_invoices
-    WHERE company_id = ${companyId}::UUID AND invoice_number = ${inv.invoiceNumber} LIMIT 1
+    WHERE company_id = ${companyId}::UUID AND invoice_number = ${inv.invoiceNumber}
+    ORDER BY (status IS NOT DISTINCT FROM 'cancelled') LIMIT 1
   `) as Row[];
   if (dupe.length) return { invoiceId: String(dupe[0]!.id), created: false };
   // R-035 HIGH-2: an open bill past enforcement needs the strictest rule's rank — before any write.

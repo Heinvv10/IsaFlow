@@ -215,7 +215,7 @@ async function findExistingBill(
         (${sageId}::TEXT IS NOT NULL AND sage_invoice_id = ${sageId}::TEXT)
         OR invoice_number = ${invNumber}
       )
-    ORDER BY (sage_invoice_id = ${sageId}::TEXT) DESC NULLS LAST, created_at, id
+    ORDER BY (sage_invoice_id = ${sageId}::TEXT) DESC NULLS LAST, (status IS NOT DISTINCT FROM 'cancelled'), created_at, id
     LIMIT 1
   `) as DbRow[];
   if (!bill) return null;
