@@ -58,12 +58,12 @@ describe('1: the one limit on the whole migration', () => {
   it('is asked directly before every statement, and once more for the row the runner writes after the file', () => {
     const steps = statements.flatMap((x, i) => (x === CALL ? [] : [{ x: x.slice(0, 90), asked: statements[i - 1] === CALL }]));
     expect(steps.filter((s) => !s.asked)).toEqual([]);
-    expect(steps).toHaveLength(63);
+    expect(steps).toHaveLength(64);
     expect(statements.at(-1)).toBe(CALL);
   });
 
   it('ends the session of a runner that stops answering, and lets one that answers finish', async () => {
-    // 12 s after the first lock 3 s are left, so each of the runner's two waits gets 1.5 s.
+    // 12 s after the first lock 3 s are left: each of the runner's two waits gets half, 1.5 s, so 2.2 s is too long.
     const runner = async (pause: number) => {
       const db = new Client({ connectionString: process.env.DATABASE_URL });
       let ended = '';
@@ -85,7 +85,7 @@ describe('1: the one limit on the whole migration', () => {
       return { ended, locks, restored };
     };
     expect(await runner(300)).toEqual({ ended: '', locks: 1, restored: true });
-    expect(await runner(4000)).toEqual({ ended: '25P03', locks: 0 });
+    expect(await runner(2200)).toEqual({ ended: '25P03', locks: 0 });
   }, 20_000);
 
   const tries = between('-- BEGIN lock tries', '-- END lock tries').replace(/--.*$/gm, '');

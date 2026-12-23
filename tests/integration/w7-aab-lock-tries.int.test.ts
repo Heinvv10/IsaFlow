@@ -137,9 +137,9 @@ describe('1: beside a live request both finish', () => {
     expect(accepted.answer).toEqual(ACCEPTED);
     expect(accepted.ms).toBeLessThan(4000); // one try's wait is 1 s at most; the rest is a busy server's
     expect(done).toMatchObject({ result: 'ok', wait: '5s', notice: expect.stringMatching(/tables locked at try \d+/) });
-    // Its own 15 s start with the try that succeeded, not with the first one.
-    expect(done.ms).toBeGreaterThan(ms);
-    expect(done.since).toBeLessThan(ms / 1000);
+    // Its own 15 s start with the try that succeeded, so not before the request went on (50 ms for the timers). How
+    // long the locks themselves take on a busy server does not count.
+    expect(done.ms - 1000 * done.since!).toBeGreaterThan(ms - 50);
   }, 30_000);
 
   it.each([

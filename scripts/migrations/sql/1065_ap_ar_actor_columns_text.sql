@@ -66,10 +66,14 @@
 -- All of them or none: a try waits for users alone, takes the rest only if each is free at that moment, and otherwise
 -- lets go of everything, pauses 0.25 s holding none of them, so that waiting requests get through, and tries again. So
 -- this file never waits for one of these tables while it holds another, and cannot deadlock over them with a request, in
--- whatever order that request takes them. HOW LONG REQUESTS CAN BE HELD UP: 20 s in total, over all tries together:
+-- whatever order that request takes them. HOW LONG REQUESTS CAN BE HELD UP, over all tries together:
 --   at most 5 s for all tries' waits, the last one's included; the longest single wait is 1 s (requests queue behind it);
---   at most 15 s from the first lock of the try that succeeds to the commit (below). Tries that gave up do not count
---   towards these 15 s.
+--   at most 15 s from the first lock of the try that succeeds, for this file and the runner's two pauses after it (below).
+--   Tries that gave up do not count towards these 15 s;
+--   the runner's own tracking row, normally a few milliseconds: at most 5 s for each lock it has to wait for, and never
+--   more than was left of the 15 s;
+--   the commit itself, one flush to disk: PostgreSQL limits neither that nor a flush under way when a limit is reached.
+-- So 20 s, 25 s if another session locks the tracking table just then, and under 35 s whatever happens, plus such a flush.
 -- No new try starts 60 s after the first. When the 5 s or the 60 s are used up the file stops with a message that says
 -- so: nothing is changed, no lock is left, and it can be run again.
 -- users is the one waited for although only its CHECK needs it: every request reads it first, so it is hardly ever free
@@ -83,7 +87,8 @@ SET LOCAL lock_timeout = '5s';
 SET LOCAL statement_timeout = '30s';
 
 -- BEGIN pre-lock halts (read by w7-aab-decider-rule-schema.int.test.ts)
--- Before any lock or rewrite, counts only, each with its fix. A person settles these first:
+-- Before any lock or rewrite, counts only, each with its fix, so that a release that would halt holds nobody up. Both
+-- halts are asked again, by the same function, once every lock is held (below). A person settles these first:
 --   1. An active member who can approve today and whose id is not UUID-shaped: under a control 1065 takes that away
 --      (see WHO MAY APPROVE), and nobody's second pair of eyes is then left to them. "Can approve" is
 --      what approval asks: an account in good standing (isActiveUserAccount), a company that is live, the role owner or
@@ -97,12 +102,10 @@ SET LOCAL statement_timeout = '30s';
 -- Approving a tax directive asks a write role with Payroll read and write, not Approve (withPayrollDetailAccess), so a
 -- manager whose Approve is withheld, and whom halt 1 therefore passes, may do it today where Payroll was granted to them.
 -- From 1065 on they may not. No halt: another member approves the directive. A NOTICE gives the count.
-DO $$
+CREATE OR REPLACE FUNCTION pg_temp.m1065_people_halts() RETURNS void LANGUAGE plpgsql AS $$
 DECLARE
   v_uuid CONSTANT pg_catalog.text := '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$';
   v_approvers pg_catalog.int8;
-  v_verified pg_catalog.int8;
-  v_directives pg_catalog.int8;
   v_capitals pg_catalog.int8;
 BEGIN
   SELECT pg_catalog.count(*) INTO v_approvers
@@ -119,6 +122,22 @@ BEGIN
     RAISE EXCEPTION '1065: % active membership(s) that can approve belong to users whose id is not UUID-shaped, and from 1065 on such a user approves nothing under an approval control. Fix: suspend those users, or make those memberships viewer (a company''s only owner can only be suspended, or replaced as owner first), then deploy again.',
       v_approvers USING ERRCODE = '23514';
   END IF;
+  SELECT pg_catalog.count(*) INTO v_capitals FROM public.users u WHERE u.id <> pg_catalog.lower(u.id);
+  IF v_capitals > 0 THEN
+    RAISE EXCEPTION '1065: % user id(s) hold a capital letter, which users_id_lower_case refuses. Fix: delete the accounts no record names, rename the others to the lower-case id together with every record that names them, then deploy again.',
+      v_capitals USING ERRCODE = '23514';
+  END IF;
+END $$;
+SELECT pg_temp.m1065_people_halts();
+
+-- The two NOTICEs. They stop nothing and are counted once, here, before the locks: a change made while the file waits
+-- for its locks is not in them.
+DO $$
+DECLARE
+  v_uuid CONSTANT pg_catalog.text := '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$';
+  v_verified pg_catalog.int8;
+  v_directives pg_catalog.int8;
+BEGIN
   SELECT pg_catalog.count(*) INTO v_verified
     FROM public.suppliers s
     JOIN LATERAL (SELECT v.verified_by FROM public.supplier_bank_verifications v
@@ -142,11 +161,6 @@ BEGIN
   IF v_directives > 0 THEN
     RAISE NOTICE '1065: % active membership(s) without Approve, of users whose id is not UUID-shaped, may approve tax directives today through Payroll. From now on they may not: another owner, admin or manager approves them.', v_directives;
   END IF;
-  SELECT pg_catalog.count(*) INTO v_capitals FROM public.users u WHERE u.id <> pg_catalog.lower(u.id);
-  IF v_capitals > 0 THEN
-    RAISE EXCEPTION '1065: % user id(s) hold a capital letter, which users_id_lower_case refuses. Fix: delete the accounts no record names, rename the others to the lower-case id together with every record that names them, then deploy again.',
-      v_capitals USING ERRCODE = '23514';
-  END IF;
 END $$;
 -- END pre-lock halts
 
@@ -160,6 +174,8 @@ END $$;
 -- A runner that stops answering is no running statement: after this file it is waited for twice (before its tracking row
 -- and before its COMMIT), so each wait gets half of what is left, and past it PostgreSQL ends the session and rolls back.
 -- Only the time without a statement counts there, not a slow drive. Both settings are LOCAL: they end with this transaction.
+-- The tracking row between the two waits is a statement with a limit of its own, all that is left: it is not in the 15 s
+-- (see LOCKS above for the true total).
 CREATE OR REPLACE FUNCTION pg_temp.m1065_time_left() RETURNS void LANGUAGE plpgsql AS $$
 DECLARE
   v_ms pg_catalog.int8 := 15000 - 1000 * (pg_catalog.date_part('epoch', pg_catalog.clock_timestamp())
@@ -215,6 +231,15 @@ BEGIN
   RAISE NOTICE '1065: tables locked at try %, after holding requests up for % ms in the tries before it.', v_try, v_held;
 END $$;
 -- END lock tries
+
+-- BEGIN halts under the locks
+-- Between the first count and the lock somebody may have been made an approver, or an account with a capital created. The
+-- same two halts again, now that nobody can write users or company_users. companies and company_user_permissions, which
+-- they read too, are not locked: a company or a permission restored just then could as well be restored after the release,
+-- and such a user approves nothing from here on.
+SELECT pg_temp.m1065_time_left();
+SELECT pg_temp.m1065_people_halts();
+-- END halts under the locks
 
 -- Validated at once (no NOT VALID: an existing row with a capital would then refuse every later update of itself).
 SELECT pg_temp.m1065_time_left();

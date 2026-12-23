@@ -4,7 +4,7 @@
  *  1. The catalogue: every function that approves, or ranks or lists the members who could, applies
  *     approval_id_may_decide, or is named below with the reason it need not. A new one turns this red.
  *  2. The SQL rule and the app's idMayDecide give one answer.
- *  3. The halts before any lock (replayed from the 1065 file, in rolled-back transactions): an active member who can
+ *  3. The halts before any lock, asked again under the locks (w7-aab-lock-tries) (replayed from the 1065 file, in rolled-back transactions): an active member who can
  *     approve today and whose id is not UUID-shaped; a user id with a capital. Supplier bank details such a user verified
  *     last do not halt it: a NOTICE counts them, where that control is on. Nor do tax directive approvers without Approve: a second NOTICE. Counts and the fix, never ids. Nobody else halts, and the fix each message names clears it.
  *  4. users.id is lower case: a second account differing only in case is refused, so an id stored lowered (a
@@ -136,9 +136,9 @@ describe('3: the halts before any lock', () => {
   };
   const APPROVER = /^23514 1065: 1 active membership\(s\) that can approve .* Fix: suspend those users, or make those memberships viewer/;
 
-  it('come before the first LOCK, ALTER, CREATE and function', () => {
+  it('come before the first LOCK, ALTER and CREATE of anything that stays', () => {
     const code = FILE.replace(/^\s*--.*$/gm, (l) => ' '.repeat(l.length));
-    expect(FILE.indexOf('-- END pre-lock halts')).toBeLessThan(code.search(/\b(LOCK TABLE|ALTER TABLE|CREATE )/));
+    expect(FILE.indexOf('-- END pre-lock halts')).toBeLessThan(code.search(/\b(LOCK TABLE|ALTER TABLE|CREATE (?!OR REPLACE FUNCTION pg_temp\.))/));
     expect(code.match(/\bNOT VALID\b/)).toBeNull();
   });
 
