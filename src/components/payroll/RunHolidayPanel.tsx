@@ -45,8 +45,10 @@ export function RunHolidayPanel({ holiday, names, saves, resets, onCommit }: Pro
   const rowOf = (id: string, day: string) => holiday.rows.find((r) => r.employeeId === id && r.date === day);
   const row = rowOf(employeeId, date);
   const key = holidayKey(employeeId, date);
+  const reset = resets[key];
+  const held = row ? `${row.hoursWorked}|${row.ordinaryDay}` : null;
   // What was typed gives way to what is stored once that changes: after a save, or when a failed one is re-read.
-  useEffect(() => { setTyped(null); setPicked(null); }, [employeeId, date, row?.hoursWorked, row?.ordinaryDay, resets[key]]);
+  useEffect(() => { setTyped(null); setPicked(null); }, [employeeId, date, held, reset]);
 
   const dates = holiday.dates.filter((d) => !employee || rowOf(employeeId, d) || (d >= employee.startDate && (!employee.endDate || d <= employee.endDate)));
   const text = typed ?? (row ? String(row.hoursWorked) : '');
