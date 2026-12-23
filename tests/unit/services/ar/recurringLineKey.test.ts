@@ -1,24 +1,24 @@
 /**
  * A recurring invoice template's own "unchanged" rule (recurringLineKey + recurringTemplateUnchanged), shared by the
- * edit page and the save, never by quotes or sales orders: the description trimmed and case-blind, the quantity and
- * unit price as EXACT decimals at every place the template holds (no rounding).
+ * edit page and the save, never by quotes or sales orders: the quantity and unit price BY VALUE at every place the
+ * template holds (no rounding), whatever the line's description.
  */
 import { describe, expect, it } from 'vitest';
-import { exactDecimal, matchTemplateLines, templateLineKey } from '@/modules/accounting/services/ar/recurringLineKey';
+import { isPlainDecimal, matchTemplateLines, templateLineKey } from '@/modules/accounting/services/ar/recurringLineKey';
 import { templateLinesUnchanged } from '@/modules/accounting/services/ar/recurringTemplateUnchanged';
 
-describe('exactDecimal', () => {
-  it('keeps every place, drops trailing zeros, and reads a numeric string as its number', () => {
-    expect(exactDecimal(1.005)).not.toBe(exactDecimal(1.01));
-    expect(exactDecimal(1.004)).not.toBe(exactDecimal(1));
-    expect(exactDecimal(1.5)).toBe(exactDecimal('1.50'));
-    expect(exactDecimal(10)).toBe(exactDecimal('10.000'));
-    expect(exactDecimal(0.3333)).not.toBe(exactDecimal(0.33));
-    expect(exactDecimal(' 2.50 ')).toBe(exactDecimal(2.5));
-    expect(exactDecimal('-1.5')).toBe(exactDecimal(-1.5));
+const priced = (unitPrice: unknown) => templateLineKey({ description: 'L', quantity: 1, unitPrice });
+
+describe('a figure', () => {
+  it.each([[1.5, '1.50'], [10, '10.000'], [2.5, ' 2.50 '], [0.005, '.005'], [1, '1.'], [0.0000001, '0.0000001']])('%j and %j are one value', (a, b) => {
+    expect(priced(a)).toBe(priced(b));
   });
-  it.each([[null], [undefined], [''], ['  '], [true], [Number.NaN], [Number.POSITIVE_INFINITY], ['abc'], ['0x10'], ['1e3'], ['1e21'], [1e21], [1e-7], ['12abc'], ['1.'], ['.5']])('%j is not a plain decimal number', (v) => {
-    expect(exactDecimal(v)).toBeNull();
+  it.each([[1.005, 1.01], [1.004, 1], [0.3333, 0.33], ['1.005', '1.0050001'], [0, null], [0, ''], [1, true], [0, 'abc']])('%j and %j are not', (a, b) => {
+    expect(priced(a)).not.toBe(priced(b));
+  });
+  it.each([[1.005], ['1.50'], [' 2 '], ['-1.5'], ['1.'], ['.5']])('%j may be sent', (v) => { expect(isPlainDecimal(v)).toBe(true); });
+  it.each([[null], [undefined], [''], ['  '], ['.'], [true], [Number.NaN], [Number.POSITIVE_INFINITY], ['abc'], ['0x10'], ['1e3'], ['1e21'], [1e21], ['12abc']])('%j may not be sent', (v) => {
+    expect(isPlainDecimal(v)).toBe(false);
   });
 });
 
@@ -32,8 +32,18 @@ describe('templateLineKey and matchTemplateLines', () => {
   });
   it('matches each sent line in its own place first, then by content, each stored line once', () => {
     const stored = [{ description: 'A', quantity: 1, unitPrice: 1 }, { description: 'B', quantity: 1, unitPrice: 2 }, { description: 'A', quantity: 1, unitPrice: 1 }];
-    expect(matchTemplateLines([stored[1]!, stored[0]!, stored[2]!], stored)).toEqual([1, 0, 2]);
-    expect(matchTemplateLines([stored[0]!, stored[0]!, stored[0]!], stored)).toEqual([0, null, 2]);
+    expect(matchTemplateLines([stored[1]!, stored[0]!, stored[2]!], stored, false)).toEqual([1, 0, 2]);
+    expect(matchTemplateLines([stored[0]!, stored[0]!, stored[0]!], stored, false)).toEqual([0, null, 2]);
+  });
+  it('a line described differently is the stored line of the same figures, after every line that keeps its description', () => {
+    const stored = [{ description: 'A', quantity: 1, unitPrice: 5 }, { description: 'B', quantity: 1, unitPrice: 5 }];
+    expect(matchTemplateLines([{ ...stored[1]!, description: 'C' }, stored[0]!], stored, false)).toEqual([1, 0]);
+    expect(matchTemplateLines([{ ...stored[0]!, description: 'C' }, { ...stored[1]!, unitPrice: 6 }], stored, false)).toEqual([0, null]);
+  });
+  it('on a typed template such a line must name the stored type', () => {
+    const stored = [{ description: 'A', quantity: 1, unitPrice: 5, vatType: 'exempt' }, { description: 'B', quantity: 1, unitPrice: 5, vatType: 'standard' }];
+    expect(matchTemplateLines([{ ...stored[1]!, description: 'C' }, { ...stored[0]!, description: 'D' }], stored, true)).toEqual([1, 0]);
+    expect(matchTemplateLines([{ description: 'C', quantity: 1, unitPrice: 5 }, stored[1]!], stored, true)).toEqual([null, 1]);
   });
 });
 

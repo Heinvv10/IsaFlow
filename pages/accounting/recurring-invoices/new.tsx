@@ -10,9 +10,8 @@ import { RefreshCw, Loader2, AlertCircle, Receipt } from 'lucide-react';
 import { apiFetch, assertOk, apiErrorMessage } from '@/lib/apiFetch';
 import { log } from '@/lib/logger';
 import { LineItemsSection } from '@/components/accounting/recurringInvoices/LineItemsSection';
-import { blankTemplateLine, templateLinesBody, type TemplateFormLine } from '@/components/accounting/recurringInvoices/recurringFormVat';
+import { blankTemplateLine, templateLinesBody, templateTotals, type TemplateFormLine } from '@/components/accounting/recurringInvoices/recurringFormVat';
 import { useRecurringVatLines } from '@/components/accounting/recurringInvoices/useRecurringVatLines';
-import { formTotals } from '@/components/accounting/customer-invoices/formVat';
 import type { TaxMode } from '@/components/accounting/customer-invoices/taxMode';
 import { localISODate } from '@/lib/dateUtils';
 import { formatMoney } from '@/lib/money/formatMoney';
@@ -65,7 +64,7 @@ export default function NewRecurringInvoicePage() {
       .catch(err => { log.error('Failed to load customers', { error: err }, 'recurring-new'); setError(apiErrorMessage(err, 'Could not load customers - try again')); });
   }, []);
 
-  const { subtotal, tax, total } = formTotals(lines, vat.types, vat.mode, form.nextRunDate);
+  const { subtotal, tax, total } = templateTotals(lines, vat.types, vat.mode, form.nextRunDate);
   const fmtR = (n: number) => formatMoney(n);
 
   const handleSubmit = async (e: React.FormEvent<HTMLFormElement>) => {

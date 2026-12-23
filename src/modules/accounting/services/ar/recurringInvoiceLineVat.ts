@@ -9,17 +9,20 @@
  *            (quoteEditLines: by place and content; a template line has no id); on an edit of a LEGACY template, the
  *            type of its one rate (above 0 standard, else zero_rated); else the default chain (the customer's
  *            zero-rated / exempt default, standard).
- *   price    invoiceLineVatPricing.priceInvoiceVat in `amountsAre` (exclusive | inclusive; an edit naming none keeps the
- *            stored mode): a typed line stores { vatType, amount = NET, taxAmount, taxRate = its type's rate }; header =
- *            the sum of the lines, tax_rate = the highest line rate.
+ *   price    recurringLinePricing: the quantity x unit price AS ENTERED, rounded once to the cent on the line, then its VAT
+ *            in `amountsAre` (exclusive | inclusive; an edit naming none keeps the stored mode). The line stores its
+ *            quantity and unit price as entered (never rounded to 2 decimals); a typed one adds { vatType, amount = NET,
+ *            taxAmount, taxRate = its type's rate }; header = the sum of the lines, tax_rate = the highest line rate.
  *   no VAT   a company not registered for VAT writes UNTYPED lines ({ description, quantity, unitPrice }), rate 0,
  *            amounts_are 'exclusive' (set: that is what tells it from a legacy template, recurringInvoiceRunVat).
  *   date     the template's next run date: the date of the invoice it mints next.
- *   edit     an edit that leaves every line as stored keeps the stored figures, never re-priced; only the order and the
- *            descriptions sent are taken from it ("as stored": the description trimmed and case-blind, the quantity
- *            and price as exact decimals, recurringLineKey), by recurringTemplateUnchanged (the edit page's rule too): an UNTYPED template (legacy or no-VAT) stays as it is
+ *   edit     an edit that changes no AMOUNT (recurringTemplateUnchanged, the edit page's rule too: the quantities, unit
+ *            prices, types and mode as stored, compared by value) keeps the stored figures, never re-priced; only the
+ *            order and the descriptions sent are taken from it: an UNTYPED template (legacy or no-VAT) stays as it is
  *            whatever the company's registration now, a TYPED one keeps its figures across a VAT-rate change (the run
- *            prices each invoice at its own date). Any other edit prices the whole template (an untyped one is typed).
+ *            prices each invoice at its own date). Any other edit prices the whole template (an untyped one is typed): VAT
+ *            is then rounded on each line, as on any invoice, where a legacy template's was rounded on their sum, so a
+ *            real change can also move it by a few cents.
  *            `noVat: true` (the page re-priced the lines with no VAT) is never a keep: priced with no VAT, or refused
  *            when the company is registered now.
  *
@@ -33,7 +36,8 @@ import { assertValidLines, LineValidationError, quoteAmountsAre } from './quoteL
 import { priceQuoteLines, type QuoteVatLineIn } from './quoteLineTax';
 import type { StoredQuote } from './quoteEditLines';
 import { templateLinesUnchanged } from './recurringTemplateUnchanged';
-import { exactDecimal, subCentUntouchedLine } from './recurringLineKey';
+import { isPlainDecimal, templateLineKey } from './recurringLineKey';
+import { oneUnit } from './recurringLinePricing';
 import { shownPosition } from '@/lib/lineNumbers';
 import { parseTaxRate, RecurringInvoiceEditError } from './recurringInvoiceEdit';
 import { InvoiceLineVatRefusal, type DocumentLineVatType } from './invoiceLineVatTypes';
@@ -54,16 +58,18 @@ export interface StoredTemplateLine {
 }
 
 /**
- * What create / the edit write. `kept`: the edit left the lines as stored (recurringTemplateUnchanged: trimmed,
- * case-blind description, quantity and price as exact decimals), so the stored figures stay put. `keptPlan`: then, null when nothing at all
- * changed (nothing is written: the stored JSON stays byte for byte), else each line in the order sent as the index of its
- * stored line and the description sent; every other stored field of the line is kept (recurring-invoices PUT rewrites
- * only the description and the order, in SQL, so numbers keep their stored text). A line's glAccountId is not edited on
- * a kept edit (no page field edits it; the run does not read it).
+ * What create / the edit write. `kept`: the edit changed no amount (recurringTemplateUnchanged), so the stored figures stay
+ * put. `keptPlan`: then, null when nothing at all changed (nothing is written: the stored JSON stays byte for byte), else
+ * each line in the order sent as the index of its stored line and the description sent; every other stored field of the
+ * line is kept (recurring-invoices PUT rewrites only the description and the order, in SQL, so numbers keep their stored
+ * text). `reworded`: a kept edit that describes a line differently (beyond case and spaces): what the invoices say
+ * changes, so its editor is an author of them. A line's glAccountId is not edited on a kept edit (no page field edits it;
+ * the run does not read it).
  */
 export interface PricedTemplate {
   kept: boolean;
   keptPlan?: { index: number; description: string }[] | null;
+  reworded?: boolean;
   lineItems: StoredTemplateLine[];
   subtotal: number;
   tax: number;
@@ -106,7 +112,7 @@ function storedTemplateOf(ri: DbRow): StoredQuote {
 }
 
 /**
- * A template line's quantity and unit price must each be a plain decimal (recurringLineKey.exactDecimal: a number, or a
+ * A template line's quantity and unit price must each be a plain decimal (recurringLineKey.isPlainDecimal: a number, or a
  * numeric string from an API body): a missing, blank or null one is refused as required, any other (true, '0x10', '1e21',
  * '12abc') as not a valid number, never read as Number(null) = 0 or as hex. The description is checked first, as
  * assertValidLines words it.
@@ -117,7 +123,7 @@ function assertTemplateFigures(sent: readonly Record<string, unknown>[]): void {
     if (typeof l.description !== 'string' || l.description.trim() === '') throw new LineValidationError(`Line ${n}: description is required`);
     for (const [field, v] of [['quantity', l.quantity], ['unit price', l.unitPrice]] as const) {
       if (v === undefined || v === null || (typeof v === 'string' && v.trim() === '')) throw new LineValidationError(`Line ${n}: ${field} is required and must be a number`);
-      if (exactDecimal(v) === null) throw new LineValidationError(`Line ${n}: ${field} is not a valid number`);
+      if (!isPlainDecimal(v)) throw new LineValidationError(`Line ${n}: ${field} is not a valid number`);
     }
   });
 }
@@ -156,22 +162,15 @@ export async function priceRecurringLines(companyId: string, args: {
     const raw = storedLineItems(args.stored.line_items);
     const matches = templateLinesUnchanged(sent, raw, { amountsAre, storedMode, taxRate: headerRate, storedTaxRate: stored.taxRate });
     if (matches) {
-      // The stored FIGURES are kept, never re-priced; the lines are written as SENT: their order and their descriptions
-      // (an "unchanged" line matches by trimmed, case-blind description, so a retyped case or spacing is still an edit).
+      // The stored FIGURES are kept, never re-priced; the lines are written as SENT: their order and their descriptions.
       const plan = matches.map((index, i) => ({ index, description: lines[i]!.description }));
       const same = plan.every((p, i) => p.index === i && p.description === raw[i]!.description);
       return {
-        kept: true, keptPlan: same ? null : plan,
+        kept: true, keptPlan: same ? null : plan, reworded: plan.some((p, i) => templateLineKey(sent[i]!) !== templateLineKey(raw[p.index]!)),
         lineItems: plan.map((p) => ({ ...raw[p.index]!, description: p.description }) as unknown as StoredTemplateLine),
         subtotal: stored.subtotal, tax: stored.tax, total: stored.total, taxRate: stored.taxRate, amountsAre: storedMode,
       };
     }
-  }
-  // A CHANGED edit of a LEGACY template re-prices every line in whole cents: a line it leaves as stored that holds more
-  // than 2 decimals is refused at that line, never re-priced silently (recurringLineKey.subCentUntouchedLine).
-  if (args.stored && args.stored.amounts_are == null) {
-    const wide = subCentUntouchedLine(sent, storedLineItems(args.stored.line_items), (i) => shownPosition(sent[i]!.lineNo, i + 1));
-    if (wide) throw new LineValidationError(wide.message);
   }
   // A NO-VAT template (saved untyped while the company was not registered) of a company registered since: what it was
   // saved as is "no VAT", not a type, so a changed edit must name each line's vatType. Filling one in, from the stored 0%
@@ -195,14 +194,16 @@ export async function priceRecurringLines(companyId: string, args: {
   const legacyType = args.stored && args.stored.amounts_are == null && headerRate === undefined && args.noVat !== true
     && (await invoiceVatParties(companyId, args.clientId)).registered ? (stored!.taxRate > 0 ? 'standard' : 'zero_rated') : undefined;
   const pricedLines = legacyType ? lines.map((l) => (given(l.vatType) ? l : { ...l, vatType: legacyType })) : lines;
+  // Priced by the template's rule: each line handed over as one unit at its own rounded amount (recurringLinePricing);
+  // `sent` = the lines as entered, which is what a typed template's stored lines are matched against.
   const priced = await priceQuoteLines(companyId, {
-    clientId: args.clientId, quoteDate: args.date, lines: pricedLines, amountsAre,
+    clientId: args.clientId, quoteDate: args.date, lines: pricedLines.map((l) => ({ ...l, ...oneUnit(l) })), sent: pricedLines, amountsAre,
     stored: headerRate === undefined && args.noVat !== true ? typedStored : undefined, document: 'recurring invoice',
   });
   return {
     kept: false,
     lineItems: priced.lines.map((p, i): StoredTemplateLine => ({
-      description: lines[i]!.description, quantity: p.qty, unitPrice: p.price,
+      description: lines[i]!.description, quantity: lines[i]!.quantity, unitPrice: lines[i]!.unitPrice,
       ...(p.vatType ? { vatType: p.vatType, amount: p.amount, taxAmount: p.taxAmount ?? 0, taxRate: p.taxRate } : {}),
       ...keepAccount(sent[i]!),
     })),
@@ -217,7 +218,7 @@ export const editPricingDate = (nextRun: { value: string | null }, stored: DbRow
   nextRun.value ?? fmtDate(stored.next_run_date as Date | string);
 
 /**
- * A kept edit that only re-orders lines or retypes a description's case / spacing (PricedTemplate.keptPlan): the STORED
+ * A kept edit that re-orders lines or describes them differently (PricedTemplate.keptPlan): the STORED
  * JSON elements rewritten in SQL, each entry's stored element `i` with only its `description` replaced by `d`, in the
  * order of each entry's place `o` (ORDER BY p.o: the order the plan is serialised in is never relied on), so every other
  * field keeps its stored text. A double-encoded legacy row (line_items a JSON string) has no elements to keep: it is

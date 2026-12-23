@@ -166,7 +166,7 @@ describe('edit: an unchanged edit keeps the stored figures', () => {
   it('a LEGACY template with a stray vatType in its line JSON, renamed only: kept at its 14%, the stored line untouched', async () => {
     const stray = { ...legacy, subtotal: 100, tax_amount: 14, total_amount: 114, line_items: [{ description: 'Fee', quantity: 1, unitPrice: 100, vatType: 'exempt' }] };
     expect(await price([{ description: 'Fee', quantity: 1, unitPrice: 100 }], { stored: stray }))
-      .toEqual({ kept: true, keptPlan: null, lineItems: stray.line_items, subtotal: 100, tax: 14, total: 114, taxRate: 14, amountsAre: null });
+      .toEqual({ kept: true, keptPlan: null, reworded: false, lineItems: stray.line_items, subtotal: 100, tax: 14, total: 114, taxRate: 14, amountsAre: null });
   });
 
   it('a LEGACY template whose lines changed is typed (a 14% line becomes standard at the date\'s 15%)', async () => {
@@ -246,15 +246,15 @@ describe('edit: an unchanged edit keeps the stored figures', () => {
     expect(await price([{ description: 'Fee', quantity: 2, unitPrice: 100 }], { stored: noVat, amountsAre: 'exclusive' })).toMatchObject({ tax: 0, total: 200 });
   });
 
-  it('an exact decimal price change is a change: 1 000 x R1.00 -> R1.005 is re-priced at R1.01 (not kept)', async () => {
+  it('an exact decimal price change is a change: 1 000 x R1.00 -> R1.005 is re-priced at R1 005.00 (not kept)', async () => {
     const thousand = { amounts_are: 'exclusive', subtotal: 1000, tax_amount: 150, total_amount: 1150, tax_rate: 15,
       line_items: [{ description: 'Units', quantity: 1000, unitPrice: 1, vatType: 'standard', amount: 1000, taxAmount: 150, taxRate: 15 }] };
     const p = await price([{ description: 'Units', quantity: 1000, unitPrice: 1.005, vatType: 'standard' }], { stored: thousand, amountsAre: 'exclusive' });
     expect(p.kept).toBe(false);
-    expect(figures(p)).toMatchObject({ subtotal: 1010, tax: 151.5, total: 1161.5 });
-    // No rounding before the compare: R1.004 is another price than R1.00 (re-priced, and stored at R1.00).
+    expect(figures(p)).toMatchObject({ subtotal: 1005, tax: 150.75, total: 1155.75 });
+    // No rounding before the compare or the multiplication: R1.004 is another price than R1.00.
     expect(await price([{ description: 'Units', quantity: 1000, unitPrice: 1.004, vatType: 'standard' }], { stored: thousand, amountsAre: 'exclusive' }))
-      .toMatchObject({ kept: false, subtotal: 1000, tax: 150, total: 1150 });
+      .toMatchObject({ kept: false, subtotal: 1004, tax: 150.6, total: 1154.6 });
   });
 
   it('a LEGACY 1 000 x R1.005 template changed to R1.01 is a change, re-priced at R1 161.50 (API shape, no type)', async () => {

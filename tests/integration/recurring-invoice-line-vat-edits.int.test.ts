@@ -59,7 +59,7 @@ describeIfDisposable('per-line VAT on recurring invoices: edits', () => {
     expect(await invHead(run.invoiceId)).toMatchObject({ subtotal: 100, tax: 15, total: 115, rate: 15 });
   });
 
-  it('an edit that only retypes descriptions or reorders keeps the 14% figures at a 15% date, writes text and order, adds no author', async () => {
+  it('an edit that only retypes descriptions or reorders keeps the 14% figures at a 15% date, writes text and order; only another description adds an author', async () => {
     const id = await create(f.fx.companyId, f.fx.customerId, { nextRunDate: '2018-03-01', lineItems: [
       { description: 'retainer fee', quantity: 1, unitPrice: 100, vatType: 'standard' }, { description: 'Hosting', quantity: 1, unitPrice: 50, vatType: 'standard' },
     ] });
@@ -73,13 +73,16 @@ describeIfDisposable('per-line VAT on recurring invoices: edits', () => {
     expect(t).toMatchObject({ subtotal: 150, tax: 21, total: 171, rate: 14 });
     expect((t.line_items as Record<string, unknown>[]).map((l) => [l.description, l.taxAmount, l.taxRate])).toEqual([['Hosting', 7, 14], ['Retainer Fee', 14, 14]]);
     expect(await authors(id)).toEqual([user]);
-    // A real change of the text is a change: re-priced at the date, and the editor becomes an author.
-    const changed = await callRoute(recurringInvoices, tokens[editor]!, f.fx.companyId, 'PUT', { id, lineItems: [
-      { description: 'Hosting monthly', quantity: 1, unitPrice: 50, vatType: 'standard' }, { description: 'Retainer Fee', quantity: 1, unitPrice: 100, vatType: 'standard' },
-    ] }, URL);
-    expect(changed.state.statusCode).toBe(200);
-    expect(await tmpl(id)).toMatchObject({ subtotal: 150, tax: 22.5, total: 172.5, rate: 15 });
+    // Another description changes no amount either (the figures stay), but the invoices say something else: the editor
+    // becomes an author. A changed price is re-priced at the date.
+    const put2 = (lineItems: unknown[]) => callRoute(recurringInvoices, tokens[editor]!, f.fx.companyId, 'PUT', { id, lineItems }, URL);
+    const [hosting, fee] = [{ description: 'Hosting monthly', quantity: 1, unitPrice: 50, vatType: 'standard' }, { description: 'Retainer Fee', quantity: 1, unitPrice: 100, vatType: 'standard' }];
+    expect((await put2([hosting, fee])).state.statusCode).toBe(200);
+    expect(await tmpl(id)).toMatchObject({ subtotal: 150, tax: 21, total: 171, rate: 14 });
+    expect(((await tmpl(id)).line_items as Record<string, unknown>[]).map((l) => l.description)).toEqual(['Hosting monthly', 'Retainer Fee']);
     expect(await authors(id)).toEqual([user, editor]);
+    expect((await put2([{ ...hosting, unitPrice: 60 }, fee])).state.statusCode).toBe(200);
+    expect(await tmpl(id)).toMatchObject({ subtotal: 160, tax: 24, total: 184, rate: 15 });
   });
 
   it('an untouched LEGACY save writes its line_items byte for byte; a case-only edit keeps it legacy at 14% and every other stored field', async () => {

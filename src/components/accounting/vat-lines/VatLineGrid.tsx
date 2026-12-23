@@ -37,12 +37,16 @@ interface Props<L extends VatFormLine> {
    * (recurringFormVat.keptFigures). Each line's net is then not shown ('—'): priced at `date` it would not add up to them.
    */
   storedTotals?: { subtotal: number; tax: number; total: number; vatLabel: string };
-  /** A sentence to show at a line, by the line's key (the recurring edit page's line it cannot save as it is). */
-  lineNotes?: Readonly<Record<string, string>>;
+  /** The line as its figures are priced, where that is not the line itself (recurringFormVat.pricedTemplateLine). */
+  priced?: (line: L) => L;
+  /** Most decimals the quantity and the unit price take (default 2, the document's own columns). */
+  decimals?: { quantity: number; unitPrice: number };
 }
+const CENTS = { quantity: 2, unitPrice: 2 };
 
-export function VatLineGrid<L extends VatFormLine>({ lines, setLines, blank, types, mode, modeSwitch, date, customerVat, label, storedTotals, lineNotes }: Props<L>) {
-  const { subtotal, tax, total } = storedTotals ?? formTotals(lines, types, mode, date);
+export function VatLineGrid<L extends VatFormLine>({ lines, setLines, blank, types, mode, modeSwitch, date, customerVat, label, storedTotals, priced, decimals = CENTS }: Props<L>) {
+  const figures = priced ? lines.map(priced) : lines;
+  const { subtotal, tax, total } = storedTotals ?? formTotals(figures, types, mode, date);
   const update = (key: string, patch: Partial<L>) => setLines((ls) => ls.map((l) => (l.key === key ? { ...l, ...patch } : l)));
   const showVat = mode !== 'none';
   return (
@@ -71,13 +75,12 @@ export function VatLineGrid<L extends VatFormLine>({ lines, setLines, blank, typ
         <tbody className="block md:table-row-group divide-y divide-slate-100 dark:divide-slate-800">
           {lines.map((l, i) => (
             <tr key={l.key} className="group grid grid-cols-3 gap-2 p-3 md:table-row md:p-0">
-              <td className="col-span-3 md:table-cell px-0 md:px-2 py-0 md:py-2"><input aria-label={`Description, line ${i + 1}`} value={l.description} onChange={e => update(l.key, { description: e.target.value } as Partial<L>)} placeholder="Item description" className={inp} aria-describedby={lineNotes?.[l.key] ? `line-note-${l.key}` : undefined} />
-                {lineNotes?.[l.key] && <p id={`line-note-${l.key}`} className="mt-1 text-xs text-red-600 dark:text-red-400 break-words">{lineNotes[l.key]}</p>}</td>
-              <td className="md:table-cell px-0 md:px-2 py-0 md:py-2"><span className="md:hidden block text-xs text-slate-600 dark:text-slate-400 mb-1">Qty</span><AmountInput aria-label={`Quantity, line ${i + 1}`} value={l.quantity} min={0.01} decimals={2} onValueChange={v => update(l.key, { quantity: v } as Partial<L>)} className={`${inp} text-right`} /></td>
-              <td className="md:table-cell px-0 md:px-2 py-0 md:py-2"><span className="md:hidden block text-xs text-slate-600 dark:text-slate-400 mb-1">Unit price</span><AmountInput aria-label={`Unit price, line ${i + 1}`} value={l.unitPrice} min={0} onValueChange={v => update(l.key, { unitPrice: v } as Partial<L>)} className={`${inp} text-right`} /></td>
+              <td className="col-span-3 md:table-cell px-0 md:px-2 py-0 md:py-2"><input aria-label={`Description, line ${i + 1}`} value={l.description} onChange={e => update(l.key, { description: e.target.value } as Partial<L>)} placeholder="Item description" className={inp} /></td>
+              <td className="md:table-cell px-0 md:px-2 py-0 md:py-2"><span className="md:hidden block text-xs text-slate-600 dark:text-slate-400 mb-1">Qty</span><AmountInput aria-label={`Quantity, line ${i + 1}`} value={l.quantity} min={10 ** -decimals.quantity} decimals={decimals.quantity} onValueChange={v => update(l.key, { quantity: v } as Partial<L>)} className={`${inp} text-right`} /></td>
+              <td className="md:table-cell px-0 md:px-2 py-0 md:py-2"><span className="md:hidden block text-xs text-slate-600 dark:text-slate-400 mb-1">Unit price</span><AmountInput aria-label={`Unit price, line ${i + 1}`} value={l.unitPrice} min={0} decimals={decimals.unitPrice} onValueChange={v => update(l.key, { unitPrice: v } as Partial<L>)} className={`${inp} text-right`} /></td>
               {/* Below md the row is a grid: description; qty, unit price, total; then the VAT type on its own row (order-1). */}
               {showVat && <td className="col-span-3 order-1 md:order-none md:table-cell px-0 md:px-2 py-0 md:py-2"><span className="md:hidden block text-xs text-slate-600 dark:text-slate-400 mb-1">VAT type</span><InvoiceLineVatSelect label={`VAT type, line ${i + 1}`} value={types[i] ?? null} date={date} onChange={t => update(l.key, { vatType: t } as Partial<L>)} /></td>}
-              <td className="md:table-cell px-0 md:px-3 py-0 md:py-2 text-right tabular-nums text-xs font-semibold text-slate-700 dark:text-slate-300"><span className="md:hidden block text-xs font-normal text-slate-600 dark:text-slate-400 mb-1">Total</span>{storedTotals ? '—' : fmt(formLineNet(l, types[i] ?? null, mode, date))}</td>
+              <td className="md:table-cell px-0 md:px-3 py-0 md:py-2 text-right tabular-nums text-xs font-semibold text-slate-700 dark:text-slate-300"><span className="md:hidden block text-xs font-normal text-slate-600 dark:text-slate-400 mb-1">Total</span>{storedTotals ? '—' : fmt(formLineNet(figures[i]!, types[i] ?? null, mode, date))}</td>
               <td className="col-span-3 order-2 md:order-none flex justify-end md:table-cell px-0 md:px-2 py-0 md:py-2"><button type="button" aria-label={`Remove line ${i + 1}`} onClick={() => setLines(ls => (ls.length > 1 ? ls.filter((_, j) => j !== i) : ls))} className="p-1 min-h-11 min-w-11 md:min-h-0 md:min-w-0 inline-flex items-center justify-center rounded text-slate-700 dark:text-slate-300 hover:text-red-500 hover:bg-red-50 dark:hover:bg-red-900/20 transition-colors"><Trash2 className="w-3.5 h-3.5" /></button></td>
             </tr>
           ))}
@@ -85,7 +88,7 @@ export function VatLineGrid<L extends VatFormLine>({ lines, setLines, blank, typ
       </table>
       </div>
       <InvoiceTotals subtotal={subtotal} tax={tax} total={total} currencyCode="ZAR" date={date}
-        byType={storedTotals ? [{ type: 'standard', net: subtotal, vat: tax }] : formVatByType(lines, types, mode, date)} vatLabel={storedTotals?.vatLabel} />
+        byType={storedTotals ? [{ type: 'standard', net: subtotal, vat: tax }] : formVatByType(figures, types, mode, date)} vatLabel={storedTotals?.vatLabel} />
     </div>
   );
 }

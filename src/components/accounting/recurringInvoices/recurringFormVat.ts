@@ -1,7 +1,8 @@
 /**
  * The recurring invoice pages' per-line VAT and the lines part of their request body (migration 1068): the quote and
  * sales-order modals' model (vat-lines/vatLinesForm, the invoice form's formVat), mapped to the template route's shape
- * (recurringInvoiceLineVat on the server), so the totals a page shows are what the run mints.
+ * (recurringInvoiceLineVat on the server). The totals are priced by the template's own rule (templateTotals, over
+ * ar/recurringLinePricing: the price as entered x the quantity, rounded once on the line), so they are what the run mints.
  *
  *   Excluding VAT  the typed price, amountsAre 'exclusive', each line's vatType, never a taxRate;
  *   Including VAT  the typed (gross) price UNCHANGED, amountsAre 'inclusive', each line's vatType;
@@ -10,15 +11,16 @@
  *                  (what a build from before per-line VAT reads: without it, that build would price the lines at 15%).
  * A line with no type of its own takes the customer's default chain (formVat.lineVatType), never forced standard.
  *
- * EDIT. The rule: a save that leaves the lines (and, while registered, the mode) as loaded never re-prices the template.
+ * EDIT. The rule: a save that changes no amount (the quantities, prices and types, and, while registered, the mode, are as
+ * loaded; a description or the order may change) never re-prices the template.
  * It is sent in its loaded shape: an UNTYPED template (legacy: one header rate; or no-VAT: written while the company was
  * not registered) with no types and no taxRate, a TYPED one with its stored types and mode, whatever the company's VAT
  * registration is now; the server keeps the stored figures (ar/recurringTemplateUnchanged, the ONE rule `untouched` asks
- * too, so page and save agree: a trimmed, case-blind description change or a reorder is "unchanged", a no-VAT template
- * stays untyped). While it is untouched the page shows those stored figures and says so (keptFigures). Any change
- * sends every line's type (not registered: none, with noVat) and the template is priced at the next run date. A legacy line
- * shows the type its rate reads as (above 0 standard, else zero-rated); a no-VAT line shows none until one is picked. A SAVED line with no description is refused by
- * name, never dropped (a dropped line would re-price the template, and the run refuses it anyway).
+ * too, so page and save agree; a no-VAT template stays untyped). Until then the page shows those stored figures and says
+ * so (keptFigures). Any other change sends every line's type (not registered: none, with noVat) and the template is
+ * priced at the next run date. A legacy line shows the type its rate reads as (above 0 standard, else zero-rated); a
+ * no-VAT line shows none until one is picked. A SAVED line with no description is refused by name, never dropped (a
+ * dropped line would re-price the template, and the run refuses it anyway).
  *
  * Pure: safe in a client bundle.
  */
@@ -30,7 +32,7 @@ import { vatTotalLabel } from '@/modules/accounting/services/shared/vatLineAmoun
 import type { TaxMode } from '@/components/accounting/customer-invoices/taxMode';
 import type { AmountsAre } from '@/modules/accounting/services/ar/invoiceLineVatPricing';
 import { templateLinesUnchanged } from '@/modules/accounting/services/ar/recurringTemplateUnchanged';
-import { subCentUntouchedLine } from '@/modules/accounting/services/ar/recurringLineKey';
+import { oneUnit } from '@/modules/accounting/services/ar/recurringLinePricing';
 
 export interface TemplateFormLine extends VatFormLine {
   /** Carried as the template stored it (no field on the page). */
@@ -39,6 +41,8 @@ export interface TemplateFormLine extends VatFormLine {
   stored?: boolean;
   /** An UNTYPED template's line: the type its rate reads as. */
   legacyType?: LineVatType;
+  /** The price before the last "Amounts are" switch and the one it gave: switching back restores it (recurringModeSwitch). */
+  switched?: { from: number; to: number };
   /** A loaded TYPED line: the rate it was priced at, and its VAT. */
   storedRate?: number;
   storedTaxAmount?: number;
@@ -117,8 +121,8 @@ export function loadedTemplate(found: Record<string, unknown>): LoadedTemplate {
 
 /**
  * Whether the server will KEEP the template as stored for the lines the page would send in its loaded shape: the save's
- * own rule (ar/recurringTemplateUnchanged: exact decimals, no rounding), so the page and the save agree on
- * "unchanged" (a trimmed, case-blind description, a reorder). An untyped line whose type was picked, or (while registered)
+ * own rule (ar/recurringTemplateUnchanged: the figures by value, no rounding), so the page and the save agree on
+ * "unchanged" (a line described differently, a reorder). An untyped line whose type was picked, or (while registered)
  * another mode, is a change.
  */
 export function untouched(lines: readonly TemplateFormLine[], mode: TaxMode, loaded: LoadedTemplate | undefined,
@@ -142,20 +146,6 @@ export function untouched(lines: readonly TemplateFormLine[], mode: TaxMode, loa
 }
 
 /**
- * On a changed edit of a LEGACY template: the line left as stored whose quantity or price holds more than 2 decimals, with
- * the sentence the save refuses it in (recurringLineKey.subCentUntouchedLine: the server's own rule and words), or null.
- * The page shows it at that line and holds the save (templateLinesBody). An untouched save keeps such a line as it is.
- */
-export function subCentNote(lines: readonly TemplateFormLine[], mode: TaxMode, loaded: LoadedTemplate | undefined,
-  types: readonly LineVatTypeOrNone[]): { index: number; message: string } | null {
-  if (!loaded || !loaded.untyped || loaded.noVat) return null;
-  // Read before `untouched`: its type predicate narrows `loaded` to never on the false side.
-  const storedLines = loaded.lines;
-  if (untouched(lines, mode, loaded, types)) return null;
-  return subCentUntouchedLine(lines, storedLines, (i) => i + 1);
-}
-
-/**
  * The lines part of the body Create / Save sends (`kept`: in the loaded shape, an untouched save), or the sentence saying
  * why there is none yet (nothing is sent).
  * `loaded`: on an edit, the template as loaded. `defaultUnknown`: the customer's VAT default could not be read.
@@ -169,12 +159,10 @@ export function templateLinesBody(lines: readonly TemplateFormLine[], mode: TaxM
     if (held >= 0) return { problem: `Pick a VAT type for line ${held + 1}: the customer's VAT default could not be read.` };
   }
   const keep = untouched(lines, mode, opts.loaded, types);
-  const wide = keep ? null : subCentNote(lines, mode, opts.loaded, types);
-  if (wide) return { problem: wide.message };
   // Kept as stored: its lines are sent in their loaded shape, so the VAT-type holds do not apply (a no-VAT line has none).
   // The date holds still do: a registered company's next run date must have a VAT rate, kept or not.
   if (keep && mode !== 'none' && date && !isRatedDate(date)) return { problem: 'The next run date is before VAT began: enter a later date' };
-  const held = heldVatLines(lines, keep ? 'none' : mode, types, date, 'next run');
+  const held = heldVatLines(lines, keep ? 'none' : mode, types, date, 'next run', keep ? (l) => l : pricedTemplateLine);
   if ('problem' in held) return held;
   const line = (l: TemplateFormLine, lineNo: number) => ({
     description: l.description, quantity: l.quantity, unitPrice: l.unitPrice, lineNo, ...(l.glAccountId ? { glAccountId: l.glAccountId } : {}),
@@ -201,6 +189,20 @@ export function templateLinesBody(lines: readonly TemplateFormLine[], mode: TaxM
 export const followsUnknownDefault = (l: TemplateFormLine, defaultUnknown: boolean | undefined): boolean =>
   Boolean(defaultUnknown) && l.vatType === undefined && !l.stored;
 
+/** Most decimals a template's quantity and unit price take on the page. */
+export const TEMPLATE_DECIMALS = { quantity: 4, unitPrice: 10 };
+
+const finite = (...ns: number[]): boolean => ns.every((n) => Number.isFinite(n) && Math.abs(n) < 1e15);
+
+/** The line as the shared totals price it: one unit at quantity x price, rounded once (0 while a figure is mid-edit). */
+export const pricedTemplateLine = (l: TemplateFormLine): TemplateFormLine =>
+  ({ ...l, ...(finite(l.quantity, l.unitPrice) ? oneUnit(l) : { quantity: 0, unitPrice: 0 }) });
+
+/** The totals the lines come to: what the run mints at `date`. */
+export const templateTotals = (lines: readonly TemplateFormLine[], types: readonly LineVatTypeOrNone[], mode: TaxMode, date: string) =>
+  formTotals(lines.map(pricedTemplateLine), types, mode, date);
+
+/** Two amounts already in whole cents, compared as such. */
 const cents = (n: number): number => Math.round(n * 100);
 
 /**
@@ -212,14 +214,14 @@ export function keptFigures(a: { loaded: LoadedTemplate | undefined; lines: read
   { figures: { subtotal: number; tax: number; total: number; vatLabel: string }; notice: string } | null {
   if (!untouched(a.lines, a.mode, a.loaded, a.types)) return null;
   const { figures: f, noVat, untyped } = a.loaded;
-  const shown = formTotals(a.lines, a.types, a.mode, a.date);
+  const shown = templateTotals(a.lines, a.types, a.mode, a.date);
   const blocked = noVat && a.mode !== 'none';
   // A typed template charging VAT, of a company no longer registered: the run refuses it (recurringInvoiceRunVat).
   const deregistered = !untyped && a.mode === 'none' && a.loaded.lines.some((l) => l.vatType === 'standard');
   if (!blocked && !deregistered && cents(shown.subtotal) === cents(f.subtotal) && cents(shown.tax) === cents(f.tax) && cents(shown.total) === cents(f.total)) return null;
   const rate = isRatedDate(a.date) ? ` (${standardVatRatePctOn(a.date)}% on ${a.date})` : '';
-  const notice = `The lines are unchanged, so the template keeps its stored figures (total ${formatMoney(f.total)}) when saved, not the `
-    + `figures the lines would price to now${rate}. Edit a line to re-price the template.`
+  const notice = `No amount has changed, so the template keeps its stored figures (total ${formatMoney(f.total)}) when saved, not the `
+    + `figures the lines would price to now${rate}. Change a quantity, price or VAT type to re-price the template.`
     + (blocked ? ' It was saved without VAT, before this company registered for VAT, so it will not run until you pick each line\'s VAT type (zero-rated included) and save.' : '')
     + (deregistered ? ' It charges VAT, but this company is no longer registered for VAT, so it will not run: edit the template and save it without VAT.' : '');
   return { figures: { subtotal: f.subtotal, tax: f.tax, total: f.total, vatLabel: vatTotalLabel({ subtotal: f.subtotal, ratePct: f.rate, vat: f.tax }) }, notice };

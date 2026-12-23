@@ -118,7 +118,7 @@ describe('an edit', () => {
     expect(edit(incl, undefined, 'none')).toEqual({ amountsAre: 'inclusive', lineItems: [{ description: 'Old', quantity: 1, unitPrice: 100, lineNo: 1, vatType: 'standard' }] });
   });
 
-  it('the page reads "unchanged" as the server does: a trim / case description edit or a reorder keeps the template', () => {
+  it('the page reads "unchanged" as the server does: a description edit or a reorder keeps the template', () => {
     // Legacy: sent with no types (legacyLinesUnchanged keeps it, untyped, at its 14%), the new description and order.
     expect(edit(legacyRow, (l) => [{ ...l[0]!, description: '  RETAINER ' }])).toEqual({ amountsAre: 'exclusive', lineItems: [{ description: '  RETAINER ', quantity: 1, unitPrice: 1000, lineNo: 1 }] });
     const twoLegacy = { ...legacyRow, lineItems: [{ description: 'A', quantity: 1, unitPrice: 600 }, { description: 'B', quantity: 1, unitPrice: 400 }] };
@@ -131,9 +131,10 @@ describe('an edit', () => {
     };
     expect(kept(typedRow, (l) => [{ ...l[0]!, description: 'OLD' }])?.figures.total).toBe(114);
     expect(kept(legacyRow, (l) => [{ ...l[0]!, description: 'retainer ' }])?.figures.total).toBe(1140);
-    // A real description change is a change: re-priced, nothing kept.
-    expect(kept(typedRow, (l) => [{ ...l[0]!, description: 'Older' }])).toBeNull();
-    expect(edit(legacyRow, (l) => [{ ...l[0]!, description: 'Retainer fee' }]).lineItems[0]!.vatType).toBe('standard');
+    // Another description changes no amount: kept too. A price does.
+    expect(kept(typedRow, (l) => [{ ...l[0]!, description: 'Older' }])?.figures.total).toBe(114);
+    expect(edit(legacyRow, (l) => [{ ...l[0]!, description: 'Retainer fee' }]).lineItems).toEqual([{ description: 'Retainer fee', quantity: 1, unitPrice: 1000, lineNo: 1 }]);
+    expect(kept(typedRow, (l) => [{ ...l[0]!, unitPrice: 100.004 }])).toBeNull();
   });
 
   it('a typed template that charges VAT, of a company no longer registered, says the run will refuse it', () => {

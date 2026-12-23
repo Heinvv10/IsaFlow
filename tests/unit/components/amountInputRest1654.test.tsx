@@ -1,7 +1,7 @@
 /**
  * #1654 (rest): money fields on items, assets, time entries, recurring invoices, adjustments, write-offs and
  * VAT adjustments keep what is typed. Typing "5000" into an empty/0 field gives 5000 (not "05000"), clearing empties it,
- * a third decimal is refused, and the value reaches the parent / submit payload.
+ * a third decimal is refused (but on a recurring template's price), and the value reaches the parent / submit payload.
  */
 import { useState } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -121,12 +121,12 @@ describe('recurring invoice LineItemsSection', () => {
     expect(v(screen.getByLabelText('Unit price, line 1'))).toBe('');
     typeText(screen.getByLabelText('Quantity, line 1'), '2.5');
     expect(seen.at(-1)![0]!.quantity).toBe(2.5);
-    // decimals equal the target column scale (customer_invoice_items: quantity numeric(10,2), unit_price numeric(15,2))
-    fireEvent.change(screen.getByLabelText('Unit price, line 1'), { target: { value: '10.255' } });
-    expect(v(screen.getByLabelText('Unit price, line 1'))).toBe('');
-    typeText(screen.getByLabelText('Unit price, line 1'), '10.25');
-    fireEvent.change(screen.getByLabelText('Unit price, line 1'), { target: { value: '10.255' } });
-    expect(v(screen.getByLabelText('Unit price, line 1'))).toBe('10.25');
+    // A template keeps every decimal of its price (the line, not the price, is rounded to the cent).
+    typeText(screen.getByLabelText('Unit price, line 1'), '10.255');
+    expect(v(screen.getByLabelText('Unit price, line 1'))).toBe('10.255');
+    expect(seen.at(-1)![0]!.unitPrice).toBe(10.255);
+    fireEvent.change(screen.getByLabelText('Unit price, line 1'), { target: { value: '10.255x' } });
+    expect(v(screen.getByLabelText('Unit price, line 1'))).toBe('10.255');
   });
 });
 

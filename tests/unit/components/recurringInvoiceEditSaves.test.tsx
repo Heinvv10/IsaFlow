@@ -4,7 +4,7 @@
  * version); if that answer cannot be read the page says so and holds Save. The page reads its template by id,
  * case-blind. A No VAT edit sends noVat with the header taxRate 0. The real page, only the network scripted.
  */
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { useApiJsonOverMock } from '../helpers/apiJsonOverMock';
 import { apiFetch } from '@/lib/apiFetch';
@@ -175,19 +175,20 @@ describe('edit recurring invoice: saves', () => {
   describe('a legacy template with a price of more than 2 decimals (1 000 x R1.005)', () => {
     const wide = () => ({ ...base, version: 1, amountsAre: null, taxRate: 15, subtotal: 1105, taxAmount: 165.75, totalAmount: 1270.75,
       lineItems: [{ description: 'Retainer', quantity: 1000, unitPrice: 1.005 }, { description: 'Fee', quantity: 1, unitPrice: 100 }] });
-    const MSG = /^Line 1 has a price with more than 2 decimals \(R\s1\.005\)\. It is billed at R\s1\s005\.00 now\. Enter a quantity and a price in whole cents/;
+    /** Each line's own total, as the grid shows it. */
+    const totals = () => screen.getAllByRole('row').slice(1).map((r) => within(r).getAllByRole('cell').at(-2)!.textContent!.replace(/^Total/, '').replace(/\s/g, ' '));
 
-    it('another line changed: the sentence shows at that line before saving, and Save sends nothing', async () => {
+    it('shows the price as entered and the line at what it bills, as loaded and once another line changed; Save sends 1.005', async () => {
       template = wide();
       await open();
-      expect(screen.queryByText(MSG)).toBeNull(); // untouched: nothing to say
+      const price = () => (screen.getByLabelText('Unit price, line 1') as HTMLInputElement).value;
+      expect([price(), totals()]).toEqual(['1.005', ['R 1 005.00', 'R 100.00']]);
       fireEvent.change(screen.getByLabelText('Unit price, line 2'), { target: { value: '200' } });
-      const note = await screen.findByText(MSG);
-      expect(screen.getByLabelText('Description, line 1').getAttribute('aria-describedby')).toBe(note.id);
-      expect(screen.getByLabelText('Description, line 2').getAttribute('aria-describedby')).toBeNull();
-      fireEvent.click(submitButton());
-      await waitFor(() => expect(screen.getAllByText(MSG)).toHaveLength(2)); // at the line, and the form's own error
-      expect(puts()).toHaveLength(0);
+      await waitFor(() => expect(totals()).toEqual(['R 1 005.00', 'R 200.00']));
+      expect(price()).toBe('1.005');
+      await submit();
+      await waitFor(() => expect(puts()).toHaveLength(1));
+      expect(putBody(0).lineItems).toMatchObject([{ quantity: 1000, unitPrice: 1.005, vatType: 'standard' }, { unitPrice: 200, vatType: 'standard' }]);
     });
 
     it('a name-only save is sent as stored (kept: the 1.005 line untouched)', async () => {
@@ -197,7 +198,6 @@ describe('edit recurring invoice: saves', () => {
       await submit();
       await waitFor(() => expect(puts()).toHaveLength(1));
       expect(putBody(0).lineItems).toEqual([{ description: 'Retainer', quantity: 1000, unitPrice: 1.005, lineNo: 1 }, { description: 'Fee', quantity: 1, unitPrice: 100, lineNo: 2 }]);
-      expect(screen.queryByText(MSG)).toBeNull();
     });
   });
 

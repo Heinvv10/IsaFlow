@@ -11,16 +11,16 @@
  * INVOICE_LINE_VAT_REFUSED; a 14% or 7.55% template is refused); a line needs a description; a company not registered
  * for VAT may send no VAT at all (400 INVOICE_VAT_NOT_REGISTERED): omit `taxRate` or send 0. A body in the old shape
  * (lines of description / quantity / unitPrice and a header taxRate of 15 or 0) keeps working: its lines are typed
- * standard / zero-rated. An edit that resends the lines as stored keeps their figures (a legacy template stays legacy).
+ * standard / zero-rated. An edit that changes no amount (the quantities, unit prices, types and mode as stored; a
+ * description or the order may change) keeps the stored figures (a legacy template stays legacy).
  * An edit body that leaves `description` out keeps it; null or '' clears it. taxRate / amountsAre only with lineItems.
  * `version` (the template's, as loaded): an edit based on an older one is a 409 RECURRING_INVOICE_EDIT_CONFLICT; an edit
  * that sends `lineItems` without a version is a 409 RECURRING_INVOICE_PAGE_OUTDATED (a page or client from before the
  * version: reload), for every template; an edit with no lines (the name, the dates) may leave it out. A TYPED template's
  * lines sent with no vatType, no amountsAre and no taxRate is that 409 too. A NO-VAT template of a company registered since
  * needs each changed line's vatType, a header taxRate included (400 INVOICE_LINE_VAT_REFUSED). A line's quantity and
- * unitPrice must be numbers (a number or a numeric string; null, '' or a boolean is a 400).
- * A changed edit of a LEGACY template whose untouched line holds a quantity or price of more than 2 decimals is a 400
- * naming that line, the figure and what it bills now (re-priced in whole cents it would bill another amount).
+ * unitPrice must be numbers (a number or a numeric string; null, '' or a boolean is a 400); they are kept as entered, and
+ * their product is rounded once to the cent on the line (1 000 x 1.005 bills 1 005.00).
  * `noVat: true` (create and edit): the page priced the lines with NO VAT because it read the company as not registered.
  * The edit page sends it only when it re-prices lines (a save that leaves the lines as loaded sends none and is kept as
  * stored). The server prices such a body with no VAT, never keeps the stored figures for it, and refuses it (400
@@ -129,20 +129,21 @@ async function handler(req: AuthenticatedNextApiRequest, res: NextApiResponse) {
         taxRate: req.body.taxRate, amountsAre: req.body.amountsAre ?? stored.amounts_are, stored, noVat: req.body.noVat,
       });
       // What the edit writes to the lines (recurringInvoiceLineVat.PricedTemplate): 'price' = lines and figures as priced;
-      // 'rearrange' = a kept edit that only re-orders lines or retypes a description's case / spacing: the STORED JSON
+      // 'rearrange' = a kept edit that re-orders lines or describes them differently: the STORED JSON
       // elements, in the order sent, with only `description` replaced (rearrangeTemplateLines, in SQL, so every other field
       // keeps its stored text); nothing (no lineItems, or a kept edit that changed nothing) = line_items untouched.
       const write = priced === null ? 'none' : !priced.kept ? 'price' : priced.keptPlan ? 'rearrange' : 'none';
       const lines = write === 'none' ? null : JSON.stringify(priced!.lineItems);
       const price = write === 'price';
       // R-035 PR4 review F1: an edit that changes what the template bills makes the editor an author of every invoice it
-      // mints from now on. A kept edit (an order, a description's case or spacing) bills the same: no author.
+      // mints from now on, and so does one that says something else on a line (`reworded`). An order, or a description's case
+      // or spacing, does not: no author.
       // One savepoint for both writes: a failed line rewrite takes the edit's other changes with it (the 4xx below
       // COMMITs whatever is left, so nothing of a half-made edit may be).
       const newVersion = await withSavepoint(nextPutSavepoint(), async () => {
         const updated = (await sql`
           UPDATE recurring_invoices SET
-            content_authors = CASE WHEN ${price}::BOOLEAN
+            content_authors = CASE WHEN ${priced?.reworded === true}::BOOLEAN OR ${price}::BOOLEAN
                 AND (line_items, subtotal, tax_amount, total_amount, amounts_are) IS DISTINCT FROM
                     (${lines}::JSONB, ${priced?.subtotal ?? null}::NUMERIC, ${priced?.tax ?? null}::NUMERIC,
                      ${priced?.total ?? null}::NUMERIC, ${priced?.amountsAre ?? null}::TEXT)

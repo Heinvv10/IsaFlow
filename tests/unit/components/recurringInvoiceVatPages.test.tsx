@@ -51,6 +51,8 @@ const summary = (label: string) => {
   return (hit?.children[1]!.textContent ?? `no row ${label}`).replace(/[^\d.]/g, '');
 };
 
+const lineTotal = () => within(screen.getAllByRole('row')[1]!).getAllByRole('cell').at(-2)!.textContent!.replace(/[^\d.]/g, '');
+
 async function fillNew(qty: string, price: string) {
   const select = screen.getByLabelText('Customer *') as HTMLSelectElement;
   await waitFor(() => expect(select.querySelectorAll('option').length).toBeGreaterThan(1));
@@ -83,6 +85,32 @@ describe('new recurring invoice', () => {
     const b = await sentWith('POST');
     expect(b.amountsAre).toBe('inclusive');
     expect(b.lineItems[0]).toMatchObject({ quantity: 3, unitPrice: 10, vatType: 'standard' });
+  });
+
+  // Quantity x price as entered, rounded once: 1 000 x R1.005 is R1 005.00 in the line, the summary and the body.
+  it.each([
+    ['bi-monthly', '1005.00', ['1005.00', '150.75', '1155.75']],
+    ['none', '1005.00', ['1005.00', '0.00', '1005.00']],
+  ])('1 000 x R1.005 (VAT period %s): the price stays R1.005, the line R%s', async (vatPeriod, line, figures) => {
+    page(<NewRecurringInvoicePage />, vatPeriod);
+    await fillNew('1000', '1.005');
+    expect((screen.getByLabelText('Unit price, line 1') as HTMLInputElement).value).toBe('1.005');
+    expect(lineTotal()).toBe(line);
+    expect([summary('Subtotal'), summary('VAT'), summary('Total per Run')]).toEqual(figures);
+    await submit(/Create Recurring Invoice/);
+    expect((await sentWith('POST')).lineItems[0]).toMatchObject({ quantity: 1000, unitPrice: 1.005 });
+  });
+
+  it('1 000 x R1.004 switched to Including is R1.1546 for the same R1 154.60, and R1.004 again when switched back', async () => {
+    page(<NewRecurringInvoicePage />);
+    await fillNew('1000', '1.004');
+    const price = () => (screen.getByLabelText('Unit price, line 1') as HTMLInputElement).value;
+    await pickOption('Amounts are', /Including VAT/);
+    await waitFor(() => expect(price()).toBe('1.1546'));
+    expect([lineTotal(), summary('Total per Run')]).toEqual(['1004.00', '1154.60']);
+    await pickOption('Amounts are', /Excluding VAT/);
+    await waitFor(() => expect(price()).toBe('1.004'));
+    expect([lineTotal(), summary('Total per Run')]).toEqual(['1004.00', '1154.60']);
   });
 
   it('a mixed standard + exempt template shows one VAT row per type and sends each line\'s type', async () => {
