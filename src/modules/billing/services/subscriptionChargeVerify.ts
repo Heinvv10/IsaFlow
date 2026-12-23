@@ -17,6 +17,7 @@ import { log } from '@/lib/logger';
 import { migrationAdminSqlTx } from '@/lib/auth/migrationAdminPool';
 import { verifyTransaction } from './paystackClient';
 import { STALE_SUBMITTED_HOURS, settleSubscriptionCharge } from './subscriptionPeriod';
+import { reportSubscriptionFailure, type SubscriptionFailure } from './subscriptionRunErrors';
 
 /** How long one resolver run owns a charge before another may retry it. */
 const VERIFY_CLAIM_MINUTES = 10;
@@ -64,13 +65,32 @@ export async function resolveStaleSubmittedCharges(
 ): Promise<ResolveStaleResult> {
   const cutoff = new Date(now.getTime() - STALE_SUBMITTED_HOURS * 3600_000);
 
+  // A claim whose answer was never recorded (the run died, or the database was lost mid-debit): the
+  // debit may have gone through, so it joins the unanswered submissions and Paystack is asked.
+  const unanswered = (await migrationAdminSqlTx('subscription_unanswered_claims', (tx) => tx`
+    UPDATE subscription_charges
+    SET status = 'submitted',
+        updated_at = now()
+    WHERE gateway = 'paystack'
+      AND status = 'queued'
+      AND attempt_count > 0
+      AND subscription_id IS NOT NULL
+      AND last_attempt_at < ${cutoff.toISOString()}
+    RETURNING id
+  `)) as Array<{ id: string }>;
+  if (unanswered.length > 0) {
+    log.error('Subscription debits with no recorded answer: not retried, to be verified with Paystack',
+      { key: 'billing.debit_outcome_unknown', chargeIds: unanswered.map((c) => c.id) }, 'BillingCron');
+  }
+
   const stale = await sql<{
     id: string;
     company_id: string;
+    subscription_id: string;
     paystack_reference: string | null;
     external_reference: string;
   }>`
-    SELECT id, company_id, paystack_reference, external_reference
+    SELECT id, company_id, subscription_id, paystack_reference, external_reference
     FROM subscription_charges
     WHERE gateway = 'paystack'
       AND status = 'submitted'
@@ -87,21 +107,29 @@ export async function resolveStaleSubmittedCharges(
   let pending = 0;
   let contended = 0;
   let errored = 0;
+  const failures: SubscriptionFailure[] = [];
 
   for (const c of stale) {
     // Claim it by stamping verifying_at, which the SELECT above filters on, so
     // a run starting moments later does not pick the same charge up at all.
-    const claimed = (await migrationAdminSqlTx('subscription_verify_claim', (tx) => tx`
-      UPDATE subscription_charges
-      SET verifying_at = now(),
-          updated_at = now()
-      WHERE id = ${c.id}
-        AND company_id = ${c.company_id}
-        AND status = 'submitted'
-        AND (verifying_at IS NULL
-             OR verifying_at < now() - ${`${VERIFY_CLAIM_MINUTES} minutes`}::interval)
-      RETURNING id
-    `)) as Array<{ id: string }>;
+    let claimed: Array<{ id: string }>;
+    try {
+      claimed = (await migrationAdminSqlTx('subscription_verify_claim', (tx) => tx`
+        UPDATE subscription_charges
+        SET verifying_at = now(),
+            updated_at = now()
+        WHERE id = ${c.id}
+          AND company_id = ${c.company_id}
+          AND status = 'submitted'
+          AND (verifying_at IS NULL
+               OR verifying_at < now() - ${`${VERIFY_CLAIM_MINUTES} minutes`}::interval)
+        RETURNING id
+      `)) as Array<{ id: string }>;
+    } catch (err) {
+      reportSubscriptionFailure(failures, err, { subscriptionId: c.subscription_id, chargeId: c.id, stage: 'verify' });
+      errored++;
+      continue;
+    }
     if (!claimed[0]) {
       contended++;
       continue;

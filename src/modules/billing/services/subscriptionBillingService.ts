@@ -38,18 +38,11 @@
 import { randomBytes } from 'crypto';
 import { log } from '@/lib/logger';
 import { migrationAdminSqlTx } from '@/lib/auth/migrationAdminPool';
-import { recordChargePaymentRequest } from './subscriptionChargeRequest';
-import { recordChargeFailed, recordChargeSubmitted } from './subscriptionChargeOutcome';
-import { chargeAuthorization } from './paystackClient';
+import { debitCharge } from './subscriptionChargeDebit';
+import { reportSubscriptionFailure, type SubscriptionFailure } from './subscriptionRunErrors';
 import { warnUnattributedLiveCharges } from './subscriptionChargeVerify';
 import { planDueCharges, selectChargeableCharges } from './subscriptionChargePlan';
-import {
-  advancePeriodForSettledCharge,
-  claimChargeAttempt,
-  closeOutCancelledSubscriptions,
-  markPastDueIfExhausted,
-  voidChargesForCancellingSubscriptions,
-} from './subscriptionPeriod';
+import { closeOutCancelledSubscriptions, voidChargesForCancellingSubscriptions } from './subscriptionPeriod';
 
 /** Most unbilled (or reset) subscriptions listed in one result; the counts are never capped. */
 export const UNBILLED_LIST_CAP = 50;
@@ -72,6 +65,8 @@ export interface UnbilledSubscription {
 }
 
 export interface GenerateResult {
+  /** Due subscriptions looked at. */
+  planned: number;
   created: number;
   /** Free plans and periods that already have a charge. */
   skipped: number;
@@ -90,10 +85,16 @@ export interface GenerateResult {
   cancelled: number;
   /** Queued debits voided because the customer scheduled a cancellation. */
   voided: number;
+  /** Subscriptions that hit an error of their own while being planned or queued; the run went on. */
+  failed: number;
+  /** The first UNBILLED_LIST_CAP of them. */
+  failures: SubscriptionFailure[];
 }
 
 export async function generateDueCharges(now = new Date()): Promise<GenerateResult> {
-  const plan = await planDueCharges(now);
+  const failures: SubscriptionFailure[] = [];
+  const plan = await planDueCharges(now, failures);
+  const planned = plan.length + failures.length;
 
   let created = 0;
   let skipped = 0;
@@ -132,19 +133,24 @@ export async function generateDueCharges(now = new Date()): Promise<GenerateResu
 
     const reference = `sub_${item.companyId.replace(/-/g, '').slice(0, 12)}_${item.periodStart.slice(0, 7)}_${randomBytes(4).toString('hex')}`;
 
-    await migrationAdminSqlTx('subscription_queue_charge', (tx) => tx`
-      INSERT INTO subscription_charges (
-        company_id, subscription_id, mandate_id, period_start, period_end,
-        amount_cents, currency, gateway,
-        external_reference, paystack_reference, status
-      ) VALUES (
-        ${item.companyId}, ${item.subscriptionId}, ${item.mandateId},
-        ${item.periodStart},
-        ${item.periodEnd},
-        ${item.amountCents}, 'ZAR', 'paystack',
-        ${reference}, ${reference}, 'queued'
-      )
-    `);
+    try {
+      await migrationAdminSqlTx('subscription_queue_charge', (tx) => tx`
+        INSERT INTO subscription_charges (
+          company_id, subscription_id, mandate_id, period_start, period_end,
+          amount_cents, currency, gateway,
+          external_reference, paystack_reference, status
+        ) VALUES (
+          ${item.companyId}, ${item.subscriptionId}, ${item.mandateId},
+          ${item.periodStart},
+          ${item.periodEnd},
+          ${item.amountCents}, 'ZAR', 'paystack',
+          ${reference}, ${reference}, 'queued'
+        )
+      `);
+    } catch (err) {
+      reportSubscriptionFailure(failures, err, { subscriptionId: item.subscriptionId, stage: 'queue' });
+      continue;
+    }
 
     created++;
 
@@ -170,7 +176,10 @@ export async function generateDueCharges(now = new Date()): Promise<GenerateResu
   const voided = await voidChargesForCancellingSubscriptions();
   const cancelled = await closeOutCancelledSubscriptions(now);
 
-  return { created, skipped, unbilledNoMandate, unbilled, resetLapsedCount, resetLapsed, cancelled, voided };
+  return {
+    planned, created, skipped, unbilledNoMandate, unbilled, resetLapsedCount, resetLapsed, cancelled, voided,
+    failed: failures.length, failures: failures.slice(0, UNBILLED_LIST_CAP),
+  };
 }
 
 export interface RunChargesResult {
@@ -179,6 +188,12 @@ export interface RunChargesResult {
   refundNeeded: number;
   failed: number;
   skipped: number;
+  /** Sent to Paystack with no answer: left 'submitted', never retried until Paystack says. */
+  unknown: number;
+  /** Charges that hit an error of their own; the run went on. */
+  errored: number;
+  /** The first UNBILLED_LIST_CAP of them. */
+  failures: SubscriptionFailure[];
 }
 
 export async function runQueuedCharges(now = new Date()): Promise<RunChargesResult> {
@@ -186,91 +201,16 @@ export async function runQueuedCharges(now = new Date()): Promise<RunChargesResu
 
   await warnUnattributedLiveCharges();
 
-  let submitted = 0;
-  let refundNeeded = 0;
-  let failed = 0;
-  let skipped = 0;
+  const tally = { submitted: 0, refundNeeded: 0, failed: 0, skipped: 0, unknown: 0 };
+  const failures: SubscriptionFailure[] = [];
 
   for (const c of charges) {
-    // Hard stop: never debit more than the payer authorised. Checked before the
-    // claim, so no attempt is spent and the subscription is not made past_due.
-    // Compared in Postgres (exact bigint); unknown (NULL) fails closed.
-    if (c.above_mandate_ceiling !== false) {
-      log.error(
-        'Subscription charge above the mandate ceiling: not sent to Paystack',
-        {
-          key: 'billing.charge_above_mandate_ceiling',
-          chargeId: c.id, companyId: c.company_id, mandateId: c.mandate_id,
-          amountCents: Number(c.amount_cents), maxAmountCents: c.mandate_max_amount_cents,
-        },
-        'BillingCron',
-      );
-      skipped++;
-      continue;
-    }
-
-    // Claim the attempt before spending it, so a concurrent run that read the
-    // same snapshot cannot also charge this card.
-    const attemptCount = await claimChargeAttempt(c.id, c.company_id, c.status, c.attempt_count);
-    if (attemptCount === null) {
-      skipped++;
-      continue;
-    }
-
-    if (
-      c.mandate_status !== 'active' ||
-      !c.paystack_authorization_code ||
-      !c.user_email
-    ) {
-      await recordChargeFailed(c.id, c.company_id, 'mandate_not_active_or_missing_authorization');
-      await markPastDueIfExhausted(c.id, c.company_id, attemptCount);
-      skipped++;
-      continue;
-    }
-
-    const reference = c.paystack_reference ?? c.external_reference;
-
     try {
-      const result = await chargeAuthorization({
-        authorizationCode: c.paystack_authorization_code,
-        email: c.user_email,
-        amountCents: Number(c.amount_cents),
-        reference,
-        metadata: {
-          purpose: 'subscription_charge',
-          company_id: c.company_id,
-          subscription_charge_id: c.id,
-          period_start: String(c.period_start).slice(0, 10),
-        },
-      });
-
-      await recordChargePaymentRequest(c.company_id, c.id, result.reference, Number(c.amount_cents), result.status === 'success');
-
-      // Optimistically reflect immediate success — the webhook is still
-      // authoritative and will overwrite if the bank reverses.
-      const localStatus = result.status === 'success' ? 'settled' : 'submitted';
-      const recorded = await recordChargeSubmitted(c.id, c.company_id, localStatus, result.reference);
-      if (!recorded) {
-        refundNeeded++;
-        continue;
-      }
-      if (localStatus === 'settled') {
-        await advancePeriodForSettledCharge(c.id, c.company_id);
-      }
-
-      submitted++;
+      tally[await debitCharge(c)]++;
     } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err);
-      await recordChargeFailed(c.id, c.company_id, msg);
-      await markPastDueIfExhausted(c.id, c.company_id, attemptCount);
-      failed++;
-      log.error(
-        'Subscription debit failed',
-        { chargeId: c.id, companyId: c.company_id, msg },
-        'BillingCron',
-      );
+      reportSubscriptionFailure(failures, err, { subscriptionId: c.subscription_id, chargeId: c.id, stage: 'debit' });
     }
   }
 
-  return { submitted, refundNeeded, failed, skipped };
+  return { ...tally, errored: failures.length, failures: failures.slice(0, UNBILLED_LIST_CAP) };
 }

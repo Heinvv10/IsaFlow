@@ -124,7 +124,9 @@ export async function claimChargeAttempt(
 ): Promise<number | null> {
   const claimed = (await migrationAdminSqlTx('subscription_claim_attempt', (tx) => tx`
     UPDATE subscription_charges
-    SET attempt_count = attempt_count + 1,
+    -- 'queued' until the answer is recorded, a retry too (see subscriptionChargeDebit).
+    SET status = 'queued',
+        attempt_count = attempt_count + 1,
         last_attempt_at = now(),
         updated_at = now()
     WHERE id = ${chargeId}
