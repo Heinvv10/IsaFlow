@@ -28,6 +28,8 @@ import { applyDraftGrn, planDraftGrn, type DraftGrnPlan } from './supplierInvoic
 import { asBillSupplierDeleted, BillSupplierDeletedError, DraftBillChangedError } from './billSupplierLive';
 import { lockSupplierIfLive } from '../core/supplierLiveLock';
 import { lockSuppliersBeforeBill } from './draftBillSupplierLocks';
+import { postedBillEditRefusal } from './postedBillEditMessage';
+import { additionalBillNotOffered } from './postedBillAdditionalBill';
 import { asBillGrnRefused, lockNotePo } from './billGoodsReceivedLink';
 import type { DueDateSource } from '../shared/dueDateSource';
 import {
@@ -114,12 +116,10 @@ export async function lockAndPlanSupplierInvoiceDraftUpdate(
   const status = String(row.status);
 
   if (status !== 'draft') {
-    throw new SupplierInvoiceDraftUpdateRefusal(
-      `Supplier invoice ${number} is ${status}; only a draft can be edited. `
-      + (status === 'cancelled'
-        ? 'Re-enter it with create_supplier_invoice.'
-        : 'Cancel it with cancel_supplier_invoice and re-enter it with create_supplier_invoice.'),
-    );
+    // #1659: the wording the detail PUT and page share: status, amount paid, and the steps with their tools.
+    throw new SupplierInvoiceDraftUpdateRefusal(postedBillEditRefusal(
+      { invoiceNumber: number, status, amountPaid: Number(row.amount_paid ?? 0),
+        noAdditionalBill: await additionalBillNotOffered(companyId, invoiceId) }, { tools: true }));
   }
   // Neither should exist on a draft. Editing the amounts under either would
   // leave a journal or an applied amount built from figures the bill no longer has.
