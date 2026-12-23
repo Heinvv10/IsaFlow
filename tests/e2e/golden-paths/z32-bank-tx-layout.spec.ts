@@ -11,6 +11,8 @@
  * The shell's announcement banner, when there is one, is measured with the page: the targets hold with it showing.
  *  - With a row ticked, the selection bar is still on screen (and uncovered) once the list is scrolled to its last row.
  *  - A row menu opened near the bottom of the screen opens upward with every item (Exclude last) on screen.
+ *  - With the CC1 / CC2 / BU columns on at 1366, the description keeps at least 190px and each of those columns at most
+ *    100px (#1658): the dimension dropdowns are narrow boxes, so the description is not squeezed.
  *  - A status tile is a toggle: pressing it filters the list to that bucket (the list request carries the filter, the
  *    URL keeps it), pressing it again drops the filter.
  * EVIDENCE_DIR=<dir> saves a screenshot at each size.
@@ -72,6 +74,17 @@ for (const { width, height, min } of [{ width: 1920, height: 1080, min: 12 }, { 
     if (EVIDENCE_DIR) await page.screenshot({ path: `${EVIDENCE_DIR}/bank-tx-layout-${width}.png` });
   });
 }
+
+test('bank transactions: with cost centre and business unit columns on, the description is not squeezed at 1366', async ({ page }) => {
+  await page.setViewportSize({ width: 1366, height: 768 });
+  await page.addInitScript(() => { localStorage.setItem('isaflow_bank_showCC', 'true'); localStorage.setItem('isaflow_bank_showBU', 'true'); });
+  await openList(page);
+  const head = page.locator('[data-testid="bank-tx-table"] thead');
+  const width = async (name: string) => (await head.getByRole('columnheader', { name, exact: true }).boundingBox())!.width;
+  await expect(head.getByRole('columnheader', { name: 'BU', exact: true })).toBeVisible();
+  expect(await width('Description'), 'description column').toBeGreaterThanOrEqual(190);
+  for (const name of ['CC1', 'CC2', 'BU']) expect(await width(name), `${name} column`).toBeLessThanOrEqual(100);
+});
 
 test('bank transactions: ticking a row moves nothing, and the selection bar stays on screen at the last row', async ({ page }) => {
   await page.setViewportSize({ width: 1366, height: 768 });

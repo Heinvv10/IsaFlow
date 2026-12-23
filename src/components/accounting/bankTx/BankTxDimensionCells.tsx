@@ -52,8 +52,8 @@ function chosenLabel(value: string | undefined, opts: KitOption[], stored: KitOp
 function DimensionCell({ name, title, children }: { name: string; title?: string; children: ReactNode }) {
   return (
     <td data-label={name} className="py-1 px-2">
-      {/* 80px on a laptop, with the trigger padded tighter so a cost centre code still reads; wider where there is room. */}
-      <div data-dim-cell title={title} className="lg:w-20 2xl:w-36 lg:[&_[role=combobox]]:px-1.5 lg:[&_[role=combobox]]:gap-1">{children}</div>
+      {/* 80px, with the trigger padded tighter so a cost centre code still reads. */}
+      <div data-dim-cell title={title} className="lg:w-20 lg:[&_[role=combobox]]:px-1.5 lg:[&_[role=combobox]]:gap-1">{children}</div>
     </td>
   );
 }
