@@ -11,7 +11,10 @@ vi.mock('@/lib/neon', () => ({
     return q.includes('INSERT INTO payroll_loans') ? [{ id: 'l1' }] : [];
   }),
 }));
-vi.mock('@/modules/accounting/services/payroll/payrollFrequencyGuard', () => ({ assertFrequencyTermsAssignable: vi.fn(async () => undefined) }));
+vi.mock('@/modules/accounting/services/payroll/payrollFrequencyGuard', async (orig) => ({
+  ...(await orig<typeof import('@/modules/accounting/services/payroll/payrollFrequencyGuard')>()),
+  assertFrequencyTermsAssignable: vi.fn(async () => undefined),
+}));
 vi.mock('@/lib/auth', () => ({ withAuth: (x: unknown) => x, withCsrf: (x: unknown) => x }));
 vi.mock('@/lib/auth/withPayrollDetailAccess', () => ({ withPayrollDetailAccess: (x: unknown) => x }));
 vi.mock('@/lib/auth/withPayrollModule', () => ({ withPayrollModule: (x: unknown) => x }));
