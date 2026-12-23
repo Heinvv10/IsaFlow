@@ -23,13 +23,14 @@ The token reaches only its own company. A body naming another company is refused
   "period_end": "2026-11-08",
   "lines": [
     { "worker_ref": "ff-staff-17", "worker_name": "Thandi M", "payroll_code": "E017", "id_number": "8001015009087",
-      "work_date": "2026-11-03", "hour_type": "overtime", "hours": 2.5 }
+      "work_date": "2026-11-03", "hour_type": "overtime", "hours": 2.5, "ordinary_day": "yes", "day_fraction": 1 }
   ]
 }
 ```
 
 - `version` goes up each time the week is locked again. The same version sent again is answered from the record (`replayed: true`). The same version with different hours is refused (`VERSION_CONFLICT`), and so is an older version (`STALE_VERSION`).
 - One line per worker, date and hour type. Hours are above 0, at most 24 a day per worker, and have at most two decimals. The period is at most 31 days, and every `work_date` falls inside it.
+- `ordinary_day` and `day_fraction` may be left out (unsaid). `ordinary_day` is `yes`, `saturday`, `part_time` or `unknown`: whether the date is one of the worker's ordinary working days, read from the company schedule when the week was locked (weekdays only, per the owner's ruling of 23 Dec), never inferred from attendance. `day_fraction` is 0 to 1: 1 is a full approved day (a person approved it, or the scheduled hours were reached). Both matter only on a `public_holiday_off` line and on a day-paid worker's `ordinary` line.
 - The first time a worker matches, `payroll_code` must equal the IsaFlow employee number, and the link between `worker_ref` and that employee is stored. Later pushes follow the link: a changed `payroll_code` does not move or hold the worker. A link that was stored and is gone is not matched again by code.
 - When both sides have an ID number, the two must match, at every push.
 - Lines dated after the employee's last working day (end date) are held; lines up to and including it are sent.
@@ -38,21 +39,22 @@ The token reaches only its own company. A body naming another company is refused
 
 | `hour_type` | On the pay run |
 |---|---|
-| `ordinary` | Basic Salary hours (hourly staff only; a monthly salary is unchanged) |
+| `ordinary` | Hourly staff: Basic Salary hours. Day-paid staff: one day, only when `ordinary_day` is `yes` and `day_fraction` is 1; anything else is held, never pro rata. A monthly salary is unchanged |
+| `public_holiday_off` | A public holiday not worked; `hours` is the scheduled hours. Hourly: those hours at 1x. Day-paid: one day. Monthly: nothing more, the salary pays it. Hourly and day-paid lines are held unless `ordinary_day` is `yes` |
 | `overtime` | Overtime at 1.5x |
 | `public_holiday` | Hours worked on a public holiday: overtime at 2x |
 | `sunday` | Overtime at 1.5x if the employee is marked "Ordinarily works on Sundays", otherwise 2x |
 | `unpaid` | Hourly staff: recorded only (FibreFlow already sends 0 ordinary hours for the day). Monthly staff: the line is held |
 | `leave`, `sick` | The line is held: enter the leave in IsaFlow. The worker's other hours are sent |
 
-Any other type, including `night` and `public_holiday_off`, refuses the whole push with `UNKNOWN_HOUR_TYPE`.
+Any other type, `night` included, refuses the whole push with `UNKNOWN_HOUR_TYPE`.
 
 ## Answers
 
 `200` returns `{ pushId, lockId, version, replayed, sent, held, workers: [{ workerRef, workerName, payrollCode, employeeId, employeeNumber, status: "sent" | "held", reason, heldLines: [{ workDate, hourType, hours, reason }] }] }`.
 
-- `held`: nothing of this worker's is on the run from this push; `reason` says why. When every line was held on its own, `heldLines` lists them; otherwise it is empty. A worker is held whole when they cannot be matched, two workers reach one employee, they are paid by the day, the pay run no longer includes them or their final pay is out, or the run refused the change (a hand edit).
-- When a held worker had hours on the draft run from an earlier version, they come off and `reason` ends with the number: `8.00 hours from the previous push were removed; enter them by hand or fix the link.` A run past draft refuses the whole push instead.
+- `held`: nothing of this worker's is on the run from this push; `reason` says why. When every line was held on its own, `heldLines` lists them; otherwise it is empty. A worker is held whole when they cannot be matched, two workers reach one employee, the pay run no longer includes them or their final pay is out, or the run refused the change (a hand edit).
+- When a held worker had hours on the draft run from an earlier version, they come off and `reason` ends with the number (hours, days or both): `8.00 hours from the previous push were removed; enter them by hand or fix the link.` A run past draft refuses the whole push instead.
 - `sent`: the worker's hours were written, except the lines in `heldLines`, which are entered by hand. `sent` and `held` count workers, not lines.
 
 The draft run shows held workers and held lines in a banner.
