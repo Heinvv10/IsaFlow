@@ -35,8 +35,11 @@ export async function assertCasualRoomForNewLoan(companyId: string, employeeId: 
   const owed = Number(rows[0]?.total ?? 0);
   if (cents(owed) + cents(principal) <= cents(CASUAL_LOAN_LIMIT)) return;
   throw new LoanExemptionRefusedError(
-    `A casual loan is exempt only while the employee owes no more than ${formatMoney(CASUAL_LOAN_LIMIT)} on such loans. `
-    + `${formatMoney(owed)} is still owed, so this loan of ${formatMoney(principal)} is too much.`,
+    cents(owed) === 0
+      ? `A casual loan is exempt only up to ${formatMoney(CASUAL_LOAN_LIMIT)} owed at any time. `
+        + `This loan of ${formatMoney(principal)} is more than that.`
+      : `A casual loan is exempt only while the employee owes no more than ${formatMoney(CASUAL_LOAN_LIMIT)} on such loans. `
+        + `${formatMoney(owed)} is still owed, so this loan of ${formatMoney(principal)} is too much.`,
   );
 }
 
