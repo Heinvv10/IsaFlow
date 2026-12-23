@@ -72,6 +72,17 @@ describe('target address', () => {
     expect(pentestBaseUrl(['--base-url', url], {})).toBe(origin);
   });
 
+  it.each([
+    ['/fixture', /has the path "\/fixture"/], ['/fixture/', /has the path/], ['//', /has the path/], ['/fixture?x=1', /has the path/],
+    ['?x=1', /query string or fragment/], ['/?x=1', /query string or fragment/], ['/?', /query string or fragment/],
+    ['#top', /query string or fragment/], ['/#top', /query string or fragment/], ['/#', /query string or fragment/],
+  ])('refuses a target ending in %j instead of dropping it', (suffix, why) => {
+    const url = `${DEFAULT}${suffix}`;
+    expect(() => walkthroughBaseUrl({ QA_BASE_URL: url })).toThrow(why);
+    expect(() => pentestBaseUrl([], { PENTEST_BASE_URL: url })).toThrow(why);
+    expect(() => pentestBaseUrl(['--base-url', url], {})).toThrow(why);
+  });
+
   it('defaults to the dev server', () => {
     expect(walkthroughBaseUrl({})).toBe(DEFAULT);
     expect(pentestBaseUrl([], {})).toBe(DEFAULT);

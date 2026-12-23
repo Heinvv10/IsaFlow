@@ -26,7 +26,7 @@ import {
   journeyPaymentValidation, journeyApprovalsFilter,
 } from './qa-http/journeys';
 import { writeHttpReports } from './qa-http/report';
-import { assertDevOrCiBaseUrl, assertDevServer, DEFAULT_DEV_BASE_URL } from '../tests/e2e/helpers/devTarget';
+import { assertDevOrCiOrigin, assertDevServer, DEFAULT_DEV_BASE_URL } from '../tests/e2e/helpers/devTarget';
 
 function requireEnv(name: string): string {
   const v = process.env[name];
@@ -37,9 +37,9 @@ function requireEnv(name: string): string {
   return v;
 }
 
-/** The origin (no trailing slash) of the dev server to walk through. Throws for anything else. */
+/** The origin (no trailing slash) of the dev server to walk through. Throws for anything else, and for a path, query or fragment. */
 export function walkthroughBaseUrl(env: Record<string, string | undefined> = process.env): string {
-  return new URL(assertDevOrCiBaseUrl(env.QA_BASE_URL ?? DEFAULT_DEV_BASE_URL, 'QA_BASE_URL')).origin;
+  return assertDevOrCiOrigin(env.QA_BASE_URL ?? DEFAULT_DEV_BASE_URL, 'QA_BASE_URL');
 }
 
 export async function main(): Promise<void> {

@@ -81,6 +81,20 @@ export function assertDevOrCiBaseUrl(raw: string | undefined, what = 'base URL')
   return raw;
 }
 
+/**
+ * For a script that appends its own `/api/...` paths. A path, query or fragment is refused, not dropped: dropping it would
+ * send the script's writes to a different application than the one named.
+ * @returns the origin, without a trailing slash.
+ */
+export function assertDevOrCiOrigin(raw: string | undefined, what = 'base URL'): string {
+  const checked = assertDevOrCiBaseUrl(raw, what);
+  const url = new URL(checked);
+  if (url.pathname !== '/') throw new DevTargetError(what, `has the path "${url.pathname}"; name the server only, e.g. ${url.origin}`);
+  // Judged on the raw text: URL reports a bare "?" or "#" as empty.
+  if (/[?#]/.test(checked)) throw new DevTargetError(what, `has a query string or fragment; name the server only, e.g. ${url.origin}`);
+  return url.origin;
+}
+
 /** @returns `raw` when it is dev's isaflow_dev, or (GITHUB_ACTIONS=true) a loopback isaflow_golden. */
 export function assertDevOrCiDatabaseUrl(raw: string | undefined, env: Env, what = 'DATABASE_URL'): string {
   // The message never echoes the url: it carries a password.
