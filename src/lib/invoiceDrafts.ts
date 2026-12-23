@@ -86,6 +86,27 @@ export function removeInvoiceDraft(key: string): boolean {
   }
 }
 
+/** One mark per create sent and not yet answered, under its draft's key, so a clear removes them too. */
+export const sentCreatePrefix = (draftKey: string): string => `${draftKey}:sent:`;
+export interface SentCreate { id: string; sentAt: number }
+
+export function readSentCreates(draftKey: string): SentCreate[] {
+  if (typeof window === 'undefined') return [];
+  const prefix = sentCreatePrefix(draftKey);
+  const found: SentCreate[] = [];
+  try {
+    for (let i = 0; i < window.localStorage.length; i++) {
+      const k = window.localStorage.key(i);
+      if (!k?.startsWith(prefix)) continue;
+      const mark = readInvoiceDraft(k, (v): v is true => v === true);
+      if (mark) found.push({ id: k.slice(prefix.length), sentAt: mark.savedAt });
+    }
+  } catch {
+    return found; // unreadable storage: what was read so far
+  }
+  return found;
+}
+
 /** Every invoice draft on this device, whoever's: on sign-out and on a company switch. */
 export function clearInvoiceDrafts(): boolean {
   if (typeof window === 'undefined') return true;

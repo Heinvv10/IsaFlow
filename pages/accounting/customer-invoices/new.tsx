@@ -31,7 +31,7 @@ import { createBody } from '@/components/accounting/customer-invoices/newInvoice
 import { InvoicePdfPreview } from '@/components/accounting/customer-invoices/InvoicePdfPreview';
 import { useInvoiceDraftOwner, type LocalDraftData } from '@/components/accounting/customer-invoices/useLocalInvoiceDraft';
 import { InvoiceAutosaveStatus } from '@/components/accounting/customer-invoices/InvoiceAutosaveStatus';
-import { InvoiceActionBar, KeptDraftOffer, NewInvoiceActions } from '@/components/accounting/customer-invoices/NewInvoiceParts';
+import { InvoiceActionBar, KeptDraftOffer, NewInvoiceActions, UnansweredCreateNotice } from '@/components/accounting/customer-invoices/NewInvoiceParts';
 import { stashApproveRefusal, useApproveAndEmail, type SavedInvoice } from '@/components/accounting/customer-invoices/useApproveAndEmail';
 import { useScannedClientMatch } from '@/components/accounting/customer-invoices/useScannedClientMatch';
 
@@ -134,15 +134,21 @@ export default function NewCustomerInvoicePage() {
     if (doneNow.current) return null;
     if ('problem' in built) { setError(built.problem); return null; }
     setError('');
+    const sent = draft.sending();
+    let answered = false; // the app's own answer: created or refused
     try {
       const res = await apiFetch('/api/accounting/customer-invoices-create', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(built.body) });
+      // A dropped connection, a gateway's page or a failed COMMIT leaves it unknown whether the invoice was created.
+      answered = !res.ok && await res.clone().json().then((j: { success?: boolean; code?: string }) => j.success === false && j.code !== 'COMMIT_FAILED', () => false);
       await assertOk(res, 'Could not create the invoice - try again');
       const json = await res.json() as { data?: { id?: string; invoiceNumber?: string; shownDigest?: string }; id?: string; invoiceNumber?: string; shownDigest?: string };
       const d = json.data || json;
       if (!d.id) throw new ApiEnvelopeError('The invoice could not be opened - check the invoice list before creating it again');
+      answered = true;
       draft.clear();
       return { id: d.id, invoiceNumber: d.invoiceNumber ?? '', approvalContentDigest: d.shownDigest };
-    } catch (e) { setError(apiErrorMessage(e, 'Could not create the invoice - try again')); return null; }
+      // Unknown outcome: the notice by the Create button says so, and no "try again" here.
+    } catch (e) { if (answered || e instanceof ApiEnvelopeError) setError(apiErrorMessage(e, 'Could not create the invoice - try again')); return null; } finally { sent.settle(answered); }
   };
 
   const resetForm = () => {
@@ -247,7 +253,7 @@ export default function NewCustomerInvoicePage() {
               <InvoicePdfPreview unsaved={'body' in built ? { body: built.body } : { problem: built.problem }} />
           </div>
         </div>
-        <InvoiceActionBar status={<>
+        <InvoiceActionBar notice={draft.unanswered.length > 0 && <UnansweredCreateNotice sent={draft.unanswered} onDismiss={draft.dismissUnanswered} />} status={<>
           <InvoiceAutosaveStatus where="device" state={draft.state} savedAt={draft.savedAt} error={draft.error} />
           {scanLookup !== null && <span role="status" className="text-slate-600 dark:text-slate-400">Finding the scanned customer…</span>}
           <span className="text-slate-600 dark:text-slate-400">Create saves a draft. Approve &amp; email opens the email form; nothing is sent until you click Send.</span>
