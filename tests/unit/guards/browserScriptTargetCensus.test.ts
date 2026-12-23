@@ -14,7 +14,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import ts from 'typescript';
 import { describe, expect, it } from 'vitest';
-import { assertDevOrCiBaseUrl } from '../../e2e/helpers/devTarget';
+import { PRODUCTION_PORTS, assertDevOrCiBaseUrl } from '../../e2e/helpers/devTarget';
 
 const ROOT = path.resolve(__dirname, '../../..');
 const BROWSER_MODULE = /^(?:playwright|playwright-core|@playwright\/test|puppeteer|puppeteer-core)$/;
@@ -143,13 +143,46 @@ export function productionTargets(src: string): string[] {
   });
 }
 
+/**
+ * An app-host `/admin` page: the middleware redirects it to NEXT_PUBLIC_ADMIN_URL, by default production's admin host, so
+ * a guarded base URL does not keep it on dev. Open it on the mapped admin host (MAPS_ADMIN_HOST). `/api/admin` stays put.
+ */
+export function adminPagePaths(src: string): string[] {
+  return nodes(parse(src)).flatMap((n) => ((ts.isStringLiteralLike(n) || ts.isTemplateHead(n) || ts.isTemplateMiddleOrTemplateTail(n))
+    && /^(?:https?:\/\/[^/]+)?\/admin(?![\w-])/i.test(n.text) ? [n.text] : []));
+}
+
+/**
+ * Every production address in shell or Python code: an isaflow.co.za URL, or this machine on a production port, with or
+ * without the scheme (a URL without a port is port 80 or 443). A port that is a variable or a pattern settles nothing.
+ */
+export function productionTargetsInText(src: string): string[] {
+  const code = src.split('\n').filter((l) => !/^\s*#/.test(l)).join('\n');
+  const hosts = code.match(/https?:\/\/(?:[\w-]+\.)*isaflow\.co\.za/gi) ?? [];
+  const local = [...code.matchAll(/(?<![\w.-])(https?:\/\/)?(?:localhost|127\.0\.0\.1|0\.0\.0\.0|\[::1\])(?::(\d+)(?![\d$[{])|(?![\w.:$[{-]))/gi)]
+    .filter(([, scheme, port]) => (port ? PRODUCTION_PORTS.includes(Number(port)) : !!scheme)).map(([url]) => url);
+  return [...hosts, ...local];
+}
+
+/**
+ * Shell and Python browser scripts that name a production port on purpose, with every address they may name.
+ * verify-deploy.sh is the post-deploy verification: its job is to test the colour under deploy, and it refuses one that
+ * VERIFY_COLOUR_PORT and VERIFY_DEPLOY_RUN do not name. nginx's :3101 is not excused.
+ */
+const VERIFIES_A_COLOUR: Record<string, readonly string[]> = {
+  'scripts/verify-deploy.sh': ['http://localhost:3111', 'http://localhost:3112'],
+};
+
 /** Scripts whose browser goes to another company's site, never to IsaFlow. */
 const EXTERNAL: Record<string, RegExp> = {
   'scripts/xero-explore.mjs': /^https:\/\/(?:login|go)\.xero\.com\//,
   'scripts/xero-explore-deep.mjs': /^https:\/\/(?:login|go)\.xero\.com\//,
 };
-/** Maps the admin host name onto the guarded dev server (ADMIN_LAUNCH_ARGS), so the name never reaches production. */
-const MAPS_ADMIN_HOST = 'scripts/acceptance/entity-onboarding-admin.ts';
+/** Map the admin host name onto the guarded dev server (ADMIN_LAUNCH_ARGS), so the name never reaches production. */
+const MAPS_ADMIN_HOST: Record<string, string> = {
+  'scripts/acceptance/entity-onboarding-admin.ts': '[`--host-resolver-rules=MAP admin.isaflow.co.za ${BASE_URL.hostname}:${BASE_URL.port',
+  'scripts/qa-new-features-3200.ts': '[`--host-resolver-rules=MAP admin.isaflow.co.za ${new URL(BASE).host}`]',
+};
 
 const all = scriptFiles();
 const uses = new Map(all.filter((f) => /\.[cm]?[jt]sx?$/.test(f)).flatMap((f) => {
@@ -164,14 +197,14 @@ describe('browser script target census', () => {
   it('sees the browser scripts (sanity)', () => {
     expect(launchers).toContain('scripts/market-readiness-ui-audit.mjs');
     expect(launchers).toContain('scripts/acceptance/entity-onboarding-support.ts');
-    expect(browserFiles).toContain(MAPS_ADMIN_HOST);
+    expect(browserFiles).toEqual(expect.arrayContaining(Object.keys(MAPS_ADMIN_HOST)));
   });
 
   it.each(launchers.filter((f) => !EXTERNAL[f]))('%s takes its target through the dev-target guard', (f) => {
     expect(takesGuardedTarget(read(f)), `${f}: const BASE_URL = assertDevOrCiBaseUrl(...) from tests/e2e/helpers/devTarget`).toBe(true);
   });
 
-  it.each(browserFiles.filter((f) => f !== MAPS_ADMIN_HOST))('%s names no production address', (f) => {
+  it.each(browserFiles.filter((f) => !MAPS_ADMIN_HOST[f]))('%s names no production address', (f) => {
     expect(productionTargets(read(f))).toEqual([]);
   });
 
@@ -185,21 +218,48 @@ describe('browser script target census', () => {
     expect(urls.filter((u) => !site.test(u))).toEqual([]);
   });
 
-  it('the acceptance admin run maps the admin host onto the guarded server', () => {
-    const src = read(MAPS_ADMIN_HOST);
-    expect(src).toContain('`--host-resolver-rules=MAP admin.isaflow.co.za ${BASE_URL.hostname}:${BASE_URL.port');
+  it.each(browserFiles)('%s opens no /admin page on the app host', (f) => {
+    expect(adminPagePaths(read(f))).toEqual([]);
+  });
+
+  it.each(Object.entries(MAPS_ADMIN_HOST))('%s maps the admin host onto the guarded server', (f, mapping) => {
+    const src = read(f);
+    expect(src).toContain(`const ADMIN_LAUNCH_ARGS = ${mapping}`);
     expect(productionTargets(src)).toEqual(['http://admin.isaflow.co.za']);
   });
 
-  it('no shell or Python script that starts a browser names a production URL', () => {
+  it('no shell or Python script that starts a browser names a production address', () => {
     const code = (f: string): string => read(f).split('\n').filter((l) => !/^\s*#/.test(l)).join('\n');
     const others = all.filter((f) => /\.(?:sh|py)$/.test(f) && /playwright|puppeteer|chromium|google-chrome|selenium/i.test(code(f)));
     expect(others).toContain('scripts/verify-deploy.sh');
-    expect(others.filter((f) => /https?:\/\/(?:[\w-]+\.)*isaflow\.co\.za/i.test(code(f)))).toEqual([]);
+    for (const f of others) expect([...new Set(productionTargetsInText(read(f)))].sort(), f).toEqual(VERIFIES_A_COLOUR[f] ?? []);
   });
 
   it('the feature QA script asks the server for its database before it launches or logs in', () => {
     expect(read('scripts/qa-new-features-3200.ts')).toMatch(/\n\(async \(\) => \{\n {2}await assertDevServer\(BASE\);\n/);
+  });
+
+  it('the feature QA script launches with the admin mapping and stops when a page leaves the dev server', () => {
+    const src = read('scripts/qa-new-features-3200.ts');
+    expect(src).toMatch(/chromium\.launch\(\{[^}]*\.\.\.ADMIN_LAUNCH_ARGS\]/);
+    expect(src).toMatch(/const url = page\.url\(\);\n {2}stopUnlessOnDevServer\(url\);/);
+    const watch = src.indexOf("opened.on('framenavigated', (frame) => { if (frame === opened.mainFrame()) stopUnlessOnDevServer(frame.url()); });");
+    expect(watch).toBeGreaterThan(0);
+    expect(watch).toBeLessThan(src.indexOf('context.newPage()'));
+  });
+
+  // The script's own function, run: the check above only sees that it is called.
+  it.each([
+    ['http://localhost:3200/accounting', false], ['http://admin.isaflow.co.za/companies', false], ['about:blank', false],
+    ['chrome-error://chromewebdata/', false], ['https://admin.isaflow.co.za/companies', true], ['https://app.isaflow.co.za/', true],
+    ['http://localhost:3101/', true], ['http://localhost:3201/', true],
+  ])('the feature QA script on %s: stops = %s', (url, stops) => {
+    const fn = /function stopUnlessOnDevServer\([\s\S]*?\n\}\n/.exec(read('scripts/qa-new-features-3200.ts'))?.[0] ?? '';
+    const exits: number[] = [];
+    const js = ts.transpile(fn, { target: ts.ScriptTarget.ES2020 });
+    new Function('BASE', 'ADMIN_HOST', 'console', 'process', 'url', `${js}\nstopUnlessOnDevServer(url);`)(
+      'http://localhost:3200', 'http://admin.isaflow.co.za', { error: () => undefined }, { exit: (code: number) => exits.push(code) }, url);
+    expect(exits).toEqual(stops ? [1] : []);
   });
 
   it('the UI audit asks the server for its database before it launches or logs in', () => {
@@ -245,6 +305,24 @@ describe('the rules', () => {
     ]) expect(productionTargets(`await page.goto(\`${template}\`);`), template).toEqual([head]);
     for (const template of ['http://localhost:3200/${p}', 'http://localhost:3200${p}', 'http://localhost:${port}/x', 'http://localhost:3${n}/x',
       'http://localhost${suffix}', 'http://localhost.example/${p}']) expect(productionTargets(`await page.goto(\`${template}\`);`), template).toEqual([]);
+  });
+
+  it('find an /admin page on the app host, and leave the admin API alone', () => {
+    for (const path of ["'/admin'", "'/admin/companies'", '`${BASE}/admin/users`', "'http://localhost:3200/admin?x=1'"]) {
+      expect(adminPagePaths(`await page.goto(${path});`), path).toHaveLength(1);
+    }
+    expect(adminPagePaths("f('/api/admin/users', '/administration', '/accounting', 'Navigate to /admin');")).toEqual([]);
+  });
+
+  it('find a production address in shell and Python, and leave dev and dynamic ports alone', () => {
+    for (const url of ['http://localhost:3101', 'http://127.0.0.1:3111', 'http://localhost:3112', 'localhost:3101', 'http://localhost',
+      'https://127.0.0.1', 'http://[::1]:3111', 'http://0.0.0.0:80', 'https://app.isaflow.co.za']) {
+      for (const src of [`chromium --headless "${url}"`, `page.goto(f"${url}/{path}")`, `URL=${url}`]) expect(productionTargetsInText(src), src).toEqual([url]);
+    }
+    for (const src of ['chromium http://localhost:3200/x', 'curl http://127.0.0.1:$PORT/x', 'http://localhost:${PORT}', 'f"http://localhost:{port}/x"',
+      'http://localhost:3[2-7][0-9][0-9])', 'http://localhost:31110', 'psql -h 127.0.0.1 -p 5432', '# chromium http://localhost:3101']) {
+      expect(productionTargetsInText(src), src).toEqual([]);
+    }
   });
 
   describe('for a saved session', () => {
