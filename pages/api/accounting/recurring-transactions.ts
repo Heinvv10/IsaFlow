@@ -134,7 +134,7 @@ async function handler(req: AuthenticatedNextApiRequest, res: NextApiResponse) {
     if (!stored) return apiResponse.notFound(res, 'Recurring template');
     delete updates.entityType; // never changed by the update (the service ignores it); not trusted either
     // Any edit of a template that will post (stored type; the body's autoPost, else the stored one), but a pause.
-    const pausing = Object.keys(updates).length === 1 && updates.isActive === false;
+    const pausing = Object.keys(updates).filter((k) => k !== 'version').length === 1 && updates.isActive === false;
     const refused = pausing ? null : await autoPostRefusal(companyId, req.user.id, stored.type, updates.autoPost ?? stored.autoPost);
     if (refused) return apiResponse.forbidden(res, refused);
     try {

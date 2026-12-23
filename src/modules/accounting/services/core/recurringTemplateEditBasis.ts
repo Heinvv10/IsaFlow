@@ -5,8 +5,9 @@
  *
  *   version    the template's `version`, moved by every change of the row, a run included: an edit naming an older one
  *              would restore what was loaded then: RECURRING_TEMPLATE_EDIT_CONFLICT. An edit with no version, from a page
- *              loaded before this release or an API caller: RECURRING_TEMPLATE_PAGE_OUTDATED. Only a pause or a resume
- *              (isActive alone) needs none.
+ *              loaded before this release or an API caller: RECURRING_TEMPLATE_PAGE_OUTDATED.
+ *   isActive   alone, a pause or a resume, is never refused on version, sent or not: it sends no figure back, and a run since
+ *              the list was loaded must not stop someone stopping the billing.
  *   anchorDay  a chosen day of the month must be one the resulting template can have.
  */
 import { sql } from '@/lib/neon';
@@ -32,10 +33,11 @@ export interface TemplateEditBasis {
 }
 
 export async function assertTemplateEditBasis(companyId: string, id: string, updates: TemplateEditBasis): Promise<void> {
+  const pauseOrResume = Object.entries(updates).every(([k, v]) => k === 'isActive' || k === 'version' || v === undefined);
+  if (pauseOrResume) return;
+
   const version = updates.version ?? null;
   if (version === null) {
-    const pauseOrResume = Object.entries(updates).every(([k, v]) => k === 'isActive' || k === 'version' || v === undefined);
-    if (pauseOrResume) return;
     throw new RecurringTemplateEditConflict('RECURRING_TEMPLATE_PAGE_OUTDATED',
       'Nothing was saved: this edit does not say which version of the template it changes. Reload the page (or read the '
       + 'template again) to see its next run date, then make your change again. Copy anything you typed first.');

@@ -170,11 +170,11 @@ describe('recurring-transaction autoPost of a journal', () => {
   it("renaming a journal template (the minted journal's description) makes the editor an author", async () => {
     const f = await fixture();
     const id = crypto.randomUUID();
-    await pool.query(
+    const { rows: [{ version }] } = await pool.query(
       `INSERT INTO recurring_transaction_templates(id,company_id,name,entity_type,template_data,frequency,next_run_date,auto_post,created_by,content_authors)
-       VALUES($1,$2,'R035 JE name','journal_entry',$3,'monthly',CURRENT_DATE,true,$4::TEXT,ARRAY[$4::UUID])`,
+       VALUES($1,$2,'R035 JE name','journal_entry',$3,'monthly',CURRENT_DATE,true,$4::TEXT,ARRAY[$4::UUID]) RETURNING version`,
       [id, f.c, JSON.stringify({ lines: lines(f, 1500) }), u.a]);
-    const put = await callRoute(recurringTransactions, tokens[u.c]!, f.c, 'PUT', { id, name: 'R035 JE name - C wording' },
+    const put = await callRoute(recurringTransactions, tokens[u.c]!, f.c, 'PUT', { id, version, name: 'R035 JE name - C wording' },
       '/api/accounting/recurring-transactions');
     expect(put.state.statusCode, JSON.stringify(put.state.body)).toBe(200);
     const { entityId } = dataOf<{ entityId: string }>(await execute(f.c, id));
