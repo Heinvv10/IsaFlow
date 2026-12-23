@@ -152,6 +152,12 @@ export async function repointDocumentRows(
        AND resolved_gl_account_id = ${sourceId}::UUID
     RETURNING id
   `);
+  // Both UPDATEs below lock in scan order; a receipt, an item merge and an item import lock items in id order. Take them all that way first.
+  await sql`
+    SELECT id FROM items
+     WHERE company_id = ${companyId}::UUID AND (sales_account_id = ${sourceId}::UUID OR purchases_account_id = ${sourceId}::UUID)
+     ORDER BY id FOR NO KEY UPDATE
+  `;
   const itemSalesAccounts = ids(await sql`
     UPDATE items SET sales_account_id = ${targetId}::UUID, updated_at = NOW()
      WHERE company_id = ${companyId}::UUID AND sales_account_id = ${sourceId}::UUID

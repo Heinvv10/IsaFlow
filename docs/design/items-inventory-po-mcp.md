@@ -118,7 +118,7 @@ behaves exactly as before.
 1. A tracked item's stock is the signed sum of its `stock_movements` rows. `items.current_qty` is a cache of that sum, written only by
    the stock ledger service in the same transaction. The items API no longer writes `current_qty` for a tracked item.
 2. `stock_movements` accepts a row with `item_id` and no `product_id`. An item row must have `company_id`, `movement_date` and
-   `warehouse_id`. Legacy product rows are untouched. Item rows are append-only: a correction is a reversing row.
+   `warehouse_id`. Legacy product rows are untouched. Item rows are append-only: a correction is a reversing row, of the opposite type.
 3. C1 records no cost on item rows (NULL, never 0). Perpetual mode starts from an opening stock import at its cutover date, so it
    never needs a cost for an earlier quantity.
 4. A receipt writes one `grn` movement for each line whose PO line names a tracked item, for the quantity received, dated the received
@@ -136,7 +136,19 @@ behaves exactly as before.
    with an invoice naming B then A. `FOR NO KEY UPDATE` still makes two stock writers of one item wait for each other. To keep it,
    the ledger's own UPDATE of `items` names no key column, and `items` has no `BEFORE UPDATE` row trigger.
 9. Each company has its own warehouses. The seeded rows with no company are never used or returned. A company's default warehouse is
-   created the first time one is needed.
+   created the first time one is needed. An inactive default (or an inactive `MAIN` that would become it) receives nothing: refused.
+10. Stock is never put on a deleted item, and a tracked item with stock is not deleted. Cancelling a receipt still works if its item was
+   deleted since. A tracked item is not merged into an untracked one. A Sage re-import does not change whether an item is tracked.
+
+**What the database holds and what only the service does.** The database (migration 1069) holds: one company per row, append-only rows,
+one reversal per movement with the same item, warehouse and quantity and the opposite type, no future date, no negative
+`items.current_qty`, and no cancelled receipt with stock still on hand. Only the ledger service holds: the balance per warehouse and per
+day, the existence of the source document, and the state of the item and warehouse.
+
+**After a code-only rollback to a release before 1069.** That release cannot cancel a receipt that moved stock (its user reads "Goods
+received note not found"; nothing is written; cancel it on the new code). A receipt it takes writes NO stock movement and nothing refuses
+it. Once the new code is back, find those receipts with the query in the header of migration 1069, cancel each and receive the goods
+again. A receipt on a live bill needs the bill cancelled first.
 
 **C1 slices:** (1) migration, ledger service, receipt and cancel; (2) stock documents service and MCP tools; (3) screens and reports.
 

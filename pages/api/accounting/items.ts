@@ -200,7 +200,12 @@ async function handler(req: CompanyAuthedRequest, res: NextApiResponse) {
     const exists = await itemExists(companyId, id);
     if (!exists) return apiResponse.notFound(res, 'Item', id);
 
-    await softDeleteItem(companyId, id);
+    try {
+      await softDeleteItem(companyId, id);
+    } catch (err) {
+      if (err instanceof ItemStockRefusal) return apiResponse.validationError(res, { [err.field]: err.message });
+      throw err;
+    }
     return apiResponse.success(res, { id, deleted: true });
   }
 

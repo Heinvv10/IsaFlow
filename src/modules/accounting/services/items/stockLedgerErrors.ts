@@ -1,5 +1,8 @@
-/** Why a stock movement was refused. `insufficient_stock`: an item's balance in a warehouse would fall below zero on `date`. */
-export type StockRefusalCode = 'insufficient_stock' | 'future_stock_date' | 'warehouse_not_found';
+/**
+ * Why a stock movement was refused. `insufficient_stock`: an item's balance in a warehouse would fall below zero on `date`.
+ * `item_deleted`: a tracked item was soft-deleted. `default_warehouse_inactive`: none was named and the default is inactive.
+ */
+export type StockRefusalCode = 'insufficient_stock' | 'future_stock_date' | 'warehouse_not_found' | 'item_deleted' | 'default_warehouse_inactive';
 
 /** One item and warehouse that would go negative: the first day it would, and the balance it would then have (a decimal string). */
 export interface StockShortfall {

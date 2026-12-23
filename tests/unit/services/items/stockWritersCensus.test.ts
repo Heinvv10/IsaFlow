@@ -6,6 +6,7 @@
  */
 import { describe, expect, it } from 'vitest';
 import { sourceFiles } from '../../helpers/sourceCensus';
+import { REVERSAL_OF } from '@/modules/accounting/services/items/stockLedgerService';
 import { INBOUND_MOVEMENT_TYPES, NON_DELTA_MOVEMENT_TYPES, OUTBOUND_MOVEMENT_TYPES } from '@/modules/accounting/services/items/stockValuationService';
 
 const INSERT = /INSERT\s+INTO\s+(?:public\.)?(stock_movements|stock_levels)\s*\(([^)]*)\)/gi;
@@ -29,6 +30,17 @@ describe('the database\'s own sum (items_current_qty_is_stock)', () => {
     const signed = (then: string) => newest.text.match(new RegExp(`WHEN sm\\.movement_type IN \\(([^)]*)\\) THEN ${then}sm\\.quantity`))![1]!.match(/[a-z_]+/g)!.sort();
     expect(signed('')).toEqual([...INBOUND_MOVEMENT_TYPES].sort());
     expect(signed('-')).toEqual([...OUTBOUND_MOVEMENT_TYPES].sort());
+  });
+});
+
+describe('the database\'s own reversal types (stock_movements.reverses_movement_type)', () => {
+  it('are REVERSAL_OF turned round', () => {
+    const newest = sourceFiles().filter((f) => f.file.startsWith('scripts/migrations/sql/') && f.text.includes('reverses_movement_type TEXT GENERATED ALWAYS AS'))
+      .sort((a, b) => a.file.localeCompare(b.file, 'en', { numeric: true })).at(-1)!;
+    const column = newest.text.match(/reverses_movement_type TEXT GENERATED ALWAYS AS \(([\s\S]*?)\) STORED/)![1]!;
+    const pairs = [...column.matchAll(/WHEN '([a-z_]+)' THEN '([a-z_]+)'/g)].map((m) => [m[2], m[1]]);
+    expect(Object.fromEntries(pairs)).toEqual(REVERSAL_OF);
+    expect(pairs).toHaveLength(Object.keys(REVERSAL_OF).length);
   });
 });
 

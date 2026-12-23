@@ -63,12 +63,16 @@ are in `items-inventory-po-mcp.md`, "Phase C ruling and split".
 
 - Create writes one `grn` movement per such line for the quantity received (a line with everything rejected writes none), dated the
   received date, in `warehouse_id` or the company's default warehouse. It refuses a future received date (`future_stock_date`) and a
-  warehouse that is not an active one of this company (`warehouse_not_found`, judged even when no line is tracked).
+  warehouse that is not an active one of this company (`warehouse_not_found`, judged even when no line is tracked), a tracked item that
+  has been deleted (`item_deleted`: restore it first), and an inactive default warehouse when none is named (`default_warehouse_inactive`).
 - Cancel writes one reversing movement for each movement the note wrote, on the original's date. It refuses (`insufficient_stock`, with the
   items, days and balances) when that would take an item below zero in that warehouse on that day or a later one. Stock received
   later does not help: what was issued before it came out of this receipt. A note taken before its items were tracked reverses none.
 - Dry runs run the same code and roll it back, so they refuse the same things.
-- Named limit: after a code-only rollback to a release before 1069, a cancel does not reverse the note's movements.
+- `goods_received_note_cancel` refuses (`stock_not_reversed`, after every other refusal) while a movement of the note is not reversed, so
+  the service writes the reversal first, in the same savepoint. After a code-only rollback the previous release therefore cannot cancel a
+  note that moved stock: it answers "Goods received note not found" and writes nothing.
+- Named limit: a receipt TAKEN by that release writes no movement. The repair is in `items-inventory-po-mcp.md`, "Phase C ruling and split".
 
 ## Lock order
 

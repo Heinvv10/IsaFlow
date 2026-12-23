@@ -23,7 +23,9 @@
  *
  * Stock (Phase C1): the movements the receipt wrote for tracked items are reversed with it, dated as they were. A cancel that would
  * leave an item below zero on that day or a later one (its stock has since been issued) is refused: insufficient_stock, naming the
- * items. A receipt taken before its items were tracked wrote no movement, so its cancel reverses none.
+ * items. A receipt taken before its items were tracked wrote no movement, so its cancel reverses none. The reversal is written BEFORE
+ * the function is called, because the function refuses a note whose movements are not reversed (`stock_not_reversed`, migration 1069:
+ * the previous release does not reverse them); the savepoint undoes it with any later refusal.
  *
  * Locks: the PO row FOR UPDATE -> its po_items FOR UPDATE -> the items it put into stock FOR NO KEY UPDATE -> (in the function) the note FOR UPDATE, every wait under ONE row-lock
  * budget (5 s, `withRowLockBudget`: PURCHASE_ORDER_LOCK_TIMEOUT for the PO rows, ROW_LOCK_TIMEOUT for the note; typed, retryable,
@@ -170,6 +172,7 @@ export async function cancelGoodsReceived(
     const notOnPo = await itemsNotOnPo(grnId, poId);
     if (notOnPo.length > 0) throw notOnPoRefusal(grnNumber, notOnPo);
     const stock = await prepareCancelStock(companyId, grnId, deadline);
+    if (stock) await writeReceiptStock(stock, grnId, opts.userId);
 
     const done = (await withRowLockBudget(
       async () => (await sql`SELECT outcome, po_status, receipt_status FROM public.goods_received_note_cancel(${grnId}::uuid, ${why})`) as DbRow[],
@@ -183,10 +186,10 @@ export async function cancelGoodsReceived(
     if (outcome === 'po_not_receivable') throw notReceivable(String(done!.po_status));
     if (outcome === 'receipts_disagree') throw await disagreeRefusal(companyId, grnId, poId, grnNumber);
     if (outcome === 'items_not_on_po') throw notOnPoRefusal(grnNumber, await itemsNotOnPo(grnId, poId));
+    if (outcome === 'stock_not_reversed') throw new Error(`goods received note ${grnId}: its stock movements are not all reversed`);
     if (outcome !== 'cancelled') throw new GoodsReceivedError('Goods received note not found', 'not_found');
     const after = String(done!.po_status);
     const receiptStatus = String(done!.receipt_status);
-    if (stock) await writeReceiptStock(stock, grnId, opts.userId);
     const stockReversed = stock?.movements.length ?? 0;
 
     await logAuditOrThrow({

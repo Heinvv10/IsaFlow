@@ -26,8 +26,8 @@ export { StockLedgerError } from './stockLedgerErrors';
 const INBOUND = [...INBOUND_MOVEMENT_TYPES] as string[];
 const OUTBOUND = [...OUTBOUND_MOVEMENT_TYPES] as string[];
 
-/** The type that takes each ledger type back. */
-const REVERSAL_OF: Record<string, string> = {
+/** The type that takes each ledger type back. Migration 1069's `reverses_movement_type` is the same map turned round. */
+export const REVERSAL_OF: Record<string, string> = {
   grn: 'grn_reversal', issue: 'issue_reversal', adjustment_in: 'adjustment_out', adjustment_out: 'adjustment_in',
   transfer_in: 'transfer_out', transfer_out: 'transfer_in',
 };
@@ -60,7 +60,7 @@ export class PreparedStock {
 }
 
 /** An item as its locked row says it is; `id` is the database's spelling. */
-export interface LockedItem { id: string; tracked: boolean; deleted: boolean }
+export interface LockedItem { id: string; code: string; tracked: boolean; deleted: boolean }
 
 /**
  * Lock the company's items among `itemIds` in id order. Answers position by position: the item `itemIds[i]` names, or null when it is
@@ -78,12 +78,16 @@ export async function lockStockItems(
 ): Promise<Array<LockedItem | null>> {
   if (itemIds.length === 0) return [];
   const rows = await withRowLockBudget(async () => (await sql`
-    SELECT id::text AS id, inventory_tracked, deleted_at IS NOT NULL AS deleted, array_positions(${[...itemIds]}::uuid[], id) AS places FROM items
+    SELECT id::text AS id, code, inventory_tracked, deleted_at IS NOT NULL AS deleted, array_positions(${[...itemIds]}::uuid[], id) AS places FROM items
      WHERE company_id = ${companyId}::uuid AND id = ANY(${[...itemIds]}::uuid[]) AND (inventory_tracked OR NOT ${opts.trackedOnly}::boolean)
      ORDER BY id FOR NO KEY UPDATE
   `) as DbRow[], () => new RowLockTimeoutError('A stock item'), { deadline: opts.deadline });
   const locked: Array<LockedItem | null> = itemIds.map(() => null);
-  for (const r of rows) for (const place of r.places as number[]) locked[place - 1] = { id: String(r.id), tracked: r.inventory_tracked === true, deleted: r.deleted === true };
+  for (const r of rows) {
+    for (const place of r.places as number[]) {
+      locked[place - 1] = { id: String(r.id), code: String(r.code), tracked: r.inventory_tracked === true, deleted: r.deleted === true };
+    }
+  }
   return locked;
 }
 
@@ -95,15 +99,26 @@ export async function assertCompanyWarehouse(companyId: string, warehouseId: str
   if (rows.length === 0) throw new StockLedgerError('The warehouse is not an active warehouse of this company', 'warehouse_not_found');
 }
 
-/** The company's default warehouse id, or null when it has none yet. Never a seeded warehouse with no company. */
+const defaultInactive = (code: string) => new StockLedgerError(
+  `The default warehouse (${code}) is inactive: name an active warehouse, or make the default one active again`, 'default_warehouse_inactive');
+
+/**
+ * The company's default warehouse id, or null when it has none yet. Never a seeded warehouse with no company. Refused when the default
+ * is inactive, and when `ensureDefaultWarehouse` would have to adopt an inactive MAIN: here, because this runs before the first write.
+ */
 async function defaultWarehouseId(companyId: string): Promise<string | null> {
-  const row = ((await sql`SELECT id::text AS id FROM warehouses WHERE company_id = ${companyId}::uuid AND is_default`) as DbRow[])[0];
-  return row ? String(row.id) : null;
+  const row = ((await sql`
+    SELECT id::text AS id, code, is_default IS TRUE AS is_default, is_active IS NOT FALSE AS active FROM warehouses
+     WHERE company_id = ${companyId}::uuid AND (is_default OR code = 'MAIN') ORDER BY is_default IS TRUE DESC LIMIT 1
+  `) as DbRow[])[0];
+  if (row && row.active !== true) throw defaultInactive(String(row.code));
+  return row?.is_default === true ? String(row.id) : null;
 }
 
 /**
  * The company's default warehouse, created (code MAIN) the first time one is needed. Race-safe: a second creator waits on the unique
- * (company_id, code) for the first to commit and then gets the same row. A company's own MAIN that is not marked becomes the default.
+ * (company_id, code) for the first to commit and then gets the same row. A company's own MAIN that is not marked becomes the default,
+ * unless it is inactive.
  */
 export async function ensureDefaultWarehouse(companyId: string): Promise<string> {
   const existing = await defaultWarehouseId(companyId);
@@ -111,10 +126,11 @@ export async function ensureDefaultWarehouse(companyId: string): Promise<string>
   const rows = await withRowLockBudget(async () => (await sql`
     INSERT INTO warehouses (company_id, code, name, location_type, is_default)
     VALUES (${companyId}::uuid, 'MAIN', 'Main warehouse', 'warehouse', true)
-    ON CONFLICT (company_id, code) DO UPDATE SET is_default = true
+    ON CONFLICT (company_id, code) DO UPDATE SET is_default = true WHERE warehouses.is_active IS NOT FALSE
     RETURNING id::text AS id
   `) as DbRow[], () => new RowLockTimeoutError('The default warehouse'));
-  return String(rows[0]!.id);
+  if (!rows[0]) throw defaultInactive('MAIN'); // made inactive since `defaultWarehouseId` read it
+  return String(rows[0].id);
 }
 
 /** Every item and warehouse whose balance the movements would take below zero, at the first day they would (rule 7). */
@@ -167,12 +183,17 @@ async function judged(companyId: string, movements: readonly StockMovement[]): P
 
 /**
  * Lock the tracked items among `movements` and judge them. Movements of an untracked item are dropped (C1 is opt-in per item): null
- * when none is left. Every named warehouse must already be the company's (`assertCompanyWarehouse`).
+ * when none is left. A tracked item that has been deleted is refused: its stock would be on an item no screen shows. Every named
+ * warehouse must already be the company's (`assertCompanyWarehouse`).
  */
 export async function prepareStock(companyId: string, movements: readonly StockMovement[], opts: { deadline?: number } = {}): Promise<PreparedStock | null> {
   const locked = await lockStockItems(companyId, movements.map((m) => m.itemId), { trackedOnly: true, deadline: opts.deadline });
   const mine = movements.flatMap((m, i) => { const item = locked[i]; return item ? [{ ...m, itemId: item.id }] : []; });
   if (mine.length === 0) return null;
+  const gone = [...new Set(locked.flatMap((i) => (i?.deleted ? [i.code] : [])))];
+  if (gone.length > 0) {
+    throw new StockLedgerError(`${gone.length === 1 ? `Item ${gone[0]} has` : `Items ${gone.join(', ')} have`} been deleted, so stock cannot be moved on ${gone.length === 1 ? 'it' : 'them'}. Restore ${gone.length === 1 ? 'the item' : 'the items'} first`, 'item_deleted');
+  }
   const main = mine.some((m) => m.warehouseId === null) ? await defaultWarehouseId(companyId) : null;
   return judged(companyId, mine.map((m) => (m.warehouseId === null ? { ...m, warehouseId: main } : m)));
 }
@@ -193,7 +214,7 @@ async function unreversed(companyId: string, source: StockSource): Promise<DbRow
 /**
  * The reversal of everything `source` wrote, judged; null when it wrote nothing (its items were not tracked then) or it is already
  * reversed. Each reversing row is dated as its original: a cancelled receipt never happened, so what was issued out of it is short
- * from that day on and the reversal is refused, whatever has been received since.
+ * from that day on and the reversal is refused, whatever has been received since. An item deleted since does not stop it.
  */
 export async function prepareStockReversal(companyId: string, source: StockSource, opts: { deadline?: number } = {}): Promise<PreparedStock | null> {
   const found = await unreversed(companyId, source);
@@ -209,6 +230,15 @@ export async function prepareStockReversal(companyId: string, source: StockSourc
       sourceLineId: String(r.source_line_id), reversesMovementId: String(r.id),
     };
   }));
+}
+
+/** The item's stock over every warehouse, as a decimal string: the sum of its item rows, not the `current_qty` cache. Lock the item first. */
+export async function stockOnHand(companyId: string, itemId: string): Promise<string> {
+  const row = ((await sql`
+    SELECT trim_scale(COALESCE(sum(CASE WHEN movement_type = ANY(${INBOUND}::text[]) THEN quantity WHEN movement_type = ANY(${OUTBOUND}::text[]) THEN -quantity END), 0))::text AS q
+      FROM stock_movements WHERE company_id = ${companyId}::uuid AND item_id = ${itemId}::uuid AND product_id IS NULL
+  `) as DbRow[])[0]!;
+  return String(row.q);
 }
 
 /** `current_qty` of these items := the signed sum of their item rows, over every warehouse. The caller holds the item locks. */

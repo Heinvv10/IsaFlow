@@ -8,7 +8,7 @@ import type { DbRow } from '@/lib/neon';
 import { log } from '@/lib/logger';
 import { ITEM_CODE_SEED, takeCompanyNumberLock } from '@/modules/accounting/services/core/numberLock';
 import { ITEM_CODE_WHITESPACE } from './itemCodeWhitespace';
-import { assertItemStockEdit } from './itemStockGuards';
+import { assertItemHasNoStock, assertItemStockEdit } from './itemStockGuards';
 type Row = DbRow;
 
 
@@ -283,6 +283,7 @@ export async function updateItem(companyId: string, input: UpdateItemInput): Pro
 }
 
 export async function softDeleteItem(companyId: string, itemId: string): Promise<void> {
+  await assertItemHasNoStock(companyId, itemId);
   await sql`
     UPDATE items SET is_active = false, updated_at = NOW()
     WHERE id = ${itemId} AND company_id = ${companyId}

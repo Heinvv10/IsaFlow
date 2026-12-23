@@ -9,15 +9,22 @@
 --                           reference_type, source_line_id, reversals excluded): one source line writes one movement.
 --     reverses_movement_id  the row this one takes back. stock_movements_reverses_key: a row is reversed once.
 --                           stock_movements_reversal_fkey is the self foreign key, on (reverses_movement_id, company_id, item_id,
---                           warehouse_id, quantity): a reversal is of the same company, item, warehouse and quantity as its original.
+--                           warehouse_id, quantity, reverses_movement_type): a reversal is of the same company, item, warehouse and
+--                           quantity as its original.
 --                           A foreign key on the id alone would let one company's row name (and so use up) another company's.
+--     reverses_movement_type  generated: the type a reversing row takes back (REVERSAL_OF in stockLedgerService.ts, turned round). It is in
+--                           that foreign key too, so a reversal always has the OPPOSITE type of its original: a row that adds stock again
+--                           while claiming to reverse a receipt would use up the receipt's one reversal.
 --     quantity              NUMERIC(15,2) -> NUMERIC(19,4). items.current_qty NUMERIC(12,4) -> NUMERIC(19,4), so the cache holds what
 --                           the rows can (a goods receipt line holds up to 9999999999999.99).
 --     movement_type         gains issue (out), grn_reversal (out) and issue_reversal (in).
 --     stock_movements_item_row: an item row (product_id NULL) has company_id, movement_date and warehouse_id, a positive quantity (a
 --                           NaN is refused: Postgres sorts it above every number), a type that is a change (never 'count') and NO
 --                           COST: unit_cost and total_cost are NULL, not the columns' default 0.
---     stock_movements_reversal_shape: only an item row reverses, never itself; the two *_reversal types always do.
+--     stock_movements_reversal_shape: only an item row reverses, never itself, and only with a type that reverses one; the two
+--                           *_reversal types always do.
+--     stock_movements_not_future: an item row is not dated after today in South Africa (the service's todayInSast). A CHECK may read the
+--                           clock here because time only makes it truer: a row that passed once passes at every later restore.
 --     stock_movements_source_line_named: a source_line_id comes with its reference_type (NULLs are distinct in a unique index).
 --     stock_movements_company_warehouse_fkey: a row's warehouse belongs to the row's company, (company_id, warehouse_id) ->
 --                           warehouses(company_id, id). So an item row can never name a seeded warehouse with no company.
@@ -34,7 +41,11 @@
 --                           sum of the item's own rows, whoever writes it; any other value is refused. An update that leaves the value
 --                           as it was passes, so an item tracked before this migration with a quantity typed in by hand can still be
 --                           edited (its first stock movement corrects it). Turning tracking on sets the sum, replacing what was typed.
+--                           A sum below zero is refused too (items_current_qty_not_negative).
 --                           It guards items only: a movement inserted by raw SQL without refreshing the item is not caught.
+--                           NOT "enable always", unlike the two triggers above: a data-only restore loads items before their movements
+--                           under session_replication_role = replica, and would be refused. No app role can set that parameter
+--                           (superuser only). The other two fire on UPDATE alone, which a restore does not do.
 --   Both are AFTER triggers on purpose. With a BEFORE UPDATE row trigger on the table PostgreSQL picks the row lock from the columns
 --                           an UPDATE names, not from the values that change, so every item edit (they all name `code`) would lock
 --                           FOR UPDATE and wait on, or deadlock with, document lines that hold the item FOR KEY SHARE.
@@ -43,10 +54,21 @@
 --                     security (tenant_isolation, FORCE) already exist and are not touched. The seeded MAIN row has no company: no
 --                     tenant session can see it.
 --
+--   goods_received_note_cancel(note, reason) (1021's SECURITY DEFINER, replaced here; same signature, owner, grants and outcomes, in
+--                           the same order) gains one last refusal, 'stock_not_reversed': the note's item movements are not all reversed.
+--                           The service writes the reversal first, in the same savepoint, so a refusal undoes both. Without it a cancel
+--                           by the previous release (below) would leave the stock on hand for good.
+--
+-- SERVICE RULES THE DATABASE DOES NOT HOLD (stockLedgerService; raw SQL as an app role can break them): the balance per warehouse and per
+--   day never below zero (the database refuses only a negative total, when current_qty is refreshed); the document a movement names
+--   (reference_type, reference_id, source_line_id) exists; a reversal is dated as its original and reverses an item row, not a product
+--   row; the item is tracked and not deleted; the warehouse is active.
+--
 -- stock_row_fill_company (1005) is unchanged: with product_id NULL its lookup finds nothing and company_id stays NULL, which
 -- stock_movements_item_row then refuses.
 --
--- NO SECURITY DEFINER function is added or changed (nothing for app_definer_reviews), and no table (nothing for migration-rls.baseline).
+-- One SECURITY DEFINER function changes (goods_received_note_cancel; its app_definer_reviews row is updated below) and no table is added
+--   (nothing for migration-rls.baseline).
 --
 -- LOCKS. ACCESS EXCLUSIVE on stock_movements for the whole migration (quantity's new scale rewrites the table; 240 rows on
 --   production when 1005 was written) and briefly on items (a wider precision is a catalog change, no rewrite) and warehouses.
@@ -54,12 +76,23 @@
 --
 -- OLD COLOUR. It inserts product rows only (POST /stock-adjustments), which every new CHECK accepts, reads quantity through Number(), and
 --   its item merge UPDATEs item_id only, which app_user keeps; on an item row that UPDATE is refused and the merge rolls back whole.
---   It cancels a goods received note WITHOUT reversing its stock movements: after a code-only rollback, a note whose movements the new
---   code wrote must not be cancelled until the new code is back (the stock would stay on hand).
+--   CANCEL. It does not reverse stock movements. Cancelling a note whose movements the new code wrote is therefore refused
+--   ('stock_not_reversed'), with nothing written. That release does not know the outcome and shows its fallback: "Goods received note not
+--   found" (the MCP tool: code not_found). The note is there; cancel it once the new code is back. A note with no movements cancels as before.
+--   RECEIPT. A receipt it TAKES of a tracked item writes NO movement, and nothing refuses it: the item's stock is then short by that
+--   receipt. Repair, with the new code back: cancel each such note and receive the goods again (a note on a live bill needs the bill
+--   cancelled first). To find them, with the time the old release ran (a receipt from before the item was tracked looks the same and is right
+--   as it is):
+--     SELECT DISTINCT g.company_id, g.grn_number, i.code FROM goods_received_notes g JOIN grn_items gi ON gi.grn_id = g.id
+--       JOIN po_items pi ON pi.id = gi.po_item_id JOIN items i ON i.id = pi.item_id AND i.inventory_tracked
+--      WHERE g.status <> 'cancelled' AND gi.quantity_received > 0 AND g.created_at BETWEEN <rolled back> AND <rolled forward>
+--        AND NOT EXISTS (SELECT 1 FROM stock_movements sm WHERE sm.source_line_id = gi.id);
 --   Its item edit names current_qty in every UPDATE and passes while the value is unchanged; a PUT that sends another quantity for a
 --   tracked item is refused with 23514 (a 500 there, nothing written). Its bulk upsert may turn tracking on.
 --
 -- Rollback (down SQL; roll the code back first, and only while there is no item row: they are the stock record):
+--   Run 1021's DROP / CREATE FUNCTION goods_received_note_cancel with its OWNER, REVOKE, GRANT and app_definer_reviews statements, then
+--   REVOKE SELECT ON public.stock_movements FROM migration_admin;
 --   DROP TRIGGER IF EXISTS items_current_qty_is_stock ON public.items; DROP FUNCTION IF EXISTS public.items_current_qty_is_stock();
 --   DROP TRIGGER IF EXISTS items_keep_tracking_with_stock ON public.items; DROP FUNCTION IF EXISTS public.items_keep_tracking_with_stock();
 --   DROP TRIGGER IF EXISTS stock_movements_item_rows_append_only ON public.stock_movements;
@@ -68,13 +101,13 @@
 --   ALTER TABLE public.stock_movements DROP CONSTRAINT IF EXISTS stock_movements_reversal_fkey, DROP CONSTRAINT IF EXISTS
 --     stock_movements_company_warehouse_fkey, DROP CONSTRAINT IF EXISTS stock_movements_item_row, DROP CONSTRAINT IF EXISTS
 --     stock_movements_reversal_shape, DROP CONSTRAINT IF EXISTS stock_movements_source_line_named, DROP CONSTRAINT IF EXISTS
---     stock_movements_product_or_item, DROP CONSTRAINT IF EXISTS stock_movements_movement_type_check;
+--     stock_movements_not_future, DROP CONSTRAINT IF EXISTS stock_movements_product_or_item, DROP CONSTRAINT IF EXISTS stock_movements_movement_type_check;
 --   ALTER TABLE public.stock_movements ADD CONSTRAINT stock_movements_movement_type_check CHECK (movement_type IN ('purchase', 'sale',
 --     'adjustment_in', 'adjustment_out', 'transfer_in', 'transfer_out', 'write_off', 'count', 'grn', 'return_in', 'return_out'));
 --   DROP INDEX IF EXISTS public.stock_movements_reversal_target_key, public.stock_movements_reverses_key,
 --     public.stock_movements_source_line_key, public.idx_stock_movements_item_balance, public.idx_stock_movements_item_source,
 --     public.warehouses_company_default_key, public.warehouses_company_id_id_key;
---   ALTER TABLE public.stock_movements DROP COLUMN IF EXISTS reverses_movement_id, DROP COLUMN IF EXISTS source_line_id,
+--   ALTER TABLE public.stock_movements DROP COLUMN IF EXISTS reverses_movement_type, DROP COLUMN IF EXISTS reverses_movement_id, DROP COLUMN IF EXISTS source_line_id,
 --     DROP COLUMN IF EXISTS movement_date, ALTER COLUMN product_id SET NOT NULL;
 --   ALTER TABLE public.warehouses DROP COLUMN IF EXISTS location_type;
 --   SELECT public.app_service_sync_policies();
@@ -103,7 +136,15 @@ ALTER TABLE public.stock_movements ALTER COLUMN product_id DROP NOT NULL;
 ALTER TABLE public.stock_movements ADD COLUMN IF NOT EXISTS movement_date DATE;
 ALTER TABLE public.stock_movements ADD COLUMN IF NOT EXISTS source_line_id UUID;
 ALTER TABLE public.stock_movements ADD COLUMN IF NOT EXISTS reverses_movement_id UUID;
+ALTER TABLE public.stock_movements ADD COLUMN IF NOT EXISTS reverses_movement_type TEXT GENERATED ALWAYS AS (
+  CASE WHEN reverses_movement_id IS NOT NULL THEN CASE movement_type
+    WHEN 'grn_reversal' THEN 'grn' WHEN 'issue_reversal' THEN 'issue'
+    WHEN 'adjustment_out' THEN 'adjustment_in' WHEN 'adjustment_in' THEN 'adjustment_out'
+    WHEN 'transfer_out' THEN 'transfer_in' WHEN 'transfer_in' THEN 'transfer_out' END END) STORED;
 ALTER TABLE public.stock_movements ALTER COLUMN quantity TYPE NUMERIC(19,4);
+-- On a second run the trigger below is there, and PostgreSQL refuses to alter the type of a column a trigger names. No other trigger
+-- names a column whose type is altered here.
+DROP TRIGGER IF EXISTS items_current_qty_is_stock ON public.items;
 ALTER TABLE public.items ALTER COLUMN current_qty TYPE NUMERIC(19,4);
 
 COMMENT ON COLUMN public.stock_movements.movement_date IS '1069: the day the stock moved. Set on every item row; NULL on legacy product rows.';
@@ -133,8 +174,13 @@ ALTER TABLE public.stock_movements VALIDATE CONSTRAINT stock_movements_item_row;
 ALTER TABLE public.stock_movements DROP CONSTRAINT IF EXISTS stock_movements_reversal_shape;
 ALTER TABLE public.stock_movements ADD CONSTRAINT stock_movements_reversal_shape CHECK (
   CASE WHEN reverses_movement_id IS NULL THEN movement_type NOT IN ('grn_reversal', 'issue_reversal')
-       ELSE product_id IS NULL AND reverses_movement_id <> id END) NOT VALID;
+       ELSE product_id IS NULL AND reverses_movement_id <> id AND reverses_movement_type IS NOT NULL END) NOT VALID;
 ALTER TABLE public.stock_movements VALIDATE CONSTRAINT stock_movements_reversal_shape;
+
+ALTER TABLE public.stock_movements DROP CONSTRAINT IF EXISTS stock_movements_not_future;
+ALTER TABLE public.stock_movements ADD CONSTRAINT stock_movements_not_future CHECK (
+  product_id IS NOT NULL OR movement_date <= (clock_timestamp() AT TIME ZONE 'Africa/Johannesburg')::date) NOT VALID;
+ALTER TABLE public.stock_movements VALIDATE CONSTRAINT stock_movements_not_future;
 
 ALTER TABLE public.stock_movements DROP CONSTRAINT IF EXISTS stock_movements_source_line_named;
 ALTER TABLE public.stock_movements ADD CONSTRAINT stock_movements_source_line_named
@@ -147,7 +193,7 @@ CREATE UNIQUE INDEX IF NOT EXISTS stock_movements_reverses_key ON public.stock_m
   WHERE reverses_movement_id IS NOT NULL;
 -- What the self foreign key references: id is the primary key, so this is unique by construction.
 CREATE UNIQUE INDEX IF NOT EXISTS stock_movements_reversal_target_key
-  ON public.stock_movements (id, company_id, item_id, warehouse_id, quantity);
+  ON public.stock_movements (id, company_id, item_id, warehouse_id, quantity, movement_type);
 -- The balance check and the reversal's lookup by source document.
 CREATE INDEX IF NOT EXISTS idx_stock_movements_item_balance
   ON public.stock_movements (company_id, item_id, warehouse_id, movement_date) WHERE product_id IS NULL;
@@ -158,8 +204,8 @@ DO $$
 BEGIN
   IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'public.stock_movements'::regclass AND conname = 'stock_movements_reversal_fkey') THEN
     ALTER TABLE public.stock_movements ADD CONSTRAINT stock_movements_reversal_fkey
-      FOREIGN KEY (reverses_movement_id, company_id, item_id, warehouse_id, quantity)
-      REFERENCES public.stock_movements (id, company_id, item_id, warehouse_id, quantity) NOT VALID;
+      FOREIGN KEY (reverses_movement_id, company_id, item_id, warehouse_id, quantity, reverses_movement_type)
+      REFERENCES public.stock_movements (id, company_id, item_id, warehouse_id, quantity, movement_type) NOT VALID;
   END IF;
   ALTER TABLE public.stock_movements VALIDATE CONSTRAINT stock_movements_reversal_fkey;
 
@@ -238,6 +284,10 @@ BEGIN
            WHEN sm.movement_type IN ('purchase', 'return_in', 'adjustment_in', 'transfer_in', 'grn', 'issue_reversal') THEN sm.quantity
            WHEN sm.movement_type IN ('sale', 'return_out', 'adjustment_out', 'transfer_out', 'write_off', 'issue', 'grn_reversal') THEN -sm.quantity END), 0)
     INTO on_hand FROM public.stock_movements sm WHERE sm.company_id = NEW.company_id AND sm.item_id = NEW.id AND sm.product_id IS NULL;
+  IF on_hand < 0 THEN
+    RAISE EXCEPTION 'the stock of a tracked item cannot be below zero (its movements add up to %)', on_hand
+      USING ERRCODE = '23514', CONSTRAINT = 'items_current_qty_not_negative';
+  END IF;
   IF NEW.current_qty IS NOT DISTINCT FROM on_hand THEN RETURN NULL; END IF;
   IF unchanged THEN -- tracking was turned on: from here on the quantity is the ledger's
     UPDATE public.items SET current_qty = on_hand WHERE id = NEW.id;
@@ -247,7 +297,122 @@ BEGIN
     USING ERRCODE = '23514', CONSTRAINT = 'items_current_qty_is_stock';
 END $$;
 REVOKE ALL ON FUNCTION public.items_current_qty_is_stock() FROM PUBLIC;
-DROP TRIGGER IF EXISTS items_current_qty_is_stock ON public.items;
 CREATE TRIGGER items_current_qty_is_stock AFTER INSERT OR UPDATE OF current_qty, inventory_tracked ON public.items
   FOR EACH ROW WHEN (NEW.inventory_tracked) EXECUTE FUNCTION public.items_current_qty_is_stock();
-ALTER TABLE public.items ENABLE ALWAYS TRIGGER items_current_qty_is_stock;
+
+-- ── Cancelling a note: not while its stock is still on hand ──────────────────────────────────────────────────────
+-- 1021's function, verbatim but for the 'stock_not_reversed' refusal. The rules and locks are described there.
+CREATE OR REPLACE FUNCTION public.goods_received_note_cancel(p_grn uuid, p_reason text)
+RETURNS TABLE (outcome text, po_status text, receipt_status text)
+LANGUAGE plpgsql
+VOLATILE
+SECURITY DEFINER
+SET search_path = pg_catalog, public, pg_temp
+AS $$
+DECLARE
+  v_company uuid := app.current_company_id();
+  v_user text := auth.uid();
+  v_po uuid;
+  v_po_status text;
+  v_status text;
+  v_receipt text;
+  v_moved uuid[];
+BEGIN
+  IF v_company IS NULL OR v_user IS NULL OR NOT EXISTS (
+    SELECT 1 FROM public.company_users cu WHERE cu.company_id = v_company AND cu.user_id = v_user
+  ) THEN
+    RETURN QUERY SELECT 'not_found'::text, NULL::text, NULL::text; RETURN;
+  END IF;
+  -- The role rule of the cancel_goods_received tool (the MCP write fence, canWrite: owner, admin, manager), for a direct caller too:
+  -- a member below manager reverses no receipt. Decided before any lock or write.
+  IF NOT EXISTS (
+    SELECT 1 FROM public.company_users cu WHERE cu.company_id = v_company AND cu.user_id = v_user AND cu.role IN ('owner', 'admin', 'manager')
+  ) THEN
+    RETURN QUERY SELECT 'role_not_allowed'::text, NULL::text, NULL::text; RETURN;
+  END IF;
+  SELECT g.purchase_order_id INTO v_po FROM public.goods_received_notes g WHERE g.id = p_grn AND g.company_id = v_company;
+  IF NOT FOUND THEN RETURN QUERY SELECT 'not_found'::text, NULL::text, NULL::text; RETURN; END IF;
+
+  SELECT po.status INTO v_po_status FROM public.purchase_orders po WHERE po.id = v_po AND po.company_id = v_company FOR UPDATE;
+  IF NOT FOUND THEN RETURN QUERY SELECT 'not_found'::text, NULL::text, NULL::text; RETURN; END IF;
+  PERFORM 1 FROM public.po_items pi WHERE pi.purchase_order_id = v_po ORDER BY pi.id FOR UPDATE;
+  SELECT g.status INTO v_status FROM public.goods_received_notes g
+   WHERE g.id = p_grn AND g.company_id = v_company AND g.purchase_order_id = v_po FOR UPDATE;
+  IF NOT FOUND THEN RETURN QUERY SELECT 'not_found'::text, NULL::text, NULL::text; RETURN; END IF;
+
+  IF v_status = 'cancelled' THEN RETURN QUERY SELECT 'already_cancelled'::text, v_po_status, NULL::text; RETURN; END IF;
+  IF v_po_status NOT IN ('approved', 'partially_received', 'received', 'closed') THEN
+    RETURN QUERY SELECT 'po_not_receivable'::text, v_po_status, NULL::text; RETURN;
+  END IF;
+  IF EXISTS (SELECT 1 FROM public.grn_items gi WHERE gi.grn_id = p_grn
+              AND NOT EXISTS (SELECT 1 FROM public.po_items pi WHERE pi.id = gi.po_item_id AND pi.purchase_order_id = v_po)) THEN
+    RETURN QUERY SELECT 'items_not_on_po'::text, v_po_status, NULL::text; RETURN;
+  END IF;
+  IF EXISTS (SELECT 1 FROM public.supplier_invoices si
+              WHERE si.company_id = v_company AND si.grn_id = p_grn AND si.deleted_at IS NULL AND si.status IS DISTINCT FROM 'cancelled') THEN
+    RETURN QUERY SELECT 'grn_on_bill'::text, v_po_status, NULL::text; RETURN;
+  END IF;
+  -- The cancel takes this note's quantity off each line it names. A line must keep what the OTHER live notes of the PO still account for
+  -- (and so not fall below zero): where it would not, the line's total was not written with the notes (an item added with a note but
+  -- without the line's quantity, or the total edited), and taking the quantity off would let more be received than was ordered.
+  -- Refused before anything is written.
+  IF EXISTS (
+    SELECT 1 FROM public.po_items pi
+      JOIN (SELECT gi.po_item_id, sum(gi.quantity_received) AS qty FROM public.grn_items gi WHERE gi.grn_id = p_grn GROUP BY gi.po_item_id) r
+        ON r.po_item_id = pi.id
+     WHERE pi.purchase_order_id = v_po AND r.qty > 0
+       AND COALESCE(pi.quantity_received, 0) - r.qty < COALESCE((
+         SELECT sum(g2i.quantity_received) FROM public.grn_items g2i JOIN public.goods_received_notes g2 ON g2.id = g2i.grn_id
+          WHERE g2i.po_item_id = pi.id AND g2.id <> p_grn AND g2.purchase_order_id = v_po AND g2.company_id = v_company
+            AND g2.status IS DISTINCT FROM 'cancelled'), 0)
+  ) THEN
+    RETURN QUERY SELECT 'receipts_disagree'::text, v_po_status, NULL::text; RETURN;
+  END IF;
+  -- 1069: the note's stock goes back with it, never after it (a cancelled note is never cancelled again, so nothing would reverse it later).
+  -- Last, so every refusal above answers as before.
+  IF EXISTS (
+    SELECT 1 FROM public.stock_movements sm
+     WHERE sm.company_id = v_company AND sm.product_id IS NULL AND sm.reference_type = 'goods_received_note' AND sm.reference_id = p_grn
+       AND sm.reverses_movement_id IS NULL AND NOT EXISTS (SELECT 1 FROM public.stock_movements r WHERE r.reverses_movement_id = sm.id)
+  ) THEN
+    RETURN QUERY SELECT 'stock_not_reversed'::text, v_po_status, NULL::text; RETURN;
+  END IF;
+
+  UPDATE public.goods_received_notes SET status = 'cancelled', cancelled_at = now(), cancelled_by = v_user, cancel_reason = btrim(p_reason)
+   WHERE id = p_grn AND company_id = v_company;
+  UPDATE public.po_items pi SET quantity_received = COALESCE(pi.quantity_received, 0) - r.qty
+    FROM (SELECT gi.po_item_id, sum(gi.quantity_received) AS qty FROM public.grn_items gi WHERE gi.grn_id = p_grn GROUP BY gi.po_item_id) r
+   WHERE pi.id = r.po_item_id AND pi.purchase_order_id = v_po AND r.qty > 0;
+  -- goodsReceivedService.recomputePoReceiptStatus, the same CASE.
+  SELECT CASE
+      WHEN NOT EXISTS (SELECT 1 FROM public.po_items pi WHERE pi.purchase_order_id = v_po AND COALESCE(pi.quantity_received, 0) < pi.quantity) THEN 'received'
+      WHEN EXISTS (SELECT 1 FROM public.po_items pi WHERE pi.purchase_order_id = v_po AND pi.quantity_received > 0) THEN 'partially_received'
+      ELSE 'approved' END INTO v_receipt;
+  IF v_po_status = 'closed' THEN
+    UPDATE public.purchase_orders po SET closed_from_status = CASE WHEN po.closed_from_status IS NULL THEN NULL ELSE v_receipt END, updated_at = now()
+     WHERE po.id = v_po AND po.company_id = v_company;
+    WITH moved AS (
+      UPDATE public.purchase_order_bill_links l SET closed_po_from_status = NULL
+       WHERE l.company_id = v_company AND l.purchase_order_id = v_po AND l.closed_po_from_status IS NOT NULL AND l.closed_po_from_status <> v_receipt
+      RETURNING l.id
+    ) SELECT array_agg(m.id) INTO v_moved FROM moved m;
+    IF v_moved IS NOT NULL THEN
+      UPDATE public.purchase_order_bill_links l SET closed_po_from_status = v_receipt WHERE l.id = ANY (v_moved);
+    END IF;
+  ELSE
+    UPDATE public.purchase_orders po SET status = v_receipt, updated_at = now() WHERE po.id = v_po AND po.company_id = v_company;
+    v_po_status := v_receipt;
+  END IF;
+  RETURN QUERY SELECT 'cancelled'::text, v_po_status, v_receipt;
+END;
+$$;
+ALTER FUNCTION public.goods_received_note_cancel(uuid, text) OWNER TO migration_admin;
+REVOKE ALL ON FUNCTION public.goods_received_note_cancel(uuid, text) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION public.goods_received_note_cancel(uuid, text) TO app_user, app_service;
+GRANT SELECT ON public.stock_movements TO migration_admin;
+
+INSERT INTO public.app_definer_reviews (signature, writes, body_md5)
+VALUES ('goods_received_note_cancel(uuid,text)',
+        'goods_received_notes (status cancelled, cancelled_at / cancelled_by = auth.uid() / cancel_reason of one note of the session company), po_items.quantity_received of that note''s PO (less the note''s items), purchase_orders.status / updated_at of that PO (recomputed; a closed PO keeps its status and has closed_from_status recomputed), purchase_order_bill_links.closed_po_from_status of that PO''s links (a closed PO''s closing record, recomputed); only for an owner, admin or manager of the session company, and only when the note is not cancelled, its PO is approved / partially_received / received / closed, every item names a line of that PO, no live bill carries it its PO lines keep at least what the PO''s other live notes account for and every item stock movement it wrote is reversed; reads company_users, grn_items, supplier_invoices, stock_movements',
+        public.app_definer_hash('public.goods_received_note_cancel(uuid, text)'::regprocedure))
+ON CONFLICT (signature) DO UPDATE SET writes = EXCLUDED.writes, body_md5 = EXCLUDED.body_md5;

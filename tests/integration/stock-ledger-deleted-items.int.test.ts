@@ -1,0 +1,217 @@
+/**
+ * Stock never lands where nobody sees it (Phase C1 slice 1), real PostgreSQL, through the tools and routes as app_user: not on a deleted
+ * item, not in an inactive default warehouse, and an item with stock is not deleted. Then the item merge and the GL account merge, which
+ * re-point items and the lines naming them: what a merge refuses, and the order the locks are taken in.
+ * Fixture route: isaflow_schema_fixture (assertDisposable). Never skips.
+ */
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { Pool } from 'pg';
+import { assertDisposable } from './mfa-impersonation-postgres.helpers';
+import { callRoute, dropBillFixture, openRequest, seedBillFixture, type BillFixture } from './helpers/budgetBillFixture';
+import { callTool, dropGrnExtras, dropMaintExtras, grnArgs, grnRows, poState, refusal } from './helpers/grnHarness';
+import { waitUntilBlocked } from './helpers/lockWait';
+import { dropStock, move, movementsOf, moves, onHand, seedItemPo, seedStockItem, seedWarehouse } from './helpers/stockWorld';
+import { createGoodsReceivedTool as create } from '@/lib/mcp/tools/writeCreateGoodsReceived';
+import { cancelGoodsReceivedTool as cancel } from '@/lib/mcp/tools/writeCancelGoodsReceived';
+import { ensureDefaultWarehouse, lockStockItems, prepareStock } from '@/modules/accounting/services/items/stockLedgerService';
+import { assertItemHasNoStock } from '@/modules/accounting/services/items/itemStockGuards';
+import { mergeEntities } from '@/modules/accounting/services/core/duplicateMergeService';
+import { repointDocumentRows } from '@/modules/accounting/services/gl/accountMergeDocumentRows';
+// eslint-disable-next-line @typescript-eslint/ban-ts-comment
+// @ts-ignore -- pages/ is outside the src alias
+import itemsRoute from '../../pages/api/accounting/items';
+// eslint-disable-next-line @typescript-eslint/ban-ts-comment
+// @ts-ignore -- pages/ is outside the src alias
+import softDeleteRoute from '../../pages/api/accounting/soft-delete';
+
+assertDisposable();
+const pool = new Pool({ connectionString: process.env.DATABASE_URL, max: 12 });
+let f: BillFixture;
+
+beforeAll(async () => { f = await seedBillFixture(pool, 'stock-deleted'); }, 60_000);
+afterAll(async () => {
+  try { await dropGrnExtras(pool, f); await dropStock(pool, f); await dropMaintExtras(pool, f); await dropBillFixture(pool, f); } finally { await pool.end(); }
+}, 60_000);
+
+const inn = (itemId: string, quantity = 5) => ({ itemId, movementType: 'grn', quantity, movementDate: '2026-06-01' });
+const settle = <T>(p: Promise<T>) => p.then((value) => ({ value, err: undefined }), (err: { code?: string; refusal?: string; field?: string; message?: string }) => ({ value: undefined, err }));
+const row = async (id: string) => (await pool.query('SELECT is_active, deleted_at IS NOT NULL AS deleted FROM items WHERE id = $1', [id])).rows[0];
+const merge = (primaryId: string, duplicateId: string) => mergeEntities(f.co, 'item', primaryId, duplicateId, f.owner, {} as never);
+
+describe('a deleted item', () => {
+  it('takes no stock: the receipt is refused before any write, dry and live, naming it; restored, it is received', async () => {
+    const [gone, kept] = [await seedStockItem(pool, f, true, 'STK-DELETED'), await seedStockItem(pool, f)];
+    const po = await seedItemPo(pool, f, [kept, gone]);
+    await pool.query('UPDATE items SET deleted_at = now() WHERE id = $1', [gone]);
+    const notes = (await grnRows(pool, f)).length;
+    for (const dry_run of [true, false]) {
+      const out = refusal((await callTool(pool, f, create, grnArgs(po, [[0, 1], [1, 7]], { dry_run }))).text);
+      expect(out).toMatchObject({ code: 'item_deleted', written: false });
+      expect(out.message).toMatch(/STK-DELETED.*Restore/);
+    }
+    expect((await grnRows(pool, f)).length).toBe(notes);
+    expect((await poState(pool, po)).received).toEqual([0, 0]);
+    expect([await movementsOf(pool, kept), await movementsOf(pool, gone)]).toEqual([[], []]);
+    await pool.query('UPDATE items SET deleted_at = NULL WHERE id = $1', [gone]);
+    expect((await callTool(pool, f, create, grnArgs(po, [[0, 1], [1, 7]]))).isError).toBe(false);
+    expect(await onHand(pool, gone)).toBe('7');
+  });
+
+  it('that is not tracked does not stop a receipt', async () => {
+    const item = await seedStockItem(pool, f, false);
+    const po = await seedItemPo(pool, f, [item]);
+    await pool.query('UPDATE items SET deleted_at = now() WHERE id = $1', [item]);
+    expect((await callTool(pool, f, create, grnArgs(po, [[0, 1]]))).isError).toBe(false);
+  });
+
+  it('does not stop the cancel of a receipt taken before it was deleted', async () => {
+    const item = await seedStockItem(pool, f);
+    const po = await seedItemPo(pool, f, [item]);
+    const r = await callTool(pool, f, create, grnArgs(po, [[0, 3]]));
+    await pool.query('UPDATE items SET deleted_at = now() WHERE id = $1', [item]);
+    const undone = await callTool(pool, f, cancel, { grn_id: r.body.grn_id, reason: 'item deleted since' });
+    expect(undone.isError, undone.text).toBe(false);
+    expect(undone.body.stock_movements_reversed).toBe(1);
+    expect(await onHand(pool, item)).toBe('0');
+  });
+});
+
+describe('deleting an item with stock', () => {
+  const viaItems = (id: string) => callRoute(itemsRoute, f, f.owner, '/api/accounting/items', { id }, { method: 'DELETE' });
+  const viaSoftDelete = (entityId: string) => callRoute(softDeleteRoute, f, f.owner, '/api/accounting/soft-delete', { entityType: 'item', entityId });
+
+  it.each([['items DELETE', viaItems, 422], ['POST soft-delete', viaSoftDelete, 400]] as const)('%s refuses it, and takes it at zero stock or untracked', async (_name, del, status) => {
+    const item = await seedStockItem(pool, f);
+    await move(pool, f, [inn(item)]);
+    const refused = await del(item);
+    expect(refused.statusCode).toBe(status);
+    expect(JSON.stringify(refused.body)).toContain('has 5 in stock');
+    expect(await row(item)).toEqual({ is_active: true, deleted: false });
+    await move(pool, f, [{ ...inn(item), movementType: 'issue', movementDate: '2026-06-02' }]);
+    const plain = await seedStockItem(pool, f, false);
+    await pool.query('UPDATE items SET current_qty = 9 WHERE id = $1', [plain]);
+    for (const id of [item, plain]) {
+      const ok = await del(id);
+      expect(ok.statusCode, JSON.stringify(ok.body)).toBe(200);
+      expect(await row(id)).toEqual(del === viaItems ? { is_active: false, deleted: false } : { is_active: true, deleted: true });
+    }
+  });
+
+  it('judges the movements, not a stale current_qty, and waits for a receipt that is writing', async () => {
+    const item = await seedStockItem(pool, f);
+    const [a, b] = [await openRequest(pool, f, f.owner), await openRequest(pool, f, f.owner)];
+    await a.run(() => lockStockItems(f.co, [item], { trackedOnly: true }));
+    const deleting = settle(b.run(() => assertItemHasNoStock(f.co, item)));
+    await waitUntilBlocked(pool, b.pid);
+    const wh = await a.run(() => ensureDefaultWarehouse(f.co));
+    await a.client.query("INSERT INTO stock_movements (company_id, item_id, warehouse_id, movement_type, quantity, unit_cost, total_cost, movement_date) VALUES ($1, $2, $3, 'grn', 2, NULL, NULL, '2026-06-01')", [f.co, item, wh]);
+    await a.commit(); // current_qty still says 0
+    expect((await deleting).err).toMatchObject({ code: 'ITEM_STOCK_REFUSED', field: 'id' });
+    await b.rollback();
+  });
+});
+
+describe('an inactive default warehouse', () => {
+  it('receives nothing: a receipt naming no warehouse is refused before any write; one naming an active warehouse goes through', async () => {
+    const item = await seedStockItem(pool, f);
+    await move(pool, f, [inn(item, 1)]); // makes sure there is a default
+    const main = (await pool.query('UPDATE warehouses SET is_active = false WHERE company_id = $1 AND is_default RETURNING id', [f.co])).rows[0].id;
+    try {
+      const po = await seedItemPo(pool, f, [item]);
+      for (const dry_run of [true, false]) expect(refusal((await callTool(pool, f, create, grnArgs(po, [[0, 1]], { dry_run }))).text)).toMatchObject({ code: 'default_warehouse_inactive', written: false });
+      expect((await poState(pool, po)).received).toEqual([0]);
+      const open = await seedWarehouse(pool, f.co, 'OPEN-1');
+      expect((await callTool(pool, f, create, grnArgs(po, [[0, 1]], { warehouse_id: open }))).isError).toBe(false);
+    } finally { await pool.query('UPDATE warehouses SET is_active = true WHERE id = $1', [main]); }
+  });
+
+  it('an inactive MAIN that is not the default is not adopted, by the check or by the write behind it; an active one is', async () => {
+    const g = await seedBillFixture(pool, 'stock-main');
+    try {
+      const main = await seedWarehouse(pool, g.co, 'MAIN', { active: false });
+      const item = await seedStockItem(pool, g);
+      await expect(move(pool, g, [inn(item)])).rejects.toMatchObject({ refusal: 'default_warehouse_inactive' });
+      const req = await openRequest(pool, g, g.owner);
+      try { await expect(req.run(() => ensureDefaultWarehouse(g.co))).rejects.toMatchObject({ refusal: 'default_warehouse_inactive' }); } finally { await req.rollback(); }
+      expect((await pool.query('SELECT is_default FROM warehouses WHERE id = $1', [main])).rows).toEqual([{ is_default: false }]);
+      await pool.query('UPDATE warehouses SET is_active = true WHERE id = $1', [main]);
+      await move(pool, g, [inn(item)]);
+      expect(await movementsOf(pool, item)).toMatchObject([{ warehouse_id: main }]);
+    } finally { await dropGrnExtras(pool, g); await dropStock(pool, g); await dropMaintExtras(pool, g); await dropBillFixture(pool, g); }
+  });
+});
+
+describe('an item merge', () => {
+  it('of a tracked duplicate into an untracked item is refused with nothing changed; the other way, or both tracked, it goes through', async () => {
+    const [plain, tracked, both] = [await seedStockItem(pool, f, false, 'KEEP-PLAIN'), await seedStockItem(pool, f, true, 'DUP-TRACKED'), await seedStockItem(pool, f)];
+    const po = await seedItemPo(pool, f, [tracked]);
+    const lineItem = async () => (await pool.query('SELECT item_id FROM po_items WHERE id = $1', [po.items[0]])).rows[0].item_id;
+    const run = async (p: string, d: string) => {
+      const req = await openRequest(pool, f, f.owner);
+      const r = await settle(req.run(() => merge(p, d)));
+      await (r.err ? req.rollback() : req.commit());
+      return r;
+    };
+    const refused = await run(plain, tracked);
+    expect(refused.err).toMatchObject({ code: 'ITEM_STOCK_REFUSED', field: 'duplicateId', message: expect.stringMatching(/DUP-TRACKED.*KEEP-PLAIN.*merge the other way/) });
+    expect(await lineItem()).toBe(tracked);
+    expect((await run(both, tracked)).err).toBeUndefined();
+    expect(await lineItem()).toBe(both);
+    expect((await run(both, plain)).err).toBeUndefined();
+  });
+
+  it('waits for a document that has just named the duplicate, then moves that line too', async () => {
+    const [keep, dup] = [await seedStockItem(pool, f), await seedStockItem(pool, f)];
+    const po = await seedItemPo(pool, f, [null]);
+    const [doc, b] = [await openRequest(pool, f, f.owner), await openRequest(pool, f, f.owner)];
+    await doc.client.query('UPDATE po_items SET item_id = $2 WHERE id = $1', [po.items[0], dup]);
+    const merging = settle(b.run(() => merge(keep, dup)));
+    await waitUntilBlocked(pool, b.pid);
+    await doc.commit();
+    expect((await merging).err).toBeUndefined();
+    await b.commit();
+    expect((await pool.query('SELECT item_id FROM po_items WHERE id = $1', [po.items[0]])).rows[0].item_id).toBe(keep);
+  });
+
+  it('locks the lines naming the duplicate before any item, as a receipt and the GL account merge do', async () => {
+    const [keep, dup] = [await seedStockItem(pool, f), await seedStockItem(pool, f)];
+    const po = await seedItemPo(pool, f, [dup]);
+    const [holder, b] = [await pool.connect(), await openRequest(pool, f, f.owner)];
+    try {
+      await holder.query('BEGIN');
+      await holder.query('SELECT 1 FROM po_items WHERE id = $1 FOR UPDATE', [po.items[0]]);
+      const merging = settle(b.run(() => merge(keep, dup)));
+      await waitUntilBlocked(pool, b.pid);
+      await holder.query('SELECT 1 FROM items WHERE id = ANY($1::uuid[]) FOR UPDATE NOWAIT', [[keep, dup]]); // 55P03 if the merge already held one
+      await holder.query('COMMIT');
+      expect((await merging).err).toBeUndefined();
+    } finally { await holder.query('ROLLBACK'); holder.release(); await b.rollback(); }
+  });
+});
+
+describe('a GL account merge', () => {
+  it('locks the items it re-points in id order, so it cannot deadlock with a receipt', async () => {
+    const tail = crypto.randomUUID().slice(8);
+    const [high, low] = [`ffffffff${tail}`, `00000000${tail}`];
+    for (const id of [high, low]) { // the high id first: first in the heap, where a plain UPDATE starts
+      await pool.query('INSERT INTO items (id, company_id, code, description, inventory_tracked, sales_account_id, purchases_account_id) VALUES ($1::uuid, $2, $1::text, $1::text, true, $3, $3)', [id, f.co, f.acc.travel]);
+    }
+    const [holder, m] = [await pool.connect(), await openRequest(pool, f, f.owner)];
+    try {
+      await holder.query('BEGIN');
+      await holder.query('SELECT 1 FROM items WHERE id = $1 FOR UPDATE', [low]);
+      const merging = settle(m.run(() => repointDocumentRows(f.co, f.acc.travel, f.acc.nob)));
+      await waitUntilBlocked(pool, m.pid);
+      await holder.query('SELECT 1 FROM items WHERE id = $1 FOR UPDATE NOWAIT', [high]); // 55P03 if the merge already held it
+      await holder.query('COMMIT');
+      expect((await merging).value).toMatchObject({ item_sales_accounts: expect.arrayContaining([low, high]), item_purchases_accounts: expect.arrayContaining([low, high]) });
+      // And a receipt of both, waiting behind it, then runs.
+      const rec = await openRequest(pool, f, f.owner);
+      const receiving = settle(rec.run(() => prepareStock(f.co, moves([inn(high), inn(low)]))));
+      await waitUntilBlocked(pool, rec.pid);
+      await m.commit();
+      expect((await receiving).err).toBeUndefined();
+      await rec.rollback();
+    } finally { await holder.query('ROLLBACK'); holder.release(); await m.rollback(); }
+  }, 20_000);
+});

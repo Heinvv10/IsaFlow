@@ -3,7 +3,7 @@
  * movement for each line whose PO line names a tracked item, for the quantity received, on the received date; its cancel reverses the
  * movements that receipt wrote and no others. A line of an untracked item, or of none, does nothing here. Quantities only, posts nothing.
  *
- * Both `prepare*` calls run after the PO and its lines are locked and before the first write: every refusal is a `GoodsReceivedError`.
+ * Both `prepare*` calls run after the PO and its lines are locked and before the first write. Every refusal is a `GoodsReceivedError`.
  */
 import type { DbRow } from '@/lib/neon';
 import {
@@ -48,7 +48,7 @@ export function prepareReceiptStock(
 }
 
 export async function writeReceiptStock(stock: PreparedStock, grnId: string, userId: string): Promise<ReceiptStock> {
-  const [warehouseId] = await writeStock(stock, { type: GRN_SOURCE, id: grnId }, userId);
+  const [warehouseId] = await asGrnRefusal(() => writeStock(stock, { type: GRN_SOURCE, id: grnId }, userId));
   return { warehouseId: warehouseId!, movements: stock.movements.length };
 }
 
