@@ -109,14 +109,24 @@ export async function assertBillCanBeCredited(companyId: string, billId: string,
   if (refusal) throw new SupplierCreditNoteRefusal(refusal);
 }
 
-/** What of the bill is still to credit, net and VAT: its own figures less the supplier notes posted against it. */
-export async function billLeftToCredit(companyId: string, billId: string, exceptNoteId: string | null = null): Promise<{ net: number; vat: number }> {
+/**
+ * What of the bill is still to credit, net and VAT: its own figures less what the posted supplier notes took FROM IT. A note's
+ * excess went to the note's own account, not the bill's, so it (and the VAT in proportion) takes nothing from the bill. On an
+ * opening balance every note's whole amount goes to its account, so there the whole note counts.
+ */
+export async function billLeftToCredit(
+  companyId: string, billId: string, exceptNoteId: string | null = null, openingBalance = false,
+): Promise<{ net: number; vat: number }> {
   const [row] = (await sql`
     -- A bill brought in with a total only (no subtotal) is taken as its total less its VAT.
-    SELECT COALESCE(NULLIF(si.subtotal, 0), si.total_amount - COALESCE(si.tax_amount, 0)) - COALESCE(SUM(cn.subtotal), 0) AS net, si.tax_amount - COALESCE(SUM(cn.tax_amount), 0) AS vat
+    SELECT COALESCE(NULLIF(si.subtotal, 0), si.total_amount - COALESCE(si.tax_amount, 0)) - COALESCE(SUM(cn.subtotal - x.excess), 0) AS net, si.tax_amount - COALESCE(SUM(ROUND(cn.tax_amount * (cn.subtotal - x.excess) / NULLIF(cn.subtotal, 0), 2)), 0) AS vat
     FROM supplier_invoices si
     LEFT JOIN credit_notes cn ON cn.supplier_invoice_id = si.id AND cn.company_id = si.company_id AND cn.type = 'supplier'
       AND cn.status NOT IN ('draft', 'cancelled') AND cn.id IS DISTINCT FROM ${exceptNoteId}::UUID
+    LEFT JOIN LATERAL (
+      SELECT COALESCE(SUM(a.amount), 0) AS excess FROM credit_note_expense_allocations a
+      WHERE a.company_id = cn.company_id AND a.credit_note_id = cn.id AND a.is_excess AND NOT ${openingBalance}
+    ) x ON TRUE
     WHERE si.id = ${billId}::UUID AND si.company_id = ${companyId}::UUID
     GROUP BY si.id
   `) as { net: number | string | null; vat: number | string | null }[];
@@ -140,8 +150,9 @@ export function overBillProblem(left: { net: number; vat: number }, note: NoteFi
 }
 
 export async function assertWithinBill(companyId: string, billId: string, note: NoteFigures, noteId: string | null = null): Promise<void> {
-  const left = await billLeftToCredit(companyId, billId, noteId);
-  const problem = overBillProblem(left, note, await supplierBillKind(companyId, billId) === 'opening');
+  const opening = await supplierBillKind(companyId, billId) === 'opening';
+  const left = await billLeftToCredit(companyId, billId, noteId, opening);
+  const problem = overBillProblem(left, note, opening);
   if (problem) throw new SupplierCreditNoteRefusal(noteId ? `${problem} Cancel this draft and raise it again.` : problem);
 }
 

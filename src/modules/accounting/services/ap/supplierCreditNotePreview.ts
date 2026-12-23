@@ -81,7 +81,7 @@ export async function previewSupplierCredit(
     }
   }
   const applied = application.reduce((sum, a) => round2(sum + a.amount), 0);
-  const billLeft = billId && !billRefusal ? await billLeftToCredit(companyId, billId) : null;
+  const billLeft = billId && !billRefusal ? await billLeftToCredit(companyId, billId, null, openingBalance) : null;
   // A supplier note's last cent counts as used (deriveCreditNoteStatus), so it is not shown as credit left.
   const rest = round2(total - applied);
   const remainder = billRefusal || (applied > 0 && rest <= floor) ? 0 : Math.max(0, rest);

@@ -70,7 +70,7 @@ export const AP_AR_SITES: Readonly<Record<string, Readonly<Record<number, string
     231: "created_by, approved_by, approved_at, processed_at",
   },
   "src/modules/accounting/services/ar/creditNoteApproveService.ts": {
-    247: "UPDATE credit_notes SET status = ${finalStatus}, approved_by = ${userId},",
+    238: "UPDATE credit_notes SET status = ${finalStatus}, approved_by = ${userId},",
   },
   "src/modules/accounting/services/ar/creditNoteCancelService.ts": {
     159: "SET status = 'cancelled', cancelled_by = ${userId},",
@@ -82,7 +82,7 @@ export const AP_AR_SITES: Readonly<Record<string, Readonly<Record<number, string
     32: "public.approval_company_member_name(cn.company_id, cn.approved_by::TEXT) AS approved_by_name",
   },
   "src/modules/accounting/services/ar/creditNoteService.ts": {
-    170: "project_id, created_by, actor_type, actor_token_jti, cc1_id, cc2_id, bu_id, gl_account_id, vat_basis, vat_ack_matches",
+    174: "project_id, created_by, actor_type, actor_token_jti, cc1_id, cc2_id, bu_id, gl_account_id, vat_basis, vat_ack_matches",
   },
   "src/modules/accounting/services/ar/customerBankReceipt.ts": {
     21: "gl_journal_entry_id, created_by, confirmed_by, confirmed_at",
