@@ -5,7 +5,7 @@
 
 import { useState, useRef, useEffect } from 'react';
 import Link from 'next/link';
-import { Clock } from 'lucide-react';
+import { Clock, StickyNote } from 'lucide-react';
 import { formatMoney } from '@/lib/money/formatMoney';
 import { Select, type SelectOption as KitOption } from '@/components/ui/Select';
 import { formatDisplayDate } from '@/utils/dateFormat';
@@ -30,27 +30,31 @@ function fmtCurrency(n: number): string {
 
 /**
  * Inline-editable notes cell.
- * Renders as gray placeholder text when empty, saves on blur.
+ * Renders as gray placeholder text when empty, saves on blur. In the compact view the desktop button is an icon (marked
+ * when there is a note) and the input floats over the next columns; the card list below lg shows the text either way.
  */
 function NotesCell({
-  txId, label, initialValue, onSave,
+  txId, label, initialValue, onSave, compact,
 }: {
   txId: string;
   /** rowLabel(tx), for the accessible name. */
   label: string;
   initialValue: string;
   onSave: (txId: string, value: string) => void;
+  compact?: boolean;
 }) {
   const [editing, setEditing] = useState(false);
   const [value, setValue] = useState(initialValue);
   const inputRef = useRef<HTMLInputElement>(null);
+  // Set by Escape: the row's key handler blurs the input before React re-renders, and that blur must not save.
+  const discarded = useRef(false);
 
   // Keep local value in sync if parent reloads transactions
   useEffect(() => { setValue(initialValue); }, [initialValue]);
 
   function handleBlur() {
     setEditing(false);
-    if (value !== initialValue) {
+    if (!discarded.current && value !== initialValue) {
       onSave(txId, value);
     }
   }
@@ -63,8 +67,8 @@ function NotesCell({
         value={value}
         onChange={e => setValue(e.target.value)}
         onBlur={handleBlur}
-        onKeyDown={e => { if (e.key === 'Enter') inputRef.current?.blur(); if (e.key === 'Escape') { setValue(initialValue); setEditing(false); } }}
-        className={`w-full ${TOUCH_MIN} px-1 py-0.5 rounded bg-[var(--ff-bg-primary)] border border-blue-500/60 text-xs text-[var(--ff-text-primary)] focus:outline-none`}
+        onKeyDown={e => { if (e.key === 'Enter') inputRef.current?.blur(); if (e.key === 'Escape') { discarded.current = true; setValue(initialValue); setEditing(false); } }}
+        className={`w-full ${TOUCH_MIN} px-1 py-0.5 rounded bg-[var(--ff-bg-primary)] border border-blue-500/60 text-xs text-[var(--ff-text-primary)] focus:outline-none ${compact ? 'lg:absolute lg:left-0 lg:top-1/2 lg:z-20 lg:w-64 lg:-translate-y-1/2' : ''}`}
         placeholder="Add note..."
         aria-label={`Note, ${label}`}
         autoFocus
@@ -72,17 +76,28 @@ function NotesCell({
     );
   }
 
+  const text = value
+    ? <span className="text-[var(--ff-text-secondary)]">{value}</span>
+    : <span className="text-[var(--ff-text-tertiary)] italic">Add note...</span>;
+
   return (
     <button
-      onClick={() => setEditing(true)}
-      className={`text-xs truncate max-w-[140px] lg:max-w-[80px] block text-left ${TOUCH_PAD} hover:text-[var(--ff-text-primary)] transition-colors`}
+      type="button"
+      onClick={() => { discarded.current = false; setEditing(true); }}
+      className={`text-xs truncate max-w-[140px] block text-left ${TOUCH_PAD} hover:text-[var(--ff-text-primary)] transition-colors ${compact
+        ? 'lg:relative lg:inline-flex lg:items-center lg:justify-center lg:min-h-6 lg:min-w-6' : 'lg:max-w-[80px]'}`}
       title={value || 'Click to add note'}
       aria-label={value ? `Note, ${label}: ${value}` : `Add note, ${label}`}
     >
-      {value
-        ? <span className="text-[var(--ff-text-secondary)]">{value}</span>
-        : <span className="text-[var(--ff-text-tertiary)] italic">Add note...</span>
-      }
+      {compact ? (
+        <>
+          <span aria-hidden="true" className={`max-lg:hidden ${value ? 'text-teal-700 dark:text-teal-400' : 'text-[var(--ff-text-tertiary)]'}`}>
+            <StickyNote className="h-3.5 w-3.5" />
+            {value && <span data-note-marker className="absolute right-0.5 top-0.5 h-1.5 w-1.5 rounded-full bg-amber-500" />}
+          </span>
+          <span className="lg:hidden">{text}</span>
+        </>
+      ) : text}
     </button>
   );
 }
@@ -110,7 +125,7 @@ export function BankTxRow({ tx, label, rowProps, table, dropdown }: Props) {
 
   const isExcluded = tx.status === 'excluded';
   const fullOnly = compact ? 'lg:hidden' : '';
-  // Compact has no Notes or Rule column on desktop: both are said in the description's tooltip instead.
+  // Compact has no Rule column on desktop: the description's tooltip and a screen-reader line say it instead.
   const descriptionTitle = compact
     ? [tx.description, tx.notes && `Note: ${tx.notes}`, tx.allocationRuleName && `Rule: ${tx.allocationRuleName}`].filter(Boolean).join('\n')
     : tx.description;
@@ -145,6 +160,7 @@ export function BankTxRow({ tx, label, rowProps, table, dropdown }: Props) {
             {description}
           </button>
         ) : description}
+        {compact && tx.allocationRuleName && <span className="sr-only max-lg:hidden">Rule: {tx.allocationRuleName}</span>}
         {isPendingFeedRow(tx) && <PendingFeedBadge />}
         <BankTxReviewBadge tx={tx} />
         {tx.status === 'provisional' && (
@@ -161,13 +177,14 @@ export function BankTxRow({ tx, label, rowProps, table, dropdown }: Props) {
         )}
       </td>
       {/* Notes — inline editable */}
-      <td data-label="Notes" className={`py-1 px-2 ${fullOnly}`}>
+      <td data-label="Notes" className={`py-1 px-2 ${compact ? 'lg:relative' : ''}`}>
         {onUpdateNotes ? (
           <NotesCell
             txId={tx.id}
             label={label}
             initialValue={tx.notes || ''}
             onSave={onUpdateNotes}
+            compact={compact}
           />
         ) : (
           <span className="text-xs text-[var(--ff-text-tertiary)]">{tx.notes || ''}</span>

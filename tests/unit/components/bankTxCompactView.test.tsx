@@ -1,12 +1,12 @@
 /**
  * #1658: the compact allocation view of the bank grid (pay cards) and the narrow dimension columns.
- * Compact drops the Notes and Rule columns from the desktop table (the card list below lg keeps them), keeps the account,
- * VAT and CC1 / CC2 / BU dropdowns inline at the densest size, and says the note and rule in the description's tooltip.
+ * Compact drops the Rule column from the desktop table (the card list below lg keeps it), draws the note as an icon
+ * button, keeps the account, VAT and CC1 / CC2 / BU dropdowns inline, and says the rule in the description's tooltip.
  * In both views a dimension cell has a fixed narrow width and a tooltip with the whole chosen label.
  */
 import { describe, it, expect } from 'vitest';
 import React from 'react';
-import { render, screen } from '@testing-library/react';
+import { render, screen, within } from '@testing-library/react';
 import { BankTxTable } from '@/components/accounting/BankTxTable';
 import { rowLabel } from '@/components/accounting/bankTx/bankTxRowLabel';
 import { TXS, SELECTIONS, tableProps } from './bankTxTableFixture';
@@ -25,19 +25,31 @@ const props = (compact: boolean) => tableProps({
 });
 
 describe('bank grid: compact allocation view (#1658)', () => {
-  it('hides Notes and Rule on the desktop table only', () => {
+  it('hides Rule on the desktop table only, and still says it to a screen reader there', () => {
     render(<BankTxTable {...props(true)} />);
-    expect(header('Notes').className).toContain('lg:hidden');
     expect(header('Rule').className).toContain('lg:hidden');
-    expect(cellOf(screen.getByRole('button', { name: `Note, ${row}: lunch` })).className).toContain('lg:hidden');
     expect(cellOf(screen.getByTitle('Fuel rule')).className).toContain('lg:hidden');
+    expect(screen.getByText('Rule: Fuel rule').className).toBe('sr-only max-lg:hidden');
+  });
+
+  it('keeps the note control: an icon with a marker on desktop, the note text in the card list', () => {
+    render(<BankTxTable {...props(true)} />);
+    const control = screen.getByRole('button', { name: `Note, ${row}: lunch` });
+    expect(header('Notes').className).not.toContain('lg:hidden');
+    expect(cellOf(control).className).not.toContain('lg:hidden');
+    expect(control.querySelector('svg')!.parentElement!.className).toContain('max-lg:hidden');
+    expect(control.querySelector('[data-note-marker]')).not.toBeNull();
+    expect(within(control).getByText('lunch').parentElement!.className).toBe('lg:hidden');
   });
 
   it('the full view keeps Notes and Rule', () => {
     render(<BankTxTable {...props(false)} />);
     expect(header('Notes').className).not.toContain('lg:hidden');
     expect(header('Rule').className).not.toContain('lg:hidden');
-    expect(cellOf(screen.getByRole('button', { name: `Note, ${row}: lunch` })).className).not.toContain('lg:hidden');
+    const control = screen.getByRole('button', { name: `Note, ${row}: lunch` });
+    expect(cellOf(control).className).not.toContain('lg:hidden');
+    expect(control.querySelector('svg')).toBeNull();
+    expect(screen.queryByText('Rule: Fuel rule')).toBeNull();
   });
 
   it('keeps the account, VAT and dimension dropdowns inline, at the densest size', () => {

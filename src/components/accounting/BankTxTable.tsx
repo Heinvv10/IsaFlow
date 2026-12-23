@@ -69,7 +69,8 @@ export function BankTxTable(props: BankTxTableProps) {
               <th className={`${TH} w-24`}>Date</th>
               {/* The description takes whatever width the other columns leave (#1658). */}
               <th className={`${TH} lg:w-full lg:min-w-[12rem]`}>Description</th>
-              <th className={`${TH} w-24 lg:min-w-[3.5rem] ${FULL_ONLY}`}>Notes</th>
+              {/* Compact keeps Notes, as narrow as its heading: each cell is an icon button. */}
+              <th className={`${TH} w-24 ${compact ? 'lg:w-8' : 'lg:min-w-[3.5rem]'}`}>Notes</th>
               <th className={`${TH} w-24`}>Type</th>
               <th className={`${TH} w-52 lg:min-w-[9rem]`}>Selection</th>
               {/* Always rendered. Deriving its presence from the loaded rows made the

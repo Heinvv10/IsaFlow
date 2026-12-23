@@ -1,9 +1,9 @@
 /**
  * useBankTxCompactView - whether the bank grid draws its compact allocation view (#1658).
  *
- * A pay card is a bank account filed under a group (e.g. "Paycards"; there is no other marker in the schema), and pay
- * cards carry the daily volume, so they open compact. Every other account opens in the full view. The user's choice is
- * remembered in this browser, separately for the two kinds, so switching it for one never changes the other.
+ * Every account filed under a bank account group opens compact, every other account in the full view. Grouping is the
+ * only test (pay cards are what is normally grouped; the schema does not mark them, and a group's name is not read).
+ * The user's choice is remembered in this browser, separately for the two kinds, so switching one never changes the other.
  */
 
 import { useEffect, useState } from 'react';

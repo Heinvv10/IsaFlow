@@ -148,7 +148,7 @@ export default function BankTransactionsPage() {
   });
 
   const bank = bankAccounts.find(b => b.id === selectedBank);
-  const { compact, toggleCompact } = useBankTxCompactView(!!bank?.groupId); // a grouped account is a pay card
+  const { compact, toggleCompact } = useBankTxCompactView(!!bank?.groupId); // grouped accounts (e.g. pay cards) open compact
   const transferTargets: SelectOption[] = transferTargetsFor(bankAccounts, selectedBank); // active accounts only
   // Pending rows are read-only — select-all only ever selects the actionable
   // (non-pending) rows, so "all selected" is judged against that subset too.

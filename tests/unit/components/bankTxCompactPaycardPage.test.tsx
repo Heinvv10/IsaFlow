@@ -62,13 +62,15 @@ beforeEach(() => {
 afterEach(() => { cleanup(); });
 
 const label = rowLabel(TXS[0]!);
-const notesHeader = () => screen.getByRole('columnheader', { name: 'Notes' });
+const ruleHeader = () => screen.getByRole('columnheader', { name: 'Rule' });
 const compactButton = () => screen.getByRole('button', { name: 'Compact view' });
 /** Opens a row's dropdown and chooses; waits for the option, whose list may still be loading. */
 const pick = async (combo: string, option: string) => {
   fireEvent.click(screen.getByRole('combobox', { name: `${combo}, ${label}` }));
   fireEvent.click(await within(screen.getByRole('listbox')).findByRole('option', { name: option }));
 };
+const noteUpdates = () => posted().filter(b => b.action === 'update_notes');
+const expectCompact = () => expect(compactButton().getAttribute('aria-pressed')).toBe('true');
 /** The row is drawn, with its dimension dropdowns (the company setting has arrived). */
 async function ready() {
   await screen.findByRole('combobox', { name: `Cost centre 1, ${label}` });
@@ -80,10 +82,10 @@ describe('compact view by account kind', () => {
     const view = render(<BankTransactionsPage />);
     await ready();
     expect(compactButton().getAttribute('aria-pressed')).toBe('true');
-    expect(notesHeader().className).toContain('lg:hidden');
+    expect(ruleHeader().className).toContain('lg:hidden');
     fireEvent.click(compactButton());
     expect(compactButton().getAttribute('aria-pressed')).toBe('false');
-    expect(notesHeader().className).not.toContain('lg:hidden');
+    expect(ruleHeader().className).not.toContain('lg:hidden');
     view.unmount();
     render(<BankTransactionsPage />);
     await ready();
@@ -96,10 +98,16 @@ describe('compact view by account kind', () => {
     render(<BankTransactionsPage />);
     await ready();
     expect(compactButton().getAttribute('aria-pressed')).toBe('false');
-    expect(notesHeader().className).not.toContain('lg:hidden');
+    expect(ruleHeader().className).not.toContain('lg:hidden');
     fireEvent.click(compactButton());
-    expect(notesHeader().className).toContain('lg:hidden');
+    expect(ruleHeader().className).toContain('lg:hidden');
     expect(localStorage.getItem('isaflow_bank_compact')).toBe('true');
+  });
+
+  it('the toggle says that grouped accounts open compact', async () => {
+    render(<BankTransactionsPage />);
+    await ready();
+    expect(compactButton().getAttribute('title')).toContain('Accounts in a group (such as pay cards) open in this view');
   });
 });
 
@@ -107,6 +115,7 @@ describe('saving from the compact view goes through the existing API', () => {
   it('a CC1 and an account change are saved per row, then Accept posts that row with them', async () => {
     render(<BankTransactionsPage />);
     await ready();
+    expectCompact();
     await pick('Cost centre 1', 'CC100 Region North');
     await waitFor(() => expect(posted().at(-1)).toEqual({ action: 'save_dimensions', bankTransactionId: 't1', cc1Id: 'cc1a', cc2Id: null, buId: null }));
     await pick('Business unit', 'Gauteng');
@@ -123,12 +132,46 @@ describe('saving from the compact view goes through the existing API', () => {
   it('the ticked rows are posted together with Batch Allocate', async () => {
     render(<BankTransactionsPage />);
     await ready();
+    expectCompact();
     for (const t of TXS) {
       fireEvent.click(screen.getByRole('button', { name: `Unallocated. Choose account, ${rowLabel(t)}` }));
       fireEvent.click(await screen.findByRole('button', { name: /^6200\s*Fuel$/ }));
       fireEvent.click(screen.getByRole('checkbox', { name: `Select ${rowLabel(t)}` }));
     }
     fireEvent.click(screen.getByRole('button', { name: 'Batch Allocate' }));
-    await waitFor(() => expect(posted().filter(b => b.action === 'allocate').map(b => b.bankTransactionId)).toEqual(['t1', 't2']));
+    await waitFor(() => expect(posted().filter(b => b.action === 'allocate').map(b => [b.bankTransactionId, b.contraAccountId]))
+      .toEqual([['t1', 'gl1'], ['t2', 'gl1']]));
+  });
+});
+
+describe('notes in the compact view (pay cards open in it)', () => {
+  const openNote = async () => {
+    render(<BankTransactionsPage />);
+    await ready();
+    expectCompact();
+    fireEvent.click(screen.getByRole('button', { name: `Add note, ${label}` }));
+    return screen.getByRole('textbox', { name: `Note, ${label}` });
+  };
+
+  it('the row note control opens the input, saves for that line, then marks the row and names the note', async () => {
+    const input = await openNote();
+    fireEvent.change(input, { target: { value: 'taxi to site' } });
+    fireEvent.keyDown(input, { key: 'Enter' });
+    await waitFor(() => expect(noteUpdates()).toEqual([{ action: 'update_notes', bankTransactionId: 't1', notes: 'taxi to site' }]));
+    const control = await screen.findByRole('button', { name: `Note, ${label}: taxi to site` });
+    expect(control.querySelector('[data-note-marker]')).not.toBeNull();
+    expect(posted().filter(b => b.action === 'allocate')).toEqual([]); // Enter on a note never accepts the line
+  });
+
+  it('Escape leaves the note unsaved, and the next edit still saves', async () => {
+    const input = await openNote();
+    fireEvent.change(input, { target: { value: 'typo' } });
+    fireEvent.keyDown(input, { key: 'Escape' });
+    fireEvent.click(await screen.findByRole('button', { name: `Add note, ${label}` }));
+    expect(noteUpdates()).toEqual([]);
+    const again = screen.getByRole('textbox', { name: `Note, ${label}` });
+    fireEvent.change(again, { target: { value: 'fuel' } });
+    fireEvent.blur(again);
+    await waitFor(() => expect(noteUpdates().map(b => b.notes)).toEqual(['fuel']));
   });
 });
