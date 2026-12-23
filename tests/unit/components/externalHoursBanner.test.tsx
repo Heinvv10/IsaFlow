@@ -10,7 +10,7 @@ const fetchMock = vi.fn();
 const json = (data: unknown, status = 200) => new Response(JSON.stringify(status < 400 ? { success: true, data } : { success: false, error: data }), { status });
 const worker = (ref: string, name: string, payrollCode: string | null, reason: string) => ({
   workerRef: ref, workerName: name, payrollCode, employeeId: null, reason, lockId: 'ff-week:2026-11-02', version: 2,
-  periodStart: '2026-11-02', periodEnd: '2026-11-08',
+  periodStart: '2026-11-02', periodEnd: '2026-11-08', lines: [],
 });
 beforeEach(() => { fetchMock.mockReset(); vi.stubGlobal('fetch', fetchMock); });
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
@@ -22,12 +22,24 @@ describe('ExternalHoursBanner', () => {
       worker('ff-2', 'Sipho K', null, 'FibreFlow has no payroll code for this worker.'),
     ] }));
     render(<ExternalHoursBanner runId="r1" />);
-    expect(await screen.findByText('2 workers from FibreFlow not on this run')).toBeTruthy();
+    expect(await screen.findByText('FibreFlow hours held back for 2 workers')).toBeTruthy();
     expect(fetchMock.mock.calls[0]![0]).toBe('/api/payroll/runs/r1/external-hours');
     expect(screen.getByText(/^Thandi M \(E017\)/)).toBeTruthy();
     expect(screen.getByText(/^Sipho K \(no payroll code\)/)).toBeTruthy();
     expect(screen.getAllByText(/week 02 Nov 2026 to 08 Nov 2026, version 2/)).toHaveLength(2);
     expect(screen.getByText('No IsaFlow employee has the number E017.')).toBeTruthy();
+  });
+
+  it('lists the held lines of a worker whose other hours were sent', async () => {
+    fetchMock.mockResolvedValue(json({ held: [{ ...worker('ff-3', 'Lerato N', 'E020', ''), reason: null, lines: [
+      { workDate: '2026-11-03', hourType: 'leave', hours: 8, reason: 'Leave is not sent from FibreFlow: capture it in IsaFlow leave.' },
+      { workDate: '2026-11-04', hourType: 'sick', hours: 4.5, reason: 'Sick leave is not sent from FibreFlow: capture it in IsaFlow leave.' },
+    ] }] }));
+    render(<ExternalHoursBanner runId="r1" />);
+    expect(await screen.findByText('FibreFlow hours held back for 1 worker')).toBeTruthy();
+    expect(screen.getByText(/03 Nov 2026: 8\.00 hours of leave\. Leave is not sent/)).toBeTruthy();
+    expect(screen.getByText(/04 Nov 2026: 4\.50 hours of sick leave\. Sick leave is not sent/)).toBeTruthy();
+    expect(screen.queryByText(/None of their hours/)).toBeNull();
   });
 
   it('renders nothing when no worker was held', async () => {

@@ -20,14 +20,12 @@ One push = one FibreFlow week lock version (`ff_week_lock_id`, `version`). It is
 - `matchWorkers` / `storeLinks` (`externalHoursMatch.ts`), `regularRuns` / `runFor` / `assertOpen` (`externalHoursRuns.ts`), `insertPush` / `latestContributions` (`externalHoursStore.ts`).
 
 ## Business rules
-- **Mapping (BCEA)**: ordinary -> Basic Salary hours (hourly staff only; a monthly salary is not reduced or raised by hours); overtime -> 1.5x (s10(2)); public_holiday (worked) -> 2x (s18(2)); sunday -> 1.5x when `payroll_employees.ordinarily_works_sundays`, else 2x (s16(1)). Unpaid is recorded and not subtracted: FibreFlow already leaves that day's ordinary hours at 0. Anything else (night, public_holiday_off, ...) refuses the WHOLE push.
-- **Held, not sent** (returned per worker and on the banner): leave or sick hours (IsaFlow leave is not written here); day-paid staff; monthly staff with unpaid hours; no payroll code, no employee with it, ID numbers that disagree, an employee already linked to another worker, a link whose code changed, two workers reaching one employee; and a worker the grid refused (a hand edit since FibreFlow wrote the cell is a CHANGED refusal: the hand edit stays, the reason gives both numbers).
+- **Mapping (BCEA)**: ordinary -> Basic Salary hours (hourly staff only; a monthly salary is not reduced or raised by hours); overtime -> 1.5x (s10(2)); public_holiday (worked) -> 2x (s18(2)); sunday -> 1.5x when `payroll_employees.ordinarily_works_sundays`, else 2x (s16(1)). Unpaid is recorded and not subtracted for hourly staff: FibreFlow already leaves that day's ordinary hours at 0. Anything else (night, public_holiday_off, ...) refuses the WHOLE push.
+- **Held lines** (`heldLines` on a `sent` worker): leave, sick, and unpaid on a monthly salary. The worker's other hours are written; a re-lock that turns sent hours into a held line takes them off the run.
+- **Held workers** (nothing written, `reason`): day-paid staff; no payroll code, no employee with it, ID numbers that disagree, an employee already linked to another worker, a link whose code changed, two workers reaching one employee; and a worker the grid refused (a hand edit since FibreFlow wrote the cell is a CHANGED refusal: the hand edit stays, the reason gives both numbers).
 - **Match**: `payroll_code = employee_number`, ID numbers must agree where both are present; the first match is stored (`payroll_external_employee_links`) and later pushes follow the link.
 - **Runs**: a day goes to the regular, non-cancelled run of the employee's pay frequency covering it. `draft` and `calculated` are open (every grid write recalculates); approved or later refuses the whole push `RUN_NOT_DRAFT`; no run yet is `RUN_NOT_OPEN` (retryable).
 - **One lock per day**: a push whose dates overlap another lock id already received is refused `LOCK_OVERLAP` (the same day under two locks would pay twice).
 - **Whole-push refusals come before the first row**: a 4xx commits the request, so nothing may be written before one. Per employee, a grid refusal undoes that employee's savepoint only.
 - **Locks**: the company payroll-approval lock first (lock 1 of `payrollRunLock.ts`), so pushes and every other pay-run writer are serialised. A lock wait answers 503 BUSY (retryable) and rolls back.
 - Tables (migration 1080) are insert-only for `app_user`; the latest version of a lock is the truth (`DISTINCT ON`).
-
-## Recent changes
-- 2026-12-23: created (#1662 Phase 1).

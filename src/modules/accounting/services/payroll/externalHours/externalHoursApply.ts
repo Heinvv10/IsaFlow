@@ -26,7 +26,7 @@ import {
   insertPush, latestContributions, latestVersion, overlappingLocks, previousWorkers, storedPush, type NewContribution, type StoredWorker,
 } from './externalHoursStore';
 import {
-  CONTRIBUTION_KINDS, ExternalHoursRefused, type ContributionKind, type ExternalHoursLine, type ExternalHoursPush, type PushResult,
+  CONTRIBUTION_KINDS, ExternalHoursRefused, type ContributionKind, type ExternalHoursLine, type ExternalHoursPush, type HeldLine, type PushResult,
 } from './externalHoursTypes';
 
 const KIND_LABEL: Record<ContributionKind, string> = { ordinary: 'hours', overtime_1_5: 'overtime at 1.5x', overtime_2: 'overtime at 2x' };
@@ -81,6 +81,7 @@ export async function applyExternalHours(push: ExternalHoursPush, companyId: str
 
   const next = new Map<string, NewContribution>();
   const ruleHeld = new Map<string, string>(); // workerRef -> reason
+  const linesHeld = new Map<string, HeldLine[]>(); // workerRef -> the lines not written
   for (const m of matches) {
     if (m.held || !m.employee) continue;
     const e = m.employee;
@@ -92,6 +93,7 @@ export async function applyExternalHours(push: ExternalHoursPush, companyId: str
       return key;
     });
     if (mapping.held) { ruleHeld.set(m.worker.workerRef, mapping.held); continue; }
+    linesHeld.set(m.worker.workerRef, mapping.heldLines);
     for (const [key, quantities] of mapping.contributions) {
       const run = slots.get(key)!;
       for (const kind of CONTRIBUTION_KINDS) {
@@ -135,7 +137,7 @@ export async function applyExternalHours(push: ExternalHoursPush, companyId: str
     else contributions.push(...[...next.values()].filter((c) => c.employeeId === id));
   }
 
-  const workers = buildWorkers(matches, groups, ruleHeld, refusedOf);
+  const workers = buildWorkers(matches, groups, ruleHeld, linesHeld, refusedOf);
   // A worker this version dropped (or no longer matches) whose earlier hours could not be taken back: named, so it is seen.
   const previous = await previousWorkers(companyId, push.lockId);
   for (const [employeeId, why] of refusedOf) {
@@ -144,7 +146,7 @@ export async function applyExternalHours(push: ExternalHoursPush, companyId: str
     const kept = `FibreFlow's earlier hours for this worker are still on the run. ${why}`;
     const same = p ? workers.find((w) => w.workerRef === p.workerRef) : undefined;
     if (same) same.reason = `${same.reason} ${kept}`;
-    else workers.push({ workerRef: p?.workerRef ?? employeeId, workerName: p?.workerName ?? 'Previously sent worker', payrollCode: p?.payrollCode ?? null, employeeId, employeeNumber: null, status: 'held', reason: kept, totals: null });
+    else workers.push({ workerRef: p?.workerRef ?? employeeId, workerName: p?.workerName ?? 'Previously sent worker', payrollCode: p?.payrollCode ?? null, employeeId, employeeNumber: null, status: 'held', reason: kept, heldLines: [], totals: null });
   }
   workers.sort((a, b) => a.workerName.localeCompare(b.workerName) || a.workerRef.localeCompare(b.workerRef));
 
@@ -160,12 +162,12 @@ export async function applyExternalHours(push: ExternalHoursPush, companyId: str
 
 function buildWorkers(
   matches: readonly MatchOutcome[], groups: ReadonlyMap<string, { lines: ExternalHoursLine[] }>,
-  ruleHeld: ReadonlyMap<string, string>, refusedOf: ReadonlyMap<string, string>,
+  ruleHeld: ReadonlyMap<string, string>, linesHeld: ReadonlyMap<string, HeldLine[]>, refusedOf: ReadonlyMap<string, string>,
 ): StoredWorker[] {
   return matches.map((m) => {
     const totals = totalsOf(groups.get(m.worker.workerRef)!.lines);
     const e = m.employee;
-    const base = { workerRef: m.worker.workerRef, workerName: m.worker.workerName, payrollCode: m.worker.payrollCode, employeeId: e?.id ?? null, employeeNumber: e?.employeeNumber ?? null, totals };
+    const base = { workerRef: m.worker.workerRef, workerName: m.worker.workerName, payrollCode: m.worker.payrollCode, employeeId: e?.id ?? null, employeeNumber: e?.employeeNumber ?? null, heldLines: linesHeld.get(m.worker.workerRef) ?? [], totals };
     const rule = m.held ?? ruleHeld.get(m.worker.workerRef) ?? null;
     const refused = e ? refusedOf.get(e.id) : undefined;
     if (rule) return { ...base, status: 'held' as const, reason: refused ? `${rule} FibreFlow's earlier hours for this worker are still on the run. ${refused}` : rule };

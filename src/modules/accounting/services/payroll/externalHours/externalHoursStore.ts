@@ -111,9 +111,10 @@ export async function insertPush(args: {
     const hours = (k: keyof HourTotals) => (t?.[k] ?? 0) / 100;
     await sql`
       INSERT INTO payroll_external_hours_workers (push_id, company_id, worker_ref, worker_name, payroll_code, employee_id, status, reason,
-        ordinary_hours, overtime_hours, sunday_hours, public_holiday_hours, leave_hours, sick_hours, unpaid_hours)
+        ordinary_hours, overtime_hours, sunday_hours, public_holiday_hours, leave_hours, sick_hours, unpaid_hours, held_lines)
       VALUES (${id}::uuid, ${companyId}::uuid, ${w.workerRef}, ${w.workerName}, ${w.payrollCode}, ${w.employeeId}::uuid, ${w.status}, ${w.reason},
-        ${hours('ordinary')}, ${hours('overtime')}, ${hours('sunday')}, ${hours('public_holiday')}, ${hours('leave')}, ${hours('sick')}, ${hours('unpaid')})
+        ${hours('ordinary')}, ${hours('overtime')}, ${hours('sunday')}, ${hours('public_holiday')}, ${hours('leave')}, ${hours('sick')}, ${hours('unpaid')},
+        ${JSON.stringify(w.heldLines)}::jsonb)
     `;
   }
   for (const c of args.contributions) {

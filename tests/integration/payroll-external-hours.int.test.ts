@@ -158,14 +158,23 @@ describe('held workers', () => {
     expect((banner.body.data!.held as Array<{ workerRef: string }>).map((w) => w.workerRef).sort()).toEqual(['ff-2', 'ff-3', 'ff-4', 'ff-5', 'ff-staff-1']);
   });
 
-  it('leave hours hold the worker; a re-lock without them sends the hours and clears the banner', async () => {
+  it('leave and sick lines are held while the worked hours are sent; a re-lock without them clears the banner', async () => {
     const data = ok(await post(body([line('2026-11-02', 'ordinary', 8), line('2026-11-03', 'sick', 8)])));
-    expect(data.workers![0]).toMatchObject({ status: 'held' });
-    expect(String(data.workers![0]!.reason)).toMatch(/leave|sick/i);
-    expect((await h.held(state.nov)).body.data!.held).toHaveLength(1);
+    const heldLines = [{ workDate: '2026-11-03', hourType: 'sick', hours: 8, reason: expect.stringMatching(/IsaFlow leave/) }];
+    expect(data).toMatchObject({ sent: 1, held: 0 });
+    expect(data.workers![0]).toMatchObject({ status: 'sent', reason: null, heldLines });
+    expect(await cells()).toEqual([ordinary(8)]);
+    expect((await h.held(state.nov)).body.data!.held).toEqual([expect.objectContaining({ workerRef: 'ff-staff-1', reason: null, lines: heldLines })]);
     ok(await post(body([line('2026-11-02', 'ordinary', 8)], 2)));
     expect(await cells()).toEqual([ordinary(8)]);
     expect((await h.held(state.nov)).body.data!.held).toEqual([]);
+  });
+
+  it('a re-lock that turns sent hours into leave takes them off the run', async () => {
+    ok(await post(body([line('2026-11-02', 'ordinary', 8), line('2026-11-03', 'ordinary', 8)])));
+    const data = ok(await post(body([line('2026-11-02', 'ordinary', 8), line('2026-11-03', 'leave', 8)], 2)));
+    expect(data.workers![0]).toMatchObject({ status: 'sent', heldLines: [expect.objectContaining({ hourType: 'leave' })] });
+    expect(await cells()).toEqual([ordinary(8)]);
   });
 
   it('the match is stored: a later push follows the link, not the code', async () => {

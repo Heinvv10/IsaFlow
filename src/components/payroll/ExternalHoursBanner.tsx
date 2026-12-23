@@ -1,7 +1,7 @@
 /**
- * The draft run's banner of FibreFlow workers whose locked hours were held (#1662, plan ruling 6;
- * GET /api/payroll/runs/[id]/external-hours): each by name and payroll code, with the reason, so payroll enters their hours
- * by hand or fixes the cause and FibreFlow locks the week again. Nothing renders when no worker was held.
+ * The draft run's banner of FibreFlow hours that were held (#1662, plan ruling 6; GET /api/payroll/runs/[id]/external-hours):
+ * each worker by name and payroll code, with why none of their hours were sent or which lines were not, so payroll enters
+ * them by hand or fixes the cause and FibreFlow locks the week again. Nothing renders when nothing was held.
  */
 import { useCallback, useEffect, useState } from 'react';
 import { AlertTriangle } from 'lucide-react';
@@ -12,12 +12,15 @@ interface HeldWorker {
   workerRef: string;
   workerName: string;
   payrollCode: string | null;
-  reason: string;
+  reason: string | null;
+  lines: { workDate: string; hourType: string; hours: number; reason: string }[];
   lockId: string;
   version: number;
   periodStart: string;
   periodEnd: string;
 }
+
+const TYPE_LABEL: Record<string, string> = { leave: 'leave', sick: 'sick leave', unpaid: 'unpaid' };
 
 export function ExternalHoursBanner({ runId }: { runId: string }) {
   const [held, setHeld] = useState<HeldWorker[]>([]);
@@ -39,10 +42,10 @@ export function ExternalHoursBanner({ runId }: { runId: string }) {
     <section aria-label="FibreFlow hours held back" className="rounded-lg border border-amber-500/40 bg-amber-500/5 p-4 space-y-3">
       <h2 className="flex items-center gap-2 text-sm font-semibold text-[var(--ff-text-primary)]">
         <AlertTriangle className="h-4 w-4 text-amber-600 dark:text-amber-400" aria-hidden="true" />
-        {held.length === 1 ? '1 worker' : `${held.length} workers`} from FibreFlow not on this run
+        FibreFlow hours held back for {held.length === 1 ? '1 worker' : `${held.length} workers`}
       </h2>
       <p className="text-sm text-[var(--ff-text-secondary)]">
-        Their locked hours were held, not sent. Enter their hours on the run yourself, or fix the reason and lock the week in FibreFlow again.
+        These locked hours are not on the run. Enter them yourself, or fix the reason and lock the week in FibreFlow again.
       </p>
       <ul className="divide-y divide-[var(--ff-border-primary)]">
         {held.map((w) => (
@@ -53,7 +56,12 @@ export function ExternalHoursBanner({ runId }: { runId: string }) {
                 week {formatDisplayDate(w.periodStart)} to {formatDisplayDate(w.periodEnd)}, version {w.version}
               </span>
             </p>
-            <p className="text-[var(--ff-text-secondary)]">{w.reason}</p>
+            {w.reason && <p className="text-[var(--ff-text-secondary)]">{w.reason}</p>}
+            {w.lines.map((l) => (
+              <p key={`${l.workDate}|${l.hourType}`} className="text-[var(--ff-text-secondary)]">
+                {formatDisplayDate(l.workDate)}: {l.hours.toFixed(2)} hours of {TYPE_LABEL[l.hourType] ?? l.hourType}. {l.reason}
+              </p>
+            ))}
           </li>
         ))}
       </ul>

@@ -52,14 +52,24 @@ export const CONTRIBUTION_KINDS: readonly ContributionKind[] = ['ordinary', 'ove
 /** One worker's totals over the whole push, by FibreFlow's types, in hundredths of an hour. */
 export type HourTotals = Record<HourType, number>;
 
+/** One line that was not written while the rest of its worker was: entered by hand, with the reason. */
+export interface HeldLine {
+  workDate: string;
+  hourType: HourType;
+  hours: number;
+  reason: string;
+}
+
 export interface WorkerResult {
   workerRef: string;
   workerName: string;
   payrollCode: string | null;
   employeeId: string | null;
   employeeNumber: string | null;
+  /** 'held': nothing of this worker's was written (`reason`). 'sent': written, except `heldLines`. */
   status: 'sent' | 'held';
   reason: string | null;
+  heldLines: HeldLine[];
 }
 
 export interface PushResult {

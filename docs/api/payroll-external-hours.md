@@ -40,14 +40,19 @@ The token reaches only its own company. A body naming another company is refused
 | `overtime` | Overtime at 1.5x |
 | `public_holiday` | Hours worked on a public holiday: overtime at 2x |
 | `sunday` | Overtime at 1.5x if the employee is marked "Ordinarily works on Sundays", otherwise 2x |
-| `unpaid` | Recorded only (FibreFlow already sends 0 ordinary hours for the day) |
-| `leave`, `sick` | The worker is held: enter the leave in IsaFlow |
+| `unpaid` | Hourly staff: recorded only (FibreFlow already sends 0 ordinary hours for the day). Monthly staff: the line is held |
+| `leave`, `sick` | The line is held: enter the leave in IsaFlow. The worker's other hours are sent |
 
 Any other type, including `night` and `public_holiday_off`, refuses the whole push with `UNKNOWN_HOUR_TYPE`.
 
 ## Answers
 
-`200` returns `{ pushId, lockId, version, replayed, sent, held, workers: [{ workerRef, workerName, payrollCode, employeeId, employeeNumber, status: "sent" | "held", reason }] }`. A held worker gets nothing from this push. The draft run shows the held workers in a banner.
+`200` returns `{ pushId, lockId, version, replayed, sent, held, workers: [{ workerRef, workerName, payrollCode, employeeId, employeeNumber, status: "sent" | "held", reason, heldLines: [{ workDate, hourType, hours, reason }] }] }`.
+
+- `held`: nothing of this worker's was written; `reason` says why, and `heldLines` is empty.
+- `sent`: the worker's hours were written, except the lines in `heldLines`, which are entered by hand. A worker whose week is all held lines is `sent` with nothing on the run. `sent` and `held` count workers, not lines.
+
+The draft run shows held workers and held lines in a banner.
 
 A whole-push refusal writes nothing. It returns `error.details = { code, retryable }`:
 

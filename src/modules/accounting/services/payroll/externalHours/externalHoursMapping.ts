@@ -5,11 +5,11 @@
  *   public_holiday  -> overtime at 2x (worked on a public holiday, s18(3));
  *   sunday          -> overtime at 2x, or 1.5x for an employee flagged "ordinarily works Sundays" (s16(1), s16(2));
  *   unpaid          -> nothing written: FibreFlow already leaves an unauthorised-absence day with no ordinary hours, so the
- *                      hours are simply not paid. A monthly salary cannot be reduced by hours here, so that worker is held.
- *   leave, sick     -> IsaFlow leave is not written by this path (#1662 decision point): the worker is held.
- * A held worker gets nothing from this push; the reason says why.
+ *                      hours are simply not paid. A monthly salary cannot be reduced by hours here, so that LINE is held.
+ *   leave, sick     -> IsaFlow leave is not written by this path: the LINE is held, the worked hours go through.
+ * A held line is listed with its reason and entered by hand. A held worker (day-paid) gets nothing from this push.
  */
-import type { ContributionKind, ExternalHoursLine, HourTotals, HourType } from './externalHoursTypes';
+import type { ContributionKind, ExternalHoursLine, HeldLine, HourTotals, HourType } from './externalHoursTypes';
 import { KNOWN_HOUR_TYPES } from './externalHoursTypes';
 
 export interface MappingTerms {
@@ -23,6 +23,7 @@ export type PeriodContributions = Map<string, Record<ContributionKind, number>>;
 export interface WorkerMapping {
   totals: HourTotals;
   held: string | null;
+  heldLines: HeldLine[];
   contributions: PeriodContributions;
 }
 
@@ -36,18 +37,19 @@ export function totalsOf(lines: readonly ExternalHoursLine[]): HourTotals {
   return totals;
 }
 
-/** The reason this worker cannot be sent under the rulings, or null. */
-export function holdReasonOf(totals: HourTotals, terms: MappingTerms): string | null {
-  const away = totals.leave + totals.sick;
-  if (away > 0) {
-    return `${h(totals.leave)} hours of leave and ${h(totals.sick)} hours of sick leave this week: capture them in IsaFlow leave `
-      + '(FibreFlow does not send leave yet). None of this worker\'s hours were sent.';
-  }
-  if (terms.payBasis === 'daily') {
-    return 'Paid by the day in IsaFlow, and FibreFlow sends hours: enter their days on the run. None of their hours were sent.';
-  }
-  if (terms.payBasis === 'monthly' && totals.unpaid > 0) {
-    return `${h(totals.unpaid)} unpaid hours on a monthly salary: capture the deduction on the run by hand. None of their hours were sent.`;
+/** The reason nothing of this worker's can be sent under the rulings, or null. */
+export function holdReasonOf(terms: MappingTerms): string | null {
+  return terms.payBasis === 'daily'
+    ? 'Paid by the day in IsaFlow, and FibreFlow sends hours: enter their days on the run. None of their hours were sent.'
+    : null;
+}
+
+/** The reason one line is held while the worker's others are sent, or null. */
+function lineHoldReason(hourType: HourType, terms: MappingTerms): string | null {
+  if (hourType === 'leave') return 'Leave is not sent from FibreFlow: capture it in IsaFlow leave.';
+  if (hourType === 'sick') return 'Sick leave is not sent from FibreFlow: capture it in IsaFlow leave.';
+  if (hourType === 'unpaid' && terms.payBasis === 'monthly') {
+    return 'Unpaid hours on a monthly salary: capture the deduction on the run by hand.';
   }
   return null;
 }
@@ -63,13 +65,19 @@ const KIND_OF: Record<HourType, (terms: MappingTerms) => ContributionKind | null
   sick: () => null,
 };
 
-/** The worker's totals, hold reason and, when not held, what each pay period receives. */
+/** The worker's totals, hold reason and, when not held, what each pay period receives and which lines are held. */
 export function mapWorker(lines: readonly ExternalHoursLine[], terms: MappingTerms, periodOf: (workDate: string) => string): WorkerMapping {
   const totals = totalsOf(lines);
-  const held = holdReasonOf(totals, terms);
+  const held = holdReasonOf(terms);
   const contributions: PeriodContributions = new Map();
-  if (held) return { totals, held, contributions };
+  const heldLines: HeldLine[] = [];
+  if (held) return { totals, held, heldLines, contributions };
   for (const l of lines) {
+    const reason = lineHoldReason(l.hourType, terms);
+    if (reason) {
+      heldLines.push({ workDate: l.workDate, hourType: l.hourType, hours: l.hours, reason });
+      continue;
+    }
     const kind = KIND_OF[l.hourType](terms);
     if (!kind) continue;
     const key = periodOf(l.workDate);
@@ -77,5 +85,5 @@ export function mapWorker(lines: readonly ExternalHoursLine[], terms: MappingTer
     slot[kind] += Math.round(l.hours * 100);
     contributions.set(key, slot);
   }
-  return { totals, held, contributions };
+  return { totals, held, heldLines, contributions };
 }
