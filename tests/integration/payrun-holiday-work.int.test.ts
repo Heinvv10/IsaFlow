@@ -2,7 +2,7 @@
  * A salaried employee's work on a public holiday (migration 1082) through the real chain: PUT /api/payroll/runs/[id]/inputs
  * with { employeeId, holiday }. BCEA s18(2)(b), s18(3): what is owed on top of the salary is worked out on the server and
  * stored one row a holiday date. December 2026: 16 Dec (Wednesday), 25 Dec (Friday), 26 Dec (Saturday).
- * R20 000 over 40 hours a week = R115.38 an hour. Disposable fixture DB only.
+ * R20 000 over 40 hours a week = R115.3846... an hour. Disposable fixture DB only.
  */
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { Pool } from 'pg';
@@ -39,10 +39,10 @@ describe('public holiday work of a salaried employee', () => {
     const res = await holiday('2026-12-26', 6, false);
     expect(res.statusCode, JSON.stringify(res.body)).toBe(200);
     expect(await stored()).toEqual([
-      { date: '2026-12-25', worked: 8, day: 8, ordinary: true, quantity: 8, multiplier: 1, amount: 923.04 },
-      { date: '2026-12-26', worked: 6, day: 8, ordinary: false, quantity: 14, multiplier: 1, amount: 1615.32 },
+      { date: '2026-12-25', worked: 8, day: 8, ordinary: true, quantity: 8, multiplier: 1, amount: 923.08 },
+      { date: '2026-12-26', worked: 6, day: 8, ordinary: false, quantity: 14, multiplier: 1, amount: 1615.38 },
     ]);
-    expect((await line(dec)).gross).toBe(22538.36);
+    expect((await line(dec)).gross).toBe(22538.46);
     const inputs = (res.body.data as unknown as { inputs: { holiday: { dates: string[]; rows: unknown[] }; units: { rows: unknown[]; conflicts: unknown[] } } }).inputs;
     expect(inputs.holiday.dates).toEqual(['2026-12-16', '2026-12-25', '2026-12-26']);
     expect(inputs.holiday.rows).toHaveLength(2);
@@ -53,9 +53,9 @@ describe('public holiday work of a salaried employee', () => {
     await holiday('2026-12-25', 8);
     expect((await holiday('2026-12-25', 9)).statusCode).toBe(409);
     expect((await holiday('2026-12-25', 10, true, { hoursWorked: 8, ordinaryDay: false })).statusCode).toBe(409);
-    expect((await stored())[0]).toMatchObject({ worked: 8, amount: 923.04 });
+    expect((await stored())[0]).toMatchObject({ worked: 8, amount: 923.08 });
     expect((await holiday('2026-12-25', 10, true, { hoursWorked: 8, ordinaryDay: true })).statusCode).toBe(200);
-    expect((await stored())[0]).toMatchObject({ worked: 10, quantity: 10, amount: 1153.8 });
+    expect((await stored())[0]).toMatchObject({ worked: 10, quantity: 10, amount: 1153.85 });
     expect((await holiday('2026-12-25', null, true, { hoursWorked: 10, ordinaryDay: true })).statusCode).toBe(200);
     expect(await stored()).toEqual([]);
     expect((await line(dec)).gross).toBe(20000);

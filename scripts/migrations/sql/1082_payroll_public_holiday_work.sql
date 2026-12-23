@@ -11,9 +11,21 @@
 -- OLD COLOUR: the previous release never writes the new columns or a 1.0 multiplier, so its writes pass both CHECKs. It
 -- reads a holiday row as an overtime row of the stored amount, which is what is owed. Its grid offers no 1.0 column.
 --
--- Rollback (code first): DELETE the rows with a holiday_date, then drop payroll_employee_components_holiday_work, the index
--- uq_payroll_component_holiday_date and the four columns, and re-add payroll_employee_components_rate_multiplier_hours as
--- 1017 wrote it (1.5, 2.0).
+-- ROLLBACK (code only). Nothing is deleted: the rows, the four columns, the constraints and the index all stay. The previous
+-- release reads a holiday row as an ordinary overtime row and knows none of the rules on it, so until this release is back:
+-- NO RUN WITH A HOLIDAY ROW IS RECALCULATED OR APPROVED, and the rows are not edited on the employee page. This read-only
+-- query lists those runs:
+-- ROLLBACK QUERY BEGIN
+-- SELECT DISTINCT h.company_id, h.id AS run_id, h.period_year, h.period_month, h.pay_frequency, h.status
+--   FROM payroll_run_headers h
+--   JOIN payroll_employees e ON e.company_id = h.company_id
+--   JOIN payroll_employee_components pec ON pec.employee_id = e.id AND pec.superseded_at IS NULL
+--    AND pec.holiday_date >= make_date(h.period_year, h.period_month, 1)
+--    AND pec.holiday_date < make_date(h.period_year, h.period_month, 1) + INTERVAL '1 month'
+--  WHERE h.pay_frequency = e.pay_frequency
+--     OR EXISTS (SELECT 1 FROM payroll_run_lines l WHERE l.run_id = h.id AND l.employee_id = e.id)
+--  ORDER BY h.company_id, h.period_year, h.period_month
+-- ROLLBACK QUERY END
 
 SET LOCAL lock_timeout = '5s';
 SET LOCAL statement_timeout = '60s';

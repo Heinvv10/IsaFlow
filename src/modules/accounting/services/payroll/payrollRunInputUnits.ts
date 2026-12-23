@@ -62,11 +62,11 @@ export const overtimeAmountCents = (hours: number, hourlyRate: number, multiplie
   Math.round((Math.round(hours * 100) * Math.round(hourlyRate * 100) * multiplier) / 100);
 
 /**
- * The hourly rate overtime is priced at, to the cent; null when it cannot be told (the write refuses, naming what is missing).
- * A salaried employee's rate is the period's basic over the period's hours: hours a week x 52 / the periods a year (12 monthly,
+ * The ordinary hourly rate, unrounded; null when it cannot be told (the write refuses, naming what is missing). A salaried
+ * employee's rate is the period's basic over the period's hours: hours a week x 52 / the periods a year (12 monthly,
  * 26 fortnightly, 52 weekly; FQc), so a weekly basic is not divided as if it were a month's.
  */
-export function overtimeHourlyRate(
+export function exactHourlyRate(
   employee: Pick<PayrollEmployee, 'payBasis' | 'hourlyRate' | 'dailyRate' | 'hoursPerDay' | 'hoursPerWeek'> & { payFrequency?: string }, periodBasic: number,
 ): number | null {
   const periods = PERIODS_A_YEAR[employee.payFrequency ?? 'monthly'];
@@ -76,7 +76,13 @@ export function overtimeHourlyRate(
   const rate = employee.payBasis === 'hourly' ? employee.hourlyRate
     : employee.payBasis === 'daily' ? (employee.dailyRate != null && employee.hoursPerDay ? employee.dailyRate / employee.hoursPerDay : null)
       : employee.hoursPerWeek && periodBasic > 0 ? periodBasic / (employee.hoursPerWeek * weeksPerPeriod) : null;
-  return rate == null || !(rate > 0) ? null : cents(rate) / 100;
+  return rate == null || !(rate > 0) ? null : rate;
+}
+
+/** The hourly rate overtime is priced at: the ordinary rate to the cent. */
+export function overtimeHourlyRate(employee: Parameters<typeof exactHourlyRate>[0], periodBasic: number): number | null {
+  const rate = exactHourlyRate(employee, periodBasic);
+  return rate == null ? null : cents(rate) / 100;
 }
 
 /**
@@ -111,13 +117,19 @@ export function splitTravelRows(components: EmployeeComponent[], taxYear: number
 /** Periods a year of each pay frequency; a run pays only employees of its own frequency, so the employee's is the run's. */
 export const PERIODS_A_YEAR: Record<string, number> = { monthly: 12, fortnightly: 26, weekly: 52 };
 
+// GN R.5970 and GN 7384, "earnings": subsistence and transport allowances and payments for overtime worked are not
+// remuneration. SARS codes (999m_sars_source_codes, local and foreign twin): travel and reimbursive travel, subsistence,
+// overtime. An allowance captured under another code (3713, 3714) is counted: nothing says what it is for.
+const NOT_EARNINGS_CODES = new Set(['3701', '3751', '3702', '3752', '3703', '3753', '3722', '3772',
+  '3704', '3754', '3705', '3755', '3715', '3765', '3716', '3766', '3607', '3657']);
+
 /**
- * A year of the line's regular earnings, for the s6(3) threshold: periodic earnings, leaving out overtime, holiday work
- * and travel (GN R.5970's definition of earnings leaves out payments for overtime).
+ * A year of the line's regular earnings, for the s6(3) threshold: periodic earnings, leaving out overtime, holiday work,
+ * travel and the codes above.
  */
 export function regularAnnualEarnings(components: EmployeeComponent[], periodsInYear: number): number {
   return components.filter((c) => c.component.componentType === 'earning' && !isOvertime(c) && !c.holiday && !isTravel(c)
-    && payeTreatment(c.component.sarsSourceCode) === 'periodic')
+    && !NOT_EARNINGS_CODES.has(normaliseSarsCode(c.component.sarsSourceCode)) && payeTreatment(c.component.sarsSourceCode) === 'periodic')
     .reduce((t, c) => t + c.amount, 0) * periodsInYear;
 }
 
