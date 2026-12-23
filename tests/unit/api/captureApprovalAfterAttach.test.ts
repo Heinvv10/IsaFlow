@@ -38,6 +38,9 @@ vi.mock('@/modules/accounting/services/core/aiInvoicePipelineService', () => ({
 vi.mock('@/modules/accounting/services/capture/autoPublishGateService', () => ({
   decide: vi.fn(async () => ({ outcome: 'auto_publish', reason: 'rule', rule: null })),
 }));
+// Nothing else holds these bills back, so only the cancelled match can (1074).
+vi.mock('@/modules/accounting/services/core/unattendedPostingGate', () => ({ refusesUnattendedApproval: vi.fn(() => false) }));
+vi.mock('@/modules/accounting/services/ap/billApprovePermission', () => ({ mayApproveSupplierInvoices: vi.fn(async () => true), SUPPLIER_INVOICE_APPROVE_REFUSED: 'x' }));
 vi.mock('@/modules/accounting/services/capture/supplierRulesService', () => ({ recordCoding: vi.fn(async () => undefined), getRule: vi.fn(async () => null) }));
 vi.mock('@/modules/accounting/services/capture/captureDeduplicationService', async (orig) => ({
   ...await orig<typeof import('@/modules/accounting/services/capture/captureDeduplicationService')>(), findDuplicate: vi.fn(async () => null),
@@ -131,6 +134,11 @@ describe('a scan that matches a cancelled bill is not blocked and is never auto-
     expect(apiResponse.error).not.toHaveBeenCalled();
     expect(vi.mocked(unattendedBillStatus).mock.calls[0]![1]).toBe(false);
     expect(reply()).toMatchObject({ approvalRoute: 'manual_review', warnings: [cancelledWarning] });
+  });
+
+  it('without the cancelled match the same scan is auto-approved, so the draft above is the match\'s doing', async () => {
+    await pipeline({ method: 'POST', companyId: 'co', user: { id: 'u' }, body: { documentId: DOC_ID } } as never, res());
+    expect(vi.mocked(unattendedBillStatus).mock.calls[0]![1]).toBe(true);
   });
 
   it('ai-invoice-pipeline still blocks a match on a live bill', async () => {
