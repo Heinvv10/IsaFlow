@@ -19,7 +19,7 @@ import {
 } from './recurringTransactionInvoices';
 import type { JournalLineInput } from '../../types/gl.types';
 import { isHeaderAccountRefusal } from '../gl/headerAccountGuard';
-import { nextRun } from './recurringTemplateSchedule';
+import { assertRunDay, nextRun, runDayFor } from './recurringTemplateSchedule';
 
 export { calculateNextRunDate } from './recurringTemplateSchedule';
 
@@ -32,6 +32,8 @@ export interface RecurringTemplate {
   frequency: 'daily' | 'weekly' | 'monthly' | 'quarterly' | 'annually';
   nextRunDate: string | null;
   lastRunDate: string | null;
+  /** The day of the month runs use (31 while nextRunDate reads 28 February); null for daily and weekly. */
+  runDay: number | null;
   isActive: boolean;
   autoPost: boolean;
   createdBy: string;
@@ -44,6 +46,8 @@ export interface TemplateInput {
   templateData: Record<string, unknown>;
   frequency: 'daily' | 'weekly' | 'monthly' | 'quarterly' | 'annually';
   nextRunDate?: string | null;
+  /** A day of the month chosen on purpose (runDayChoices of the next run date). */
+  anchorDay?: number | null;
   isActive?: boolean;
   autoPost?: boolean;
 }
@@ -66,6 +70,8 @@ function mapRow(row: DbRow): RecurringTemplate {
     frequency: String(row.frequency) as RecurringTemplate['frequency'],
     nextRunDate: row.next_run_date ? String(row.next_run_date) : null,
     lastRunDate: row.last_run_date ? String(row.last_run_date) : null,
+    runDay: runDayFor(row.next_run_date ? fmtDate(row.next_run_date) : null, String(row.frequency),
+      row.anchor_day == null ? null : Number(row.anchor_day)),
     isActive: Boolean(row.is_active),
     autoPost: Boolean(row.auto_post),
     createdBy: String(row.created_by),
@@ -87,6 +93,7 @@ export async function createRecurringTemplate(
   userId: string,
   input: TemplateInput,
 ): Promise<RecurringTemplate> {
+  if (input.anchorDay != null) assertRunDay(input.nextRunDate, input.anchorDay);
   const rows = (await sql`
     INSERT INTO recurring_transaction_templates
       (company_id, name, entity_type, template_data, frequency, next_run_date, anchor_day, is_active, auto_post,
@@ -95,7 +102,7 @@ export async function createRecurringTemplate(
       ${companyId}, ${input.name}, ${input.entityType},
       ${JSON.stringify(input.templateData)}::JSONB,
       ${input.frequency}, ${input.nextRunDate ?? null},
-      EXTRACT(DAY FROM ${input.nextRunDate ?? null}::DATE)::SMALLINT,
+      COALESCE(${input.anchorDay ?? null}::SMALLINT, EXTRACT(DAY FROM ${input.nextRunDate ?? null}::DATE)::SMALLINT),
       ${input.isActive ?? true}, ${input.autoPost ?? false}, ${userId}, ARRAY[${userId}::UUID]
     )
     RETURNING *
@@ -116,6 +123,13 @@ export async function updateRecurringTemplate(
   editedBy: string,
 ): Promise<RecurringTemplate> {
   const data = updates.templateData ? JSON.stringify(updates.templateData) : null;
+  if (updates.anchorDay != null) {
+    const stored = (await sql`
+      SELECT next_run_date::TEXT AS date FROM recurring_transaction_templates
+      WHERE id = ${id}::UUID AND company_id = ${companyId} FOR UPDATE
+    `) as DbRow[];
+    assertRunDay(updates.nextRunDate ?? (stored[0]?.date as string | undefined), updates.anchorDay);
+  }
   const rows = (await sql`
     UPDATE recurring_transaction_templates SET
       content_authors = CASE WHEN (${data}::JSONB IS NOT NULL AND template_data IS DISTINCT FROM ${data}::JSONB)
@@ -125,9 +139,11 @@ export async function updateRecurringTemplate(
       name          = COALESCE(${updates.name ?? null}, name),
       frequency     = COALESCE(${updates.frequency ?? null}, frequency),
       next_run_date = COALESCE(${updates.nextRunDate ?? null}::DATE, next_run_date),
-      -- Only a CHANGED date: the edit form sends a clamped date back unchanged, which must not become the anchor.
-      anchor_day    = CASE WHEN COALESCE(${updates.nextRunDate ?? null}::DATE, next_run_date) IS DISTINCT FROM next_run_date
-        THEN EXTRACT(DAY FROM ${updates.nextRunDate ?? null}::DATE)::SMALLINT ELSE anchor_day END,
+      -- A chosen day wins. Otherwise only a CHANGED date: the edit form sends a clamped date back unchanged, which must
+      -- not become the anchor.
+      anchor_day    = COALESCE(${updates.anchorDay ?? null}::SMALLINT,
+        CASE WHEN COALESCE(${updates.nextRunDate ?? null}::DATE, next_run_date) IS DISTINCT FROM next_run_date
+        THEN EXTRACT(DAY FROM ${updates.nextRunDate ?? null}::DATE)::SMALLINT ELSE anchor_day END),
       is_active     = COALESCE(${updates.isActive ?? null}, is_active),
       auto_post     = COALESCE(${updates.autoPost ?? null}, auto_post),
       template_data = COALESCE(${data}::JSONB, template_data)

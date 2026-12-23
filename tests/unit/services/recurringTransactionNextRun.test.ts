@@ -5,6 +5,7 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { advanceDate, anchorDayFor } from '@/modules/accounting/services/gl/recurringSchedule';
 import { calculateNextRunDate } from '@/modules/accounting/services/core/recurringTransactionService';
+import { assertRunDay, runDayChoices, runDayFor } from '@/modules/accounting/services/core/recurringTemplateSchedule';
 
 const step = (from: string, frequency: string) =>
   calculateNextRunDate(new Date(`${from}T00:00:00Z`), frequency).toISOString().slice(0, 10);
@@ -60,5 +61,33 @@ describe('the server time zone', () => {
   it.each(['UTC', 'Africa/Johannesburg', 'America/New_York', 'Pacific/Auckland'])('does not move the date in %s', (zone) => {
     process.env.TZ = zone;
     expect(step('2026-01-31', 'monthly')).toBe('2026-02-28');
+  });
+});
+
+describe('the run day a user can see and choose', () => {
+  it.each([
+    ['28 February', '2027-02-28', [28, 29, 30, 31]],
+    ['29 February in a leap year', '2028-02-29', [29, 30, 31]],
+    ['28 February in a leap year, not its end', '2028-02-28', [28]],
+    ['the end of a 30-day month', '2027-04-30', [30, 31]],
+    ['the 31st', '2027-03-31', [31]],
+    ['mid month', '2027-03-15', [15]],
+  ])('%s offers %s', (_label, date, days) => {
+    expect(runDayChoices(date)).toEqual(days);
+  });
+
+  it('reads the stored day for month-based templates only', () => {
+    expect(runDayFor('2027-02-28', 'monthly', 31)).toBe(31);
+    expect(runDayFor('2027-02-28', 'quarterly', null)).toBe(28);
+    expect(runDayFor('2027-02-28', 'annually', 29)).toBe(29);
+    for (const frequency of ['daily', 'weekly']) expect(runDayFor('2027-02-28', frequency, 31)).toBeNull();
+    expect(runDayFor(null, 'monthly', 31)).toBeNull();
+  });
+
+  it('refuses a day the next run date cannot be', () => {
+    expect(() => assertRunDay('2027-02-28', 31)).not.toThrow();
+    for (const [date, day] of [['2027-02-28', 27], ['2027-03-15', 31], [null, 1], [undefined, 1]] as const) {
+      expect(() => assertRunDay(date, day)).toThrow(/does not agree/);
+    }
   });
 });

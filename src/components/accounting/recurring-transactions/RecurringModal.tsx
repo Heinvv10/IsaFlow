@@ -7,6 +7,7 @@ import type { TemplateInput } from '@/modules/accounting/services/core/recurring
 import { DateField } from '@/components/ui';
 import { useDateGate } from '@/hooks/useDateGate';
 import { notify } from '@/utils/toast';
+import { runDayChoices } from '@/modules/accounting/services/core/recurringTemplateSchedule';
 
 const INPUT_CLS = 'w-full px-3 py-2 text-sm bg-[var(--ff-bg-primary)] border border-[var(--ff-border-light)] rounded-lg text-[var(--ff-text-primary)] placeholder-[var(--ff-text-secondary)] focus:outline-none focus:ring-2 focus:ring-teal-500/30';
 const BTN_PRIMARY = 'inline-flex items-center gap-2 px-4 py-2 bg-brand-600 text-white rounded-lg hover:bg-brand-700 transition-colors text-sm font-medium';
@@ -20,6 +21,11 @@ export interface TemplateFormState {
   entityType: EntityType;
   frequency: Frequency;
   nextRunDate: string;
+  /** The day of the month the user picked here; null until they do. */
+  anchorDay: number | null;
+  /** The saved template's date and run day, shown while the date is unchanged. */
+  storedDate: string | null;
+  storedRunDay: number | null;
   isActive: boolean;
   autoPost: boolean;
   templateData: string;
@@ -36,6 +42,12 @@ export const FREQ_LABELS: Record<Frequency, string> = {
   quarterly: 'Quarterly', annually: 'Annually',
 };
 
+export const runDayText = (day: number): string =>
+  `Runs on day ${day}${day > 28 ? '; in shorter months on the last day' : ''}`;
+
+const dayChoices = (form: TemplateFormState): number[] =>
+  form.frequency === 'daily' || form.frequency === 'weekly' || !form.nextRunDate ? [] : runDayChoices(form.nextRunDate);
+
 interface Props {
   form: TemplateFormState;
   isEdit: boolean;
@@ -48,6 +60,9 @@ interface Props {
 
 export function RecurringModal({ form, isEdit, saving, formError, onChange, onSave, onClose }: Props) {
   const dates = useDateGate();
+  const days = dayChoices(form);
+  const unchanged = form.nextRunDate === form.storedDate && form.storedRunDay !== null;
+  const shownDay = form.anchorDay ?? (unchanged ? form.storedRunDay! : days[0]);
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
       <div className="bg-[var(--ff-bg-secondary)] border border-[var(--ff-border-light)] rounded-xl w-full max-w-2xl max-h-[90vh] overflow-y-auto">
@@ -89,8 +104,18 @@ export function RecurringModal({ form, isEdit, saving, formError, onChange, onSa
             </div>
             <div>
               <DateField label="Next Run Date" name="nextRunDate" value={form.nextRunDate || null}
-                onChange={dates.bind('nextRunDate', (iso) => onChange({ nextRunDate: iso }), form.nextRunDate)} />
+                onChange={dates.bind('nextRunDate', (iso) => onChange({ nextRunDate: iso, anchorDay: null }), form.nextRunDate)} />
             </div>
+            {days.length > 1 && (
+              <div>
+                <label htmlFor="anchorDay" className="block text-xs font-medium text-[var(--ff-text-secondary)] mb-1">Day of month it runs on</label>
+                <select id="anchorDay" className={INPUT_CLS} value={shownDay}
+                  onChange={e => onChange({ anchorDay: Number(e.target.value) })}>
+                  {days.map(d => <option key={d} value={d}>{d}</option>)}
+                </select>
+                <p className="text-xs text-[var(--ff-text-secondary)] mt-1">A shorter month runs on its last day.</p>
+              </div>
+            )}
             <div className="flex items-center gap-6 pt-5">
               <label className="flex items-center gap-2 text-sm text-[var(--ff-text-primary)] cursor-pointer">
                 <input type="checkbox" checked={form.isActive}
@@ -137,6 +162,7 @@ export function buildTemplateInput(form: TemplateFormState): Partial<TemplateInp
     entityType: form.entityType,
     frequency: form.frequency,
     nextRunDate: form.nextRunDate || null,
+    ...(form.anchorDay !== null && dayChoices(form).includes(form.anchorDay) ? { anchorDay: form.anchorDay } : {}),
     isActive: form.isActive,
     autoPost: form.autoPost,
     templateData: parsedData,

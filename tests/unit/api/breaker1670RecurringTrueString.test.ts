@@ -37,3 +37,25 @@ describe('R2-C', () => {
     expect(updateRecurringTemplate).not.toHaveBeenCalled();
   });
 });
+
+describe('a chosen run day (#2031)', () => {
+  const owner = `${C}:${U}`;
+  const body = { name: 'Rent', entityType: 'supplier_invoice', templateData: {}, frequency: 'monthly', nextRunDate: '2027-02-28' };
+
+  it('anchorDay 1 to 31 reaches create and update; anything else is refused 400', async () => {
+    db.members.set(owner, 'owner');
+    vi.mocked(sql).mockImplementation(permissionSql(db, (t) => t.includes('recurring_transaction_templates') ? [{ entity_type: 'supplier_invoice', auto_post: false }] : []) as never);
+    vi.mocked(createRecurringTemplate).mockClear();
+    vi.mocked(updateRecurringTemplate).mockClear();
+    await call('POST', { ...body, anchorDay: 31 });
+    await call('PUT', { id: '55555555-5555-4555-8555-555555555555', anchorDay: 28 });
+    expect(vi.mocked(createRecurringTemplate).mock.calls[0]![2]).toMatchObject({ anchorDay: 31 });
+    expect(vi.mocked(updateRecurringTemplate).mock.calls[0]![2]).toMatchObject({ anchorDay: 28 });
+    for (const anchorDay of ['28', 0, 32, 1.5]) {
+      expect((await call('POST', { ...body, anchorDay })).statusCode).toBe(400);
+      expect((await call('PUT', { id: '55555555-5555-4555-8555-555555555555', anchorDay })).statusCode).toBe(400);
+    }
+    expect(createRecurringTemplate).toHaveBeenCalledTimes(1);
+    expect(updateRecurringTemplate).toHaveBeenCalledTimes(1);
+  });
+});

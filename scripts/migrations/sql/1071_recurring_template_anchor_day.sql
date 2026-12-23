@@ -14,6 +14,12 @@
 -- Locks: ADD COLUMN takes ACCESS EXCLUSIVE for a catalogue change; the CHECK scans the table once (every row NULL).
 --
 -- Rollback (code first): ALTER TABLE public.recurring_transaction_templates DROP COLUMN anchor_day;
+--
+-- ROLLED BACK AND KEEPING THE COLUMN: before deploying this code again, run
+--   UPDATE public.recurring_transaction_templates SET anchor_day = NULL WHERE anchor_day IS NOT NULL;
+-- The old code edits next_run_date without anchor_day, so a date it wrote (31 March changed to 30 April) can read as a
+-- month end clamped from the old day. With NULL every row takes the day of its date; a row then showing a clamped date
+-- (28 February for a 31st template) stays on that day until the user sets the day again.
 SET LOCAL lock_timeout = '5s';
 SET LOCAL statement_timeout = '120s';
 

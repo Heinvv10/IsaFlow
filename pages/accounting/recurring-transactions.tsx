@@ -11,7 +11,7 @@ import { notifyPostingWarnings } from '@/components/accounting/postingWarningsNo
 import { log } from '@/lib/logger';
 import { RefreshCw, Plus, Play, Pause, Trash2, Edit2, Loader2, AlertCircle, CheckCircle, XCircle, Calendar } from 'lucide-react';
 import {
-  RecurringModal, buildTemplateInput,
+  RecurringModal, buildTemplateInput, runDayText,
   type TemplateFormState, ENTITY_LABELS, FREQ_LABELS,
 } from '@/components/accounting/recurring-transactions/RecurringModal';
 import type { RecurringTemplate } from '@/modules/accounting/services/core/recurringTransactionService';
@@ -25,7 +25,7 @@ type ExecResult = { entityType: string; entityId: string; posted: boolean } | 'e
 
 const DEFAULT_FORM: TemplateFormState = {
   name: '', entityType: 'journal_entry', frequency: 'monthly',
-  nextRunDate: localISODate(),
+  nextRunDate: localISODate(), anchorDay: null, storedDate: null, storedRunDay: null,
   isActive: true, autoPost: false, templateData: '{}',
 };
 
@@ -71,7 +71,7 @@ export default function RecurringTransactionsPage() {
     setEditId(t.id);
     setForm({
       name: t.name, entityType: t.entityType, frequency: t.frequency,
-      nextRunDate: t.nextRunDate ?? localISODate(),
+      nextRunDate: t.nextRunDate ?? localISODate(), anchorDay: null, storedDate: t.nextRunDate, storedRunDay: t.runDay,
       isActive: t.isActive, autoPost: t.autoPost,
       templateData: JSON.stringify(t.templateData, null, 2),
     });
@@ -178,7 +178,7 @@ export default function RecurringTransactionsPage() {
               <div className="p-2 rounded-lg bg-teal-500/10"><RefreshCw className="h-6 w-6 text-teal-500" /></div>
               <div>
                 <h1 className="text-2xl font-bold text-[var(--ff-text-primary)]">Recurring Transactions</h1>
-                <p className="text-sm text-[var(--ff-text-secondary)]">Automate repeating journals, invoices, and more. A missed period is skipped.</p>
+                <p className="text-sm text-[var(--ff-text-secondary)]">Automate repeating journals, invoices, and more. A late run makes one document; later missed periods are skipped.</p>
               </div>
             </div>
             <button onClick={openCreate} className={BTN_PRIMARY}><Plus className="h-4 w-4" /> New Template</button>
@@ -224,6 +224,7 @@ export default function RecurringTransactionsPage() {
                           <td className="px-4 py-3 text-[var(--ff-text-secondary)]">{FREQ_LABELS[t.frequency]}</td>
                           <td className="px-4 py-3 text-[var(--ff-text-secondary)]">
                             {t.nextRunDate ? formatDisplayDate(t.nextRunDate) : '—'}
+                            {t.runDay != null && <div className="text-xs">{runDayText(t.runDay)}</div>}
                           </td>
                           <td className="px-4 py-3 text-[var(--ff-text-secondary)]">
                             {t.lastRunDate ? formatDisplayDate(t.lastRunDate) : '—'}
@@ -253,7 +254,7 @@ export default function RecurringTransactionsPage() {
                                 {t.isActive ? <Pause className="h-3.5 w-3.5" /> : <Play className="h-3.5 w-3.5" />}
                                 {t.isActive ? 'Pause' : 'Resume'}
                               </button>
-                              <button onClick={() => openEdit(t)} className={BTN_GHOST}><Edit2 className="h-3.5 w-3.5" /></button>
+                              <button onClick={() => openEdit(t)} className={BTN_GHOST} aria-label={`Edit ${t.name}`}><Edit2 className="h-3.5 w-3.5" /></button>
                               <button onClick={() => void handleDelete(t.id)} className="p-1.5 text-red-400 hover:bg-red-500/10 rounded-lg transition-colors">
                                 <Trash2 className="h-4 w-4" />
                               </button>

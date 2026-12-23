@@ -65,9 +65,9 @@ describe('recurring transactions page: pause and resume', () => {
   });
 });
 
-describe('recurring transactions page: what a run does with a missed period (#2031)', () => {
-  it('says that a missed period is skipped', async () => {
+describe('recurring transactions page: what a late run does (#2031)', () => {
+  it('says that a late run makes one document and later missed periods are skipped', async () => {
     render(<RecurringTransactionsPage />);
-    expect(await screen.findByText(/A missed period is skipped/)).toBeTruthy();
+    expect(await screen.findByText(/A late run makes one document; later missed periods are skipped/)).toBeTruthy();
   });
 });

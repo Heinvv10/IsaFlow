@@ -193,3 +193,24 @@ it('refuses an anchor day outside 1 to 31', async () => {
       .rejects.toMatchObject({ code: '23514' });
   }
 });
+
+it('a template on the 31st showing 28 February: the user chooses the 28th and the next run is 28 March', async () => {
+  const { id } = await inTx(() => createRecurringTemplate(company, user, input('2033-01-31')));
+  expect.soft((await runOnDueDay(id)).next).toBe('2033-02-28');
+  // The date is sent back unchanged: only the chosen day says the 28th is meant.
+  await inTx(() => updateRecurringTemplate(company, id, { nextRunDate: '2033-02-28', anchorDay: 28 }, user));
+  expect.soft(await schedule(id)).toMatchObject({ next: '2033-02-28', anchor: 28 });
+  expect(await runOnDueDay(id)).toMatchObject({ next: '2033-03-28', anchor: 28 });
+});
+
+it('a day chosen at create is stored, and one the next run date cannot be is refused without a write', async () => {
+  const { id, runDay } = await inTx(() => createRecurringTemplate(company, user, { ...input('2033-02-28'), anchorDay: 31 }));
+  expect.soft(runDay).toBe(31);
+  expect.soft(await schedule(id)).toMatchObject({ anchor: 31 });
+  for (const anchorDay of [27, 15]) {
+    await expect(inTx(() => updateRecurringTemplate(company, id, { name: 'No', anchorDay }, user))).rejects.toThrow(/day/i);
+  }
+  await expect(inTx(() => createRecurringTemplate(company, user, { ...input('2033-03-15'), anchorDay: 31 }))).rejects.toThrow(/day/i);
+  expect(await schedule(id)).toMatchObject({ next: '2033-02-28', anchor: 31 });
+  expect((await runOnDueDay(id)).next).toBe('2033-03-31');
+});
