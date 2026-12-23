@@ -235,6 +235,71 @@ describeIfDisposable('supplier credit note: the chosen bill, or what was shown',
     expect(await paid(named)).toBe(23);
   });
 
+  it('an opening balance caps VAT at the standard-rate share of the note, or at what the bill itself carries', async () => {
+    const s = await seedSupplier(fx, 'takeon-vat');
+    const equity = String(((await sql`SELECT id FROM gl_accounts WHERE company_id = ${fx.companyId}::UUID AND account_code = '3900'`) as Row[])[0]!.id);
+    const control = String(((await sql`SELECT id FROM gl_accounts WHERE company_id = ${fx.companyId}::UUID AND account_code = '2100'`) as Row[])[0]!.id);
+    const takeOn = async (number: string, headerVat: number) => {
+      const id = await seedBill(fx, { number, date: '2026-06-01', total: 115, supplierId: s });
+      await sql`UPDATE supplier_invoices SET tax_amount = ${headerVat}, subtotal = ${115 - headerVat} WHERE id = ${id}::UUID AND company_id = ${fx.companyId}::UUID`;
+      await inTx(fx, async () => {
+        const je = await createJournalEntry(fx.companyId, { entryDate: '2026-06-01', description: 'Take-on', source: 'auto_migration',
+          lines: [{ glAccountId: equity, debit: 115, credit: 0 }, { glAccountId: control, debit: 0, credit: 115 }] }, fx.userId);
+        await postJournalEntry(fx.companyId, je.id, fx.userId);
+        await sql`UPDATE supplier_invoices SET gl_journal_entry_id = ${je.id}::UUID WHERE id = ${id}::UUID AND company_id = ${fx.companyId}::UUID`;
+      });
+      return id;
+    };
+    const credit = (bill: string, subtotal: number, taxAmount: number) => inTx(fx, () => createCreditNote(fx.companyId,
+      { type: 'supplier', supplierId: s, supplierInvoiceId: bill, creditDate: '2026-06-10', glAccountId: expenseId, subtotal, taxRate: 15, taxAmount }, fx.userId));
+    const bare = await takeOn('TAKEON-BARE', 0);
+    await expect(credit(bare, 19, 4)).rejects.toThrow(/Lower the VAT/);
+    await expect(credit(bare, 20, 3)).resolves.toBeDefined();
+    const carrying = await takeOn('TAKEON-VAT', 2);
+    await expect(credit(carrying, 20, 3)).rejects.toThrow(/Lower the VAT/);
+    await expect(credit(carrying, 20, 2)).resolves.toBeDefined();
+  });
+
+  it('notes that are all excess cannot each take the VAT the bill has left', async () => {
+    const s = await seedSupplier(fx, 'leftover-vat');
+    const named = await seedBill(fx, { number: 'LEFTVAT', date: '2026-06-01', total: 115, supplierId: s });
+    await sql`UPDATE supplier_invoices SET subtotal = 100, tax_amount = 15 WHERE id = ${named}::UUID AND company_id = ${fx.companyId}::UUID`;
+    await inTx(fx, async () => {
+      const lines = (await sql`SELECT id, account_code FROM gl_accounts WHERE company_id = ${fx.companyId}::UUID AND account_code IN ('2100', '1140', '5999')`) as Row[];
+      const id = (c: string) => String(lines.find((l) => l.account_code === c)!.id);
+      const je = await createJournalEntry(fx.companyId, { entryDate: '2026-06-01', description: 'Bill', source: 'manual',
+        lines: [{ glAccountId: id('5999'), debit: 100, credit: 0 }, { glAccountId: id('1140'), debit: 15, credit: 0 },
+          { glAccountId: id('2100'), debit: 0, credit: 115 }] }, fx.userId);
+      await postJournalEntry(fx.companyId, je.id, fx.userId);
+      await sql`UPDATE supplier_invoices SET gl_journal_entry_id = ${je.id}::UUID WHERE id = ${named}::UUID AND company_id = ${fx.companyId}::UUID`;
+    });
+    const credit = async (subtotal: number, taxAmount: number) => {
+      const note = await inTx(fx, () => createCreditNote(fx.companyId, { type: 'supplier', supplierId: s, supplierInvoiceId: named,
+        creditDate: '2026-06-10', glAccountId: expenseId, subtotal, taxRate: 15, taxAmount }, fx.userId));
+      await inTx(fx, () => approveCreditNote(fx.companyId, note.id, fx.userId));
+    };
+    await credit(100, 0); // takes the whole net, none of the VAT
+    await credit(10, 16.5); // all excess: its own 1.50 and the 15.00 the bill has left
+    await expect(credit(10, 16.5)).rejects.toThrow(/Lower the VAT/);
+  });
+
+  it('a create-and-post an approval rule holds, sent again under the same key, keeps one draft', async () => {
+    const s = await seedSupplier(fx, 'held');
+    const held = await bill(s, 100);
+    await sql`INSERT INTO approval_enforcement (company_id, document_type, enabled_by) VALUES (${fx.companyId}::UUID, 'supplier_credit_note', ${fx.userId}::UUID)`;
+    await sql`INSERT INTO approval_rules (id, company_id, name, document_type, condition_field, condition_operator, condition_value, approver_role, is_active)
+      VALUES (${crypto.randomUUID()}::UUID, ${fx.companyId}::UUID, 'held', 'supplier_credit_note', 'amount', 'any', 0, 'owner', true)`;
+    try {
+      const key = crypto.randomUUID();
+      const extra = { supplierInvoiceId: held, expectedApplication: [{ invoiceId: held, amount: 40 }] };
+      expect([await restPost(s, extra, key), await restPost(s, extra, key)]).toEqual([409, 409]);
+      expect(await notesOf(s)).toBe(1);
+    } finally {
+      await sql`DELETE FROM approval_enforcement WHERE company_id = ${fx.companyId}::UUID AND document_type = 'supplier_credit_note'`;
+      await sql`DELETE FROM approval_rules WHERE company_id = ${fx.companyId}::UUID AND name = 'held'`;
+    }
+  });
+
   it('a bill settled in full before the move has no journal: it is refused, and a note without a bill stays on the account', async () => {
     const s = await seedSupplier(fx, 'settled');
     const settled = await seedBill(fx, { number: 'SET', date: '2026-05-01', total: 115, status: 'paid', supplierId: s });

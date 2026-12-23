@@ -9,7 +9,7 @@
 
 import { SupplierCreditNoteRefusal } from '@/modules/accounting/services/ap/supplierCreditNoteRules';
 import type { NextApiResponse } from 'next';
-import { withHttpIdempotency } from '@/lib/idempotency/withHttpIdempotency';
+import { keepIdempotentAnswer, withHttpIdempotency } from '@/lib/idempotency/withHttpIdempotency';
 import { withErrorHandler } from '@/lib/api-error-handler';
 import { apiResponse } from '@/lib/apiResponse';
 import { JOURNAL_DATE_REFUSED, withJournalDateRefusal } from '@/lib/apiJournalDate';
@@ -162,6 +162,7 @@ async function handler(req: AuthenticatedNextApiRequest, res: NextApiResponse) {
         if ('approval' in result) {
           const { approval, note } = result;
           const lost = parsedOnCreate === 'none' ? ` ${KEEP_NOT_SAVED}` : '';
+          keepIdempotentAnswer(res); // the draft is committed: a resend must get this answer, not raise a second one
           return apiResponse.conflict(res, `${approval.message}${lost}`, {
             reason: approval.reason, requiredRole: approval.requiredRole, requestId: approval.requestId, creditNoteId: note.id,
           });
@@ -269,5 +270,6 @@ async function handler(req: AuthenticatedNextApiRequest, res: NextApiResponse) {
 }
 
 // A resend under the same Idempotency-Key answers with the first result: a lost answer never books a second note, also when the
-// bill is paid or the credit stays on account (nothing about the bills would differ then). Every refusal is pre-write or in a savepoint.
+// bill is paid or the credit stays on account (nothing about the bills would differ then). Refusals are pre-write or in a
+// savepoint; the one answer that commits a write and is not a 2xx, the draft an approval rule holds, is kept (keepIdempotentAnswer).
 export default withAuth(withErrorHandler(withCsrf(withWriteAccess(withHttpIdempotency('supplier-credit-notes', handler as never) as never))));

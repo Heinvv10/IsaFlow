@@ -63,6 +63,16 @@ export const payloadHashOf = (body: unknown): string => createHash('sha256').upd
 
 type Stored = { id: string; payload_hash: string; created_by: string | null; status_code: number | null; response_body: unknown };
 
+const committedAnswers = new WeakSet<NextApiResponse>();
+
+/**
+ * For a handler that wrote something that stays and answers it below 500 but not 2xx (a draft an approval rule holds, 409): the
+ * answer is kept on the claim like a 2xx, so a resend replays it instead of writing again.
+ */
+export function keepIdempotentAnswer(res: NextApiResponse): void {
+  committedAnswers.add(res);
+}
+
 export function withHttpIdempotency<Req extends NextApiRequest>(route: string, handler: Handler<Req>): Handler<Req> {
   return async (req, res) => {
     const header = req.headers?.['idempotency-key']; // unit tests drive the handler with a bare request
@@ -158,7 +168,7 @@ export function withHttpIdempotency<Req extends NextApiRequest>(route: string, h
     }
 
     const result = answered as { status: number; body: unknown } | null;
-    if (result && result.status >= 200 && result.status < 300) {
+    if (result && ((result.status >= 200 && result.status < 300) || committedAnswers.has(res))) {
       const text = JSON.stringify(result.body);
       // Too large to keep: the status is stored with no body, and a replay says "already processed, reload".
       const body = Buffer.byteLength(text) > MAX_STORED_BODY_BYTES ? null : text;

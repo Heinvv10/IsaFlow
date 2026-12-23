@@ -109,43 +109,82 @@ export async function assertBillCanBeCredited(companyId: string, billId: string,
   if (refusal) throw new SupplierCreditNoteRefusal(refusal);
 }
 
+export interface BillLeft {
+  net: number; vat: number;
+  /** The bill's total less the posted notes' totals, and whether the bill's own header carries VAT: an opening balance is judged on these. */
+  gross: number; headerVat: boolean; billDate: Date | string;
+}
+
 /**
- * What of the bill is still to credit, net and VAT: its own figures less what the posted supplier notes took FROM IT. A note's
- * excess went to the note's own account, not the bill's, so it (and the VAT in proportion) takes nothing from the bill. On an
- * opening balance every note's whole amount goes to its account, so there the whole note counts.
+ * What of the bill is still to credit: its own figures less what the posted supplier notes took FROM IT. A note's excess went to
+ * the note's own account, so it takes no net from the bill, and only the VAT on that excess (excess x rate) is left out: the rest
+ * of its VAT is the bill's, the same split `overBillProblem` allows. On an opening balance every note counts whole.
  */
 export async function billLeftToCredit(
   companyId: string, billId: string, exceptNoteId: string | null = null, openingBalance = false,
-): Promise<{ net: number; vat: number }> {
-  const [row] = (await sql`
+): Promise<BillLeft> {
+  const rows = (await sql`
     -- A bill brought in with a total only (no subtotal) is taken as its total less its VAT.
-    SELECT COALESCE(NULLIF(si.subtotal, 0), si.total_amount - COALESCE(si.tax_amount, 0)) - COALESCE(SUM(cn.subtotal - x.excess), 0) AS net, si.tax_amount - COALESCE(SUM(ROUND(cn.tax_amount * (cn.subtotal - x.excess) / NULLIF(cn.subtotal, 0), 2)), 0) AS vat
+    SELECT COALESCE(NULLIF(si.subtotal, 0), si.total_amount - COALESCE(si.tax_amount, 0)) AS bill_net, si.tax_amount AS bill_vat,
+           si.total_amount AS bill_total, si.invoice_date, cn.subtotal, cn.tax_amount, cn.credit_date, x.excess
     FROM supplier_invoices si
     LEFT JOIN credit_notes cn ON cn.supplier_invoice_id = si.id AND cn.company_id = si.company_id AND cn.type = 'supplier'
       AND cn.status NOT IN ('draft', 'cancelled') AND cn.id IS DISTINCT FROM ${exceptNoteId}::UUID
     LEFT JOIN LATERAL (
       SELECT COALESCE(SUM(a.amount), 0) AS excess FROM credit_note_expense_allocations a
-      WHERE a.company_id = cn.company_id AND a.credit_note_id = cn.id AND a.is_excess AND NOT ${openingBalance}
+      WHERE a.company_id = cn.company_id AND a.credit_note_id = cn.id AND a.is_excess
     ) x ON TRUE
     WHERE si.id = ${billId}::UUID AND si.company_id = ${companyId}::UUID
-    GROUP BY si.id
-  `) as { net: number | string | null; vat: number | string | null }[];
-  return { net: Math.max(0, round2(Number(row?.net ?? 0))), vat: Math.max(0, round2(Number(row?.vat ?? 0))) };
+  `) as Record<string, unknown>[];
+  const bill = rows[0];
+  let net = Number(bill?.bill_net ?? 0);
+  let vat = Number(bill?.bill_vat ?? 0);
+  let gross = Number(bill?.bill_total ?? 0);
+  for (const note of rows) {
+    if (!note.credit_date) continue; // no posted note against the bill
+    const excess = openingBalance ? 0 : Number(note.excess ?? 0);
+    const onExcess = excess > 0 ? round2(excess * standardVatRatePctOn(note.credit_date as Date | string) / 100) : 0;
+    net -= Number(note.subtotal) - excess;
+    vat -= Math.max(0, Number(note.tax_amount ?? 0) - onExcess);
+    gross -= Number(note.subtotal) + Number(note.tax_amount ?? 0);
+  }
+  return {
+    net: Math.max(0, round2(net)), vat: Math.max(0, round2(vat)), gross: Math.max(0, round2(gross)),
+    headerVat: Number(bill?.bill_vat ?? 0) > 0, billDate: (bill?.invoice_date ?? new Date()) as Date | string,
+  };
 }
 
 export interface NoteFigures { net: number; vat: number; hasAccount: boolean; creditDate: string }
 
 /**
+ * An opening balance's note goes wholly to the chosen account, so what is judged is its VAT. A header with VAT is the cap; a
+ * header without says nothing, and the VAT may be at most the standard-rate share of the note (at the bill's date's rate). Above
+ * the bill's total less posted notes, VAT only as the share of that excess, with an account.
+ */
+function openingProblemWithFigures(left: BillLeft, note: NoteFigures): string | null {
+  const rate = standardVatRatePctOn(left.billDate);
+  const share = (gross: number) => round2(gross * rate / (100 + rate));
+  const gross = round2(note.net + note.vat);
+  const excess = Math.max(0, round2(gross - left.gross));
+  if (excess > 0 && !note.hasAccount) return `This bill can still take ${formatMoney(left.gross)}. Choose an account for the rest, or lower the amount.`;
+  // One cent: a note priced line by line can round above the share of its total.
+  const most = left.headerVat ? round2(left.vat + share(excess)) : round2(share(gross) + 0.01);
+  if (round2(note.vat) <= most) return null;
+  return `This credit can carry at most ${formatMoney(left.headerVat ? most : share(gross))} VAT on this bill. Lower the VAT on this credit note.`;
+}
+
+/**
  * Why the note is for more than this bill can still take, or null. Without an account of its own it may exceed neither the net
  * nor the VAT that is left: nothing falls to a default account. With one, the excess goes there, and VAT beyond the bill's is
- * allowed only as the VAT on that excess. An opening balance's header says nothing about its VAT: see `openingBalance`.
+ * allowed only as the VAT on that excess.
  */
-export function overBillProblem(left: { net: number; vat: number }, note: NoteFigures, openingBalance = false): string | null {
+export function overBillProblem(left: BillLeft, note: NoteFigures, openingBalance = false): string | null {
+  if (openingBalance) return openingProblemWithFigures(left, note);
   const can = `This bill can still take ${formatMoney(left.net)} excluding VAT and ${formatMoney(left.vat)} VAT.`;
   const excess = Math.max(0, round2(note.net - left.net));
   if (excess > 0 && !note.hasAccount) return `${can} Choose an account for the rest (glAccountId, MCP gl_account_id), or lower the amount.`;
   const onExcess = excess > 0 ? round2(excess * standardVatRatePctOn(note.creditDate) / 100) : 0;
-  if (!openingBalance && round2(note.vat) > round2(left.vat + onExcess)) return `${can} Lower the VAT on this credit note.`;
+  if (round2(note.vat) > round2(left.vat + onExcess)) return `${can} Lower the VAT on this credit note.`;
   return null;
 }
 

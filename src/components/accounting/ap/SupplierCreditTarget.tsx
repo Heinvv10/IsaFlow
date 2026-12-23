@@ -41,8 +41,8 @@ export function SupplierCreditTarget({ bills, preview, error, billId, accountId,
       </div>
       {openingBalance && (
         <p className="text-sm text-amber-700 dark:text-amber-400">
-          This bill came in as an opening balance. Use the VAT on the supplier&apos;s credit note. If the VAT on this bill was never
-          claimed, choose no VAT.
+          This bill came in as an opening balance. Take the VAT from the supplier&apos;s credit note, and choose No VAT if the VAT
+          on this bill was never claimed.
         </p>
       )}
       {preview?.overBill && <p className="text-sm text-amber-700 dark:text-amber-400">{preview.overBill}</p>}

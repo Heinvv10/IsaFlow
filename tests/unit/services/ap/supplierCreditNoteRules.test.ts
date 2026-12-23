@@ -13,13 +13,13 @@ vi.mock('@/lib/neon', () => ({
   sql: vi.fn(async (strings: TemplateStringsArray) => {
     const q = strings.join('?');
     if (q.includes('functional_currency')) return [{ functional_currency: 'ZAR', fx_documents_enabled: true }];
-    if (q.includes('LEFT JOIN credit_notes')) return [{ net: '60.00', vat: '9.00' }];
+    if (q.includes('LEFT JOIN credit_notes')) return [{ bill_net: '60.00', bill_vat: '9.00', bill_total: '69.00', invoice_date: '2026-06-01' }];
     return q.includes('FROM supplier_invoices') && bill.row ? [bill.row] : [];
   }),
 }));
 
 import {
-  SupplierCreditNoteRefusal, assertBillCanBeCredited, assertWithinBill, billCreditRefusal,
+  SupplierCreditNoteRefusal, assertBillCanBeCredited, assertWithinBill, billCreditRefusal, overBillProblem,
 } from '@/modules/accounting/services/ap/supplierCreditNoteRules';
 
 const C = '11111111-1111-4111-8111-111111111111';
@@ -80,5 +80,15 @@ describe('billCreditRefusal', () => {
     bill.row = { ...ok, is_drc: true };
     expect(await billCreditRefusal(C, B, { noteId: 'n' })).toContain('Cancel this draft and ask your accountant.');
     expect(await billCreditRefusal(C, B, newNote)).not.toContain('Cancel this draft');
+  });
+
+  it('an opening balance: header VAT is the cap; without it, the standard-rate share of the note at the bill\'s date', () => {
+    const note = (net: number, vat: number) => ({ net, vat, hasAccount: true, creditDate: '2026-06-10' });
+    const bare = { net: 115, vat: 0, gross: 115, headerVat: false, billDate: '2026-06-01' };
+    expect(overBillProblem(bare, note(20, 3), true)).toBeNull();
+    expect(overBillProblem(bare, note(19, 4), true)).toMatch(/at most .*3.00 VAT/);
+    const carrying = { ...bare, net: 113, vat: 2, headerVat: true };
+    expect(overBillProblem(carrying, note(21, 2), true)).toBeNull();
+    expect(overBillProblem(carrying, note(20, 3), true)).toMatch(/Lower the VAT/);
   });
 });
