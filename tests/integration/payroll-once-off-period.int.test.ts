@@ -157,7 +157,7 @@ describe('a once-off entered when some runs are paid', () => {
 });
 
 describe('rows from before this rule', () => {
-  it('pays no second time a once-off that an approved run already holds', async () => {
+  it('leaves a once-off on the approved run that already holds it', async () => {
     const w = await world('existing');
     const row = added(await w.add('2026-03-09'));
     const later = await w.paidRun(W2);
