@@ -264,6 +264,20 @@ describe('one key, one invoice', () => {
     expect(await written()).toEqual(oneMore(before));
   });
 
+  it('an answer that cannot be stored keeps nothing and is refunded, and the same key then creates once', async () => {
+    const k = key();
+    const before = await written();
+    faults.afterSql = /UPDATE http_idempotency_keys SET status_code/;
+    const failed = await create(bodyFor(f), k);
+    expect(faults.fired).toHaveLength(1);
+    expect(answer(failed)).toMatchObject({ status: 500, body: { success: false } });
+    // The handler had succeeded, so the meter's refund is the one started after the rollback, which nothing awaits.
+    await vi.waitFor(async () => expect({ ...(await written()), claims: await claims(k) }).toEqual({ ...before, claims: 0 }),
+      { timeout: 5_000 });
+    expect((await create(bodyFor(f), k)).state.statusCode).toBe(201);
+    expect(await written()).toEqual(oneMore(before));
+  });
+
   it('a refused request frees its key for the corrected one', async () => {
     const k = key();
     const before = await written();

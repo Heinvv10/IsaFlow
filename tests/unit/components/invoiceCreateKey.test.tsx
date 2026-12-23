@@ -61,7 +61,7 @@ function server(...turns: Turn[]) {
     if (!u.includes('customer-invoices-create')) return undefined;
     const turn = turns.shift() ?? 'answered';
     if (turn === 'refused') return Promise.resolve(refused(400, 'Not now'));
-    // Saving the answer failed: the request was rolled back, and what arrives is half a success body under an error status.
+    // An error status with a body that stops part way (a connection dropped mid-answer): nothing in it can be relied on.
     if (turn === 'cut off') return Promise.resolve(new Response('{"success":true,"data":{"id":"inv', { status: 500 }));
     const { data, replayed } = create1(sent().at(-1)!.key);
     if (turn === 'lost') return Promise.reject(new TypeError('Failed to fetch'));
@@ -288,7 +288,7 @@ describe('which form it is', () => {
     expect(made).toBe(2);
   });
 
-  it('an answer cut off because it could not be saved: a warning, no word of an invoice, and the same key again', async () => {
+  it('an error answer that arrives cut off: a warning, no word of an invoice, and the same key again', async () => {
     server('cut off');
     await open();
     await fill();
