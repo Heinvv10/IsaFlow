@@ -18,6 +18,7 @@ const h = vi.hoisted(() => ({
   /** Return an error to have that statement fail. */
   fail: (_text: string, _values: unknown[]): Error | null => null,
   charge: vi.fn(),
+  verify: vi.fn(async () => ({ status: 'pending' })),
   error: vi.fn(),
 }));
 
@@ -29,6 +30,10 @@ function run(strings: TemplateStringsArray, ...values: unknown[]): Promise<Row[]
   if (failure) return Promise.reject(failure);
   const byId = () => charges().find((c) => values.includes(c.id));
 
+  if (text.includes("AND status = 'submitted' AND subscription_id IS NOT NULL")) {
+    return Promise.resolve(charges().filter((c) => c.status === 'submitted').map((c) => ({ ...c, paystack_reference: c.external_reference })));
+  }
+  if (text.includes('SET verifying_at = now()')) return Promise.resolve([{ id: 'claimed' }]);
   if (text.includes('FROM subscriptions s JOIN plans p')) {
     return Promise.resolve(h.subs.map((s) => ({
       company_id: `co-${s.n}`, subscription_id: `sub-${s.n}`, plan_id: 'p', billing_cycle: 'monthly',
@@ -92,7 +97,7 @@ vi.mock('@/lib/logger', () => {
 });
 vi.mock('@/modules/billing/services/paystackClient', () => ({
   chargeAuthorization: h.charge,
-  verifyTransaction: vi.fn(),
+  verifyTransaction: h.verify,
 }));
 
 import cronRoute from '../../../../pages/api/cron/subscription-charges';
@@ -134,6 +139,7 @@ beforeEach(() => {
   h.charges = [];
   h.fail = () => null;
   h.error.mockClear();
+  h.verify.mockClear();
   h.charge.mockReset().mockImplementation(async (i: { reference: string }) => ({ status: 'success', reference: i.reference }));
 });
 
@@ -169,6 +175,19 @@ describe('one subscription fails on its own', () => {
     expect(debited()).toEqual(['sub-1', 'sub-3']);
     expect(r.status).toBe(500);
     expect(r.ran).toMatchObject({ errored: 1, submitted: 2, failures: [{ subscriptionId: 'sub-2', chargeId: 'ch-2', code: '55P03' }] });
+  });
+
+  it('a held row at the verify claim does not stop the other checks or the run', async () => {
+    h.charges = [8, 9].map((n) => ({
+      id: `ch-${n}`, company_id: `co-${n}`, subscription_id: `sub-${n}`, period_start: '2026-04-01', period_end: '2026-05-01',
+      status: 'submitted', attempt_count: 1, last_attempt_at: 0, external_reference: `ref-${n}`,
+    }));
+    failOn('SET verifying_at = now()', 'ch-8', pgError('55P03'));
+    const r = await cron();
+    expect(h.verify.mock.calls).toEqual([['ref-9']]);
+    expect(debited()).toEqual(['sub-1', 'sub-2', 'sub-3']);
+    expect(r.status).toBe(500);
+    expect(failureLines()).toEqual([expect.objectContaining({ subscriptionId: 'sub-8', stage: 'verify', code: '55P03' })]);
   });
 
   it('a clean run answers 200 and counts no failure', async () => {
