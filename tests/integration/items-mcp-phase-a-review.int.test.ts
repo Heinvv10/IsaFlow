@@ -16,6 +16,7 @@ import quotesAction from '../../pages/api/accounting/customer-quotes-action';
 import quotesRoute from '../../pages/api/accounting/customer-quotes';
 import invoiceDetail from '../../pages/api/accounting/customer-invoices-detail';
 import itemsRoute from '../../pages/api/accounting/items';
+import { restoreTriggerModes, userTriggerModes } from './helpers/triggerModes';
 import { assertDisposable } from './mfa-impersonation-postgres.helpers';
 import { as, cleanupWorld, itemsWorld, type ItemsWorld } from './helpers/itemsWorld';
 import { callRoute } from './helpers/onboardingSetupFixture';
@@ -593,11 +594,13 @@ describe('round 2 breaker: VAT on resent lines, merged refs, header-FK trigger, 
     const product = String((await pool.query(`INSERT INTO products (company_id, code, name) VALUES ($1, 'IR-VAL', 'IR-VAL') RETURNING id`, [w.a.u.homeCompanyId])).rows[0].id);
     try {
       await pool.query(`INSERT INTO stock_movements (company_id, product_id, movement_type, quantity, total_cost) VALUES ($1, $2, 'purchase', 3, 30)`, [w.a.u.homeCompanyId, product]);
+      const modes = await userTriggerModes(pool, 'stock_movements');
       await pool.query('ALTER TABLE stock_movements DISABLE TRIGGER ALL');
       try {
         await pool.query(`INSERT INTO stock_movements (company_id, product_id, movement_type, quantity, total_cost) VALUES ($1, $2, 'purchase', 5, 50)`, [w.b.u.homeCompanyId, product]);
       } finally {
-        await pool.query('ALTER TABLE stock_movements ENABLE TRIGGER ALL');
+        await pool.query('ALTER TABLE stock_movements ENABLE TRIGGER ALL'); // the FK triggers; the guards then go back to their own mode
+        await restoreTriggerModes(pool, modes);
       }
       const valuation = await getStockValuation(w.a.u.homeCompanyId, '2099-01-01');
       expect(valuation.rows.find((r) => r.code === 'IR-VAL')).toMatchObject({ quantityOnHand: 3, value: 30 });
