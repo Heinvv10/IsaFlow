@@ -5,11 +5,13 @@
  *  2. Importer and allocator: a member who may not approve is nobody's second pair of eyes, so an importer with only
  *     such a member beside them allocates their own lines; with another approver beside them they do not.
  *  3. A customer invoice counts the makers and editors of the quote and the sales order it came from as its own.
+ *  4. A request keeps its own list of authors beside the document's, and approval_request_decide reads both.
  */
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { Pool } from 'pg';
 import { assertDisposable } from './mfa-impersonation-postgres.helpers';
 import { createUser, plantBill, plantRule, reasonOf, sign } from './r035-approval.helpers';
+import { asRole, decideFn, outcome, pendingBill } from './r035-n1.helpers';
 import { enforce as enforceBills, postableCompany, routes } from './r035-pr2.helpers';
 import { invoiceCompany, plantInvoice } from './r035-pr4.helpers';
 import { actionRoute, bankCompany, cleanupBankControlsA, enforce, plantBatch, plantLine, refusalOf } from './bank-controls-a.helpers';
@@ -19,6 +21,7 @@ const pool = new Pool({ connectionString: process.env.DATABASE_URL });
 const companies: string[] = [];
 const tokens: Record<string, string> = {};
 const BOT = `sage-import-bot-w7direct-${Date.now()}`;
+const extra: string[] = [];
 let owner: string, other: string;
 
 beforeAll(async () => {
@@ -30,7 +33,7 @@ beforeAll(async () => {
 afterAll(async () => {
   await pool.query('DELETE FROM customer_sales_orders WHERE company_id = ANY($1)', [companies]);
   await pool.query('DELETE FROM customer_quotes WHERE company_id = ANY($1)', [companies]);
-  await cleanupBankControlsA(pool, companies, [owner, other, BOT]);
+  await cleanupBankControlsA(pool, companies, [owner, other, BOT, ...extra]);
 });
 
 describe('1: the rule belongs to the control', () => {
@@ -89,5 +92,23 @@ describe('3: the authors of a customer invoice', () => {
     const ordered = (await plantInvoice(pool, c, owner)).id;
     await order(ordered, orderMaker, 'order-editor', await quote(firstMaker, 'first-editor', {}));
     expect((await authors(ordered)).sort()).toEqual([owner, 'first-editor', firstMaker, 'order-editor', orderMaker].sort());
+  });
+});
+
+describe('4: the authors a request was raised with', () => {
+  it('count in the database as well, when the document no longer names them', async () => {
+    const third = await createUser(pool, tokens);
+    extra.push(third);
+    const f = await pendingBill(pool, tokens, { a: owner, b: other, m: third, v: BOT }, companies,
+      { members: [[owner, 'owner'], [other, 'owner'], [third, 'owner'], [BOT, 'viewer']] });
+    const decide = () => asRole(pool, 'app_user', f.c, { sub: third }, async (cl) => {
+      const digest = (await pool.query('SELECT document_digest AS d FROM approval_requests WHERE id = $1', [f.requestId])).rows[0].d as string;
+      return outcome(decideFn(cl, f.c, f.requestId, 'approved', third, digest));
+    });
+    const live = (await pool.query("SELECT approval_document_authors($1,'supplier_invoice',$2) AS a", [f.c, f.bill.id])).rows[0].a;
+    expect(live).toEqual([owner]);
+    expect(await decide()).toBe('ok'); // rolled back: asRole does not commit
+    await pool.query('UPDATE approval_requests SET content_authors = ARRAY[$2]::text[] WHERE id = $1', [f.requestId, third]);
+    expect(await decide()).toBe('RA001');
   });
 });
