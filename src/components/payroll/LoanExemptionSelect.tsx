@@ -16,6 +16,7 @@ export function LoanExemptionSelect({ value, onChange }: { value: LoanExemption 
     <div>
       <Select label="No fringe benefit because" options={OPTIONS} value={value ?? NONE} touchTarget
         onChange={(next) => onChange((next === NONE ? null : next) as LoanExemption | null)} />
+      <p className="mt-1 text-xs text-[var(--ff-text-secondary)]">The exemption for housing loans isn&apos;t offered yet.</p>
       {value && <p className="mt-1 text-xs text-[var(--ff-text-secondary)]">{LOAN_EXEMPTION_HELP[value]}</p>}
     </div>
   );

@@ -67,6 +67,8 @@ const NON_ACTOR_UUID_BINDS: ReadonlySet<string> = new Set([
 const NON_ACTOR_UUID_BINDS_IN_FILE: Readonly<Record<string, ReadonlySet<string>>> = {
   // wave 6 OC (review L3 of 819c2861c0): the pending approval request cancel locks and re-reads
   'src/modules/accounting/services/payroll/payrollRunCancel.ts': new Set(['requestId']),
+  // The one loan being marked, a payroll_loans id.
+  'src/modules/accounting/services/payroll/payrollCasualLimit.ts': new Set(['loanId']),
 };
 const unlistedUuidBinds = (line: string, file?: string) => [...line.matchAll(/\$\{([^}]*)\}\s*::\s*uuid\b/gi)]
   .map((m) => m[1]!.trim())

@@ -27,7 +27,8 @@ import {
   buildSchedule, LoanClosedError, LoanNotFoundError, assertFirstPeriodNotBeforeStart,
   type LoanMethod, type LoanPayment, type LoanScheduleRow, type LoanStatus, type PayrollLoan,
 } from './payrollLoanSchedule';
-import { assertCasualRoomForNewLoan, lockCasualLoans, recordExemption } from './payrollLoanExemption';
+import { monthOf } from './payrollCasualLimit';
+import { assertCasualRoomForNewLoan, recordExemption } from './payrollLoanExemption';
 import type { LoanExemption } from './payrollLoanExemptionText';
 
 export * from './payrollLoanSchedule';
@@ -116,8 +117,9 @@ export async function createLoan(input: CreateLoanInput): Promise<PayrollLoan> {
   );
 
   if (input.fringeExemption === 'casual_small') {
-    await lockCasualLoans(input.companyId, input.employeeId);
-    await assertCasualRoomForNewLoan(input.companyId, input.employeeId, input.principal);
+    await lockCompanyPayrollApprovals(null, input.companyId);
+    await assertCasualRoomForNewLoan(input.companyId, input.employeeId, input.principal,
+      monthOf(input.startDate.getUTCFullYear(), input.startDate.getUTCMonth() + 1));
   }
 
   const rows = (await sql`

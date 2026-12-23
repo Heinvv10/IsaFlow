@@ -28,6 +28,7 @@ import { payrollTermsChangedSinceCalculation } from '@/modules/accounting/servic
 import type { PayrollJournalNote } from './payrollJournalBuilder';
 import { sdlRecalculateRefusal } from './payrollSdlMonthGate';
 import { straddleRefusal } from './payrollFrequencyStraddle';
+import { casualLimitRefusal } from './payrollCasualLimit';
 
 export const TERMINATION_BASE_MISSING = 'TERMINATION_BASE_MISSING';
 export const FRINGE_BENEFIT_NOT_APPLIED = 'FRINGE_BENEFIT_NOT_APPLIED';
@@ -211,6 +212,8 @@ export async function runLinesRefusal(companyId: string, runId: string): Promise
   // An employee's first run at a new frequency that pays days twice or leaves days unpaid, not acknowledged (wave 6 FQd).
   const straddle = await straddleRefusal(companyId, runId, lineIds);
   if (straddle) return straddle;
+  const casual = await casualLimitRefusal(companyId, runId);
+  if (casual) return casual;
   // A run of the month costed on an SDL decision the month, judged now, no longer gives (payrollSdlMonthGate, wave 6 FQb1).
   return sdlRecalculateRefusal(companyId, runId);
 }

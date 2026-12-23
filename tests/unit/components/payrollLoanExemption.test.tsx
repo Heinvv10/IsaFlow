@@ -101,3 +101,10 @@ describe('the loan page', () => {
     expect(screen.queryByRole('combobox', { name: LABEL })).toBeNull();
   });
 });
+
+describe('housing loans', () => {
+  it('says the exemption for them is not offered yet', async () => {
+    render(<NewPage />);
+    expect(await screen.findByText(/exemption for housing loans isn.t offered yet/)).toBeDefined();
+  });
+});

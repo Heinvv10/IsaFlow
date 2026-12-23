@@ -2,6 +2,7 @@
  * A loan the user marks as carrying no fringe benefit (casual up to R3 000, or own studies): the R3 000 limit, the
  * audit row, and that a run calculated before the change is calculated again before approval. Disposable fixture DB only.
  */
+import { readFileSync } from 'node:fs';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Pool } from 'pg';
 import loans from '../../pages/api/payroll/loans';
@@ -41,53 +42,112 @@ const audit = async (id: string) => (await pool.query(
      FROM audit_log WHERE entity_type = 'payroll_loan' AND entity_id = $1 ORDER BY created_at`, [id])).rows;
 const owe = (id: string, balance: number) => pool.query('UPDATE payroll_loans SET outstanding_balance = $2 WHERE id = $1', [id, balance]);
 
+const companyKey = () => `payroll_approval:${state.coA}`;
+/** A loan taken in September 2026 of which October's run repaid `paid`. */
+const older = async (principal: number, paid: number) => {
+  const id = await made(principal, 'casual_small');
+  await pool.query(`UPDATE payroll_loans SET start_date = '2026-09-01', outstanding_balance = $2 WHERE id = $1`, [id, principal - paid]);
+  await pool.query(
+    `INSERT INTO payroll_loan_payments (loan_id, period_year, period_month, opening_balance, interest_charged,
+       principal_paid, fringe_benefit, closing_balance) VALUES ($1, 2026, 10, $2, 0, $3, 0, $4)`, [id, principal, paid, principal - paid]);
+  return id;
+};
+/** Hold the company's payroll lock until `waiting` requests queue on it, then let them run. */
+async function behindCompanyLock<T>(waiting: number, start: () => Promise<T>): Promise<T> {
+  const holder = await pool.connect();
+  try {
+    await holder.query('BEGIN');
+    await holder.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', [companyKey()]);
+    const pending = start();
+    await vi.waitFor(async () => expect(await fx.lockWaiters(companyKey())).toBe(waiting), { timeout: 4000 });
+    await holder.query('COMMIT');
+    return await pending;
+  } finally {
+    await holder.query('ROLLBACK').catch(() => undefined);
+    holder.release();
+  }
+}
+
 describe('the R3 000 limit on casual loans', () => {
-  it('a new loan: exactly R3 000.00 owed is allowed, R3 000.01 is refused', async () => {
-    const first = await made(2900, 'casual_small');
-    await owe(first, 100);
+  it('a new loan: what was still owed in its month counts, R3 000.00 allowed and R3 000.01 refused', async () => {
+    await older(2900, 2800);
     const over = await create(2900.01, 'casual_small');
     expect(over.statusCode).toBe(400);
-    expect(over.body.error?.message.replace(/\s/g, ' ')).toContain('R 100.00 is still owed');
+    expect(over.body.error?.message.replace(/\s/g, ' ')).toContain('R 3 000.01');
     await made(2900, 'casual_small');
   });
 
-  it('a closed loan does not count, and other loans are not limited', async () => {
+  it('a loan settled before the new one starts does not count, and other loans are not limited', async () => {
     const first = await made(3000, 'casual_small');
-    await pool.query(`UPDATE payroll_loans SET status = 'settled' WHERE id = $1`, [first]);
+    await pool.query(`UPDATE payroll_loans SET start_date = '2026-01-01', status = 'settled', settled_at = '2026-10-15' WHERE id = $1`, [first]);
     await made(3000, 'casual_small');
     await made(50_000, 'own_studies');
     await made(50_000, null);
   });
 
-  it('marking an existing loan counts the amounts lent, not the balances owed', async () => {
-    const first = await made(2900, 'casual_small');
-    await owe(first, 100);
-    const big = await made(100.01, null);
-    const refused = await mark(big, 'casual_small');
-    expect(refused.statusCode).toBe(400);
-    expect(refused.body.error?.message).toContain('judged on the amounts lent');
-    expect(await stored(big)).toBeNull();
-    const fits = await made(100, null);
-    expect((await mark(fits, 'casual_small')).statusCode).toBe(200);
+  it('a loan an unapproved run settled in the month the new one starts still counts', async () => {
+    await call(setupComponents as Route, 'POST', '/api/payroll/loans/setup-components', undefined);
+    const first = await made(2500, 'casual_small');
+    await fx.recalculate(state.nov);
+    expect((await pool.query('SELECT status FROM payroll_loans WHERE id = $1', [first])).rows[0]!.status).toBe('settled');
+    expect((await create(2500, 'casual_small')).statusCode).toBe(400);
   });
 
-  it('two requests at the same moment: one wins', async () => {
-    // Hold the employee's lock until both requests wait on it, so neither has counted what is owed.
-    const key = `payroll_loan_casual:${state.coA}:${state.employee}`;
-    const holder = await pool.connect();
-    let results: Array<Awaited<ReturnType<typeof create>>>;
-    try {
-      await holder.query('BEGIN');
-      await holder.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', [key]);
-      const both = Promise.all([create(2000, 'casual_small'), create(2000, 'casual_small')]);
-      await vi.waitFor(async () => expect(await fx.lockWaiters(key)).toBe(2), { timeout: 4000 });
-      await holder.query('COMMIT');
-      results = await both;
-    } finally {
-      holder.release();
-    }
+  it('marking an existing loan counts what was owed at the time, from the repayments', async () => {
+    await older(2900, 2800);
+    const fits = await made(2900, null);
+    expect((await mark(fits, 'casual_small')).statusCode).toBe(200);
+    const over = await made(0.01, null);
+    const refused = await mark(over, 'casual_small');
+    expect(refused.statusCode).toBe(400);
+    expect(refused.body.error?.message).toContain('November 2026');
+    expect(await stored(over)).toBeNull();
+  });
+
+  it('approval checks the limit once more', async () => {
+    await call(setupComponents as Route, 'POST', '/api/payroll/loans/setup-components', undefined);
+    await made(2500, 'casual_small');
+    const second = await made(2500, null);
+    // However the second loan came to be marked, the run that takes both is refused.
+    await pool.query(`UPDATE payroll_loans SET fringe_exemption = 'casual_small' WHERE id = $1`, [second]);
+    await fx.recalculate(state.nov);
+    expect((await fx.preview(state.nov)).body.data!.blocker).toMatchObject({ code: 'casual_loan_limit' });
+  });
+
+  it('two requests at the same moment, one naming the employee in capitals: one wins', async () => {
+    const upper = () => call(loans as Route, 'POST', '/api/payroll/loans', undefined, {
+      body: {
+        employeeId: state.employee.toUpperCase(), loanNumber: `X-${n += 1}`, description: 'Loan', principal: 2000, annualInterestRate: 0,
+        termMonths: 1, method: 'interest_free', startDate: '2026-11-01', firstPeriodYear: 2026, firstPeriodMonth: 11, fringeExemption: 'casual_small',
+      },
+    });
+    const results = await behindCompanyLock(2, () => Promise.all([upper(), create(2000, 'casual_small')]));
     expect(results.map((r) => r.statusCode).sort()).toEqual([201, 400]);
   });
+
+  it('marking waits for a calculation or approval of the company', async () => {
+    const id = await made(500, null);
+    expect((await behindCompanyLock(1, () => mark(id, 'own_studies'))).statusCode).toBe(200);
+  });
+});
+
+describe('migration 1072', () => {
+  it('gives up after five seconds when the loans table is in use', async () => {
+    const [holder, runner] = [await pool.connect(), await pool.connect()];
+    try {
+      await holder.query('BEGIN');
+      await holder.query('LOCK TABLE payroll_loans IN ACCESS SHARE MODE');
+      await runner.query('BEGIN');
+      await runner.query("SET LOCAL statement_timeout = '9s'");
+      await expect(runner.query(readFileSync('scripts/migrations/sql/1072_payroll_loan_fringe_exemption.sql', 'utf8')))
+        .rejects.toMatchObject({ code: '55P03' });
+    } finally {
+      await runner.query('ROLLBACK').catch(() => undefined);
+      await holder.query('ROLLBACK').catch(() => undefined);
+      runner.release();
+      holder.release();
+    }
+  }, 20_000);
 });
 
 // A settled loan that ran from January 2026; the other loan starts in November 2026. Marking sums the amounts lent on

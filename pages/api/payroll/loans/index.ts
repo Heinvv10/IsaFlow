@@ -7,6 +7,7 @@ import type { NextApiResponse } from 'next';
 import { z } from 'zod';
 import { withErrorHandler } from '@/lib/api-error-handler';
 import { apiResponse } from '@/lib/apiResponse';
+import { respondIfLockTimeout } from '@/lib/apiDocumentLock';
 import {
   withAuth,
   withCsrf,
@@ -78,6 +79,7 @@ async function handler(req: AuthenticatedNextApiRequest, res: NextApiResponse): 
       return apiResponse.created(res, loan);
     } catch (err) {
       if (respondIfRunKindUnsupported(res, err)) return; // wave 6 FQc: refused for a weekly or fortnightly employee (400)
+      if (respondIfLockTimeout(res, err)) return;
       if (err instanceof LoanExemptionRefusedError) return apiResponse.badRequest(res, err.message);
       if (err instanceof LoanFirstPeriodError) return apiResponse.badRequest(res, err.message);
       return apiResponse.badRequestFromError(res, err, 'Create failed');
