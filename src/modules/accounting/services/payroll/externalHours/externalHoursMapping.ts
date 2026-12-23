@@ -30,7 +30,6 @@ export interface WorkerMapping {
   contributions: PeriodContributions;
 }
 
-const h = (hundredths: number) => (hundredths / 100).toFixed(2);
 const zeroTotals = (): HourTotals => Object.fromEntries(KNOWN_HOUR_TYPES.map((t) => [t, 0])) as HourTotals;
 
 /** One worker's totals by FibreFlow type, in hundredths. */

@@ -66,7 +66,7 @@ export interface WorkerResult {
   payrollCode: string | null;
   employeeId: string | null;
   employeeNumber: string | null;
-  /** 'held': nothing of this worker's was written (`reason`). 'sent': written, except `heldLines`. */
+  /** 'held': nothing of theirs is on the run from this push (`reason`). 'sent': written, except `heldLines`. */
   status: 'sent' | 'held';
   reason: string | null;
   heldLines: HeldLine[];
