@@ -7,6 +7,7 @@
  *
  * Pure: safe in a client bundle (the edit page asks the same rule, recurringTemplateUnchanged).
  */
+import { formatMoney } from '@/lib/money/formatMoney';
 import { parseDecimal } from '../shared/functionalAmounts';
 
 const PLAIN = /^[+-]?\d+(\.\d+)?$/;
@@ -50,4 +51,42 @@ export function matchTemplateLines(sent: readonly TemplateLineFigures[], stored:
     used.add(j);
     return j;
   });
+}
+
+/** The places a plain decimal holds (exactDecimal, trailing zeros dropped): 1.005 -> 3, 1.50 -> 1; 0 for anything else. */
+function placesOf(v: unknown): number {
+  const text = exactDecimal(v);
+  return text === null ? 0 : Number(text.slice(text.indexOf('e-') + 2));
+}
+
+/**
+ * A CHANGED edit of a LEGACY template re-prices every line in whole cents (the typed pricing, the run and the invoice
+ * columns hold 2 places). A line the edit leaves as stored (it matches a stored line, matchTemplateLines) whose quantity or
+ * unit price holds more than 2 decimals would then bill another amount than it does now without anyone changing it, so
+ * the edit is refused at that line, in these words (the save, recurringInvoiceLineVat, and the edit page, which shows
+ * it at the line). `lineNumber` = the number the form shows for sent line i. The amount it bills now is the legacy
+ * run's: quantity x price rounded to the cent.
+ */
+export function subCentUntouchedLine(
+  sent: readonly TemplateLineFigures[], stored: readonly TemplateLineFigures[], lineNumber: (i: number) => number,
+): { index: number; message: string } | null {
+  const matches = matchTemplateLines(sent, stored);
+  for (let i = 0; i < sent.length; i += 1) {
+    const j = matches[i];
+    if (j === null || j === undefined) continue;
+    const { quantity, unitPrice } = stored[j]!;
+    const [qPlaces, pPlaces] = [placesOf(quantity), placesOf(unitPrice)];
+    if (qPlaces <= 2 && pPlaces <= 2) continue;
+    const [q, p] = [Number(quantity), Number(unitPrice)];
+    const price = formatMoney(p, { decimals: Math.max(pPlaces, 2) });
+    const what = qPlaces > 2 && pPlaces > 2 ? `a quantity and a price with more than 2 decimals (${q} x ${price})`
+      : qPlaces > 2 ? `a quantity with more than 2 decimals (${q})` : `a price with more than 2 decimals (${price})`;
+    const net = formatMoney(Math.round(q * p * 100) / 100);
+    return {
+      index: i,
+      message: `Line ${lineNumber(i)} has ${what}. It is billed at ${net} now. Enter a quantity and a price in whole cents that give the `
+        + `amount you want, for example 1 x ${net}.`,
+    };
+  }
+  return null;
 }

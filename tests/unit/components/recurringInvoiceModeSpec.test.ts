@@ -34,8 +34,8 @@ describe('the body per mode', () => {
     expect(body([line('Day', 3, 10, 'standard')], 'inclusive')).toEqual({ amountsAre: 'inclusive', lineItems: [{ description: 'Day', quantity: 3, unitPrice: 10, lineNo: 1, vatType: 'standard' }] });
   });
 
-  it('No VAT: untyped lines, exclusive, no taxRate, noVat (the page read the company as not registered)', () => {
-    expect(body([line('Fee', 3, 10)], 'none')).toEqual({ amountsAre: 'exclusive', noVat: true, lineItems: [{ description: 'Fee', quantity: 3, unitPrice: 10, lineNo: 1 }] });
+  it('No VAT: untyped lines, exclusive, noVat and the header taxRate 0 (what a build from before per-line VAT reads as no VAT)', () => {
+    expect(body([line('Fee', 3, 10)], 'none')).toEqual({ amountsAre: 'exclusive', noVat: true, taxRate: 0, lineItems: [{ description: 'Fee', quantity: 3, unitPrice: 10, lineNo: 1 }] });
   });
 
   it('a line with no type of its own follows the customer default (an exempt customer\'s line is sent exempt)', () => {
@@ -98,18 +98,18 @@ describe('an edit', () => {
     expect(edit(noVatRow)).toEqual({ amountsAre: 'exclusive', lineItems: [{ description: 'Fee', quantity: 3, unitPrice: 10, lineNo: 1 }] });
   });
 
-  it('any change to an untyped template sends every type (not registered: untyped, and no taxRate on an edit)', () => {
+  it('any change to an untyped template sends every type (not registered: untyped, noVat and taxRate 0)', () => {
     expect(edit(legacyRow, (l) => [{ ...l[0]!, unitPrice: 900 }]).lineItems[0]!.vatType).toBe('standard');
     expect(edit(legacyRow, (l) => [{ ...l[0]!, vatType: 'exempt' }]).lineItems[0]!.vatType).toBe('exempt');
     expect(edit(legacyRow, undefined, 'inclusive').lineItems[0]!.vatType).toBe('standard');
     expect(edit(legacyRow, (l) => [...l, line('More', 1, 5, 'standard')]).lineItems.map((x) => x.vatType)).toEqual(['standard', 'standard']);
-    // Not registered (as read when the page loaded): an EDIT sends no taxRate, so a registration since is judged by the
-    // server, never by a rate from a stale read; only a new template is sent with taxRate 0.
+    // Not registered (as read when the page loaded): noVat (the server refuses it for a company registered since) and
+    // taxRate 0, so a build from before per-line VAT (a switch-over, a rollback) prices it at 0%, not its default 15%.
     const changedNone = edit(legacyRow, (l) => [{ ...l[0]!, unitPrice: 900 }], 'none');
-    expect('taxRate' in changedNone).toBe(false);
-    expect(changedNone).toMatchObject({ noVat: true });
+    expect(changedNone).toMatchObject({ noVat: true, taxRate: 0 });
     expect(changedNone.lineItems[0]!.vatType).toBeUndefined();
-    expect('taxRate' in body([line('Fee', 1, 10)], 'none')).toBe(false);
+    // A kept save sends neither (its lines are sent as loaded, never re-priced).
+    expect('taxRate' in edit(legacyRow, undefined, 'none') || 'noVat' in edit(legacyRow, undefined, 'none')).toBe(false);
   });
 
   it('a TYPED template is sent with its types; left as loaded while not registered, with its stored types and mode', () => {

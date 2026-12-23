@@ -83,6 +83,37 @@ describeIfDisposable('per-line VAT on recurring invoices', () => {
     expect(await tmpl(id)).toMatchObject({ run_count: 1 });
   });
 
+  it('a line REMOVED by an edit is no longer billed: A R100 + B R200, B removed -> the template and its run are R115', async () => {
+    const std = (description: string, unitPrice: number) => ({ description, quantity: 1, unitPrice, vatType: 'standard' });
+    const id = await create(f.fx.companyId, f.fx.customerId, { amountsAre: 'exclusive', lineItems: [std('A', 100), std('B', 200)] });
+    expect(await tmpl(id)).toMatchObject({ subtotal: 300, tax: 45, total: 345 });
+    const version = Number(((await sql`SELECT version FROM recurring_invoices WHERE id = ${id}::UUID`) as { version: number }[])[0]!.version);
+    const r = await callRoute(recurringInvoices, tokens[user]!, f.fx.companyId, 'PUT', { id, version, amountsAre: 'exclusive', lineItems: [std('A', 100)] }, URL);
+    expect(r.state.statusCode, JSON.stringify(r.state.body)).toBe(200);
+    expect(await tmpl(id)).toMatchObject({ subtotal: 100, tax: 15, total: 115 });
+    expect(((await tmpl(id)).line_items as Record<string, unknown>[]).map((l) => l.description)).toEqual(['A']);
+    await due(id);
+    const run = await inTx(f.fx, () => runRecurringInvoice(f.fx.companyId, id, f.fx.userId));
+    expect(pick(await invLines(run.invoiceId))).toEqual([['standard', 100, 100, 15, 15]]);
+    expect(await invHead(run.invoiceId)).toMatchObject({ subtotal: 100, tax: 15, total: 115 });
+  });
+
+  it('a legacy 1 000 x R1.005 template (R1 005.00 net) keeps running at R1 005.00: a name-only save keeps it, a change to another line is refused', async () => {
+    const id = await plantLegacy([{ description: 'Units', quantity: 1000, unitPrice: 1.005 }, { description: 'Fee', quantity: 1, unitPrice: 100 }],
+      { subtotal: 1105, rate: 15, tax: 165.75, total: 1270.75 });
+    const put = (lineItems: unknown[], extra: Record<string, unknown> = {}) => callRoute(recurringInvoices, tokens[user]!, f.fx.companyId, 'PUT',
+      { id, version: 1, lineItems, ...extra }, URL);
+    const changed = await put([{ description: 'Units', quantity: 1000, unitPrice: 1.005 }, { description: 'Fee', quantity: 1, unitPrice: 200, vatType: 'standard' }]);
+    expect(changed.state.statusCode).toBe(400);
+    expect(JSON.stringify(changed.state.body)).toMatch(/Line 1 has a price with more than 2 decimals/);
+    const kept = await put([{ description: 'Units', quantity: 1000, unitPrice: 1.005 }, { description: 'Fee', quantity: 1, unitPrice: 100 }], { templateName: 'Renamed' });
+    expect(kept.state.statusCode, JSON.stringify(kept.state.body)).toBe(200);
+    expect(await tmpl(id)).toMatchObject({ subtotal: 1105, tax: 165.75, total: 1270.75, amounts_are: null });
+    const run = await inTx(f.fx, () => runRecurringInvoice(f.fx.companyId, id, f.fx.userId));
+    expect((await invLines(run.invoiceId)).map((l) => l.amount)).toEqual([100, 1005]);
+    expect(await invHead(run.invoiceId)).toMatchObject({ subtotal: 1105, tax: 165.75, total: 1270.75, amounts_are: null });
+  });
+
   it('a TYPED Including template keeps the gross price and backs the VAT out per line (3 x R10 = R30.00)', async () => {
     const id = await create(f.fx.companyId, f.fx.customerId, { amountsAre: 'inclusive', lineItems: [{ description: 'Day rate', quantity: 3, unitPrice: 10, vatType: 'standard' }] });
     expect(await tmpl(id)).toMatchObject({ subtotal: 26.09, tax: 3.91, total: 30, amounts_are: 'inclusive' });

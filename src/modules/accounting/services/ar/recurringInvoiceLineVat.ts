@@ -33,7 +33,7 @@ import { assertValidLines, LineValidationError, quoteAmountsAre } from './quoteL
 import { priceQuoteLines, type QuoteVatLineIn } from './quoteLineTax';
 import type { StoredQuote } from './quoteEditLines';
 import { templateLinesUnchanged } from './recurringTemplateUnchanged';
-import { exactDecimal } from './recurringLineKey';
+import { exactDecimal, subCentUntouchedLine } from './recurringLineKey';
 import { shownPosition } from '@/lib/lineNumbers';
 import { parseTaxRate, RecurringInvoiceEditError } from './recurringInvoiceEdit';
 import { InvoiceLineVatRefusal, type DocumentLineVatType } from './invoiceLineVatTypes';
@@ -136,10 +136,11 @@ export async function priceRecurringLines(companyId: string, args: {
 }): Promise<PricedTemplate> {
   if (!Array.isArray(args.lines) || args.lines.length === 0) throw new LineValidationError('Add at least one line item');
   const sent = args.lines.map(rec);
-  // noVat is a flag: true, false or absent. With it the form priced no VAT, so it sends no rate and no type with it.
+  // noVat is a flag: true, false or absent. With it the form priced no VAT, so it sends no type and no rate but 0 (the
+  // page sends taxRate 0 beside it, the shape a build from before per-line VAT reads as "no VAT").
   if (given(args.noVat) && typeof args.noVat !== 'boolean') throw new RecurringInvoiceEditError('noVat must be true or false');
-  if (args.noVat === true && (given(args.taxRate) || sent.some((l) => given(l.vatType)))) {
-    throw new RecurringInvoiceEditError('noVat (priced with no VAT) cannot be sent with a taxRate or a line\'s vatType');
+  if (args.noVat === true && ((given(args.taxRate) && Number(args.taxRate) !== 0) || sent.some((l) => given(l.vatType)))) {
+    throw new RecurringInvoiceEditError('noVat (priced with no VAT) cannot be sent with a taxRate other than 0 or a line\'s vatType');
   }
   const headerRate = given(args.taxRate) ? parseTaxRate(args.taxRate) : undefined;
   assertTemplateFigures(sent);
@@ -165,6 +166,12 @@ export async function priceRecurringLines(companyId: string, args: {
         subtotal: stored.subtotal, tax: stored.tax, total: stored.total, taxRate: stored.taxRate, amountsAre: storedMode,
       };
     }
+  }
+  // A CHANGED edit of a LEGACY template re-prices every line in whole cents: a line it leaves as stored that holds more
+  // than 2 decimals is refused at that line, never re-priced silently (recurringLineKey.subCentUntouchedLine).
+  if (args.stored && args.stored.amounts_are == null) {
+    const wide = subCentUntouchedLine(sent, storedLineItems(args.stored.line_items), (i) => shownPosition(sent[i]!.lineNo, i + 1));
+    if (wide) throw new LineValidationError(wide.message);
   }
   // A NO-VAT template (saved untyped while the company was not registered) of a company registered since: what it was
   // saved as is "no VAT", not a type, so a changed edit must name each line's vatType. Filling one in, from the stored 0%

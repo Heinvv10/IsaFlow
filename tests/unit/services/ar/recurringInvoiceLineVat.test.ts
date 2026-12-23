@@ -110,16 +110,16 @@ describe('noVat: the form priced with no VAT (it read the company as not registe
     expect(err).toBeInstanceOf(InvoiceLineVatRefusal);
     expect((err as Error).message).toMatch(/now registered for VAT: reload the page and pick each line's VAT type/);
   });
-  it('still not registered: untyped, no VAT', async () => {
-    db.registered = false;
-    expect(await price([{ description: 'Fee', quantity: 3, unitPrice: 10 }], { noVat: true })).toMatchObject({ tax: 0, total: 30, amountsAre: 'exclusive' });
-  });
   it.each([['true'], [1], [{}]])('a noVat that is not true or false (%j) is refused', async (noVat) => {
     await expect(price([{ description: 'Fee', quantity: 1, unitPrice: 10 }], { noVat })).rejects.toBeInstanceOf(RecurringInvoiceEditError);
   });
-  it('noVat with a taxRate or a line\'s vatType is refused (the page never sends both)', async () => {
-    db.registered = false;
-    await expect(price([{ description: 'Fee', quantity: 1, unitPrice: 10 }], { noVat: true, taxRate: 0 })).rejects.toThrow(/cannot be sent with a taxRate/);
+  it('noVat with taxRate 0 (what the page sends) is judged as noVat: no VAT, or refused once registered; another rate or a vatType is refused', async () => {
+    await expect(price([{ description: 'Fee', quantity: 1, unitPrice: 10 }], { noVat: true, taxRate: 0 })).rejects.toBeInstanceOf(InvoiceLineVatRefusal);
+    db.registered = false; // still not registered: untyped, no VAT, with taxRate 0 or without it
+    for (const extra of [{}, { taxRate: 0 }]) {
+      expect(await price([{ description: 'Fee', quantity: 3, unitPrice: 10 }], { noVat: true, ...extra })).toMatchObject({ kept: false, tax: 0, total: 30, taxRate: 0, amountsAre: 'exclusive', lineItems: [{ description: 'Fee', quantity: 3, unitPrice: 10 }] });
+    }
+    await expect(price([{ description: 'Fee', quantity: 1, unitPrice: 10 }], { noVat: true, taxRate: 15 })).rejects.toThrow(/cannot be sent with a taxRate other than 0/);
     await expect(price([{ description: 'Fee', quantity: 1, unitPrice: 10, vatType: 'exempt' }], { noVat: true })).rejects.toBeInstanceOf(RecurringInvoiceEditError);
     expect((await price([{ description: 'Fee', quantity: 1, unitPrice: 10 }], { noVat: false })).tax).toBe(0);
   });

@@ -58,18 +58,24 @@
 --
 -- Backwards compatible: amounts_are is nullable with no default, so the colour still serving old code keeps writing
 -- NULL (its templates are legacy); version has a constant default (no table rewrite). Locks: ADD COLUMN, the NOT VALID
--- CHECKs and CREATE TRIGGER take ACCESS EXCLUSIVE on recurring_invoices for catalogue changes; the two VALIDATEs then
+-- CHECKs and CREATE TRIGGER take ACCESS EXCLUSIVE on recurring_invoices for catalogue changes; the three VALIDATEs then
 -- scan the table (one row per template: small), and the whole file holds its locks to its COMMIT (one transaction: the
 -- runner applies a file as one), so writers to recurring_invoices wait for the scan. lock_timeout bounds the wait for
 -- the lock; a held table fails the file with nothing recorded: rerun it.
 --
 -- !!! ROLLBACK HAZARD: scripts/rollback-deploy.sh restores CODE ONLY. Code from before this migration does not read
--- !!! amounts_are or a line's vatType / taxAmount: once any template is TYPED, the old run mints it at ONE header rate
--- !!! (tax_rate = the template's highest line rate) on the lines' unit prices, so an EXEMPT or ZERO-RATED line is
--- !!! charged the standard rate, and an INCLUSIVE template is taxed again on its VAT-inclusive prices (overcharging by
--- !!! the VAT), every run, posted. Before rolling back past this migration check
+-- !!! amounts_are or a line's vatType / taxAmount: its run judges a TYPED template by ONE header rate (tax_rate = the
+-- !!! template's highest line rate) over the lines' unit prices, against the stored header within a tolerance of a cent
+-- !!! per line (at most R1):
+-- !!!   - a template mixing rates (a standard line beside a zero-rated or exempt one), or entered INCLUSIVE, does not
+-- !!!     agree with that beyond the tolerance and the old run REFUSES it: it stops invoicing until the new code is back;
+-- !!!   - an EXEMPT-only template runs at 0% as untyped lines, so it is reported as zero-rated (VAT201 field 2), not as
+-- !!!     exempt (field 3);
+-- !!!   - a standard-only template whose per-line VAT differs by cents from VAT on its subtotal passes that tolerance and
+-- !!!     runs at the header-rate figure (seven lines of R14.29: R115.03, against R115.01 stored).
+-- !!! Before rolling back past this migration check
 -- !!!   SELECT count(*) FROM recurring_invoices WHERE amounts_are IS NOT NULL AND status IN ('active', 'paused');
--- !!! and if it is not 0, treat it as a human-gated incident (roll FORWARD instead, or pause every such template).
+-- !!! and if it is not 0, roll FORWARD instead, or pause every such template first.
 --
 -- A rollback (scripts/rollback-deploy.sh) switches nginx back to the older build while tabs on the new build may be open:
 -- those pages then call the older API, which the trigger protects only partly; an ordinary release routes every request

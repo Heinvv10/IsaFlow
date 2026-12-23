@@ -21,13 +21,17 @@ interface Props {
   defaultUnknown: boolean;
   /** recurringFormVat.keptFigures, on an edit: the stored figures shown instead, and the sentence saying so. */
   kept?: ReturnType<typeof keptFigures>;
+  /** recurringFormVat.subCentNote, on an edit: the line it cannot save as it is, and why (shown at that line). */
+  note?: { index: number; message: string } | null;
 }
 
-export function LineItemsSection({ lines, setLines, types, mode, modeSwitch, date, customerVat, defaultUnknown, kept }: Props) {
+export function LineItemsSection({ lines, setLines, types, mode, modeSwitch, date, customerVat, defaultUnknown, kept, note }: Props) {
+  const noted = note ? lines[note.index] : undefined;
   return (
     <div className="space-y-2 min-w-0">
       <VatLineGrid lines={lines} setLines={setLines} blank={blankTemplateLine} types={types} mode={mode} modeSwitch={modeSwitch}
-        date={date} customerVat={customerVat} label="Recurring invoice line items" storedTotals={kept?.figures} />
+        date={date} customerVat={customerVat} label="Recurring invoice line items" storedTotals={kept?.figures}
+        lineNotes={noted && note ? { [noted.key]: note.message } : undefined} />
       {defaultUnknown && mode !== 'none' && (
         <p role="status" className="text-xs text-amber-700 dark:text-amber-300">The customer&apos;s VAT default could not be read: pick a VAT type for each new line before saving.</p>
       )}

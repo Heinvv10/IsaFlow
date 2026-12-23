@@ -19,7 +19,7 @@ import { useDateGate } from '@/hooks/useDateGate';
 import { datePayload, endBeforeNextRefused } from './recurringEditDates';
 import { templateVersion, useRecurringTemplateLoad } from './useRecurringTemplateLoad';
 import { useRecurringVatLines } from './useRecurringVatLines';
-import { keptFigures, templateLinesBody } from './recurringFormVat';
+import { keptFigures, subCentNote, templateLinesBody } from './recurringFormVat';
 
 interface Customer { id: string; name?: string; company_name?: string }
 
@@ -49,6 +49,8 @@ export function RecurringInvoiceEditor({ id }: { id: string }) {
   const vat = useRecurringVatLines({ clientId: form.clientId, date: form.nextRunDate, lines, setLines, taxMode, setTaxMode });
   const built = templateLinesBody(lines, vat.mode, vat.types, form.nextRunDate, { loaded: original.current, defaultUnknown: vat.defaultUnknown });
   const kept = keptFigures({ loaded: original.current, lines, mode: vat.mode, types: vat.types, date: form.nextRunDate });
+  // A changed legacy template whose untouched line holds more than 2 decimals: said at that line; Save shows it too.
+  const note = subCentNote(lines, vat.mode, original.current, vat.types);
 
   useEffect(() => {
     apiFetch('/api/accounting/customers')
@@ -238,7 +240,7 @@ export function RecurringInvoiceEditor({ id }: { id: string }) {
 
         {/* Line Items */}
         <LineItemsSection lines={lines} setLines={setLines} types={vat.types} mode={vat.mode} modeSwitch={vat.modeSwitch}
-          date={form.nextRunDate} customerVat={vat.customerVat} defaultUnknown={vat.defaultUnknown} kept={kept} />
+          date={form.nextRunDate} customerVat={vat.customerVat} defaultUnknown={vat.defaultUnknown} kept={kept} note={note} />
 
         {/* Actions */}
         <div className="flex justify-end gap-3 pb-8">

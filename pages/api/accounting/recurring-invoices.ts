@@ -19,11 +19,14 @@
  * lines sent with no vatType, no amountsAre and no taxRate is that 409 too. A NO-VAT template of a company registered since
  * needs each changed line's vatType, a header taxRate included (400 INVOICE_LINE_VAT_REFUSED). A line's quantity and
  * unitPrice must be numbers (a number or a numeric string; null, '' or a boolean is a 400).
+ * A changed edit of a LEGACY template whose untouched line holds a quantity or price of more than 2 decimals is a 400
+ * naming that line, the figure and what it bills now (re-priced in whole cents it would bill another amount).
  * `noVat: true` (create and edit): the page priced the lines with NO VAT because it read the company as not registered.
  * The edit page sends it only when it re-prices lines (a save that leaves the lines as loaded sends none and is kept as
  * stored). The server prices such a body with no VAT, never keeps the stored figures for it, and refuses it (400
  * INVOICE_LINE_VAT_REFUSED) when the company is registered now; a noVat that is not a boolean, or one sent with a taxRate
- * or a line's vatType, is a 400.
+ * other than 0 or a line's vatType, is a 400. The page sends `taxRate: 0` beside it: a build from before per-line VAT
+ * (a switch-over, a rollback) reads that as "no VAT" and would price an absent rate at 15%.
  * The PUT answers `{ updated, version, template }`: the new version and the template as now stored (`template` null if
  * that read failed; the edit is saved either way).
  */

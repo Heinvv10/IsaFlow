@@ -2,7 +2,7 @@
  * The recurring invoice pages and per-line VAT (migration 1068), the real pages with only the network scripted:
  *   new   the shared grid (a VAT type per line, "Amounts are", one VAT row per type), the summary = the grid's totals,
  *         and a body per mode: Excluding -> amountsAre exclusive + each line's vatType; Including -> the gross price
- *         unchanged; No VAT (not registered) -> untyped lines, noVat, no taxRate. Never a header taxRate of 15.
+ *         unchanged; No VAT (not registered) -> untyped lines, noVat and the header taxRate 0. Never a header taxRate of 15.
  *   edit  a typed template resent with its types and mode; a LEGACY template left as loaded resent with no types (kept as
  *         stored); a changed one with every type; a cleared description sent as '' (cleared, not kept).
  */
@@ -98,15 +98,14 @@ describe('new recurring invoice', () => {
     expect((await sentWith('POST')).lineItems.map((l) => l.vatType)).toEqual(['standard', 'exempt']);
   });
 
-  it('No VAT (company not registered): no VAT, untyped lines, no taxRate and noVat (a registration since is refused by the server)', async () => {
+  it('No VAT (company not registered): no VAT, untyped lines, noVat and taxRate 0 (a registration since is refused by the server)', async () => {
     page(<NewRecurringInvoicePage />, 'none');
     await fillNew('3', '10');
     expect([summary('VAT'), summary('Total per Run')]).toEqual(['0.00', '30.00']);
     expect(screen.queryByLabelText('VAT type, line 1')).toBeNull();
     await submit(/Create Recurring Invoice/);
     const b = await sentWith('POST');
-    expect(b).toMatchObject({ amountsAre: 'exclusive', noVat: true });
-    expect('taxRate' in b).toBe(false);
+    expect(b).toMatchObject({ amountsAre: 'exclusive', noVat: true, taxRate: 0 });
     expect(b.lineItems[0]!.vatType).toBeUndefined();
   });
 });
@@ -190,7 +189,7 @@ describe('edit recurring invoice', () => {
     await waitFor(() => expect(screen.getByRole('region', { name: 'Invoice totals' }).textContent?.replace(/\s/g, '')).toContain('R1000.00'));
     await submit(/Save Changes/);
     const b = await sentWith('PUT');
-    expect(b.noVat).toBe(true);
+    expect(b).toMatchObject({ noVat: true, taxRate: 0 });
     expect(b.lineItems).toEqual([{ description: 'Retainer', quantity: 1, unitPrice: 1000, lineNo: 1 }]);
   });
 
