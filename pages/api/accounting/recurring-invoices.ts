@@ -21,6 +21,7 @@
  * needs each changed line's vatType, a header taxRate included (400 INVOICE_LINE_VAT_REFUSED). A line's quantity and
  * unitPrice must be numbers (a number or a numeric string; null, '' or a boolean is a 400) of at most 2 decimals that come
  * to at least a cent, else a 400 naming the line; a line already saved with more decimals may be resent as it is.
+ * A no-VAT template of a company still not registered may be resent with `taxRate: 0` or none (it is no VAT either way).
  * `noVat: true` (create and edit): the page priced the lines with NO VAT because it read the company as not registered.
  * The edit page sends it only when it re-prices lines (a save that leaves the lines as loaded sends none and is kept as
  * stored). The server prices such a body with no VAT, never keeps the stored figures for it, and refuses it (400
@@ -128,13 +129,12 @@ async function handler(req: AuthenticatedNextApiRequest, res: NextApiResponse) {
         clientId: stored.client_id ? String(stored.client_id) : null, date: editPricingDate(nextRun, stored), lines: lineItems,
         taxRate: req.body.taxRate, amountsAre: req.body.amountsAre ?? stored.amounts_are, stored, noVat: req.body.noVat,
       });
-      // What the edit writes to the lines (recurringInvoiceLineVat.PricedTemplate): 'price' = lines and figures as priced;
-      // 'rearrange' = a kept edit that re-orders lines or describes them differently: the STORED JSON
-      // elements, in the order sent, with only `description` replaced (rearrangeTemplateLines, in SQL, so every other field
-      // keeps its stored text); nothing (no lineItems, or a kept edit that changed nothing) = line_items untouched.
-      const write = priced === null ? 'none' : !priced.kept ? 'price' : priced.keptPlan ? 'rearrange' : 'none';
-      const lines = write === 'none' ? null : JSON.stringify(priced!.lineItems);
-      const price = write === 'price';
+      // What the edit writes to the lines (recurringInvoiceLineVat.PricedTemplate.plan), over the STORED JSON elements in
+      // SQL (rearrangeTemplateLines: what the edit does not change keeps its stored text), with the figures when it priced
+      // them; nothing (no lineItems, or a kept edit that changed nothing) = line_items untouched.
+      const plan = priced?.plan ?? null;
+      const lines = plan === null ? null : JSON.stringify(priced!.lineItems);
+      const price = priced !== null && !priced.kept;
       // R-035 PR4 review F1: an edit that changes what the template bills makes the editor an author of every invoice it
       // mints from now on, and so does one that says something else on a line (`reworded`). An order, or a description's case
       // or spacing, does not: no author.
@@ -153,21 +153,14 @@ async function handler(req: AuthenticatedNextApiRequest, res: NextApiResponse) {
             next_run_date = COALESCE(${nextRun.value}::DATE, next_run_date),
             end_date = CASE WHEN ${endDate.provided}::BOOLEAN THEN ${endDate.value}::DATE ELSE end_date END,
             description = CASE WHEN ${description.provided}::BOOLEAN THEN ${description.value} ELSE description END,
-            line_items = CASE WHEN ${price}::BOOLEAN THEN ${lines}::JSONB ELSE line_items END,
-            tax_rate = CASE WHEN ${price}::BOOLEAN THEN ${priced?.taxRate ?? null}::NUMERIC ELSE tax_rate END,
-            subtotal = CASE WHEN ${price}::BOOLEAN THEN ${priced?.subtotal ?? null}::NUMERIC ELSE subtotal END,
-            tax_amount = CASE WHEN ${price}::BOOLEAN THEN ${priced?.tax ?? null}::NUMERIC ELSE tax_amount END,
-            total_amount = CASE WHEN ${price}::BOOLEAN THEN ${priced?.total ?? null}::NUMERIC ELSE total_amount END,
-            amounts_are = CASE WHEN ${price}::BOOLEAN THEN ${priced?.amountsAre ?? null}::TEXT ELSE amounts_are END,
-            -- Bumped by the statement that writes the lines: a rearrange's own (rearrangeTemplateLines), else this one.
-            version = CASE WHEN ${write === 'rearrange'}::BOOLEAN THEN version ELSE version + 1 END,
+            -- Bumped once, by the statement that writes the lines (rearrangeTemplateLines), else by this one.
+            version = CASE WHEN ${plan !== null}::BOOLEAN THEN version ELSE version + 1 END,
             updated_at = NOW()
           WHERE id = ${id}::UUID AND company_id = ${companyId} AND status IN ('active', 'paused')
           RETURNING version
         `) as DbRow[];
-        // A kept re-order / description edit: the stored elements rewritten in place (recurringInvoiceLineVat), in this request.
-        if (write === 'rearrange') {
-          return rearrangeTemplateLines(companyId, id, priced!.keptPlan!.map((p, o) => ({ o, i: p.index, d: p.description })), lines);
+        if (plan) {
+          return rearrangeTemplateLines(companyId, id, plan.map((p, o) => ({ o, i: p.index, d: p.description, v: p.fields })), lines, price ? priced! : undefined);
         }
         return updated[0] ? Number(updated[0].version) : null;
       });

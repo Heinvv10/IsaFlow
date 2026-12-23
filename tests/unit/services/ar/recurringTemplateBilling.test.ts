@@ -4,7 +4,7 @@
  *     VAT billed, to the cent, whatever else the edit changes;
  *   - a new or changed line takes at most 2 decimals and comes to at least a cent, on the page and in the API;
  *   - an edit that changes no amount (a name, a description, the date, the order) moves nothing;
- *   - an edit that does change an amount prices VAT on each line, as any invoice: it may move a cent on a line.
+ *   - an edit that does change an amount prices each line as an invoice does: a line's net and its VAT may each move a cent.
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -16,7 +16,9 @@ vi.mock('@/lib/neon', () => ({
 vi.mock('@/lib/logger', () => ({ log: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() } }));
 vi.mock('@/modules/accounting/services/ar/invoiceLineCodingGuard', () => ({ assertLineAccountIds: vi.fn() }));
 
-import { bill, createRow, DATE, editRow, legacyRow, previousRelease, type PageState } from '../../helpers/recurringBilling';
+import { bill, createRow, DATE, editRow, legacyRow, previousRelease, type PageState, type Row } from '../../helpers/recurringBilling';
+import { priceRecurringLines } from '@/modules/accounting/services/ar/recurringInvoiceLineVat';
+import { priceInvoiceVat } from '@/modules/accounting/services/ar/invoiceLineVatPricing';
 
 const line = (description: string, quantity: unknown, unitPrice: unknown) => ({ description, quantity, unitPrice });
 const patch = (i: number, p: Partial<PageState['lines'][number]>) => (s: PageState): PageState => ({ ...s, lines: s.lines.map((l, k) => (k === i ? { ...l, ...p } : l)) });
@@ -74,7 +76,88 @@ describe('a line saved with more than 2 decimals, left as it is', () => {
   });
 });
 
+describe('an untouched line beside any edit', () => {
+  const units = (unitPrice: number, vatType?: string) => ({ ...line('Units', 1000, unitPrice), ...(vatType ? { vatType } : {}) });
+  const STANDARD = { ...units(1.004, 'standard'), amount: 1004, taxAmount: 150.6, taxRate: 15 };
+  const EXEMPT = { ...units(1, 'exempt'), amount: 1000, taxAmount: 0, taxRate: 0 };
+  const two = (): Row => ({ line_items: [{ ...STANDARD }, { ...EXEMPT }], subtotal: 2004, tax_amount: 150.6, total_amount: 2154.6, tax_rate: 15, amounts_are: 'exclusive', client_id: 'c1' });
+
+  it('two lines of one description, 1 000 x R1.004 standard and 1 000 x R1.00 exempt: each keeps its type and figures when it names none', async () => {
+    const moved = await createRow([units(2, 'standard'), units(1.004)], { stored: two() });
+    expect(moved.line_items[1]).toEqual(STANDARD);
+    expect(await bill(moved)).toEqual({ subtotal: 3004, tax: 450.6, total: 3454.6 });
+    expect((await createRow([units(1), units(1.004)], { stored: two() })).line_items).toEqual([EXEMPT, STANDARD]);
+    expect(await bill(await createRow([units(1.004)], { stored: two() }))).toEqual({ subtotal: 1004, tax: 150.6, total: 1154.6 });
+    expect(await bill(await createRow([units(1)], { stored: two() }))).toEqual({ subtotal: 1000, tax: 0, total: 1000 });
+    const changed = await createRow([units(1.004), units(3)], { stored: two() });
+    expect(changed.line_items).toEqual([STANDARD, { ...units(3, 'exempt'), amount: 3000, taxAmount: 0, taxRate: 0 }]);
+    await expect(createRow([units(3), units(1.004)], { stored: two() })).rejects.toThrow(/^Line 1: which saved line this is cannot be told.*send its vatType/);
+  });
+
+  it.each([
+    ['nothing', (s: PageState) => s, [STANDARD, EXEMPT], 2154.6],
+    ['the order', (s: PageState) => ({ ...s, lines: [...s.lines].reverse() }), [EXEMPT, STANDARD], 2154.6],
+    ['a description', patch(1, { description: 'Usage' }), [STANDARD, { ...EXEMPT, description: 'Usage' }], 2154.6],
+    ['the other price', patch(1, { unitPrice: 2 }), [STANDARD, { ...EXEMPT, unitPrice: 2, amount: 2000 }], 3154.6],
+    ['the other type', patch(1, { vatType: 'standard' }), [STANDARD, { ...EXEMPT, vatType: 'standard', taxAmount: 150, taxRate: 15 }], 2304.6],
+  ])('the same two lines, %s changed on the page', async (_what, change, lines, total) => {
+    const saved = await editRow(two(), change);
+    expect(saved.line_items).toEqual(lines);
+    expect((await bill(saved)).total).toBe(total);
+  });
+
+  it('keeps its stored object: the price saved as the text ".005", a field no page knows, a quantity saved as text', async () => {
+    const old = { description: 'Units', quantity: '1000', unitPrice: '.005', note: 'kept', glAccountId: 'g1' };
+    const saved = await editRow(legacyRow([old, line('Fee', 1, 100)]), patch(1, { unitPrice: 200 }));
+    expect(saved.line_items[0]).toEqual({ ...old, vatType: 'standard', amount: 5, taxAmount: 0.75, taxRate: 15 });
+    expect(await bill(saved)).toEqual({ subtotal: 205, tax: 30.75, total: 235.75 });
+    // Typed now: the next edit of the other line sets nothing on it at all.
+    const next = await priceRecurringLines('co', { clientId: 'c1', date: DATE, lines: [line('Units', 1000, 0.005), line('Fee', 1, 300)], amountsAre: 'exclusive', stored: { ...saved } });
+    expect(next.plan).toEqual([{ index: 0, description: 'Units', fields: {} },
+      { index: null, description: 'Fee', fields: { quantity: 1, unitPrice: 300, vatType: 'standard', amount: 300, taxAmount: 45, taxRate: 15 } }]);
+  });
+
+  it('a typed line of a company no longer registered loses its VAT fields, so it is written whole, its price as saved', async () => {
+    db.registered = false;
+    const p = await priceRecurringLines('co', { clientId: 'c1', date: DATE, lines: [units(1.004), units(2)], amountsAre: 'exclusive', noVat: true, taxRate: 0, stored: { ...two() } });
+    expect(p.lineItems).toEqual([units(1.004), units(2)]);
+    expect(p.plan).toEqual([{ index: null, description: 'Units', fields: { quantity: 1000, unitPrice: 1.004 } }, { index: null, description: 'Units', fields: { quantity: 1000, unitPrice: 2 } }]);
+  });
+
+  it('0.001 x R1 000: a name-only save leaves the row as it was; beside a changed line it still bills R1.00; changed itself, it is refused', async () => {
+    const row = legacyRow([line('Units', 0.001, 1000), line('Fee', 1, 100)]);
+    expect(await editRow(row)).toEqual(row);
+    const saved = await editRow(row, patch(1, { unitPrice: 200 }));
+    expect(saved.line_items[0]).toMatchObject({ quantity: 0.001, unitPrice: 1000, amount: 1, taxAmount: 0.15 });
+    expect(await bill(saved)).toEqual({ subtotal: 201, tax: 30.15, total: 231.15 });
+    await expect(editRow(row, patch(0, { unitPrice: 2000 }))).rejects.toThrow('held: Line 1: use a quantity with at most 2 decimals.');
+    await expect(createRow([line('Units', 0.001, 2000), line('Fee', 1, 100)], { stored: row })).rejects.toThrow('Line 1: quantity must be at least 0.01');
+  });
+
+  it('a no-VAT template of a company not registered, sent with taxRate 0 and no noVat: kept as it is, and priced beside a changed line', async () => {
+    db.registered = false;
+    const lines = [line('Units', 1000, 1.004), line('Fee', 1, 100)];
+    const row: Row = { line_items: lines, subtotal: 1104, tax_amount: 0, total_amount: 1104, tax_rate: 0, amounts_are: 'exclusive', client_id: 'c1' };
+    expect(await createRow(lines, { taxRate: 0, stored: row })).toEqual(row);
+    const saved = await createRow([lines[0]!, line('Fee', 1, 200)], { taxRate: 0, stored: row });
+    expect(saved.line_items).toEqual([lines[0], line('Fee', 1, 200)]);
+    expect(await bill(saved)).toEqual({ subtotal: 1204, tax: 0, total: 1204 });
+    await expect(createRow(lines, { taxRate: 15, stored: row })).rejects.toThrow(`Line 1: ${CENTS}`);
+    await expect(createRow([{ ...lines[0]!, vatType: 'standard' }, lines[1]!], { stored: row })).rejects.toThrow(`Line 1: ${CENTS}`);
+  });
+});
+
 describe('a new or changed line', () => {
+  it('an ordinary line of 2 decimals (1.5 x R0.29) is priced exactly as an invoice prices it, once its template is edited', async () => {
+    const small = line('Units', 1.5, 0.29);
+    const saved = await editRow(legacyRow([small, small, small, small, line('Fee', 1, 100)]), patch(4, { unitPrice: 200 }));
+    const invoice = priceInvoiceVat([small, small, small, small, line('Fee', 1, 200)] as { quantity: number; unitPrice: number }[],
+      { typed: true, types: Array.from({ length: 5 }, () => 'standard' as const) }, DATE, 'exclusive');
+    expect(saved.line_items.map((l) => [l.amount, l.taxAmount])).toEqual(invoice.lines.map((l) => [l.amount, l.taxAmount]));
+    expect(saved.line_items[0]).toMatchObject({ amount: 0.44, taxAmount: 0.07 });
+    expect(await bill(saved)).toEqual({ subtotal: 201.76, tax: 30.28, total: 232.04 });
+  });
+
   it.each([
     [1000, 1.005, CENTS], [1000, '0.004', CENTS], [1, 0.0000001, CENTS],
     [1.255, 1000, 'use a quantity with at most 2 decimals.'],
@@ -140,19 +223,20 @@ describe('generated templates: open, rename, change a description or the order, 
     expect(off.slice(0, 3), `${off.length} differ`).toEqual([]);
   });
 
-
-  it('500 REAL edits (one line re-entered in cents) move an old template by at most a cent on a line: VAT is then rounded on each', async () => {
-    let worst = 0;
-    // From R1 a line: under it, the VAT of a line that is priced again may round to nothing, which the save refuses.
-    for (const t of templates(500, 4242).map((x) => ({ ...x, lines: x.lines.map((l) => ({ ...l, quantity: Math.max(3, Number(l.quantity)) })) }))) {
+  it('500 REAL edits (one line re-entered in cents) move an old template, once, by at most a cent of net and a cent of VAT a line', async () => {
+    // Lines of at least 4 cents: under that, the VAT of a line that is priced again rounds to nothing, which the save refuses.
+    for (const t of templates(500, 4242).map((x) => ({ ...x, lines: x.lines.map((l) => ({ ...l, quantity: Math.max(0.1, Number(l.quantity)) })) }))) {
       const rate = t.rate === 14 ? 15 : t.rate;
       const fresh = { quantity: 3, unitPrice: 19.99 };
-      const was = previousRelease(t.lines.map((l, i) => (i === 0 ? { ...l, ...fresh } : l)), rate).total;
-      const now = (await bill(await editRow(legacyRow(t.lines, rate), patch(0, fresh)))).total;
-      const moved = Math.abs(Math.round((now - was) * 100));
-      worst = Math.max(worst, moved);
-      expect(moved, JSON.stringify({ lines: t.lines, was, now })).toBeLessThanOrEqual(t.lines.length);
+      const was = previousRelease(t.lines.map((l, i) => (i === 0 ? { ...l, ...fresh } : l)), rate);
+      const saved = await editRow(legacyRow(t.lines, rate), patch(0, fresh));
+      const now = await bill(saved);
+      const moved = (f: 'subtotal' | 'tax') => Math.abs(Math.round((now[f] - was[f]) * 100));
+      const why = JSON.stringify({ lines: t.lines, was, now });
+      expect(moved('subtotal'), why).toBeLessThanOrEqual(t.lines.length);
+      expect(moved('tax'), why).toBeLessThanOrEqual(t.lines.length);
+      // Once: the next save leaves it there.
+      expect(await bill(await editRow(saved)), why).toEqual(now);
     }
-    expect(worst).toBe(2);
   });
 });

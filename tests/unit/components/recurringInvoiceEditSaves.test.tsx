@@ -236,6 +236,28 @@ describe('edit recurring invoice: saves', () => {
     });
   });
 
+  it('a line saved at 0.001 x R1 000 does not hold a name-only save; its price changed, it asks for a quantity of 2 decimals and Save sends nothing', async () => {
+    template = { ...base, version: 1, amountsAre: null, taxRate: 15, subtotal: 1, taxAmount: 0.15, totalAmount: 1.15, lineItems: [{ description: 'Retainer', quantity: 0.001, unitPrice: 1000 }] };
+    await open();
+    const quantity = screen.getByLabelText('Quantity, line 1') as HTMLInputElement;
+    expect([quantity.value, quantity.validity.valid]).toEqual(['0.001', true]);
+    expect(screen.getByText('This line has a quantity with more than 2 decimals and is billed as saved. Changing it needs a quantity with 2 decimals.')).toBeTruthy();
+    fireEvent.change(screen.getByDisplayValue('T'), { target: { value: 'Renamed' } });
+    await submit();
+    await waitFor(() => expect(puts()).toHaveLength(1));
+    expect(putBody(0).lineItems).toEqual([{ description: 'Retainer', quantity: 0.001, unitPrice: 1000, lineNo: 1 }]);
+    cleanup();
+    vi.mocked(apiFetch).mockClear();
+    await open();
+    fireEvent.change(screen.getByLabelText('Unit price, line 1'), { target: { value: '2000' } });
+    await submit();
+    await waitFor(() => expect(screen.getAllByText('Line 1: use a quantity with at most 2 decimals.')).toHaveLength(2));
+    expect(puts()).toHaveLength(0);
+    // A quantity typed in keeps the 0.01 least.
+    fireEvent.change(screen.getByLabelText('Quantity, line 1'), { target: { value: '0.00' } });
+    expect((screen.getByLabelText('Quantity, line 1') as HTMLInputElement).validity.valid).toBe(false);
+  });
+
   it('an upper-case id in the address still finds the template (ids compare case-blind)', async () => {
     routeId = 'RI-1';
     template = { ...base, version: 1, amountsAre: null, taxRate: 15, subtotal: 1000, taxAmount: 150, totalAmount: 1150, lineItems: [{ description: 'Retainer', quantity: 1, unitPrice: 1000 }] };

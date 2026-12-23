@@ -160,13 +160,13 @@ describe('edit: an unchanged edit keeps the stored figures', () => {
     expect(p.kept).toBe(true);
     expect(figures(p)).toEqual({ subtotal: 1000, tax: 140, total: 1140, taxRate: 14, amountsAre: null });
     expect(p.lineItems).toEqual(legacy.line_items);
-    expect(p.keptPlan).toBeNull(); // nothing at all changed: no write is planned
+    expect(p.plan).toBeNull(); // nothing at all changed: no write is planned
   });
 
   it('a LEGACY template with a stray vatType in its line JSON, renamed only: kept at its 14%, the stored line untouched', async () => {
     const stray = { ...legacy, subtotal: 100, tax_amount: 14, total_amount: 114, line_items: [{ description: 'Fee', quantity: 1, unitPrice: 100, vatType: 'exempt' }] };
     expect(await price([{ description: 'Fee', quantity: 1, unitPrice: 100 }], { stored: stray }))
-      .toEqual({ kept: true, keptPlan: null, reworded: false, lineItems: stray.line_items, subtotal: 100, tax: 14, total: 114, taxRate: 14, amountsAre: null });
+      .toEqual({ kept: true, plan: null, reworded: false, lineItems: stray.line_items, subtotal: 100, tax: 14, total: 114, taxRate: 14, amountsAre: null });
   });
 
   it('a LEGACY template whose lines changed is typed (a 14% line becomes standard at the date\'s 15%)', async () => {
@@ -195,7 +195,7 @@ describe('edit: an unchanged edit keeps the stored figures', () => {
     expect(p.kept).toBe(true);
     expect(figures(p)).toEqual({ subtotal: 1000, tax: 140, total: 1140, taxRate: 14, amountsAre: null });
     expect(p.lineItems).toEqual([{ description: '  RETAINER fee ', quantity: 1, unitPrice: 1000, glAccountId: 'g1' }]);
-    expect(p.keptPlan).toEqual([{ index: 0, description: '  RETAINER fee ' }]);
+    expect(p.plan).toEqual([{ index: 0, description: '  RETAINER fee ' }]);
   });
 
   it('a KEPT edit (case-only description) keeps the stored glAccountId and every other stored field, ignoring the glAccountId sent', async () => {
@@ -215,7 +215,7 @@ describe('edit: an unchanged edit keeps the stored figures', () => {
       { stored: two, amountsAre: 'exclusive' });
     expect(p.kept).toBe(true);
     expect(p.lineItems).toEqual([{ ...two.line_items[1], description: 'b' }, two.line_items[0]]);
-    expect(p.keptPlan).toEqual([{ index: 1, description: 'b' }, { index: 0, description: 'A' }]);
+    expect(p.plan).toEqual([{ index: 1, description: 'b' }, { index: 0, description: 'A' }]);
     expect(figures(p)).toEqual({ subtotal: 300, tax: 42, total: 342, taxRate: 14, amountsAre: 'exclusive' });
   });
 
@@ -224,7 +224,7 @@ describe('edit: an unchanged edit keeps the stored figures', () => {
     const noVat = { amounts_are: 'exclusive', subtotal: 30, tax_amount: 0, total_amount: 30, tax_rate: 0, line_items: [{ description: 'Fee', quantity: 3, unitPrice: 10 }] };
     const p = await price([{ description: 'Fee', quantity: 3, unitPrice: 10 }], { stored: noVat, amountsAre: 'exclusive' });
     expect(p.kept).toBe(true);
-    expect(p.keptPlan).toBeNull();
+    expect(p.plan).toBeNull();
     expect(figures(p)).toEqual({ subtotal: 30, tax: 0, total: 30, taxRate: 0, amountsAre: 'exclusive' });
     expect(p.lineItems).toEqual(noVat.line_items);
   });

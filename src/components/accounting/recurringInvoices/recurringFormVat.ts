@@ -33,7 +33,7 @@ import { vatTotalLabel } from '@/modules/accounting/services/shared/vatLineAmoun
 import type { TaxMode } from '@/components/accounting/customer-invoices/taxMode';
 import type { AmountsAre } from '@/modules/accounting/services/ar/invoiceLineVatPricing';
 import { billedLine, isWide, lineProblem } from '@/modules/accounting/services/ar/recurringLineKey';
-import { oldLinesLeft, templateLinesUnchanged } from '@/modules/accounting/services/ar/recurringTemplateUnchanged';
+import { compareTemplate } from '@/modules/accounting/services/ar/recurringTemplateUnchanged';
 
 export interface TemplateFormLine extends VatFormLine {
   /** Carried as the template stored it (no field on the page). */
@@ -146,7 +146,7 @@ export function untouched(lines: readonly TemplateFormLine[], mode: TaxMode, loa
   // An untyped line keeps the type it loaded with (a legacy line its rate's, a no-VAT line none); any other is a pick.
   if (loaded.untyped && sent.some((l) => l.vatType !== (l.legacyType ?? null))) return false;
   const body = loaded.untyped ? plain : shown.map(({ type }, i) => ({ ...plain[i]!, vatType: type }));
-  return templateLinesUnchanged(body, stored, { ...opts, amountsAre: loaded.amountsAre }) !== null;
+  return compareTemplate(body, stored, { ...opts, amountsAre: loaded.amountsAre }).unchanged;
 }
 
 /** The line as it is billed (ar/recurringLineKey.billedLine: a wide one at its saved amount). */
@@ -155,7 +155,7 @@ export const billedTemplateLine = (l: TemplateFormLine): TemplateFormLine => ({ 
 /** Why each line cannot be saved, or null: the save's own rule (`left`: a line it would refuse, left as saved). */
 function lineChecks(lines: readonly TemplateFormLine[], mode: TaxMode, types: readonly LineVatTypeOrNone[], loaded: LoadedTemplate | undefined): { left: boolean; problem: string | null }[] {
   const { stored, opts } = loaded ? storedBasis(loaded) : { stored: [], opts: { storedMode: null, storedTaxRate: 0 } };
-  const left = oldLinesLeft(lines.map((l, i) => ({ description: l.description, quantity: l.quantity, unitPrice: l.unitPrice, vatType: mode === 'none' ? null : types[i] })),
+  const { left } = compareTemplate(lines.map((l, i) => ({ description: l.description, quantity: l.quantity, unitPrice: l.unitPrice, vatType: mode === 'none' ? null : types[i] })),
     stored, { ...opts, amountsAre: mode === 'inclusive' ? 'inclusive' : 'exclusive' });
   return lines.map((l, i) => {
     const problem = left[i] ? null : lineProblem(l);

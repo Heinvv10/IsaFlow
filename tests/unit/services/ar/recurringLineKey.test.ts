@@ -5,7 +5,13 @@
  */
 import { describe, expect, it } from 'vitest';
 import { isPlainDecimal, matchTemplateLines, templateLineKey } from '@/modules/accounting/services/ar/recurringLineKey';
-import { templateLinesUnchanged } from '@/modules/accounting/services/ar/recurringTemplateUnchanged';
+import { compareTemplate } from '@/modules/accounting/services/ar/recurringTemplateUnchanged';
+
+/** The stored line of each sent line where the edit leaves the template unchanged, else null. */
+const templateLinesUnchanged = (...a: Parameters<typeof compareTemplate>) => {
+  const { unchanged, matches } = compareTemplate(...a);
+  return unchanged ? matches : null;
+};
 
 const priced = (unitPrice: unknown) => templateLineKey({ description: 'L', quantity: 1, unitPrice });
 
@@ -45,9 +51,41 @@ describe('templateLineKey and matchTemplateLines', () => {
     expect(matchTemplateLines([{ ...stored[1]!, description: 'C' }, { ...stored[0]!, description: 'D' }], stored, true)).toEqual([1, 0]);
     expect(matchTemplateLines([{ description: 'C', quantity: 1, unitPrice: 5 }, stored[1]!], stored, true)).toEqual([null, 1]);
   });
+  it('two typed lines alike but for their type, re-ordered: each is the stored line of its own type', () => {
+    const stored = [{ description: 'A', quantity: 1, unitPrice: 5, vatType: 'exempt' }, { description: 'A', quantity: 1, unitPrice: 5, vatType: 'standard' }];
+    expect(matchTemplateLines([stored[1]!, stored[0]!], stored, true)).toEqual([1, 0]);
+    // One that names no type takes what the typed one leaves.
+    expect(matchTemplateLines([{ description: 'A', quantity: 1, unitPrice: 5 }, stored[0]!], stored, true)).toEqual([1, 0]);
+  });
 });
 
-describe('templateLinesUnchanged', () => {
+describe('compareTemplate: the VAT type a line sent with none keeps', () => {
+  const units = (unitPrice: number, vatType?: string) => ({ description: 'Units', quantity: 1000, unitPrice, ...(vatType ? { vatType, taxAmount: 0 } : {}) });
+  const stored = [units(1.004, 'standard'), units(1, 'exempt')];
+  const types = (sent: ReturnType<typeof units>[], s = stored) => compareTemplate(sent, s, { amountsAre: 'exclusive', storedMode: 'exclusive', storedTaxRate: 15 }).types;
+
+  it('is its own stored line\'s, by the exact price, wherever it is sent', () => {
+    expect(types([units(1.004), units(1)])).toEqual(['standard', 'exempt']);
+    expect(types([units(1), units(1.004)])).toEqual(['exempt', 'standard']);
+    expect(types([units(2, 'standard'), units(1.004)])).toEqual([undefined, 'standard']);
+    expect(types([units(1)])).toEqual(['exempt']);
+  });
+  it('is the type of its place where only that line changed', () => {
+    expect(types([units(1.004), units(3)])).toEqual(['standard', 'exempt']);
+    expect(types([units(3), units(1)])).toEqual(['standard', 'exempt']);
+  });
+  it('is not guessed: lines alike but for their type, or a changed line that may be either', () => {
+    expect(types([units(3), units(1.004)])).toEqual([null, 'standard']);
+    expect(types([units(1)], [units(1, 'standard'), units(1, 'exempt')])).toEqual([null]);
+    expect(types([units(1.004), units(1), { ...units(5), description: 'New' }])).toEqual(['standard', 'exempt', null]);
+  });
+  it('beside standard lines only: a changed line stays standard, a new one has none (the default chain)', () => {
+    const all = [units(1, 'standard'), { ...units(2, 'standard'), description: 'Fee' }];
+    expect(types([{ ...units(9), description: 'Fee' }, units(1), { ...units(5), description: 'New' }], all)).toEqual(['standard', 'standard', undefined]);
+  });
+});
+
+describe('compareTemplate: unchanged', () => {
   const legacy = [{ description: 'Units', quantity: 1000, unitPrice: 1.005 }];
   const typed = [{ description: 'Fee', quantity: 1, unitPrice: 100, vatType: 'standard', amount: 100, taxAmount: 15, taxRate: 15 }];
   const opts = { amountsAre: 'exclusive' as const, storedMode: null, storedTaxRate: 15 };

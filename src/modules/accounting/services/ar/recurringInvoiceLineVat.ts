@@ -5,15 +5,15 @@
  *
  *   type     a line `vatType` (standard, zero_rated, exempt); else the LEGACY header `taxRate` (what the old page and API
  *            callers send) read line by line: the standard rate on the template's date -> standard, 0 -> zero_rated,
- *            anything else refused; never both. Else, on an edit of a TYPED template, the stored match's type
- *            (quoteEditLines: by place and content; a template line has no id); on an edit of a LEGACY template, the
- *            type of its one rate (above 0 standard, else zero_rated); else the default chain (the customer's
- *            zero-rated / exempt default, standard).
+ *            anything else refused; never both. Else, on an edit, the type of the stored line it is
+ *            (recurringTemplateUnchanged.compareTemplate, the ONE match everything here reads: a TYPED template's own
+ *            line, asked for by its number when it cannot be told; a LEGACY template's one rate, above 0 standard, else
+ *            zero_rated); else the default chain (the customer's zero-rated / exempt default, standard).
  *   price    invoiceLineVatPricing.priceInvoiceVat in `amountsAre` (exclusive | inclusive; an edit naming none keeps the
  *            stored mode), as an ordinary invoice: a new or changed line's quantity and unit price hold at most 2
  *            decimals and come to at least a cent, else refused by its number (recurringLineKey.lineProblem). A line
- *            saved with more decimals that the edit leaves as it is (oldLinesLeft) keeps its figures and its amount
- *            (billedLine), in the saved mode only. A typed line stores { vatType, amount = NET, taxAmount, taxRate = its
+ *            saved with more decimals that the edit leaves as it is (compareTemplate's `left`) keeps its figures and its
+ *            amount (billedLine), in the saved mode only. A typed line stores { vatType, amount = NET, taxAmount, taxRate = its
  *            type's rate }; header = the sum of the lines, tax_rate = the highest line rate.
  *   no VAT   a company not registered for VAT writes UNTYPED lines ({ description, quantity, unitPrice }), rate 0,
  *            amounts_are 'exclusive' (set: that is what tells it from a legacy template, recurringInvoiceRunVat).
@@ -22,7 +22,8 @@
  *            prices, types and mode as stored, compared by value) keeps the stored figures, never re-priced; only the
  *            order and the descriptions sent are taken from it: an UNTYPED template (legacy or no-VAT) stays as it is
  *            whatever the company's registration now, a TYPED one keeps its figures across a VAT-rate change (the run
- *            prices each invoice at its own date). Any other edit prices the whole template (an untyped one is typed): VAT
+ *            prices each invoice at its own date). Any other edit prices the whole template (an untyped one is typed), and
+ *            writes a line whose quantity and price are as stored as its STORED JSON with only what changed set on it: VAT
  *            is then rounded on each line, as on any invoice, where a legacy template's was rounded on their sum, so a
  *            real change can also move it by a few cents.
  *            `noVat: true` (the page re-priced the lines with no VAT) is never a keep: priced with no VAT, or refused
@@ -36,8 +37,7 @@ import { fmtDate } from '@/lib/fmtDate';
 import { sql, type DbRow } from '@/lib/neon';
 import { assertValidLines, LineValidationError, quoteAmountsAre } from './quoteLineChecks';
 import { priceQuoteLines, type QuoteVatLineIn } from './quoteLineTax';
-import type { StoredQuote } from './quoteEditLines';
-import { oldLinesLeft, templateLinesUnchanged } from './recurringTemplateUnchanged';
+import { compareTemplate } from './recurringTemplateUnchanged';
 import { billedLine, isPlainDecimal, lineProblem, templateLineKey } from './recurringLineKey';
 import { shownPosition } from '@/lib/lineNumbers';
 import { parseTaxRate, RecurringInvoiceEditError } from './recurringInvoiceEdit';
@@ -58,18 +58,19 @@ export interface StoredTemplateLine {
   taxRate?: number;
 }
 
+/** How the edit writes a line: its stored element (`index`; null: a new or changed line) with the description and `fields` set. */
+export interface LineWrite { index: number | null; description: string; fields?: Record<string, unknown> }
+
 /**
  * What create / the edit write. `kept`: the edit changed no amount (recurringTemplateUnchanged), so the stored figures stay
- * put. `keptPlan`: then, null when nothing at all changed (nothing is written: the stored JSON stays byte for byte), else
- * each line in the order sent as the index of its stored line and the description sent; every other stored field of the
- * line is kept (recurring-invoices PUT rewrites only the description and the order, in SQL, so numbers keep their stored
- * text). `reworded`: a kept edit that describes a line differently (beyond case and spaces): what the invoices say
- * changes, so its editor is an author of them. A line's glAccountId is not edited on a kept edit (no page field edits it;
- * the run does not read it).
+ * put. `plan`: each line in the order sent (LineWrite), written in SQL over the stored JSON (rearrangeTemplateLines), so
+ * what the edit does not change keeps its stored text; null when nothing at all changed (nothing is written). `reworded`: a
+ * kept edit that describes a line differently (beyond case and spaces): what the invoices say changes, so its editor is an
+ * author of them. A line's glAccountId is not edited on a kept edit (no page field edits it; the run does not read it).
  */
 export interface PricedTemplate {
   kept: boolean;
-  keptPlan?: { index: number; description: string }[] | null;
+  plan: LineWrite[] | null;
   reworded?: boolean;
   lineItems: StoredTemplateLine[];
   subtotal: number;
@@ -90,26 +91,6 @@ export function storedLineItems(raw: unknown): Record<string, unknown>[] {
     try { parsed = JSON.parse(raw); } catch { return []; } // unreadable JSON: no stored line to keep (the run refuses it)
   }
   return Array.isArray(parsed) ? parsed.map(rec) : [];
-}
-
-/** The template row as an edit matches against it: a legacy line at the header rate, a typed one at its own. */
-function storedTemplateOf(ri: DbRow): StoredQuote {
-  const headerRate = Number(ri.tax_rate ?? 0);
-  const typed = ri.amounts_are != null;
-  return {
-    subtotal: Number(ri.subtotal), tax: Number(ri.tax_amount), total: Number(ri.total_amount), taxRate: headerRate,
-    lines: storedLineItems(ri.line_items).map((l) => {
-      const own = typed && given(l.vatType);
-      const quantity = Number(l.quantity);
-      const unitPrice = Number(l.unitPrice);
-      return {
-        id: '', description: typeof l.description === 'string' ? l.description : '', quantity, unitPrice,
-        taxRate: own ? Number(l.taxRate) : headerRate,
-        amount: own ? Number(l.amount) : Math.round(quantity * unitPrice * 100) / 100,
-        taxAmount: own ? Number(l.taxAmount) : null, vatType: own ? String(l.vatType) : null,
-      };
-    }),
-  };
 }
 
 /**
@@ -155,94 +136,115 @@ export async function priceRecurringLines(companyId: string, args: {
   const lines: QuoteVatLineIn[] = sent.map((l) => ({
     description: String(l.description), quantity: Number(l.quantity), unitPrice: Number(l.unitPrice), vatType: l.vatType, taxRate: headerRate,
   }));
-  const stored = args.stored ? storedTemplateOf(args.stored) : undefined;
-  const raw = args.stored ? storedLineItems(args.stored.line_items) : [];
-  const storedMode: AmountsAre | null = args.stored?.amounts_are === 'inclusive' || args.stored?.amounts_are === 'exclusive' ? args.stored.amounts_are : null;
-  const basis = { amountsAre, storedMode, taxRate: headerRate, storedTaxRate: stored?.taxRate ?? 0 };
+  const { stored } = args;
+  const raw = stored ? storedLineItems(stored.line_items) : [];
+  const storedMode: AmountsAre | null = stored?.amounts_are === 'inclusive' || stored?.amounts_are === 'exclusive' ? stored.amounts_are : null;
+  const storedRate = Number(stored?.tax_rate ?? 0);
+  const edit = stored ? compareTemplate(sent, raw, { amountsAre, storedMode, taxRate: args.noVat === true ? undefined : headerRate, storedTaxRate: storedRate }) : null;
   // A line left as it was saved is not judged again; any other is held to the invoice line's rules (see the header).
-  const left = oldLinesLeft(sent, raw, { ...basis, taxRate: args.noVat === true ? undefined : headerRate });
-  const judged = lines.flatMap((l, i) => (left[i] ? [] : [{ description: l.description, quantity: l.quantity, unitPrice: l.unitPrice, lineNo: shownPosition(sent[i]!.lineNo, i + 1) }]));
+  const judged = lines.flatMap((l, i) => (edit?.left[i] ? [] : [{ description: l.description, quantity: l.quantity, unitPrice: l.unitPrice, lineNo: shownPosition(sent[i]!.lineNo, i + 1) }]));
   await assertValidLines(companyId, judged);
   for (const l of judged) {
     const problem = lineProblem(l);
     if (problem) throw new LineValidationError(`Line ${l.lineNo}: ${problem}`);
   }
   // noVat: the page re-priced the lines with no VAT, so it is never a keep (an untouched save sends no noVat).
-  if (stored && args.noVat !== true) {
-    const matches = templateLinesUnchanged(sent, raw, basis);
-    if (matches) {
-      // The stored FIGURES are kept, never re-priced; the lines are written as SENT: their order and their descriptions.
-      const plan = matches.map((index, i) => ({ index, description: lines[i]!.description }));
-      const same = plan.every((p, i) => p.index === i && p.description === raw[i]!.description);
-      return {
-        kept: true, keptPlan: same ? null : plan, reworded: plan.some((p, i) => templateLineKey(sent[i]!) !== templateLineKey(raw[p.index]!)),
-        lineItems: plan.map((p) => ({ ...raw[p.index]!, description: p.description }) as unknown as StoredTemplateLine),
-        subtotal: stored.subtotal, tax: stored.tax, total: stored.total, taxRate: stored.taxRate, amountsAre: storedMode,
-      };
-    }
+  if (stored && edit?.unchanged && args.noVat !== true) {
+    // The stored FIGURES are kept, never re-priced; the lines are written as SENT: their order and their descriptions.
+    const plan = edit.matches.map((index, i) => ({ index: index!, description: lines[i]!.description }));
+    const same = plan.every((p, i) => p.index === i && p.description === raw[i]!.description);
+    return {
+      kept: true, plan: same ? null : plan, reworded: plan.some((p, i) => templateLineKey(sent[i]!) !== templateLineKey(raw[p.index]!)),
+      lineItems: plan.map((p) => ({ ...raw[p.index]!, description: p.description }) as unknown as StoredTemplateLine),
+      subtotal: Number(stored.subtotal), tax: Number(stored.tax_amount), total: Number(stored.total_amount), taxRate: storedRate, amountsAre: storedMode,
+    };
   }
+  const { registered } = await invoiceVatParties(companyId, args.clientId);
   // A NO-VAT template (saved untyped while the company was not registered) of a company registered since: what it was
   // saved as is "no VAT", not a type, so a changed edit must name each line's vatType. Filling one in, from the stored 0%
   // line or from a header taxRate (0 from a page that read the company as not registered), would bill VAT-free what the
   // run refuses to (recurringInvoiceRunVat). A legacy template's header taxRate still types its lines, as documented.
-  if (args.stored?.amounts_are != null && stored?.lines.every((l) => l.vatType == null)
-    && lines.some((l) => !given(l.vatType)) && (await invoiceVatParties(companyId, args.clientId)).registered) {
+  if (registered && storedMode !== null && raw.every((l) => !given(l.vatType)) && lines.some((l) => !given(l.vatType))) {
     throw new InvoiceLineVatRefusal('This template was saved without VAT, before this company registered for VAT: '
       + 'pick each line\'s VAT type (vatType: standard, zero_rated or exempt) and save it again.');
   }
   // A form that priced the template with NO VAT read the company as not registered; if it is registered now (it
   // registered after the page loaded), the untyped lines it sends are not a choice of type: refused, not typed.
-  if (args.noVat === true && (await invoiceVatParties(companyId, args.clientId)).registered) {
+  if (registered && args.noVat === true) {
     throw new InvoiceLineVatRefusal('This company is now registered for VAT: reload the page and pick each line\'s VAT type.');
   }
-  // A changed edit. Only a TYPED template's lines are matched for the type a line sent without one keeps (quoteLineTax,
-  // the quote's rule); a legacy or no-VAT template is never handed over as stored, so the shared "unchanged" keep can
-  // never override this module's decision above. A LEGACY template's line sent with no type and no header rate takes the
-  // type of the template's one rate (above 0 standard, else zero-rated), as it was priced before.
-  const typedStored = stored?.lines.some((l) => l.vatType != null) ? stored : undefined;
-  const legacyType = args.stored && args.stored.amounts_are == null && headerRate === undefined && args.noVat !== true
-    && (await invoiceVatParties(companyId, args.clientId)).registered ? (stored!.taxRate > 0 ? 'standard' : 'zero_rated') : undefined;
-  const pricedLines = legacyType ? lines.map((l) => (given(l.vatType) ? l : { ...l, vatType: legacyType })) : lines;
-  // `sent` = the lines as entered, which is what a typed template's stored lines are matched against.
+  // A changed edit: a line sent with no type (and no header rate) keeps the type of the stored line it is. The stored
+  // lines are not handed to the shared pricing, whose own match rounds a price to cents.
+  const pricedLines = edit && registered && headerRate === undefined ? lines.map((l, i) => {
+    const type = edit.types[i];
+    if (type === null) {
+      throw new InvoiceLineVatRefusal(`Line ${shownPosition(sent[i]!.lineNo, i + 1)}: which saved line this is cannot be told, so neither can its VAT type: `
+        + 'send its vatType (standard, zero_rated or exempt).');
+    }
+    return type === undefined ? l : { ...l, vatType: type };
+  }) : lines;
   const priced = await priceQuoteLines(companyId, {
-    clientId: args.clientId, quoteDate: args.date, lines: pricedLines.map((l) => ({ ...l, ...billedLine(l) })), sent: pricedLines, amountsAre,
-    stored: headerRate === undefined && args.noVat !== true ? typedStored : undefined, document: 'recurring invoice',
+    clientId: args.clientId, quoteDate: args.date, lines: pricedLines.map((l) => ({ ...l, ...billedLine(l) })), amountsAre, document: 'recurring invoice',
+  });
+  const written = priced.lines.map((p, i) => {
+    const vat = p.vatType ? { vatType: p.vatType, amount: p.amount, taxAmount: p.taxAmount ?? 0, taxRate: p.taxRate } : {};
+    const { description, quantity, unitPrice } = lines[i]!;
+    const index = edit?.matches[i] ?? null;
+    return writtenLine(index, index === null ? { quantity, unitPrice } : raw[index]!, { description, ...vat, ...keepAccount(sent[i]!) });
   });
   return {
-    kept: false,
-    lineItems: priced.lines.map((p, i): StoredTemplateLine => ({
-      description: lines[i]!.description, quantity: lines[i]!.quantity, unitPrice: lines[i]!.unitPrice,
-      ...(p.vatType ? { vatType: p.vatType, amount: p.amount, taxAmount: p.taxAmount ?? 0, taxRate: p.taxRate } : {}),
-      ...keepAccount(sent[i]!),
-    })),
+    kept: false, plan: written.map((w) => w.write), lineItems: written.map((w) => w.line as unknown as StoredTemplateLine),
     subtotal: priced.header.subtotal, tax: priced.header.tax, total: priced.header.total, taxRate: priced.header.taxRate,
     // An untyped template (not registered) is priced exclusive; amounts_are set is what marks it as written by this code.
     amountsAre: priced.header.amountsAre ?? 'exclusive',
   };
 }
 
+/**
+ * A priced line and how it is written: its stored object (a new or changed line: its figures) with `set` on it, naming only
+ * the fields that differ. A stored line now priced with no VAT is written whole: the rewrite sets fields, it removes none.
+ */
+function writtenLine(index: number | null, base: Record<string, unknown>, set: Record<string, unknown> & { description: string }): { line: Record<string, unknown>; write: LineWrite } {
+  const dropsVat = !('vatType' in set) && ('vatType' in base || 'taxAmount' in base);
+  const kept = Object.entries(base).filter(([k]) => !dropsVat || !['vatType', 'amount', 'taxAmount', 'taxRate'].includes(k));
+  const line: Record<string, unknown> = { ...Object.fromEntries(kept), ...set };
+  const over = dropsVat ? null : index;
+  const fields = Object.fromEntries(Object.entries(line).filter(([k, v]) => k !== 'description' && (over === null || base[k] !== v)));
+  return { line, write: { index: over, description: set.description, fields } };
+}
+
 /** The date an edit prices at: the next run date it leaves (the body's, else the stored one). */
 export const editPricingDate = (nextRun: { value: string | null }, stored: DbRow): string =>
   nextRun.value ?? fmtDate(stored.next_run_date as Date | string);
 
+/** The header figures a priced edit writes with its lines. */
+type HeaderFigures = Pick<PricedTemplate, 'subtotal' | 'tax' | 'total' | 'taxRate' | 'amountsAre'>;
+
 /**
- * A kept edit that re-orders lines or describes them differently (PricedTemplate.keptPlan): the STORED
- * JSON elements rewritten in SQL, each entry's stored element `i` with only its `description` replaced by `d`, in the
- * order of each entry's place `o` (ORDER BY p.o: the order the plan is serialised in is never relied on), so every other
- * field keeps its stored text. A double-encoded legacy row (line_items a JSON string) has no elements to keep: it is
- * written as `fallback`, the parsed lines. Bumps the version and answers it. Company-scoped; the caller holds the row lock.
+ * An edit's lines (PricedTemplate.plan) written over the STORED JSON in SQL: each entry's stored element `i` (none: a new
+ * or changed line) with its description `d` and fields `v` set, in the order of each entry's place `o` (ORDER BY p.o: the
+ * order the plan is serialised in is never relied on), so everything else keeps its stored text. A double-encoded legacy
+ * row (line_items a JSON string) has no elements to keep: it is written as `fallback`, the parsed lines. `figures`: the
+ * header of a PRICED edit (a kept one leaves the header alone). Bumps the version and answers it. Company-scoped; the
+ * caller holds the row lock.
  */
 export async function rearrangeTemplateLines(
-  companyId: string, id: string, plan: readonly { o: number; i: number; d: string }[], fallback: string | null,
+  companyId: string, id: string, plan: readonly { o: number; i: number | null; d: string; v?: Record<string, unknown> }[], fallback: string | null, figures?: HeaderFigures,
 ): Promise<number | null> {
-  // The edit's one version bump is made here, with the lines (the PUT's own UPDATE leaves it for a rearrange): migration
-  // 1068's trigger judges a line write that does not bump the version.
+  // The edit's one version bump is made here, with the lines (the PUT's own UPDATE leaves it): migration 1068's
+  // trigger judges a write of the lines or the figures that does not bump the version.
   const rows = (await sql`
     UPDATE recurring_invoices SET line_items = CASE
       WHEN jsonb_typeof(line_items) <> 'array' THEN COALESCE(${fallback}::JSONB, line_items)
-      ELSE (SELECT jsonb_agg(jsonb_set(line_items -> p.i, '{description}', to_jsonb(p.d)) ORDER BY p.o)
-            FROM jsonb_to_recordset(${JSON.stringify(plan)}::JSONB) AS p(o INT, i INT, d TEXT))
-    END, version = version + 1
+      ELSE (SELECT jsonb_agg(COALESCE(line_items -> p.i, '{}') || jsonb_build_object('description', p.d) || COALESCE(p.v, '{}') ORDER BY p.o)
+            FROM jsonb_to_recordset(${JSON.stringify(plan)}::JSONB) AS p(o INT, i INT, d TEXT, v JSONB))
+    END,
+      subtotal = COALESCE(${figures?.subtotal ?? null}::NUMERIC, subtotal),
+      tax_amount = COALESCE(${figures?.tax ?? null}::NUMERIC, tax_amount),
+      total_amount = COALESCE(${figures?.total ?? null}::NUMERIC, total_amount),
+      tax_rate = COALESCE(${figures?.taxRate ?? null}::NUMERIC, tax_rate),
+      amounts_are = COALESCE(${figures?.amountsAre ?? null}::TEXT, amounts_are),
+      version = version + 1
     WHERE id = ${id}::UUID AND company_id = ${companyId}::UUID
     RETURNING version
   `) as DbRow[];

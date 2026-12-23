@@ -26,7 +26,7 @@ export const isPlainDecimal = (v: unknown): boolean => (typeof v === 'string' ? 
 
 export interface TemplateLineFigures { description?: unknown; quantity?: unknown; unitPrice?: unknown; vatType?: unknown }
 
-const descOf = (d: unknown): string => (typeof d === 'string' ? d.trim().toLowerCase() : '');
+export const descOf = (d: unknown): string => (typeof d === 'string' ? d.trim().toLowerCase() : '');
 
 /** A stored or sent figure's value as text; 'NaN' for one that is no number. */
 const valueOf = (v: unknown): string =>
@@ -40,13 +40,16 @@ const figuresKey = (l: TemplateLineFigures, typed: boolean): string =>
 
 /**
  * Each sent line's stored line (its index), or null; each stored line is taken once. First the lines of the same
- * description and figures, then those of the same figures only (a line described differently); in each round the stored
- * line in its own place first, then the first free one (so a re-order matches every line).
+ * description and figures (on a TYPED template, those of the same VAT type before any other), then those of the same
+ * figures only (a line described differently); in each round the stored line in its own place first, then the first free
+ * one (so a re-order matches every line).
  */
 export function matchTemplateLines(sent: readonly TemplateLineFigures[], stored: readonly TemplateLineFigures[], typed: boolean): (number | null)[] {
   const used = new Set<number>();
   const out: (number | null)[] = sent.map(() => null);
-  for (const keyOf of [templateLineKey, (l: TemplateLineFigures) => figuresKey(l, typed)]) {
+  const figures = (l: TemplateLineFigures) => figuresKey(l, typed);
+  const whole = (l: TemplateLineFigures) => templateLineKey(l) + figures(l);
+  for (const keyOf of [...(typed ? [whole] : []), templateLineKey, figures]) {
     const [a, b] = [sent.map(keyOf), stored.map(keyOf)];
     const take = (i: number, j: number) => { if (j >= 0) { used.add(j); out[i] = j; } };
     const free = (i: number, j: number) => b[j] === a[i] && !used.has(j);

@@ -2,11 +2,13 @@
  * A recurring invoice template saved before per-line VAT with a unit price of more than 2 decimals, against real
  * PostgreSQL: one line left as saved beside one changed in cents. The page's own body saves it, and two runs agree on
  * every surface: the edit page's grid, the invoice's rows and header, the PDF's text and the posted journal.
- * A new line, or that line changed, is refused by its number and nothing is written.
+ * A new line, or that line changed, is refused by its number and nothing is written. An untouched line keeps its stored
+ * JSON to the byte beside any edit, and its own VAT type; a no-VAT template resent with a header taxRate of 0 is saved.
  *
  * Disposable databases only.
  */
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { sql } from '@/lib/neon';
 import { formTotals } from '@/components/accounting/customer-invoices/formVat';
 import { billedTemplateLine, loadedTemplate, templateLinesBody, templateLineNotes } from '@/components/accounting/recurringInvoices/recurringFormVat';
 import { generateInvoicePdf } from '@/modules/accounting/services/ar/invoicePdfBuilder';
@@ -16,7 +18,7 @@ import { isDisposableDb } from '../helpers/assertDisposableDb';
 import { inTx } from './helpers/l1FifoFixture';
 import { journalLegs, L } from './helpers/lineVatFixture';
 import {
-  URL, due, invHead, invLines, lineText, pick, plantLegacy, setupRecurringVat, teardownRecurringVat, versioned, type RecurringVatCtx,
+  URL, create, due, invHead, invLines, lineText, pick, plantLegacy, setupRecurringVat, teardownRecurringVat, tmpl, versioned, type RecurringVatCtx,
 } from './helpers/recurringLineVatFixture';
 import { callRoute } from './r035-approval.helpers';
 
@@ -78,6 +80,57 @@ describeIfDisposable('a recurring template line saved with more than 2 decimals'
         L('1100', 1385.18, 0), L('2120', 0, 180.68, { vat: 'standard' }), L('4000', 0, 1204.5, { vat: 'standard' }),
       ]);
     }
+  });
+
+  /** A stored line's JSON text, without the VAT fields a priced edit sets on a line saved before per-line VAT. */
+  const element = async (id: string, i: number, plain = false) => String(((await sql.query(
+    `SELECT ((line_items -> $2::INT) ${plain ? "- '{vatType,amount,taxAmount,taxRate}'::TEXT[]" : ''})::TEXT AS t FROM recurring_invoices WHERE id = $1::UUID`, [id, i])) as { t: string }[])[0]!.t);
+  const save = async (id: string, payload: Record<string, unknown>, companyId = ctx.f.fx.companyId) => {
+    const r = await callRoute(recurringInvoices, ctx.tokens[ctx.user]!, companyId, 'PUT', await versioned({ id, ...payload }), URL);
+    expect(r.state.statusCode, JSON.stringify(r.state.body)).toBe(200);
+  };
+
+  it('beside a changed line it keeps its stored JSON to the byte: a price as the text ".005", a quantity 1000.0, a field no page knows', async () => {
+    const id = await plantLegacy([], { subtotal: 105, rate: 15, tax: 15.75, total: 120.75 });
+    await sql.query(`UPDATE recurring_invoices SET line_items =
+      '[{"note": "kept", "quantity": 1000.0, "unitPrice": ".005", "description": "Units"}, {"quantity": 1, "unitPrice": 100, "description": "Fee"}]'::JSONB WHERE id = $1::UUID`, [id]);
+    const before = await element(id, 0);
+    expect(before).toContain('1000.0');
+    const sent = (price: number, vatType?: string) => [{ description: 'Units', quantity: 1000, unitPrice: 0.005, vatType }, { ...fee, unitPrice: price, vatType }];
+    await save(id, { lineItems: sent(200, 'standard') });
+    expect(await tmpl(id)).toMatchObject({ subtotal: 205, tax: 30.75, total: 235.75, amounts_are: 'exclusive' });
+    expect(await element(id, 0, true)).toBe(before);
+    // Typed now: another edit of the other line, and a re-order, leave the whole element as it is.
+    const typed = await element(id, 0);
+    await save(id, { amountsAre: 'exclusive', lineItems: sent(300, 'standard') });
+    expect(await tmpl(id)).toMatchObject({ subtotal: 305, tax: 45.75, total: 350.75 });
+    expect(await element(id, 0)).toBe(typed);
+    await save(id, { amountsAre: 'exclusive', lineItems: sent(400).reverse() });
+    expect(await tmpl(id)).toMatchObject({ subtotal: 405, tax: 60.75, total: 465.75 });
+    expect(await element(id, 1)).toBe(typed);
+    await due(id);
+    const { invoiceId } = await inTx(ctx.f.fx, () => runRecurringInvoice(ctx.f.fx.companyId, id, ctx.f.fx.userId));
+    expect(await invHead(invoiceId)).toMatchObject({ subtotal: 405, tax: 60.75, total: 465.75 });
+  });
+
+  it('two lines of one description and two types: the one sent without its type keeps its own VAT, not the other line\'s', async () => {
+    const id = await create(ctx.f.fx.companyId, ctx.f.fx.customerId, { amountsAre: 'exclusive', lineItems: [{ ...units, unitPrice: 1.01, vatType: 'standard' }, { ...units, unitPrice: 1, vatType: 'exempt' }] });
+    await sql.query(`UPDATE recurring_invoices SET line_items = jsonb_set(jsonb_set(jsonb_set(line_items, '{0,unitPrice}', '1.004'), '{0,amount}', '1004'), '{0,taxAmount}', '150.6'),
+      subtotal = 2004, tax_amount = 150.6, total_amount = 2154.6, version = version + 1 WHERE id = $1::UUID`, [id]);
+    const own = await element(id, 0);
+    await save(id, { amountsAre: 'exclusive', lineItems: [{ ...units, unitPrice: 2, vatType: 'standard' }, units] });
+    expect(await element(id, 1)).toBe(own);
+    expect(await tmpl(id)).toMatchObject({ subtotal: 3004, tax: 450.6, total: 3454.6 });
+  });
+
+  it('a no-VAT template of a company not registered, resent with taxRate 0 and no noVat, is saved and its lines are left as they were', async () => {
+    const { companyId, customerId } = ctx.f.other;
+    const id = await create(companyId, customerId, { lineItems: [{ ...units, unitPrice: 1 }] });
+    await sql.query(`UPDATE recurring_invoices SET line_items = jsonb_set(line_items, '{0,unitPrice}', '1.004'), subtotal = 1004, total_amount = 1004, version = version + 1 WHERE id = $1::UUID`, [id]);
+    const before = await lineText(id);
+    await save(id, { templateName: 'Renamed', taxRate: 0, lineItems: [units] }, companyId);
+    expect(await lineText(id)).toBe(before);
+    expect(await tmpl(id)).toMatchObject({ subtotal: 1004, tax: 0, total: 1004, amounts_are: 'exclusive' });
   });
 
   it('changed, switched to Including, or sent as a new line, it is a 400 naming the line; nothing is written', async () => {

@@ -31,15 +31,15 @@ describeIfDisposable('recurring invoice PUT: a failed line rewrite rolls the who
   beforeAll(async () => { ({ f, tokens, user } = await setupRecurringVat()); }, 60_000);
   afterAll(async () => { await teardownRecurringVat(); });
 
-  it('a reorder with a rename whose rewrite fails: 400, and the name and version are as before', async () => {
+  it.each([['a reorder', 100], ['a changed price', 120]])('%s with a rename whose rewrite fails: 400, and the name, version, lines and total are as before', async (_what, price) => {
     const std = (description: string, unitPrice: number) => ({ description, quantity: 1, unitPrice, vatType: 'standard' });
     const id = await create(f.fx.companyId, f.fx.customerId, { lineItems: [std('A', 100), std('B', 50)] });
     const before = ((await sql`SELECT template_name, version, line_items::TEXT AS l FROM recurring_invoices WHERE id = ${id}::UUID`) as Record<string, unknown>[])[0]!;
     const r = await callRoute(recurringInvoices, tokens[user]!, f.fx.companyId, 'PUT',
-      { id, templateName: 'Renamed', amountsAre: 'exclusive', lineItems: [std('B', 50), std('A', 100)] }, URL);
+      { id, templateName: 'Renamed', amountsAre: 'exclusive', lineItems: [std('B', 50), std('A', price)] }, URL);
     expect(r.state.statusCode).toBe(400);
     const after = ((await sql`SELECT template_name, version, line_items::TEXT AS l FROM recurring_invoices WHERE id = ${id}::UUID`) as Record<string, unknown>[])[0]!;
     expect(after).toEqual(before);
-    expect((await tmpl(id)).amounts_are).toBe('exclusive');
+    expect(await tmpl(id)).toMatchObject({ amounts_are: 'exclusive', total: 172.5 });
   });
 });
