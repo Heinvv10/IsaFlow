@@ -72,11 +72,17 @@ describe('supplier-invoice PUT — zero-row UPDATE', () => {
     expect(update).toContain("status IN ('draft', 'pending_approval')");
   });
 
-  it.each(['GET', 'PUT'])('%s offers no additional bill for a foreign bill while the switch is off', async (method) => {
+  it.each([
+    ['GET', 'a foreign bill while the switch is off', 'USD', false],
+    ['PUT', 'a foreign bill while the switch is off', 'USD', false],
+    ['GET', 'a reverse-charge bill', 'ZAR', true],
+    ['PUT', 'a reverse-charge bill', 'ZAR', true],
+  ])('%s offers no additional bill for %s', async (method, _what, currency, isDrc) => {
     mocks.sql.mockImplementation(async (strings: TemplateStringsArray) => {
       const q = strings.join('?');
-      if (q.includes('SELECT currency_code, currency')) return [{ currency_code: 'USD', currency: 'USD' }];
+      if (q.includes('SELECT currency_code, currency')) return [{ currency_code: currency, currency }];
       if (q.includes('functional_currency')) return [{ functional_currency: 'ZAR', fx_documents_enabled: false }];
+      if (q.includes('SELECT is_drc')) return [{ is_drc: isDrc }];
       return [];
     });
     mocks.getById.mockResolvedValueOnce({ id: INVOICE, invoiceNumber: 'INV-9', status: 'paid', amountPaid: 0 });

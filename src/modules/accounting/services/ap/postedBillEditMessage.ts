@@ -16,7 +16,7 @@ export interface PostedBillEditFacts {
   invoiceNumber: string;
   status: string;
   amountPaid: number;
-  /** The bill's currency cannot be written now (foreign, the company's switch off), so no additional bill in it. */
+  /** A reverse-charge bill, or a currency that cannot be written now (`postedBillAdditionalBill`). */
   noAdditionalBill?: boolean;
 }
 
