@@ -210,9 +210,10 @@ describe('1069: cost', () => {
   it('every live table has an index led by the column its policy probes the parent with', async () => {
     const indexed = (await c.query(`SELECT i.indrelid::regclass::text || '.' || a.attname AS col FROM pg_index i
       JOIN pg_attribute a ON a.attrelid = i.indrelid AND a.attnum = i.indkey[0] WHERE i.indpred IS NULL`)).rows.map((r) => r.col as string);
-    // supplier_purchase_order_items is retired (1022): nothing writes it.
-    expect(CHILDREN.map((ch) => `${ch.table}.${ch.fk}`).filter((col) => !indexed.includes(col)))
-      .toEqual(['supplier_purchase_order_items.purchase_order_id']);
+    // supplier_purchase_order_items is retired (1022) and nothing writes it. A database may or may not have 311's index on it.
+    const live = CHILDREN.filter((ch) => ch.table !== 'supplier_purchase_order_items');
+    expect(live).toHaveLength(CHILDREN.length - 1);
+    expect(live.map((ch) => `${ch.table}.${ch.fk}`).filter((col) => !indexed.includes(col))).toEqual([]);
   });
 });
 

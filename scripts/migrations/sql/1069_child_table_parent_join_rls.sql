@@ -24,6 +24,19 @@
 -- the ledger trigger reads and updates gl_account_balances once per journal line, and 200 lines took 1,480 ms (20
 -- companies, 6,000 accounts) against 34 ms for EXISTS.
 --
+-- LOCK HOLD. The three CREATE INDEX statements are plain, so writes to those tables wait from the first one until this
+-- file commits. CONCURRENTLY is not available: the runner (applyOne in scripts/lib/migrationFiles.ts) wraps each file in
+-- BEGIN/COMMIT, PostgreSQL refuses CREATE INDEX CONCURRENTLY inside a transaction, and the runner has no other mode.
+-- Measured on a throwaway PostgreSQL 16 (fsync on, busy machine, file cache warm), five runs per size through applyOne,
+-- with other sessions writing and reading in a loop:
+--   invoice items / quote lines / order items   invoice_id index   whole file    longest blocked write   longest blocked read
+--   13,288 / 2,119 / 202 (dev's counts)         7-19 ms            112-199 ms    200 ms                  149 ms
+--   200,000 / 2,119 / 202                       46-127 ms          160-240 ms    242 ms                  123 ms
+--   200,000 / 200,000 / 200,000                 52-168 ms          266-448 ms    447 ms                  161 ms
+-- Most of the hold at dev's size is the policy DDL, whose ACCESS EXCLUSIVE locks block reads too, so building the indexes
+-- elsewhere would not remove it. These figures exclude time spent waiting for a lock another session holds: each wait is
+-- capped by the 5 s lock_timeout below, and the locks already taken stay held during it.
+--
 -- PARENTS THAT WERE A CHOICE
 --   gl_account_balances            gl_accounts (the trigger that writes the row works per account), not fiscal_periods.
 --   *_payment_allocations,         the payment, whose FK cascades to the row, not the invoice.
