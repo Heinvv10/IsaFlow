@@ -2,13 +2,14 @@
  * Wave 7 AAb (migration 1065): two promises 1065 makes about running it, replayed from the file in rolled-back
  * transactions.
  *  1. One limit of 15 s from its first lock to its end: a step that would pass it is cancelled, a step after it never
- *     starts, and the limit is asked directly before every statement, so two waits never share one allowance. Every table
- *     it rewrites, indexes or puts a trigger on is locked up front.
+ *     starts, a runner that stops answering is not waited for past it, and the limit is asked directly before every
+ *     statement, so two never share one allowance. Every table it rewrites, indexes or puts a trigger on is locked up
+ *     front (how it takes those locks beside live requests: w7-aab-lock-tries.int.test.ts).
  *  2. Whoever owns a function that calls one of those it creates may execute that one, whoever runs the migration.
  */
 import { readFileSync } from 'node:fs';
 import { afterAll, describe, expect, it } from 'vitest';
-import { Pool, type PoolClient } from 'pg';
+import { Client, Pool, type PoolClient } from 'pg';
 import { assertDisposable } from './mfa-impersonation-postgres.helpers';
 import { outcome } from './r035-n1.helpers';
 
@@ -37,13 +38,11 @@ async function rolledBack<T>(fn: (db: PoolClient) => Promise<T>): Promise<T> {
 const CALL = 'SELECT pg_temp.m1065_time_left();';
 
 describe('1: the one limit on the whole migration', () => {
-  const LIMIT = between("SELECT pg_catalog.set_config('isaflow.m1065_start'", 'LOCK TABLE public.users');
-  /** 1065's own limit block, as if its first lock was `ago` seconds back, then `next`, in one simple query as the runner sends it. */
-  const after = (ago: number, next: string) => rolledBack((db) => {
-    const block = LIMIT.replace('pg_catalog.clock_timestamp())::pg_catalog.text', `pg_catalog.clock_timestamp() - interval '${ago} seconds')::pg_catalog.text`);
-    expect(block).not.toBe(LIMIT);
-    return outcome(db.query(`${block}${next}`));
-  });
+  /** 1065's own limit function, asked once as if its first lock was `ago` seconds back. */
+  const limit = (ago: number) => `SELECT pg_catalog.set_config('isaflow.m1065_start', pg_catalog.date_part('epoch', pg_catalog.clock_timestamp() - interval '${ago} seconds')::pg_catalog.text, true);
+    ${between('CREATE OR REPLACE FUNCTION pg_temp.m1065_time_left()', '-- BEGIN lock tries')}\n${CALL}`;
+  /** Then `next`, in one simple query as the runner sends it. */
+  const after = (ago: number, next: string) => rolledBack((db) => outcome(db.query(`${limit(ago)}\n${next}`)));
 
   it('cancels a step that would pass it, and refuses to start one after it', async () => {
     expect(await after(0, 'SELECT 1')).toBe('ok');
@@ -52,53 +51,59 @@ describe('1: the one limit on the whole migration', () => {
     expect(await after(16, 'SELECT 1')).toBe('57014');
   });
 
-  const code = FILE.slice(FILE.indexOf('LOCK TABLE public.users')).replace(/^\s*--.*\n/gm, '');
-  /** Every top-level statement from the first call on, its dollar-quoted bodies and comments taken out. */
-  const statements = FILE.slice(FILE.indexOf(CALL)).replace(/\$(\w*)\$[\s\S]*?\$\1\$/g, '$body$').replace(/--.*$/gm, '')
+  /** Every top-level statement after the locks, its dollar-quoted bodies and comments taken out. */
+  const statements = FILE.slice(FILE.indexOf('-- END lock tries')).replace(/\$(\w*)\$[\s\S]*?\$\1\$/g, '$body$').replace(/--.*$/gm, '')
     .split(';').map((x) => `${x.trim().replace(/\s+/g, ' ')};`).filter((x) => x !== ';' && !x.startsWith('SET LOCAL check_function_bodies'));
 
   it('is asked directly before every statement, and once more for the row the runner writes after the file', () => {
     const steps = statements.flatMap((x, i) => (x === CALL ? [] : [{ x: x.slice(0, 90), asked: statements[i - 1] === CALL }]));
     expect(steps.filter((s) => !s.asked)).toEqual([]);
-    expect(steps).toHaveLength(66);
+    expect(steps).toHaveLength(63);
     expect(statements.at(-1)).toBe(CALL);
   });
 
-  it('counts the waits for its last two locks together', async () => {
-    // The file's own two locks, 11 s after the first: 4 s are left. Two other sessions write company_users for 2 s and
-    // tax_directives for 5 s: each wait alone fits in 4 s, together they do not.
-    const locks = between('LOCK TABLE public.company_users', '-- Validated at once');
-    const hold = async (table: string, seconds: number) => {
-      const db = await pool.connect();
+  it('ends the session of a runner that stops answering, and lets one that answers finish', async () => {
+    // 12 s after the first lock 3 s are left, so each of the runner's two waits gets 1.5 s.
+    const runner = async (pause: number) => {
+      const db = new Client({ connectionString: process.env.DATABASE_URL });
+      let ended = '';
+      db.on('error', (error: Error & { code?: string }) => { ended ||= error.code ?? error.message; });
+      await db.connect();
+      const settings = async () => (await db.query(
+        "SELECT current_setting('idle_in_transaction_session_timeout') AS idle, current_setting('statement_timeout') AS statement")).rows[0];
+      const before = await settings();
+      const pid = (await db.query('SELECT pg_backend_pid() AS pid')).rows[0].pid as number;
       await db.query('BEGIN');
-      await db.query(`LOCK TABLE public.${table} IN ROW EXCLUSIVE MODE`);
-      // The lock is held by now; `released` is when it is let go.
-      return { released: db.query('SELECT pg_sleep($1)', [seconds]).then(() => db.query('ROLLBACK')).finally(() => db.release()) };
+      await db.query(`${limit(12)}\nLOCK TABLE public.tax_directives IN SHARE ROW EXCLUSIVE MODE;`);
+      await new Promise((resolve) => { setTimeout(resolve, pause); });
+      const locks = (await pool.query("SELECT count(*)::int AS n FROM pg_locks WHERE pid = $1 AND relation = 'public.tax_directives'::regclass", [pid])).rows[0].n;
+      if (ended) return { ended, locks };
+      await db.query('SELECT 1');
+      await db.query('COMMIT');
+      const restored = JSON.stringify(await settings()) === JSON.stringify(before);
+      await db.end();
+      return { ended, locks, restored };
     };
-    const holders = await Promise.all([hold('company_users', 2), hold('tax_directives', 5)]);
-    const started = Date.now();
-    const result = await after(11, `${CALL}\n${locks}`);
-    const seconds = (Date.now() - started) / 1000;
-    await Promise.all(holders.map((h) => h.released));
-    expect(result).toBe('57014');
-    // About 4 s. The upper bound only says it ended long before a fresh 15 s would: a busy server may be slow to answer.
-    expect(seconds).toBeGreaterThan(3.5);
-    expect(seconds).toBeLessThan(10);
+    expect(await runner(300)).toEqual({ ended: '', locks: 1, restored: true });
+    expect(await runner(4000)).toEqual({ ended: '25P03', locks: 0 });
   }, 20_000);
 
-  it('locks up front every table it rewrites, users first and the rest in one order', () => {
-    const locked = [...code.slice(0, code.indexOf(';')).matchAll(/public\.(\w+)/g)].map((m) => m[1]!);
-    const altered = [...code.matchAll(/^ALTER TABLE public\.(\w+)/gm)].map((m) => m[1]!);
-    expect(locked[0]).toBe('users');
-    expect(locked.slice(1)).toEqual(locked.slice(1).sort());
-    expect([...locked].sort()).toEqual([...new Set(altered)].sort());
+  const tries = between('-- BEGIN lock tries', '-- END lock tries').replace(/--.*$/gm, '');
+  const locks = [...tries.matchAll(/LOCK TABLE ([\s\S]*?)\s+IN ([A-Z ]+) MODE( NOWAIT)?;/g)]
+    .map((m) => ({ tables: [...m[1]!.matchAll(/public\.(\w+)/g)].map((t) => t[1]!), mode: `${m[2]}${m[3] ?? ''}` }));
+
+  it('locks up front every table it rewrites, waiting for users alone', () => {
+    const altered = statements.flatMap((x) => x.match(/^ALTER TABLE public\.(\w+)/)?.[1] ?? []);
+    expect(locks.map((l) => l.mode)).toEqual(['ACCESS EXCLUSIVE', 'ACCESS EXCLUSIVE NOWAIT', 'SHARE NOWAIT', 'SHARE ROW EXCLUSIVE NOWAIT']);
+    expect(locks[0]!.tables).toEqual(['users']);
+    expect(['users', ...locks[1]!.tables].sort()).toEqual([...new Set(altered)].sort());
+    expect(statements.filter((x) => x.startsWith('LOCK TABLE'))).toEqual([]);
   });
 
-  it('then locks the two it indexes or puts a trigger on, against writes, before any other statement', () => {
-    const steps = statements.filter((x) => x !== CALL);
-    expect(steps.slice(1, 3)).toEqual(['LOCK TABLE public.company_users IN SHARE MODE;', 'LOCK TABLE public.tax_directives IN SHARE ROW EXCLUSIVE MODE;']);
-    expect(steps.filter((x) => x.startsWith('LOCK TABLE'))).toHaveLength(3);
-    expect(steps.flatMap((x) => x.match(/^CREATE (?:UNIQUE INDEX|INDEX|TRIGGER) .*? ON public\.(\w+)/)?.[1] ?? [])).toEqual(['company_users', 'tax_directives']);
+  it('and, against writes, the two it indexes or puts a trigger on', () => {
+    const made = statements.flatMap((x) => x.match(/^CREATE (?:UNIQUE INDEX|INDEX|TRIGGER) .*? ON public\.(\w+)/)?.[1] ?? []);
+    expect(made).toEqual(['company_users', 'tax_directives']);
+    expect(locks.slice(2).map((l) => l.tables)).toEqual([['company_users'], ['tax_directives']]);
   });
 });
 

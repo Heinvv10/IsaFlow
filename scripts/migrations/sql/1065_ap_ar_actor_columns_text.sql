@@ -60,18 +60,20 @@
 -- the arrays ::text[] and stamps through approval_add_author(col, $1::UUID) (the (text[], uuid) overload) or a NULL-or-
 -- column CASE; proved on this schema in tests/integration/w7-aab-previous-release.int.test.ts.
 --
--- LOCKS: the data halts below read without a lock. Then ACCESS EXCLUSIVE on users (its CHECK) and on each table that is
--- rewritten (a type change rewrites); all locked up front in one LOCK before any ALTER, users first (every request reads
--- it first, so none is left holding it while it waits for a table locked here), the rest alphabetical. The 5 s
--- lock_timeout applies to each table's wait separately, and the tables
--- already locked stay locked meanwhile, so waits add up; the 15 s limit (below, before the LOCK) bounds waits and
--- rewrites together. Directly after them, before any rewrite, company_users (its unique index) and tax_directives (its
--- trigger) are locked against writes only: reads go on, and a job that has written either and does not finish within 5 s
--- fails this file before it has rewritten anything. No order of users and company_users suits every writer: accepting an
--- invitation writes company_users and then users, adding a member locks the users row first. If the two do deadlock,
--- PostgreSQL ends one of them; if that is this file, nothing is changed and it is run again.
--- users stays first although only its CHECK needs it: a request reads users and keeps that lock while it waits for a
--- document table, so taking users last would deadlock with it. A shorter lock on users needs a file of its own.
+-- LOCKS: the data halts below read without a lock that a request waits for. Then every table locked here is locked before
+-- anything is changed: ACCESS EXCLUSIVE on users (its CHECK) and on each table that is rewritten (a type change
+-- rewrites), and, against writes only, company_users (its unique index) and tax_directives (its trigger).
+-- All of them or none: a try waits for users alone, takes the rest only if each is free at that moment, and otherwise
+-- lets go of everything, pauses 0.25 s holding none of them, so that waiting requests get through, and tries again. So
+-- this file never waits for one of these tables while it holds another, and cannot deadlock over them with a request, in
+-- whatever order that request takes them. HOW LONG REQUESTS CAN BE HELD UP: 20 s in total, over all tries together:
+--   at most 5 s for all tries' waits, the last one's included; the longest single wait is 1 s (requests queue behind it);
+--   at most 15 s from the first lock of the try that succeeds to the commit (below). Tries that gave up do not count
+--   towards these 15 s.
+-- No new try starts 60 s after the first. When the 5 s or the 60 s are used up the file stops with a message that says
+-- so: nothing is changed, no lock is left, and it can be run again.
+-- users is the one waited for although only its CHECK needs it: every request reads it first, so it is hardly ever free
+-- without a wait. A shorter lock on users needs a file of its own.
 -- Rewrite times on generated rows: PR body.
 --
 -- Rollback: code only (scripts/rollback-deploy.sh); the previous release (AAb part 1) runs on this schema. The columns
@@ -148,13 +150,16 @@ BEGIN
 END $$;
 -- END pre-lock halts
 
--- ONE LIMIT for everything from the first lock on: 15 s. lock_timeout counts per table and statement_timeout per
--- statement, and transaction_timeout needs PostgreSQL 17, so a call directly before EVERY statement below leaves it only
--- the time that is left (two that share one call could each wait that long). Past the limit the running statement is
--- cancelled (57014, PostgreSQL's own words) and the whole file rolls back: nothing changed, nothing locked. The runner
--- says so in the release log, and that after such a failure it can be run again through the release runner (applyOne),
--- which skips a file already applied. By hand after a success it would stop at users_id_lower_case, which then exists.
-SELECT pg_catalog.set_config('isaflow.m1065_start', pg_catalog.date_part('epoch', pg_catalog.clock_timestamp())::pg_catalog.text, true);
+-- ONE LIMIT for everything from the first lock of the successful try on: 15 s. lock_timeout counts per table and
+-- statement_timeout per statement, and transaction_timeout needs PostgreSQL 17, so a call directly before EVERY statement
+-- after the locks leaves it only the time that is left (two that share one call could each wait that long). Past the
+-- limit the running statement is cancelled (57014, PostgreSQL's own words) and the whole file rolls back: nothing
+-- changed, nothing locked. The runner says so in the release log, and that after such a failure it can be run again
+-- through the release runner (applyOne), which skips a file already applied. By hand after a success it would stop at
+-- users_id_lower_case, which then exists.
+-- A runner that stops answering is no running statement: after this file it is waited for twice (before its tracking row
+-- and before its COMMIT), so each wait gets half of what is left, and past it PostgreSQL ends the session and rolls back.
+-- Only the time without a statement counts there, not a slow drive. Both settings are LOCAL: they end with this transaction.
 CREATE OR REPLACE FUNCTION pg_temp.m1065_time_left() RETURNS void LANGUAGE plpgsql AS $$
 DECLARE
   v_ms pg_catalog.int8 := 15000 - 1000 * (pg_catalog.date_part('epoch', pg_catalog.clock_timestamp())
@@ -164,18 +169,52 @@ BEGIN
     RAISE EXCEPTION '1065: over its limit of 15 seconds, counted from its first lock.' USING ERRCODE = '57014';
   END IF;
   PERFORM pg_catalog.set_config('statement_timeout', v_ms::pg_catalog.text, true);
+  PERFORM pg_catalog.set_config('idle_in_transaction_session_timeout', ((v_ms + 1) / 2)::pg_catalog.text, true);
 END $$;
-SELECT pg_temp.m1065_time_left();
-LOCK TABLE public.users, public.accounting_adjustments, public.approval_requests, public.credit_notes, public.customer_invoices,
-  public.customer_payments, public.customer_quotes, public.customer_sales_orders, public.customer_write_offs,
-  public.gl_accounts, public.gl_journal_entries, public.recurring_invoices, public.recurring_journals,
-  public.recurring_transaction_templates, public.supplier_invoices, public.supplier_payment_batches,
-  public.supplier_payments, public.suppliers, public.time_entries
-  IN ACCESS EXCLUSIVE MODE;
-SELECT pg_temp.m1065_time_left();
-LOCK TABLE public.company_users IN SHARE MODE;
-SELECT pg_temp.m1065_time_left();
-LOCK TABLE public.tax_directives IN SHARE ROW EXCLUSIVE MODE;
+
+-- BEGIN lock tries (read by w7-aab-lock-tries.int.test.ts)
+-- See LOCKS above. The block keeps its own limits; this one only backs them up.
+SET LOCAL statement_timeout = '70s';
+DO $$
+DECLARE
+  v_began CONSTANT pg_catalog.timestamptz := pg_catalog.clock_timestamp();
+  v_try_began pg_catalog.timestamptz;
+  v_try pg_catalog.int4 := 0;
+  v_held pg_catalog.int8 := 0; -- ms that the tries so far could hold requests up
+  v_wait pg_catalog.int8;
+  v_reason pg_catalog.text;
+BEGIN
+  LOOP
+    v_wait := LEAST(1000, 5000 - v_held);
+    IF v_wait < 1 OR pg_catalog.clock_timestamp() - v_began > interval '60 seconds' THEN
+      RAISE EXCEPTION '1065: gave up after % tries: other sessions kept its tables in use (last: %). Requests were held up for % ms in all. Nothing was changed and no lock is left: run the release again when it is quieter.',
+        v_try, v_reason, v_held USING ERRCODE = '55P03';
+    END IF;
+    v_try := v_try + 1;
+    v_try_began := pg_catalog.clock_timestamp();
+    BEGIN
+      PERFORM pg_catalog.set_config('lock_timeout', v_wait::pg_catalog.text, true);
+      LOCK TABLE public.users IN ACCESS EXCLUSIVE MODE;
+      PERFORM pg_catalog.set_config('isaflow.m1065_start', pg_catalog.date_part('epoch', pg_catalog.clock_timestamp())::pg_catalog.text, true);
+      LOCK TABLE public.accounting_adjustments, public.approval_requests, public.credit_notes, public.customer_invoices,
+        public.customer_payments, public.customer_quotes, public.customer_sales_orders, public.customer_write_offs,
+        public.gl_accounts, public.gl_journal_entries, public.recurring_invoices, public.recurring_journals,
+        public.recurring_transaction_templates, public.supplier_invoices, public.supplier_payment_batches,
+        public.supplier_payments, public.suppliers, public.time_entries
+        IN ACCESS EXCLUSIVE MODE NOWAIT;
+      LOCK TABLE public.company_users IN SHARE MODE NOWAIT;
+      LOCK TABLE public.tax_directives IN SHARE ROW EXCLUSIVE MODE NOWAIT;
+      PERFORM pg_catalog.set_config('lock_timeout', '5s', true);
+      EXIT;
+    EXCEPTION WHEN lock_not_available THEN -- leaving this block lets go of what the try had locked
+      GET STACKED DIAGNOSTICS v_reason = MESSAGE_TEXT;
+    END;
+    v_held := v_held + pg_catalog.ceil(1000 * pg_catalog.date_part('epoch', pg_catalog.clock_timestamp() - v_try_began))::pg_catalog.int8;
+    PERFORM pg_catalog.pg_sleep(0.25);
+  END LOOP;
+  RAISE NOTICE '1065: tables locked at try %, after holding requests up for % ms in the tries before it.', v_try, v_held;
+END $$;
+-- END lock tries
 
 -- Validated at once (no NOT VALID: an existing row with a capital would then refuse every later update of itself).
 SELECT pg_temp.m1065_time_left();
