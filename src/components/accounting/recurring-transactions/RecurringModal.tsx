@@ -62,7 +62,9 @@ export function RecurringModal({ form, isEdit, saving, formError, onChange, onSa
   const dates = useDateGate();
   const days = dayChoices(form);
   const unchanged = form.nextRunDate === form.storedDate && form.storedRunDay !== null;
-  const shownDay = form.anchorDay ?? (unchanged ? form.storedRunDay! : days[0]);
+  // A choice is kept through date changes and shown whenever the date can be that day.
+  const chosen = form.anchorDay !== null && days.includes(form.anchorDay) ? form.anchorDay : null;
+  const shownDay = chosen ?? (unchanged ? form.storedRunDay! : days[0]);
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
       <div className="bg-[var(--ff-bg-secondary)] border border-[var(--ff-border-light)] rounded-xl w-full max-w-2xl max-h-[90vh] overflow-y-auto">
@@ -104,7 +106,7 @@ export function RecurringModal({ form, isEdit, saving, formError, onChange, onSa
             </div>
             <div>
               <DateField label="Next Run Date" name="nextRunDate" value={form.nextRunDate || null}
-                onChange={dates.bind('nextRunDate', (iso) => onChange({ nextRunDate: iso, anchorDay: null }), form.nextRunDate)} />
+                onChange={dates.bind('nextRunDate', (iso) => onChange({ nextRunDate: iso }), form.nextRunDate)} />
             </div>
             {days.length > 1 && (
               <div>

@@ -19,10 +19,22 @@ export function runDayChoices(date: string): number[] {
   return Array.from({ length: 32 - day }, (_, i) => day + i).filter((chosen) => anchorDayFor(date, chosen) === chosen);
 }
 
-/** Refuses a chosen day the next run date cannot be, before anything is written. */
-export function assertRunDay(nextRunDate: string | null | undefined, chosen: number): void {
-  if (!nextRunDate || !runDayChoices(nextRunDate).includes(chosen)) {
-    throw new Error(`Day ${chosen} does not agree with the next run date`);
+/** A chosen day of the month that cannot be stored. The message is the sentence the caller is answered with. */
+export class RecurringRunDayError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'RecurringRunDayError';
+  }
+}
+
+/** Refuses, before anything is written, a chosen day on a template that does not run by the month or on a date it cannot be. */
+export function assertRunDay(nextRunDate: string | null | undefined, frequency: string, chosen: number): void {
+  if (!MONTH_BASED.includes(frequency)) throw new RecurringRunDayError(`A ${frequency} template has no day of the month.`);
+  if (!nextRunDate) throw new RecurringRunDayError('Set a next run date before choosing a day of the month.');
+  const days = runDayChoices(nextRunDate);
+  if (!days.includes(chosen)) {
+    const fits = days.length > 1 ? `${days[0]} to ${days[days.length - 1]}` : String(days[0]);
+    throw new RecurringRunDayError(`Day ${chosen} does not fit a next run date of ${nextRunDate}: choose ${fits}, or change the date.`);
   }
 }
 

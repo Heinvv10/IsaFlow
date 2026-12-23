@@ -93,7 +93,7 @@ export async function createRecurringTemplate(
   userId: string,
   input: TemplateInput,
 ): Promise<RecurringTemplate> {
-  if (input.anchorDay != null) assertRunDay(input.nextRunDate, input.anchorDay);
+  if (input.anchorDay != null) assertRunDay(input.nextRunDate, input.frequency, input.anchorDay);
   const rows = (await sql`
     INSERT INTO recurring_transaction_templates
       (company_id, name, entity_type, template_data, frequency, next_run_date, anchor_day, is_active, auto_post,
@@ -102,7 +102,8 @@ export async function createRecurringTemplate(
       ${companyId}, ${input.name}, ${input.entityType},
       ${JSON.stringify(input.templateData)}::JSONB,
       ${input.frequency}, ${input.nextRunDate ?? null},
-      COALESCE(${input.anchorDay ?? null}::SMALLINT, EXTRACT(DAY FROM ${input.nextRunDate ?? null}::DATE)::SMALLINT),
+      CASE WHEN ${input.frequency}::TEXT IN ('monthly', 'quarterly', 'annually')
+        THEN COALESCE(${input.anchorDay ?? null}::SMALLINT, EXTRACT(DAY FROM ${input.nextRunDate ?? null}::DATE)::SMALLINT) END,
       ${input.isActive ?? true}, ${input.autoPost ?? false}, ${userId}, ARRAY[${userId}::UUID]
     )
     RETURNING *
@@ -125,10 +126,11 @@ export async function updateRecurringTemplate(
   const data = updates.templateData ? JSON.stringify(updates.templateData) : null;
   if (updates.anchorDay != null) {
     const stored = (await sql`
-      SELECT next_run_date::TEXT AS date FROM recurring_transaction_templates
+      SELECT next_run_date::TEXT AS date, frequency FROM recurring_transaction_templates
       WHERE id = ${id}::UUID AND company_id = ${companyId} FOR UPDATE
     `) as DbRow[];
-    assertRunDay(updates.nextRunDate ?? (stored[0]?.date as string | undefined), updates.anchorDay);
+    if (!stored[0]) throw new Error('Template not found');
+    assertRunDay(updates.nextRunDate ?? (stored[0].date as string | null), updates.frequency ?? String(stored[0].frequency), updates.anchorDay);
   }
   const rows = (await sql`
     UPDATE recurring_transaction_templates SET
@@ -139,11 +141,14 @@ export async function updateRecurringTemplate(
       name          = COALESCE(${updates.name ?? null}, name),
       frequency     = COALESCE(${updates.frequency ?? null}, frequency),
       next_run_date = COALESCE(${updates.nextRunDate ?? null}::DATE, next_run_date),
-      -- A chosen day wins. Otherwise only a CHANGED date: the edit form sends a clamped date back unchanged, which must
-      -- not become the anchor.
-      anchor_day    = COALESCE(${updates.anchorDay ?? null}::SMALLINT,
-        CASE WHEN COALESCE(${updates.nextRunDate ?? null}::DATE, next_run_date) IS DISTINCT FROM next_run_date
-        THEN EXTRACT(DAY FROM ${updates.nextRunDate ?? null}::DATE)::SMALLINT ELSE anchor_day END),
+      -- Only a month-based template keeps a day: a day left on a weekly one would come back unseen. A chosen day wins.
+      -- Otherwise only a CHANGED date (the edit form sends a clamped date back unchanged, which must not become the
+      -- anchor), and a template with no day takes its date's.
+      anchor_day    = CASE WHEN COALESCE(${updates.frequency ?? null}::TEXT, frequency) IN ('monthly', 'quarterly', 'annually')
+        THEN COALESCE(${updates.anchorDay ?? null}::SMALLINT,
+          CASE WHEN COALESCE(${updates.nextRunDate ?? null}::DATE, next_run_date) IS DISTINCT FROM next_run_date
+          THEN EXTRACT(DAY FROM ${updates.nextRunDate ?? null}::DATE)::SMALLINT ELSE anchor_day END,
+          EXTRACT(DAY FROM next_run_date)::SMALLINT) END,
       is_active     = COALESCE(${updates.isActive ?? null}, is_active),
       auto_post     = COALESCE(${updates.autoPost ?? null}, auto_post),
       template_data = COALESCE(${data}::JSONB, template_data)
