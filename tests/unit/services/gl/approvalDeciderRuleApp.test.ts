@@ -1,6 +1,6 @@
 /**
  * idMayDecide beyond approval_requests: approving a tax directive, undoing a leaver exit, importing open documents past enforcement on one's own
- * rank, and the sole-approver exception of the bank controls. A user whose id is not UUID-shaped approves nothing there
+ * rank, verifying a supplier's bank details, and the sole-approver exception of the bank controls. A user whose id is not UUID-shaped approves nothing there
  * either, and counts as nobody's other approver. (Requests: approvalDecisionAuthority; SQL: w7-aab-decider-rule.)
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -15,11 +15,13 @@ import { sql } from '@/lib/neon';
 import { isSoleAtFloor } from '@/modules/accounting/services/bank/bankControlRefusal';
 import { assertMayImportOpenBills } from '@/modules/accounting/services/gl/approvalGateExempt';
 import { ID_MAY_NOT_DECIDE } from '@/modules/accounting/services/gl/approvalRank';
+import { assertMayVerify } from '@/modules/accounting/services/ap/supplierBankVerifiers';
 import { anotherApproverBlocks, approversAtCreate, judgeDirectiveApprover } from '@/modules/accounting/services/payroll/taxDirectiveApprover';
 import { judgeLeaverExitUndo } from '@/modules/accounting/services/payroll/taxDirectiveLeaverUndo';
 
 const A = '00000000-0000-4000-8000-00000000000a';
 const B = '00000000-0000-4000-8000-00000000000b';
+const C = '00000000-0000-4000-8000-00000000000c';
 const BOT = 'import-bot-1';
 const member = (user_id: string, role = 'owner') => ({ user_id, role, is_active: true, status: 'active', suspended_at: null });
 const answers = (...rows: unknown[][]) => rows.forEach((r) => vi.mocked(sql).mockResolvedValueOnce(r as never));
@@ -67,6 +69,27 @@ describe('importing open documents past enforcement', () => {
     await expect(assertMayImportOpenBills('c', A)).resolves.toBeUndefined();
     answers([{ role: 'owner' }]);
     await expect(assertMayImportOpenBills('c', BOT)).rejects.toThrow(/needs the owner role or above.*this account cannot approve/);
+  });
+});
+
+describe("verifying a supplier's bank details", () => {
+  const roster = { others: [] };
+  /** `actor` verifies details that A set; the reads in order: own role, setters, the other members, the roster. */
+  const verify = (actor: string, role: string, verifierRole: string, ...others: unknown[]) => {
+    answers([member(actor, role)], [{ setters: [A] }], others, [{ roster }]);
+    return assertMayVerify('c', 's', actor, verifierRole);
+  };
+
+  it('such a colleague is nobody who could verify instead of the setter; another owner is', async () => {
+    await expect(verify(A, 'owner', 'admin', member(BOT))).resolves.toEqual({ roster });
+    vi.mocked(sql).mockReset();
+    await expect(verify(A, 'owner', 'admin', member(BOT), member(B))).rejects.toMatchObject({ code: 'SETTER_FORBIDDEN' });
+  });
+
+  it('nor one who holds the raised role: an admin verifies what the only other owner set', async () => {
+    await expect(verify(B, 'admin', 'owner', member(A), member(BOT))).resolves.toBeNull();
+    vi.mocked(sql).mockReset();
+    await expect(verify(B, 'admin', 'owner', member(A), member(C))).rejects.toMatchObject({ code: 'VERIFIER_ROLE_REQUIRED' });
   });
 });
 

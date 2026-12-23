@@ -10,7 +10,7 @@
  * (approvers_at_create, migration 979) block self-approval while their account is active, even if demoted since.
  * Judged by person (ids compared case-folded), before the write; the refusal is a 403 (TaxDirectiveSelfApprovalError).
  */
-import { sql } from '@/lib/neon';
+import { sql, withSavepoint } from '@/lib/neon';
 import type { DbRow } from '@/lib/neon';
 import { DEFAULT_WRITE_ROLES } from '@/lib/auth/writeRoles';
 import { isActiveUserAccount } from '@/lib/auth/userAccountStatus';
@@ -37,6 +37,20 @@ export async function judgeDirectiveApprover(companyId: string, id: string, appr
   if (creator !== approverId.toLowerCase()) return { selfApproval: false };
   if (await anotherApproverBlocks(companyId, approverId, (row?.approvers_at_create ?? []) as string[])) throw new TaxDirectiveSelfApprovalError();
   return { selfApproval: true };
+}
+
+/**
+ * Run a write to tax_directives, answering 1065's trigger (tax_directive_decider_guard, RA002) with the refusal of
+ * judgeDirectiveApprover. It holds the rule where no judge ran: approving a directive that is approved already. In a
+ * savepoint, so the write is undone before withAuth commits the 403.
+ */
+export async function underDeciderGuard<T>(write: () => Promise<T>): Promise<T> {
+  try {
+    return await withSavepoint('tax_directive_write', write);
+  } catch (err) {
+    if ((err as { code?: unknown } | null)?.code === 'RA002') throw new TaxDirectiveSelfApprovalError(ID_MAY_NOT_DECIDE);
+    throw err;
+  }
 }
 
 /**

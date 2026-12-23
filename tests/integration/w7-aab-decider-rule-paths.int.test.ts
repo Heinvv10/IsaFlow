@@ -2,12 +2,14 @@
  * Wave 7 AAb (migration 1065): the approver rule on the paths where the database holds it for every release that runs on
  * this schema. The statements are those both releases send, as app_user with the user's own session: a tax directive's
  * approval and expiry change (taxDirectiveService.updateTaxDirective), and a bill or invoice written under the import
- * exemption (approvalGateExempt). Then a supplier's bank details whose latest verifier may not approve.
+ * exemption (approvalGateExempt). A directive's approval through its route too, where the refusal is one 403. Then a supplier's bank details whose latest verifier may not approve.
  */
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { Pool, type PoolClient } from 'pg';
+import directiveRoute from '../../pages/api/accounting/tax-directives/[id]';
+import { ID_MAY_NOT_DECIDE } from '@/modules/accounting/services/gl/approvalRank';
 import { assertDisposable } from './mfa-impersonation-postgres.helpers';
-import { createUser, newCompany, plantRule, reasonOf, sign } from './r035-approval.helpers';
+import { callRoute, createUser, newCompany, plantRule, reasonOf, sign } from './r035-approval.helpers';
 import { enforce } from './r035-pr2.helpers';
 import { enforceInvoices } from './r035-pr4.helpers';
 import { cleanupPr5, plantApprovedBatch } from './r035-pr5.helpers';
@@ -82,6 +84,29 @@ describe('a tax directive', () => {
     expect([await update(other, { expiry: '2026-12-31' }), await update(other, { expiry: null })]).toEqual(['ok', 'ok']);
     expect([await update(BOT, { expiry: '2026-03-15' }), await update(BOT, {})]).toEqual(['ok', 'ok']);
     expect(await update(BOT, { status: 'cancelled' })).toBe('ok');
+  });
+});
+
+describe("a tax directive's route", () => {
+  it('refuses such a user with one 403, whether the directive is pending or approved already, and changes nothing', async () => {
+    const c = await newCompany(pool, [[owner, 'owner'], [BOT, 'accountant'], [other, 'admin']], companies);
+    await pool.query("INSERT INTO company_user_permissions(company_id, user_id, module_key, can_read, can_write) VALUES($1,$2,'payroll',true,true)", [c, BOT]);
+    const plant = async (status: string, by: string | null) => (await pool.query(
+      `INSERT INTO tax_directives(company_id, employee_name, directive_type, amount, effective_date, status, requested_by, approved_by)
+       VALUES($1,'Wanda Test','severance',100,'2026-03-01',$2,$3,$4) RETURNING id`, [c, status, owner, by])).rows[0].id as string;
+    const row = async (id: string) => (await pool.query('SELECT to_jsonb(d) AS d FROM tax_directives d WHERE id = $1', [id])).rows[0].d;
+    const patch = async (user: string, id: string, body: Record<string, unknown>) => {
+      const { state } = await callRoute(directiveRoute, tokens[user]!, c, 'PATCH', body, `/api/accounting/tax-directives/${id}`, { id });
+      return { status: state.statusCode, message: (state.body as { error?: { message?: string } }).error?.message };
+    };
+    const [pending, approved] = [await plant('pending', null), await plant('approved', other)];
+    for (const id of [pending, approved]) {
+      const before = await row(id);
+      expect(await patch(BOT, id, { status: 'approved' })).toEqual({ status: 403, message: ID_MAY_NOT_DECIDE });
+      expect(await row(id)).toEqual(before);
+    }
+    expect((await patch(BOT, approved, { issued_date: '2026-03-01' })).status).toBe(200);
+    expect((await patch(other, pending, { status: 'approved' })).status).toBe(200);
   });
 });
 
