@@ -24,7 +24,7 @@ import type { DbRow } from '@/lib/neon';
 import { log } from '@/lib/logger';
 import { lockCompanyPayrollApprovals } from './payrollRunLock';
 import {
-  buildSchedule, LoanClosedError, LoanNotFoundError,
+  buildSchedule, LoanClosedError, LoanNotFoundError, assertFirstPeriodNotBeforeStart,
   type LoanMethod, type LoanPayment, type LoanScheduleRow, type LoanStatus, type PayrollLoan,
 } from './payrollLoanSchedule';
 
@@ -88,6 +88,7 @@ export interface CreateLoanInput {
 }
 
 export async function createLoan(input: CreateLoanInput): Promise<PayrollLoan> {
+  assertFirstPeriodNotBeforeStart(input.startDate, input.firstPeriodYear, input.firstPeriodMonth);
   await assertEmployeeInCompany(input.companyId, input.employeeId);
   await assertFrequencyTermsAssignable(input.companyId, input.employeeId, 'a loan'); // wave 6 FQc, §0a.11
   if (input.principal <= 0) throw new Error('principal must be > 0');
