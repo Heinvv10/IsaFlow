@@ -22,7 +22,7 @@ export class SupplierCreditNoteRefusal extends Error {
 /** Also every bill settled in full before the move to this system: the take-on posts nothing for those. */
 const NO_JOURNAL = 'This bill has no posted journal, so a supplier credit note cannot name it. If it was settled in full before you '
   + 'moved to this system, raise the credit note without naming a bill, with your own account and VAT: it lowers that supplier\'s '
-  + 'open bills, oldest first, and what is left stays as a credit on the supplier\'s account.';
+  + 'open bills, oldest first, and what is left stays as a credit on the supplier\'s account. Otherwise, ask your accountant.';
 
 interface BillFacts { is_drc: boolean | null; gl_journal_entry_id: string | null; currency_code: string | null; currency: string | null }
 
@@ -74,7 +74,7 @@ async function openingProblem(companyId: string, billId: string, given: CreditNo
 export async function billCreditRefusal(companyId: string, billId: string, given?: CreditNoteGiven): Promise<string | null> {
   const problem = await billProblem(companyId, billId) ?? (given ? await openingProblem(companyId, billId, given) : null);
   if (!problem) return null;
-  if (problem === OPENING_NEEDS_ACCOUNT || problem === OPENING_NEEDS_VAT) {
+  if (problem === OPENING_NEEDS_ACCOUNT || problem === OPENING_NEEDS_VAT || problem === NO_JOURNAL) {
     return given && 'noteId' in given ? `${problem} Cancel this draft and raise it again.` : problem;
   }
   return `${problem} ${given && 'noteId' in given ? 'Cancel this draft and ask your accountant.' : 'Ask your accountant.'}`;

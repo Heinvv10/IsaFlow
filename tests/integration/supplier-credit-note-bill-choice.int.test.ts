@@ -123,7 +123,7 @@ describeIfDisposable('supplier credit note: the chosen bill, or what was shown',
   it('refuses a bill with no posted journal', async () => {
     const s = await seedSupplier(fx, 'nojournal');
     const named = await seedBill(fx, { number: 'NOJ', date: '2026-06-01', total: 100, supplierId: s });
-    await expect(inTx(fx, () => createCreditNote(fx.companyId, input(s, named, 10), fx.userId))).rejects.toThrow(/Ask your accountant/);
+    await expect(inTx(fx, () => createCreditNote(fx.companyId, input(s, named, 10), fx.userId))).rejects.toThrow(/ask your accountant/);
     expect(await notesOf(s)).toBe(0);
   });
 
