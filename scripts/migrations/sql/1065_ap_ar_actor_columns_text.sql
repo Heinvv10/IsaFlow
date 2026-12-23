@@ -129,9 +129,10 @@ END $$;
 -- END pre-lock halts
 
 -- ONE LIMIT for everything from the first lock on: 15 s. lock_timeout counts per table and statement_timeout per
--- statement, and transaction_timeout needs PostgreSQL 17, so each step below gets only the time that is left. Past it
--- the running statement is cancelled (57014, PostgreSQL's own words) and the whole file rolls back: nothing changed,
--- nothing locked. The runner says so in the release log, and that it can be run again (applyOne).
+-- statement, and transaction_timeout needs PostgreSQL 17, so a call directly before EVERY statement below leaves it only
+-- the time that is left (two that share one call could each wait that long). Past the limit the running statement is
+-- cancelled (57014, PostgreSQL's own words) and the whole file rolls back: nothing changed, nothing locked. The runner
+-- says so in the release log, and that it can be run again (applyOne).
 SELECT pg_catalog.set_config('isaflow.m1065_start', pg_catalog.date_part('epoch', pg_catalog.clock_timestamp())::pg_catalog.text, true);
 CREATE OR REPLACE FUNCTION pg_temp.m1065_time_left() RETURNS void LANGUAGE plpgsql AS $$
 DECLARE
@@ -152,10 +153,12 @@ LOCK TABLE public.users, public.accounting_adjustments, public.approval_requests
   IN ACCESS EXCLUSIVE MODE;
 
 -- Validated at once (no NOT VALID: an existing row with a capital would then refuse every later update of itself).
+SELECT pg_temp.m1065_time_left();
 ALTER TABLE public.users ADD CONSTRAINT users_id_lower_case CHECK (id::text = pg_catalog.lower(id::text));
 
 -- The one rule on who may approve (see the header): a UUID-shaped id, in any case. No data, so PUBLIC may call it, as
 -- 877's rank ladder: the guard triggers below run as whichever role writes.
+SELECT pg_temp.m1065_time_left();
 CREATE OR REPLACE FUNCTION public.approval_id_may_decide(p_user_id pg_catalog.text)
  RETURNS pg_catalog.bool
  LANGUAGE sql
@@ -164,6 +167,7 @@ CREATE OR REPLACE FUNCTION public.approval_id_may_decide(p_user_id pg_catalog.te
 AS $$
   SELECT COALESCE(pg_catalog.lower(p_user_id) ~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$', false)
 $$;
+SELECT pg_temp.m1065_time_left();
 GRANT EXECUTE ON FUNCTION public.approval_id_may_decide(pg_catalog.text) TO app_user;
 
 SELECT pg_temp.m1065_time_left();
@@ -174,6 +178,7 @@ SELECT pg_temp.m1065_time_left();
 -- deploy) with the rows named, before the index is attempted. Not CONCURRENTLY: a migration runs in one transaction,
 -- and the build holds only a SHARE lock (reads go on; membership writes wait) on a table of a few rows per company.
 LOCK TABLE public.company_users IN SHARE MODE;
+SELECT pg_temp.m1065_time_left();
 DO $$
 DECLARE
   v_twins pg_catalog.text;
@@ -189,6 +194,7 @@ BEGIN
       USING ERRCODE = '23505';
   END IF;
 END $$;
+SELECT pg_temp.m1065_time_left();
 CREATE UNIQUE INDEX IF NOT EXISTS company_users_company_id_lower_user_id_key
   ON public.company_users (company_id, pg_catalog.lower(user_id));
 -- END case-twin index
@@ -312,6 +318,7 @@ AS $$
               ELSE pg_catalog.array_append(pg_catalog.array_remove(COALESCE(p_authors, '{}'), NULL), pg_catalog.lower(p_user)) END
 $$;
 -- The old colour's approval_add_author(col, $1::UUID) on a text[] column.
+SELECT pg_temp.m1065_time_left();
 CREATE OR REPLACE FUNCTION public.approval_add_author(p_authors pg_catalog.text[], p_user pg_catalog.uuid)
  RETURNS pg_catalog.text[]
  LANGUAGE sql
@@ -321,17 +328,23 @@ AS $$
   SELECT public.approval_add_author(p_authors, p_user::pg_catalog.text)
 $$;
 -- app_user calls both (every author write); granted by name, so it does not rest on PUBLIC's default EXECUTE alone.
+SELECT pg_temp.m1065_time_left();
 GRANT EXECUTE ON FUNCTION public.approval_add_author(pg_catalog.text[], pg_catalog.text) TO app_user;
+SELECT pg_temp.m1065_time_left();
 GRANT EXECUTE ON FUNCTION public.approval_add_author(pg_catalog.text[], pg_catalog.uuid) TO app_user;
 
 -- Return types change: dropped and re-created (bodies 923 / 951 / 999w, on text); grants below (see the header).
 -- The three call one another in a cycle (supplier payment -> document authors -> pre-951 -> supplier payment), so their
 -- bodies are checked at first call, not at CREATE; the integration suite calls every branch.
 SET LOCAL check_function_bodies = off;
+SELECT pg_temp.m1065_time_left();
 DROP FUNCTION public.approval_document_authors(pg_catalog.uuid, pg_catalog.text, pg_catalog.uuid);
+SELECT pg_temp.m1065_time_left();
 DROP FUNCTION public.approval_document_authors_pre_payroll_951(pg_catalog.uuid, pg_catalog.text, pg_catalog.uuid);
+SELECT pg_temp.m1065_time_left();
 DROP FUNCTION public.approval_supplier_payment_authors(pg_catalog.uuid, pg_catalog.uuid);
 
+SELECT pg_temp.m1065_time_left();
 CREATE FUNCTION public.approval_supplier_payment_authors(p_company_id uuid, p_payment_id uuid)
  RETURNS text[]
  LANGUAGE sql
@@ -355,6 +368,7 @@ AS $$
   WHERE sp.id = p_payment_id AND sp.company_id = p_company_id
 $$;
 
+SELECT pg_temp.m1065_time_left();
 CREATE FUNCTION public.approval_document_authors_pre_payroll_951(p_company_id uuid, p_document_type text, p_document_id uuid)
  RETURNS text[]
  LANGUAGE sql
@@ -430,6 +444,7 @@ AS $$
   END
 $$;
 
+SELECT pg_temp.m1065_time_left();
 CREATE FUNCTION public.approval_document_authors(p_company_id uuid, p_document_type text, p_document_id uuid)
  RETURNS text[]
  LANGUAGE sql
@@ -445,14 +460,21 @@ $$;
 
 SET LOCAL check_function_bodies = on;
 
+SELECT pg_temp.m1065_time_left();
 REVOKE ALL ON FUNCTION public.approval_supplier_payment_authors(pg_catalog.uuid, pg_catalog.uuid) FROM PUBLIC;
+SELECT pg_temp.m1065_time_left();
 REVOKE ALL ON FUNCTION public.approval_document_authors_pre_payroll_951(pg_catalog.uuid, pg_catalog.text, pg_catalog.uuid) FROM PUBLIC;
+SELECT pg_temp.m1065_time_left();
 REVOKE ALL ON FUNCTION public.approval_document_authors(pg_catalog.uuid, pg_catalog.text, pg_catalog.uuid) FROM PUBLIC;
+SELECT pg_temp.m1065_time_left();
 GRANT EXECUTE ON FUNCTION public.approval_supplier_payment_authors(pg_catalog.uuid, pg_catalog.uuid) TO app_user;
+SELECT pg_temp.m1065_time_left();
 GRANT EXECUTE ON FUNCTION public.approval_document_authors_pre_payroll_951(pg_catalog.uuid, pg_catalog.text, pg_catalog.uuid) TO app_user;
+SELECT pg_temp.m1065_time_left();
 GRANT EXECUTE ON FUNCTION public.approval_document_authors(pg_catalog.uuid, pg_catalog.text, pg_catalog.uuid) TO app_user;
 
 -- The session's subject as lowered text (872 cast it to uuid, so a non-UUID subject was refused). Not a definer.
+SELECT pg_temp.m1065_time_left();
 CREATE OR REPLACE FUNCTION public.approval_request_assert_caller(p_company_id pg_catalog.uuid, p_actor pg_catalog.text, p_allow_bypass pg_catalog.bool)
  RETURNS void
  LANGUAGE plpgsql
@@ -476,6 +498,7 @@ $$;
 
 -- 869's guard: requested_by (TEXT now) must be the session's subject lowered, exactly, so a stored requester is always
 -- canonical (raise and rebind write it lowered). Not a definer.
+SELECT pg_temp.m1065_time_left();
 CREATE OR REPLACE FUNCTION public.approval_request_insert_guard()
  RETURNS trigger
  LANGUAGE plpgsql
@@ -505,6 +528,7 @@ $$;
 
 -- The member acting is the row holding the session's own id, exactly (company_users' key, so at most one). Folding case
 -- here would hand a member's role to another user whose id differs only in case. Neither is a definer.
+SELECT pg_temp.m1065_time_left();
 CREATE OR REPLACE FUNCTION public.approval_request_caller_sees(p_company_id pg_catalog.uuid)
  RETURNS pg_catalog.bool
  LANGUAGE sql
@@ -516,6 +540,7 @@ AS $$
     WHERE cu.company_id = p_company_id AND cu.user_id = auth.uid())
 $$;
 
+SELECT pg_temp.m1065_time_left();
 CREATE OR REPLACE FUNCTION public.approval_request_assert_write_role(p_company_id pg_catalog.uuid, p_actor pg_catalog.text, p_allow_bypass pg_catalog.bool)
  RETURNS void
  LANGUAGE plpgsql
@@ -536,6 +561,7 @@ BEGIN
 END
 $$;
 
+SELECT pg_temp.m1065_time_left();
 CREATE OR REPLACE FUNCTION public.approval_company_other_members(p_company_id pg_catalog.uuid, p_user_id pg_catalog.text)
  RETURNS TABLE(user_id text, role text, is_active boolean, status text, suspended_at timestamp with time zone)
  LANGUAGE plpgsql
@@ -568,6 +594,7 @@ BEGIN
 END
 $$;
 
+SELECT pg_temp.m1065_time_left();
 CREATE OR REPLACE FUNCTION public.approval_roster_snapshot(p_company_id pg_catalog.uuid, p_user_id pg_catalog.text)
  RETURNS jsonb
  LANGUAGE sql
@@ -588,6 +615,7 @@ $$;
 
 -- 876's verification guard and 881's switch-on baseline: a setter is matched by lower() on both sides (ids are stored as
 -- written; a pre-1065 setter was lowered by the uuid cast while the verifier's id keeps its case). Neither is a definer.
+SELECT pg_temp.m1065_time_left();
 CREATE OR REPLACE FUNCTION public.supplier_bank_verification_guard()
  RETURNS trigger
  LANGUAGE plpgsql
@@ -707,6 +735,7 @@ BEGIN
 END
 $$;
 
+SELECT pg_temp.m1065_time_left();
 CREATE OR REPLACE FUNCTION public.approval_enforcement_bank_baseline(p_company_id uuid, p_actor text)
  RETURNS integer
  LANGUAGE plpgsql
@@ -739,6 +768,7 @@ END
 $$;
 
 -- 877's sole-approver test on a roster snapshot, with the rule added.
+SELECT pg_temp.m1065_time_left();
 CREATE OR REPLACE FUNCTION public.bank_control_sole_at_floor(p_roster pg_catalog.jsonb) RETURNS pg_catalog.bool
 LANGUAGE sql IMMUTABLE
 SET search_path = pg_catalog, public, pg_temp
@@ -754,6 +784,7 @@ $$;
 
 -- 877's decision guard, unchanged but for approval_id_may_decide: on an approval (a rejection keeps its role check
 -- alone) and on who counts as another approver.
+SELECT pg_temp.m1065_time_left();
 CREATE OR REPLACE FUNCTION public.bank_rule_decision_guard() RETURNS trigger
 LANGUAGE plpgsql
 SET search_path = pg_catalog, public, pg_temp
@@ -849,6 +880,7 @@ $$;
 -- 712's and 865's backstops, unchanged but for the import exemption: the importer's own rank stands in for an approver
 -- there, so an open bill or invoice brought in by a user who may approve nothing is judged like any other. One paid in
 -- full owes nothing and imports for anyone, and a job with no session user is as before.
+SELECT pg_temp.m1065_time_left();
 CREATE OR REPLACE FUNCTION public.supplier_invoice_approval_gate()
 RETURNS trigger
 LANGUAGE plpgsql SECURITY DEFINER
@@ -892,6 +924,7 @@ BEGIN
 END
 $$;
 
+SELECT pg_temp.m1065_time_left();
 CREATE OR REPLACE FUNCTION public.customer_invoice_approval_gate()
 RETURNS trigger
 LANGUAGE plpgsql SECURITY DEFINER
@@ -941,6 +974,7 @@ $$;
 
 -- 876's reading of "verified": the latest verification counts only when its verifier may approve. So one made by a user
 -- who may not stays without effect, also when the details it was made on come back.
+SELECT pg_temp.m1065_time_left();
 CREATE OR REPLACE FUNCTION public.supplier_bank_verified(p_company_id pg_catalog.uuid, p_supplier_id pg_catalog.uuid)
 RETURNS pg_catalog.bool
 LANGUAGE sql STABLE
@@ -961,6 +995,7 @@ $$;
 
 -- Approving a tax directive, and lengthening an approved one (the undo of a leaver exit), take a user who may approve.
 -- The app asks first (taxDirectiveApprover, taxDirectiveLeaverUndo); this holds for every release on this schema.
+SELECT pg_temp.m1065_time_left();
 CREATE OR REPLACE FUNCTION public.tax_directive_decider_guard() RETURNS trigger
 LANGUAGE plpgsql
 SET search_path = pg_catalog, public, pg_temp
@@ -984,6 +1019,7 @@ CREATE TRIGGER trg_tax_directive_decider_guard BEFORE INSERT OR UPDATE ON public
 
 -- The definers: 1050's raise and decide, 872's rebind, writing the actor as text (see the header). CREATE OR REPLACE
 -- keeps owner and grants (asserted below).
+SELECT pg_temp.m1065_time_left();
 CREATE OR REPLACE FUNCTION public.approval_request_raise(p_company_id uuid, p_document_type text, p_document_id uuid, p_rule_id uuid, p_requested_by text)
  RETURNS SETOF approval_requests
  LANGUAGE plpgsql
@@ -1032,6 +1068,7 @@ BEGIN
 END
 $$;
 
+SELECT pg_temp.m1065_time_left();
 CREATE OR REPLACE FUNCTION public.approval_request_rebind(p_company_id uuid, p_request_id uuid, p_rule_id uuid, p_requested_by text)
  RETURNS SETOF approval_requests
  LANGUAGE plpgsql
@@ -1114,6 +1151,7 @@ BEGIN
 END
 $$;
 
+SELECT pg_temp.m1065_time_left();
 CREATE OR REPLACE FUNCTION public.approval_request_decide(p_company_id uuid, p_request_id uuid, p_decision text, p_decided_by text, p_notes text, p_expected_digest text)
  RETURNS SETOF approval_requests
  LANGUAGE plpgsql
@@ -1291,6 +1329,7 @@ $$;
 -- The list's requester / decider name. They are stored lower-case, and 714's definer matches a member exactly (budget
 -- controls use it as a membership test, so it is not widened): find the member's stored id first. Not a definer: it
 -- reads other members through approval_company_other_members, which answers only for the session and its company.
+SELECT pg_temp.m1065_time_left();
 CREATE OR REPLACE FUNCTION public.approval_list_member_name(p_company_id pg_catalog.uuid, p_user_id pg_catalog.text)
  RETURNS pg_catalog.text
  LANGUAGE sql
@@ -1303,9 +1342,12 @@ AS $$
            ELSE COALESCE((SELECT m.user_id FROM public.approval_company_other_members(p_company_id, auth.uid()) m
                           WHERE pg_catalog.lower(m.user_id) = pg_catalog.lower(p_user_id)), p_user_id) END) END
 $$;
+SELECT pg_temp.m1065_time_left();
 REVOKE ALL ON FUNCTION public.approval_list_member_name(pg_catalog.uuid, pg_catalog.text) FROM PUBLIC;
+SELECT pg_temp.m1065_time_left();
 GRANT EXECUTE ON FUNCTION public.approval_list_member_name(pg_catalog.uuid, pg_catalog.text) TO app_user;
 
+SELECT pg_temp.m1065_time_left();
 INSERT INTO public.app_definer_reviews (signature, writes, body_md5)
 SELECT v.signature, v.writes, public.app_definer_hash(v.signature::pg_catalog.regprocedure)
   FROM (VALUES
@@ -1322,6 +1364,7 @@ ON CONFLICT (signature) DO UPDATE SET writes = EXCLUDED.writes, body_md5 = EXCLU
 -- function (raise, rebind and decide read the authors), and that owner need not be the role migrating. The functions
 -- created here start without the grants their predecessors had, so each such owner is granted EXECUTE by name; one that
 -- cannot be granted halts, since the next raise would fail.
+SELECT pg_temp.m1065_time_left();
 DO $$
 DECLARE
   g RECORD;
@@ -1408,3 +1451,6 @@ BEGIN
     END IF;
   END LOOP;
 END $$;
+
+-- For what the runner still does in this transaction: the tracking row (applyOne).
+SELECT pg_temp.m1065_time_left();

@@ -2,7 +2,8 @@
  * Wave 7 AAb (migration 1065): two promises 1065 makes about running it, replayed from the file in rolled-back
  * transactions.
  *  1. One limit of 15 s from its first lock to its end: a step that would pass it is cancelled, a step after it never
- *     starts, and the limit is asked before every lock and rewrite. Every table it rewrites is locked up front.
+ *     starts, and the limit is asked directly before every statement, so two waits never share one allowance. Every table
+ *     it rewrites is locked up front.
  *  2. Whoever owns a function that calls one of those it creates may execute that one, whoever runs the migration.
  */
 import { readFileSync } from 'node:fs';
@@ -33,6 +34,8 @@ async function rolledBack<T>(fn: (db: PoolClient) => Promise<T>): Promise<T> {
   }
 }
 
+const CALL = 'SELECT pg_temp.m1065_time_left();';
+
 describe('1: the one limit on the whole migration', () => {
   const LIMIT = between("SELECT pg_catalog.set_config('isaflow.m1065_start'", 'LOCK TABLE public.users');
   /** 1065's own limit block, as if its first lock was `ago` seconds back, then `next`, in one simple query as the runner sends it. */
@@ -50,12 +53,37 @@ describe('1: the one limit on the whole migration', () => {
   });
 
   const code = FILE.slice(FILE.indexOf('LOCK TABLE public.users')).replace(/^\s*--.*\n/gm, '');
+  /** Every top-level statement from the first call on, its dollar-quoted bodies and comments taken out. */
+  const statements = FILE.slice(FILE.indexOf(CALL)).replace(/\$(\w*)\$[\s\S]*?\$\1\$/g, '$body$').replace(/--.*$/gm, '')
+    .split(';').map((x) => `${x.trim().replace(/\s+/g, ' ')};`).filter((x) => x !== ';' && !x.startsWith('SET LOCAL check_function_bodies'));
 
-  it('is asked before every lock and rewrite', () => {
-    const steps = [...code.matchAll(/^(ALTER TABLE public\.(?!users )|LOCK TABLE public\.company_users|CREATE TRIGGER )/gm)];
-    expect(steps).toHaveLength(20);
-    for (const step of steps) expect(code.slice(0, step.index)).toMatch(/SELECT pg_temp\.m1065_time_left\(\);\n$/);
+  it('is asked directly before every statement, and once more for the row the runner writes after the file', () => {
+    const steps = statements.flatMap((x, i) => (x === CALL ? [] : [{ x: x.slice(0, 90), asked: statements[i - 1] === CALL }]));
+    expect(steps.filter((s) => !s.asked)).toEqual([]);
+    expect(steps).toHaveLength(65);
+    expect(statements.at(-1)).toBe(CALL);
   });
+
+  it('counts a wait for the trigger and a later wait for the definer registry together', async () => {
+    // The file from its trigger to its registry rows, 11 s after the first lock: 4 s are left. Two other sessions hold
+    // tax_directives for 2 s and the registry for 5 s: each wait alone fits in 4 s, together they do not.
+    const tail = between('CREATE TRIGGER trg_tax_directive_decider_guard', '-- Whoever owns a function that calls one of these');
+    const hold = async (table: string, seconds: number) => {
+      const db = await pool.connect();
+      await db.query('BEGIN');
+      await db.query(`LOCK TABLE public.${table} IN SHARE MODE`);
+      return db.query('SELECT pg_sleep($1)', [seconds]).then(() => db.query('ROLLBACK')).finally(() => db.release());
+    };
+    const holders = [hold('tax_directives', 2), hold('app_definer_reviews', 5)];
+    await new Promise((resolve) => { setTimeout(resolve, 300); });
+    const started = Date.now();
+    const result = await after(11, `${CALL}\nDROP TRIGGER trg_tax_directive_decider_guard ON public.tax_directives;\n${tail}`);
+    const seconds = (Date.now() - started) / 1000;
+    await Promise.all(holders);
+    expect(result).toBe('57014');
+    expect(seconds).toBeGreaterThan(3.5);
+    expect(seconds).toBeLessThan(4.6);
+  }, 20_000);
 
   it('locks up front every table it rewrites, users first and the rest in one order', () => {
     const locked = [...code.slice(0, code.indexOf(';')).matchAll(/public\.(\w+)/g)].map((m) => m[1]!);
@@ -67,7 +95,7 @@ describe('1: the one limit on the whole migration', () => {
 });
 
 describe('2: the owners of the callers', () => {
-  const OWNERS = between('-- Whoever owns a function that calls one of these', 'SELECT pg_temp.m1065_time_left();');
+  const OWNERS = between('-- Whoever owns a function that calls one of these', '-- The closing halts').replaceAll(CALL, '');
   const AUTHORS = ['approval_document_authors(uuid,text,uuid)', 'approval_document_authors_pre_payroll_951(uuid,text,uuid)',
     'approval_supplier_payment_authors(uuid,uuid)'];
 

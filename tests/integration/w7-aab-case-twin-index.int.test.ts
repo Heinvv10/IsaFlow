@@ -29,7 +29,7 @@ const SECTION = (() => {
   const start = text.indexOf('-- BEGIN case-twin index');
   const end = text.indexOf('-- END case-twin index');
   if (start < 0 || end < 0) throw new Error('1065 no longer marks its case-twin index section');
-  return text.slice(start, end);
+  return text.slice(start, end).replaceAll('SELECT pg_temp.m1065_time_left();\n', ''); // the file's own time limit, declared outside the section
 })();
 
 /** A company with one member `id` (and a users row for its upper-case spelling), in a rolled-back transaction. */
