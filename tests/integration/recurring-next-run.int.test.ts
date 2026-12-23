@@ -1,12 +1,15 @@
 /**
  * #2031 on PostgreSQL: the due check and the document dates are the South African day, a template that is not due yet
- * is refused, and two runs of an overdue template make one document.
+ * is refused, two runs of an overdue template make one document, and the anchor day (migration 1071) brings a schedule
+ * back after a short month.
  */
 import { afterAll, afterEach, beforeAll, expect, it, vi } from 'vitest';
 import { Pool, type PoolClient } from 'pg';
 import { als } from '../../src/lib/als';
 import { todayInSast } from '../../src/lib/saDateParser';
-import { executeRecurring } from '../../src/modules/accounting/services/core/recurringTransactionService';
+import {
+  createRecurringTemplate, executeRecurring, updateRecurringTemplate,
+} from '../../src/modules/accounting/services/core/recurringTransactionService';
 import { RecurringTemplateNotDueError } from '../../src/modules/accounting/services/core/recurringTransactionErrors';
 import { ensureDocumentNumbers } from '../../src/modules/accounting/services/core/companySettingsService';
 import { assertDisposable } from './mfa-impersonation-postgres.helpers';
@@ -50,8 +53,9 @@ async function seedTemplate(name: string, entityType: 'customer_invoice' | 'supp
 
 async function schedule(id: string) {
   const r = await pool.query(
-    'SELECT last_run_date::text AS last, next_run_date::text AS next FROM recurring_transaction_templates WHERE id=$1', [id]);
-  return r.rows[0] as { last: string | null; next: string };
+    'SELECT last_run_date::text AS last, next_run_date::text AS next, anchor_day AS anchor FROM recurring_transaction_templates WHERE id=$1',
+    [id]);
+  return r.rows[0] as { last: string | null; next: string; anchor: number | null };
 }
 
 async function invoiceDates(table: 'customer_invoices' | 'supplier_invoices', note: string): Promise<string[]> {
@@ -101,7 +105,7 @@ it.each([
   await inTx(() => executeRecurring(company, id, user));
 
   expect.soft(await invoiceDates(table, `SAST ${entityType}`)).toEqual(['2031-03-01']);
-  expect(await schedule(id)).toEqual({ last: '2031-03-01', next: '2031-04-01' });
+  expect(await schedule(id)).toEqual({ last: '2031-03-01', next: '2031-04-01', anchor: 1 });
 });
 
 it('refuses a template whose date is still ahead: nothing is made and no period is skipped', async () => {
@@ -111,7 +115,7 @@ it('refuses a template whose date is still ahead: nothing is made and no period 
   await expect(inTx(() => executeRecurring(company, id, user))).rejects.toBeInstanceOf(RecurringTemplateNotDueError);
 
   expect.soft(await invoiceDates('customer_invoices', 'Not due yet')).toEqual([]);
-  expect(await schedule(id)).toEqual({ last: null, next: ahead });
+  expect(await schedule(id)).toEqual({ last: null, next: ahead, anchor: null });
 });
 
 it('two runs at once of a template months overdue make one document', async () => {
@@ -138,4 +142,54 @@ it('two runs at once of a template months overdue make one document', async () =
   expect.soft(await invoiceDates('customer_invoices', 'Overdue race')).toHaveLength(1);
   const after = await schedule(id);
   expect(after.next > todayInSast()).toBe(true);
+});
+
+/** A run on the day the template falls due, at noon in South Africa. */
+async function runOnDueDay(id: string) {
+  vi.useFakeTimers({ toFake: ['Date'] });
+  vi.setSystemTime(new Date(`${(await schedule(id)).next}T10:00:00Z`));
+  await inTx(() => executeRecurring(company, id, user));
+  return schedule(id);
+}
+
+const input = (nextRunDate: string) => ({
+  name: 'Anchored', entityType: 'customer_invoice' as const, frequency: 'monthly' as const, nextRunDate,
+  templateData: { clientId: customer, subtotal: 100, vatAmount: 15, totalAmount: 115 },
+});
+
+it('stores the chosen day on create and when the date changes, and keeps it when the date does not', async () => {
+  const { id } = await inTx(() => createRecurringTemplate(company, user, input('2032-01-31')));
+  expect.soft(await schedule(id)).toMatchObject({ next: '2032-01-31', anchor: 31 });
+
+  expect.soft((await runOnDueDay(id)).next).toBe('2032-02-29');
+  // The edit form sends every field back, the clamped date with it: the anchor stays 31.
+  await inTx(() => updateRecurringTemplate(company, id, { name: 'Renamed', nextRunDate: '2032-02-29' }, user));
+  expect.soft(await schedule(id)).toMatchObject({ next: '2032-02-29', anchor: 31 });
+  await inTx(() => updateRecurringTemplate(company, id, { isActive: true }, user));
+  expect.soft(await schedule(id)).toMatchObject({ anchor: 31 });
+  expect.soft((await runOnDueDay(id)).next).toBe('2032-03-31');
+
+  await inTx(() => updateRecurringTemplate(company, id, { nextRunDate: '2032-04-29' }, user));
+  expect(await schedule(id)).toMatchObject({ next: '2032-04-29', anchor: 29 });
+});
+
+it('a row with no anchor day keeps its own day, and gains one at its first run', async () => {
+  const id = await seedTemplate('No anchor', 'customer_invoice', '2032-01-28');
+  expect.soft(await runOnDueDay(id)).toMatchObject({ next: '2032-02-28', anchor: 28 });
+  expect(await runOnDueDay(id)).toMatchObject({ next: '2032-03-28', anchor: 28 });
+});
+
+it('a date written by the previous release wins over the anchor left behind', async () => {
+  const { id } = await inTx(() => createRecurringTemplate(company, user, input('2032-05-31')));
+  // What the old code does after a run: next_run_date only.
+  await pool.query("UPDATE recurring_transaction_templates SET next_run_date='2032-06-23' WHERE id=$1", [id]);
+  expect(await runOnDueDay(id)).toMatchObject({ next: '2032-07-23', anchor: 23 });
+});
+
+it('refuses an anchor day outside 1 to 31', async () => {
+  const id = await seedTemplate('Bad anchor', 'customer_invoice', '2032-01-28');
+  for (const day of [0, 32]) {
+    await expect(pool.query('UPDATE recurring_transaction_templates SET anchor_day=$2 WHERE id=$1', [id, day]))
+      .rejects.toMatchObject({ code: '23514' });
+  }
 });
