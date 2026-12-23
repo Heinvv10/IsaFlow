@@ -91,8 +91,8 @@ describe('an untouched line beside any edit', () => {
     expect(await bill(await createRow([units(1)], { stored: two() }))).toEqual({ subtotal: 1000, tax: 0, total: 1000 });
     const changed = await createRow([units(1.004), units(3, 'exempt')], { stored: two() });
     expect(changed.line_items).toEqual([STANDARD, { ...units(3, 'exempt'), amount: 3000, taxAmount: 0, taxRate: 0 }]);
-    await expect(createRow([units(1.004), units(3)], { stored: two() })).rejects.toThrow('Line 2: pick the VAT type (standard, zero_rated or exempt).');
-    await expect(createRow([units(3), units(1.004)], { stored: two() })).rejects.toThrow('Line 1: pick the VAT type (standard, zero_rated or exempt).');
+    await expect(createRow([units(1.004), units(3)], { stored: two() })).rejects.toThrow('Line 2: pick the VAT type (vatType: standard, zero_rated or exempt).');
+    await expect(createRow([units(3), units(1.004)], { stored: two() })).rejects.toThrow('Line 1: pick the VAT type (vatType: standard, zero_rated or exempt).');
   });
 
   it.each([

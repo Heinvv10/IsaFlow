@@ -134,7 +134,7 @@ describeIfDisposable('a recurring template line saved with more than 2 decimals'
       for (const [sent, n] of [[lineItems, 1], [[...lineItems].reverse(), lineItems[1] === fee ? 2 : lineItems.length]] as const) {
         const r = await call('PUT', await versioned({ id, amountsAre: 'exclusive', lineItems: sent }));
         expect([r.state.statusCode, (r.state.body as { error: { message: string } }).error.message])
-          .toEqual([400, `Line ${n}: pick the VAT type (standard, zero_rated or exempt).`]);
+          .toEqual([400, `Line ${n}: pick the VAT type (vatType: standard, zero_rated or exempt).`]);
       }
     }
     expect(await lineText(id)).toBe(before);

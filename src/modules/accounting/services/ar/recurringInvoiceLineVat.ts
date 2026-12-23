@@ -145,8 +145,11 @@ export async function priceRecurringLines(companyId: string, args: {
   // A line sent with no type that is not exactly one stored line of a typed template is asked for its type, before a keep
   // too. (Not registered for VAT: no type is needed. noVat has its own refusal below.)
   const untyped = args.noVat === true ? -1 : (edit?.types.indexOf(null) ?? -1);
-  if (untyped >= 0 && (await invoiceVatParties(companyId, args.clientId)).registered) {
-    throw new InvoiceLineVatRefusal(`Line ${shownPosition(sent[untyped]!.lineNo, untyped + 1)}: pick the VAT type (standard, zero_rated or exempt).`);
+  // The company's VAT registration is read ONCE per save: the check below, the refusals after it and the pricing all use
+  // this read, so a registration that changes in between cannot let an untyped line through the check and then price it.
+  const parties = await invoiceVatParties(companyId, args.clientId);
+  if (untyped >= 0 && parties.registered) {
+    throw new InvoiceLineVatRefusal(`Line ${shownPosition(sent[untyped]!.lineNo, untyped + 1)}: pick the VAT type (vatType: standard, zero_rated or exempt).`);
   }
   // A line left as it was saved is not judged again; any other is held to the invoice line's rules (see the header).
   const judged = lines.flatMap((l, i) => (edit?.left[i] ? [] : [{ description: l.description, quantity: l.quantity, unitPrice: l.unitPrice, lineNo: shownPosition(sent[i]!.lineNo, i + 1) }]));
@@ -166,7 +169,7 @@ export async function priceRecurringLines(companyId: string, args: {
       subtotal: Number(stored.subtotal), tax: Number(stored.tax_amount), total: Number(stored.total_amount), taxRate: storedRate, amountsAre: storedMode,
     };
   }
-  const { registered } = await invoiceVatParties(companyId, args.clientId);
+  const { registered } = parties;
   // A NO-VAT template (saved untyped while the company was not registered) of a company registered since: what it was
   // saved as is "no VAT", not a type, so a changed edit must name each line's vatType. Filling one in, from the stored 0%
   // line or from a header taxRate (0 from a page that read the company as not registered), would bill VAT-free what the
@@ -185,7 +188,7 @@ export async function priceRecurringLines(companyId: string, args: {
   const pricedLines = registered && headerRate === undefined
     ? lines.map((l, i) => ({ ...l, vatType: l.vatType ?? edit?.types[i] })) : lines;
   const priced = await priceQuoteLines(companyId, {
-    clientId: args.clientId, quoteDate: args.date, lines: pricedLines.map((l) => ({ ...l, ...billedLine(l) })), amountsAre, document: 'recurring invoice',
+    clientId: args.clientId, quoteDate: args.date, lines: pricedLines.map((l) => ({ ...l, ...billedLine(l) })), amountsAre, document: 'recurring invoice', parties,
   });
   const written = priced.lines.map((p, i) => {
     const vat = p.vatType ? { vatType: p.vatType, amount: p.amount, taxAmount: p.taxAmount ?? 0, taxRate: p.taxRate } : {};

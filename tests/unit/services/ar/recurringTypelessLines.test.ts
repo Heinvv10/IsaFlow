@@ -5,10 +5,15 @@
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-const db = vi.hoisted(() => ({ registered: true }));
+const db = vi.hoisted(() => ({ registered: true, reads: 0, flipAfterFirst: false }));
 vi.mock('@/lib/neon', () => ({
-  sql: vi.fn(async (strings: TemplateStringsArray) => (strings.join('?').includes('FROM companies co')
-    ? [{ vat_period: db.registered ? 'bi-monthly' : 'none', vat_system_type: db.registered ? 'invoice' : 'none', customer_vat: null }] : [])),
+  sql: vi.fn(async (strings: TemplateStringsArray) => {
+    if (!strings.join('?').includes('FROM companies co')) return [];
+    const registered = db.registered;
+    db.reads += 1;
+    if (db.flipAfterFirst) db.registered = !db.registered;
+    return [{ vat_period: registered ? 'bi-monthly' : 'none', vat_system_type: registered ? 'invoice' : 'none', customer_vat: null }];
+  }),
 }));
 vi.mock('@/lib/logger', () => ({ log: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() } }));
 vi.mock('@/modules/accounting/services/ar/invoiceLineCodingGuard', () => ({ assertLineAccountIds: vi.fn() }));
@@ -38,9 +43,9 @@ const save = (stored: Row, lines: readonly Line[], extra: { taxRate?: number } =
     (p) => ({ code: 'saved', subtotal: p.subtotal, tax: p.tax, kept: p.kept }),
     (e: Error & { code?: string }) => ({ code: e.code ?? e.name, line: e.message }),
   );
-const ask = (n: number): Answer => ({ code: 'INVOICE_LINE_VAT_REFUSED', line: `Line ${n}: pick the VAT type (standard, zero_rated or exempt).` });
+const ask = (n: number): Answer => ({ code: 'INVOICE_LINE_VAT_REFUSED', line: `Line ${n}: pick the VAT type (vatType: standard, zero_rated or exempt).` });
 
-beforeEach(() => { db.registered = true; });
+beforeEach(() => { db.registered = true; db.reads = 0; db.flipAfterFirst = false; });
 
 describe('a line sent with no VAT type', () => {
   const FEE = [line('Fee', 100, 'exempt')];
@@ -148,3 +153,22 @@ describe('the order the lines are sent in', () => {
     for (const what of ['kept', 'priced', 'asked', 'refused']) expect(seen[what] ?? 0, JSON.stringify(seen)).toBeGreaterThan(10);
   });
 });
+
+describe('the VAT registration is read once per save', () => {
+  const stored = () => typedRow([line('Fee', 100, 'exempt')]);
+  const untyped = [line('Fee', 100), line('New', 50)];
+
+  it('a registration that changes after the first read cannot let an untyped line through the check and then price it', async () => {
+    db.registered = false;
+    db.flipAfterFirst = true;
+    expect(await save(stored(), untyped)).toEqual({ code: 'saved', subtotal: 150, tax: 0, kept: false });
+    expect(db.reads).toBe(1);
+  });
+
+  it('read as registered the first time, the line is asked for and nothing is read again', async () => {
+    db.flipAfterFirst = true;
+    expect(await save(stored(), untyped)).toEqual(ask(2));
+    expect(db.reads).toBe(1);
+  });
+});
+
