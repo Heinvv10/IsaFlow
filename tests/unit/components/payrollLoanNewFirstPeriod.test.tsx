@@ -19,6 +19,7 @@ describe('New payroll loan first deduction default', () => {
     ['23 Dec', new Date(2026, 11, 23), 'Jan', 2027],
     ['31 Dec', new Date(2026, 11, 31, 23, 59), 'Jan', 2027],
     ['30 Nov', new Date(2026, 10, 30), 'Dec', 2026],
+    ['31 Jan', new Date(2026, 0, 31), 'Feb', 2026],
   ])('on %s 2026', async (_label, today, month, year) => {
     vi.useFakeTimers({ toFake: ['Date'] });
     vi.setSystemTime(today);
