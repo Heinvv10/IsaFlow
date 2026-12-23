@@ -6,6 +6,7 @@
 import { sql } from '@/lib/neon';
 import { fmtDate } from '@/lib/fmtDate';
 import { log } from '@/lib/logger';
+import { todayInSast } from '@/lib/saDateParser';
 import type { DbRow } from '@/types/db';
 import { RecurringTemplateNotDueError, RecurringTemplateNotFoundError } from './recurringTransactionErrors';
 import { lockRecurringTransactionTemplate } from './recurringTemplateLock';
@@ -18,7 +19,9 @@ import {
 } from './recurringTransactionInvoices';
 import type { JournalLineInput } from '../../types/gl.types';
 import { isHeaderAccountRefusal } from '../gl/headerAccountGuard';
+import { assertRunDay, nextRun, runDayFor } from './recurringTemplateSchedule';
 
+export { calculateNextRunDate } from './recurringTemplateSchedule';
 
 export interface RecurringTemplate {
   id: string;
@@ -29,6 +32,8 @@ export interface RecurringTemplate {
   frequency: 'daily' | 'weekly' | 'monthly' | 'quarterly' | 'annually';
   nextRunDate: string | null;
   lastRunDate: string | null;
+  /** The day of the month runs use (31 while nextRunDate reads 28 February); null for daily and weekly. */
+  runDay: number | null;
   isActive: boolean;
   autoPost: boolean;
   createdBy: string;
@@ -41,6 +46,8 @@ export interface TemplateInput {
   templateData: Record<string, unknown>;
   frequency: 'daily' | 'weekly' | 'monthly' | 'quarterly' | 'annually';
   nextRunDate?: string | null;
+  /** A day of the month chosen on purpose (runDayChoices of the next run date). */
+  anchorDay?: number | null;
   isActive?: boolean;
   autoPost?: boolean;
 }
@@ -63,23 +70,13 @@ function mapRow(row: DbRow): RecurringTemplate {
     frequency: String(row.frequency) as RecurringTemplate['frequency'],
     nextRunDate: row.next_run_date ? String(row.next_run_date) : null,
     lastRunDate: row.last_run_date ? String(row.last_run_date) : null,
+    runDay: runDayFor(row.next_run_date ? fmtDate(row.next_run_date) : null, String(row.frequency),
+      row.anchor_day == null ? null : Number(row.anchor_day)),
     isActive: Boolean(row.is_active),
     autoPost: Boolean(row.auto_post),
     createdBy: String(row.created_by),
     createdAt: String(row.created_at),
   };
-}
-
-export function calculateNextRunDate(currentDate: Date, frequency: string): Date {
-  const d = new Date(currentDate);
-  switch (frequency) {
-    case 'daily':     d.setDate(d.getDate() + 1); break;
-    case 'weekly':    d.setDate(d.getDate() + 7); break;
-    case 'monthly':   d.setMonth(d.getMonth() + 1); break;
-    case 'quarterly': d.setMonth(d.getMonth() + 3); break;
-    case 'annually':  d.setFullYear(d.getFullYear() + 1); break;
-  }
-  return d;
 }
 
 export async function getRecurringTemplates(companyId: string): Promise<RecurringTemplate[]> {
@@ -96,14 +93,17 @@ export async function createRecurringTemplate(
   userId: string,
   input: TemplateInput,
 ): Promise<RecurringTemplate> {
+  if (input.anchorDay != null) assertRunDay(input.nextRunDate, input.frequency, input.anchorDay);
   const rows = (await sql`
     INSERT INTO recurring_transaction_templates
-      (company_id, name, entity_type, template_data, frequency, next_run_date, is_active, auto_post, created_by,
-       content_authors)
+      (company_id, name, entity_type, template_data, frequency, next_run_date, anchor_day, is_active, auto_post,
+       created_by, content_authors)
     VALUES (
       ${companyId}, ${input.name}, ${input.entityType},
       ${JSON.stringify(input.templateData)}::JSONB,
       ${input.frequency}, ${input.nextRunDate ?? null},
+      CASE WHEN ${input.frequency}::TEXT IN ('monthly', 'quarterly', 'annually')
+        THEN COALESCE(${input.anchorDay ?? null}::SMALLINT, EXTRACT(DAY FROM ${input.nextRunDate ?? null}::DATE)::SMALLINT) END,
       ${input.isActive ?? true}, ${input.autoPost ?? false}, ${userId}, ARRAY[${userId}::UUID]
     )
     RETURNING *
@@ -124,6 +124,14 @@ export async function updateRecurringTemplate(
   editedBy: string,
 ): Promise<RecurringTemplate> {
   const data = updates.templateData ? JSON.stringify(updates.templateData) : null;
+  if (updates.anchorDay != null) {
+    const stored = (await sql`
+      SELECT next_run_date::TEXT AS date, frequency FROM recurring_transaction_templates
+      WHERE id = ${id}::UUID AND company_id = ${companyId} FOR UPDATE
+    `) as DbRow[];
+    if (!stored[0]) throw new Error('Template not found');
+    assertRunDay(updates.nextRunDate ?? (stored[0].date as string | null), updates.frequency ?? String(stored[0].frequency), updates.anchorDay);
+  }
   const rows = (await sql`
     UPDATE recurring_transaction_templates SET
       content_authors = CASE WHEN (${data}::JSONB IS NOT NULL AND template_data IS DISTINCT FROM ${data}::JSONB)
@@ -133,6 +141,14 @@ export async function updateRecurringTemplate(
       name          = COALESCE(${updates.name ?? null}, name),
       frequency     = COALESCE(${updates.frequency ?? null}, frequency),
       next_run_date = COALESCE(${updates.nextRunDate ?? null}::DATE, next_run_date),
+      -- Only a month-based template keeps a day: a day left on a weekly one would come back unseen. A chosen day wins.
+      -- Otherwise only a CHANGED date (the edit form sends a clamped date back unchanged, which must not become the
+      -- anchor), and a template with no day takes its date's.
+      anchor_day    = CASE WHEN COALESCE(${updates.frequency ?? null}::TEXT, frequency) IN ('monthly', 'quarterly', 'annually')
+        THEN COALESCE(${updates.anchorDay ?? null}::SMALLINT,
+          CASE WHEN COALESCE(${updates.nextRunDate ?? null}::DATE, next_run_date) IS DISTINCT FROM next_run_date
+          THEN EXTRACT(DAY FROM ${updates.nextRunDate ?? null}::DATE)::SMALLINT ELSE anchor_day END,
+          EXTRACT(DAY FROM next_run_date)::SMALLINT) END,
       is_active     = COALESCE(${updates.isActive ?? null}, is_active),
       auto_post     = COALESCE(${updates.autoPost ?? null}, auto_post),
       template_data = COALESCE(${data}::JSONB, template_data)
@@ -170,7 +186,9 @@ export async function executeRecurring(
   templateId: string,
   userId: string,
 ): Promise<{ entityType: string; entityId: string; posted: boolean; heldForApproval: string[]; warnings?: string[] }> {
-  const row = await lockRecurringTransactionTemplate(companyId, templateId);
+  // The South African day, for the due check and every date this run writes: not UTC's, nor the database's.
+  const today = todayInSast();
+  const row = await lockRecurringTransactionTemplate(companyId, templateId, today);
   if (!row) throw new RecurringTemplateNotFoundError(templateId);
   // THE SCHEDULE IS THE IDEMPOTENCY KEY. Without this check `executeRecurring`
   // ran whenever it was called: it advanced next_run_date at the end but never
@@ -210,7 +228,7 @@ export async function executeRecurring(
     const approval = await newManualJournalGate(companyId, lines);
     const held = template.autoPost && approval.held;
     const je = await createJournalEntry(companyId, {
-      entryDate: new Date().toISOString().split('T')[0]!,
+      entryDate: today,
       description: data.description || template.name,
       source: 'auto_recurring',
       lines,
@@ -230,21 +248,21 @@ export async function executeRecurring(
       posted = true;
     }
   } else if (template.entityType === 'customer_invoice') {
-    const minted = await afterFirstWrite(() => mintRecurringCustomerInvoice(companyId, template, userId));
+    const minted = await afterFirstWrite(() => mintRecurringCustomerInvoice(companyId, template, userId, today));
     ({ entityId, posted } = minted);
     warnings = minted.warnings ?? []; // #1656: left a draft without Customers & AR Approve
   } else {
-    const minted = await afterFirstWrite(() => mintRecurringSupplierInvoice(companyId, template, userId));
+    const minted = await afterFirstWrite(() => mintRecurringSupplierInvoice(companyId, template, userId, today));
     ({ entityId, posted } = minted);
     warnings = minted.warnings ?? []; // P5-2: over budget (warn), or left a draft over budget (block)
   }
 
-  // Advance schedule
-  const now = new Date();
-  const nextDate = calculateNextRunDate(now, template.frequency).toISOString().split('T')[0]!;
+  // Advance from the date the template was due on, not from the day it was run, so it keeps its place in the month.
+  const next = nextRun(fmtDate(row.next_run_date) || today, template.frequency, today,
+    row.anchor_day == null ? null : Number(row.anchor_day));
   await sql`
     UPDATE recurring_transaction_templates
-    SET last_run_date = CURRENT_DATE, next_run_date = ${nextDate}::DATE
+    SET last_run_date = ${today}::DATE, next_run_date = ${next.nextRunDate}::DATE, anchor_day = ${next.anchorDay}::SMALLINT
     WHERE id = ${templateId}::UUID AND company_id = ${companyId}
   `;
 

@@ -29,13 +29,27 @@ function daysInMonth(year: number, month: number): number {
  *    at the first clamp and a month-end template slides permanently onto the
  *    28th.
  *
- * The stickiness is an inference, and it has one knowable cost: the table
- * stores no anchor day, so a template deliberately scheduled on the 28th in a
- * NON-leap February is indistinguishable from one clamped there from the 30th
- * or 31st, and both advance to 31 March. Month-end is the accounting
- * convention for a monthly accrual, so that is the side to be wrong on; giving
- * a template its own anchor day needs a column and a migration.
+ * The stickiness is an inference, and it has one knowable cost: a schedule with
+ * no stored anchor day, deliberately on the 28th in a NON-leap February, is
+ * indistinguishable from one clamped there from the 30th or 31st, and both
+ * advance to 31 March. Month-end is the accounting convention for a monthly
+ * accrual, so that is the side to be wrong on.
+ *
+ * A caller that does store an anchor day (recurring transaction templates,
+ * migration 1071; recurring invoices and journals do not yet, #1108) passes it
+ * as `anchorDay`: the result is then that day, clamped, and month end is not
+ * sticky.
  */
+/**
+ * The day of the month a schedule is meant to run on, read with its next run date `dateStr`. The stored anchor counts
+ * only while the date agrees with it: that day, or the month end it was clamped to. Otherwise the date was written by
+ * something that does not keep the anchor (an earlier release, a hand edit), and the date's own day wins.
+ */
+export function anchorDayFor(dateStr: string, storedAnchor: number | null): number {
+  const [year, month, day] = dateStr.split('-').map(Number) as [number, number, number];
+  return storedAnchor !== null && Math.min(storedAnchor, daysInMonth(year, month)) === day ? storedAnchor : day;
+}
+
 /**
  * How far one interval of each supported frequency moves the date, in months.
  *
@@ -50,7 +64,7 @@ const MONTHS_PER_INTERVAL = new Map<string, number>([
   ['annually', 12],
 ]);
 
-export function advanceDate(dateStr: string, frequency: string): string {
+export function advanceDate(dateStr: string, frequency: string, anchorDay?: number): string {
   const [year, month, day] = dateStr.split('-').map(Number) as [number, number, number];
 
   if (frequency === 'weekly') {
@@ -78,7 +92,8 @@ export function advanceDate(dateStr: string, frequency: string): string {
   const lastDayOfTarget = daysInMonth(targetYear, targetMonth);
 
   const atMonthEnd = day === daysInMonth(year, month);
-  const targetDay = atMonthEnd ? lastDayOfTarget : Math.min(day, lastDayOfTarget);
+  const wanted = anchorDay ?? (atMonthEnd ? lastDayOfTarget : day);
+  const targetDay = Math.min(wanted, lastDayOfTarget);
 
   return `${targetYear}-${String(targetMonth).padStart(2, '0')}-${String(targetDay).padStart(2, '0')}`;
 }

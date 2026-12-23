@@ -55,6 +55,8 @@ export class RecurringTemplateLockTimeoutError extends Error {
 export async function lockRecurringTransactionTemplate(
   companyId: string,
   templateId: string,
+  /** The South African day (YYYY-MM-DD). Not CURRENT_DATE, which is the database session's. */
+  today: string,
 ): Promise<DbRow | null> {
   const client = als.getStore()?.client;
   if (!client) {
@@ -69,7 +71,7 @@ export async function lockRecurringTransactionTemplate(
   await client.query("SET LOCAL lock_timeout = '5s'");
   try {
     const rows = (await sql`
-      SELECT *, (next_run_date IS NULL OR next_run_date <= CURRENT_DATE) AS is_due
+      SELECT *, (next_run_date IS NULL OR next_run_date <= ${today}::DATE) AS is_due
       FROM recurring_transaction_templates
       WHERE id = ${templateId}::UUID AND company_id = ${companyId} AND is_active = true
       FOR UPDATE

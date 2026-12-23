@@ -23,6 +23,7 @@ import {
   updateRecurringTemplate,
   deleteRecurringTemplate,
 } from '@/modules/accounting/services/core/recurringTransactionService';
+import { RecurringRunDayError } from '@/modules/accounting/services/core/recurringTemplateSchedule';
 
 /**
  * #1656: an autoPost template posts what it holds on every run: a journal (Chart of Accounts Approve), a customer invoice
@@ -39,6 +40,8 @@ import {
 const FlagFields = z.object({
   entityType: z.enum(['journal_entry', 'customer_invoice', 'supplier_invoice']).optional(),
   autoPost: z.boolean().nullable().optional(),
+  // A chosen day of the month, stored as anchor_day.
+  anchorDay: z.number().int().min(1).max(31).nullable().optional(),
 }).passthrough();
 
 const AUTO_POST_WHAT: Readonly<Record<string, string>> = { journal_entry: 'journals', customer_invoice: 'customer invoices', supplier_invoice: 'supplier invoices' };
@@ -79,17 +82,18 @@ async function handler(req: AuthenticatedNextApiRequest, res: NextApiResponse) {
   if (req.method === 'POST' || req.method === 'PUT') {
     const flags = FlagFields.safeParse(req.body ?? {});
     if (!flags.success) {
-      return apiResponse.badRequest(res, 'entityType must be journal_entry, customer_invoice or supplier_invoice, and autoPost true or false');
+      return apiResponse.badRequest(res, 'entityType must be journal_entry, customer_invoice or supplier_invoice, autoPost true or false, and anchorDay 1 to 31');
     }
   }
 
   if (req.method === 'POST') {
-    const { name, entityType, templateData, frequency, nextRunDate, isActive, autoPost } = req.body as {
+    const { name, entityType, templateData, frequency, nextRunDate, anchorDay, isActive, autoPost } = req.body as {
       name?: string;
       entityType?: string;
       templateData?: Record<string, unknown>;
       frequency?: string;
       nextRunDate?: string;
+      anchorDay?: number | null;
       isActive?: boolean;
       autoPost?: boolean;
     };
@@ -106,12 +110,14 @@ async function handler(req: AuthenticatedNextApiRequest, res: NextApiResponse) {
         templateData,
         frequency: frequency as Parameters<typeof createRecurringTemplate>[2]['frequency'],
         nextRunDate,
+        anchorDay,
         isActive,
         autoPost,
       });
       return apiResponse.success(res, item);
     } catch (err) {
       if (respondIfLockTimeout(res, err)) return;
+      if (err instanceof RecurringRunDayError) return apiResponse.badRequest(res, err.message);
       log.error('Recurring template create failed', { error: err }, 'recurring-api');
       return apiResponse.badRequestFromError(res, err, 'Create failed');
     }
@@ -137,6 +143,7 @@ async function handler(req: AuthenticatedNextApiRequest, res: NextApiResponse) {
       return apiResponse.success(res, item);
     } catch (err) {
       if (respondIfLockTimeout(res, err)) return;
+      if (err instanceof RecurringRunDayError) return apiResponse.badRequest(res, err.message);
       log.error('Recurring template update failed', { error: err }, 'recurring-api');
       return apiResponse.badRequestFromError(res, err, 'Update failed');
     }

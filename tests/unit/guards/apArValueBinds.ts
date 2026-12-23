@@ -72,8 +72,8 @@ export const AP_AR_VALUE_BINDS: Readonly<Record<string, Readonly<Record<number, 
     108: "${userId}",
   },
   "src/modules/accounting/services/core/recurringTransactionInvoices.ts": {
-    95: "${userId}",
-    233: "${userId},",
+    96: "${userId}",
+    235: "${userId},",
   },
   "src/modules/accounting/services/core/sageSupplierInvoiceImportService.ts": {
     160: "${rowVatNotStated ? SAGE_VAT_NOT_STATED_NOTE : null}, ${userId},",
