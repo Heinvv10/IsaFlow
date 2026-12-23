@@ -2,7 +2,8 @@
  * The draft run's banner of FibreFlow hours that were held (#1662, plan ruling 6; GET /api/payroll/runs/[id]/external-hours):
  * each worker by name and payroll code, with why none of their hours were sent or which lines were not, so payroll enters
  * them by hand or fixes the cause and FibreFlow locks the week again. It also says how many written lines assumed the company
- * schedule for shift or flexible staff, so payroll checks them. Nothing renders when there is neither.
+ * schedule for shift or flexible staff, and names the permanent staff taken as full-time for want of weekly hours, so payroll
+ * checks them. Nothing renders when there is none of these.
  */
 import { useCallback, useEffect, useState } from 'react';
 import { AlertTriangle } from 'lucide-react';
@@ -21,6 +22,8 @@ interface HeldWorker {
   periodEnd: string;
 }
 
+interface FullTimeAssumed { workerRef: string; workerName: string; payrollCode: string | null; lines: number }
+
 const TYPE_LABEL: Record<string, string> = {
   ordinary: 'ordinary time', overtime: 'overtime', sunday: 'Sunday work', public_holiday: 'public holiday work',
   public_holiday_off: 'public holiday not worked',
@@ -31,13 +34,15 @@ export function ExternalHoursBanner({ runId }: { runId: string }) {
   const [held, setHeld] = useState<HeldWorker[]>([]);
   const [error, setError] = useState('');
   const [assumed, setAssumed] = useState({ workers: 0, lines: 0 });
+  const [fullTime, setFullTime] = useState<FullTimeAssumed[]>([]);
 
   const load = useCallback(async () => {
     try {
       const data = (await apiJson(`/api/payroll/runs/${runId}/external-hours`, undefined, 'Could not load the FibreFlow hours held back')) as
-        { held?: HeldWorker[]; onCompanySchedule?: { workers: number; lines: number } };
+        { held?: HeldWorker[]; onCompanySchedule?: { workers: number; lines: number }; assumedFullTime?: FullTimeAssumed[] };
       setHeld(Array.isArray(data?.held) ? data.held : []);
       setAssumed(data?.onCompanySchedule ?? { workers: 0, lines: 0 });
+      setFullTime(Array.isArray(data?.assumedFullTime) ? data.assumedFullTime : []);
       setError('');
     } catch (err) {
       setError(apiErrorMessage(err, 'Could not load the FibreFlow hours held back'));
@@ -51,8 +56,17 @@ export function ExternalHoursBanner({ runId }: { runId: string }) {
       {' '}on the run {assumed.lines === 1 ? 'rests' : 'rest'} on the company schedule (Monday to Friday). Check {assumed.lines === 1 ? 'it' : 'them'} before approving.
     </p>
   );
-  if (held.length === 0 && !error && !schedule) return null;
-  if (held.length === 0 && !error) return <section aria-label="FibreFlow hours to check" className="rounded-lg border border-amber-500/40 bg-amber-500/5 p-4">{schedule}</section>;
+  const fullTimeNote = fullTime.length > 0 && (
+    <p className="text-sm text-[var(--ff-text-secondary)]">
+      {fullTime.length} permanent staff without weekly hours {fullTime.length === 1 ? 'is' : 'are'} treated as full-time:{' '}
+      {fullTime.map((w) => `${w.workerName}${w.payrollCode ? ` (${w.payrollCode})` : ''}, ${w.lines === 1 ? '1 line' : `${w.lines} lines`}`).join('; ')}.
+      {' '}Check before approving.
+    </p>
+  );
+  if (held.length === 0 && !error) {
+    if (!schedule && !fullTimeNote) return null;
+    return <section aria-label="FibreFlow hours to check" className="rounded-lg border border-amber-500/40 bg-amber-500/5 p-4 space-y-2">{schedule}{fullTimeNote}</section>;
+  }
   return (
     <section aria-label="FibreFlow hours held back" className="rounded-lg border border-amber-500/40 bg-amber-500/5 p-4 space-y-3">
       <h2 className="flex items-center gap-2 text-sm font-semibold text-[var(--ff-text-primary)]">
@@ -81,6 +95,7 @@ export function ExternalHoursBanner({ runId }: { runId: string }) {
         ))}
       </ul>
       {schedule}
+      {fullTimeNote}
       {error && <p role="alert" className="text-sm text-red-700 dark:text-red-400">{error}</p>}
     </section>
   );

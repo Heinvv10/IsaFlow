@@ -27,7 +27,7 @@ export const UNMAPPED_HOUR_TYPE_REASON: Readonly<Record<string, string>> = {
  * schedule, weekdays only (the owner's ruling of 23 Dec). Anything but 'yes' holds a line that needs it. Never inferred
  * from attendance.
  */
-export const ORDINARY_DAY_ANSWERS = ['yes', 'saturday', 'sunday', 'part_time', 'short_hours', 'contract_unknown', 'not_employed', 'unknown'] as const;
+export const ORDINARY_DAY_ANSWERS = ['yes', 'saturday', 'sunday', 'part_time', 'short_hours', 'hours_unknown', 'contract_unknown', 'not_employed', 'unknown'] as const;
 export type OrdinaryDay = (typeof ORDINARY_DAY_ANSWERS)[number];
 
 /** One worker's hours of one type on one day, as FibreFlow locked them. */
@@ -46,6 +46,8 @@ export interface ExternalHoursLine {
   dayHours: number | null;
   /** A shift or flexible worker: the company schedule stands in for their own working days. */
   assumedSchedule: boolean;
+  /** A permanent worker with no weekly hours recorded, taken as full-time: the run banner names them. */
+  assumedFullTime: boolean;
 }
 
 export interface ExternalHoursPush {

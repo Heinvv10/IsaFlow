@@ -54,6 +54,17 @@ describe('ExternalHoursBanner', () => {
     expect(screen.getByText('FibreFlow hours held back for 1 worker')).toBeTruthy();
   });
 
+  it('names the permanent staff without weekly hours that are treated as full-time, with nothing else to show', async () => {
+    fetchMock.mockResolvedValue(json({ held: [], assumedFullTime: [
+      { workerRef: 'ff-1', workerName: 'Thandi M', payrollCode: 'E017', lines: 2 },
+      { workerRef: 'ff-2', workerName: 'Sipho K', payrollCode: null, lines: 1 },
+    ] }));
+    render(<ExternalHoursBanner runId="r1" />);
+    const note = await screen.findByText(/2 permanent staff without weekly hours are treated as full-time/);
+    expect(note.textContent).toContain('Thandi M (E017), 2 lines; Sipho K, 1 line.');
+    expect(screen.queryByText(/hours held back/)).toBeNull();
+  });
+
   it('renders nothing when no worker was held', async () => {
     fetchMock.mockResolvedValue(json({ held: [] }));
     const { container } = render(<ExternalHoursBanner runId="r1" />);

@@ -2,7 +2,8 @@
  * The draft run's banner (#1662, plan ruling 6): every worker FibreFlow sent for this run's dates with something held
  * (the whole worker, with the reason, or single lines), from the LATEST version of each FibreFlow lock overlapping the run. A worker IsaFlow could not match is shown
  * on every regular run of those dates (its pay frequency is not known); a matched one only on its own frequency's run.
- * With them, how many written lines rest on the company schedule standing in for a shift or flexible worker's own days.
+ * With them, how many written lines rest on the company schedule standing in for a shift or flexible worker's own days, and
+ * who is treated as full-time for want of weekly hours. A worker in several locks of one run is counted once.
  */
 import { sql } from '@/lib/neon';
 import type { DbRow } from '@/lib/neon';
@@ -26,6 +27,7 @@ export interface HeldWorker {
 export interface RunHeldHours {
   held: HeldWorker[];
   onCompanySchedule: { workers: number; lines: number };
+  assumedFullTime: { workerRef: string; workerName: string; payrollCode: string | null; lines: number }[];
 }
 
 /** null: no such run in this company. */
@@ -36,7 +38,7 @@ export async function heldWorkersForRun(companyId: string, runId: string): Promi
   `) as DbRow[];
   const run = runs[0];
   if (!run) return null;
-  if (run.run_kind !== 'regular') return { held: [], onCompanySchedule: { workers: 0, lines: 0 } };
+  if (run.run_kind !== 'regular') return { held: [], onCompanySchedule: { workers: 0, lines: 0 }, assumedFullTime: [] };
   const rows = (await sql`
     WITH latest AS (
       SELECT DISTINCT ON (external_lock_id) id, external_lock_id, version, period_start, period_end
@@ -45,21 +47,37 @@ export async function heldWorkersForRun(companyId: string, runId: string): Promi
        ORDER BY external_lock_id, version DESC
     )
     SELECT w.worker_ref, w.worker_name, w.payroll_code, w.employee_id::text AS employee_id, w.reason, w.held_lines,
-           w.status, w.company_schedule_lines, l.external_lock_id, l.version, l.period_start, l.period_end
+           w.status, w.company_schedule_lines, w.full_time_assumed_lines, l.external_lock_id, l.version, l.period_start, l.period_end
       FROM latest l
       JOIN payroll_external_hours_workers w ON w.push_id = l.id AND w.company_id = ${companyId}::uuid
       LEFT JOIN payroll_employees e ON e.id = w.employee_id AND e.company_id = ${companyId}::uuid
-     WHERE (w.status = 'held' OR w.held_lines <> '[]'::jsonb OR w.company_schedule_lines > 0)
+     WHERE (w.status = 'held' OR w.held_lines <> '[]'::jsonb OR w.company_schedule_lines > 0
+            OR w.full_time_assumed_lines > 0)
        AND l.period_start <= ${run.period_end as string}::date AND l.period_end >= ${run.period_start as string}::date
        AND (w.employee_id IS NULL OR e.pay_frequency = ${String(run.pay_frequency)})
      ORDER BY l.period_start, w.worker_name, w.worker_ref
   `) as DbRow[];
-  const assumed = rows.map((r) => Number(r.company_schedule_lines)).filter((n) => n > 0);
+  const onSchedule = rows.filter((r) => Number(r.company_schedule_lines) > 0);
+  const fullTime = new Map<string, RunHeldHours['assumedFullTime'][number]>();
+  for (const r of rows.filter((x) => Number(x.full_time_assumed_lines) > 0)) {
+    const workerRef = String(r.worker_ref);
+    fullTime.set(workerRef, {
+      workerRef, workerName: String(r.worker_name), payrollCode: r.payroll_code == null ? null : String(r.payroll_code),
+      lines: (fullTime.get(workerRef)?.lines ?? 0) + Number(r.full_time_assumed_lines),
+    });
+  }
   const held = rows.filter((r) => r.status === 'held' || (r.held_lines as HeldLine[]).length > 0).map((r) => ({
     workerRef: String(r.worker_ref), workerName: String(r.worker_name), payrollCode: r.payroll_code == null ? null : String(r.payroll_code),
     employeeId: r.employee_id == null ? null : String(r.employee_id), reason: r.reason == null ? null : String(r.reason),
     lines: r.held_lines as HeldLine[], lockId: String(r.external_lock_id),
     version: Number(r.version), periodStart: fmtDate(r.period_start as string), periodEnd: fmtDate(r.period_end as string),
   }));
-  return { held, onCompanySchedule: { workers: assumed.length, lines: assumed.reduce((a, b) => a + b, 0) } };
+  return {
+    held,
+    onCompanySchedule: {
+      workers: new Set(onSchedule.map((r) => String(r.worker_ref))).size,
+      lines: onSchedule.reduce((total, r) => total + Number(r.company_schedule_lines), 0),
+    },
+    assumedFullTime: [...fullTime.values()],
+  };
 }

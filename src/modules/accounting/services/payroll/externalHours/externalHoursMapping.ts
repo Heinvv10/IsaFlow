@@ -38,6 +38,8 @@ export interface WorkerMapping {
   contributions: PeriodContributions;
   /** Lines written whose pay rests on the company schedule standing in for a shift or flexible worker's own days. */
   onCompanySchedule: number;
+  /** Lines written that rest on a permanent worker with no weekly hours being full-time. */
+  onAssumedFullTime: number;
 }
 
 const zeroTotals = (): HourTotals => Object.fromEntries(KNOWN_HOUR_TYPES.map((t) => [t, 0])) as HourTotals;
@@ -93,6 +95,7 @@ export function mapWorker(lines: readonly ExternalHoursLine[], terms: MappingTer
   const contributions: PeriodContributions = new Map();
   const heldLines: HeldLine[] = [];
   let onCompanySchedule = 0;
+  let onAssumedFullTime = 0;
   const workedDates = new Set(lines.filter((l) => WORKED.has(l.hourType)).map((l) => l.workDate));
   for (const l of lines) {
     const kind = KIND_OF[l.hourType](terms);
@@ -103,10 +106,11 @@ export function mapWorker(lines: readonly ExternalHoursLine[], terms: MappingTer
     }
     if (!kind) continue;
     if (l.assumedSchedule && restsOnSchedule(l, terms)) onCompanySchedule += 1;
+    if (l.assumedFullTime && restsOnSchedule(l, terms)) onAssumedFullTime += 1;
     const key = periodOf(l.workDate);
     const slot = contributions.get(key) ?? { ordinary: 0, day: 0, overtime_1_5: 0, overtime_2: 0 };
     slot[kind] += kind === 'day' ? 100 : Math.round(l.hours * 100);
     contributions.set(key, slot);
   }
-  return { totals, heldLines, contributions, onCompanySchedule };
+  return { totals, heldLines, contributions, onCompanySchedule, onAssumedFullTime };
 }

@@ -148,6 +148,18 @@ describe('the company schedule standing in for shift or flexible staff', () => {
     const assumed = { ...ordinaryDay, assumed_schedule: true };
     ok(await post(body([worked('2026-11-02', assumed), worked('2026-11-03', assumed), line('2026-11-02', 'overtime', 1, assumed)])));
     const banner = await h.held(state.nov);
-    expect(banner.body.data).toEqual({ held: [], onCompanySchedule: { workers: 1, lines: 2 } });
+    expect(banner.body.data).toEqual({ held: [], onCompanySchedule: { workers: 1, lines: 2 }, assumedFullTime: [] });
+  });
+
+  it('names a permanent worker taken as full-time once, over the weekly locks of one run', async () => {
+    await makeDaily();
+    const assumed = { ...ordinaryDay, assumed_full_time: true, assumed_schedule: true };
+    ok(await post(body([worked('2026-11-02', assumed)])));
+    ok(await post(body([worked('2026-11-09', assumed), worked('2026-11-10', assumed)], 1, 'ff-week:2026-11-09', { start: '2026-11-09', end: '2026-11-15' })));
+    const banner = await h.held(state.nov);
+    expect(banner.body.data).toEqual({
+      held: [], onCompanySchedule: { workers: 1, lines: 3 },
+      assumedFullTime: [{ workerRef: 'ff-staff-1', workerName: 'Wanda Test', payrollCode: 'W301-1', lines: 3 }],
+    });
   });
 });

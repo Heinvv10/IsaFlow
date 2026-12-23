@@ -15,6 +15,7 @@ const NOT_ORDINARY: Record<Exclude<OrdinaryDay, 'yes'>, string> = {
   sunday: 'Sunday is not an ordinary working day of the company schedule',
   part_time: 'Part-time: the company schedule does not set their working days',
   short_hours: 'Their weekly hours in FibreFlow are under the full company week, so the company schedule does not set their working days',
+  hours_unknown: 'FibreFlow records no weekly hours for them and their contract is not permanent, so the company schedule does not set their working days',
   contract_unknown: 'FibreFlow records no contract type that shows full-time work, so the company schedule does not set their working days',
   not_employed: 'FibreFlow does not record them as employed on this date',
   unknown: 'FibreFlow did not say this is an ordinary working day',
