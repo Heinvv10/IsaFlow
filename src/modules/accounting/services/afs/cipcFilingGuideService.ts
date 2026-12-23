@@ -1,23 +1,17 @@
 // src/modules/accounting/services/afs/cipcFilingGuideService.ts
 // Generates a CIPC filing guide for an AFS document, including deadline,
 // required forms, and a documents-ready checklist.
-// Filing deadline is computed at runtime (fiscal year-end + 6 months).
+// Filing deadline is computed at runtime: the end of the sixth month after the year end.
 
 import { sql } from '@/lib/neon';
 import { fmtDate } from '@/lib/fmtDate';
 import { log } from '@/lib/logger';
 import { assertDeclaredBasis, requireFiscalYear } from '@/modules/accounting/services/gl/fiscalYearRegistry';
 import { computePisScoreForDocument } from './pisCalculatorService';
+import { sixMonthsAfterYearEnd } from './afsFilingDeadline';
 import type { CipcFilingGuide } from './afsTypes';
 
 // ── Internal helpers ──────────────────────────────────────────────────────────
-
-function computeFilingDeadline(yearEndIso: string): string {
-  const yearEnd = new Date(yearEndIso);
-  const deadline = new Date(yearEnd);
-  deadline.setMonth(deadline.getMonth() + 6);
-  return deadline.toISOString().split('T')[0] ?? '';
-}
 
 function buildRequiredFilings(
   requiredAudit: string,
@@ -111,7 +105,7 @@ export async function generateCipcFilingGuide(
   const sections = sectionRows as unknown as SectionRow[];
 
   const yearEndIso = assertDeclaredBasis(companyId, await requireFiscalYear(companyId, doc.fiscal_year)).endDate;
-  const filingDeadline = computeFilingDeadline(yearEndIso);
+  const filingDeadline = sixMonthsAfterYearEnd(yearEndIso);
 
   const requiredFilings = buildRequiredFilings(pisScore.requiredAudit, pisScore.requiredCipcFiling);
 
