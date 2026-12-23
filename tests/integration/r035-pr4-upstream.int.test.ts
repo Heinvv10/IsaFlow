@@ -72,7 +72,8 @@ describe('recurring invoices (recurring-invoices + run)', () => {
     }, '/api/accounting/recurring-invoices');
     const templateId = dataOf<{ id: string }>(created).id;
     expect((await as(u.author, c, recurringInvoices as never, 'PUT', {
-      id: templateId, lineItems: [{ description: 'Retainer', quantity: 1, unitPrice: 100_000 }], taxRate: 15,
+      // A lines edit names the version it is based on (migration 1068); a fresh template is at 1.
+      id: templateId, version: 1, lineItems: [{ description: 'Retainer', quantity: 1, unitPrice: 100_000 }], taxRate: 15,
     }, '/api/accounting/recurring-invoices')).state.statusCode).toBe(200);
     // A PUT that changes nothing billed (the name) stamps nobody.
     await as(u.other, c, recurringInvoices as never, 'PUT', { id: templateId, templateName: 'renamed' }, '/api/accounting/recurring-invoices');
