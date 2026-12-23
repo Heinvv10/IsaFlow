@@ -87,6 +87,11 @@ export function holidayRowIsThePanels(date: string): string {
   return `This is public holiday work (${formatDisplayDate(date)}): change or remove it under Public holiday work on the pay run for that month, not here.`;
 }
 
+/** A holiday that is a Sunday: s16 (Sunday work) and s18(3) can give different amounts, and which applies is not chosen here. */
+export const isSunday = (date: string): boolean => new Date(`${date}T00:00:00Z`).getUTCDay() === 0;
+export const sundayPayNote = (date: string): string => `${formatDisplayDate(date)} is a Sunday they do not ordinarily work. This is the public holiday pay `
+  + '(BCEA s18(3)); Sunday pay (BCEA s16) may be higher: check before you pay it.';
+
 /** Monday to Friday: what "a day they ordinarily work" starts as, for the user to change. */
 export function isWeekday(date: string): boolean {
   const day = new Date(`${date}T00:00:00Z`).getUTCDay();

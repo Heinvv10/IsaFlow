@@ -18,6 +18,7 @@ import { canWrite } from '@/lib/auth/writeRoles';
 import { PayrollRunWarnings } from '@/components/payroll/PayrollRunWarnings';
 import { PayrollRunLinesTable, PayrollRunTotals } from '@/components/payroll/PayrollRunLinesTable';
 import { DocumentApprovalPanel, isApprovalHeld } from '@/components/accounting/approvals/DocumentApprovalPanel';
+import { RunHolidayFinalNote } from '@/components/payroll/RunHolidayPanel';
 import { PayRunReviewGrid } from '@/components/payroll/PayRunReviewGrid';
 import { SelfApprovedNote } from '@/components/payroll/SelfApprovedNote';
 import { RunHeaderActions } from '@/components/payroll/RunHeaderActions';
@@ -118,6 +119,7 @@ export default function PayrollRunDetailPage() {
             approval={run.approval} onChanged={() => load()} />
           <SelfApprovedNote decision={run.approvalDecision} />
           <RunPaidNote run={run} />
+          <RunHolidayFinalNote run={run} />
           {(run.status === 'draft' || run.status === 'calculated') && canWrite(companyRole) && (
             <FrequencyChangeCard runId={runId} canAcknowledge={companyRole === 'owner' || companyRole === 'admin'} />
           )}

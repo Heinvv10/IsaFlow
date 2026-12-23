@@ -15,7 +15,7 @@ import { calculatePayrollLine } from '@/modules/accounting/services/payroll/payr
 import {
   describeHolidayPay, holidayExtraHoursWorked, holidayHoursOnTop, publicHolidaysBetween, salariedHolidayPay,
 } from '@/modules/accounting/services/payroll/payrollHolidayPay';
-import { DOUBLE_TIME_IN_HOLIDAY_PERIOD, HOLIDAY_ABOVE_BCEA_THRESHOLD, holidayLineWarnings } from '@/modules/accounting/services/payroll/payrollHolidayLine';
+import { DOUBLE_TIME_IN_HOLIDAY_PERIOD, HOLIDAY_ABOVE_BCEA_THRESHOLD, HOLIDAY_ON_SUNDAY, holidayLineWarnings } from '@/modules/accounting/services/payroll/payrollHolidayLine';
 import {
   exactHourlyRate, overtimeAmountCents, overtimeHourlyRate, overtimeThresholdWarnings, regularAnnualEarnings,
 } from '@/modules/accounting/services/payroll/payrollRunInputUnits';
@@ -140,6 +140,17 @@ describe('the pay line', () => {
     expect(warnings([salary(30000), holidayRow(6, false)])).toEqual([HOLIDAY_ABOVE_BCEA_THRESHOLD]);
     expect(warnings([salary(30000), holidayRow(8)])).toEqual([]);
     expect(warnings([salary(20000), holidayRow(6, false)])).toEqual([]);
+  });
+
+  // s18(3) and s16 can give different amounts there; which applies is not chosen in code.
+  it('warns that Sunday pay may be higher on a holiday that is a Sunday they do not ordinarily work, and only there', () => {
+    const on = (date: string, ordinaryDay: boolean) => holidayLineWarnings({ components: [salary(), holidayRow(10, ordinaryDay, date)],
+      payBasis: 'monthly', start: `${date.slice(0, 7)}-01`, end: `${date.slice(0, 7)}-31`, periodsInYear: 12 });
+    const [warning] = on('2026-08-09', false);
+    expect(warning).toMatchObject({ code: HOLIDAY_ON_SUNDAY, severity: 'warning' });
+    expect(warning!.message).toMatch(/9 Aug 2026 is a Sunday.*Sunday pay \(BCEA s16\) may be higher/);
+    expect(on('2026-08-09', true)).toEqual([]);
+    expect(on('2026-12-26', false)).toEqual([]); // a Saturday
   });
 
   it.each([

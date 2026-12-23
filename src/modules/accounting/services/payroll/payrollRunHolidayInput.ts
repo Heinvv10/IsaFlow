@@ -15,7 +15,7 @@ import { listPayrollRunEmployees } from './payrollEmployeeService';
 import { payFrequencyOf, runPeriodOf } from './payrollFrequency';
 import { HOLIDAY_WORK_MULTIPLIER, publicHolidaysBetween, salariedHolidayPay } from './payrollHolidayPay';
 import { PayrollRunInputRefusedError } from './payrollRunInputRefused';
-import { holidayListRange, holidayRateOn, holidayRows, isSalaried } from './payrollRunHolidayRead';
+import { holidayRateOn, holidayRows, isSalaried } from './payrollRunHolidayRead';
 import { lockCompanyPayrollApprovals, lockPayrollRunHeader, withBoundedLockWait } from './payrollRunLock';
 import { assertRunEditable, CHANGED, getRunInputs, type RunInputsState } from './payrollRunPeriodInputs';
 import { monthBounds, type RunPeriod } from './payrollRunPeriodInputsRead';
@@ -24,7 +24,7 @@ import { unitComponents } from './payrollRunUnitsRead';
 
 const refuse = (message: string) => new PayrollRunInputRefusedError(400, message);
 const hundredths = (n: number) => Math.round(n * 100);
-const ELSEWHERE = 'This holiday is recorded on a different pay period for this employee: remove it here, then record it again.';
+const ELSEWHERE = 'This holiday is recorded on a different pay period for this employee: remove it on the pay run that lists it, then record it again.';
 
 export interface HolidayEntry {
   date: string;
@@ -47,16 +47,15 @@ export async function setRunHolidayWork(companyId: string, runId: string, employ
   if (!run) throw new PayrollRunInputRefusedError(404, 'Payroll run not found');
   const period = runPeriodOf(run);
   await assertRunEditable(companyId, runId, run, period);
-  const range = holidayListRange(period);
-  if (date < range.from || date > range.to) throw refuse('That date is not inside this run\'s month.');
   const capture = hoursWorked === null ? null : await captureFor(companyId, run, period, employeeId, date);
 
   const rows = await withBoundedLockWait(runId, async (tx) => {
-    const found = await holidayRows(tx, companyId, period, [employeeId], date, date);
+    const found = await holidayRows(tx, companyId, period, [employeeId], date);
     if (found.length > 0) await tx`SELECT id FROM payroll_employee_components WHERE id = ANY(${found.map((r) => String(r.id))}::uuid[]) FOR UPDATE`;
     return found;
   });
-  const row = rows[0];
+  const stored = rows[0]; // one row an employee and date (uq_payroll_component_holiday_date), a cancelled one included
+  const row = stored?.live === true ? stored : undefined;
   if (row && capture && row.on_key !== true) throw new PayrollRunInputRefusedError(409, ELSEWHERE);
   const held = row ? { hours: hundredths(Number(row.holiday_hours_worked)), ordinary: row.holiday_ordinary_day === true } : null;
   const seen = expected ? { hours: hundredths(expected.hoursWorked), ordinary: expected.ordinaryDay } : null;
@@ -67,6 +66,7 @@ export async function setRunHolidayWork(companyId: string, runId: string, employ
   let dayHours = 0;
   if (hoursWorked === null) {
     if (!row) return await stateOf(companyId, runId);
+    if (row.in_run !== true) throw refuse('That holiday work is not on this run: remove it on the pay run that lists it.');
     await refusePaidRow(companyId, employeeId, row);
   } else {
     const { employee } = capture!;
@@ -83,9 +83,11 @@ export async function setRunHolidayWork(companyId: string, runId: string, employ
     }
     pay = salariedHolidayPay({ hoursWorked, dayHours, ordinaryDay }, rate);
   }
+  const write = { companyId, runId, employeeId, componentType: 'earning' as const, period, actor };
+  // A cancelled row pays nothing and still holds its date: it goes before the date is captured again.
+  if (stored && !row) await writeRunRow({ ...write, componentId, rowId: String(stored.id), amount: 0, clear: true, quantity: null });
   await writeRunRow({
-    companyId, runId, employeeId, componentId, componentType: 'earning', period, rowId: row ? String(row.id) : null,
-    amount: pay.amountCents / 100, clear: hoursWorked === null, actor,
+    ...write, componentId, rowId: row ? String(row.id) : null, amount: pay.amountCents / 100, clear: hoursWorked === null,
     quantity: hoursWorked === null ? null : { value: pay.hoursOnTop, unit: 'hour' }, rateMultiplier: HOLIDAY_WORK_MULTIPLIER,
     holiday: hoursWorked === null ? null : { date, hoursWorked, dayHours, ordinaryDay },
   });

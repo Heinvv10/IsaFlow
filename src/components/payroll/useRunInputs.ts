@@ -5,8 +5,9 @@
  * each with the whole run, so a slower earlier answer landing last would put
  * old figures over newer ones. Each PUT says what the grid showed when the user acted,
  * not when the queue gets to it: an answer in between can bring a colleague's
- * change, which the edit must be refused over, not sent as expected. A queued
- * second edit of a cell expects what the first one wrote.
+ * change, which the edit must be refused over, not sent as expected. The one
+ * exception is the user's own saves still in the queue: what each of them wrote,
+ * and only that, is taken from its answer.
  * A 4xx wrote nothing; anything else may have, so every failure re-reads the
  * run and its amounts and that one cell shows what is stored. Other cells keep
  * what is typed in them, and the grid stays up if the re-read fails too. Edits
@@ -45,6 +46,10 @@ export const unitsKey = (employeeId: string, kind: string, multiplier: number | 
 export const holidayKey = (employeeId: string, date: string) => `${employeeId}:holiday:${date}`;
 export const cellKey = (employeeId: string, componentId: string) => `${employeeId}:${componentId}`;
 const amountAt = (inputs: RunInputs | null, key: string) => inputs?.amounts.find((a) => cellKey(a.employeeId, a.componentId) === key);
+/** What one save wrote, taken from its answer into what a later click saw. */
+type Take = (seen: RunInputs, answer: RunInputs) => RunInputs;
+const swap = <T,>(seen: T[], answer: T[], wrote: (row: T) => boolean): T[] => [...seen.filter((r) => !wrote(r)), ...answer.filter(wrote)];
+const takeAmount = (key: string): Take => (seen, answer) => ({ ...seen, amounts: swap(seen.amounts, answer.amounts, (a) => cellKey(a.employeeId, a.componentId) === key) });
 
 export function useRunInputs(runId: string, active: boolean, onRun: (run: RunDetail) => void) {
   const [inputs, setInputs] = useState<RunInputs | null>(null);
@@ -60,8 +65,8 @@ export function useRunInputs(runId: string, active: boolean, onRun: (run: RunDet
   const stale = useRef(false);
   // Per cell: bumped when a commit fails, so what was queued behind it can tell.
   const lapsed = useRef(new Map<string, { turn: number; message: string }>());
-  // Per cell: the latest commit not yet finished, with the amounts its write was answered with.
-  const ahead = useRef(new Map<string, { wrote?: RunInputs }>());
+  // The commits not yet finished, each with what it writes and, once answered, the answer.
+  const unanswered = useRef(new Set<{ take: Take; answer?: RunInputs }>());
 
   const adopt = useCallback((next: RunInputs | null) => {
     // MoneyField drops refused text for a different amount from the server, and a conflict has no field at all.
@@ -98,17 +103,17 @@ export function useRunInputs(runId: string, active: boolean, onRun: (run: RunDet
     refused.current.clear();
     failed.current.clear();
     lapsed.current.clear();
-    ahead.current.clear();
+    unanswered.current.clear();
     stale.current = false;
     if (active && runId) void reload(false);
   }, [active, runId, reload, adopt]);
 
-  /** One cell's commit, queued behind the others: `body` is told what the grid showed for the cell at this moment. */
-  const send = useCallback((key: string, body: (seen: RunInputs | null) => Record<string, unknown>) => {
+  /** One cell's commit, queued behind the others: `body` is told what the grid showed at this moment; `take` is what it writes. */
+  const send = useCallback((key: string, take: Take, body: (seen: RunInputs | null) => Record<string, unknown>) => {
     const shown = known.current;
-    const before = ahead.current.get(key);
-    const mine: { wrote?: RunInputs } = {};
-    ahead.current.set(key, mine);
+    const ahead = [...unanswered.current];
+    const mine: { take: Take; answer?: RunInputs } = { take };
+    unanswered.current.add(mine);
     refused.current.delete(key);
     setSaves((s) => ({ ...s, [key]: { state: 'saving' } }));
     const turn = lapsed.current.get(key)?.turn ?? 0;
@@ -120,10 +125,10 @@ export function useRunInputs(runId: string, active: boolean, onRun: (run: RunDet
         return;
       }
       try {
-        const sent = JSON.stringify(body(before?.wrote ?? shown));
+        const sent = JSON.stringify(body(shown && ahead.reduce((seen, own) => (own.answer ? own.take(seen, own.answer) : seen), shown)));
         const state = await apiJson(`/api/payroll/runs/${runId}/inputs`, { method: 'PUT', body: sent }, SAVE_FAILED);
         if (currentRun.current !== runId) return;
-        mine.wrote = state.inputs;
+        mine.answer = state.inputs;
         adopt(state.inputs);
         onRun(state.run);
         failed.current.delete(key);
@@ -139,15 +144,13 @@ export function useRunInputs(runId: string, active: boolean, onRun: (run: RunDet
         lapsed.current.set(key, { turn: turn + 1, message });
         refused.current.delete(key);
         setResets((r) => ({ ...r, [key]: (r[key] ?? 0) + 1 }));
-      } finally {
-        if (ahead.current.get(key) === mine) ahead.current.delete(key);
       }
-    });
+    }).finally(() => { unanswered.current.delete(mine); });
   }, [runId, onRun, reload, adopt]);
 
   const commit = useCallback((employeeId: string, componentId: string, cents: number) => {
     const key = cellKey(employeeId, componentId);
-    send(key, (seen) => ({ employeeId, componentId, amount: cents / 100, expectedAmount: amountAt(seen, key)?.amount ?? 0 }));
+    send(key, takeAmount(key), (seen) => ({ employeeId, componentId, amount: cents / 100, expectedAmount: amountAt(seen, key)?.amount ?? 0 }));
   }, [send]);
 
   /**
@@ -155,7 +158,11 @@ export function useRunInputs(runId: string, active: boolean, onRun: (run: RunDet
    * and names the plain amount it replaces, if it showed one. `hundredths` null clears the row; 0 is an entered nil.
    */
   const commitHours = useCallback((employeeId: string, hundredths: number | null) => {
-    send(hoursKey(employeeId), (seen) => {
+    const take: Take = (seen, answer) => {
+      const basic = answer.hours.employees.find((e) => e.employeeId === employeeId)?.componentId;
+      return basic ? takeAmount(cellKey(employeeId, basic))(seen, answer) : seen;
+    };
+    send(hoursKey(employeeId), take, (seen) => {
       const basic = seen?.hours.employees.find((e) => e.employeeId === employeeId)?.componentId;
       const held = basic ? amountAt(seen, cellKey(employeeId, basic)) : undefined;
       return {
@@ -170,7 +177,9 @@ export function useRunInputs(runId: string, active: boolean, onRun: (run: RunDet
    * it last showed (null: none). `hundredths` null clears the row.
    */
   const commitUnits = useCallback((employeeId: string, kind: 'overtime' | 'travel', multiplier: number | null, hundredths: number | null, rateCents: number | null) => {
-    send(unitsKey(employeeId, kind, multiplier), (seen) => {
+    const own = (r: RunInputs['units']['rows'][number]) => r.employeeId === employeeId && r.kind === kind && r.multiplier === multiplier;
+    const take: Take = (seen, answer) => ({ ...seen, units: { ...seen.units, rows: swap(seen.units.rows, answer.units.rows, own) } });
+    send(unitsKey(employeeId, kind, multiplier), take, (seen) => {
       const held = seen?.units.rows.find((r) => r.employeeId === employeeId && r.kind === kind && r.multiplier === multiplier);
       return { employeeId, units: {
         kind, multiplier, quantity: hundredths == null ? null : hundredths / 100, ratePerKm: rateCents == null ? null : rateCents / 100,
@@ -184,7 +193,9 @@ export function useRunInputs(runId: string, active: boolean, onRun: (run: RunDet
    * for that date (null: nothing). `hoursWorked` null removes the row.
    */
   const commitHoliday = useCallback((employeeId: string, date: string, hoursWorked: number | null, ordinaryDay: boolean) => {
-    send(holidayKey(employeeId, date), (seen) => {
+    const own = (r: RunInputs['holiday']['rows'][number]) => r.employeeId === employeeId && r.date === date;
+    const take: Take = (seen, answer) => ({ ...seen, holiday: { ...seen.holiday, rows: swap(seen.holiday.rows, answer.holiday.rows, own) } });
+    send(holidayKey(employeeId, date), take, (seen) => {
       const held = seen?.holiday.rows.find((r) => r.employeeId === employeeId && r.date === date);
       return { employeeId, holiday: { date, hoursWorked, ordinaryDay, expected: held ? { hoursWorked: held.hoursWorked, ordinaryDay: held.ordinaryDay } : null } };
     });

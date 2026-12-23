@@ -28,6 +28,8 @@ export const GROUP_LABEL: Record<string, string> = {
   OVERTIME_ABOVE_BCEA_THRESHOLD: 'Overtime multiplier paid above the BCEA earnings threshold — the BCEA rates do not bind; check the contract',
   DOUBLE_TIME_IN_HOLIDAY_PERIOD: 'Hours at 2x in a period with a public holiday: 2x is for Sunday work; holiday work of salaried staff goes under Public holiday work, or the day is paid three times',
   HOLIDAY_ABOVE_BCEA_THRESHOLD: 'Public holiday pay for a day not ordinarily worked, above the BCEA earnings threshold: s18(3) does not apply; check the contract',
+  HOLIDAY_ON_SUNDAY: 'A public holiday on a Sunday not ordinarily worked: Sunday pay (BCEA s16) may be higher than the public holiday pay',
+  HOLIDAY_TERMS_CHANGED: 'Public holiday work no longer fits how the employee is employed or how the earning is taxed',
   // W22 (wave 7 FW1): Seventh Schedule para 7(4) values the vehicle per month; SARS G02 Rev 16 states no weekly figure. Not blocking.
   // A 53rd weekly / 27th fortnightly pay day carries nil (twelve monthly values a year, #1973 rulings); its line message says so.
   FRINGE_PERIOD_VALUE_UNVERIFIED: 'A company vehicle on a weekly or fortnightly line: its twelve monthly values are spread over the year\'s 52 (or 26) pay days, so a 53rd (or 27th) pay day, or a pay day another run already carries, carries none. SARS states no per-period figure, so the conversion is unverified',
@@ -44,6 +46,8 @@ export const OWN_FIGURES: ReadonlySet<string> = new Set([
   'OVERTIME_ABOVE_BCEA_THRESHOLD', // the employee's earnings a year
   'HOLIDAY_ABOVE_BCEA_THRESHOLD', // the employee's earnings a year
   'DOUBLE_TIME_IN_HOLIDAY_PERIOD', // the period's holidays
+  'HOLIDAY_ON_SUNDAY', // the date
+  'HOLIDAY_TERMS_CHANGED', // the date and what to switch on or correct
   'FRINGE_PERIOD_VALUE_UNVERIFIED', // the vehicle's monthly and period values
 ]);
 
@@ -52,6 +56,8 @@ export const BLOCKING_LINE_CODES: ReadonlySet<string> = new Set([
   'DEDUCTIONS_EXCEED_PAY', 'LOAN_DEDUCTION_MISSING', 'LOAN_INSTALMENT_EXCEEDS_PAY', 'LOAN_FRINGE_NOT_RECORDED',
   // payrollRecurringProRata.runProRataBlocker (the gate refuses a line carrying it, even once the row is fixed: recalculate).
   'RECURRING_NEEDS_PRO_RATA',
+  // payrollRunHolidayGate
+  'HOLIDAY_TERMS_CHANGED',
 ]);
 
 /** Every code the page labels or treats specially. */
