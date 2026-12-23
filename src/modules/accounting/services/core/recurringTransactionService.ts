@@ -35,7 +35,7 @@ export interface RecurringTemplate {
   lastRunDate: string | null;
   /** The day of the month runs use (31 while nextRunDate reads 28 February); null for daily and weekly. */
   runDay: number | null;
-  /** Moved by every change of the row (migration 1072); an edit names the one it loaded. */
+  /** Moved by every change of the row (migration 1075); an edit names the one it loaded. */
   version: number;
   isActive: boolean;
   autoPost: boolean;
@@ -97,7 +97,7 @@ export async function createRecurringTemplate(
   userId: string,
   input: TemplateInput,
 ): Promise<RecurringTemplate> {
-  if (input.anchorDay != null) assertRunDay(input.nextRunDate, input.anchorDay);
+  if (input.anchorDay != null) assertRunDay(input.nextRunDate, input.frequency, input.anchorDay);
   const rows = (await sql`
     INSERT INTO recurring_transaction_templates
       (company_id, name, entity_type, template_data, frequency, next_run_date, anchor_day, is_active, auto_post,
@@ -106,7 +106,8 @@ export async function createRecurringTemplate(
       ${companyId}, ${input.name}, ${input.entityType},
       ${JSON.stringify(input.templateData)}::JSONB,
       ${input.frequency}, ${input.nextRunDate ?? null},
-      COALESCE(${input.anchorDay ?? null}::SMALLINT, EXTRACT(DAY FROM ${input.nextRunDate ?? null}::DATE)::SMALLINT),
+      CASE WHEN ${input.frequency}::TEXT IN ('monthly', 'quarterly', 'annually')
+        THEN COALESCE(${input.anchorDay ?? null}::SMALLINT, EXTRACT(DAY FROM ${input.nextRunDate ?? null}::DATE)::SMALLINT) END,
       ${input.isActive ?? true}, ${input.autoPost ?? false}, ${userId}, ARRAY[${userId}::UUID]
     )
     RETURNING *
@@ -137,11 +138,14 @@ export async function updateRecurringTemplate(
       name          = COALESCE(${updates.name ?? null}, name),
       frequency     = COALESCE(${updates.frequency ?? null}, frequency),
       next_run_date = COALESCE(${updates.nextRunDate ?? null}::DATE, next_run_date),
-      -- A chosen day wins. Otherwise only a CHANGED date: the edit form sends a clamped date back unchanged, which must
-      -- not become the anchor.
-      anchor_day    = COALESCE(${updates.anchorDay ?? null}::SMALLINT,
-        CASE WHEN COALESCE(${updates.nextRunDate ?? null}::DATE, next_run_date) IS DISTINCT FROM next_run_date
-        THEN EXTRACT(DAY FROM ${updates.nextRunDate ?? null}::DATE)::SMALLINT ELSE anchor_day END),
+      -- Only a month-based template keeps a day: a day left on a weekly one would come back unseen. A chosen day wins.
+      -- Otherwise only a CHANGED date (the edit form sends a clamped date back unchanged, which must not become the
+      -- anchor), and a template with no day takes its date's.
+      anchor_day    = CASE WHEN COALESCE(${updates.frequency ?? null}::TEXT, frequency) IN ('monthly', 'quarterly', 'annually')
+        THEN COALESCE(${updates.anchorDay ?? null}::SMALLINT,
+          CASE WHEN COALESCE(${updates.nextRunDate ?? null}::DATE, next_run_date) IS DISTINCT FROM next_run_date
+          THEN EXTRACT(DAY FROM ${updates.nextRunDate ?? null}::DATE)::SMALLINT ELSE anchor_day END,
+          EXTRACT(DAY FROM next_run_date)::SMALLINT) END,
       is_active     = COALESCE(${updates.isActive ?? null}, is_active),
       auto_post     = COALESCE(${updates.autoPost ?? null}, auto_post),
       template_data = COALESCE(${data}::JSONB, template_data)

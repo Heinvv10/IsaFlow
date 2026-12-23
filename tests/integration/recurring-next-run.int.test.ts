@@ -141,6 +141,7 @@ it('two runs at once of a template months overdue make one document', async () =
   }
 
   expect.soft(await invoiceDates('customer_invoices', 'Overdue race')).toHaveLength(1);
+  expect.soft(await versionOf(id)).toBe(2);
   const after = await schedule(id);
   expect(after.next > todayInSast()).toBe(true);
 });
@@ -278,14 +279,66 @@ it('every change of the row moves the version, the previous release\'s writes to
   expect(await versionOf(id)).toBe(4); // a writer cannot set the version back
 });
 
-it('a save that could put a date or the lines back must name the version; a rename or a pause need not', async () => {
+it('a save without a version is refused and writes nothing; a pause and a resume need none', async () => {
   const id = await seedTemplate('No version', 'customer_invoice', '2032-01-28');
-  for (const updates of [{ nextRunDate: '2032-01-28' }, { templateData: { clientId: customer } }]) {
+  for (const updates of [{ nextRunDate: '2032-01-28' }, { templateData: { clientId: customer } }, { name: 'Renamed' }]) {
     await expect(inTx(() => updateRecurringTemplate(company, id, updates, user)))
       .rejects.toMatchObject({ code: 'RECURRING_TEMPLATE_PAGE_OUTDATED' });
   }
   expect.soft(await versionOf(id)).toBe(1);
-  await inTx(() => updateRecurringTemplate(company, id, { name: 'No version renamed' }, user));
   await inTx(() => updateRecurringTemplate(company, id, { isActive: false }, user));
+  await inTx(() => updateRecurringTemplate(company, id, { isActive: true }, user));
   expect(await versionOf(id)).toBe(3);
+});
+
+it('runs and pause/resume are never refused by their own change of version', async () => {
+  const id = await seedTemplate('Own versions', 'customer_invoice', '2026-01-31');
+  await inTx(() => executeRecurring(company, id, user));
+  await inTx(() => updateRecurringTemplate(company, id, { isActive: false }, user));
+  await inTx(() => updateRecurringTemplate(company, id, { isActive: true }, user));
+  await runOnDueDay(id);
+  await runOnDueDay(id);
+  expect.soft(await notes('Own versions')).toEqual([]); // the seeded note is the party's, not the template's name
+  expect(await versionOf(id)).toBe(6);
+});
+
+// The statements of the release before 1075, which serves until the colour switch and again after a code rollback.
+it('the release before this one can still create, edit and run: the database refuses nothing and only raises the version', async () => {
+  const created = await pool.query(
+    `INSERT INTO recurring_transaction_templates
+       (company_id, name, entity_type, template_data, frequency, next_run_date, is_active, auto_post, created_by, content_authors)
+     VALUES ($1, 'Old release', 'customer_invoice', '{}'::JSONB, 'monthly', '2032-01-31', true, false, $2, ARRAY[$2::UUID])
+     RETURNING id, version`, [company, user]);
+  const id = created.rows[0].id as string;
+  expect.soft(created.rows[0].version).toBe(1);
+  const edited = await pool.query(
+    `UPDATE recurring_transaction_templates SET name = COALESCE($3, name), frequency = COALESCE($4, frequency),
+       next_run_date = COALESCE($5::DATE, next_run_date), is_active = COALESCE($6, is_active),
+       auto_post = COALESCE($7, auto_post), template_data = COALESCE($8::JSONB, template_data)
+     WHERE id = $1::UUID AND company_id = $2 RETURNING version`,
+    [id, company, 'Old release renamed', null, '2032-02-28', null, null, null]);
+  expect.soft(edited.rows).toEqual([{ version: 2 }]);
+  const ran = await pool.query(
+    `UPDATE recurring_transaction_templates SET last_run_date = $3::DATE, next_run_date = $4::DATE
+     WHERE id = $1::UUID AND company_id = $2 RETURNING version`, [id, company, '2032-02-28', '2032-03-28']);
+  expect(ran.rows).toEqual([{ version: 3 }]);
+});
+
+it('a template saved as weekly forgets its day, and back on monthly runs on the day shown', async () => {
+  const { id } = await inTx(() => createRecurringTemplate(company, user, input('2034-01-31')));
+  expect.soft((await runOnDueDay(id)).next).toBe('2034-02-28');
+  await edit(id, { frequency: 'weekly', nextRunDate: '2034-02-28' });
+  expect.soft(await schedule(id)).toMatchObject({ anchor: null });
+  await edit(id, { frequency: 'monthly', nextRunDate: '2034-02-28' });
+  expect.soft(await schedule(id)).toMatchObject({ anchor: 28 });
+  expect((await runOnDueDay(id)).next).toBe('2034-03-28');
+});
+
+it('a weekly template takes no day of the month, on create or on an edit, and nothing is written', async () => {
+  const weekly = { ...input('2034-02-28'), frequency: 'weekly' as const };
+  const { id } = await inTx(() => createRecurringTemplate(company, user, weekly));
+  expect.soft(await schedule(id)).toMatchObject({ anchor: null });
+  await expect(inTx(() => createRecurringTemplate(company, user, { ...weekly, anchorDay: 28 }))).rejects.toThrow(/weekly template has no day/);
+  await expect(edit(id, { name: 'No', anchorDay: 28 })).rejects.toThrow(/weekly template has no day/);
+  expect(await schedule(id)).toMatchObject({ next: '2034-02-28', anchor: null });
 });

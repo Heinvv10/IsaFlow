@@ -1,12 +1,13 @@
 /**
  * What a recurring transaction template edit must be based on, checked under the template's row lock before anything is
- * written (#2049). The edit form sends every field back, the next run date included.
+ * written (#2049). The edit form sends every field back, the next run date included. Refusing is done here, by the new
+ * code only: the database (migration 1075) just moves the version, so the release before it keeps saving.
  *
- *   version    the template's `version` (migration 1072), moved by every change of the row, a run included: an edit naming
- *              an older one would restore what was loaded then: RECURRING_TEMPLATE_EDIT_CONFLICT. An edit that sends a next
- *              run date or template data with no version is a page from before the version:
- *              RECURRING_TEMPLATE_PAGE_OUTDATED. A rename or a pause may leave it out.
- *   anchorDay  a chosen day of the month must be one the resulting next run date can be.
+ *   version    the template's `version`, moved by every change of the row, a run included: an edit naming an older one
+ *              would restore what was loaded then: RECURRING_TEMPLATE_EDIT_CONFLICT. An edit with no version, from a page
+ *              loaded before this release or an API caller: RECURRING_TEMPLATE_PAGE_OUTDATED. Only a pause or a resume
+ *              (isActive alone) needs none.
+ *   anchorDay  a chosen day of the month must be one the resulting template can have.
  */
 import { sql } from '@/lib/neon';
 import type { DbRow } from '@/lib/neon';
@@ -21,30 +22,37 @@ export class RecurringTemplateEditConflict extends Error {
 
 export interface TemplateEditBasis {
   version?: number | null;
+  name?: string;
   nextRunDate?: string | null;
   templateData?: Record<string, unknown>;
+  frequency?: string;
   anchorDay?: number | null;
+  isActive?: boolean;
+  autoPost?: boolean;
 }
 
 export async function assertTemplateEditBasis(companyId: string, id: string, updates: TemplateEditBasis): Promise<void> {
   const version = updates.version ?? null;
-  if (version === null && (updates.nextRunDate != null || updates.templateData != null)) {
+  if (version === null) {
+    const pauseOrResume = Object.entries(updates).every(([k, v]) => k === 'isActive' || k === 'version' || v === undefined);
+    if (pauseOrResume) return;
     throw new RecurringTemplateEditConflict('RECURRING_TEMPLATE_PAGE_OUTDATED',
-      'This page is out of date: reload it, then make your change again.');
+      'Nothing was saved: this edit does not say which version of the template it changes. Reload the page (or read the '
+      + 'template again) to see its next run date, then make your change again. Copy anything you typed first.');
   }
-  if (version === null && updates.anchorDay == null) return;
 
   const rows = (await sql`
-    SELECT version, next_run_date::TEXT AS date FROM recurring_transaction_templates
+    SELECT version, next_run_date::TEXT AS date, frequency FROM recurring_transaction_templates
     WHERE id = ${id}::UUID AND company_id = ${companyId} FOR UPDATE
   `) as DbRow[];
   if (!rows[0]) throw new Error('Template not found');
-  if (version !== null && Number(rows[0].version) !== version) {
-    // Neutral: the change may be a run, another person's save, or the user's own save whose answer was lost.
+  if (Number(rows[0].version) !== version) {
+    // "run or been changed": the change may be a run, another person's save, or the user's own whose answer was lost.
     throw new RecurringTemplateEditConflict('RECURRING_TEMPLATE_EDIT_CONFLICT',
-      'This template changed since you opened it (it may have run). Close this form, open the template again and make your change.');
+      'Nothing was saved: this template has run or been changed since you opened it. Close this form and open the template '
+      + 'again to see its new next run date. Copy anything you typed first: closing the form discards it.');
   }
   if (updates.anchorDay != null) {
-    assertRunDay(updates.nextRunDate ?? (rows[0].date as string | null), updates.anchorDay);
+    assertRunDay(updates.nextRunDate ?? (rows[0].date as string | null), updates.frequency ?? String(rows[0].frequency), updates.anchorDay);
   }
 }

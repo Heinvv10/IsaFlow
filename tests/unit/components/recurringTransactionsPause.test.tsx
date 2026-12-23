@@ -85,10 +85,14 @@ describe('recurring transactions page: saving a form that has gone out of date',
     expect(JSON.parse(String(puts()[0]![1]!.body))).toMatchObject({ id: T, version: 7 });
   });
 
-  it('a refused save shows the reason and reloads the list', async () => {
-    putAnswer = json(409, { success: false, message: 'This template changed since you opened it.' });
-    await openAndSave();
-    expect(await screen.findByText(/This template changed since you opened it/)).toBeTruthy();
+  it('a refused save shows the reason, keeps what was typed and reloads the list', async () => {
+    putAnswer = json(409, { success: false, error: { code: 'CONFLICT', message: 'Nothing was saved: this template has run since.' } });
+    render(<RecurringTransactionsPage />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Edit Rent' }));
+    fireEvent.change(screen.getByDisplayValue('Rent'), { target: { value: 'Rent, typed just now' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save Template' }));
+    expect(await screen.findByText(/Nothing was saved: this template has run since/)).toBeTruthy();
+    expect(screen.getByDisplayValue('Rent, typed just now')).toBeTruthy();
     await waitFor(() => expect(vi.mocked(apiFetch).mock.calls.filter(([, init]) => !init?.method)).toHaveLength(2));
   });
 });

@@ -24,6 +24,7 @@ import {
   deleteRecurringTemplate,
 } from '@/modules/accounting/services/core/recurringTransactionService';
 import { RecurringTemplateEditConflict } from '@/modules/accounting/services/core/recurringTemplateEditBasis';
+import { RecurringRunDayError } from '@/modules/accounting/services/core/recurringTemplateSchedule';
 
 /**
  * #1656: an autoPost template posts what it holds on every run: a journal (Chart of Accounts Approve), a customer invoice
@@ -119,6 +120,7 @@ async function handler(req: AuthenticatedNextApiRequest, res: NextApiResponse) {
       return apiResponse.success(res, item);
     } catch (err) {
       if (respondIfLockTimeout(res, err)) return;
+      if (err instanceof RecurringRunDayError) return apiResponse.badRequest(res, err.message);
       log.error('Recurring template create failed', { error: err }, 'recurring-api');
       return apiResponse.badRequestFromError(res, err, 'Create failed');
     }
@@ -145,6 +147,7 @@ async function handler(req: AuthenticatedNextApiRequest, res: NextApiResponse) {
     } catch (err) {
       if (respondIfLockTimeout(res, err)) return;
       if (err instanceof RecurringTemplateEditConflict) return apiResponse.conflict(res, err.message, { code: err.code });
+      if (err instanceof RecurringRunDayError) return apiResponse.badRequest(res, err.message);
       log.error('Recurring template update failed', { error: err }, 'recurring-api');
       return apiResponse.badRequestFromError(res, err, 'Update failed');
     }

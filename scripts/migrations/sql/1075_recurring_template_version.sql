@@ -1,4 +1,4 @@
--- 1072_recurring_template_version.sql (#2049)
+-- 1075_recurring_template_version.sql (#2049)
 -- recurring_transaction_templates.version: how many times the row has changed. The edit form sends every field back, the
 -- next run date included, so a form loaded before a run would restore the old date and the next run would make a second
 -- document. The save names the version it loaded and is refused when it is older (recurringTemplateEditBasis).
