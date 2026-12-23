@@ -32,6 +32,7 @@ const MUST_MENTION: Partial<Record<string, string[]>> = {
   'read:reports': ['report'],
   'read:contacts': ['customer'],
   'read:vat': ['vat'],
+  'write:payroll-inputs': ['hours', 'overtime', 'approv'],
 };
 
 describe('scope copy — PAT page and OAuth consent screen agree', () => {

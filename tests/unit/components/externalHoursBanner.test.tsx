@@ -1,0 +1,45 @@
+/**
+ * #1662: the draft run's banner of FibreFlow workers whose hours were held. It names each worker, their payroll code
+ * (or that they have none), the week and the server's reason; with nothing held it renders nothing; a failed load says so.
+ */
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { cleanup, render, screen, waitFor } from '@testing-library/react';
+import { ExternalHoursBanner } from '@/components/payroll/ExternalHoursBanner';
+
+const fetchMock = vi.fn();
+const json = (data: unknown, status = 200) => new Response(JSON.stringify(status < 400 ? { success: true, data } : { success: false, error: data }), { status });
+const worker = (ref: string, name: string, payrollCode: string | null, reason: string) => ({
+  workerRef: ref, workerName: name, payrollCode, employeeId: null, reason, lockId: 'ff-week:2026-11-02', version: 2,
+  periodStart: '2026-11-02', periodEnd: '2026-11-08',
+});
+beforeEach(() => { fetchMock.mockReset(); vi.stubGlobal('fetch', fetchMock); });
+afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
+
+describe('ExternalHoursBanner', () => {
+  it('lists each held worker with code, week and reason', async () => {
+    fetchMock.mockResolvedValue(json({ held: [
+      worker('ff-1', 'Thandi M', 'E017', 'No IsaFlow employee has the number E017.'),
+      worker('ff-2', 'Sipho K', null, 'FibreFlow has no payroll code for this worker.'),
+    ] }));
+    render(<ExternalHoursBanner runId="r1" />);
+    expect(await screen.findByText('2 workers from FibreFlow not on this run')).toBeTruthy();
+    expect(fetchMock.mock.calls[0]![0]).toBe('/api/payroll/runs/r1/external-hours');
+    expect(screen.getByText(/^Thandi M \(E017\)/)).toBeTruthy();
+    expect(screen.getByText(/^Sipho K \(no payroll code\)/)).toBeTruthy();
+    expect(screen.getAllByText(/week 02 Nov 2026 to 08 Nov 2026, version 2/)).toHaveLength(2);
+    expect(screen.getByText('No IsaFlow employee has the number E017.')).toBeTruthy();
+  });
+
+  it('renders nothing when no worker was held', async () => {
+    fetchMock.mockResolvedValue(json({ held: [] }));
+    const { container } = render(<ExternalHoursBanner runId="r1" />);
+    await waitFor(() => expect(fetchMock).toHaveBeenCalled());
+    expect(container.innerHTML).toBe('');
+  });
+
+  it('says so when the list cannot be loaded', async () => {
+    fetchMock.mockResolvedValue(json({ code: 'FORBIDDEN', message: 'No payroll access' }, 403));
+    render(<ExternalHoursBanner runId="r1" />);
+    expect((await screen.findByRole('alert')).textContent).toMatch(/No payroll access|Could not load/);
+  });
+});

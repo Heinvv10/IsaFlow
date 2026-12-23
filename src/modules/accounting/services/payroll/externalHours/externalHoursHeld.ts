@@ -1,0 +1,54 @@
+/**
+ * The draft run's banner (#1662, plan ruling 6): every worker FibreFlow sent for this run's dates that was held, with the
+ * reason, from the LATEST version of each FibreFlow lock overlapping the run. A worker IsaFlow could not match is shown
+ * on every regular run of those dates (its pay frequency is not known); a matched one only on its own frequency's run.
+ */
+import { sql } from '@/lib/neon';
+import type { DbRow } from '@/lib/neon';
+import { fmtDate } from '@/lib/fmtDate';
+import { EXTERNAL_HOURS_SOURCE } from './externalHoursTypes';
+
+export interface HeldWorker {
+  workerRef: string;
+  workerName: string;
+  payrollCode: string | null;
+  employeeId: string | null;
+  reason: string;
+  lockId: string;
+  version: number;
+  periodStart: string;
+  periodEnd: string;
+}
+
+/** null: no such run in this company. */
+export async function heldWorkersForRun(companyId: string, runId: string): Promise<HeldWorker[] | null> {
+  const runs = (await sql`
+    SELECT period_start, period_end, pay_frequency, run_kind FROM payroll_run_headers
+     WHERE company_id = ${companyId}::uuid AND id = ${runId}::uuid
+  `) as DbRow[];
+  const run = runs[0];
+  if (!run) return null;
+  if (run.run_kind !== 'regular') return [];
+  const rows = (await sql`
+    WITH latest AS (
+      SELECT DISTINCT ON (external_lock_id) id, external_lock_id, version, period_start, period_end
+        FROM payroll_external_hours_pushes
+       WHERE company_id = ${companyId}::uuid AND source = ${EXTERNAL_HOURS_SOURCE}
+       ORDER BY external_lock_id, version DESC
+    )
+    SELECT w.worker_ref, w.worker_name, w.payroll_code, w.employee_id::text AS employee_id, w.reason,
+           l.external_lock_id, l.version, l.period_start, l.period_end
+      FROM latest l
+      JOIN payroll_external_hours_workers w ON w.push_id = l.id AND w.company_id = ${companyId}::uuid
+      LEFT JOIN payroll_employees e ON e.id = w.employee_id AND e.company_id = ${companyId}::uuid
+     WHERE w.status = 'held'
+       AND l.period_start <= ${run.period_end as string}::date AND l.period_end >= ${run.period_start as string}::date
+       AND (w.employee_id IS NULL OR e.pay_frequency = ${String(run.pay_frequency)})
+     ORDER BY l.period_start, w.worker_name, w.worker_ref
+  `) as DbRow[];
+  return rows.map((r) => ({
+    workerRef: String(r.worker_ref), workerName: String(r.worker_name), payrollCode: r.payroll_code == null ? null : String(r.payroll_code),
+    employeeId: r.employee_id == null ? null : String(r.employee_id), reason: String(r.reason), lockId: String(r.external_lock_id),
+    version: Number(r.version), periodStart: fmtDate(r.period_start as string), periodEnd: fmtDate(r.period_end as string),
+  }));
+}

@@ -1,0 +1,63 @@
+# FibreFlow hours API (`POST /api/payroll/external-hours`)
+
+FibreFlow sends each locked week's hours here. IsaFlow puts them on the matching pay run while that run is not yet approved (#1662 Phase 1).
+
+## Token
+
+1. In IsaFlow, open **Settings → Personal Access Tokens** (`/developer/personal-tokens`) in the company that pays the workers. Create a token with only the scope **`write:payroll-inputs`**. The token's user must have Payroll write access and an admin or owner role.
+2. Put it in FibreFlow's server environment, never in source:
+   - `ISAFLOW_PAYROLL_HOURS_URL`: `https://app.isaflow.co.za/api/payroll/external-hours`
+   - `ISAFLOW_PAYROLL_HOURS_TOKEN`: the `pat_…` token
+   - `ISAFLOW_COMPANY_ID`: the IsaFlow company id the token was made in
+
+The token reaches only its own company. A body naming another company is refused, and so is a browser session.
+
+## Request
+
+```json
+{
+  "company_id": "<IsaFlow company uuid>",
+  "ff_week_lock_id": "ff-week:2026-11-02",
+  "version": 1,
+  "period_start": "2026-11-02",
+  "period_end": "2026-11-08",
+  "lines": [
+    { "worker_ref": "ff-staff-17", "worker_name": "Thandi M", "payroll_code": "E017", "id_number": "8001015009087",
+      "work_date": "2026-11-03", "hour_type": "overtime", "hours": 2.5 }
+  ]
+}
+```
+
+- `version` goes up each time the week is locked again. The same version sent again is answered from the record (`replayed: true`). The same version with different hours is refused (`VERSION_CONFLICT`), and so is an older version (`STALE_VERSION`).
+- One line per worker, date and hour type. Hours are above 0, at most 24 a day per worker, and have at most two decimals. The period is at most 31 days, and every `work_date` falls inside it.
+- `payroll_code` must equal the IsaFlow employee number. When both sides have an ID number, the two must match.
+
+### Hour types
+
+| `hour_type` | On the pay run |
+|---|---|
+| `ordinary` | Basic Salary hours (hourly staff only; a monthly salary is unchanged) |
+| `overtime` | Overtime at 1.5x |
+| `public_holiday` | Hours worked on a public holiday: overtime at 2x |
+| `sunday` | Overtime at 1.5x if the employee is marked "Ordinarily works on Sundays", otherwise 2x |
+| `unpaid` | Recorded only (FibreFlow already sends 0 ordinary hours for the day) |
+| `leave`, `sick` | The worker is held: enter the leave in IsaFlow |
+
+Any other type, including `night` and `public_holiday_off`, refuses the whole push with `UNKNOWN_HOUR_TYPE`.
+
+## Answers
+
+`200` returns `{ pushId, lockId, version, replayed, sent, held, workers: [{ workerRef, workerName, payrollCode, employeeId, employeeNumber, status: "sent" | "held", reason }] }`. A held worker gets nothing from this push. The draft run shows the held workers in a banner.
+
+A whole-push refusal writes nothing. It returns `error.details = { code, retryable }`:
+
+| Status | `code` | Retry? |
+|---|---|---|
+| 400 | `INVALID_PAYLOAD`, `UNKNOWN_HOUR_TYPE` | no: fix the payload |
+| 403 | `COMPANY_MISMATCH`, `TOKEN_REQUIRED`; a missing scope or payroll right | no |
+| 409 | `VERSION_CONFLICT`, `STALE_VERSION`, `LOCK_OVERLAP` (the dates overlap another lock id already received), `RUN_AMBIGUOUS` | no |
+| 409 | `RUN_NOT_DRAFT` (the run is approved: put the correction on the next run as an adjustment) | no |
+| 409 | `RUN_NOT_OPEN` (no open run covers the week yet) | yes |
+| 503 | `BUSY` (payroll is busy with another change) | yes |
+| 401 | (the token is wrong, expired or revoked) | no: replace the token |
+| 429, 5xx | | yes, with backoff |

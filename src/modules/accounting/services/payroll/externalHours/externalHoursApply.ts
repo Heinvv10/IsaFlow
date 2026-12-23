@@ -1,0 +1,175 @@
+/**
+ * Apply one FibreFlow lock version to the draft pay runs (#1662 Phase 1). Order, so that every whole-push refusal comes
+ * before the first write (a 4xx commits):
+ *   1. the company's payroll approval lock (lock 1 of payrollRunLock's order: every pay-run writer, and every other push,
+ *      waits for this one; the grid services re-take it), then replay / version checks;
+ *   2. match workers, map hours (externalHoursMapping), route each day to its run, plan the cell writes;
+ *   3. refuse the whole push when a run is not open, ambiguous or past draft;
+ *   4. store new links, then write each employee's cells through the pay-run grid's own services in ONE savepoint per
+ *      employee: a refusal there (a hand edit, no rate, not on the run, ...) undoes that employee only and holds them;
+ *   5. store the push, its workers and what it left on each cell.
+ * Anything but a refusal is rethrown, and the 500 rolls the whole request back.
+ */
+import { randomUUID } from 'crypto';
+import { withSavepoint } from '@/lib/neon';
+import { log } from '@/lib/logger';
+import type { ComponentChangeActor } from '../payrollComponentAudit';
+import { lockCompanyPayrollApprovals } from '../payrollRunLock';
+import { PayrollRunInputRefusedError } from '../payrollRunInputRefused';
+import { setRunHours } from '../payrollRunHoursInput';
+import { setRunUnits } from '../payrollRunUnitsInput';
+import { mapWorker, totalsOf } from './externalHoursMapping';
+import { matchWorkers, storeLinks, type MatchOutcome, type WorkerIdentity } from './externalHoursMatch';
+import { carriedOf, cellKey, planWrites, type CellWrite } from './externalHoursPlan';
+import { assertOpen, periodKey, regularRuns, runFor, runOfPeriod, type RunSlot } from './externalHoursRuns';
+import {
+  insertPush, latestContributions, latestVersion, overlappingLocks, previousWorkers, storedPush, type NewContribution, type StoredWorker,
+} from './externalHoursStore';
+import {
+  CONTRIBUTION_KINDS, ExternalHoursRefused, type ContributionKind, type ExternalHoursLine, type ExternalHoursPush, type PushResult,
+} from './externalHoursTypes';
+
+const KIND_LABEL: Record<ContributionKind, string> = { ordinary: 'hours', overtime_1_5: 'overtime at 1.5x', overtime_2: 'overtime at 2x' };
+const hrs = (hundredths: number) => (hundredths / 100).toFixed(2);
+
+function groupByWorker(lines: readonly ExternalHoursLine[]): Map<string, { identity: WorkerIdentity; lines: ExternalHoursLine[] }> {
+  const out = new Map<string, { identity: WorkerIdentity; lines: ExternalHoursLine[] }>();
+  for (const l of lines) {
+    const g = out.get(l.workerRef) ?? { identity: { workerRef: l.workerRef, workerName: l.workerName, payrollCode: l.payrollCode, idNumber: l.idNumber }, lines: [] };
+    g.lines.push(l);
+    out.set(l.workerRef, g);
+  }
+  return out;
+}
+
+async function writeCell(companyId: string, w: CellWrite & { runId: string }, actor: ComponentChangeActor): Promise<void> {
+  const quantity = w.target > 0 ? w.target / 100 : null;
+  const expected = w.expected > 0 ? w.expected / 100 : null;
+  if (w.kind === 'ordinary') {
+    await setRunHours(companyId, w.runId, w.employeeId, quantity, { quantity: expected, amount: null }, actor);
+    return;
+  }
+  await setRunUnits(companyId, w.runId, w.employeeId, {
+    kind: 'overtime', multiplier: w.kind === 'overtime_1_5' ? 1.5 : 2, quantity, ratePerKm: null, expectedQuantity: expected,
+  }, actor);
+}
+
+export async function applyExternalHours(push: ExternalHoursPush, companyId: string, actor: ComponentChangeActor): Promise<PushResult> {
+  if (push.companyId !== companyId) {
+    throw new ExternalHoursRefused(403, 'COMPANY_MISMATCH', 'The push names a different IsaFlow company from the one this token belongs to. Nothing was sent.');
+  }
+  await lockCompanyPayrollApprovals(null, companyId);
+  const stored = await storedPush(companyId, push.lockId, push.version);
+  if (stored) {
+    if (stored.sha256 === push.sha256) return { ...stored.result, replayed: true };
+    throw new ExternalHoursRefused(409, 'VERSION_CONFLICT', `Version ${push.version} of ${push.lockId} was already received with different hours. Lock the week again to send a new version.`);
+  }
+  const latest = await latestVersion(companyId, push.lockId);
+  if (latest !== null && latest > push.version) {
+    throw new ExternalHoursRefused(409, 'STALE_VERSION', `Version ${latest} of ${push.lockId} is already on the pay run; version ${push.version} is older and was not sent.`);
+  }
+  const overlap = await overlappingLocks(companyId, push.lockId, push.periodStart, push.periodEnd);
+  if (overlap.length > 0) {
+    throw new ExternalHoursRefused(409, 'LOCK_OVERLAP', `${push.periodStart} to ${push.periodEnd} overlaps ${overlap.join(', ')}, already received: `
+      + 'the same days under two FibreFlow locks would be paid twice. Nothing was sent.');
+  }
+
+  const groups = groupByWorker(push.lines);
+  const matches = await matchWorkers(companyId, [...groups.values()].map((g) => g.identity));
+  const prior = await latestContributions(companyId, push.lockId, matches.flatMap((m) => (m.employee ? [m.employee.id] : [])));
+  const runs = await regularRuns(companyId, push.periodStart, push.periodEnd, [...new Set(prior.map((c) => c.periodStart))]);
+
+  const next = new Map<string, NewContribution>();
+  const ruleHeld = new Map<string, string>(); // workerRef -> reason
+  for (const m of matches) {
+    if (m.held || !m.employee) continue;
+    const e = m.employee;
+    const slots = new Map<string, RunSlot>();
+    const mapping = mapWorker(groups.get(m.worker.workerRef)!.lines, e, (date) => {
+      const run = runFor(runs, e.payFrequency, date);
+      const key = periodKey(run.payFrequency, run.periodStart);
+      slots.set(key, run);
+      return key;
+    });
+    if (mapping.held) { ruleHeld.set(m.worker.workerRef, mapping.held); continue; }
+    for (const [key, quantities] of mapping.contributions) {
+      const run = slots.get(key)!;
+      for (const kind of CONTRIBUTION_KINDS) {
+        if (quantities[kind] <= 0) continue;
+        const c: NewContribution = { employeeId: e.id, payFrequency: run.payFrequency, periodStart: run.periodStart, periodEnd: run.periodEnd, runId: run.runId, kind, quantity: quantities[kind], carried: false };
+        next.set(cellKey(c), c);
+      }
+    }
+  }
+
+  const writes = planWrites(push.lockId, prior, next);
+  const located = new Map<string, Array<CellWrite & { runId: string }>>();
+  for (const [employeeId, list] of writes) {
+    located.set(employeeId, list.map((w) => {
+      const run = runOfPeriod(runs, w.payFrequency, w.periodStart);
+      assertOpen(run);
+      return { ...w, runId: run.runId };
+    }));
+  }
+
+  // Every whole-push refusal is behind us: from here on, rows are written.
+  await storeLinks(companyId, matches, actor.userId);
+  const refusedOf = new Map<string, string>(); // employeeId -> why the grid refused
+  let n = 0;
+  for (const [employeeId, list] of located) {
+    n += 1;
+    try {
+      await withSavepoint(`ext_hours_${n}`, async () => { for (const w of list) await writeCell(companyId, w, actor); });
+    } catch (err) {
+      if (!(err instanceof PayrollRunInputRefusedError)) throw err;
+      const first = list[0]!;
+      refusedOf.set(employeeId, `IsaFlow did not take the change to ${KIND_LABEL[first.kind]} (${hrs(first.expected)} on the run, ${hrs(first.target)} sent) `
+        + `for ${first.payFrequency} ${first.periodStart} to ${first.periodEnd}: ${err.message}`);
+    }
+  }
+
+  const contributions: NewContribution[] = [];
+  const employeesInPush = new Set([...next.values()].map((c) => c.employeeId));
+  for (const id of new Set([...employeesInPush, ...prior.filter((c) => c.lockId === push.lockId).map((c) => c.employeeId)])) {
+    if (refusedOf.has(id)) contributions.push(...carriedOf(push.lockId, prior, id));
+    else contributions.push(...[...next.values()].filter((c) => c.employeeId === id));
+  }
+
+  const workers = buildWorkers(matches, groups, ruleHeld, refusedOf);
+  // A worker this version dropped (or no longer matches) whose earlier hours could not be taken back: named, so it is seen.
+  const previous = await previousWorkers(companyId, push.lockId);
+  for (const [employeeId, why] of refusedOf) {
+    if (workers.some((w) => w.employeeId === employeeId)) continue;
+    const p = previous.get(employeeId);
+    const kept = `FibreFlow's earlier hours for this worker are still on the run. ${why}`;
+    const same = p ? workers.find((w) => w.workerRef === p.workerRef) : undefined;
+    if (same) same.reason = `${same.reason} ${kept}`;
+    else workers.push({ workerRef: p?.workerRef ?? employeeId, workerName: p?.workerName ?? 'Previously sent worker', payrollCode: p?.payrollCode ?? null, employeeId, employeeNumber: null, status: 'held', reason: kept, totals: null });
+  }
+  workers.sort((a, b) => a.workerName.localeCompare(b.workerName) || a.workerRef.localeCompare(b.workerRef));
+
+  const result: PushResult = {
+    pushId: randomUUID(), lockId: push.lockId, version: push.version, replayed: false,
+    sent: workers.filter((w) => w.status === 'sent').length, held: workers.filter((w) => w.status === 'held').length,
+    workers: workers.map(({ totals: _t, ...w }) => w),
+  };
+  await insertPush({ companyId, periodStart: push.periodStart, periodEnd: push.periodEnd, sha256: push.sha256, createdBy: actor.userId, result, workers, contributions });
+  log.info('FibreFlow hours applied', { companyId, lockId: push.lockId, version: push.version, sent: result.sent, held: result.held }, 'payrollExternalHours');
+  return result;
+}
+
+function buildWorkers(
+  matches: readonly MatchOutcome[], groups: ReadonlyMap<string, { lines: ExternalHoursLine[] }>,
+  ruleHeld: ReadonlyMap<string, string>, refusedOf: ReadonlyMap<string, string>,
+): StoredWorker[] {
+  return matches.map((m) => {
+    const totals = totalsOf(groups.get(m.worker.workerRef)!.lines);
+    const e = m.employee;
+    const base = { workerRef: m.worker.workerRef, workerName: m.worker.workerName, payrollCode: m.worker.payrollCode, employeeId: e?.id ?? null, employeeNumber: e?.employeeNumber ?? null, totals };
+    const rule = m.held ?? ruleHeld.get(m.worker.workerRef) ?? null;
+    const refused = e ? refusedOf.get(e.id) : undefined;
+    if (rule) return { ...base, status: 'held' as const, reason: refused ? `${rule} FibreFlow's earlier hours for this worker are still on the run. ${refused}` : rule };
+    if (refused) return { ...base, status: 'held' as const, reason: refused };
+    return { ...base, status: 'sent' as const, reason: null };
+  });
+}

@@ -92,8 +92,8 @@ describe('OFFERED_MCP_SCOPES', () => {
       'read:reports', 'read:invoices', 'read:contacts', 'read:items', 'read:bank-tx',
       'read:vat', 'read:payroll', 'read:practice',
       'write:invoices', 'write:bank-tx', 'write:journals', 'write:accounts',
-      'write:contacts', 'write:items', 'write:vat', 'write:company', 'write:budgets', 'write:practice', 'write:payroll', 'write:post',
-      'offline_access',
+      'write:contacts', 'write:items', 'write:vat', 'write:company', 'write:budgets', 'write:practice', 'write:payroll',
+      'write:payroll-inputs', 'write:post', 'offline_access',
     ]);
   });
 

@@ -33,6 +33,7 @@ import { emptyLinesMessage } from '@/components/payroll/runEmptyLines';
 import { FrequencyChangeCard } from '@/components/payroll/FrequencyChangeCard';
 import { RecurringShareCard, sharePairsKey } from '@/components/payroll/RecurringShareCard';
 import { RunPaidNote } from '@/components/payroll/MarkRunPaid';
+import { ExternalHoursBanner } from '@/components/payroll/ExternalHoursBanner';
 
 
 export default function PayrollRunDetailPage() {
@@ -120,6 +121,9 @@ export default function PayrollRunDetailPage() {
           <RunPaidNote run={run} />
           {(run.status === 'draft' || run.status === 'calculated') && canWrite(companyRole) && (
             <FrequencyChangeCard runId={runId} canAcknowledge={companyRole === 'owner' || companyRole === 'admin'} />
+          )}
+          {(run.status === 'draft' || run.status === 'calculated') && run.runKind !== 'off_cycle' && canWrite(companyRole) && (
+            <ExternalHoursBanner runId={runId} />
           )}
           {(run.status === 'draft' || run.status === 'calculated') && canWrite(companyRole) && (
             <RecurringShareCard runId={runId} canAcknowledge={companyRole === 'owner' || companyRole === 'admin'} refreshKey={sharePairsKey(run.lines)} />

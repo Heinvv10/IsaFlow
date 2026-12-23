@@ -34,6 +34,14 @@ describe('refuseEmployeeTermArgs', () => {
     }
   });
 
+  it('refuses the Sunday-work flag in either spelling (#1662): it prices FibreFlow Sunday hours', () => {
+    for (const k of ['ordinarily_works_sundays', 'ordinarilyWorksSundays']) {
+      const out = refuseEmployeeTermArgs({ employee_id: 'e1', [k]: true });
+      expect(out?.isError, k).toBe(true);
+      expect(JSON.stringify(out)).toContain(k);
+    }
+  });
+
   it('refuses the PSP entity particulars in either spelling (wave 6 PSP-H)', () => {
     for (const k of ['psp_entity_name', 'pspEntityName', 'psp_registration_number', 'pspRegistrationNumber', 'psp_tax_reference', 'pspTaxReference']) {
       const out = refuseEmployeeTermArgs({ employee_id: 'e1', [k]: 'x' });

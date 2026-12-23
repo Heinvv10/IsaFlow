@@ -37,10 +37,13 @@ describe('payroll module census (#1656)', () => {
     expect(missing, `Wrap these in withPayrollModule (src/lib/auth/withPayrollModule.ts): ${missing.join(', ')}`).toEqual([]);
   });
 
+  // A machine route (#1662, FibreFlow hours) takes withBearerOrCookieAuth + one withScope instead of withAuth: it sets the same
+  // company and user from the token, so withPayrollModule inside it asks the token's user.
   it('withPayrollModule sits inside withAuth (it reads the company and user withAuth set) AND inside withErrorHandler (a failed permission read is answered by it)', () => {
     const wrong = routes.filter((f) => {
       const exp = defaultExport(readFileSync(f, 'utf8')) ?? '';
-      return !/^withAuth\((?:withNoStore\()?withErrorHandler\(withPayrollModule\(/.test(exp);
+      return !/^withAuth\((?:withNoStore\()?withErrorHandler\(withPayrollModule\(/.test(exp)
+        && !/^withBearerOrCookieAuth\(withScope\([A-Z_]+\)\(withErrorHandler\(withPayrollModule\(/.test(exp);
     });
     expect(wrong).toEqual([]);
   });
