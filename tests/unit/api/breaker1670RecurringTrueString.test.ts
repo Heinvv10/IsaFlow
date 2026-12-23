@@ -15,6 +15,7 @@ vi.mock('@/modules/accounting/services/core/recurringTransactionService', async 
 import { sql } from '@/lib/neon';
 import { createRecurringTemplate, updateRecurringTemplate } from '@/modules/accounting/services/core/recurringTransactionService';
 import handler from '../../../pages/api/accounting/recurring-transactions';
+import { assertRunDay } from '@/modules/accounting/services/core/recurringTemplateSchedule';
 const call = async (method: string, body: unknown) => {
   const req = { method, query: {}, body, companyId: C, companyRole: 'manager', user: { id: U } } as unknown as NextApiRequest;
   const res = { statusCode: 200, sent: undefined as unknown, setHeader() { return this; }, status(c: number) { this.statusCode = c; return this; }, json(p: unknown) { this.sent = p; return this; }, end() { return this; } };
@@ -57,5 +58,20 @@ describe('a chosen run day (#2031)', () => {
     }
     expect(createRecurringTemplate).toHaveBeenCalledTimes(1);
     expect(updateRecurringTemplate).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('a day that does not fit (#2031)', () => {
+  it('is answered 400 with the sentence, on create and on update', async () => {
+    db.members.set(`${C}:${U}`, 'owner');
+    vi.mocked(sql).mockImplementation(permissionSql(db, (t) => t.includes('recurring_transaction_templates') ? [{ entity_type: 'supplier_invoice', auto_post: false }] : []) as never);
+    const refuse = async () => { assertRunDay('2027-02-28', 'monthly', 27); return { id: 't1' } as never; };
+    vi.mocked(createRecurringTemplate).mockImplementationOnce(refuse);
+    vi.mocked(updateRecurringTemplate).mockImplementationOnce(refuse);
+    const base = { name: 'Rent', entityType: 'supplier_invoice', templateData: {}, frequency: 'monthly' };
+    for (const r of [await call('POST', base), await call('PUT', { id: '55555555-5555-4555-8555-555555555555', name: 'Rent' })]) {
+      expect(r.statusCode).toBe(400);
+      expect(JSON.stringify(r.sent)).toContain('Day 27 does not fit a next run date of 2027-02-28: choose 28 to 31, or change the date.');
+    }
   });
 });

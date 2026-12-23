@@ -84,10 +84,18 @@ describe('the run day a user can see and choose', () => {
     expect(runDayFor(null, 'monthly', 31)).toBeNull();
   });
 
-  it('refuses a day the next run date cannot be', () => {
-    expect(() => assertRunDay('2027-02-28', 31)).not.toThrow();
-    for (const [date, day] of [['2027-02-28', 27], ['2027-03-15', 31], [null, 1], [undefined, 1]] as const) {
-      expect(() => assertRunDay(date, day)).toThrow(/does not agree/);
+  it('refuses a day the next run date cannot be, with a sentence that says what fits', () => {
+    expect(() => assertRunDay('2027-02-28', 'monthly', 31)).not.toThrow();
+    for (const [date, day, sentence] of [
+      ['2027-02-28', 27, 'Day 27 does not fit a next run date of 2027-02-28: choose 28 to 31, or change the date.'],
+      ['2027-03-15', 31, 'Day 31 does not fit a next run date of 2027-03-15: choose 15, or change the date.'],
+      [null, 1, 'Set a next run date before choosing a day of the month.'],
+      [undefined, 1, 'Set a next run date before choosing a day of the month.'],
+    ] as const) {
+      expect(() => assertRunDay(date, 'monthly', day)).toThrow(sentence);
+    }
+    for (const frequency of ['daily', 'weekly']) {
+      expect(() => assertRunDay('2027-02-28', frequency, 28)).toThrow(`A ${frequency} template has no day of the month.`);
     }
   });
 });

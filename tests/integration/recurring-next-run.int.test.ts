@@ -214,3 +214,22 @@ it('a day chosen at create is stored, and one the next run date cannot be is ref
   expect(await schedule(id)).toMatchObject({ next: '2033-02-28', anchor: 31 });
   expect((await runOnDueDay(id)).next).toBe('2033-03-31');
 });
+
+it('a template saved as weekly forgets its day, and back on monthly runs on the day shown', async () => {
+  const { id } = await inTx(() => createRecurringTemplate(company, user, input('2034-01-31')));
+  expect.soft((await runOnDueDay(id)).next).toBe('2034-02-28');
+  await inTx(() => updateRecurringTemplate(company, id, { frequency: 'weekly', nextRunDate: '2034-02-28' }, user));
+  expect.soft(await schedule(id)).toMatchObject({ anchor: null });
+  await inTx(() => updateRecurringTemplate(company, id, { frequency: 'monthly', nextRunDate: '2034-02-28' }, user));
+  expect.soft(await schedule(id)).toMatchObject({ anchor: 28 });
+  expect((await runOnDueDay(id)).next).toBe('2034-03-28');
+});
+
+it('a weekly template takes no day of the month, on create or on an edit, and nothing is written', async () => {
+  const weekly = { ...input('2034-02-28'), frequency: 'weekly' as const };
+  const { id } = await inTx(() => createRecurringTemplate(company, user, weekly));
+  expect.soft(await schedule(id)).toMatchObject({ anchor: null });
+  await expect(inTx(() => createRecurringTemplate(company, user, { ...weekly, anchorDay: 28 }))).rejects.toThrow(/weekly template has no day/);
+  await expect(inTx(() => updateRecurringTemplate(company, id, { name: 'No', anchorDay: 28 }, user))).rejects.toThrow(/weekly template has no day/);
+  expect(await schedule(id)).toMatchObject({ next: '2034-02-28', anchor: null });
+});

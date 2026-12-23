@@ -84,3 +84,30 @@ describe('setting the day in the form', () => {
     expect(picker()).toBeNull();
   });
 });
+
+describe('a chosen day survives a corrected date', () => {
+  const picker = () => screen.getByLabelText('Day of month it runs on') as HTMLSelectElement;
+  const typeDate = (text: string) => {
+    const box = screen.getByRole('textbox', { name: /next run date/i });
+    fireEvent.focus(box);
+    fireEvent.change(box, { target: { value: text } });
+    fireEvent.blur(box);
+  };
+
+  it('28 chosen, an invalid date typed, then the date corrected: still 28', async () => {
+    await openEdit();
+    fireEvent.change(picker(), { target: { value: '28' } });
+    typeDate('31 Feb 2027');
+    typeDate('28 Feb 2027');
+    expect(picker().value).toBe('28');
+    expect(await saved()).toMatchObject({ nextRunDate: '2027-02-28', anchorDay: 28 });
+  });
+
+  it('a chosen day the new date cannot be is neither shown nor sent', async () => {
+    await openEdit();
+    fireEvent.change(picker(), { target: { value: '28' } });
+    typeDate('29 Feb 2028');
+    expect(picker().value).toBe('29');
+    expect(await saved()).not.toHaveProperty('anchorDay');
+  });
+});
