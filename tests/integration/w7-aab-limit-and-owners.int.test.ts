@@ -3,7 +3,7 @@
  * transactions.
  *  1. One limit of 15 s from its first lock to its end: a step that would pass it is cancelled, a step after it never
  *     starts, and the limit is asked directly before every statement, so two waits never share one allowance. Every table
- *     it rewrites is locked up front.
+ *     it rewrites, indexes or puts a trigger on is locked up front.
  *  2. Whoever owns a function that calls one of those it creates may execute that one, whoever runs the migration.
  */
 import { readFileSync } from 'node:fs';
@@ -60,24 +60,24 @@ describe('1: the one limit on the whole migration', () => {
   it('is asked directly before every statement, and once more for the row the runner writes after the file', () => {
     const steps = statements.flatMap((x, i) => (x === CALL ? [] : [{ x: x.slice(0, 90), asked: statements[i - 1] === CALL }]));
     expect(steps.filter((s) => !s.asked)).toEqual([]);
-    expect(steps).toHaveLength(65);
+    expect(steps).toHaveLength(66);
     expect(statements.at(-1)).toBe(CALL);
   });
 
-  it('counts a wait for the trigger and a later wait for the definer registry together', async () => {
-    // The file from its trigger to its registry rows, 11 s after the first lock: 4 s are left. Two other sessions hold
-    // tax_directives for 2 s and the registry for 5 s: each wait alone fits in 4 s, together they do not.
-    const tail = between('CREATE TRIGGER trg_tax_directive_decider_guard', '-- Whoever owns a function that calls one of these');
+  it('counts the waits for its last two locks together', async () => {
+    // The file's own two locks, 11 s after the first: 4 s are left. Two other sessions write company_users for 2 s and
+    // tax_directives for 5 s: each wait alone fits in 4 s, together they do not.
+    const locks = between('LOCK TABLE public.company_users', '-- Validated at once');
     const hold = async (table: string, seconds: number) => {
       const db = await pool.connect();
       await db.query('BEGIN');
-      await db.query(`LOCK TABLE public.${table} IN SHARE MODE`);
+      await db.query(`LOCK TABLE public.${table} IN ROW EXCLUSIVE MODE`);
       return db.query('SELECT pg_sleep($1)', [seconds]).then(() => db.query('ROLLBACK')).finally(() => db.release());
     };
-    const holders = [hold('tax_directives', 2), hold('app_definer_reviews', 5)];
+    const holders = [hold('company_users', 2), hold('tax_directives', 5)];
     await new Promise((resolve) => { setTimeout(resolve, 300); });
     const started = Date.now();
-    const result = await after(11, `${CALL}\nDROP TRIGGER trg_tax_directive_decider_guard ON public.tax_directives;\n${tail}`);
+    const result = await after(11, `${CALL}\n${locks}`);
     const seconds = (Date.now() - started) / 1000;
     await Promise.all(holders);
     expect(result).toBe('57014');
@@ -91,6 +91,13 @@ describe('1: the one limit on the whole migration', () => {
     expect(locked[0]).toBe('users');
     expect(locked.slice(1)).toEqual(locked.slice(1).sort());
     expect([...locked].sort()).toEqual([...new Set(altered)].sort());
+  });
+
+  it('then locks the two it indexes or puts a trigger on, against writes, before any other statement', () => {
+    const steps = statements.filter((x) => x !== CALL);
+    expect(steps.slice(1, 3)).toEqual(['LOCK TABLE public.company_users IN SHARE MODE;', 'LOCK TABLE public.tax_directives IN SHARE ROW EXCLUSIVE MODE;']);
+    expect(steps.filter((x) => x.startsWith('LOCK TABLE'))).toHaveLength(3);
+    expect(steps.flatMap((x) => x.match(/^CREATE (?:UNIQUE INDEX|INDEX|TRIGGER) .*? ON public\.(\w+)/)?.[1] ?? [])).toEqual(['company_users', 'tax_directives']);
   });
 });
 

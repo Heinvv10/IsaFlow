@@ -116,7 +116,7 @@ export async function applyOne(client: pg.ClientBase, file: MigrationFile): Prom
     // For whoever reads the release log: PostgreSQL's own words ("canceling statement due to statement timeout") do not
     // say what is left behind. A file that commits by itself may have kept something, so it gets no such promise.
     if (err instanceof Error && !hasOwnCommit(file.content)) {
-      err.message += `\nERROR: ${file.name} was rolled back. Nothing was changed, and the migration can be run again once the cause above is settled.`;
+      err.message += `\nERROR: ${file.name} was rolled back. Nothing was changed. Once the cause above is settled, it can be run again through the release runner.`;
     }
     throw err;
   }

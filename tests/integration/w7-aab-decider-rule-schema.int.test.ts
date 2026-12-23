@@ -6,7 +6,7 @@
  *  2. The SQL rule and the app's idMayDecide give one answer.
  *  3. The halts before any lock (replayed from the 1065 file, in rolled-back transactions): an active member who can
  *     approve today and whose id is not UUID-shaped; a user id with a capital. Supplier bank details such a user verified
- *     last do not halt it: a NOTICE counts them, where that control is on. Counts and the fix, never ids. Nobody else halts, and the fix each message names clears it.
+ *     last do not halt it: a NOTICE counts them, where that control is on. Nor do tax directive approvers without Approve: a second NOTICE. Counts and the fix, never ids. Nobody else halts, and the fix each message names clears it.
  *  4. users.id is lower case: a second account differing only in case is refused, so an id stored lowered (a
  *     requester who left, a supplier's bank-details setter) can never name another person.
  */
@@ -199,6 +199,30 @@ describe('3: the halts before any lock', () => {
       expect(await run(db)).toBe('ok');
       expect(notices).toEqual([expect.stringMatching(/^1065: 1 supplier\(s\) have bank details last verified by .* until another approver verifies the details\.$/)]);
       expect(notices[0]).not.toContain(BOT);
+      db.removeAllListeners('notice');
+    });
+  });
+
+  it('a manager without Approve who may approve tax directives through Payroll does not halt it: a notice counts them', async () => {
+    await rolledBack(async (db) => {
+      const notices: string[] = [];
+      db.on('notice', (n) => notices.push(String(n.message)));
+      const c = await member(db, 'accountant'); // stored as a manager, Approve withheld (1010c)
+      const grant = (read: boolean, write: boolean) => db.query(`INSERT INTO company_user_permissions(company_id, user_id, module_key, can_read, can_write)
+        VALUES($1,$2,'payroll',$3,$4) ON CONFLICT (company_id, user_id, module_key) DO UPDATE SET can_read = $3, can_write = $4`, [c, BOT, read, write]);
+      expect(await run(db)).toBe('ok');
+      await grant(true, false);
+      expect(await run(db)).toBe('ok');
+      await grant(false, true);
+      expect(await run(db)).toBe('ok');
+      expect(notices).toEqual([]); // the route asks both
+      await grant(true, true);
+      expect(await run(db)).toBe('ok');
+      expect(notices).toEqual([expect.stringMatching(/^1065: 1 active membership\(s\) without Approve, .* may approve tax directives today through Payroll\. .* another owner, admin or manager approves them\.$/)]);
+      expect(notices[0]).not.toContain(BOT);
+      await db.query('UPDATE users SET is_active = false WHERE id = $1', [BOT]);
+      expect(await run(db)).toBe('ok');
+      expect(notices).toHaveLength(1);
       db.removeAllListeners('notice');
     });
   });

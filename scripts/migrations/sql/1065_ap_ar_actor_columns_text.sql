@@ -65,7 +65,11 @@
 -- it first, so none is left holding it while it waits for a table locked here), the rest alphabetical. The 5 s
 -- lock_timeout applies to each table's wait separately, and the tables
 -- already locked stay locked meanwhile, so waits add up; the 15 s limit (below, before the LOCK) bounds waits and
--- rewrites together. tax_directives is locked against writes only, briefly, near the end (CREATE TRIGGER).
+-- rewrites together. Directly after them, before any rewrite, company_users (its unique index) and tax_directives (its
+-- trigger) are locked against writes only: reads go on, and a job that has written either and does not finish within 5 s
+-- fails this file before it has rewritten anything. No order of users and company_users suits every writer: accepting an
+-- invitation writes company_users and then users, adding a member locks the users row first. If the two do deadlock,
+-- PostgreSQL ends one of them; if that is this file, nothing is changed and it is run again.
 -- users stays first although only its CHECK needs it: a request reads users and keeps that lock while it waits for a
 -- document table, so taking users last would deadlock with it. A shorter lock on users needs a file of its own.
 -- Rewrite times on generated rows: PR body.
@@ -88,11 +92,15 @@ SET LOCAL statement_timeout = '30s';
 -- control on, count as unverified from 1065 on, in both releases: a payment to that supplier is refused until another
 -- approver verifies them. A NOTICE gives their count. approval_requests.decided_by is uuid until 1065, so it holds none
 -- of their decisions, and an approved bank rule or tax directive is not judged again.
+-- Approving a tax directive asks a write role with Payroll read and write, not Approve (withPayrollDetailAccess), so a
+-- manager whose Approve is withheld, and whom halt 1 therefore passes, may do it today where Payroll was granted to them.
+-- From 1065 on they may not. No halt: another member approves the directive. A NOTICE gives the count.
 DO $$
 DECLARE
   v_uuid CONSTANT pg_catalog.text := '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$';
   v_approvers pg_catalog.int8;
   v_verified pg_catalog.int8;
+  v_directives pg_catalog.int8;
   v_capitals pg_catalog.int8;
 BEGIN
   SELECT pg_catalog.count(*) INTO v_approvers
@@ -120,6 +128,18 @@ BEGIN
   IF v_verified > 0 THEN
     RAISE NOTICE '1065: % supplier(s) have bank details last verified by a user whose id is not UUID-shaped. They count as unverified from now on: payments to them are refused until another approver verifies the details.', v_verified;
   END IF;
+  SELECT pg_catalog.count(*) INTO v_directives
+    FROM public.company_users cu
+    JOIN public.users u ON u.id = cu.user_id
+    JOIN public.companies c ON c.id = cu.company_id
+    JOIN public.company_user_permissions p ON p.company_id = cu.company_id AND p.user_id = cu.user_id
+     AND p.module_key = 'payroll' AND p.can_read IS TRUE AND p.can_write IS TRUE
+   WHERE pg_catalog.lower(cu.user_id) !~ v_uuid AND cu.role = 'manager' AND cu.approve_withheld IS TRUE
+     AND u.is_active IS TRUE AND u.suspended_at IS NULL AND COALESCE(pg_catalog.lower(u.status), 'active') = 'active'
+     AND c.status IS DISTINCT FROM 'suspended' AND c.status IS DISTINCT FROM 'deleted' AND c.suspended_at IS NULL;
+  IF v_directives > 0 THEN
+    RAISE NOTICE '1065: % active membership(s) without Approve, of users whose id is not UUID-shaped, may approve tax directives today through Payroll. From now on they may not: another owner, admin or manager approves them.', v_directives;
+  END IF;
   SELECT pg_catalog.count(*) INTO v_capitals FROM public.users u WHERE u.id <> pg_catalog.lower(u.id);
   IF v_capitals > 0 THEN
     RAISE EXCEPTION '1065: % user id(s) hold a capital letter, which users_id_lower_case refuses. Fix: delete the accounts no record names, rename the others to the lower-case id together with every record that names them, then deploy again.',
@@ -132,7 +152,8 @@ END $$;
 -- statement, and transaction_timeout needs PostgreSQL 17, so a call directly before EVERY statement below leaves it only
 -- the time that is left (two that share one call could each wait that long). Past the limit the running statement is
 -- cancelled (57014, PostgreSQL's own words) and the whole file rolls back: nothing changed, nothing locked. The runner
--- says so in the release log, and that it can be run again (applyOne).
+-- says so in the release log, and that after such a failure it can be run again through the release runner (applyOne),
+-- which skips a file already applied. By hand after a success it would stop at users_id_lower_case, which then exists.
 SELECT pg_catalog.set_config('isaflow.m1065_start', pg_catalog.date_part('epoch', pg_catalog.clock_timestamp())::pg_catalog.text, true);
 CREATE OR REPLACE FUNCTION pg_temp.m1065_time_left() RETURNS void LANGUAGE plpgsql AS $$
 DECLARE
@@ -151,6 +172,10 @@ LOCK TABLE public.users, public.accounting_adjustments, public.approval_requests
   public.recurring_transaction_templates, public.supplier_invoices, public.supplier_payment_batches,
   public.supplier_payments, public.suppliers, public.time_entries
   IN ACCESS EXCLUSIVE MODE;
+SELECT pg_temp.m1065_time_left();
+LOCK TABLE public.company_users IN SHARE MODE;
+SELECT pg_temp.m1065_time_left();
+LOCK TABLE public.tax_directives IN SHARE ROW EXCLUSIVE MODE;
 
 -- Validated at once (no NOT VALID: an existing row with a capital would then refuse every later update of itself).
 SELECT pg_temp.m1065_time_left();
@@ -174,11 +199,9 @@ SELECT pg_temp.m1065_time_left();
 -- BEGIN case-twin index (read by w7-aab-case-twin-index.int.test.ts)
 -- One membership per person and company, whatever the case of the id: every approval lookup (role, roster, other
 -- members, the twin refusal) matches company_users by lower(user_id), so two rows differing only in case would be
--- ambiguous. SHARE lock first, so the check and the build see the same rows; a twin halts the migration (and the
+-- ambiguous. The SHARE lock taken above makes the check and the build see the same rows; a twin halts the migration (and the
 -- deploy) with the rows named, before the index is attempted. Not CONCURRENTLY: a migration runs in one transaction,
 -- and the build holds only a SHARE lock (reads go on; membership writes wait) on a table of a few rows per company.
-LOCK TABLE public.company_users IN SHARE MODE;
-SELECT pg_temp.m1065_time_left();
 DO $$
 DECLARE
   v_twins pg_catalog.text;

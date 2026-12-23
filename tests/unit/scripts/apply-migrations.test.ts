@@ -130,11 +130,11 @@ describe('applyOne, when a file fails', () => {
     return { sent, message: error!.message };
   };
 
-  it('rolls back and says, after the cause, that nothing was changed and it can be run again', async () => {
+  it('rolls back and says, after the cause, that nothing was changed and how it can be run again', async () => {
     const { sent, message } = await fail('SELECT 1;');
     expect(sent).toEqual(['BEGIN', 'SELECT 1;', 'ROLLBACK']);
     expect(message.split('\n')).toEqual(['canceling statement due to statement timeout',
-      'ERROR: 1_a.sql was rolled back. Nothing was changed, and the migration can be run again once the cause above is settled.']);
+      'ERROR: 1_a.sql was rolled back. Nothing was changed. Once the cause above is settled, it can be run again through the release runner.']);
   });
 
   it('promises nothing when the file commits by itself, or when the rollback fails too', async () => {
