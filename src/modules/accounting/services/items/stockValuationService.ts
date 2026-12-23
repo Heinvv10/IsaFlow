@@ -15,6 +15,10 @@
  * completeness identity, since it is not in this company's universe — rather
  * than silently attributed to the caller.
  *
+ * PRODUCT ROWS ONLY. Since migration 1069 `stock_movements` also holds rows for an ITEM (`item_id`, no `product_id`): the Phase C1
+ * stock ledger (`stockLedgerService`), quantities with no cost. They never reach this report: it joins on `product_id`, which they
+ * do not have. An item's stock is `items.current_qty`; its value waits for Phase C2.
+ *
  * Movements are valued at the cost recorded ON THE MOVEMENT. All 240 production
  * movements are `purchase` with `total_cost` 0.00, so stock has been received
  * and never valued — the report states that rather than presenting R0 as a
@@ -31,15 +35,16 @@ type Row = DbRow;
 // type is the inventory version of an unclassified account, and 'grn' —
 // a goods-received note, inbound by any reading — was silently subtracting
 // received stock because it was simply missing from the inbound list.
+// The item ledger (stockLedgerService) signs its rows by these same two lists.
 
 /** Movement types that ADD to quantity on hand. */
 export const INBOUND_MOVEMENT_TYPES = [
-  'purchase', 'return_in', 'adjustment_in', 'transfer_in', 'grn',
+  'purchase', 'return_in', 'adjustment_in', 'transfer_in', 'grn', 'issue_reversal',
 ] as const;
 
 /** Movement types that REDUCE quantity on hand. */
 export const OUTBOUND_MOVEMENT_TYPES = [
-  'sale', 'return_out', 'adjustment_out', 'transfer_out', 'write_off',
+  'sale', 'return_out', 'adjustment_out', 'transfer_out', 'write_off', 'issue', 'grn_reversal',
 ] as const;
 
 /**

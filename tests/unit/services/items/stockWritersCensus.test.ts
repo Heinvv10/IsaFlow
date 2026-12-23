@@ -6,14 +6,39 @@
  */
 import { describe, expect, it } from 'vitest';
 import { sourceFiles } from '../../helpers/sourceCensus';
+import { INBOUND_MOVEMENT_TYPES, NON_DELTA_MOVEMENT_TYPES, OUTBOUND_MOVEMENT_TYPES } from '@/modules/accounting/services/items/stockValuationService';
 
 const INSERT = /INSERT\s+INTO\s+(?:public\.)?(stock_movements|stock_levels)\s*\(([^)]*)\)/gi;
+
+const TYPES = /CONSTRAINT stock_movements_movement_type_check CHECK \(movement_type IN \(([^)]*)\)\)/g;
+
+describe('movement types', () => {
+  it('every type the newest CHECK allows is inbound, outbound or not a delta, in exactly one list', () => {
+    const lists = sourceFiles().filter((f) => f.file.startsWith('scripts/migrations/sql/')).sort((a, b) => a.file.localeCompare(b.file, 'en', { numeric: true }))
+      .flatMap((f) => [...f.text.split('\n').filter((l) => !l.startsWith('--')).join('\n').matchAll(TYPES)].map((m) => m[1]!.match(/[a-z_]+/g)!));
+    const allowed = lists.at(-1)!;
+    expect(allowed).toEqual(expect.arrayContaining(['grn', 'issue', 'grn_reversal', 'issue_reversal', 'count']));
+    expect([...INBOUND_MOVEMENT_TYPES, ...OUTBOUND_MOVEMENT_TYPES, ...NON_DELTA_MOVEMENT_TYPES].sort()).toEqual([...allowed].sort());
+  });
+});
+
+describe('items.current_qty', () => {
+  it('is written by the stock ledger and the items API service only (rule 1; the service refuses it for a tracked item)', () => {
+    const writes = sourceFiles().filter((f) => !f.file.startsWith('scripts/migrations/')
+      && (/\bcurrent_qty\s*=\s*(?!=)/.test(f.text) || /INSERT\s+INTO\s+items\s*\([^)]*\bcurrent_qty\b/i.test(f.text)));
+    expect(writes.map((f) => f.file).filter((f) => !f.startsWith('pages/accounting/') && f !== 'pages/api/accounting/items.ts').sort()).toEqual([
+      'src/modules/accounting/services/items/itemService.ts', 'src/modules/accounting/services/items/stockLedgerService.ts',
+    ]);
+  });
+});
 
 describe('stock writers name company_id', () => {
   it('has writers to judge (the census is not vacuous)', () => {
     const writers = sourceFiles().filter((f) => !f.file.startsWith('scripts/migrations/') && INSERT.test(f.text));
     INSERT.lastIndex = 0;
-    expect(writers.map((f) => f.file)).toEqual(expect.arrayContaining(['pages/api/accounting/stock-adjustments.ts', 'scripts/seed-historical-data.mjs']));
+    expect(writers.map((f) => f.file)).toEqual(expect.arrayContaining([
+      'pages/api/accounting/stock-adjustments.ts', 'scripts/seed-historical-data.mjs', 'src/modules/accounting/services/items/stockLedgerService.ts',
+    ]));
   });
 
   it('every INSERT INTO stock_movements / stock_levels lists company_id', () => {
