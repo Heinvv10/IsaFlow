@@ -1,0 +1,64 @@
+/**
+ * An interest_free loan's fringe benefit is at a rate of 0 (calculation version 24). A version-23 run computed it at
+ * the rate stored on the row, so it must be calculated again before approval; an approved run is left as it was.
+ * Disposable fixture DB only.
+ */
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { Pool } from 'pg';
+import setupComponents from '../../pages/api/payroll/loans/setup-components';
+import { assertDisposable } from './mfa-impersonation-postgres.helpers';
+import { inputsFixture } from './payrun-period-inputs.helpers';
+import { approve, breakdownOf } from './payrun-noncash-benefit.helpers';
+import type { Route } from './w3-01-payroll.helpers';
+
+assertDisposable();
+const pool = new Pool({ connectionString: process.env.DATABASE_URL, max: 4 });
+const fx = inputsFixture(pool);
+
+beforeAll(fx.setUp);
+beforeEach(fx.freshCompany);
+afterEach(fx.dropCompany);
+afterAll(fx.tearDown);
+
+/** R1 000 outstanding with 15% on the row. 8.5% official rate: the benefit at a rate of 0 is R7.08. */
+async function versionTwentyThreeRun() {
+  await fx.call(setupComponents as Route, 'POST', '/api/payroll/loans/setup-components', undefined);
+  const loan = await fx.addLoan(1000, 'R-FREE', 0.15);
+  // As version 23 calculated it: at the stored 15%, above the official rate, so no benefit.
+  await fx.recalculate(fx.state.nov);
+  await pool.query(`UPDATE payroll_loans SET method = 'interest_free' WHERE id = $1`, [loan]);
+  await pool.query('UPDATE payroll_run_headers SET calculation_version = 23 WHERE id = $1', [fx.state.nov]);
+}
+const benefits = async () => (await breakdownOf(pool, fx.state.nov)).filter((i) => i.sarsSourceCode === '3801').map((i) => i.amount);
+const version = async () => Number((await pool.query('SELECT calculation_version FROM payroll_run_headers WHERE id = $1', [fx.state.nov])).rows[0]!.calculation_version);
+
+describe('a run calculated by version 23 with an interest_free loan that holds a rate', () => {
+  it('is refused at approval, and approves with the benefit once calculated again', async () => {
+    await versionTwentyThreeRun();
+    expect(await benefits()).toEqual([]);
+    const before = await fx.line(fx.state.nov);
+    const { blocker, planHash } = (await fx.preview(fx.state.nov)).body.data!;
+    expect(blocker).toMatchObject({ code: 'recalculate_required' });
+    expect((await fx.doApprove(fx.state.nov, planHash)).statusCode).not.toBe(200);
+    expect((await fx.header(fx.state.nov)).status).toBe('calculated');
+
+    await fx.recalculate(fx.state.nov);
+    expect(await benefits()).toEqual([7.08]);
+    expect((await fx.line(fx.state.nov)).paye).toBeGreaterThan(before.paye);
+    await approve(fx, fx.state.nov, 'recalculated run');
+    expect((await fx.header(fx.state.nov)).status).toBe('approved');
+  });
+
+  it('keeps its amounts once approved: viewing it recalculates nothing', async () => {
+    await versionTwentyThreeRun();
+    await pool.query('UPDATE payroll_run_headers SET calculation_version = 24 WHERE id = $1', [fx.state.nov]);
+    await approve(fx, fx.state.nov, 'approved before the change');
+    await pool.query('UPDATE payroll_run_headers SET calculation_version = 23 WHERE id = $1', [fx.state.nov]);
+    const stored = { line: await fx.line(fx.state.nov), header: await fx.header(fx.state.nov) };
+    await fx.preview(fx.state.nov);
+    expect((await fx.recalculate(fx.state.nov)).statusCode).not.toBe(200);
+    expect({ line: await fx.line(fx.state.nov), header: await fx.header(fx.state.nov) }).toEqual(stored);
+    expect(await benefits()).toEqual([]);
+    expect(await version()).toBe(23);
+  });
+});
