@@ -150,7 +150,7 @@ describe('an inactive default warehouse', () => {
     } finally { await pool.query('UPDATE warehouses SET is_active = true WHERE id = $1', [main]); }
   });
 
-  it('an inactive MAIN that is not the default is not adopted, by the check or by the write behind it; an active one is', async () => {
+  it('MAIN stands in when no warehouse is marked default, for the check and the write alike; an inactive MAIN is refused by both', async () => {
     const g = await seedBillFixture(pool, 'stock-main');
     try {
       const main = await seedWarehouse(pool, g.co, 'MAIN', { active: false });
@@ -158,11 +158,28 @@ describe('an inactive default warehouse', () => {
       await expect(move(pool, g, [inn(item)])).rejects.toMatchObject({ refusal: 'default_warehouse_inactive' });
       const req = await openRequest(pool, g, g.owner);
       try { await expect(req.run(() => ensureDefaultWarehouse(g.co))).rejects.toMatchObject({ refusal: 'default_warehouse_inactive' }); } finally { await req.rollback(); }
-      expect((await pool.query('SELECT is_default FROM warehouses WHERE id = $1', [main])).rows).toEqual([{ is_default: false }]);
       await pool.query('UPDATE warehouses SET is_active = true WHERE id = $1', [main]);
       await move(pool, g, [inn(item)]);
-      expect(await movementsOf(pool, item)).toMatchObject([{ warehouse_id: main }]);
+      // Judged where it will be written: an issue naming no warehouse finds what MAIN holds, and no more.
+      await expect(move(pool, g, [{ ...inn(item, 6), movementType: 'issue' }])).rejects.toMatchObject({ refusal: 'insufficient_stock', shortfalls: [{ warehouseId: main, balance: '-1' }] });
+      await move(pool, g, [{ ...inn(item), movementType: 'issue', movementDate: '2026-06-02' }]);
+      expect(await movementsOf(pool, item)).toMatchObject([{ warehouse_id: main }, { type: 'issue', warehouse_id: main }]);
+      expect((await pool.query('SELECT id FROM warehouses WHERE company_id = $1', [g.co])).rows).toEqual([{ id: main }]);
     } finally { await dropGrnExtras(pool, g); await dropStock(pool, g); await dropMaintExtras(pool, g); await dropBillFixture(pool, g); }
+  });
+});
+
+describe('the first default warehouse', () => {
+  it('is refused when another request has just committed an inactive MAIN', async () => {
+    const g = await seedBillFixture(pool, 'stock-main-race');
+    const [a, b] = [await openRequest(pool, g, g.owner), await openRequest(pool, g, g.owner)];
+    try {
+      await a.client.query("INSERT INTO warehouses (company_id, code, name, is_active) VALUES ($1, 'MAIN', 'm', false)", [g.co]);
+      const making = settle(b.run(() => ensureDefaultWarehouse(g.co)));
+      await waitUntilBlocked(pool, b.pid);
+      await a.commit();
+      expect((await making).err).toMatchObject({ refusal: 'default_warehouse_inactive' });
+    } finally { await a.rollback(); await b.rollback(); await dropStock(pool, g); await dropMaintExtras(pool, g); await dropBillFixture(pool, g); }
   });
 });
 

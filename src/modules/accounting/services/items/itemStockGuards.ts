@@ -84,7 +84,9 @@ export async function assertItemMergeKeepsStock(companyId: string, primaryId: st
   const deadline = Date.now() + ROW_LOCK_BUDGET_MS;
   await lockLinesNaming(companyId, duplicateId, deadline);
   const [primary, duplicate] = await lockStockItems(companyId, [primaryId, duplicateId], { trackedOnly: false, deadline });
-  if (!primary || primary.deleted || !duplicate || duplicate.deleted) throw new Error('One or both items not found for this company');
+  if (!primary || primary.deleted || !duplicate || duplicate.deleted) {
+    throw new ItemStockRefusal('duplicateId', 'One of the two items was deleted or merged in the meantime. Nothing was changed: reload the items and try again');
+  }
   await withRowLockBudget(async () => sql`SELECT id FROM items WHERE id = ${duplicateId}::uuid AND company_id = ${companyId}::uuid FOR UPDATE`,
     () => new RowLockTimeoutError('A document naming the item being merged'), { deadline });
   const has = ((await sql`

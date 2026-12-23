@@ -103,22 +103,22 @@ const defaultInactive = (code: string) => new StockLedgerError(
   `The default warehouse (${code}) is inactive: name an active warehouse, or make the default one active again`, 'default_warehouse_inactive');
 
 /**
- * The company's default warehouse id, or null when it has none yet. Never a seeded warehouse with no company. Refused when the default
- * is inactive, and when `ensureDefaultWarehouse` would have to adopt an inactive MAIN: here, because this runs before the first write.
+ * The company's default warehouse: the one marked default, else its MAIN; null when it has neither yet. The one place this is decided:
+ * a balance is judged in the warehouse the movement is then written to. Never a seeded warehouse with no company. Refused when inactive,
+ * here, because this runs before the first write.
  */
 async function defaultWarehouseId(companyId: string): Promise<string | null> {
   const row = ((await sql`
-    SELECT id::text AS id, code, is_default IS TRUE AS is_default, is_active IS NOT FALSE AS active FROM warehouses
+    SELECT id::text AS id, code, is_active IS NOT FALSE AS active FROM warehouses
      WHERE company_id = ${companyId}::uuid AND (is_default OR code = 'MAIN') ORDER BY is_default IS TRUE DESC LIMIT 1
   `) as DbRow[])[0];
   if (row && row.active !== true) throw defaultInactive(String(row.code));
-  return row?.is_default === true ? String(row.id) : null;
+  return row ? String(row.id) : null;
 }
 
 /**
  * The company's default warehouse, created (code MAIN) the first time one is needed. Race-safe: a second creator waits on the unique
- * (company_id, code) for the first to commit and then gets the same row. A company's own MAIN that is not marked becomes the default,
- * unless it is inactive.
+ * (company_id, code) for the first to commit and then gets the same row, unless that one is inactive.
  */
 export async function ensureDefaultWarehouse(companyId: string): Promise<string> {
   const existing = await defaultWarehouseId(companyId);
@@ -129,7 +129,7 @@ export async function ensureDefaultWarehouse(companyId: string): Promise<string>
     ON CONFLICT (company_id, code) DO UPDATE SET is_default = true WHERE warehouses.is_active IS NOT FALSE
     RETURNING id::text AS id
   `) as DbRow[], () => new RowLockTimeoutError('The default warehouse'));
-  if (!rows[0]) throw defaultInactive('MAIN'); // made inactive since `defaultWarehouseId` read it
+  if (!rows[0]) throw defaultInactive('MAIN'); // an inactive MAIN was committed since `defaultWarehouseId` read none
   return String(rows[0].id);
 }
 
@@ -183,9 +183,8 @@ async function judged(companyId: string, movements: readonly StockMovement[]): P
 
 /**
  * Lock the tracked items among `movements` and judge them. Movements of an untracked item are dropped (C1 is opt-in per item): null
- * when none is left. A tracked item that has been deleted is refused: its stock would be on an item no screen shows. An inactive one is
- * not: goods that arrive are recorded. Every named
- * warehouse must already be the company's (`assertCompanyWarehouse`).
+ * when none is left. A tracked item that has been deleted is refused: its stock would be on an item no screen shows. An inactive one
+ * is not: goods that arrive are recorded. Every named warehouse must already be the company's (`assertCompanyWarehouse`).
  */
 export async function prepareStock(companyId: string, movements: readonly StockMovement[], opts: { deadline?: number } = {}): Promise<PreparedStock | null> {
   const locked = await lockStockItems(companyId, movements.map((m) => m.itemId), { trackedOnly: true, deadline: opts.deadline });

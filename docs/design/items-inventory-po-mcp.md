@@ -137,7 +137,8 @@ behaves exactly as before.
    with an invoice naming B then A. `FOR NO KEY UPDATE` still makes two stock writers of one item wait for each other. To keep it,
    the ledger's own UPDATE of `items` names no key column, and `items` has no `BEFORE UPDATE` row trigger.
 9. Each company has its own warehouses. The seeded rows with no company are never used or returned. A company's default warehouse is
-   created the first time one is needed. An inactive default (or an inactive `MAIN` that would become it) receives nothing: refused.
+   created the first time one is needed. A company with none marked default uses its `MAIN`. An inactive
+   one receives nothing: refused.
 10. Stock is never put on a deleted item, and a tracked item with stock is not deleted (`deleted_at`; the database refuses it too). An
    inactive item is not deleted: it keeps its stock and still receives goods on order, because goods that arrive must be recorded. A tracked item is not merged into an untracked one. A Sage re-import does not change whether an item is tracked.
 

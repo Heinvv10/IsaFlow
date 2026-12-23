@@ -38,7 +38,7 @@ export const bulkUpsertItemsTool: McpTool = {
   description:
     `Create or update up to ${MAX_UPSERT_ROWS} catalogue items in ONE call, ALL OR NOTHING: if any row is refused, nothing is written and every refusal is returned with its row index and a reason code. `
     + 'A row matches an existing item by (external_system, external_ref) first, then by code. A row whose reference and code belong to two DIFFERENT items is refused (ref_code_conflict); so is a code that already carries another reference, '
-    + 'a code or reference repeated in the batch, a service marked inventory_tracked, an unknown or inactive category, and a GL account that is not an active account of this company. '
+    + 'a code or reference repeated in the batch, a service marked inventory_tracked, a tracked item made a service or untracked once it has stock movements (has_stock_movements), an unknown or inactive category, and a GL account that is not an active account of this company. '
     + 'Each row comes back created, updated or unchanged (with the fields that changed): a re-run of identical input reports every row unchanged and writes nothing. '
     + 'A field a row leaves out keeps its stored value (a new item takes defaults: type physical, unit each, VAT standard, prices 0, inventory_tracked false), so no row can clear a field. '
     + 'Category by category_id, category_code or category_name (never created implicitly: use upsert_item_category first). This tool records no stock: quantities on hand are not imported here. '
@@ -96,7 +96,8 @@ export const updateItemTool: McpTool = {
   name: 'update_item',
   description:
     'Change one catalogue item (item_id from list_items / get_item). Send only the fields that change; anything left out KEEPS its value, so this tool cannot clear a field. '
-    + 'code renames the item (document lines follow it by id). Same fields and the same refusals as a bulk_upsert_items row, plus: an item with stock movements cannot become a service (has_stock_movements; nothing writes item-linked movements until the inventory phase, so today this guard cannot fire). '
+    + 'code renames the item (document lines follow it by id). Same fields and the same refusals as a bulk_upsert_items row, plus: an item with stock movements cannot become a service or stop being tracked (has_stock_movements; a goods receipt of a tracked item writes one). '
+    + 'Turning inventory_tracked on starts its quantity on hand at the sum of its stock movements (0 for a new one); the quantity itself cannot be set here. '
     + 'A change that changes nothing succeeds as unchanged. Posts nothing to the ledger. dry_run previews the same result without writing.',
   scope: SCOPE,
   write: true,
@@ -141,7 +142,7 @@ export const updateItemTool: McpTool = {
 export const deactivateItemTool: McpTool = {
   name: 'deactivate_item',
   description:
-    'Retire a catalogue item: is_active = false. The item stays (documents that name it keep their link, history is untouched) but a new purchase-order, bill, invoice or quote line naming it is refused. '
+    'Retire a catalogue item: is_active = false. The item stays (documents that name it keep their link, history is untouched) but a new purchase-order, bill, invoice or quote line naming it is refused. Goods already on order are still received, into stock when it is tracked, and an item with stock may be retired. '
     + 'Idempotent: an item already inactive comes back changed: false. Cannot delete an item; reactivate with update_item is_active true. dry_run previews. Posts nothing to the ledger.',
   scope: SCOPE,
   write: true,

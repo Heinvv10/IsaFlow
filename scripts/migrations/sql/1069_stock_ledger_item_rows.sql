@@ -63,7 +63,8 @@
 --   goods_received_note_cancel(note, reason) (1021's SECURITY DEFINER, replaced here; same signature, owner, grants and outcomes, in
 --                           the same order) gains one last refusal, 'stock_not_reversed': the note's item movements are not all reversed.
 --                           The service writes the reversal first, in the same savepoint, so a refusal undoes both. Without it a cancel
---                           by the previous release (below) would leave the stock on hand for good.
+--                           by the previous release (below) would leave the stock on hand for good. It reads the movements as its owner,
+--                           migration_admin, which must bypass row security: this migration aborts if it does not.
 --
 -- SERVICE RULES THE DATABASE DOES NOT HOLD (stockLedgerService; raw SQL as an app role can break them): the balance per warehouse and per
 --   day never below zero (the database refuses only a negative total, when current_qty is refreshed); the document a movement names
@@ -442,6 +443,19 @@ ALTER FUNCTION public.goods_received_note_cancel(uuid, text) OWNER TO migration_
 REVOKE ALL ON FUNCTION public.goods_received_note_cancel(uuid, text) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION public.goods_received_note_cancel(uuid, text) TO app_user, app_service;
 GRANT SELECT ON public.stock_movements TO migration_admin;
+
+-- The function reads stock_movements as its owner, and the table's row security is FORCED: an owner that does not bypass it would see no
+-- movement, 'stock_not_reversed' would never be answered, and nothing would show it. Fail closed.
+DO $$
+DECLARE
+  v_owner text;
+BEGIN
+  SELECT r.rolname INTO v_owner FROM pg_proc p JOIN pg_roles r ON r.oid = p.proowner
+   WHERE p.oid = 'public.goods_received_note_cancel(uuid, text)'::regprocedure AND NOT (r.rolsuper OR r.rolbypassrls);
+  IF FOUND THEN
+    RAISE EXCEPTION '1069: % owns goods_received_note_cancel but does not bypass row security, so it could not see a note''s stock movements; give it BYPASSRLS first', v_owner;
+  END IF;
+END $$;
 
 INSERT INTO public.app_definer_reviews (signature, writes, body_md5)
 VALUES ('goods_received_note_cancel(uuid,text)',

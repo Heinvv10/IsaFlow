@@ -194,6 +194,15 @@ describe('migration 1069', () => {
     } finally { await c.query('ROLLBACK'); c.release(); }
   });
 
+  it('aborts when the owner of goods_received_note_cancel does not bypass row security', async () => {
+    const c = await pool.connect();
+    try {
+      await c.query('BEGIN');
+      await c.query('ALTER ROLE migration_admin NOBYPASSRLS');
+      await expect(c.query(MIGRATION)).rejects.toThrow('migration_admin owns goods_received_note_cancel but does not bypass row security');
+    } finally { await c.query('ROLLBACK'); c.release(); }
+  });
+
   it('leaves the previous release writing: a product row with the column defaults, and its item link re-pointed', async () => {
     const product = String((await pool.query("INSERT INTO products (company_id, code, name) VALUES ($1, $2, 'p') RETURNING id", [f.co, `P-${item.slice(0, 6)}`])).rows[0].id);
     try {

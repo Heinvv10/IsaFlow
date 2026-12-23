@@ -8,7 +8,7 @@ import { Pool } from 'pg';
 import { assertDisposable } from './mfa-impersonation-postgres.helpers';
 import { dropBillFixture, openRequest, seedBillFixture, type BillFixture } from './helpers/budgetBillFixture';
 import { callTool, dropGrnExtras, dropMaintExtras, grnArgs } from './helpers/grnHarness';
-import { waitUntilBlocked } from './helpers/lockWait';
+import { waitUntilAnotherBlockedBy, waitUntilBlocked } from './helpers/lockWait';
 import { dropStock, move, movementsOf, moves, onHand, seedItemPo, seedStockItem, type Move } from './helpers/stockWorld';
 import { ensureDefaultWarehouse, prepareStock, prepareStockReversal, writeStock } from '@/modules/accounting/services/items/stockLedgerService';
 import { mergeEntities } from '@/modules/accounting/services/core/duplicateMergeService';
@@ -87,13 +87,17 @@ describe('stock races', () => {
   });
 
   it('items are locked in id order: a request blocked on the lower id does not yet hold the higher one', async () => {
-    const [low, high] = [await seedStockItem(pool, f), await seedStockItem(pool, f)].sort();
+    const tail = crypto.randomUUID().slice(8);
+    const [high, low] = [`ffffffff${tail}`, `00000000${tail}`];
+    for (const id of [high, low]) { // the high id first: first in the heap, where a scan without ORDER BY starts
+      await pool.query('INSERT INTO items (id, company_id, code, description, inventory_tracked) VALUES ($1::uuid, $2, $1::text, $1::text, true)', [id, f.co]);
+    }
     const holder = await pool.connect();
     const b = await openRequest(pool, f, f.owner);
     try {
       await holder.query('BEGIN');
       await holder.query('SELECT id FROM items WHERE id = $1 FOR UPDATE', [low]);
-      const waiting = settle(b.run(() => prepareStock(f.co, moves([receiveInto(high!, 1), receiveInto(low!, 1)]))));
+      const waiting = settle(b.run(() => prepareStock(f.co, moves([receiveInto(high, 1), receiveInto(low, 1)]))));
       await waitUntilBlocked(pool, b.pid);
       await holder.query('SELECT id FROM items WHERE id = $1 FOR UPDATE NOWAIT', [high]); // 55P03 if b already held it
       await holder.query('COMMIT');
@@ -121,7 +125,7 @@ describe('stock races', () => {
     await waitUntilBlocked(pool, b.pid);
     // update_item planned while the movement was not yet visible: the refusal comes from the write, typed.
     const tool = settle(callTool(pool, f, updateItemTool, { item_id: item, inventory_tracked: false }, { scopes: ['write:items'] }));
-    await new Promise((r) => setTimeout(r, 300));
+    await waitUntilAnotherBlockedBy(pool, [a.pid, b.pid]); // the tool has planned and waits for the item
     await a.commit();
     expect((await raw).err).toMatchObject({ code: '23514', constraint: 'items_keep_tracking_with_stock' });
     await b.rollback();
@@ -206,7 +210,7 @@ describe('stock races', () => {
 
     it('deleted: the merge and the item update are refused', async () => {
       const [keep, dup] = [await seedStockItem(pool, f), await seedStockItem(pool, f)];
-      expect((await behind(keep, 'deleted_at = now()', () => mergeEntities(f.co, 'item', keep, dup, f.owner, {} as never))).err?.message).toContain('not found');
+      expect((await behind(keep, 'deleted_at = now()', () => mergeEntities(f.co, 'item', keep, dup, f.owner, {} as never))).err).toMatchObject({ code: 'ITEM_STOCK_REFUSED', message: expect.stringContaining('was deleted or merged in the meantime') });
       const plan = [{ index: 0, outcome: 'updated', itemId: dup, code: 'x', changed: ['description'], values: { description: 'y' } }] as unknown as Parameters<typeof applyItemPlan>[1];
       expect((await behind(dup, 'deleted_at = now()', () => applyItemPlan(f.co, plan))).err).toMatchObject({ code: 'item_deleted' });
     });
