@@ -84,7 +84,7 @@ export default function NewSupplierCreditNotePage() {
   // Choosing an opening balance empties every line's VAT type for the person to choose; leaving it restores the usual one.
   useEffect(() => {
     setLineItems(prev => prev.map(li => ({ ...li, vatType: target.openingBalance ? '' : li.vatType === 'no_vat' && !target.billVat ? 'standard' : li.vatType || (target.billVat === '' ? '' : 'standard') })));
-  }, [target.openingBalance]);
+  }, [target.openingBalance, target.billVat]);
 
   const updateLine = (idx: number, patch: Partial<CreditLine>) =>
     setLineItems(prev => prev.map((li, i) => i === idx ? { ...li, ...patch } : li));

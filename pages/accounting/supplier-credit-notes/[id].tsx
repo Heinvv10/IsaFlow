@@ -19,6 +19,7 @@ import { DocumentApprovalPanel, isApprovalHeld } from '@/components/accounting/a
 import { formatDisplayDate } from '@/utils/dateFormat';
 import { vatTotalLabel } from '@/modules/accounting/services/shared/vatLineAmounts';
 import { SupplierCreditKeepChoice } from '@/components/accounting/ap/SupplierCreditKeepChoice';
+import { SupplierCreditPosting } from '@/components/accounting/ap/SupplierCreditPosting';
 import { SupplierCreditApplication } from '@/components/accounting/ap/SupplierCreditApplication';
 import { useSupplierCreditPreview } from '@/components/accounting/ap/useSupplierCreditPreview';
 
@@ -78,7 +79,8 @@ export default function SupplierCreditNoteDetailPage() {
   const draft = note?.status === 'draft' ? note : null;
   const [keep, setKeep] = useState(false);
   const keepOnAccount = keep && !draft?.supplierInvoiceId;
-  const target = useSupplierCreditPreview(draft?.supplierId ?? '', draft?.supplierInvoiceId ?? '', Number(draft?.totalAmount ?? 0), keepOnAccount);
+  const target = useSupplierCreditPreview(draft?.supplierId ?? '', draft?.supplierInvoiceId ?? '', Number(draft?.totalAmount ?? 0), keepOnAccount,
+    draft ? { net: Number(draft.subtotal), vat: Number(draft.taxAmount), glAccountId: draft.glAccountId ?? '', creditDate: String(draft.creditDate).slice(0, 10) } : undefined);
 
   const doAction = async (action: 'post' | 'reverse') => {
     if (!note) return;
@@ -243,6 +245,8 @@ export default function SupplierCreditNoteDetailPage() {
           )}
           {draft && !draft.supplierInvoiceId && <SupplierCreditKeepChoice keep={keep} onKeep={setKeep} />}
           {draft && <SupplierCreditApplication preview={target.preview} error={target.error} />}
+          {draft && target.preview?.overBill && <p className="text-sm text-red-400">{target.preview.overBill}</p>}
+          {draft && <SupplierCreditPosting posting={target.preview?.posting} fromBill={!!draft.supplierInvoiceId && !target.openingBalance} rest={0} />}
           {/* Info cards */}
           <div className="grid grid-cols-2 md:grid-cols-3 gap-4">
             {infoCards.map((c, i) => (

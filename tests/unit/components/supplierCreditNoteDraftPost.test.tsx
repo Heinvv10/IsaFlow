@@ -29,13 +29,20 @@ beforeEach(() => {
     if (init?.method === 'PATCH') { patched.push(JSON.parse(String(init.body)) as Record<string, unknown>); return json({ success: true, data: note }); }
     if (url.includes('preview')) {
       previewUrl = url;
-      return json({ success: true, data: { bills: [], billRefusal: null, remainder: 15, application: [{ invoiceId: 'bill-1', invoiceNumber: 'INV-1', amount: 100 }] } });
+      return json({ success: true, data: { bills: [], billRefusal: null, remainder: 15, application: [{ invoiceId: 'bill-1', invoiceNumber: 'INV-1', amount: 100 }],
+        posting: [{ accountCode: '5010', accountName: 'Cost of sales', debit: 0, credit: 100 }] } });
     }
     return json({ success: true, data: note });
   });
 });
 
 describe('supplier credit note draft: Post', () => {
+  it('shows the journal posting will write, asked with the draft\'s own figures', async () => {
+    render(<Page />);
+    expect(await screen.findByText('5010 Cost of sales')).toBeDefined();
+    expect(previewUrl).toContain('net=100.00&vat=15.00');
+  });
+
   it('shows what posting will lower and sends exactly that', async () => {
     render(<Page />);
     expect(await screen.findByText(/INV-1 by/)).toBeDefined();
