@@ -10,6 +10,7 @@ import { Pool } from 'pg';
 import { assertDisposable } from './mfa-impersonation-postgres.helpers';
 import { cleanupWorld } from './helpers/itemsWorld';
 import { booked, cleanupSageWorld, exportFile, failingCommitPool, parsedExport, sageWorld, stamps, type SageWorld } from './helpers/sageMigrationWorld';
+import { withUserTriggersOff } from './helpers/triggerModes';
 import { runSageMigration } from '@/modules/accounting/services/sage-migration/sageMigrationRunner';
 import { exitCodeFor, summaryLines } from '@/modules/accounting/services/sage-migration/sageReportSummary';
 
@@ -24,13 +25,16 @@ const run = (over: Record<string, unknown> = {}, file = exportFile(), p: Pool = 
   runSageMigration(p, parsedExport(file), { companyId: s.companyId, userId: s.userId, live: true, liveWithoutCounts: true, allowRefusals: true, allowDifferences: true, ...over });
 type Row = Record<string, unknown>;
 const rowsOf = (file: Record<string, unknown>) => (file.Items as { $resources: Row[] }).$resources;
+/** An item tracked before migration 1069 with a quantity typed in by hand and no stock movements: its trigger refuses a new one. */
+const trackedBefore1069 = (insert: string): Promise<string> =>
+  withUserTriggersOff(pool, 'items', async () => String((await pool.query(insert, [s.companyId])).rows[0].id));
 const posOf = (file: Record<string, unknown>) => file.PurchaseOrders as Row[];
 
 describe('F1: an item the migration did not import is never updated', () => {
   it('a tracked item with stock and the same code, no reference: untouched, the Sage row refused naming it, the rest booked', async () => {
-    const id = String((await pool.query(
+    const id = await trackedBefore1069(
       `INSERT INTO items (company_id, code, description, item_type, inventory_tracked, opening_qty, current_qty, opening_cost, cost_price, selling_price_excl, unit)
-       VALUES ($1, 'FIB-0001', 'Real stocked item', 'physical', true, 50, 50, 12.5, 12.5, 30, 'box') RETURNING id`, [s.companyId])).rows[0].id);
+       VALUES ($1, 'FIB-0001', 'Real stocked item', 'physical', true, 50, 50, 12.5, 12.5, 30, 'box') RETURNING id`);
     const before = (await pool.query('SELECT * FROM items WHERE id = $1', [id])).rows[0];
     const file = exportFile();
     rowsOf(file)[0] = { ...rowsOf(file)[0], Physical: false, LastCost: 1, PriceExclusive: 2 }; // the Sage row would turn it into a service
@@ -44,9 +48,9 @@ describe('F1: an item the migration did not import is never updated', () => {
   });
 
   it('an INACTIVE Sage row with the code of a live item does not deactivate it', async () => {
-    const id = String((await pool.query(
+    const id = await trackedBefore1069(
       `INSERT INTO items (company_id, code, description, item_type, inventory_tracked, is_active, current_qty, opening_qty)
-       VALUES ($1, 'FIB-0007', 'Live item', 'physical', true, true, 12, 12) RETURNING id`, [s.companyId])).rows[0].id);
+       VALUES ($1, 'FIB-0007', 'Live item', 'physical', true, true, 12, 12) RETURNING id`);
     const r = await run(); // the fixture's FIB-0007 is inactive in Sage
     const after = (await pool.query('SELECT is_active, inventory_tracked, current_qty FROM items WHERE id = $1', [id])).rows[0];
     expect(after).toMatchObject({ is_active: true, inventory_tracked: true });
