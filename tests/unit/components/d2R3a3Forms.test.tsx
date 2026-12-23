@@ -50,7 +50,7 @@ describe('customer-invoices/new submit', () => {
   };
   trio3({ name: 'create invoice', render: () => render(<NewInvoicePage />), drive, match: (u, i) => u.includes('customer-invoices-create') && i?.method === 'POST',
     data: { id: 'new-inv' }, others: u => (u.includes('/customers') ? ok(CLIENTS) : u.includes('currencies') ? ok([]) : undefined),
-    plain: 'Could not create the invoice - try again',
+    plain: 'The invoice may already exist', // an empty 500 leaves the outcome unknown: no "try again" 
     succeeds: async () => { await vi.waitFor(() => expect(push).toHaveBeenCalledWith('/accounting/customer-invoices/new-inv')); },
     stays: () => { expect(push).not.toHaveBeenCalled(); expect(screen.getByRole('button', { name: /^create invoice$/i })).toBeTruthy(); } });
 });
