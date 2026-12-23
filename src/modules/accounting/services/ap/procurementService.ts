@@ -33,6 +33,8 @@ export interface GRNInput {
   receivedBy: string;
   items: GRNLineItem[];
   notes?: string;
+  /** Where tracked items go into stock (Phase C1); omitted, the company's default warehouse. */
+  warehouseId?: string;
 }
 
 export interface POTotals {

@@ -21,7 +21,11 @@
  * items). It re-decides every refusal under the note lock and answers it instead of writing. This service keeps the guards that
  * name things, the locks and the audit row.
  *
- * Locks: the PO row FOR UPDATE -> its po_items FOR UPDATE -> (in the function) the note FOR UPDATE, every wait under ONE row-lock
+ * Stock (Phase C1): the movements the receipt wrote for tracked items are reversed with it, dated as they were. A cancel that would
+ * leave an item below zero on that day or a later one (its stock has since been issued) is refused: insufficient_stock, naming the
+ * items. A receipt taken before its items were tracked wrote no movement, so its cancel reverses none.
+ *
+ * Locks: the PO row FOR UPDATE -> its po_items FOR UPDATE -> the items it put into stock FOR UPDATE -> (in the function) the note FOR UPDATE, every wait under ONE row-lock
  * budget (5 s, `withRowLockBudget`: PURCHASE_ORDER_LOCK_TIMEOUT for the PO rows, ROW_LOCK_TIMEOUT for the note; typed, retryable,
  * nothing written). NO number lock 620 (merge-gate finding 5): the cancel assigns no number, and it only ever frees an external
  * reference (live -> cancelled), so a create's check under 620 reads a note it cannot be wrong about, with the partial unique index
@@ -37,6 +41,7 @@ import type { DbRow } from '@/lib/neon';
 import { logAuditOrThrow } from '../core/auditTrailService';
 import { ROW_LOCK_BUDGET_MS, RowLockTimeoutError, withRowLockBudget } from '../core/rowLockBudget';
 import { PurchaseOrderLockTimeoutError } from './purchaseOrderErrors';
+import { prepareCancelStock, writeReceiptStock } from './goodsReceivedStock';
 import { GoodsReceivedError } from './goodsReceivedValidation';
 
 export const CANCEL_REASON_MAX = 500;
@@ -53,6 +58,8 @@ export interface CancelledGoodsReceived {
   /** What the receipts now give (received / partially_received / approved): the PO's status, or for a closed PO the status it would reopen to. */
   receiptStatus: string;
   items: Array<{ poItemId: string; quantityReceived: number; quantityRejected: number }>;
+  /** Stock movements reversed (0: the receipt wrote none). */
+  stockReversed: number;
 }
 
 export interface NoteForCancel { poId: string; poNumber: string; poStatus: string; grnNumber: string; status: string }
@@ -162,6 +169,7 @@ export async function cancelGoodsReceived(
     // only with its note); the function re-decides it for a direct caller.
     const notOnPo = await itemsNotOnPo(grnId, poId);
     if (notOnPo.length > 0) throw notOnPoRefusal(grnNumber, notOnPo);
+    const stock = await prepareCancelStock(companyId, grnId, deadline);
 
     const done = (await withRowLockBudget(
       async () => (await sql`SELECT outcome, po_status, receipt_status FROM public.goods_received_note_cancel(${grnId}::uuid, ${why})`) as DbRow[],
@@ -178,6 +186,8 @@ export async function cancelGoodsReceived(
     if (outcome !== 'cancelled') throw new GoodsReceivedError('Goods received note not found', 'not_found');
     const after = String(done!.po_status);
     const receiptStatus = String(done!.receipt_status);
+    if (stock) await writeReceiptStock(stock, grnId, opts.userId);
+    const stockReversed = stock?.movements.length ?? 0;
 
     await logAuditOrThrow({
       companyId, userId: opts.userId, action: 'update', entityType: 'goods_received_note', entityId: grnId, entityRef: grnNumber,
@@ -186,12 +196,14 @@ export async function cancelGoodsReceived(
         metadata: {
           cancelled: 'true', reason: why, source: opts.via, purchase_order_id: poId, po_number: note.poNumber.slice(0, 100),
           po_status_before: note.poStatus, po_status_after: after, receipt_status: receiptStatus, lines: String(items.length),
+          ...(stockReversed > 0 ? { stock_movements_reversed: String(stockReversed) } : {}),
         },
       },
     });
     return {
       grnId, grnNumber, poId, poNumber: note.poNumber, poStatusBefore: note.poStatus, poStatusAfter: after, receiptStatus,
       items: items.map((i) => ({ poItemId: String(i.po_item_id), quantityReceived: Number(i.quantity_received), quantityRejected: Number(i.quantity_rejected) })),
+      stockReversed,
     };
   });
 }

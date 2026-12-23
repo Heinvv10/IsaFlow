@@ -13,12 +13,12 @@ export const MAX_GRN_LINES = 200;
 export const GRN_TEXT_MAX = 500;
 
 export interface CreateGrnArgs {
-  input: { purchaseOrderId: string; receivedDate: string; receivedBy?: string; notes?: string; items: Array<Record<string, unknown>> };
+  input: { purchaseOrderId: string; receivedDate: string; receivedBy?: string; notes?: string; warehouseId?: string; items: Array<Record<string, unknown>> };
   external: { system: string; ref: string } | null;
   dryRun: boolean;
 }
 
-const CREATE_KEYS = new Set(['po_id', 'received_date', 'received_by', 'notes', 'lines', 'external_system', 'external_ref', 'dry_run', 'idempotency_key']);
+const CREATE_KEYS = new Set(['po_id', 'received_date', 'received_by', 'notes', 'lines', 'external_system', 'external_ref', 'warehouse_id', 'dry_run', 'idempotency_key']);
 const LINE_KEYS = new Set(['po_item_id', 'quantity_received', 'quantity_rejected', 'notes']);
 
 function optionalText(v: unknown, name: string, max: number): string | undefined | { error: string } {
@@ -64,9 +64,10 @@ export function parseCreateGrnArgs(args: Record<string, unknown>): CreateGrnArgs
   const ref = typeof rawRef === 'number' && Number.isSafeInteger(rawRef) ? String(rawRef) : optionalText(rawRef, 'external_ref', 128);
   if (isErr(ref)) return ref.error;
   if ((system === undefined) !== (ref === undefined)) return 'external_system and external_ref go together: give both (e.g. "fibreflow" and its delivery id) or neither';
+  if (args.warehouse_id !== undefined && (typeof args.warehouse_id !== 'string' || !UUID_RE.test(args.warehouse_id))) return 'warehouse_id must be a warehouse UUID (leave it out for the default warehouse)';
   if (args.dry_run !== undefined && typeof args.dry_run !== 'boolean') return 'dry_run must be true or false';
   return {
-    input: { purchaseOrderId: args.po_id, receivedDate: args.received_date, receivedBy: receivedBy, notes, items },
+    input: { purchaseOrderId: args.po_id, receivedDate: args.received_date, receivedBy: receivedBy, notes, warehouseId: args.warehouse_id, items },
     external: system && ref ? { system, ref } : null,
     dryRun: args.dry_run === true,
   };
@@ -90,6 +91,9 @@ export function grnRefusal(err: GoodsReceivedError, dryRun: boolean): McpToolRes
       lines: d.disagreeing.map((l) => ({ po_item_id: l.poItemId, line_received: l.lineReceived, note_received: l.noteReceived, other_notes_received: l.otherNotesReceived })),
     } : {}),
     ...(d.notOnPo ? { lines: d.notOnPo.map((poItemId) => ({ po_item_id: poItemId })) } : {}),
+    ...(d.shortfalls?.length ? {
+      items: d.shortfalls.map((s) => ({ item_id: s.itemId, item_code: s.itemCode, warehouse_id: s.warehouseId, date: s.date, balance: s.balance })),
+    } : {}),
     ...(d.poStatus ? { po_status: d.poStatus } : {}),
     ...(d.existing ? { existing_goods_received: { id: d.existing.id, grn_number: d.existing.grnNumber } } : {}),
     ...(d.bills ? { bills: d.bills.map((b) => ({ id: b.id, invoice_number: b.invoiceNumber })), bills_total: d.billsTotal } : {}),

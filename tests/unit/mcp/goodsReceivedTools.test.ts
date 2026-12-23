@@ -83,6 +83,7 @@ describe('create_goods_received', () => {
     // Measured lower case, as stored: 'İ' lowercases to two UTF-16 units, so 20 of them are 40 (the CHECK would answer a raw 500).
     [{ external_system: 'İ'.repeat(20), external_ref: 'x' }, 'external_system is longer than 32 characters'],
     [{ dry_run: 'yes' }, 'dry_run must be true or false'],
+    [{ warehouse_id: 'main' }, 'warehouse_id must be a warehouse UUID'],
     [{ grn_number: 'GRN-1' }, 'arguments.grn_number is not a field'],
   ])('%o is refused before the service: %s', async (over, message) => {
     const r = await create.handler(args(over), ctx);
@@ -106,6 +107,15 @@ describe('create_goods_received', () => {
     const r = await create.handler(args({ lines: [{ po_item_id: LINE, quantity_received: 0, quantity_rejected: 2 }] }), ctx);
     expect(r.isError).toBeFalsy();
     expect(receiveMock).toHaveBeenCalledWith('c1', 'u1', expect.objectContaining({ items: [expect.objectContaining({ poItemId: LINE, quantityReceived: 0, quantityRejected: 2 })] }), expect.anything());
+  });
+
+  it('passes warehouse_id on and answers what went into stock; a dry run does not name a warehouse it rolled back', async () => {
+    receiveMock.mockResolvedValue({ ...received, stock: { warehouseId: PO, movements: 1 } });
+    expect(json(await create.handler(args({ warehouse_id: PO }), ctx)).stock).toEqual({ movements: 1, warehouse_id: PO });
+    expect(receiveMock.mock.calls[0]![2]).toMatchObject({ warehouseId: PO });
+    expect(json(await create.handler(args({ dry_run: true }), ctx)).stock).toEqual({ movements: 1, warehouse_id: null });
+    receiveMock.mockResolvedValue({ ...received, stock: null });
+    expect(json(await create.handler(args(), ctx))).not.toHaveProperty('stock');
   });
 
   it('a dry run runs the service in a rolled-back savepoint, reports grn_number "next" and leaves the key free', async () => {
@@ -160,6 +170,10 @@ describe('cancel_goods_received', () => {
     cancelMock.mockRejectedValue(new GoodsReceivedError('on a bill', 'grn_on_bill', { bills: [{ id: PO, invoiceNumber: 'INV-1' }], billsTotal: 1 }));
     expect(json(await cancel.handler({ idempotency_key: 'k', grn_id: GRN, reason: 'x' }, ctx))).toMatchObject({
       code: 'grn_on_bill', bills: [{ id: PO, invoice_number: 'INV-1' }], bills_total: 1, written: false,
+    });
+    cancelMock.mockRejectedValue(new GoodsReceivedError('short', 'insufficient_stock', { shortfalls: [{ itemId: PO, itemCode: 'A', warehouseId: LINE, date: '2026-06-25', balance: '-4' }] }));
+    expect(json(await cancel.handler({ idempotency_key: 'k', grn_id: GRN, reason: 'x' }, ctx))).toMatchObject({
+      code: 'insufficient_stock', written: false, items: [{ item_id: PO, item_code: 'A', warehouse_id: LINE, date: '2026-06-25', balance: '-4' }],
     });
     cancelMock.mockRejectedValue(new GoodsReceivedError('disagree', 'receipts_disagree', { disagreeing: [{ poItemId: PO, lineReceived: 1, noteReceived: 4, otherNotesReceived: 0 }] }));
     expect(json(await cancel.handler({ idempotency_key: 'k', grn_id: GRN, reason: 'x' }, ctx))).toMatchObject({
