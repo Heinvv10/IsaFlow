@@ -50,7 +50,7 @@ const refuseNoAmount = (line: number): never => {
   throw new StatementNotImportableError(`Line ${line} has a date and a description but no amount. If it is not a transaction,`
     + ' delete that line from the file and import it again. Otherwise export the statement from your bank again.');
 };
-const bare = (cell = '') => {
+export const bare = (cell = '') => {
   if (cell.length > LONGEST_FIGURE) return cell;
   const text = cell.replace(/^["']|["']$/g, '').trim();
   return text === '-' ? '' : dropResidue(text);

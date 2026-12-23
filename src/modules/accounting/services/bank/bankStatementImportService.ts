@@ -142,7 +142,7 @@ export async function importStatementForAgent(args: AgentImportArgs): Promise<Ag
     fresh.push(tx);
   }
 
-  if (refused) throw new StatementNotImportableError(agentRefusal(fileTotals(fresh), duplicates));
+  if (refused) throw new StatementNotImportableError(agentRefusal(fileTotals(fresh), duplicates, parseErrors.length));
 
   const netTotal = fresh.reduce((sum, tx) => sum + Number(tx.amount), 0);
   const summary = { imported: fresh.length, duplicates, parseErrors, dateRange: range, netTotal, ...notes,

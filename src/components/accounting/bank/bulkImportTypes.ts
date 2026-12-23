@@ -1,4 +1,4 @@
-import type { FileTotals } from '@/modules/accounting/services/bank/bankStatementUnchecked';
+import { allImportedLine, couldNotBeRead, type FileTotals } from '@/modules/accounting/services/bank/bankStatementUnchecked';
 import { formatCurrency } from '@/utils/formatters';
 
 export type AccountMatchStatus = 'match' | 'mismatch' | 'inconclusive' | 'parse_error';
@@ -21,14 +21,7 @@ export interface BulkPreviewResponse {
   uncheckedFile?: FileTotals;
 }
 
-const couldNotBeRead = (unread: number) => `${unread} ${unread === 1 ? 'line' : 'lines'} could not be read.`;
-
-/** What a file with nothing new says. `unread`: its lines the preview could not read, which the file may still hold. */
-export const allImportedLine = (readable: number, unread: number) => {
-  if (unread === 0) return 'All lines in this file are already imported.';
-  const stored = readable === 1 ? 'The line that could be read is' : `The ${readable} lines that could be read are`;
-  return `${stored} already imported. ${couldNotBeRead(unread)}`;
-};
+export { allImportedLine };
 
 /** The preview's line for such a file. The totals leave out its lines the account holds and those not read. */
 export const uncheckedLine = ({ newLines, totalIn, totalOut }: FileTotals, alreadyImported: number, unread: number) => {
