@@ -272,6 +272,8 @@ it('every change of the row moves the version, the previous release\'s writes to
   expect.soft(await versionOf(id)).toBe(2);
   await pool.query("UPDATE recurring_transaction_templates SET next_run_date='2032-02-28' WHERE id=$1", [id]);
   expect.soft(await versionOf(id)).toBe(3);
+  await pool.query('UPDATE recurring_transaction_templates SET name=name WHERE id=$1', [id]);
+  expect.soft(await versionOf(id)).toBe(3); // nothing changed
   await pool.query('UPDATE recurring_transaction_templates SET name=name, version=1 WHERE id=$1', [id]);
   expect(await versionOf(id)).toBe(4); // a writer cannot set the version back
 });
