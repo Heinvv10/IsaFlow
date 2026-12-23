@@ -76,6 +76,11 @@ export function installFakeSql(): FakeDb {
       db.writes.push(text);
       return text.includes('RETURNING') ? [{ id: id() }] : [];
     }
+    // stockLedgerService.lockStockItems: each id asked for is there, undeleted; `places` are its 1-based positions in the list.
+    if (text.includes('array_positions(') && text.includes('FROM items')) {
+      const ids = values[0] as string[];
+      return [...new Set(ids)].map((itemId) => ({ id: itemId, code: itemId, inventory_tracked: false, deleted: false, places: ids.flatMap((x, i) => (x === itemId ? [i + 1] : [])) }));
+    }
     if (text.includes('COUNT(*)::INT AS n FROM items')) return db.reads.count ?? [{ n: 0 }];
     if (text.includes('FROM item_categories')) return db.reads.categories ?? [];
     if (text.includes('FROM items i')) return db.reads.items ?? [];
