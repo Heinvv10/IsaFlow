@@ -27,7 +27,7 @@ export interface HeldWorker {
 export interface RunHeldHours {
   held: HeldWorker[];
   onCompanySchedule: { workers: number; lines: number };
-  assumedFullTime: { workerRef: string; workerName: string; payrollCode: string | null; lines: number }[];
+  assumedFullTime: { workerRef: string; workerName: string; payrollCode: string | null; employeeId: string | null; lines: number }[];
 }
 
 /** null: no such run in this company. */
@@ -63,6 +63,7 @@ export async function heldWorkersForRun(companyId: string, runId: string): Promi
     const workerRef = String(r.worker_ref);
     fullTime.set(workerRef, {
       workerRef, workerName: String(r.worker_name), payrollCode: r.payroll_code == null ? null : String(r.payroll_code),
+      employeeId: r.employee_id == null ? null : String(r.employee_id),
       lines: (fullTime.get(workerRef)?.lines ?? 0) + Number(r.full_time_assumed_lines),
     });
   }

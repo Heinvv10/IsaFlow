@@ -10,7 +10,7 @@ One push = one FibreFlow week lock version (`ff_week_lock_id`, `version`). It is
 
 ## Caller contract
 - `POST /api/payroll/external-hours` (`pages/api/payroll/external-hours.ts`): Bearer token only (`write:payroll-inputs`, `PAYROLL_INPUTS_SCOPE`), then `withPayrollModule` + `withPayrollDetailAccess`. A cookie session is refused `TOKEN_REQUIRED` (the route has no CSRF wrapper).
-- `GET /api/payroll/runs/[id]/external-hours` (`heldWorkersForRun`): `{ held, onCompanySchedule, assumedFullTime }` for the run's banner (`ExternalHoursBanner`).
+- `GET /api/payroll/runs/[id]/external-hours` (`heldWorkersForRun`): `{ held, onCompanySchedule, assumedFullTime }` for the run's banner (`ExternalHoursBanner`). `assumedFullTime[].employeeId` also marks those rows on the run grid ("Full-time assumed").
 
 ## Main signatures
 - `parseExternalHoursPush(body): ExternalHoursPush` (pure; strict keys; `UNKNOWN_HOUR_TYPE` names the type, worker and date).

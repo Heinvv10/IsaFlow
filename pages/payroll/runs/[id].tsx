@@ -33,7 +33,7 @@ import { emptyLinesMessage } from '@/components/payroll/runEmptyLines';
 import { FrequencyChangeCard } from '@/components/payroll/FrequencyChangeCard';
 import { RecurringShareCard, sharePairsKey } from '@/components/payroll/RecurringShareCard';
 import { RunPaidNote } from '@/components/payroll/MarkRunPaid';
-import { ExternalHoursBanner } from '@/components/payroll/ExternalHoursBanner';
+import { ExternalHoursBanner, type RunFullTime } from '@/components/payroll/ExternalHoursBanner';
 
 
 export default function PayrollRunDetailPage() {
@@ -49,10 +49,15 @@ export default function PayrollRunDetailPage() {
   const editable = canWrite(companyRole) && !!run && run.runKind !== 'off_cycle' && (run.status === 'draft' || run.status === 'calculated') && run.lines.length > 0;
   const grid = useRunInputs(runId, editable, setRun);
   const [approvalHeld, setApprovalHeld] = useState('');
+  const [fullTime, setFullTime] = useState<RunFullTime | null>(null);
   const [payslip, setPayslip] = useState<PayslipTarget | null>(null);
   const { openExplain, explainDrawer } = useLineExplain();
   const explain: OnExplain = (l, figure) => openExplain({ runId, employeeId: l.employeeId, employeeName: l.employeeName, figure });
   const approveOpening = useRef(false);
+
+  // The banner shows only for a regular run still open, and so do the marks on its rows.
+  const open = (run?.status === 'draft' || run?.status === 'calculated') && run.runKind !== 'off_cycle' && canWrite(companyRole);
+  const fullTimeAssumed = open && fullTime?.runId === runId ? fullTime.employeeIds : undefined;
 
   if (isLoading && !run) {
     return (
@@ -122,8 +127,8 @@ export default function PayrollRunDetailPage() {
           {(run.status === 'draft' || run.status === 'calculated') && canWrite(companyRole) && (
             <FrequencyChangeCard runId={runId} canAcknowledge={companyRole === 'owner' || companyRole === 'admin'} />
           )}
-          {(run.status === 'draft' || run.status === 'calculated') && run.runKind !== 'off_cycle' && canWrite(companyRole) && (
-            <ExternalHoursBanner runId={runId} />
+          {open && (
+            <ExternalHoursBanner runId={runId} onFullTime={setFullTime} />
           )}
           {(run.status === 'draft' || run.status === 'calculated') && canWrite(companyRole) && (
             <RecurringShareCard runId={runId} canAcknowledge={companyRole === 'owner' || companyRole === 'admin'} refreshKey={sharePairsKey(run.lines)} />
@@ -182,7 +187,7 @@ export default function PayrollRunDetailPage() {
                   </p>
                 )}
                 <PayRunReviewGrid runId={runId} lines={run.lines} inputs={grid.inputs} saves={grid.saves} resets={grid.resets}
-                  commit={grid.commit} commitHours={grid.commitHours} commitUnits={grid.commitUnits} refuse={grid.refuse} forgetRefused={grid.forgetRefused} onPayslip={openPayslip} onExplain={explain} />
+                  commit={grid.commit} commitHours={grid.commitHours} commitUnits={grid.commitUnits} refuse={grid.refuse} forgetRefused={grid.forgetRefused} onPayslip={openPayslip} onExplain={explain} fullTimeAssumed={fullTimeAssumed} />
               </>
             ) : (
               <>
@@ -191,7 +196,7 @@ export default function PayrollRunDetailPage() {
                     The once-off amounts cannot be edited right now. Reload the page to try again.
                   </p>
                 )}
-                <div className="overflow-x-auto" role="region" aria-label="Payroll run lines, scrolls sideways" tabIndex={0}><PayrollRunLinesTable lines={run.lines} onPayslip={openPayslip} onExplain={explain} /></div>
+                <div className="overflow-x-auto" role="region" aria-label="Payroll run lines, scrolls sideways" tabIndex={0}><PayrollRunLinesTable lines={run.lines} onPayslip={openPayslip} onExplain={explain} fullTimeAssumed={fullTimeAssumed} /></div>
               </>
             )}
           </section>

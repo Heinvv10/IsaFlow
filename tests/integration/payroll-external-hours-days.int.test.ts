@@ -159,7 +159,7 @@ describe('the company schedule standing in for shift or flexible staff', () => {
     const banner = await h.held(state.nov);
     expect(banner.body.data).toEqual({
       held: [], onCompanySchedule: { workers: 1, lines: 3 },
-      assumedFullTime: [{ workerRef: 'ff-staff-1', workerName: 'Wanda Test', payrollCode: 'W301-1', lines: 3 }],
+      assumedFullTime: [{ workerRef: 'ff-staff-1', workerName: 'Wanda Test', payrollCode: 'W301-1', employeeId: expect.any(String), lines: 3 }],
     });
   });
 });
