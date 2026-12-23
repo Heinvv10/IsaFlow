@@ -1,7 +1,7 @@
 /**
  * LEGACY recurring invoice templates (amounts_are NULL) under migration 1068:
  * - a legacy template is legacy whatever its line JSON holds: one from before 1068 with a stray vatType key, renamed
- *   only, keeps its figures and its stored line text;
+ *   only, keeps its figures and its stored line text, and a case-only edit rewrites it in place;
  * - an edit by the previous build (lines or header figures changed, the version not bumped) has its version advanced
  *   by the trigger, so a page loaded before it is refused; a writer that bumps it itself is bumped once, never twice;
  *   the run's own updates and a pause leave the version as it is.
@@ -31,6 +31,10 @@ describeIfDisposable('legacy recurring invoice templates (amounts_are NULL)', ()
     expect(r.state.statusCode, JSON.stringify(r.state.body)).toBe(200);
     expect(await tmpl(id)).toMatchObject({ subtotal: 100, tax: 14, total: 114, rate: 14, amounts_are: null });
     expect(await lineText(id)).toBe(before);
+    // A case-only description edit rewrites that stored JSON in place (kept, still R114, the stray key kept).
+    const kept = await put({ id, version: await version(id), lineItems: [{ description: 'FEE', quantity: 1, unitPrice: 100, lineNo: 1 }] });
+    expect(kept.state.statusCode, JSON.stringify(kept.state.body)).toBe(200);
+    expect(await tmpl(id)).toMatchObject({ total: 114, amounts_are: null, line_items: [{ description: 'FEE', quantity: 1, unitPrice: 100, vatType: 'exempt' }] });
   });
 
   it('the previous build\'s edit advances the version: a page loaded before it is refused and its change stays', async () => {
