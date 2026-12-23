@@ -8,6 +8,8 @@ import Link from 'next/link';
 import { AppLayout } from '@/components/layout/AppLayout';
 import { apiFetch, assertOk, apiErrorMessage, ApiEnvelopeError } from '@/lib/apiFetch';
 import { formatCurrency } from '@/utils/formatters';
+import { LoanExemptionCard } from '@/components/payroll/LoanExemptionCard';
+import type { LoanExemption } from '@/modules/accounting/services/payroll/payrollLoanExemptionText';
 import { fractionAsPercent } from '@/modules/accounting/services/payroll/loanRateInput';
 import { Banknote, Loader2, AlertCircle, ArrowLeft, CheckCircle2, XCircle } from 'lucide-react';
 import { payrollLoadMessage } from '@/lib/payrollDetailAccess';
@@ -52,6 +54,7 @@ interface Loan {
   startDate: string;
   firstPeriodYear: number;
   firstPeriodMonth: number;
+  fringeExemption: LoanExemption | null;
 }
 
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
@@ -154,6 +157,10 @@ export default function LoanDetailPage() {
             <Stat label="Interest paid" value={formatCurrency(loan.totalInterestCharged)} />
             <Stat label="Principal paid" value={formatCurrency(loan.totalPrincipalPaid)} />
           </div>
+
+          {(loan.status === 'active' || loan.status === 'settled') && (
+            <LoanExemptionCard key={loan.fringeExemption ?? 'none'} loanId={loan.id} current={loan.fringeExemption} onSaved={load} />
+          )}
 
           <div className="rounded-lg border border-[var(--ff-border-primary)] bg-[var(--ff-surface-primary)] overflow-hidden">
             <div className="px-4 py-3 border-b border-[var(--ff-border-primary)] text-sm font-medium text-[var(--ff-text-primary)]">
