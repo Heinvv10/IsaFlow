@@ -7,7 +7,7 @@ import { readFileSync } from 'node:fs';
 import { afterAll, beforeAll, beforeEach, afterEach, describe, expect, it } from 'vitest';
 import { Pool, type PoolClient } from 'pg';
 import { assertLocalFixtureDbUrl } from './fixtureDbGuard';
-import { CHILDREN, COMPANYLESS_PARENTS, childRow, insert, seedCompanyless, seedDocument, seedTenant, type Child, type Tenant } from './rls-1069-child-tables.helpers';
+import { CHILDREN, COMPANYLESS_PARENTS, childRow, insert, seedCompanyless, seedDocument, seedTenant, withoutParentKeyIndex, type Child, type Tenant } from './rls-1069-child-tables.helpers';
 
 assertLocalFixtureDbUrl('DATABASE_URL', process.env.DATABASE_URL, ['isaflow_schema_fixture']);
 
@@ -255,12 +255,10 @@ describe('1069: the tables with their own rule', () => {
 
 describe('1069: cost', () => {
   it('every live table has an index led by the column its policy probes the parent with', async () => {
-    const indexed = (await c.query(`SELECT i.indrelid::regclass::text || '.' || a.attname AS col FROM pg_index i
-      JOIN pg_attribute a ON a.attrelid = i.indrelid AND a.attnum = i.indkey[0] WHERE i.indpred IS NULL`)).rows.map((r) => r.col as string);
     // supplier_purchase_order_items is retired (1022) and nothing writes it. A database may or may not have 311's index on it.
     const live = CHILDREN.filter((ch) => ch.table !== 'supplier_purchase_order_items');
     expect(live).toHaveLength(CHILDREN.length - 1);
-    expect(live.map((ch) => `${ch.table}.${ch.fk}`).filter((col) => !indexed.includes(col))).toEqual([]);
+    expect(await withoutParentKeyIndex(c, live)).toEqual([]);
   });
 });
 

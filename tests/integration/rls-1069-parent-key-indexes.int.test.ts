@@ -7,6 +7,7 @@ import { readFileSync } from 'node:fs';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { Pool, type PoolClient } from 'pg';
 import { assertLocalFixtureDbUrl } from './fixtureDbGuard';
+import { CHILDREN, withoutParentKeyIndex } from './rls-1069-child-tables.helpers';
 
 assertLocalFixtureDbUrl('DATABASE_URL', process.env.DATABASE_URL, ['isaflow_schema_fixture']);
 
@@ -88,5 +89,17 @@ describe('1069: parent-key indexes', () => {
     await c.query('CREATE INDEX zz_hash ON public.customer_sales_order_items USING hash (sales_order_id)');
     await c.query(MIGRATION);
     expect(await leading()).toEqual([FROM_1069[0], 'zz_partial', FROM_1069[1], 'zz_invalid', FROM_1069[2], 'zz_hash']);
+  });
+
+  it('the all-table cost check reports a key whose only index is invalid, partial or not btree', async () => {
+    const three = CHILDREN.filter((ch) => KEYS.some(([table]) => table === ch.table));
+    await c.query(MIGRATION);
+    expect(await withoutParentKeyIndex(c, three)).toEqual([]);
+    await c.query('UPDATE pg_index SET indisvalid = false WHERE indexrelid = $1::regclass', [`public.${FROM_1069[0]}`]);
+    expect(await withoutParentKeyIndex(c, three)).toEqual(['customer_invoice_items.invoice_id']);
+    await c.query(`DROP INDEX public.${FROM_1069[1]}, public.${FROM_1069[2]}`);
+    await c.query('CREATE INDEX zz_partial ON public.customer_quote_lines (quote_id) WHERE quote_id IS NOT NULL');
+    await c.query('CREATE INDEX zz_hash ON public.customer_sales_order_items USING hash (sales_order_id)');
+    expect(await withoutParentKeyIndex(c, three)).toEqual(KEYS.map(([table, key]) => `${table}.${key}`));
   });
 });

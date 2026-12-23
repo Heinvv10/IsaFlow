@@ -128,3 +128,14 @@ export async function seedCompanyless(c: PoolClient): Promise<Tenant['parent']> 
   parent.procurement_documents = await seedDocument(c, 'purchase_order', parent.purchase_orders!);
   return parent;
 }
+
+/** The `table.fk` of each given child with no usable index led by its parent key: valid, not partial, btree, as 1069 judges it. */
+export async function withoutParentKeyIndex(c: PoolClient, children: readonly Child[]): Promise<string[]> {
+  const r = await c.query(`SELECT i.indrelid::regclass::text || '.' || a.attname AS col FROM pg_index i
+    JOIN pg_class ic ON ic.oid = i.indexrelid
+    JOIN pg_am am ON am.oid = ic.relam
+    JOIN pg_attribute a ON a.attrelid = i.indrelid AND a.attnum = i.indkey[0]
+    WHERE am.amname = 'btree' AND i.indisvalid AND i.indpred IS NULL`);
+  const indexed = r.rows.map((x) => x.col as string);
+  return children.map((ch) => `${ch.table}.${ch.fk}`).filter((col) => !indexed.includes(col));
+}

@@ -226,7 +226,8 @@ SELECT public.app_service_sync_policies();
 
 -- ── the halt ─────────────────────────────────────────────────────────────────
 -- A policy is only as strong as its parent's row security, and a stray permissive policy beside it would OR it away.
--- pg_depend names every table a policy sits on or reads.
+-- pg_depend names every table a policy sits on or reads. system_curve_points_read is allowed only on loan_rate_points,
+-- for SELECT: under that name anywhere else it stops the migration, for a person to judge, rather than being dropped.
 
 DO $$
 DECLARE
@@ -261,7 +262,9 @@ BEGIN
     SELECT format('unexpected policy %s on %s', p.polname, p.polrelid::regclass)
       FROM mine JOIN pg_catalog.pg_policy p ON p.polrelid = mine.polrelid
      WHERE p.polname NOT IN ('tenant_isolation_via_parent_select', 'tenant_isolation_via_parent_insert',
-                             'tenant_isolation_via_parent_update', 'tenant_isolation_via_parent_delete', 'system_curve_points_read')
+                             'tenant_isolation_via_parent_update', 'tenant_isolation_via_parent_delete')
+       AND NOT (p.polname = 'system_curve_points_read' AND p.polcmd = 'r'
+                AND p.polrelid = 'public.loan_rate_points'::regclass)
        AND p.polroles && ARRAY[0::oid, 'app_user'::regrole::oid]
   ) x;
   IF v IS NOT NULL THEN
