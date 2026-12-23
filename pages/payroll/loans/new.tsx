@@ -37,8 +37,9 @@ export default function NewLoanPage() {
   const interestFree = method === 'interest_free';
   const rate = parseLoanRatePercent(interestFree ? '' : rateText);
   const annualInterestRate = rate.ok ? rate.rate : null;
-  const [firstPeriodYear, setFirstPeriodYear] = useState<number>(now.getFullYear());
-  const [firstPeriodMonth, setFirstPeriodMonth] = useState<number>(now.getMonth() + 2 > 12 ? 1 : now.getMonth() + 2);
+  const nextMonth = new Date(now.getFullYear(), now.getMonth() + 1, 1); // December rolls into next year
+  const [firstPeriodYear, setFirstPeriodYear] = useState<number>(nextMonth.getFullYear());
+  const [firstPeriodMonth, setFirstPeriodMonth] = useState<number>(nextMonth.getMonth() + 1);
   const [startDate, setStartDate] = useState<string>(localISODate(now));
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
