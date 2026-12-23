@@ -49,11 +49,11 @@ describe('whose mark it is', () => {
 });
 
 describe('what a mark says', () => {
-  const plant = (id: string, data: unknown) => localStorage.setItem(sentCreatePrefix(KEY) + id, JSON.stringify({ data, savedAt: 1 }));
+  const plant = (id: string, data: unknown, savedAt = 1) => localStorage.setItem(sentCreatePrefix(KEY) + id, JSON.stringify({ data, savedAt }));
 
   it('two marks kept before keys are two invoices, not one', () => {
-    plant('first', true);
-    plant('second', true);
+    plant('first', true, Date.now()); // a mark without a key lasts 24 hours
+    plant('second', true, Date.now());
     expect(tab().result.current.unanswered.map((c) => c.id).sort()).toEqual(['first', 'second']);
   });
 
