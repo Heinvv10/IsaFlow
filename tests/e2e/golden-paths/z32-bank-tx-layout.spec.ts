@@ -117,6 +117,7 @@ for (const grouped of [false, true]) {
       return scroller.scrollWidth - scroller.clientWidth;
     });
     expect(sideways, 'sideways scroll of the grid, px').toBeLessThanOrEqual(0);
+    await page.unrouteAll({ behavior: 'ignoreErrors' }); // a list refresh still in flight must not fail the test
   });
 }
 
