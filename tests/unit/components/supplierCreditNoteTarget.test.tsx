@@ -47,6 +47,7 @@ beforeEach(() => {
   fetchMock.mockImplementation(async (url: string, init?: RequestInit) => {
     if (init?.method === 'POST') { posted.push(JSON.parse(String(init.body)) as Record<string, unknown>); return answer(); }
     previews.push(url);
+    if (url.includes('autoApply=none')) return json(200, { success: true, data: { bills, billRefusal: null, openingBalance, remainder: 100, application: [] } });
     const named = url.includes('billId=bill-1');
     return json(200, { success: true, data: {
       bills, billRefusal: null, openingBalance, remainder: named ? 100 : 0,
@@ -124,5 +125,20 @@ describe('new supplier credit note: what it is for', () => {
     press(/save as draft/i);
     await waitFor(() => expect(posted).toHaveLength(1));
     expect(posted[0]).toMatchObject({ supplierInvoiceId: 'bill-1', glAccountId: 'acc-1', lineItems: [{ vatType: 'standard' }] });
+  });
+
+  it('keep on account: the old list is cleared, the limit is said, and the choice is sent', async () => {
+    render(<NewSupplierCreditNotePage />);
+    fireEvent.click(screen.getByText('pick-supplier'));
+    fireEvent.click(screen.getByText('pick-account'));
+    fill();
+    expect(await screen.findByText(/INV-2 by/)).toBeDefined();
+    expect(screen.getByText('You cannot yet apply it to a later bill on this page.')).toBeDefined();
+    fireEvent.click(screen.getByLabelText(/Keep on the supplier/));
+    expect(screen.queryByText(/INV-2 by/)).toBeNull();
+    expect(await screen.findByText(/will lower no bill/)).toBeDefined();
+    press(/post credit note/i);
+    await waitFor(() => expect(posted).toHaveLength(1));
+    expect(posted[0]).toMatchObject({ autoApply: 'none', expectedApplication: [] });
   });
 });

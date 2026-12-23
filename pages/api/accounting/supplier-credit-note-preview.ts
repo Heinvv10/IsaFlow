@@ -8,6 +8,7 @@ import { apiResponse } from '@/lib/apiResponse';
 import { withAuth, type AuthenticatedNextApiRequest, type CompanyAuthedRequest } from '@/lib/auth';
 import { isUuidParam } from '@/lib/validation';
 import { previewSupplierCredit } from '@/modules/accounting/services/ap/supplierCreditNotePreview';
+import { CREDIT_NOTE_AUTO_APPLY, parseCreditNoteAutoApply } from '@/modules/accounting/services/shared/creditNoteFifo';
 
 async function handler(req: AuthenticatedNextApiRequest, res: NextApiResponse): Promise<void> {
   const { companyId } = req as CompanyAuthedRequest;
@@ -19,7 +20,11 @@ async function handler(req: AuthenticatedNextApiRequest, res: NextApiResponse): 
   }
   const amount = total === undefined ? 0 : Number(total);
   if (!Number.isFinite(amount) || amount < 0) return apiResponse.badRequest(res, 'total must be a positive number');
-  return apiResponse.success(res, await previewSupplierCredit(companyId, supplierId, typeof billId === 'string' && billId ? billId : null, amount));
+  // The same `autoApply` posting takes; missing is 'fifo'.
+  const autoApply = req.query.autoApply === undefined ? 'fifo' as const : parseCreditNoteAutoApply(req.query.autoApply);
+  if (autoApply === null) return apiResponse.badRequest(res, `autoApply must be one of: ${CREDIT_NOTE_AUTO_APPLY.join(', ')}`);
+  const bill = typeof billId === 'string' && billId ? billId : null;
+  return apiResponse.success(res, await previewSupplierCredit(companyId, supplierId, bill, amount, autoApply));
 }
 
 export default withAuth(withErrorHandler(handler));

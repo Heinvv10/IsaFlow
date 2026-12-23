@@ -29,7 +29,7 @@ describe('billCreditRefusal', () => {
     bill.row = { ...ok, gl_journal_entry_id: null };
     const said = await billCreditRefusal(C, B, newNote);
     expect(said).toContain('without naming a bill, with your own account and VAT');
-    expect(said).toContain('oldest first');
+    expect(said).toContain('keep it on the supplier');
   });
 
   it('lets a posted bill in the company currency through, and leaves a bill it cannot see to the link check', async () => {

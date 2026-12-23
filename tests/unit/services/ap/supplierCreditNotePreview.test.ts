@@ -46,6 +46,11 @@ describe('previewSupplierCredit', () => {
     expect(p.remainder).toBe(0);
   });
 
+  it('kept on account: no bill is lowered and the whole credit remains', async () => {
+    const p = await previewSupplierCredit('c', 's', null, 80, 'none');
+    expect([p.application, p.remainder]).toEqual([[], 80]);
+  });
+
   it('says why a bill cannot be credited and plans nothing', async () => {
     db.refusal = 'no';
     const p = await previewSupplierCredit('c', 's', 'old', 80);

@@ -91,7 +91,7 @@ async function handler(req: AuthenticatedNextApiRequest, res: NextApiResponse) {
     try {
       const {
         supplierId, supplierInvoiceId, creditDate, reference,
-        description, lineItems, submitAction, glAccountId,
+        description, lineItems, submitAction, glAccountId, autoApply,
       } = req.body as {
         supplierId?: string;
         supplierInvoiceId?: string;
@@ -103,7 +103,11 @@ async function handler(req: AuthenticatedNextApiRequest, res: NextApiResponse) {
         lineItems?: Array<{ description: string; quantity: number; unitPrice: number; vatType?: unknown }>;
         notes?: string;
         submitAction?: 'draft' | 'post';
+        /** On 'post': what the credit lowers. Missing is 'fifo' (open bills oldest first; a named bill only); 'none' keeps it on account. */
+        autoApply?: string;
       };
+      const parsedOnCreate = autoApply === undefined ? 'fifo' as const : parseCreditNoteAutoApply(autoApply);
+      if (parsedOnCreate === null) return apiResponse.badRequest(res, `autoApply must be one of: ${CREDIT_NOTE_AUTO_APPLY.join(', ')}`);
 
       // R-032 L5: create-and-post is a posting; refuse it before the draft is written.
       if (submitAction === 'post') await assertNotImpersonating();
@@ -149,7 +153,7 @@ async function handler(req: AuthenticatedNextApiRequest, res: NextApiResponse) {
       if (submitAction === 'post') {
         // The same Approve as the pre-write refusal above, asked again where the approval happens (the census sees only this one dominate).
         await assertMayApprove(companyId, userId, 'suppliers', 'supplier credit notes');
-        const result = await createAndPostAsPreviewed(companyId, userId, input, expected);
+        const result = await createAndPostAsPreviewed(companyId, userId, input, expected, parsedOnCreate);
         // R-035: the draft STAYS — a 409 is committed by withAuth — so the answer names it for the client to submit for approval.
         if ('approval' in result) {
           const { approval, note } = result;

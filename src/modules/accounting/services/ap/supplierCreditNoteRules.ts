@@ -21,8 +21,9 @@ export class SupplierCreditNoteRefusal extends Error {
 
 /** Also every bill settled in full before the move to this system: the take-on posts nothing for those. */
 const NO_JOURNAL = 'This bill has no posted journal, so a supplier credit note cannot name it. If it was settled in full before you '
-  + 'moved to this system, raise the credit note without naming a bill, with your own account and VAT: it lowers that supplier\'s '
-  + 'open bills, oldest first, and what is left stays as a credit on the supplier\'s account. Otherwise, ask your accountant.';
+  + 'moved to this system, raise the credit note without naming a bill, with your own account and VAT, and when '
+  + 'posting choose to keep it on the supplier\'s account (autoApply / MCP auto_apply "none"); otherwise it lowers that supplier\'s open '
+  + 'bills, oldest first. If it was not settled before the move, ask your accountant.';
 
 interface BillFacts { is_drc: boolean | null; gl_journal_entry_id: string | null; currency_code: string | null; currency: string | null }
 

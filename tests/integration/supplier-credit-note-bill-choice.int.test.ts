@@ -4,16 +4,22 @@
  *
  * Disposable databases only.
  */
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { sql } from '@/lib/neon';
 import { createSupplierInvoice } from '@/modules/accounting/services/ap/supplierInvoiceService';
 import { approveSupplierInvoice } from '@/modules/accounting/services/ap/supplierInvoiceWorkflowService';
 import { createCreditNote } from '@/modules/accounting/services/ar/creditNoteService';
 import { approveCreditNote } from '@/modules/accounting/services/ar/creditNoteApproveService';
 import { createJournalEntry, postJournalEntry } from '@/modules/accounting/services/gl/journalEntryService';
+import { approveCreditNoteTool } from '@/lib/mcp/tools/writeCreditNotes';
+import type { McpToolContext } from '@/lib/mcp/types';
+import supplierCreditNotesRoute from '../../pages/api/accounting/supplier-credit-notes';
 import { createAndPostAsPreviewed, previewSupplierCredit } from '@/modules/accounting/services/ap/supplierCreditNotePreview';
 import { isDisposableDb } from '../helpers/assertDisposableDb';
-import { billState, dropFixture, inTx, seedBill, seedFixture, seedSupplier, type Fixture } from './helpers/l1FifoFixture';
+import { billState, dropFixture, dropFixtureMember, inTx, seedBill, seedFixture, seedFixtureMember, seedSupplier, type Fixture } from './helpers/l1FifoFixture';
+
+// The route's handler itself, inside this file's own request transaction.
+vi.mock('@/lib/auth', async (orig) => ({ ...(await orig<object>()), withAuth: (fn: unknown) => fn }));
 
 const describeIfDisposable = isDisposableDb() ? describe : describe.skip;
 type Row = Record<string, unknown>;
@@ -45,6 +51,7 @@ describeIfDisposable('supplier credit note: the chosen bill, or what was shown',
   beforeAll(async () => {
     fx = await seedFixture('cnbill', process.env.DATABASE_URL!);
     other = await seedFixture('cnbill2', process.env.DATABASE_URL!);
+    await seedFixtureMember(fx);
     expenseId = String(((await sql`
       INSERT INTO gl_accounts (company_id, account_code, account_name, account_type, normal_balance, is_active)
       VALUES (${fx.companyId}::UUID, '5999', ${`Own ${fx.tag}`}, 'expense', 'debit', true) RETURNING id`) as Row[])[0]!.id);
@@ -56,6 +63,7 @@ describeIfDisposable('supplier credit note: the chosen bill, or what was shown',
     await sql`DELETE FROM credit_note_allocations WHERE credit_note_id IN (SELECT id FROM credit_notes WHERE company_id = ${c}::UUID)`;
     await sql`DELETE FROM credit_notes WHERE company_id = ${c}::UUID`;
     await sql`DELETE FROM supplier_invoice_items WHERE supplier_invoice_id IN (SELECT id FROM supplier_invoices WHERE company_id = ${c}::UUID)`;
+    await dropFixtureMember(fx);
     await dropFixture(fx);
     await dropFixture(other);
   });
@@ -177,5 +185,37 @@ describeIfDisposable('supplier credit note: the chosen bill, or what was shown',
       { ...input(s, undefined, 20), taxAmount: 3 }, shown.application));
     expect('posted' in result).toBe(true);
     expect(await paid(settled)).toBe(115);
+  });
+
+  /** POST /api/accounting/supplier-credit-notes, creating and posting a note that names no bill. */
+  async function restPost(supplierId: string, extra: Record<string, unknown>): Promise<number> {
+    let status = 0;
+    const res = { setHeader: () => res, getHeader: () => undefined, status: (c: number) => { status = c; return res; }, json: () => res, end: () => res };
+    const req = { method: 'POST', url: '/api/accounting/supplier-credit-notes', headers: {}, query: {}, companyId: fx.companyId, user: { id: fx.userId },
+      body: { supplierId, glAccountId: expenseId, creditDate: '2026-06-10', submitAction: 'post',
+        lineItems: [{ description: 'Return', quantity: 1, unitPrice: 40, vatType: 'exempt' }], ...extra } };
+    await inTx(fx, () => (supplierCreditNotesRoute as unknown as (a: unknown, b: unknown) => Promise<void>)(req, res));
+    return status;
+  }
+
+  it('REST: autoApply none keeps the credit on account; missing lowers the oldest open bill; a typo is refused', async () => {
+    const s = await seedSupplier(fx, 'rest');
+    const open = await bill(s, 100);
+    expect(await restPost(s, { autoApply: 'off' })).toBe(400);
+    expect(await notesOf(s)).toBe(0);
+    expect(await restPost(s, { autoApply: 'none', expectedApplication: [] })).toBe(201);
+    expect(await paid(open)).toBe(0);
+    expect(await restPost(s, {})).toBe(201);
+    expect(await paid(open)).toBe(40);
+  });
+
+  it('MCP approve_credit_note: auto_apply none keeps the credit on account', async () => {
+    const s = await seedSupplier(fx, 'mcp');
+    const open = await bill(s, 100);
+    const draft = await inTx(fx, () => createCreditNote(fx.companyId, input(s, undefined, 40), fx.userId));
+    const ctx = { companyId: fx.companyId, userId: fx.userId, tokenJti: 'jti', companyRole: 'owner', scopes: ['write:invoices'] } as unknown as McpToolContext;
+    const out = await inTx(fx, () => approveCreditNoteTool.handler({ credit_note_id: draft.id, auto_apply: 'none', idempotency_key: 'keep' }, ctx));
+    expect(out.isError, out.content[0]!.text).toBeFalsy();
+    expect(await paid(open)).toBe(0);
   });
 });

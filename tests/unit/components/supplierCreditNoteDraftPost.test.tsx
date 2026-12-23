@@ -42,6 +42,6 @@ describe('supplier credit note draft: Post', () => {
     await waitFor(() => expect(post.hasAttribute('disabled')).toBe(false));
     fireEvent.click(post);
     await waitFor(() => expect(patched).toHaveLength(1));
-    expect(patched[0]).toEqual({ id: 'cn-1', action: 'post', expectedApplication: [{ invoiceId: 'bill-1', invoiceNumber: 'INV-1', amount: 100 }] });
+    expect(patched[0]).toEqual({ id: 'cn-1', action: 'post', autoApply: 'fifo', expectedApplication: [{ invoiceId: 'bill-1', invoiceNumber: 'INV-1', amount: 100 }] });
   });
 });

@@ -9,7 +9,7 @@ import { approveCreditNote, createCreditNote } from '../ar/creditNoteService';
 import type { CreditNote, CreditNoteCreateInput } from '../../types/ar.types';
 import { invoiceFloor, planGreedyAllocations, round2 } from '../shared/autoAllocateStrategy';
 import { UNAPPLICABLE_STATUSES } from '../shared/creditNoteApplicationWrites';
-import { listCreditNoteAllocations, type CreditNoteApplicationLine } from '../shared/creditNoteFifo';
+import { listCreditNoteAllocations, type CreditNoteApplicationLine, type CreditNoteAutoApply } from '../shared/creditNoteFifo';
 import { fetchOpenSupplierBills } from './supplierAutoAllocate';
 import { billCreditRefusal } from './supplierCreditNoteRules';
 import { supplierBillKind } from './supplierOpeningBill';
@@ -29,7 +29,7 @@ export interface SupplierCreditPreview {
 }
 
 export async function previewSupplierCredit(
-  companyId: string, supplierId: string, billId: string | null, total: number,
+  companyId: string, supplierId: string, billId: string | null, total: number, autoApply: CreditNoteAutoApply = 'fifo',
 ): Promise<SupplierCreditPreview> {
   const bills = ((await sql`
     SELECT id, invoice_number, status, total_amount, total_amount - COALESCE(amount_paid, 0) AS outstanding
@@ -45,7 +45,9 @@ export async function previewSupplierCredit(
   const application: SupplierCreditPreview['application'] = [];
   const billRefusal = billId ? await billCreditRefusal(companyId, billId) : null;
   const openingBalance = billId ? await supplierBillKind(companyId, billId) === 'opening' : false;
-  if (billId) {
+  if (autoApply === 'none') {
+    // Kept on the supplier's account: posting lowers no bill.
+  } else if (billId) {
     // A named bill takes what it has open and no other bill takes the rest.
     const bill = bills.find((b) => b.id === billId);
     const amount = bill && !UNAPPLICABLE_STATUSES.supplier.includes(bill.status) ? round2(Math.min(total, bill.outstanding)) : 0;
@@ -100,11 +102,12 @@ export type CreatedAndPosted = { posted: CreditNote } | { note: CreditNote; appr
  */
 export async function createAndPostAsPreviewed(
   companyId: string, userId: string, input: CreditNoteCreateInput, expected: CreditNoteApplicationLine[] | undefined,
+  autoApply: CreditNoteAutoApply = 'fifo',
 ): Promise<CreatedAndPosted> {
   return withSavepoint('cn_create_previewed', async (): Promise<CreatedAndPosted> => {
     const note = await createCreditNote(companyId, input, userId);
     try {
-      return { posted: await approveAsPreviewed(companyId, note.id, userId, { autoApply: 'fifo' }, expected) };
+      return { posted: await approveAsPreviewed(companyId, note.id, userId, { autoApply }, expected) };
     } catch (err) {
       // Refused before approve writes anything, so the draft is all there is to keep.
       if (!(err instanceof ApprovalRequiredError)) throw err;

@@ -18,6 +18,7 @@ import type { DocumentApprovalState } from '@/modules/accounting/types/approval.
 import { DocumentApprovalPanel, isApprovalHeld } from '@/components/accounting/approvals/DocumentApprovalPanel';
 import { formatDisplayDate } from '@/utils/dateFormat';
 import { vatTotalLabel } from '@/modules/accounting/services/shared/vatLineAmounts';
+import { SupplierCreditKeepChoice } from '@/components/accounting/ap/SupplierCreditKeepChoice';
 import { SupplierCreditApplication } from '@/components/accounting/ap/SupplierCreditApplication';
 import { useSupplierCreditPreview } from '@/components/accounting/ap/useSupplierCreditPreview';
 
@@ -75,7 +76,9 @@ export default function SupplierCreditNoteDetailPage() {
 
   // What posting this draft will lower: shown beside Post, and the posting is refused if it would differ.
   const draft = note?.status === 'draft' ? note : null;
-  const target = useSupplierCreditPreview(draft?.supplierId ?? '', draft?.supplierInvoiceId ?? '', Number(draft?.totalAmount ?? 0));
+  const [keep, setKeep] = useState(false);
+  const keepOnAccount = keep && !draft?.supplierInvoiceId;
+  const target = useSupplierCreditPreview(draft?.supplierId ?? '', draft?.supplierInvoiceId ?? '', Number(draft?.totalAmount ?? 0), keepOnAccount);
 
   const doAction = async (action: 'post' | 'reverse') => {
     if (!note) return;
@@ -85,7 +88,7 @@ export default function SupplierCreditNoteDetailPage() {
       const res = await apiFetch('/api/accounting/supplier-credit-notes', {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ id: note.id, action, ...(action === 'post' ? { expectedApplication: target.preview?.application } : {}) }),
+        body: JSON.stringify({ id: note.id, action, ...(action === 'post' ? { expectedApplication: target.preview?.application, autoApply: keepOnAccount ? 'none' : 'fifo' } : {}) }),
       });
       // R-035: 409 is the approval gate — reload so the page offers Submit for approval.
       if (res.status === 409) { target.reload(); await loadNote(); }
@@ -235,6 +238,7 @@ export default function SupplierCreditNoteDetailPage() {
           approval={note.approval} onChanged={loadNote} />
 
         <div className="p-6 space-y-6">
+          {draft && !draft.supplierInvoiceId && <SupplierCreditKeepChoice keep={keep} onKeep={setKeep} />}
           {draft && <SupplierCreditApplication preview={target.preview} error={target.error} />}
           {/* Info cards */}
           <div className="grid grid-cols-2 md:grid-cols-3 gap-4">

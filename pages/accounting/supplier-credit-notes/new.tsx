@@ -56,7 +56,10 @@ export default function NewSupplierCreditNotePage() {
 
   const [billId, setBillId] = useState('');
   const [accountId, setAccountId] = useState('');
-  const target = useSupplierCreditPreview(form.supplierId, billId, total);
+  const [keep, setKeep] = useState(false);
+  // Only a note naming no bill has the choice; it is always sent with a posting.
+  const keepOnAccount = keep && !billId;
+  const target = useSupplierCreditPreview(form.supplierId, billId, total, keepOnAccount);
   // "Credit this bill" on a bill page arrives with both.
   const { supplierId: fromSupplier, billId: fromBill } = router.query;
   useEffect(() => {
@@ -105,7 +108,7 @@ export default function NewSupplierCreditNotePage() {
           supplierId: form.supplierId,
           ...(billId ? { supplierInvoiceId: billId } : {}),
           ...(!billId || target.openingBalance ? { glAccountId: accountId } : {}),
-          ...(submitAction === 'post' ? { expectedApplication: target.preview!.application } : {}),
+          ...(submitAction === 'post' ? { expectedApplication: target.preview!.application, autoApply: keepOnAccount ? 'none' : 'fifo' } : {}),
           creditDate: form.creditDate,
           reference: form.reference || undefined,
           description: form.description || undefined,
@@ -184,7 +187,7 @@ export default function NewSupplierCreditNotePage() {
 
               <div className={`${card} p-5`}>
                 <SupplierCreditTarget bills={target.bills} preview={target.preview} error={target.error}
-                  billId={billId} accountId={accountId} openingBalance={target.openingBalance} onBillId={setBillId} onAccountId={setAccountId} />
+                  billId={billId} accountId={accountId} openingBalance={target.openingBalance} keep={keep} onKeep={setKeep} onBillId={setBillId} onAccountId={setAccountId} />
               </div>
 
               <SupplierCreditLines lines={lineItems} vatDate={vatDate} amountOf={pricedAmount} className={card} inputClassName={inp}

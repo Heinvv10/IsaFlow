@@ -5,18 +5,19 @@ import type { SupplierCreditPreview } from '@/modules/accounting/services/ap/sup
 
 const FAILED = 'Could not read the supplier\'s bills - try again';
 
-export function useSupplierCreditPreview(supplierId: string, billId: string, total: number) {
+export function useSupplierCreditPreview(supplierId: string, billId: string, total: number, keepOnAccount = false) {
+  const autoApply = keepOnAccount ? 'none' : 'fifo';
   const [held, setHeld] = useState<{ key: string; preview: SupplierCreditPreview | null; error: string }>({ key: '', preview: null, error: '' });
   const [version, setVersion] = useState(0);
   const amount = Number.isFinite(total) && total > 0 ? total.toFixed(2) : '0';
-  const key = supplierId ? `${supplierId}|${billId}|${amount}|${version}` : '';
+  const key = supplierId ? `${supplierId}|${billId}|${amount}|${autoApply}|${version}` : '';
 
   useEffect(() => {
     if (!key) return;
     let current = true;
     void (async () => {
       try {
-        const query = new URLSearchParams({ supplierId, billId, total: amount });
+        const query = new URLSearchParams({ supplierId, billId, total: amount, autoApply });
         const res = await apiFetch(`/api/accounting/supplier-credit-note-preview?${query.toString()}`);
         await assertOk(res, FAILED);
         const json = await res.json() as { data: SupplierCreditPreview };
@@ -26,7 +27,7 @@ export function useSupplierCreditPreview(supplierId: string, billId: string, tot
       }
     })();
     return () => { current = false; };
-  }, [key, supplierId, billId, amount]);
+  }, [key, supplierId, billId, amount, autoApply]);
 
   const fresh = held.key === key && key !== '';
   return {

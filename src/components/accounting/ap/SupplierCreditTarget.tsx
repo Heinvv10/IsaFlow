@@ -3,6 +3,7 @@ import { AccountPicker } from '@/components/ui';
 import { formatCurrency } from '@/utils/formatters';
 import type { CreditableBill, SupplierCreditPreview } from '@/modules/accounting/services/ap/supplierCreditNotePreview';
 import { SupplierCreditApplication } from './SupplierCreditApplication';
+import { SupplierCreditKeepChoice } from './SupplierCreditKeepChoice';
 
 interface Props {
   bills: CreditableBill[];
@@ -13,11 +14,13 @@ interface Props {
   openingBalance: boolean;
   onBillId: (id: string) => void;
   onAccountId: (id: string) => void;
+  keep: boolean;
+  onKeep: (keep: boolean) => void;
 }
 
 const field = 'w-full px-3 py-2 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg text-sm text-slate-900 dark:text-slate-100';
 
-export function SupplierCreditTarget({ bills, preview, error, billId, accountId, openingBalance, onBillId, onAccountId }: Props) {
+export function SupplierCreditTarget({ bills, preview, error, billId, accountId, openingBalance, onBillId, onAccountId, keep, onKeep }: Props) {
   return (
     <div className="space-y-3">
       <div>
@@ -40,6 +43,10 @@ export function SupplierCreditTarget({ bills, preview, error, billId, accountId,
       {billId && !openingBalance
         ? <p className="text-xs text-slate-500 dark:text-slate-400">The account and cost centre come from the bill&apos;s lines.</p>
         : <AccountPicker label="Account to credit" value={accountId || null} onChange={(v) => onAccountId(v ?? '')} />}
+      {!billId && <SupplierCreditKeepChoice keep={keep} onKeep={onKeep} />}
+      {!billId && keep && (
+        <p className="text-xs text-slate-500 dark:text-slate-400">A saved draft does not keep this choice: make it again when you post.</p>
+      )}
       <SupplierCreditApplication preview={preview} error={error} />
     </div>
   );
