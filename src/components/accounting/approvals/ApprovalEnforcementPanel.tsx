@@ -58,6 +58,8 @@ const LABELS: Record<string, { name: string; noun: string; pending?: string }> =
  * suppliers whose current details switching on would accept as the baseline.
  */
 const BANK = 'supplier_bank_details';
+// The gate is in front of eft-generate and netcash/submit only (#1661): say so, on and off.
+const BANK_SCOPE = ' It covers EFT files and Netcash submissions only. A payment recorded by hand is not checked.';
 function bankRow(on: boolean, n: number): { label: string; count: string; note: string } {
   const suppliers = `${n} supplier${n === 1 ? '' : 's'}`;
   return {
@@ -65,9 +67,9 @@ function bankRow(on: boolean, n: number): { label: string; count: string; note: 
     count: on ? `${suppliers} unverified` : `${suppliers} would be accepted as verified`,
     note: on
       ? 'A change to a supplier\'s bank details blocks EFT files and Netcash submissions paying it until someone '
-        + 'who did not make the change verifies it on the supplier\'s page. Raw Netcash payment lists are refused.'
+        + 'who did not make the change verifies it on the supplier\'s page. Raw Netcash payment lists are refused.' + BANK_SCOPE
       : 'The first switch-on accepts suppliers\' current bank details as verified, recorded in your name — not details you '
-        + 'set yourself. Switching on again accepts nothing: whatever changed meanwhile needs someone to verify it.',
+        + 'set yourself. Switching on again accepts nothing: whatever changed meanwhile needs someone to verify it.' + BANK_SCOPE,
   };
 }
 

@@ -11,10 +11,11 @@ import approvalEnforcement from '../../pages/api/accounting/approval-enforcement
 import supplierBankVerification from '../../pages/api/accounting/supplier-bank-verification';
 import eftGenerate from '../../pages/api/accounting/eft-generate';
 import netcashSubmit from '../../pages/api/accounting/netcash/submit';
+import suppliersList from '../../pages/api/accounting/suppliers-list';
 import { updateSupplier } from '@/modules/accounting/services/core/supplierWriteService';
 import { callRoute } from './r035-approval.helpers';
 import { dataOf } from './r035-pr2.helpers';
-import { inRequest, payCompany } from './r035-pr5.helpers';
+import { inRequest, payCompany, plantPayment } from './r035-pr5.helpers';
 
 type Tokens = Record<string, string>;
 
@@ -64,6 +65,26 @@ export function bankRoutes(pool: Pool, tokens: Tokens) {
       inRequest(pool, user, c, () => updateSupplier(c, supplierId, change, user)),
   };
   return r;
+}
+
+/** `user` creates a supplier WITH bank details through the app's POST route (app_user). */
+export async function createSupplierAs(tokens: Tokens, user: string, c: string): Promise<string> {
+  const res = await callRoute(suppliersList, tokens[user]!, c, 'POST', {
+    name: `SBA ${crypto.randomUUID().slice(0, 6)}`, bank_name: 'FNB', bank_account_number: '62111111111',
+    bank_branch_code: '250655', bank_account_type: 'current',
+  }, '/api/accounting/suppliers-list');
+  if (res.state.statusCode !== 200) throw new Error(`supplier: ${JSON.stringify(res.state.body)}`);
+  return String(dataOf<{ id: string }>(res).id);
+}
+
+/** An APPROVED one-payment batch paying `supplierId` (fixture: no payment approval is enforced in this company). */
+export async function approvedBatchPaying(pool: Pool, c: string, bank: string, supplierId: string, by: string): Promise<string> {
+  const { rows: [b] } = await pool.query(
+    `INSERT INTO supplier_payment_batches(company_id,batch_date,payment_method,bank_account_id,payment_count,total_amount,created_by)
+     VALUES($1,DATE '2026-09-01','eft',$2,1,1150,$3) RETURNING id`, [c, bank, by]);
+  await plantPayment(pool, c, by, bank, { supplierId, batchId: b.id });
+  await pool.query("UPDATE supplier_payment_batches SET status = 'approved' WHERE id = $1 AND company_id = $2", [b.id, c]);
+  return String(b.id);
 }
 
 export const verificationsOf = async (pool: Pool, supplierId: string) => (await pool.query(

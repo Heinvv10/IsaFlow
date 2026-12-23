@@ -18,13 +18,13 @@ import { als } from '@/lib/als';
 import { verifySupplierBankDetails } from '@/modules/accounting/services/ap/supplierBankVerification';
 import { enableEnforcement } from '@/modules/accounting/services/gl/approvalEnforcement';
 import { SUPPLIER_BANK_DETAILS } from '@/modules/accounting/services/gl/approvalRuleOptions';
-import suppliersList from '../../pages/api/accounting/suppliers-list';
 import { assertDisposable } from './mfa-impersonation-postgres.helpers';
-import { callRoute, createUser, reasonOf } from './r035-approval.helpers';
-import { dataOf } from './r035-pr2.helpers';
-import { cleanupPr5, plantPayment } from './r035-pr5.helpers';
+import { createUser, reasonOf } from './r035-approval.helpers';
+import { cleanupPr5 } from './r035-pr5.helpers';
 import { mcpCall } from './entity-changes-mcp.helpers';
-import { bankCompany, bankRoutes, submissionsOf, verificationsOf } from './supplier-bank-verification.helpers';
+import {
+  approvedBatchPaying, bankCompany, bankRoutes, createSupplierAs, submissionsOf, verificationsOf,
+} from './supplier-bank-verification.helpers';
 
 assertDisposable();
 const pool = new Pool({ connectionString: process.env.DATABASE_URL });
@@ -42,26 +42,6 @@ beforeEach(() => {
   submitEftBatch.mockResolvedValue({ success: true, batchReference: 'SBA-SPY', mock: true });
 });
 afterAll(() => cleanupPr5(pool, companies, Object.values(u)));
-
-/** `user` creates a supplier WITH bank details through the app's POST route (app_user). */
-async function createSupplierAs(user: string, c: string): Promise<string> {
-  const res = await callRoute(suppliersList, tokens[user]!, c, 'POST', {
-    name: `SBA ${crypto.randomUUID().slice(0, 6)}`, bank_name: 'FNB', bank_account_number: '62111111111',
-    bank_branch_code: '250655', bank_account_type: 'current',
-  }, '/api/accounting/suppliers-list');
-  expect(res.state.statusCode, JSON.stringify(res.state.body)).toBe(200);
-  return String(dataOf<{ id: string }>(res).id);
-}
-
-/** An APPROVED one-payment batch paying `supplierId` (fixture: no payment approval is enforced in this company). */
-async function batchPaying(c: string, bank: string, supplierId: string, by: string): Promise<string> {
-  const { rows: [b] } = await pool.query(
-    `INSERT INTO supplier_payment_batches(company_id,batch_date,payment_method,bank_account_id,payment_count,total_amount,created_by)
-     VALUES($1,DATE '2026-09-01','eft',$2,1,1150,$3) RETURNING id`, [c, bank, by]);
-  await plantPayment(pool, c, by, bank, { supplierId, batchId: b.id });
-  await pool.query("UPDATE supplier_payment_batches SET status = 'approved' WHERE id = $1 AND company_id = $2", [b.id, c]);
-  return String(b.id);
-}
 
 /** `user` changes the supplier's account number through MCP update_supplier, as app_user. */
 async function changeAccountAs(user: string, c: string, supplierId: string, account: string): Promise<void> {
@@ -104,8 +84,8 @@ describe('second-person approval of a supplier\'s bank details (#1661)', () => {
   it('unapproved blocks payment; the same user is refused; a different user with Suppliers Approve unblocks; a change re-blocks', async () => {
     const { company: c, bank } = await bankCompany(pool, [[u.a, 'admin'], [u.b, 'owner'], [u.c, 'admin'], [u.x, 'super_admin']], companies);
     expect((await r.toggle(u.b, c, true)).state.statusCode).toBe(200);
-    const s = await createSupplierAs(u.a, c);
-    const batch = await batchPaying(c, bank, s, u.a);
+    const s = await createSupplierAs(tokens, u.a, c);
+    const batch = await approvedBatchPaying(pool, c, bank, s, u.a);
 
     // New details, nobody approved them: neither way money leaves is open.
     expect(await eftStatus(u.c, c, batch)).toEqual({ status: 409, reason: 'SUPPLIER_BANK_DETAILS_UNVERIFIED' });
