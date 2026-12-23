@@ -1,0 +1,110 @@
+/**
+ * What posting a supplier credit note will lower, read BEFORE it is saved, and the posting that keeps to it. The preview plans with
+ * the same reads and planner the application uses; posting compares what was written with what was shown and undoes it all if
+ * they differ, so a note is never applied to something the person did not see.
+ */
+import { sql, withSavepoint } from '@/lib/neon';
+import { ApprovalRequiredError } from '../gl/approvalGate';
+import { approveCreditNote, createCreditNote } from '../ar/creditNoteService';
+import type { CreditNote, CreditNoteCreateInput } from '../../types/ar.types';
+import { invoiceFloor, planGreedyAllocations, round2 } from '../shared/autoAllocateStrategy';
+import { UNAPPLICABLE_STATUSES } from '../shared/creditNoteApplicationWrites';
+import { listCreditNoteAllocations, type CreditNoteApplicationLine } from '../shared/creditNoteFifo';
+import { fetchOpenSupplierBills } from './supplierAutoAllocate';
+import { billCreditRefusal } from './supplierCreditNoteRules';
+
+export interface CreditableBill { id: string; invoiceNumber: string; status: string; totalAmount: number; outstanding: number }
+
+export interface SupplierCreditPreview {
+  /** The supplier's posted bills, open and paid, newest first. */
+  bills: CreditableBill[];
+  application: { invoiceId: string; invoiceNumber: string; amount: number }[];
+  /** Left on the supplier's account. */
+  remainder: number;
+  /** Why the chosen bill cannot be credited. */
+  billRefusal: string | null;
+}
+
+export async function previewSupplierCredit(
+  companyId: string, supplierId: string, billId: string | null, total: number,
+): Promise<SupplierCreditPreview> {
+  const bills = ((await sql`
+    SELECT id, invoice_number, status, total_amount, total_amount - COALESCE(amount_paid, 0) AS outstanding
+    FROM supplier_invoices
+    WHERE company_id = ${companyId}::UUID AND supplier_id = ${supplierId}::UUID AND deleted_at IS NULL
+      AND status IN ('approved', 'partially_paid', 'paid')
+    ORDER BY invoice_date DESC, id
+  `) as Record<string, unknown>[]).map((r) => ({
+    id: String(r.id), invoiceNumber: String(r.invoice_number), status: String(r.status),
+    totalAmount: Number(r.total_amount), outstanding: Math.max(0, round2(Number(r.outstanding))),
+  }));
+  const floor = invoiceFloor('supplier');
+  const application: SupplierCreditPreview['application'] = [];
+  const billRefusal = billId ? await billCreditRefusal(companyId, billId, 'create') : null;
+  if (billId) {
+    // A named bill takes what it has open and no other bill takes the rest.
+    const bill = bills.find((b) => b.id === billId);
+    const amount = bill && !UNAPPLICABLE_STATUSES.supplier.includes(bill.status) ? round2(Math.min(total, bill.outstanding)) : 0;
+    if (bill && !billRefusal && amount > floor) application.push({ invoiceId: bill.id, invoiceNumber: bill.invoiceNumber, amount });
+  } else if (total > floor) {
+    const open = await fetchOpenSupplierBills(companyId, supplierId, true, { forUpdate: false });
+    for (const p of planGreedyAllocations(total, open.map((d) => ({ invoiceId: d.invoiceId, outstanding: d.outstanding })), floor)) {
+      application.push({ invoiceId: p.invoiceId, invoiceNumber: open.find((d) => d.invoiceId === p.invoiceId)!.invoiceNumber, amount: p.amount });
+    }
+  }
+  const applied = application.reduce((sum, a) => round2(sum + a.amount), 0);
+  return { bills, application, remainder: billRefusal ? 0 : Math.max(0, round2(total - applied)), billRefusal };
+}
+
+export class OpenBillsChangedError extends Error {
+  constructor() {
+    super('The open bills have changed, look again. Nothing was posted.');
+    this.name = 'OpenBillsChangedError';
+  }
+}
+
+/** The `expectedApplication` of a request: absent, the list the preview showed, or `invalid`. */
+export function parseExpectedApplication(value: unknown): CreditNoteApplicationLine[] | undefined | 'invalid' {
+  if (value === undefined || value === null) return undefined;
+  if (!Array.isArray(value)) return 'invalid';
+  const ok = value.every((l) => l && typeof l.invoiceId === 'string' && typeof l.amount === 'number' && Number.isFinite(l.amount));
+  return ok ? value.map((l) => ({ invoiceId: String(l.invoiceId), amount: Number(l.amount) })) : 'invalid';
+}
+
+const keyOf = (lines: readonly CreditNoteApplicationLine[]): string =>
+  lines.map((l) => `${l.invoiceId.toLowerCase()}:${Math.round(l.amount * 100)}`).sort().join('|');
+
+type ApproveOpts = Parameters<typeof approveCreditNote>[3];
+
+/** Approve, and keep it only if it applied exactly what was shown. Without `expected` it is a plain approve. */
+export async function approveAsPreviewed(
+  companyId: string, id: string, userId: string, opts: ApproveOpts, expected: CreditNoteApplicationLine[] | undefined,
+): Promise<CreditNote> {
+  if (!expected) return approveCreditNote(companyId, id, userId, opts);
+  return withSavepoint('cn_as_previewed', async () => {
+    const posted = await approveCreditNote(companyId, id, userId, opts);
+    if (keyOf(await listCreditNoteAllocations(companyId, id)) !== keyOf(expected)) throw new OpenBillsChangedError();
+    return posted;
+  });
+}
+
+export type CreatedAndPosted = { posted: CreditNote } | { note: CreditNote; approval: ApprovalRequiredError };
+
+/**
+ * Create and post in one step: a changed preview leaves no draft behind. An approval requirement keeps the draft, as before
+ * (R-035: the client submits it for approval).
+ */
+export async function createAndPostAsPreviewed(
+  companyId: string, userId: string, input: CreditNoteCreateInput, expected: CreditNoteApplicationLine[] | undefined,
+): Promise<CreatedAndPosted> {
+  return withSavepoint('cn_create_previewed', async (): Promise<CreatedAndPosted> => {
+    const note = await createCreditNote(companyId, input, userId);
+    try {
+      return { posted: await approveAsPreviewed(companyId, note.id, userId, { autoApply: 'fifo' }, expected) };
+    } catch (err) {
+      // Refused before approve writes anything, so the draft is all there is to keep.
+      if (!(err instanceof ApprovalRequiredError)) throw err;
+      return { note, approval: err };
+    }
+  });
+}
