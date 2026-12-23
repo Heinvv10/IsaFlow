@@ -210,13 +210,14 @@ echo "Build integrity OK: $MANIFEST_ENTRIES pages-manifest entries"
 # Migrations run BEFORE the new colour starts, so a failing migration leaves
 # the live colour serving untouched. .env.local is owned by velo:velo (0600)
 # so we read it with sudo.
-# Again here: the clock may have crossed 08:00 during CI and the build.
-bg_midday_migration_check "$(owner_database_url_for "$DEPLOY_DIR/.env.local" sudo || true)" "$REPO_DIR" || exit 1
 # Optional: MIGRATE_WHEN_CALM_BEFORE=HH:MM (Johannesburg time, today) holds the migrations until the disk is calm, for at
-# most 5 minutes, and does not start them at or after that time. Unset: no wait. The worktree is on the database's disk.
+# most 5 minutes, and gives up at that time. The time is for planning; the rule for business hours is the check after it,
+# which stays the last thing before the migrations. Unset: no wait. The worktree is on the database's disk.
 if [ -n "${MIGRATE_WHEN_CALM_BEFORE:-}" ]; then
   $BUN "$REPO_DIR/scripts/deploy/waitForCalmDisk.ts" "$REPO_DIR" 9>&- || exit 1
 fi
+# Again here: the clock may have crossed 08:00 during CI, the build and the wait.
+bg_midday_migration_check "$(owner_database_url_for "$DEPLOY_DIR/.env.local" sudo || true)" "$REPO_DIR" || exit 1
 echo "Running database migrations..."
 PROD_ENV="$DEPLOY_DIR/.env.local"
 if sudo test -f "$PROD_ENV"; then

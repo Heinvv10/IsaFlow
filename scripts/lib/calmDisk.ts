@@ -25,8 +25,8 @@ const BLOCK = Buffer.alloc(8192, 'x');
 /** Linux open(2): a file on the disk of the folder it is given, without a name, so it is gone however the process ends. */
 const O_TMPFILE = 0o20200000;
 
-/** NaN is not calm. */
-export const isCalm = (r: Reading): boolean => r.median < 8 && r.p95 < 15 && r.load < 30;
+/** Only the disk counts; the load is for the log. NaN is not calm. */
+export const isCalm = (r: Reading): boolean => r.median < 8 && r.p95 < 15;
 
 /** 30 writes of 8 kB, each flushed to the disk that holds `dir`, in ms. */
 export function measureDisk(dir: string): Omit<Reading, 'load'> {
@@ -74,6 +74,7 @@ const clock = (t: number): string =>
 /**
  * True once three readings in a row, 10 s apart, are calm. False when that would take more than 5 minutes, when the clock reaches
  * `before` (HH:MM, Johannesburg, the same day) first, or when the disk hangs. A reading that fails counts as not calm.
+ * `before` is for planning, not a safety limit: the migrations start a moment after the last reading, and a day's end is not looked at.
  */
 export async function waitForCalm(before: string, { measure, now, sleep, log }: Deps): Promise<boolean> {
   if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(before)) {
@@ -93,6 +94,8 @@ export async function waitForCalm(before: string, { measure, now, sleep, log }: 
       log(`  ${clock(now())} could not measure the disk, counts as not calm: ${err instanceof Error ? err.message : String(err)}`);
     }
     if (clock(now()) >= before) { log(`ERROR: it is ${before} or later`); return false; }
+    // Before success: the process may have stood still between two readings.
+    if (now() > end) { log(`ERROR: more than ${LIMIT_MS / 60_000} minutes have passed`); return false; }
     if (calm === CALM_IN_A_ROW) { log('The disk is calm: the migrations may start'); return true; }
     // The next reading, however slow, must end within the limit.
     if (now() + EVERY_MS + READING_MS > end) { log(`ERROR: the disk was not calm within ${LIMIT_MS / 60_000} minutes`); return false; }
