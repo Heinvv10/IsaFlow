@@ -24,6 +24,7 @@ describe('createCreditNote: the total in range', () => {
   });
   it('a new supplier note naming neither a bill nor an account is refused, nothing inserted', async () => {
     mockSql.mockClear();
+    mockSql.mockResolvedValue([creditNoteRow()]);
     await expect(createCreditNote(COMPANY_ID, { type: 'supplier', supplierId: '55555555-5555-4555-8555-555555555555', creditDate: '2026-07-04',
       subtotal: 100 }, USER_ID)).rejects.toThrow(/needs a bill or an account/);
     expect(mockSql.mock.calls.some((c) => (c[0] as readonly string[]).join('').includes('INSERT INTO credit_notes'))).toBe(false);
