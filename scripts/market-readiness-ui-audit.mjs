@@ -1,12 +1,14 @@
+// Dev and CI servers only (#1942). Run with bun, or Node 22.18 or later: it imports the TypeScript dev-target guard.
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { spawnSync } from 'node:child_process';
 import { chromium } from '@playwright/test';
+import { assertDevOrCiBaseUrl, assertDevServer, assertDevStorageState } from '../tests/e2e/helpers/devTarget.ts';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(HERE, '..');
-const BASE_URL = process.env.QA_BASE_URL ?? 'http://localhost:3200';
+const BASE_URL = assertDevOrCiBaseUrl(process.env.QA_BASE_URL ?? 'http://localhost:3200', 'QA_BASE_URL');
 const COMPANY_ID = process.env.COMPANY_ID_ISADEMO2 ?? '00000000-0000-0000-0000-0000000d4e02';
 const ADMIN_EMAIL = process.env.QA_ADMIN_EMAIL ?? process.env.E2E_ADMIN_EMAIL ?? 'admin@isaflow.co.za';
 const ADMIN_PASSWORD = process.env.QA_ADMIN_PASSWORD ?? process.env.E2E_ADMIN_PASSWORD ?? process.env.ADMIN_PASSWORD;
@@ -199,6 +201,7 @@ async function inspectWorkflow(page, spec) {
 }
 
 async function main() {
+  await assertDevServer(BASE_URL);
   fs.mkdirSync(path.join(ROOT, 'qa-reports'), { recursive: true });
   const stamp = new Date().toISOString().replace(/[:.]/g, '-');
   const outDir = path.join(ROOT, 'qa-reports', `market-ui-${stamp}`);
@@ -219,6 +222,7 @@ async function main() {
       console.error(`AUDIT_STORAGE_STATE ${storageState} is not git-ignored; keep it under tests/e2e/.auth/`);
       process.exit(1);
     }
+    assertDevStorageState(storageState);
   }
   const browser = await chromium.launch({ headless: true });
   const context = await browser.newContext({
