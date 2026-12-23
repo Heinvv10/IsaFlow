@@ -143,6 +143,8 @@ export async function findDuplicate(
     WHERE company_id = ${companyId}::uuid
       AND supplier_id = ${supplierId}::uuid
       AND duplicate_fingerprint = ${fingerprint}
+      -- Migration 1074: a cancelled bill that freed its number is not the document being scanned again.
+      AND NOT (status IS NOT DISTINCT FROM 'cancelled' AND COALESCE(external_ref, '') = '')
     ORDER BY created_at DESC
     LIMIT 1
   `) as Row[];
@@ -178,6 +180,7 @@ export async function findDuplicate(
       AND total_amount BETWEEN ${amtLow} AND ${amtHigh}
       AND invoice_date BETWEEN (${invoiceDate}::date - INTERVAL '2 days')
                            AND (${invoiceDate}::date + INTERVAL '2 days')
+      AND NOT (status IS NOT DISTINCT FROM 'cancelled' AND COALESCE(external_ref, '') = '')
     ORDER BY created_at DESC
     LIMIT 5
   `) as Row[];

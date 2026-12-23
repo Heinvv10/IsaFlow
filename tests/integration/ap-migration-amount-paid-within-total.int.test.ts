@@ -144,6 +144,22 @@ describeIfDb('AP migration import: amount paid within total', () => {
     }
   }, 60000);
 
+  // Migration 1074: a cancelled bill with no external_ref no longer holds its number, so the take-on reads past it.
+  it('takes on a number whose only bill here is cancelled, and refuses it again while that one is live', async () => {
+    const c = await pool.connect();
+    const take = () => run(c, () => importAPInvoices(COMPANY, sessionId, [apRow('freed', 0)], USER));
+    try {
+      await c.query('BEGIN');
+      expect((await take()).imported).toBe(1);
+      await c.query(`UPDATE supplier_invoices SET status = 'cancelled' WHERE company_id = $1 AND invoice_number = $2`, [COMPANY, `${TAG}-freed`]);
+      expect((await take()).imported).toBe(1);
+      expect((await take()).imported).toBe(0);
+    } finally {
+      await c.query('ROLLBACK');
+      c.release();
+    }
+  });
+
   it('imports a bill paid exactly its sub-cent total (both round to the same cent)', async () => {
     const c = await pool.connect();
     await c.query('BEGIN');

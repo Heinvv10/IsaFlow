@@ -10,6 +10,8 @@ import { getSupplierInvoices } from '@/modules/accounting/services/ap/supplierIn
 import { importSupplierInvoices } from '@/modules/accounting/services/core/sageSupplierInvoiceImportService';
 import { commitAPInvoice } from '@/modules/admin/services/sageMigrationCommitService';
 import { findDuplicate } from '@/modules/accounting/services/intercompany/acceptContext';
+import { findDuplicate as findCaptureDuplicate } from '@/modules/accounting/services/capture/captureDeduplicationService';
+import { softDelete, undoDelete } from '@/modules/accounting/services/core/softDeleteService';
 import { assertDisposable } from './mfa-impersonation-postgres.helpers';
 import { as, cleanupWorld, itemsWorld, key, type ItemsWorld } from './helpers/itemsWorld';
 import { body, text } from './helpers/mcpBudgetFixture';
@@ -109,6 +111,46 @@ describe('a bill from another system keeps its number when cancelled', () => {
     await cancel(first);
     expect(String(body(await call('create_supplier_invoice', args)).id)).toBe(first);
     expect(await rows(n)).toHaveLength(1);
+  });
+});
+
+describe('the other places a number is judged (1074)', () => {
+  it('capture: a re-scan of the replacement\'s document is not a duplicate of the cancelled bill, exact or similar', async () => {
+    const n = next();
+    // An amount no other bill here has, so the similar-match arm can only find this one.
+    const id = (await create(n, 4000)).id;
+    const scan = (number: string) => inTx(fx, () => findCaptureDuplicate(fx.companyId, w.a.supplier, number, 4600, '2026-11-10', null));
+    expect((await scan(n))?.supplierInvoiceId).toBe(id);
+    expect((await scan(`${n}x`))?.supplierInvoiceId).toBe(id);
+    await cancel(id);
+    expect(await scan(n)).toBeNull();
+    expect(await scan(`${n}x`)).toBeNull();
+  });
+
+  it('the Sage staging import marks a row imported against its cancelled bill and creates nothing', async () => {
+    const n = next();
+    const old = (await create(n)).id;
+    await cancel(old);
+    await pool.query(
+      `INSERT INTO sage_supplier_invoices (company_id, sage_id, invoice_number, supplier_name, invoice_date, total_amount)
+       SELECT company_id, $2, invoice_number, 'IA supplier', '2026-11-10', total_amount FROM supplier_invoices
+        WHERE id = $3 AND company_id = $1`, [fx.companyId, `sg-${n}`, old]);
+    const run = await inTx(fx, () => importSupplierInvoices(fx.companyId, fx.userId));
+    expect(run.failed).toBe(0);
+    expect(await rows(n)).toHaveLength(1);
+    const [staged] = (await pool.query('SELECT migration_status, gl_supplier_invoice_id FROM sage_supplier_invoices WHERE sage_id = $1', [`sg-${n}`])).rows;
+    expect(staged).toEqual({ migration_status: 'imported', gl_supplier_invoice_id: old });
+  });
+
+  it('restoring a deleted bill whose number was reused is refused in words, and it stays deleted', async () => {
+    const n = next();
+    const old = (await create(n)).id;
+    await inTx(fx, () => softDelete(fx.companyId, 'supplier_invoice', old, fx.userId, { allowReversal: true }));
+    await create(n);
+    await expect(inTx(fx, () => undoDelete(fx.companyId, 'supplier_invoice', old, fx.userId, { allowReversal: true })))
+      .rejects.toThrow(/another bill with this invoice number/);
+    const [row] = (await pool.query('SELECT deleted_at FROM supplier_invoices WHERE id = $1', [old])).rows;
+    expect(row.deleted_at).not.toBeNull();
   });
 });
 
