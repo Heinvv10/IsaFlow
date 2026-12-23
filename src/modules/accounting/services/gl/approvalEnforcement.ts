@@ -36,6 +36,7 @@ import { actorRank } from './approvalRank';
 import { assertVerifyingSession, ownCompanyRole, SupplierBankVerificationError } from '../ap/supplierBankBaseline';
 import { setEnforcementRows, sqlRefusal } from './approvalRuleWrites';
 import { assertHumanSession, BANK_CONTROL_FLOOR, BankControlError } from '../bank/bankControlRefusal';
+import { approveRefusedMessage, mayApprove } from '../core/approvePermission';
 
 // The list lives in approvalRuleOptions.ts (no database import, so the rule form
 // offers the same types); re-exported for every existing import site.
@@ -231,6 +232,10 @@ export async function enableEnforcement(companyId: string, documentType: Enforce
     if (own === null || actorRank(own) < requiredRank(role)) {
       throw new SupplierBankVerificationError('VERIFIER_ROLE_REQUIRED', 'Switching supplier bank verification on accepts '
         + `every supplier's current bank details as verified, so it needs the ${role} role or above — the role that verifies them.`);
+    }
+    // …and Suppliers Approve, as every verifier needs (#1661, ap/supplierBankVerifiers.ts).
+    if (!(await mayApprove(companyId, actor.userId, 'suppliers'))) {
+      throw new SupplierBankVerificationError('APPROVE_PERMISSION_REQUIRED', approveRefusedMessage('suppliers', 'supplier bank details'));
     }
   }
   // Every coupled type, each new row audited and — for supplier bank details
