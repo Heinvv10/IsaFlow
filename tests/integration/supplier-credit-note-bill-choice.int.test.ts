@@ -1,0 +1,138 @@
+/**
+ * A supplier credit note lowers what the person was told it would: the bill it names and no other, or, naming none, exactly the
+ * bills the preview listed. A bill it cannot credit correctly is refused with nothing written.
+ *
+ * Disposable databases only.
+ */
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { sql } from '@/lib/neon';
+import { createSupplierInvoice } from '@/modules/accounting/services/ap/supplierInvoiceService';
+import { approveSupplierInvoice } from '@/modules/accounting/services/ap/supplierInvoiceWorkflowService';
+import { createCreditNote } from '@/modules/accounting/services/ar/creditNoteService';
+import { approveCreditNote } from '@/modules/accounting/services/ar/creditNoteApproveService';
+import { createAndPostAsPreviewed, previewSupplierCredit } from '@/modules/accounting/services/ap/supplierCreditNotePreview';
+import { isDisposableDb } from '../helpers/assertDisposableDb';
+import { billState, dropFixture, inTx, seedBill, seedFixture, seedSupplier, type Fixture } from './helpers/l1FifoFixture';
+
+const describeIfDisposable = isDisposableDb() ? describe : describe.skip;
+type Row = Record<string, unknown>;
+let fx: Fixture;
+let other: Fixture;
+let seq = 0;
+let expenseId = '';
+
+/** An approved, posted bill (no VAT) on its own expense account. */
+async function bill(supplierId: string, amount: number, date = '2026-06-01'): Promise<string> {
+  const created = await inTx(fx, () => createSupplierInvoice(fx.companyId, {
+    supplierId, invoiceNumber: `CHB${++seq}-${fx.tag}`.slice(0, 50), invoiceDate: date, taxRate: 0,
+    items: [{ description: 'Line', quantity: 1, unitPrice: amount, taxRate: 0, glAccountId: expenseId }],
+  }, fx.userId));
+  await inTx(fx, () => approveSupplierInvoice(fx.companyId, created.id, fx.userId));
+  return created.id;
+}
+const input = (supplierId: string, billId: string | undefined, subtotal: number) => ({
+  type: 'supplier' as const, supplierId, supplierInvoiceId: billId, creditDate: '2026-06-10', subtotal,
+  ...(billId ? {} : { glAccountId: expenseId }),
+});
+const notesOf = async (supplierId: string): Promise<number> => Number(((await sql`
+  SELECT COUNT(*) AS n FROM credit_notes WHERE company_id = ${fx.companyId}::UUID AND supplier_id = ${supplierId}::UUID`) as Row[])[0]!.n);
+const paid = async (id: string) => (await billState(fx, id)).amountPaid;
+const post = (supplierId: string, billId: string | undefined, subtotal: number, expected?: { invoiceId: string; amount: number }[]) =>
+  inTx(fx, () => createAndPostAsPreviewed(fx.companyId, fx.userId, input(supplierId, billId, subtotal), expected));
+
+describeIfDisposable('supplier credit note: the chosen bill, or what was shown', () => {
+  beforeAll(async () => {
+    fx = await seedFixture('cnbill', process.env.DATABASE_URL!);
+    other = await seedFixture('cnbill2', process.env.DATABASE_URL!);
+    expenseId = String(((await sql`
+      INSERT INTO gl_accounts (company_id, account_code, account_name, account_type, normal_balance, is_active)
+      VALUES (${fx.companyId}::UUID, '5999', ${`Own ${fx.tag}`}, 'expense', 'debit', true) RETURNING id`) as Row[])[0]!.id);
+  });
+  afterAll(async () => {
+    if (!fx) return;
+    const c = fx.companyId;
+    await sql`DELETE FROM credit_note_expense_allocations WHERE company_id = ${c}::UUID`;
+    await sql`DELETE FROM credit_note_allocations WHERE credit_note_id IN (SELECT id FROM credit_notes WHERE company_id = ${c}::UUID)`;
+    await sql`DELETE FROM credit_notes WHERE company_id = ${c}::UUID`;
+    await sql`DELETE FROM supplier_invoice_items WHERE supplier_invoice_id IN (SELECT id FROM supplier_invoices WHERE company_id = ${c}::UUID)`;
+    await dropFixture(fx);
+    await dropFixture(other);
+  });
+
+  it('lowers the named bill only, on its own account; an older open bill keeps its amount and the rest stays on account', async () => {
+    const s = await seedSupplier(fx, 'part');
+    const older = await bill(s, 100, '2026-05-01');
+    const named = await bill(s, 60);
+    const shown = await inTx(fx, () => previewSupplierCredit(fx.companyId, s, named, 90));
+    expect(shown.application.map((a) => [a.invoiceId, a.amount])).toEqual([[named, 60]]);
+    expect(shown.remainder).toBe(30);
+    const result = await post(s, named, 90, shown.application);
+    expect('posted' in result).toBe(true);
+    expect(await paid(named)).toBe(60);
+    expect(await paid(older)).toBe(0);
+    const [line] = (await sql`
+      SELECT jl.gl_account_id FROM credit_notes cn JOIN gl_journal_lines jl ON jl.journal_entry_id = cn.gl_journal_entry_id
+      WHERE cn.company_id = ${fx.companyId}::UUID AND cn.supplier_id = ${s}::UUID AND jl.credit > 0`) as Row[];
+    expect(String(line!.gl_account_id)).toBe(expenseId);
+  });
+
+  it('a paid named bill takes nothing and no other bill does', async () => {
+    const s = await seedSupplier(fx, 'paid');
+    const older = await bill(s, 100, '2026-05-01');
+    const named = await bill(s, 60);
+    await sql`UPDATE supplier_invoices SET amount_paid = total_amount, status = 'paid' WHERE id = ${named}::UUID AND company_id = ${fx.companyId}::UUID`;
+    await post(s, named, 40, []);
+    expect(await paid(older)).toBe(0);
+    expect(await paid(named)).toBe(60);
+  });
+
+  it('refuses when the open bills changed since the preview, leaving no note and no change even when the transaction commits', async () => {
+    const s = await seedSupplier(fx, 'stale');
+    const first = await bill(s, 100, '2026-05-01');
+    const shown = await inTx(fx, () => previewSupplierCredit(fx.companyId, s, null, 50));
+    const earlier = await bill(s, 30, '2026-04-01');
+    const refused = await inTx(fx, async () => {
+      try {
+        await createAndPostAsPreviewed(fx.companyId, fx.userId, input(s, undefined, 50), shown.application);
+        return '';
+      } catch (err) { return (err as Error).message; }
+    });
+    expect(refused).toContain('look again');
+    expect(await notesOf(s)).toBe(0);
+    expect([await paid(first), await paid(earlier)]).toEqual([0, 0]);
+    const again = await inTx(fx, () => previewSupplierCredit(fx.companyId, s, null, 50));
+    await post(s, undefined, 50, again.application);
+    expect([await paid(earlier), await paid(first)]).toEqual([30, 20]);
+  });
+
+  it.each([
+    ['reverse-charge', /reverse-charge/i, async (id: string) => { await sql`UPDATE supplier_invoices SET is_drc = true WHERE id = ${id}::UUID`; }],
+    ['foreign-currency', /currency/i, async (id: string) => { await sql`UPDATE supplier_invoices SET currency_code = 'USD' WHERE id = ${id}::UUID`; }],
+  ])('refuses a %s bill at create, and a draft made before at post', async (kind, sentence, change) => {
+    const s = await seedSupplier(fx, kind);
+    const named = await bill(s, 100);
+    const draft = await inTx(fx, () => createCreditNote(fx.companyId, input(s, named, 10), fx.userId));
+    await change(named);
+    await expect(inTx(fx, () => createCreditNote(fx.companyId, input(s, named, 10), fx.userId))).rejects.toThrow(sentence);
+    await expect(inTx(fx, () => approveCreditNote(fx.companyId, draft.id, fx.userId))).rejects.toThrow(/Cancel this draft/);
+    expect(await notesOf(s)).toBe(1);
+    expect(await paid(named)).toBe(0);
+  });
+
+  it('refuses a bill with no posted journal', async () => {
+    const s = await seedSupplier(fx, 'nojournal');
+    const named = await seedBill(fx, { number: 'NOJ', date: '2026-06-01', total: 100, supplierId: s });
+    await expect(inTx(fx, () => createCreditNote(fx.companyId, input(s, named, 10), fx.userId))).rejects.toThrow(/Ask your accountant/);
+    expect(await notesOf(s)).toBe(0);
+  });
+
+  it('refuses another supplier\'s bill and another company\'s bill', async () => {
+    const s = await seedSupplier(fx, 'mine');
+    const theirs = await bill(await seedSupplier(fx, 'theirs'), 100);
+    const elsewhere = await seedBill(other, { number: 'ELSE', date: '2026-06-01', total: 100 });
+    for (const id of [theirs, elsewhere]) {
+      await expect(inTx(fx, () => createCreditNote(fx.companyId, input(s, id, 10), fx.userId))).rejects.toThrow();
+    }
+    expect(await notesOf(s)).toBe(0);
+  });
+});
