@@ -6,8 +6,16 @@ import { useApiJsonOverMock } from '../helpers/apiJsonOverMock';
 
 vi.mock('@/lib/apiFetch', async () => (await import('../helpers/apiJsonOverMock')).mockedApiFetchModule());
 useApiJsonOverMock();
+// The real limit is thousands of pages in: a test can lower it (undefined: the real one).
+const cap = vi.hoisted(() => ({ value: undefined as number | undefined }));
+vi.mock('@/modules/accounting/services/intercompany/inboxTypes', async (original) => {
+  const real = await original<typeof import('@/modules/accounting/services/intercompany/inboxTypes')>();
+  return { ...real, get INBOX_MAX_OFFSET() { return cap.value ?? real.INBOX_MAX_OFFSET; } };
+});
 
 import { apiFetch } from '@/lib/apiFetch';
+import { INBOX_MAX_OFFSET } from '@/modules/accounting/services/intercompany/inboxTypes';
+import { parseInboxQuery } from '@/modules/accounting/services/intercompany/inboxValidation';
 import { AllocationInboxSection } from '@/components/accounting/intercompany/AllocationInboxSection';
 import { envelope, failure } from './intercompanyFixtures';
 import { alloc } from './intercompanyInboxFixtures';
@@ -20,6 +28,7 @@ let down: Set<number>;
 beforeEach(() => {
   lists = { open: payments(201, 'SP'), handled: payments(150, 'HD') };
   down = new Set();
+  cap.value = undefined;
   vi.mocked(apiFetch).mockReset();
   vi.mocked(apiFetch).mockImplementation(async (url: unknown, init?: unknown) => {
     const u = new URL(String(url), 'http://x');
@@ -83,6 +92,47 @@ describe('paging the payments from the group', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Dismiss payment' }));
     await screen.findByText('SP-100');
     expect(loads().slice(-2)).toEqual(['filter=open&limit=100&offset=100', 'filter=open&limit=100&offset=0']);
+  });
+
+  it.each([
+    ['its new last page', 150, 100, 'Showing 101-150 of 150'],
+    ['its first page when a full page is left', 100, 0, null],
+    ['its first page when nothing is left', 0, 0, null],
+  ])('a list that shrank by several pages goes straight to %s', async (_, left, offset, range) => {
+    lists.open = payments(501, 'SP');
+    render(section('open'));
+    await screen.findByText('Showing 1-100 of 501');
+    for (const range of ['101-200', '201-300', '301-400', '401-500']) await next(`Showing ${range} of 501`);
+    lists.open = payments(left, 'SP');
+    fireEvent.click(button('Next'));
+    await waitFor(() => expect(screen.queryByText('SP-401')).toBeNull());
+    if (range) expect(screen.getByText(range)).toBeInTheDocument();
+    expect(screen.queryAllByTestId('allocation-row')).toHaveLength(left - offset);
+    expect(loads().slice(5)).toEqual(['filter=open&limit=100&offset=500', `filter=open&limit=100&offset=${offset}`]);
+  });
+
+  it('empty pages under a total that says otherwise step back to the first page and stop', async () => {
+    render(section('open'));
+    await screen.findByText('Showing 1-100 of 201');
+    await next('Showing 101-200 of 201');
+    vi.mocked(apiFetch).mockImplementation(async () => envelope({ items: [], total: 900, allocationCount: 0, loanClearingEnabled: true }));
+    fireEvent.click(button('Next'));
+    await waitFor(() => expect(screen.queryByTestId('allocation-table')).toBeNull());
+    expect(loads().slice(2)).toEqual([200, 100, 0].map((o) => `filter=open&limit=100&offset=${o}`));
+  });
+
+  it('Next is off on the last page the API accepts, though the list goes on', async () => {
+    cap.value = 199;
+    render(section('open'));
+    await screen.findByText('Showing 1-100 of 201');
+    await next('Showing 101-200 of 201');
+    expect(button('Next')).toBeDisabled();
+    expect(button('Previous')).toBeEnabled();
+  });
+
+  it('the largest offset is the largest one the API accepts', () => {
+    expect(parseInboxQuery({ offset: String(INBOX_MAX_OFFSET) })).toMatchObject({ ok: true, value: { offset: INBOX_MAX_OFFSET } });
+    expect(parseInboxQuery({ offset: String(INBOX_MAX_OFFSET + 1) }).ok).toBe(false);
   });
 
   it('a page that fails to load keeps the rows and their range, with the pager off until Try again loads it', async () => {

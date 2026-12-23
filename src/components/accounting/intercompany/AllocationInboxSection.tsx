@@ -13,7 +13,7 @@ import { AlertCircle } from 'lucide-react';
 import { Button } from '@/components/ui/Button';
 import { ConfirmDialog } from '@/components/ui/ConfirmDialog';
 import { ApiRequestError, apiErrorMessage, apiJson } from '@/lib/apiFetch';
-import type { InboxFilter } from '@/modules/accounting/services/intercompany/inboxTypes';
+import { INBOX_MAX_OFFSET, type InboxFilter } from '@/modules/accounting/services/intercompany/inboxTypes';
 import type { AllocationItem, AllocationPage } from '@/modules/accounting/services/intercompany/allocationInboxTypes';
 import type { AllocationClearingPreview } from '@/modules/accounting/services/intercompany/allocationClearTypes';
 import { AllocationDetailDrawer } from './AllocationDetailDrawer';
@@ -60,8 +60,12 @@ export function AllocationInboxSection({ filter, canWrite, onNotice, onCount }: 
     try {
       const result = await apiJson(`/api/accounting/intercompany/allocations?filter=${filter}&limit=${LIMIT}&offset=${offset}`, undefined, LOAD_ERROR);
       if (mine !== latest.current) return;
-      // the last row of the last page was just handled: the page before it, never an empty one
-      if (result.items.length === 0 && offset > 0) { setOffset(offset - LIMIT); return; }
+      // the list shrank below this page: straight to its last page, never an empty one; always an earlier offset, so it ends even if total disagrees
+      if (result.items.length === 0 && offset > 0) {
+        const last = Math.floor((result.total - 1) / LIMIT) * LIMIT;
+        setOffset(Math.max(0, Math.min(last, offset - LIMIT)));
+        return;
+      }
       setPage({ ...result, from: offset });
       setError('');
       // no drawer or dialog outlives its row: one on a message this answer no longer lists (or no longer open, for an action) is closed
@@ -150,7 +154,7 @@ export function AllocationInboxSection({ filter, canWrite, onNotice, onCount }: 
             <div className="flex gap-2">
               <Button variant="secondary" size="sm" aria-label="Previous payments from your group" disabled={page.from !== offset || offset === 0}
                 onClick={() => setOffset(offset - LIMIT)}>Previous</Button>
-              <Button variant="secondary" size="sm" aria-label="Next payments from your group" disabled={page.from !== offset || offset + items.length >= page.total}
+              <Button variant="secondary" size="sm" aria-label="Next payments from your group" disabled={page.from !== offset || offset + items.length >= page.total || offset + LIMIT > INBOX_MAX_OFFSET}
                 onClick={() => setOffset(offset + LIMIT)}>Next</Button>
             </div>
           </div>
