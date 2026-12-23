@@ -24,6 +24,7 @@ import { insideEmploymentEdge, isApportionable, isMonthlyPeriod, periodBoundsOf 
 import { runShareAckBlocker } from './payrollRecurringShareAck';
 import { overlappingRecurringRows } from './payrollRecurringOverlap';
 import { getEmployeeComponents, recurringEarningsEndedInPeriod } from './payrollComponentService';
+import { rowsPaidAtOldFrequency } from './payrollPaidAtOldFrequency';
 import { listPayrollRunEmployees } from './payrollEmployeeService';
 import { payFrequencyOf, runPeriodOf } from './payrollFrequency';
 import type { PayrollJournalNote } from './payrollJournalBuilder';
@@ -120,8 +121,11 @@ export async function recurringRowsNeedingProRata(
       paysBeside(employeeId, c);
     }
   }
+  // Wave 7 FW2: nor a row a final run at the employee's old frequency already paid to its last day; the line says it is left out.
+  const leftOut = monthly ? new Set<string>() : new Set([...(await rowsPaidAtOldFrequency(companyId, employeeIds, periodStart)).values()].flat().map((x) => x.assignmentId));
   const out: ProRataRow[] = [];
   for (const r of rows) {
+    if (leftOut.has(String(r.id))) continue;
     // W29: a recurring earning starting or ending inside employment is paid its share (payrollRecurringShare): not flagged.
     if ((paidIds.has(String(r.id)) || endedIds.has(String(r.id))) && sharePays(period, r)) continue;
     // A row either reader reads is paid (review #1901 round 3: a weekly leaver row the ended-rows reader pays whole).
@@ -159,6 +163,7 @@ export async function recurringRowsNeedingProRata(
   }
   // Round 4: two live recurring rows of one component overlapping in the period are both paid for the shared days.
   for (const o of await overlappingRecurringRows(companyId, employeeIds, periodStart, last)) {
+    if (o.ids.some((id) => leftOut.has(id))) continue; // one the run leaves out is not paid beside the other
     out.push({ employeeId: o.employeeId, employeeNumber: o.employeeNumber, componentName: o.componentName, edge: 'overlap', from: o.from, to: o.to });
   }
   return out;

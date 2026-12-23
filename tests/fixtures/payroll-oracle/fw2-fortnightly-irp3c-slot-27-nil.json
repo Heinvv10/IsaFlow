@@ -1,0 +1,729 @@
+{
+  "id": "fw2-fortnightly-irp3c-slot-27-nil",
+  "source": "UNVERIFIED",
+  "sourceRef": "https://www.sars.gov.za/wp-content/uploads/Ops/Guides/PAYE-GEN-01-G21-Guide-for-Employers-iro-Employees-Tax-for-2027-External-Guide.pdf",
+  "notes": "Source: sars-guide:PAYE-GEN-01-G21 (2027) Rev 1 p. 16-17 (IRP3(c): employees' tax to be deducted at a fixed amount; the Commissioner may direct the employer to \"deduct a specified amount of employees' tax\"); per-period spread UNVERIFIED (coordinator ruling (a), FW2). FW2 (wave 7, W22 part 2; engine 24). Fortnightly R6,000 salary, 2027-02-15 to 2027-02-28, under an IRP3(c) directive of R2,500 a month (the amount is stored monthly: 'PAYE a month'). Coordinator ruling (a): the monthly amount is spread over the tax year's pay-day slots as a vehicle is (FW1), so the year totals 12 x R2,500. Paid 2027-02-28, pay-day slot k = floor(days since 1 March / 14) + 1 = 27, past P = 26: C(min(27, 26)) - C(min(26, 26)) = C(26) - C(26) = 0, so the directive deducts nil (the year's twelve months are already spread over its first 26 pay days). The 26 priors are tables fortnights at R6,000 (PAYE 394.62 each) paid every second Sunday from 1 March 2026. SDL 1% x 6,000 = 60.00; UIF 1% x 6,000 = 60.00 each side (under the month's ceiling). Net = 6,000 - 0.00 - 60.00 = 5,940.00. UNVERIFIED: G21 states no per-period figure for a fixed amount, so the line warns DIRECTIVE_FIXED_AMOUNT_PER_PERIOD (expectedWarnings); PAYE_OUTSIDE_TABLES is info (not asserted). Hand-computed, not read from the engine.",
+  "input": {
+    "period": {
+      "year": 2027,
+      "month": 2,
+      "frequency": "fortnightly",
+      "periodStart": "2027-02-15",
+      "periodEnd": "2027-02-28",
+      "runKind": "regular"
+    },
+    "taxYear": 2027,
+    "employee": {
+      "dateOfBirth": "1986-01-01",
+      "startDate": "2020-03-01",
+      "taxStatus": "statutory",
+      "uifExcluded": false,
+      "medicalAidMainMember": false,
+      "medicalAidDependantsCount": 0,
+      "s18aReceiptHeld": false
+    },
+    "employerAnnualRemuneration": 10000000,
+    "components": [
+      {
+        "code": "3601",
+        "name": "Basic salary",
+        "type": "earning",
+        "amount": 6000,
+        "taxable": true,
+        "uif": true,
+        "sdl": true
+      }
+    ],
+    "unmodelled": {
+      "fixedAmountDirective": 2500
+    },
+    "priorPeriods": [
+      {
+        "periodStart": "2026-02-16",
+        "frequency": "fortnightly",
+        "runKind": "regular",
+        "components": [
+          {
+            "code": "3601",
+            "name": "Basic salary",
+            "type": "earning",
+            "amount": 6000,
+            "taxable": true,
+            "uif": true,
+            "sdl": true
+          }
+        ],
+        "paye": 394.62,
+        "uifEmployee": 60.0,
+        "uifLeviable": 6000,
+        "periodicTaxable": 6000,
+        "annualPayments": 0,
+        "retirementDeduction": 0,
+        "medicalCredit": 0,
+        "businessKm": 0,
+        "etiRemuneration": 0,
+        "etiHours": 0
+      },
+      {
+        "periodStart": "2026-03-02",
+        "frequency": "fortnightly",
+        "runKind": "regular",
+        "components": [
+          {
+            "code": "3601",
+            "name": "Basic salary",
+            "type": "earning",
+            "amount": 6000,
+            "taxable": true,
+            "uif": true,
+            "sdl": true
+          }
+        ],
+        "paye": 394.62,
+        "uifEmployee": 60.0,
+        "uifLeviable": 6000,
+        "periodicTaxable": 6000,
+        "annualPayments": 0,
+        "retirementDeduction": 0,
+        "medicalCredit": 0,
+        "businessKm": 0,
+        "etiRemuneration": 0,
+        "etiHours": 0
+      },
+      {
+        "periodStart": "2026-03-16",
+        "frequency": "fortnightly",
+        "runKind": "regular",
+        "components": [
+          {
+            "code": "3601",
+            "name": "Basic salary",
+            "type": "earning",
+            "amount": 6000,
+            "taxable": true,
+            "uif": true,
+            "sdl": true
+          }
+        ],
+        "paye": 394.62,
+        "uifEmployee": 60.0,
+        "uifLeviable": 6000,
+        "periodicTaxable": 6000,
+        "annualPayments": 0,
+        "retirementDeduction": 0,
+        "medicalCredit": 0,
+        "businessKm": 0,
+        "etiRemuneration": 0,
+        "etiHours": 0
+      },
+      {
+        "periodStart": "2026-03-30",
+        "frequency": "fortnightly",
+        "runKind": "regular",
+        "components": [
+          {
+            "code": "3601",
+            "name": "Basic salary",
+            "type": "earning",
+            "amount": 6000,
+            "taxable": true,
+            "uif": true,
+            "sdl": true
+          }
+        ],
+        "paye": 394.62,
+        "uifEmployee": 60.0,
+        "uifLeviable": 6000,
+        "periodicTaxable": 6000,
+        "annualPayments": 0,
+        "retirementDeduction": 0,
+        "medicalCredit": 0,
+        "businessKm": 0,
+        "etiRemuneration": 0,
+        "etiHours": 0
+      },
+      {
+        "periodStart": "2026-04-13",
+        "frequency": "fortnightly",
+        "runKind": "regular",
+        "components": [
+          {
+            "code": "3601",
+            "name": "Basic salary",
+            "type": "earning",
+            "amount": 6000,
+            "taxable": true,
+            "uif": true,
+            "sdl": true
+          }
+        ],
+        "paye": 394.62,
+        "uifEmployee": 60.0,
+        "uifLeviable": 6000,
+        "periodicTaxable": 6000,
+        "annualPayments": 0,
+        "retirementDeduction": 0,
+        "medicalCredit": 0,
+        "businessKm": 0,
+        "etiRemuneration": 0,
+        "etiHours": 0
+      },
+      {
+        "periodStart": "2026-04-27",
+        "frequency": "fortnightly",
+        "runKind": "regular",
+        "components": [
+          {
+            "code": "3601",
+            "name": "Basic salary",
+            "type": "earning",
+            "amount": 6000,
+            "taxable": true,
+            "uif": true,
+            "sdl": true
+          }
+        ],
+        "paye": 394.62,
+        "uifEmployee": 60.0,
+        "uifLeviable": 6000,
+        "periodicTaxable": 6000,
+        "annualPayments": 0,
+        "retirementDeduction": 0,
+        "medicalCredit": 0,
+        "businessKm": 0,
+        "etiRemuneration": 0,
+        "etiHours": 0
+      },
+      {
+        "periodStart": "2026-05-11",
+        "frequency": "fortnightly",
+        "runKind": "regular",
+        "components": [
+          {
+            "code": "3601",
+            "name": "Basic salary",
+            "type": "earning",
+            "amount": 6000,
+            "taxable": true,
+            "uif": true,
+            "sdl": true
+          }
+        ],
+        "paye": 394.62,
+        "uifEmployee": 60.0,
+        "uifLeviable": 6000,
+        "periodicTaxable": 6000,
+        "annualPayments": 0,
+        "retirementDeduction": 0,
+        "medicalCredit": 0,
+        "businessKm": 0,
+        "etiRemuneration": 0,
+        "etiHours": 0
+      },
+      {
+        "periodStart": "2026-05-25",
+        "frequency": "fortnightly",
+        "runKind": "regular",
+        "components": [
+          {
+            "code": "3601",
+            "name": "Basic salary",
+            "type": "earning",
+            "amount": 6000,
+            "taxable": true,
+            "uif": true,
+            "sdl": true
+          }
+        ],
+        "paye": 394.62,
+        "uifEmployee": 60.0,
+        "uifLeviable": 6000,
+        "periodicTaxable": 6000,
+        "annualPayments": 0,
+        "retirementDeduction": 0,
+        "medicalCredit": 0,
+        "businessKm": 0,
+        "etiRemuneration": 0,
+        "etiHours": 0
+      },
+      {
+        "periodStart": "2026-06-08",
+        "frequency": "fortnightly",
+        "runKind": "regular",
+        "components": [
+          {
+            "code": "3601",
+            "name": "Basic salary",
+            "type": "earning",
+            "amount": 6000,
+            "taxable": true,
+            "uif": true,
+            "sdl": true
+          }
+        ],
+        "paye": 394.62,
+        "uifEmployee": 60.0,
+        "uifLeviable": 6000,
+        "periodicTaxable": 6000,
+        "annualPayments": 0,
+        "retirementDeduction": 0,
+        "medicalCredit": 0,
+        "businessKm": 0,
+        "etiRemuneration": 0,
+        "etiHours": 0
+      },
+      {
+        "periodStart": "2026-06-22",
+        "frequency": "fortnightly",
+        "runKind": "regular",
+        "components": [
+          {
+            "code": "3601",
+            "name": "Basic salary",
+            "type": "earning",
+            "amount": 6000,
+            "taxable": true,
+            "uif": true,
+            "sdl": true
+          }
+        ],
+        "paye": 394.62,
+        "uifEmployee": 60.0,
+        "uifLeviable": 6000,
+        "periodicTaxable": 6000,
+        "annualPayments": 0,
+        "retirementDeduction": 0,
+        "medicalCredit": 0,
+        "businessKm": 0,
+        "etiRemuneration": 0,
+        "etiHours": 0
+      },
+      {
+        "periodStart": "2026-07-06",
+        "frequency": "fortnightly",
+        "runKind": "regular",
+        "components": [
+          {
+            "code": "3601",
+            "name": "Basic salary",
+            "type": "earning",
+            "amount": 6000,
+            "taxable": true,
+            "uif": true,
+            "sdl": true
+          }
+        ],
+        "paye": 394.62,
+        "uifEmployee": 60.0,
+        "uifLeviable": 6000,
+        "periodicTaxable": 6000,
+        "annualPayments": 0,
+        "retirementDeduction": 0,
+        "medicalCredit": 0,
+        "businessKm": 0,
+        "etiRemuneration": 0,
+        "etiHours": 0
+      },
+      {
+        "periodStart": "2026-07-20",
+        "frequency": "fortnightly",
+        "runKind": "regular",
+        "components": [
+          {
+            "code": "3601",
+            "name": "Basic salary",
+            "type": "earning",
+            "amount": 6000,
+            "taxable": true,
+            "uif": true,
+            "sdl": true
+          }
+        ],
+        "paye": 394.62,
+        "uifEmployee": 60.0,
+        "uifLeviable": 6000,
+        "periodicTaxable": 6000,
+        "annualPayments": 0,
+        "retirementDeduction": 0,
+        "medicalCredit": 0,
+        "businessKm": 0,
+        "etiRemuneration": 0,
+        "etiHours": 0
+      },
+      {
+        "periodStart": "2026-08-03",
+        "frequency": "fortnightly",
+        "runKind": "regular",
+        "components": [
+          {
+            "code": "3601",
+            "name": "Basic salary",
+            "type": "earning",
+            "amount": 6000,
+            "taxable": true,
+            "uif": true,
+            "sdl": true
+          }
+        ],
+        "paye": 394.62,
+        "uifEmployee": 60.0,
+        "uifLeviable": 6000,
+        "periodicTaxable": 6000,
+        "annualPayments": 0,
+        "retirementDeduction": 0,
+        "medicalCredit": 0,
+        "businessKm": 0,
+        "etiRemuneration": 0,
+        "etiHours": 0
+      },
+      {
+        "periodStart": "2026-08-17",
+        "frequency": "fortnightly",
+        "runKind": "regular",
+        "components": [
+          {
+            "code": "3601",
+            "name": "Basic salary",
+            "type": "earning",
+            "amount": 6000,
+            "taxable": true,
+            "uif": true,
+            "sdl": true
+          }
+        ],
+        "paye": 394.62,
+        "uifEmployee": 60.0,
+        "uifLeviable": 6000,
+        "periodicTaxable": 6000,
+        "annualPayments": 0,
+        "retirementDeduction": 0,
+        "medicalCredit": 0,
+        "businessKm": 0,
+        "etiRemuneration": 0,
+        "etiHours": 0
+      },
+      {
+        "periodStart": "2026-08-31",
+        "frequency": "fortnightly",
+        "runKind": "regular",
+        "components": [
+          {
+            "code": "3601",
+            "name": "Basic salary",
+            "type": "earning",
+            "amount": 6000,
+            "taxable": true,
+            "uif": true,
+            "sdl": true
+          }
+        ],
+        "paye": 394.62,
+        "uifEmployee": 60.0,
+        "uifLeviable": 6000,
+        "periodicTaxable": 6000,
+        "annualPayments": 0,
+        "retirementDeduction": 0,
+        "medicalCredit": 0,
+        "businessKm": 0,
+        "etiRemuneration": 0,
+        "etiHours": 0
+      },
+      {
+        "periodStart": "2026-09-14",
+        "frequency": "fortnightly",
+        "runKind": "regular",
+        "components": [
+          {
+            "code": "3601",
+            "name": "Basic salary",
+            "type": "earning",
+            "amount": 6000,
+            "taxable": true,
+            "uif": true,
+            "sdl": true
+          }
+        ],
+        "paye": 394.62,
+        "uifEmployee": 60.0,
+        "uifLeviable": 6000,
+        "periodicTaxable": 6000,
+        "annualPayments": 0,
+        "retirementDeduction": 0,
+        "medicalCredit": 0,
+        "businessKm": 0,
+        "etiRemuneration": 0,
+        "etiHours": 0
+      },
+      {
+        "periodStart": "2026-09-28",
+        "frequency": "fortnightly",
+        "runKind": "regular",
+        "components": [
+          {
+            "code": "3601",
+            "name": "Basic salary",
+            "type": "earning",
+            "amount": 6000,
+            "taxable": true,
+            "uif": true,
+            "sdl": true
+          }
+        ],
+        "paye": 394.62,
+        "uifEmployee": 60.0,
+        "uifLeviable": 6000,
+        "periodicTaxable": 6000,
+        "annualPayments": 0,
+        "retirementDeduction": 0,
+        "medicalCredit": 0,
+        "businessKm": 0,
+        "etiRemuneration": 0,
+        "etiHours": 0
+      },
+      {
+        "periodStart": "2026-10-12",
+        "frequency": "fortnightly",
+        "runKind": "regular",
+        "components": [
+          {
+            "code": "3601",
+            "name": "Basic salary",
+            "type": "earning",
+            "amount": 6000,
+            "taxable": true,
+            "uif": true,
+            "sdl": true
+          }
+        ],
+        "paye": 394.62,
+        "uifEmployee": 60.0,
+        "uifLeviable": 6000,
+        "periodicTaxable": 6000,
+        "annualPayments": 0,
+        "retirementDeduction": 0,
+        "medicalCredit": 0,
+        "businessKm": 0,
+        "etiRemuneration": 0,
+        "etiHours": 0
+      },
+      {
+        "periodStart": "2026-10-26",
+        "frequency": "fortnightly",
+        "runKind": "regular",
+        "components": [
+          {
+            "code": "3601",
+            "name": "Basic salary",
+            "type": "earning",
+            "amount": 6000,
+            "taxable": true,
+            "uif": true,
+            "sdl": true
+          }
+        ],
+        "paye": 394.62,
+        "uifEmployee": 60.0,
+        "uifLeviable": 6000,
+        "periodicTaxable": 6000,
+        "annualPayments": 0,
+        "retirementDeduction": 0,
+        "medicalCredit": 0,
+        "businessKm": 0,
+        "etiRemuneration": 0,
+        "etiHours": 0
+      },
+      {
+        "periodStart": "2026-11-09",
+        "frequency": "fortnightly",
+        "runKind": "regular",
+        "components": [
+          {
+            "code": "3601",
+            "name": "Basic salary",
+            "type": "earning",
+            "amount": 6000,
+            "taxable": true,
+            "uif": true,
+            "sdl": true
+          }
+        ],
+        "paye": 394.62,
+        "uifEmployee": 60.0,
+        "uifLeviable": 6000,
+        "periodicTaxable": 6000,
+        "annualPayments": 0,
+        "retirementDeduction": 0,
+        "medicalCredit": 0,
+        "businessKm": 0,
+        "etiRemuneration": 0,
+        "etiHours": 0
+      },
+      {
+        "periodStart": "2026-11-23",
+        "frequency": "fortnightly",
+        "runKind": "regular",
+        "components": [
+          {
+            "code": "3601",
+            "name": "Basic salary",
+            "type": "earning",
+            "amount": 6000,
+            "taxable": true,
+            "uif": true,
+            "sdl": true
+          }
+        ],
+        "paye": 394.62,
+        "uifEmployee": 60.0,
+        "uifLeviable": 6000,
+        "periodicTaxable": 6000,
+        "annualPayments": 0,
+        "retirementDeduction": 0,
+        "medicalCredit": 0,
+        "businessKm": 0,
+        "etiRemuneration": 0,
+        "etiHours": 0
+      },
+      {
+        "periodStart": "2026-12-07",
+        "frequency": "fortnightly",
+        "runKind": "regular",
+        "components": [
+          {
+            "code": "3601",
+            "name": "Basic salary",
+            "type": "earning",
+            "amount": 6000,
+            "taxable": true,
+            "uif": true,
+            "sdl": true
+          }
+        ],
+        "paye": 394.62,
+        "uifEmployee": 60.0,
+        "uifLeviable": 6000,
+        "periodicTaxable": 6000,
+        "annualPayments": 0,
+        "retirementDeduction": 0,
+        "medicalCredit": 0,
+        "businessKm": 0,
+        "etiRemuneration": 0,
+        "etiHours": 0
+      },
+      {
+        "periodStart": "2026-12-21",
+        "frequency": "fortnightly",
+        "runKind": "regular",
+        "components": [
+          {
+            "code": "3601",
+            "name": "Basic salary",
+            "type": "earning",
+            "amount": 6000,
+            "taxable": true,
+            "uif": true,
+            "sdl": true
+          }
+        ],
+        "paye": 394.62,
+        "uifEmployee": 60.0,
+        "uifLeviable": 6000,
+        "periodicTaxable": 6000,
+        "annualPayments": 0,
+        "retirementDeduction": 0,
+        "medicalCredit": 0,
+        "businessKm": 0,
+        "etiRemuneration": 0,
+        "etiHours": 0
+      },
+      {
+        "periodStart": "2027-01-04",
+        "frequency": "fortnightly",
+        "runKind": "regular",
+        "components": [
+          {
+            "code": "3601",
+            "name": "Basic salary",
+            "type": "earning",
+            "amount": 6000,
+            "taxable": true,
+            "uif": true,
+            "sdl": true
+          }
+        ],
+        "paye": 394.62,
+        "uifEmployee": 60.0,
+        "uifLeviable": 6000,
+        "periodicTaxable": 6000,
+        "annualPayments": 0,
+        "retirementDeduction": 0,
+        "medicalCredit": 0,
+        "businessKm": 0,
+        "etiRemuneration": 0,
+        "etiHours": 0
+      },
+      {
+        "periodStart": "2027-01-18",
+        "frequency": "fortnightly",
+        "runKind": "regular",
+        "components": [
+          {
+            "code": "3601",
+            "name": "Basic salary",
+            "type": "earning",
+            "amount": 6000,
+            "taxable": true,
+            "uif": true,
+            "sdl": true
+          }
+        ],
+        "paye": 394.62,
+        "uifEmployee": 60.0,
+        "uifLeviable": 6000,
+        "periodicTaxable": 6000,
+        "annualPayments": 0,
+        "retirementDeduction": 0,
+        "medicalCredit": 0,
+        "businessKm": 0,
+        "etiRemuneration": 0,
+        "etiHours": 0
+      },
+      {
+        "periodStart": "2027-02-01",
+        "frequency": "fortnightly",
+        "runKind": "regular",
+        "components": [
+          {
+            "code": "3601",
+            "name": "Basic salary",
+            "type": "earning",
+            "amount": 6000,
+            "taxable": true,
+            "uif": true,
+            "sdl": true
+          }
+        ],
+        "paye": 394.62,
+        "uifEmployee": 60.0,
+        "uifLeviable": 6000,
+        "periodicTaxable": 6000,
+        "annualPayments": 0,
+        "retirementDeduction": 0,
+        "medicalCredit": 0,
+        "businessKm": 0,
+        "etiRemuneration": 0,
+        "etiHours": 0
+      }
+    ]
+  },
+  "expected": {
+    "paye": 0.0,
+    "uifEmployee": 60.0,
+    "uifEmployer": 60.0,
+    "sdl": 60.0,
+    "net": 5940.0
+  },
+  "expectedWarnings": [
+    "DIRECTIVE_FIXED_AMOUNT_PER_PERIOD"
+  ]
+}

@@ -17,6 +17,7 @@
 import { describe, expect, it } from 'vitest';
 import { readdirSync } from 'node:fs';
 import { vehicleMonthlyBenefit, vehiclePeriodBenefit } from '@/modules/accounting/services/payroll/fringeBenefits';
+import { directiveAtFrequency } from '@/modules/accounting/services/payroll/directiveRegularPay';
 import {
   caseProblems, failingFields, gapListProblems, LIST_FILES, runCase, loadCases, loadKnownGaps, loadUnverified, ORACLE_DIR,
 } from '../../../fixtures/payroll-oracle/oracle';
@@ -57,6 +58,15 @@ const EXPECTED_CASE_IDS = [
   'fw1-weekly-travel-3701-80pct-taxed',
   'fw1-weekly-vehicle-3802-35pct-80pct-taxed',
   'fw1-weekly-vehicle-slot-53-nil', // #1973 rulings: the 53rd weekly pay day carries no vehicle value
+  // FW2 (wave 7): regular-pay directives on weekly / fortnightly lines, hand-computed (oracle-w7-fw2-diff.md).
+  'fw2-fortnightly-irp3b-27th',
+  'fw2-fortnightly-irp3b-30pct-with-ra',
+  'fw2-fortnightly-irp3c-2500-slot-2',
+  'fw2-fortnightly-irp3c-slot-27-nil', // ruling (a): the 27th fortnightly pay day carries no IRP3(c) amount
+  'fw2-weekly-irp3b-20pct',
+  'fw2-weekly-irp3b-week-53',
+  'fw2-weekly-irp3c-2500-slot-2',
+  'fw2-weekly-irp3c-slot-53-nil', // ruling (a): the 53rd weekly pay day carries no IRP3(c) amount
   'g21-annual-bonus-statutory-table',
   'ga-emolument-attachment-capped-25pct',
   'ga-maintenance-outside-cap',
@@ -149,6 +159,8 @@ describe('payroll oracle fixtures', () => {
       // FW1: the weekly / fortnightly vehicle value (monthly x 12 / P) is stated by no SARS text; the engine equals the hand figure.
       'fw1-fortnightly-vehicle-3802-325pct-20pct-taxed', 'fw1-fortnightly-vehicle-slot-27-nil',
       'fw1-weekly-vehicle-3802-35pct-80pct-taxed', 'fw1-weekly-vehicle-slot-53-nil',
+      // FW2: the weekly / fortnightly IRP3(c) amount (the monthly amount spread like the vehicle) is stated by no SARS text.
+      'fw2-fortnightly-irp3c-2500-slot-2', 'fw2-fortnightly-irp3c-slot-27-nil', 'fw2-weekly-irp3c-2500-slot-2', 'fw2-weekly-irp3c-slot-53-nil',
       // GA (wave 6): the s65J(1A)(a) limit and maintenance outside it; statutes read, no SARS guide or vendor figure.
       'ga-emolument-attachment-capped-25pct', 'ga-maintenance-outside-cap',
       'psp-company-27pct', 'psp-trust-45pct',
@@ -219,5 +231,36 @@ describe('payroll oracle: a weekly / fortnightly vehicle case\'s whole tax year 
     expect(Math.round(year.reduce((a, b) => a + b, 0) * 100) / 100).toBe(12 * vehicleMonthlyBenefit(value, plan));
     const own = c.input.components.find(k => k.code === '3802')!.amount;
     expect(vehiclePeriodBenefit(value, plan, { frequency, payDate }).amount).toBe(own);
+  });
+});
+
+describe('payroll oracle: a weekly / fortnightly IRP3(c) case\'s whole tax year is twelve monthly amounts (FW2, ruling (a))', () => {
+  const DAY = 86_400_000;
+  const iso = (t: number) => new Date(t).toISOString().slice(0, 10);
+  const fixed = cases.filter(c => typeof c.input.unmodelled?.fixedAmountDirective === 'number'
+    && (c.input.period.frequency === 'weekly' || c.input.period.frequency === 'fortnightly'));
+
+  it('there are four such cases (weekly and fortnightly, an ordinary slot and the slot past P)', () => {
+    expect(fixed.map(c => c.id).sort()).toEqual(['fw2-fortnightly-irp3c-2500-slot-2', 'fw2-fortnightly-irp3c-slot-27-nil',
+      'fw2-weekly-irp3c-2500-slot-2', 'fw2-weekly-irp3c-slot-53-nil']);
+  });
+
+  it.each(fixed.map(c => [c.id, c] as const))('%s: every pay day of its tax year at its weekday sums to 12 x monthly; its own slot is its PAYE', (_id, c) => {
+    const frequency = c.input.period.frequency as 'weekly' | 'fortnightly';
+    const step = frequency === 'weekly' ? 7 : 14;
+    const payDate = c.input.period.periodEnd!;
+    const yearStart = Date.parse(`${c.input.taxYear - 1}-03-01T00:00:00Z`);
+    const yearEnd = Date.parse(`${c.input.taxYear}-03-01T00:00:00Z`) - DAY;
+    const monthly = Number(c.input.unmodelled!.fixedAmountDirective);
+    const at = (d: string) => {
+      const state = directiveAtFrequency({ current: { id: 'd', number: null, type: 'fixed_amount', rate: null, fixedAmount: monthly,
+        endsOn: `${c.input.taxYear}-02-28`, effectiveDate: `${c.input.taxYear - 1}-03-01` }, ended: null }, frequency, d);
+      return state.current!.fixedAmount!;
+    };
+    const first = yearStart + (((Date.parse(`${payDate}T00:00:00Z`) - yearStart) / DAY) % step) * DAY;
+    const year: number[] = [];
+    for (let t = first; t <= yearEnd; t += step * DAY) year.push(at(iso(t)));
+    expect(Math.round(year.reduce((a, b) => a + b, 0) * 100) / 100).toBe(12 * monthly);
+    expect(at(payDate)).toBe(c.expected.paye);
   });
 });

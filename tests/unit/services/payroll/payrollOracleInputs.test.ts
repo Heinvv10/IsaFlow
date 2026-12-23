@@ -55,10 +55,13 @@ describe('every fixture input reaches the calculator, or has a named owner', () 
     // RI: the run hours are the ordinary hours only; ETI adds overtime once itself (etiHours.overtimeHours; review #1580 H1).
     expect(runHoursOf(employee, components)).toBe(typeof u.monthlyHours === 'number' ? u.monthlyHours : null);
     if (typeof u.ordinaryHoursWage === 'number') expect(ordinaryWageCents(components)).toBe(Math.round(u.ordinaryHoursWage * 100));
-    // The directive (DR): a percentage as its fraction, an amount as is, else none.
+    // The directive (DR): a percentage as its fraction, an amount as is (on a weekly or fortnightly case, the monthly
+    // amount is the period value's, FW2 directiveAtFrequency, and fixedAmount the slot's share), else none.
     const d = buildCaseInput(c).regularPayDirective?.current ?? null;
     expect(d?.rate ?? null).toBe(typeof u.fixedRateDirectivePercent === 'number' ? u.fixedRateDirectivePercent / 100 : null);
-    expect(d?.fixedAmount ?? null).toBe(typeof u.fixedAmountDirective === 'number' ? u.fixedAmountDirective : null);
+    const monthly = d?.type === 'fixed_amount' ? (d.periodValue?.monthly ?? d.fixedAmount) : null;
+    expect(monthly).toBe(typeof u.fixedAmountDirective === 'number' ? u.fixedAmountDirective : null);
+    expect(d?.type === 'fixed_amount' && d.periodValue !== undefined).toBe(d?.type === 'fixed_amount' && (c.input.period.frequency ?? 'monthly') !== 'monthly');
   });
 
   it('the RF case reaches the calculator as a non-cash 3817 costed at 15% of its R20 000 RFI', () => {

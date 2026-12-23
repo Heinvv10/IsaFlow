@@ -1,7 +1,8 @@
 /**
  * Undoing a leaver exit (Hein's ruling on #1266 L2, the narrow undo). A leaver exit set a regular-pay directive's expiry
  * before a run it taxed, at the leave date of an employee who left before that period (taxDirectiveRegularPayChange), and
- * wrote an audit row (`leaverExit`). While EVERY run that exit named is reopened (not approved or paid), a payroll approver
+ * wrote an audit row (`leaverExit`). While EVERY run that exit named (the runs the directive taxed after the exit's expiry,
+ * payroll_run_directive_uses; no other run of their months) is reopened (not approved or paid), a payroll approver
  * may restore the directive's expiry to EXACTLY what it was before the exit, and to nothing else:
  *   - the restore is the one way to lengthen an expiry; any other later date stays refused (shorten-only, 400);
  *   - no exit in effect (none recorded, or the expiry is not the exit's any more): 400;
@@ -89,12 +90,12 @@ async function exitInEffect(companyId: string, directiveId: string, currentExpir
   const meta = ((r.changes as { metadata?: Record<string, string> } | null)?.metadata ?? {});
   const field = ((r.changes as { fields?: Array<{ field: string; old: string | null }> } | null)?.fields ?? []).find(f => f.field === 'expiry_date');
   const periods = String(meta.runs ?? '').split(',').filter(Boolean);
-  const uses = (await regularDirectiveUsesAfter(companyId, directiveId, currentExpiry)).map(u => u.period);
-  if (uses.length === 0 || uses.join(',') !== [...periods].sort().join(',')) return null;
+  const uses = await regularDirectiveUsesAfter(companyId, directiveId, currentExpiry);
+  if (uses.length === 0 || uses.map(u => u.period).sort().join(',') !== [...periods].sort().join(',')) return null;
   return {
     id: String(r.id), takenBy: String(r.user_id), oldExpiry: field?.old ?? null, oldEndsOn: String(meta.oldEndsOn),
     approversAtExit: String(meta.approversAtExit ?? '').split(',').filter(Boolean),
-    periods,
+    periods, uses,
   };
 }
 
@@ -143,19 +144,14 @@ export async function judgeLeaverExitUndo(
     throw new TaxDirectiveWindowError(`Undoing the leaver exit restores the expiry to exactly ${exit.oldEndsOn}, what it was before the exit; not ${requested}.`);
   }
   const declarable: string[] = [...EMP201_DECLARABLE_STATUSES];
-  const closed = (await sql`
-    SELECT h.period_year, h.period_month FROM payroll_run_headers h
-    WHERE h.company_id = ${companyId}::uuid AND h.status = ANY(${declarable}::text[])
-      AND to_char(make_date(h.period_year, h.period_month, 1), 'YYYY-MM') = ANY(${exit.periods}::text[])
-    ORDER BY 1, 2
-  `) as DbRow[];
+  const closed = exit.uses.filter(u => declarable.includes(u.status));
   if (closed.length > 0) {
-    const named = closed.map(r => `${String(r.period_year)}-${String(r.period_month).padStart(2, '0')}`).join(', ');
+    const named = closed.map(u => u.label).join(', ');
     throw new LeaverExitRunNotReopenedError(`Reopen the ${named} payroll run first: the leaver exit can be undone only while every run it changed is reopened.`);
   }
   // The window the restore re-covers: nothing in it may already be taxed other than the reopened runs the exit named.
   const from = (await sql`SELECT (${directive.expiryDate}::date + 1)::text AS d`) as DbRow[];
-  const taken = await declarableRunInWindow(companyId, directive.employeeId, String(from[0]!.d), exit.oldEndsOn, exit.periods);
+  const taken = await declarableRunInWindow(companyId, directive.employeeId, String(from[0]!.d), exit.oldEndsOn, exit.uses.map(u => u.runId));
   if (taken) {
     throw new LeaverExitWindowTakenError(`The ${taken} payroll run taxed this employee inside the window the restore would cover again `
       + `(${String(from[0]!.d)} to ${exit.oldEndsOn}): the leaver exit cannot be undone while it stands.`);

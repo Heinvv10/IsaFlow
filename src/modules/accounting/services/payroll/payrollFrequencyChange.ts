@@ -7,8 +7,10 @@ import type { DbRow } from '@/lib/neon';
 import { payRunFinalSql } from './payRunFinalSql';
 import { PayFrequencyRefusedError, refuseMixedFrequencyYear } from './payrollFrequencyGuard';
 import { employeeName } from './payrollFrequencyStraddle';
-import { formatDayRange } from './payrollPayWeek';
+import { formatDayRange, periodStartOn } from './payrollPayWeek';
 import { getTaxYear } from './taxTables';
+import { dayNumber, isoOfDay } from './payFrequencyPeriods';
+import { readPayWeekSettings } from './payrollPayWeekSettings';
 import type { PayFrequency } from './payrollTypes';
 
 /**
@@ -44,4 +46,28 @@ export async function assertFrequencyChangeAllowed(companyId: string, employeeId
   throw new PayFrequencyRefusedError(409, rows.map((r) => ({ clause: 'pay_period_overlap' as const,
     detail: `${name} is already paid for ${formatDayRange(String(r.start), String(r.stop))} on the ${String(r.pay_frequency)} run, which is `
       + `not approved yet. Changing ${name} to ${to} would pay those days twice: approve or delete that run first.` })), 'PAY_PERIOD_OVERLAP', true);
+}
+
+/**
+ * Where a move to weekly or fortnightly pay starts (wave 7 FW2, review rounds 2 and 3): the first day of the pay period holding
+ * the day after the last one a final run at the old frequency paid, else `asAt`. The first run at the new frequency starts
+ * there, so the terms are judged from it, as that run will. `lastDay`: the last day a component row that run cannot cost may
+ * have: up to it the old frequency's final runs together cover every day from `from` on (that run then leaves the row out,
+ * paidAtOldFrequencySql), else the day before `from`. `unpaid`: the first day they jump over before their last one, or null.
+ */
+export async function firstPeriodAt(
+  companyId: string, employeeId: string, to: 'weekly' | 'fortnightly', asAt: string,
+): Promise<{ from: string; lastDay: string; unpaid: string | null }> {
+  const paid = ((await sql`
+    SELECT to_char(h.period_start, 'YYYY-MM-DD') AS start, to_char(h.period_end, 'YYYY-MM-DD') AS stop
+      FROM payroll_run_lines l JOIN payroll_run_headers h ON h.id = l.run_id
+     WHERE h.company_id = ${companyId}::uuid AND l.employee_id = ${employeeId}::uuid AND h.run_kind = 'regular' AND h.pay_frequency <> ${to}
+       AND ${sql.unsafe(payRunFinalSql('h'))}
+     ORDER BY h.period_start
+  `) as DbRow[]).map((r) => ({ start: dayNumber(String(r.start)), stop: dayNumber(String(r.stop)) }));
+  const paidTo = paid.length > 0 ? Math.max(...paid.map((r) => r.stop)) : null;
+  const from = periodStartOn(to, paidTo === null ? asAt : isoOfDay(paidTo + 1), await readPayWeekSettings(companyId));
+  let next = dayNumber(from);
+  for (const r of paid) if (r.start <= next && r.stop >= next) next = r.stop + 1;
+  return { from, lastDay: isoOfDay(next - 1), unpaid: paidTo !== null && next <= paidTo ? isoOfDay(next) : null };
 }

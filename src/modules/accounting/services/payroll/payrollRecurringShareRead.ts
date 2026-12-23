@@ -21,9 +21,11 @@ export type ShareReadEmployee = ShareEmployee & { id: string; payFrequency: PayF
 /** The run's components for one employee: the last-day reading plus the rows that ended inside employment, apportioned. */
 export async function readRunComponents(
   employee: ShareReadEmployee, companyId: string, period: PayrollPeriod, readDate: string,
+  /** False: also the rows a run at the employee's old frequency covered (payrollPaidAtOldFrequency). */
+  leavesOut = !isMonthlyPeriod(period),
 ): Promise<EmployeeComponent[]> {
-  const read = await getEmployeeComponents(employee.id, companyId, readDate, period.start);
-  const ended = await recurringEarningsEndedInPeriod(employee.id, companyId, periodBoundsOf(period).start, readDate, !isMonthlyPeriod(period));
+  const read = await getEmployeeComponents(employee.id, companyId, readDate, period.start, leavesOut);
+  const ended = await recurringEarningsEndedInPeriod(employee.id, companyId, periodBoundsOf(period).start, readDate, !isMonthlyPeriod(period), leavesOut);
   // One reading of each row (a weekly leaver row can be both readers').
   const seen = new Set(read.map((c) => c.assignmentId));
   const newlyRead = ended.filter((c) => !seen.has(c.assignmentId));

@@ -11,7 +11,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 const bound: unknown[][] = [];
 vi.mock('@/lib/neon', () => ({
   sql: Object.assign(vi.fn(async (_strings: TemplateStringsArray, ...values: unknown[]) => { bound.push(values); return []; }),
-    { unsafe: (text: string) => ({ unsafe: text }) }), // W29 round 3: the leaver successor predicate is a fragment
+    { unsafe: (text: string) => ({ unsafe: text }) }), // the row predicate is a fragment (payrollRunRowsSql)
 }));
 vi.mock('@/lib/logger', () => ({ log: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() } }));
 
@@ -56,12 +56,13 @@ describe.each(['Africa/Johannesburg', 'UTC'] as const)('process in %s', (zone) =
     expect(bound).toHaveLength(2);
     for (const [values, asOf] of [[bound[0]!, '2026-03-31'], [bound[1]!, '2026-02-28']] as const) {
       expect(values.slice(0, 2)).toEqual(['e-1', 'c-1']);
-      expect(values.length).toBeGreaterThan(2);
-      // Every bound value after them is the read date, or the absent run start (null: a monthly run, wave 6 FQc), or the
-      // fixed leaver successor predicate (W29 round 3: an sql.unsafe fragment, no value).
-      const fragment = (v: unknown) => typeof v === 'object' && v !== null && 'unsafe' in v;
-      expect(values.slice(2).every(v => v === asOf || v === null || fragment(v))).toBe(true);
-      expect(values.slice(2)).toContain(asOf);
+      // The one value after them is the readers' row predicate (payrollRunRowsSql, an sql.unsafe fragment): every date in it is
+      // the read date as given, or the run's first day (a monthly run's is the 1st of that month).
+      expect(values).toHaveLength(3);
+      const predicate = (values[2] as { unsafe: string }).unsafe;
+      const dates = [...predicate.matchAll(/'(\d{4}-\d{2}-\d{2})'::date/g)].map((m) => m[1]);
+      expect([...new Set(dates)].sort()).toEqual([`${asOf.slice(0, 8)}01`, asOf]);
+      expect(predicate).toContain(`pec.effective_from <= '${asOf}'::date`);
     }
   });
 });

@@ -8,7 +8,7 @@
  *    the 3817 = 15% x 6 000 = 900; the run is stamped version 23;
  *  - tenant B, fortnightly, 10x (R60 000, a R4 000 000 vehicle), a later-dated window (August): 140 000 x 12 / 26 = 64 615.38;
  *    neither tenant's run reads the other's rows;
- *  - a 3801 component is still refused on a weekly employee (FW2), and the refused write leaves no row; a frequency change
+ *  - a 3801 component is still refused on a weekly employee (Hein ruling C, FW2), and the refused write leaves no row; a frequency change
  *    to weekly with a vehicle row is allowed, with a 3801 row refused;
  *  - a fringe benefit change is judged against a paid weekly run's own days, not its EMP201 month;
  *  - an open (not final) weekly run, even last tax year's, holds the pay week and an open fortnightly run the anchor: a

@@ -38,7 +38,7 @@ const NON_ACTOR_UUID_BINDS: ReadonlySet<string> = new Set([
   // company
   'companyId', 'ctx.companyId', 'evt.companyId', 'opts.companyId', 'companyIds',
   // payroll runs, employees, leave
-  'runId', 'opts.runId', 'scope.runId', 'excludeRunId', 'runIds', 'employeeId', 'employeeIds', 'input.employeeId', 'ins.employeeId',
+  'runId', 'opts.runId', 'scope.runId', 'excludeRunId', 'runIds', 'exceptRuns', 'employeeId', 'employeeIds', 'input.employeeId', 'ins.employeeId',
   'scope.employeeId', 'filters.employeeId ?? null', 'movedEnd', 'input.leaveTypeId', 'importId',
   // tax directives, UIF, SARS submissions
   'directiveId', 'directive.id', 'l.directiveId', 'filter.directiveId ?? null', 'onlyStandalone', 'standaloneIds',
@@ -122,8 +122,8 @@ const SITES: Readonly<Record<string, Readonly<Record<number, string>>>> = {
     210: 'bank_account_id, created_by',
   },
   [`${S}payroll/taxDirectiveService.ts`]: {
-    91: 'effective_date, issued_date, expiry_date, status, sars_reference, notes, requested_by, approvers_at_create',
-    196: 'approved_by = COALESCE(${approvedByUserId ?? null}, approved_by),',
+    89: 'effective_date, issued_date, expiry_date, status, sars_reference, notes, requested_by, approvers_at_create',
+    194: 'approved_by = COALESCE(${approvedByUserId ?? null}, approved_by),',
   },
   [`${S}payroll/uifDeclarationService.ts`]: {
     94: 'submittedBy: r.submitted_by ? String(r.submitted_by) : null,',
@@ -177,7 +177,7 @@ const VALUE_BINDS: Readonly<Record<string, Readonly<Record<number, string>>>> = 
   [`${S}payroll/payrollRunDirectiveClaim.ts`]: { 181: '${l.gross}, ${l.paye}, ${Math.round((l.gross - l.paye) * 100) / 100}, h.id, ${userId}' },
   [`${S}payroll/payrollRunHeaders.ts`]: { 151: "${companyId}::uuid, ${period.month}, ${period.year}, ${createdBy ?? null}, 'monthly', 'regular'," },
   [`${S}payroll/taxDirectivePaymentService.ts`]: { 214: '${bankAccountId}, ${userId}' },
-  [`${S}payroll/taxDirectiveService.ts`]: { 108: '${requestedByUserId},' },
+  [`${S}payroll/taxDirectiveService.ts`]: { 106: '${requestedByUserId},' },
   [`${S}payroll/uifDeclarationService.ts`]: { 241: "'draft', ${generatedByUserId}, NOW()" },
   [`${S}reports/sarsComplianceService.ts`]: {
     134: "VALUES (${companyId}::UUID, ${formType}, ${periodStart}, ${periodEnd}, 'draft', ${JSON.stringify(formData)}::jsonb, ${userId})",

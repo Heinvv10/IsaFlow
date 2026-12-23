@@ -78,5 +78,25 @@
     "case": "fw1-weekly-vehicle-slot-53-nil",
     "reason": "No SARS text states a weekly company-vehicle value: Seventh Schedule para 7(4)(a) values the private use per month and PAYE-GEN-01-G02 Rev 16 p. 9 says it 'accrues monthly'. The coordinator's rulings (review #1973) spread the year's twelve monthly values over its 52 pay-day slots with cumulative rounding and value slot 53 at nil (the year never passes twelve monthly values, as payeCumulative's min(n, P) / P); the engine gives the hand figure.",
     "wouldVerify": "A SARS ruling or guide page on a company vehicle for weekly employees, or a SimplePay or Sage weekly payslip for pay day 53 of a tax year with a company car."
+  },
+  {
+    "case": "fw2-weekly-irp3c-2500-slot-2",
+    "reason": "SARS PAYE-GEN-01-G21 (2027) Rev 1 p. 16-17 describes an IRP3(c) directive as employees' tax 'to be deducted at a fixed amount' and states no per-period figure; IsaFlow stores the amount monthly ('PAYE a month'). FW2 (wave 7, engine 24, coordinator ruling (a)) spreads the twelve monthly amounts over the tax year's P pay-day slots as FW1 does a vehicle (monthly x 12 / P a slot, cumulative rounding, a slot past P nil) and warns DIRECTIVE_FIXED_AMOUNT_PER_PERIOD (expectedWarnings). The engine equals the hand figure in the case notes.",
+    "wouldVerify": "A SARS guide page, ruling or FAQ on applying a fixed-amount (IRP3(c)) directive to weekly or fortnightly pay, or the directive's own wording for such an employee."
+  },
+  {
+    "case": "fw2-fortnightly-irp3c-2500-slot-2",
+    "reason": "SARS PAYE-GEN-01-G21 (2027) Rev 1 p. 16-17 describes an IRP3(c) directive as employees' tax 'to be deducted at a fixed amount' and states no per-period figure; IsaFlow stores the amount monthly ('PAYE a month'). FW2 (wave 7, engine 24, coordinator ruling (a)) spreads the twelve monthly amounts over the tax year's P pay-day slots as FW1 does a vehicle (monthly x 12 / P a slot, cumulative rounding, a slot past P nil) and warns DIRECTIVE_FIXED_AMOUNT_PER_PERIOD (expectedWarnings). The engine equals the hand figure in the case notes.",
+    "wouldVerify": "A SARS guide page, ruling or FAQ on applying a fixed-amount (IRP3(c)) directive to weekly or fortnightly pay, or the directive's own wording for such an employee."
+  },
+  {
+    "case": "fw2-weekly-irp3c-slot-53-nil",
+    "reason": "SARS PAYE-GEN-01-G21 (2027) Rev 1 p. 16-17 describes an IRP3(c) directive as employees' tax 'to be deducted at a fixed amount' and states no per-period figure; IsaFlow stores the amount monthly ('PAYE a month'). FW2 (wave 7, engine 24, coordinator ruling (a)) spreads the twelve monthly amounts over the tax year's P pay-day slots as FW1 does a vehicle (monthly x 12 / P a slot, cumulative rounding, a slot past P nil) and warns DIRECTIVE_FIXED_AMOUNT_PER_PERIOD (expectedWarnings). The engine equals the hand figure in the case notes.",
+    "wouldVerify": "A SARS guide page, ruling or FAQ on applying a fixed-amount (IRP3(c)) directive to weekly or fortnightly pay, or the directive's own wording for such an employee."
+  },
+  {
+    "case": "fw2-fortnightly-irp3c-slot-27-nil",
+    "reason": "SARS PAYE-GEN-01-G21 (2027) Rev 1 p. 16-17 describes an IRP3(c) directive as employees' tax 'to be deducted at a fixed amount' and states no per-period figure; IsaFlow stores the amount monthly ('PAYE a month'). FW2 (wave 7, engine 24, coordinator ruling (a)) spreads the twelve monthly amounts over the tax year's P pay-day slots as FW1 does a vehicle (monthly x 12 / P a slot, cumulative rounding, a slot past P nil) and warns DIRECTIVE_FIXED_AMOUNT_PER_PERIOD (expectedWarnings). The engine equals the hand figure in the case notes.",
+    "wouldVerify": "A SARS guide page, ruling or FAQ on applying a fixed-amount (IRP3(c)) directive to weekly or fortnightly pay, or the directive's own wording for such an employee."
   }
 ]

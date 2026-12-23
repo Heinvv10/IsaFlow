@@ -112,6 +112,19 @@ export function resolveRunPeriod(f: PeriodFrequency, periodStart: unknown, s: Pa
 }
 
 /**
+ * The first day of the period `day` falls in. A fortnight with no anchor yet: the earlier of the two weeks it could start
+ * in, so what is asked of the days before it holds whichever is set.
+ */
+export function periodStartOn(f: PeriodFrequency, day: string, s: PayWeekSettings): string {
+  const n = dayNumber(day);
+  if (n === null) return day;
+  const week = n - ((isoDow(n) - s.payWeekStartDow + 7) % 7);
+  if (f === 'weekly') return isoOfDay(week);
+  const anchor = dayNumber(s.fortnightAnchor);
+  return isoOfDay(anchor === null ? week - 7 : n - ((((n - anchor) % 14) + 14) % 14));
+}
+
+/**
  * The periods to offer on the new-run page, newest first: from the one containing `today - back` days to the one
  * containing `today + ahead` days. Empty for a fortnight with no anchor (the page asks for the settings first).
  */

@@ -29,7 +29,7 @@ export interface AssignmentWindow {
  */
 export type PaidPeriod = PayrollPeriod & {
   calculatedAt?: number | null; reopened?: boolean; version?: number | null;
-  /** A weekly or fortnightly run's own dates and frequency (W29 review #1901 R2-L2): the share guard judges its own period. */
+  /** A weekly or fortnightly run's own dates and frequency (W29 review #1901 R2-L2): every check here judges its own period. */
   runStart?: string; runEnd?: string; frequency?: string;
 };
 
@@ -50,11 +50,12 @@ export const paidRemedyInline = (p: PaidPeriod): string => paidRemedy(p).replace
  * still read by that run (security review, 2026-11-02). Without a calculation time the supersede is taken as later.
  */
 export function assignmentReadInPeriod(w: AssignmentWindow, period: PaidPeriod): boolean {
-  const last = payrollRunReadDate(period);
-  const first = `${last.slice(0, 8)}01`;
+  // A weekly or fortnightly run read on its own last day, for its own days (wave 7 FW2, review round 2), not its month's.
+  const last = period.runEnd ?? payrollRunReadDate(period);
+  const first = period.runStart ?? `${last.slice(0, 8)}01`;
   if (w.to !== null && w.to < w.from) return false;
   // A run calculated before migration 953 read every row on the 27th (the old day 28 through toISOString in SAST).
-  if (period.calculatedAt === null) {
+  if (period.calculatedAt === null && !period.runEnd) {
     const day27 = `${last.slice(0, 8)}27`;
     return w.from <= day27 && (w.to === null || w.to >= day27);
   }

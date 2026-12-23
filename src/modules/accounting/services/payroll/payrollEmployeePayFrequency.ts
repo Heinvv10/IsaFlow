@@ -12,8 +12,8 @@
  *         tax year), or a non-cancelled run of another frequency that already pays the employee this month (409
  *         PAY_PERIOD_OVERLAP);
  *       - weekly or fortnightly: unsupportedTerms, the terms calculate cannot cost (a 3801 loan benefit component, an
- *         active loan, a regular-pay directive), in force from today (400; Hein ruling §0a.11). Fringe benefits are
- *         costed per period since wave 7 FW1.
+ *         active loan, a hand-entered 38xx outside NON_CASH_WHEN_ASSIGNED), in force from the first run's first day (firstPeriodAt; 400; Hein rulings
+ *         §0a.11 and C). Other fringe benefits are costed per period since wave 7 FW1, regular-pay directives since FW2.
  * Each change writes one audit_log `update` row; the value already on file writes nothing.
  */
 import { sql, withTransaction } from '@/lib/neon';
@@ -21,9 +21,11 @@ import type { DbRow } from '@/lib/neon';
 import { logAuditOrThrow } from '@/modules/accounting/services/core/auditTrailService';
 import { lockCompanyPayrollForComponentChange } from './payrollCompanyLock';
 import { payFrequencyOf } from './payrollFrequency';
-import { isPayFrequencyRefused, PayFrequencyRefusedError, unsupportedTerms } from './payrollFrequencyGuard';
-import { assertFrequencyChangeAllowed } from './payrollFrequencyChange';
+import { isPayFrequencyRefused, PayFrequencyRefusedError } from './payrollFrequencyGuard';
+import { awaitingRows, awaitingWords, CASH_BENEFIT_NOT_SUPPORTED, LOANS_NOT_SUPPORTED, unsupportedTerms } from './payrollFrequencyTerms';
+import { assertFrequencyChangeAllowed, firstPeriodAt } from './payrollFrequencyChange';
 import { employeeName } from './payrollFrequencyStraddle';
+import { formatDay } from './payrollPayWeek';
 import { todaySast } from './payrollPayWeekSettings';
 import type { PayFrequency, UnsupportedValue } from './payrollTypesRun';
 import type { EmployeeEmailActor } from './payrollEmployeeEmail';
@@ -37,14 +39,11 @@ export class EmployeePayFrequencyForbidden extends Error {
 
 const has = (v: unknown) => Array.isArray(v) && v.length > 0;
 
-/** unsupportedTerms' row in plain words: 'a 3801 loan benefit', 'an active loan', 'a regular-pay tax directive'. */
+/** unsupportedTerms' loan terms in plain words: 'a 3801 loan benefit', 'an active loan'. */
 function termsWords(row: DbRow): string[] {
-  return [has(row.loan_benefit) && 'a 3801 loan benefit', has(row.loans) && 'an active loan', has(row.directives) && 'a regular-pay tax directive']
+  return [has(row.loan_benefit) && 'a 3801 loan benefit', has(row.loans) && 'an active loan']
     .filter((x): x is string => typeof x === 'string');
 }
-
-/** The last day the terms check looks to: terms in force on or after today, whenever they end. */
-const OPEN_END = '9999-12-31';
 
 /** This company's employee's frequency; undefined when the employee is not this company's. */
 export async function readEmployeePayFrequency(companyId: string, employeeId: string): Promise<PayFrequency | UnsupportedValue | undefined> {
@@ -79,11 +78,23 @@ export async function setEmployeePayFrequency(
       throw err;
     }
     if (frequency !== 'monthly') {
-      // The terms calculate cannot cost (FQc's unsupportedTerms, the same check), said for this employee.
-      const what = termsWords(await unsupportedTerms(companyId, [employeeId], today, OPEN_END));
-      if (what.length > 0) {
-        throw new PayFrequencyRefusedError(400, [{ clause: 'frequency_terms', detail: `${name} has ${what.join(' and ')}, which ${frequency} `
-          + `pay can't cover yet. End ${what.length > 1 ? 'them' : 'it'} first, or keep ${name} ${old}.` }], 'PAY_FREQUENCY_REFUSED', true);
+      // The terms calculate cannot cost (FQc's unsupportedTerms, the same check, from the first run's own first day), said for this employee.
+      const { from, lastDay, unpaid } = await firstPeriodAt(companyId, employeeId, frequency, today);
+      const terms = await unsupportedTerms(companyId, [employeeId], { from, to: frequency });
+      const loans = termsWords(terms);
+      const why = [
+        ...(loans.length > 0 ? [`${name} has ${loans.join(' and ')}, and ${LOANS_NOT_SUPPORTED}.`] : []),
+        ...(has(terms.cash_benefit) ? [`${name} has a hand-entered fringe benefit (a 38xx code) that ${CASH_BENEFIT_NOT_SUPPORTED}.`] : []),
+      ];
+      // Due only because a run that paid it is reopened: ending the row is not the way.
+      const again = awaitingRows(terms).map((a) => `${name}'s ${awaitingWords(a)}. Approve ${a.runs.length > 1 ? 'them' : 'it'} again first, or keep ${name} ${old}.`);
+      if (why.length > 0 || again.length > 0) {
+        const many = loans.length + (has(terms.cash_benefit) ? 1 : 0) > 1;
+        // A component row still in force in that run is read, so "end it" says by when; a loan is settled, not dated.
+        const by = has(terms.cash_benefit) || has(terms.loan_benefit) ? ` (${many ? 'their' : 'its'} last day no later than ${formatDay(lastDay)})` : '';
+        throw new PayFrequencyRefusedError(400, [{ clause: 'frequency_terms',
+          detail: [...(why.length === 0 ? [] : [`${why.join(' ')} End ${many ? 'them' : 'it'} first${by}, or keep ${name} ${old}.`
+            + (by && unpaid ? ` No approved ${old} run pays ${formatDay(unpaid)} yet: a benefit that runs past it stays due for that day.` : '')]), ...again].join(' ') }], 'PAY_FREQUENCY_REFUSED', true);
       }
     }
     await tx`

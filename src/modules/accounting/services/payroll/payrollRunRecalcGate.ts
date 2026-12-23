@@ -12,6 +12,8 @@
  *     payroll_component, wave 5 RF), for the employees whose line costs a percentage of RFI.
  *   - employment_terms_unresolved: a line carries EMPLOYMENT_UNDETERMINED (the terms of work cannot classify the employment, G21 p. 28)
  *     or DIRECTOR_STATUS_NOT_SET (employment type director, tax status employee) as an error (validationEngine.validateEmploymentTerms).
+ *   - old_frequency_run_reopened, left_out_row_not_paid (FW2): a weekly or fortnightly line left a component row out as already
+ *     paid, and the run at the old frequency that paid it is reopened, or no final run pays it now (payrollFrequencyTerms.leftOutRowsRefusal).
  *   - termination_base_missing: a leaver's line carries TERMINATION_BASE_MISSING as an error (a termination reason,
  *     no recurring earnings on the end date, and a pay-out that needs that base). As a warning it does not refuse.
  * Both run on every approval, also a re-approval onto a journal still in force. The changed check covers the run's
@@ -22,7 +24,8 @@ import { sql } from '@/lib/neon';
 import type { DbRow } from '@/lib/neon';
 import { PAYROLL_CALCULATION_VERSION } from './payrollCalculationVersion';
 import { listPayrollRunEmployees } from './payrollEmployeeService';
-import { payFrequencyOf, runPeriodOf } from './payrollFrequency';
+import { dateColumnOf, payFrequencyOf, runPeriodOf } from './payrollFrequency';
+import { leftOutRowsRefusal } from './payrollFrequencyTerms';
 import { EMPLOYMENT_TERMS_BLOCKING_CODES } from './validationEngine';
 import { payrollTermsChangedSinceCalculation } from '@/modules/accounting/services/core/entityChanges/entityChangeQuery';
 import type { PayrollJournalNote } from './payrollJournalBuilder';
@@ -58,6 +61,10 @@ export async function runLinesRefusal(companyId: string, runId: string): Promise
     SELECT period_year, period_month, pay_frequency, period_start, period_end FROM payroll_run_headers WHERE id = ${runId}::uuid AND company_id = ${companyId}::uuid
   `) as DbRow[])[0];
   if (!head) return null;
+  // A row this run left out as already paid, which no final run pays now (FW2): first, since while the run that paid it is
+  // reopened a recalculation is no way out.
+  const leftOut = await leftOutRowsRefusal(companyId, runId, String(head.pay_frequency), dateColumnOf(head.period_start) ?? '');
+  if (leftOut) return leftOut;
   // The run's lines AND everyone the run would pay now: a hire with pay added after calculation has no line yet.
   const lineIds = ((await sql`SELECT employee_id FROM payroll_run_lines WHERE run_id = ${runId}::uuid`) as DbRow[])
     .map((r) => String(r.employee_id));

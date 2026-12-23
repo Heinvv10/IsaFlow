@@ -8,6 +8,7 @@ import type {
 import type { GarnisheeKind } from '@/modules/accounting/services/payroll/payrollGarnishee';
 import { closesPayMonth, periodShareOf } from '@/modules/accounting/services/payroll/payFrequencyPeriods';
 import { addEtiMonthParts, NO_ETI_PARTS } from '@/modules/accounting/services/payroll/payrollLineEtiMonth';
+import { directiveAtFrequency } from '@/modules/accounting/services/payroll/directiveRegularPay';
 import { withFringeBenefits } from './fringeInput';
 import { priorEnd, priorYearToDate, sumOf } from './oraclePriors';
 import { apportionRecurringRows } from '@/modules/accounting/services/payroll/payrollRecurringShare';
@@ -67,7 +68,11 @@ function oracleGarnishees(c: OracleCase): Pick<PayrollLineInput, 'garnisheeOrder
   };
 }
 
-/** An IRP3(b) percentage or IRP3(c) amount from the case, as the run's directive for the period (DR). */
+/**
+ * An IRP3(b) percentage or IRP3(c) amount from the case, as the run's directive for the period (DR). The IRP3(c) amount
+ * is the monthly one the directive states; a weekly or fortnightly case goes through the run's own conversion
+ * (directiveAtFrequency, FW2), paid on its period's last day as the harness's other weekly figures are.
+ */
 function oracleDirective(c: OracleCase): Pick<PayrollLineInput, 'regularPayDirective'> {
   const rate = numberOf(c.input.unmodelled?.fixedRateDirectivePercent);
   const amount = numberOf(c.input.unmodelled?.fixedAmountDirective);
@@ -75,12 +80,12 @@ function oracleDirective(c: OracleCase): Pick<PayrollLineInput, 'regularPayDirec
   const endsOn = `${c.input.taxYear}-02-28`;
   const effectiveDate = `${c.input.taxYear - 1}-03-01`;
   return {
-    regularPayDirective: {
+    regularPayDirective: directiveAtFrequency({
       current: rate != null
         ? { id: `${c.id}-directive`, number: null, type: 'fixed_percentage', rate: rate / 100, fixedAmount: null, endsOn, effectiveDate }
         : { id: `${c.id}-directive`, number: null, type: 'fixed_amount', rate: null, fixedAmount: amount!, endsOn, effectiveDate },
       ended: null,
-    },
+    }, c.input.period.frequency ?? 'monthly', c.input.period.periodEnd ?? null),
   };
 }
 

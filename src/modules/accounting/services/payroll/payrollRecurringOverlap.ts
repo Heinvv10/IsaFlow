@@ -12,14 +12,14 @@ import { sql } from '@/lib/neon';
 import type { DbRow } from '@/lib/neon';
 import { fmtDate } from '@/lib/fmtDate';
 
-export interface OverlapRow { employeeId: string; employeeNumber: string; componentName: string; from: string; to: string | null; otherFrom: string }
+export interface OverlapRow { ids: [string, string]; employeeId: string; employeeNumber: string; componentName: string; from: string; to: string | null; otherFrom: string }
 
 export async function overlappingRecurringRows(
   companyId: string, employeeIds: string[], periodStart: string, last: string,
 ): Promise<OverlapRow[]> {
   if (employeeIds.length === 0) return [];
   const rows = (await sql`
-    SELECT b.employee_id, e.employee_number, pc.name, b.effective_from, b.effective_to, a.effective_from AS other_from
+    SELECT a.id AS other_id, b.id, b.employee_id, e.employee_number, pc.name, b.effective_from, b.effective_to, a.effective_from AS other_from
       FROM payroll_employee_components a
       JOIN payroll_employee_components b ON b.employee_id = a.employee_id AND b.component_id = a.component_id AND b.id <> a.id
       JOIN payroll_employees e ON e.id = a.employee_id AND e.company_id = ${companyId}::uuid
@@ -36,6 +36,7 @@ export async function overlappingRecurringRows(
      ORDER BY e.employee_number, pc.name, b.effective_from
   `) as DbRow[];
   return rows.map((r) => ({
+    ids: [String(r.other_id), String(r.id)],
     employeeId: String(r.employee_id), employeeNumber: String(r.employee_number), componentName: String(r.name),
     from: fmtDate(r.effective_from), to: r.effective_to ? fmtDate(r.effective_to) : null, otherFrom: fmtDate(r.other_from),
   }));

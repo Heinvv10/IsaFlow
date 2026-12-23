@@ -157,13 +157,18 @@ export interface ValidationResult {
   /** PAYE_OUTSIDE_TABLES with treatment 'flat_psp' only: the PSP's entity and rate (the payslip states them; wave 6 PSP). */
   psp?: { entity: PspEntityType; rate: number };
   /** PAYE_OUTSIDE_TABLES with treatment 'directive' only: the IRP3(b)/(c) directive applied (the approval gate compares it). */
-  directive?: { id: string; number: string | null; type: RegularPayDirectiveType; rate: number | null; fixedAmount: number | null };
+  directive?: { id: string; number: string | null; type: RegularPayDirectiveType; rate: number | null; fixedAmount: number | null;
+    /** The 52nds of the tax year a weekly or fortnightly IRP3(c) line covers (FW2, directiveSlotTaken). */ units?: number[];
+    /** On a weekly or fortnightly line, every directive applied, the pay date's own first, each with the last pay day it was applied for; `id` then names none (APPLIED_PER_PAY_DAY). */
+    applied?: Array<{ id: string; number: string | null; on: string }> };
   /** DEDUCTIONS_EXCEED_PAY only: net pay before the floor at nil, negative. */
   rawNet?: number;
   /** LOAN_DEDUCTION_MISSING only: the loan numbers whose instalment was not taken. */
   loans?: string[];
   /** LOAN_DEDUCTION_MISSING only: the components missing, 'LOAN' and, when also missing, '3801'. */
   missing?: string[];
+  /** COMPONENT_PAID_AT_OLD_FREQUENCY and COMPONENT_PART_PAID_AT_OLD_FREQUENCY only (FW2): the component rows this line left out (the approval gate reads them). */
+  assignments?: string[];
   /** RECURRING_SHARE_BESIDE_ONCE_OFF only (W29): the rows and amounts paired; an acknowledgement names this key. */
   pairKey?: string;
 }

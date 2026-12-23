@@ -11,6 +11,7 @@
 import { describe, expect, it } from 'vitest';
 import { calculatePayrollLine } from '@/modules/accounting/services/payroll/payrollCalculator';
 import { calculateSDL, isSdlExempt } from '@/modules/accounting/services/payroll/sdlEngine';
+import { directiveAtFrequency } from '@/modules/accounting/services/payroll/directiveRegularPay';
 import { withSdlCharge } from '@/modules/accounting/services/payroll/statutoryExplain';
 import type { PayrollLineInput } from '@/modules/accounting/services/payroll/payrollTypes';
 import { buildCaseInput, loadCases, type OracleCase } from '../../../fixtures/payroll-oracle/oracle';
@@ -92,6 +93,32 @@ describe('lines the oracle does not cover recompute too', () => {
   ] as const)('a directive: %s', (_n, components, current) => {
     const l = calculatePayrollLine({ ...line({ components: [...components] }), regularPayDirective: { current, ended: null } });
     expect(l.explanations.paye.steps.some(s => s.key === 'paye.regularDirective.regular')).toBe(true);
+    expectRecomputes(l);
+  });
+
+  // FW2: the slots a weekly or fortnightly fixed amount covers, stated so the figure recomputes from them.
+  it.each([
+    ['weekly, an ordinary slot', 'weekly', '2026-06-12', [15], 576.93, 'Pay-day slot 15 of 52'],
+    ['weekly, two slots', 'weekly', '2026-06-26', [16, 17], 1153.84, 'Pay-day slots 16 and 17 of 52'],
+    ['weekly, slots apart', 'weekly', '2026-06-26', [14, 15, 17], 1730.77, 'Pay-day slots 14, 15 and 17 of 52'],
+    ['fortnightly, a slot another line covers', 'fortnightly', '2027-02-15', [], 0, 'None of the year\'s 26 pay-day slots'],
+    ['fortnightly, a whole slot', 'fortnightly', '2026-05-24', [13, 14], 1153.84, 'Pay-day slot 7 of 26'], // 8 076.92 - 6 923.08
+    ['fortnightly, half a slot and one', 'fortnightly', '2026-05-24', [12, 13, 14], 1730.77, 'Pay-day half of slot 6 and slot 7 of 26'],
+    ['weekly, a slot at another amount', 'weekly', '2026-05-17', [[11, 1_000], 12], 807.7, 'slot 11 is worked out on'], // 230.77 + 576.93
+    ['fortnightly, half a slot at another amount', 'fortnightly', '2026-05-24', [[12, 1_000], 13, 14], 1384.61, 'half of slot 6 is worked out on'], // 230.77 + 1 153.84
+  ] as Array<[string, 'weekly' | 'fortnightly', string, Array<number | [number, number]>, number, string]>)('a fixed amount %s: the steps state the month, the slots and the figure', (_n, frequency, payDate, covered, paye, note) => {
+    const units = covered.map((u) => (Array.isArray(u) ? { unit: u[0], monthly: u[1] } : { unit: u, monthly: 2_500 }));
+    const state = directiveAtFrequency({ current: fixed(2_500), ended: null }, frequency, payDate, { units, assumed: [] });
+    const l = calculatePayrollLine({ ...line({ components: [earning('3601', 6_000)] }), regularPayDirective: state });
+    const step = (key: string) => l.explanations.paye.steps.find(s => s.key === `paye.regularDirective.${key}`);
+    // Each 52nd is stated once: a weekly slot, a whole fortnightly slot (two of them), or the week of half a slot.
+    const stated = (kind: string) => l.explanations.paye.steps.filter(s => s.key.startsWith(`paye.regularDirective.${kind}.`)).map(s => Number(s.amount));
+    const size = frequency === 'weekly' ? 1 : 2;
+    expect([...stated('week'), ...stated('slot').flatMap(n => (size === 1 ? [n] : [2 * n - 1, 2 * n]))]).toEqual(units.map(u => u.unit));
+    expect(step('slotsInYear')?.amount).toBe(frequency === 'weekly' ? 52 : 26);
+    expect(step('monthly')?.amount).toBe(2_500);
+    expect(step('fixed')).toMatchObject({ amount: paye, status: 'unverified', note: expect.stringContaining(note) });
+    expect(l.paye.monthlyPaye).toBe(paye);
     expectRecomputes(l);
   });
 });

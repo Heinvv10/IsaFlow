@@ -5,13 +5,18 @@ import { isoOfDate } from './payFrequencyPeriods';
 import { applyFringeBenefits, FringeBenefitConfigError, selectBenefit, type FringeCadence } from './fringeBenefits';
 import { loadFringeBenefitsByEmployee, loadVehicleBenefitComponent } from './fringeBenefitService';
 import { loadVehicleLinesElsewhere, slotHolder, type VehicleLineElsewhere } from './vehicleSlotHeld';
+import { loadLineSlots, type LineSlots } from './directiveSlotLoad';
 import { markNonCashEmployerBenefits } from './employerContributions';
+import { leftOutResults, rowsPaidAtOldFrequency } from './payrollPaidAtOldFrequency';
+import { paidAsCashMoved, paidAsCashWarnings } from './payrollFrequencyTerms';
+import { PayFrequencyRefusedError } from './payrollFrequencyGuard';
 import { costPercentOfRfi } from './rfi';
 import { costDefinedBenefitFund } from './definedBenefitFund';
 import { appendTerminationIfEndingThisPeriod, severanceOnlyComponents } from './payrollRunTermination';
 import { loadRegularPayDirectives } from './payrollRunRegularDirective';
 import { assertRunKeepsItsDirectives } from './payrollRunDirectiveUses';
-import type { RegularPayDirectiveState } from './directiveRegularPay';
+import { directiveAtFrequency, type RegularPayDirectiveState } from './directiveRegularPay';
+import type { RunKindReason } from './payrollRunKindGuard';
 import type { EmployeeComponent, PayFrequency, PayrollEmployee, PayrollPeriod, ValidationResult } from './payrollTypes';
 
 export type PreparedRunEmployee = {
@@ -43,28 +48,55 @@ export async function prepareRunComponents(args: {
   // FW1 round 3: the vehicle lines other runs already carry this tax year, so a pay-day slot is never carried twice.
   const withVehicle = population.map((p) => p.employee.id).filter((id) => (benefits.get(id) ?? []).some((b) => b.kind === 'company_vehicle'));
   const elsewhere = payDate && period.start ? await loadVehicleLinesElsewhere(companyId, runId, payDate, withVehicle) : new Map<string, VehicleLineElsewhere[]>();
+  const slots = await runDirectiveSlots(companyId, runId, period, payDate, population.map((p) => p.employee), directives);
+  // FW2: the rows a final run at the employee's old frequency already paid to their last day, left out by the readers.
+  const leftOut = period.start ? await rowsPaidAtOldFrequency(companyId, population.map((p) => p.employee.id), period.start) : null;
+  const moved: RunKindReason[] = [];
   for (const { employee, severanceOnly: onlySeverance } of population) {
     const terminationWarnings: ValidationResult[] = [];
     // W29: a recurring earning starting or ending inside employment is paid its share of the period (payrollRecurringShareRead).
     const read = onlySeverance ? [] : await readRunComponents(employee, companyId, period, readDate);
     // W29 (review #1901 M2): a share beside a once-off earning is recorded on the line; approval needs an acknowledgement.
     terminationWarnings.push(...shareBesideOnceOffResults(read));
+    if (period.start && !onlySeverance) moved.push(...await paidAsCashMoved(companyId, runId, employee, read));
+    if (period.start && !onlySeverance) terminationWarnings.push(...await leftOutResults(companyId, employee, leftOut?.get(employee.id)), ...paidAsCashWarnings(read));
     const components = onlySeverance
       ? await severanceOnlyComponents(companyId, runId, employee, period, terminationWarnings)
       // A weekly or fortnightly run (it has its own dates, wave 6 FQc) costs no termination pay-outs: refused on the line.
       : period.start ? read.concat(await nonMonthlyTermination(companyId, employee, period, terminationWarnings))
         : await appendTerminationIfEndingThisPeriod(companyId, runId, employee, read, period, terminationWarnings);
     if (onlySeverance && components.length === 0) continue;
+    const { covers, warning } = slots.get(employee.id) ?? {};
+    if (warning) terminationWarnings.push(warning);
     // The whole reading (partial month, overlap, unusable row) reaches the line: each is warned there, none dropped.
     prepared.push({
       employee, severanceOnly: onlySeverance, terminationWarnings,
       components: onlySeverance ? components
         : withRfiCosted(withFringe(components, benefits.get(employee.id) ?? [], vehicleComponent, period, terminationWarnings,
           lineFringeCadence(employee, period, payDate, elsewhere.get(employee.id))), terminationWarnings),
-      regularPayDirective: directives.get(employee.id) ?? { current: null, ended: null },
+      // FW2: a weekly or fortnightly line's IRP3(c) is the share of the year of the pay-day slots it covers (ruling (a)).
+      regularPayDirective: directiveAtFrequency(directives.get(employee.id) ?? { current: null, ended: null }, lineFrequency(employee, period), payDate, covers),
     });
   }
+  // FW2: a reopened run's hand-entered 38xx, now at another amount: refused before the first write.
+  if (moved.length > 0) throw new PayFrequencyRefusedError(400, moved);
   return prepared;
+}
+
+/** FW2: what each line of a weekly or fortnightly run covers of the year, for its employees under an IRP3(c) (directiveSlotLoad). */
+async function runDirectiveSlots(
+  companyId: string, runId: string, period: PayrollPeriod, payDate: string | null, employees: PayrollEmployee[],
+  directives: ReadonlyMap<string, RegularPayDirectiveState>,
+): Promise<Map<string, LineSlots>> {
+  const out = new Map<string, LineSlots>();
+  if (!payDate || !period.start || !period.end) return out;
+  for (const frequency of ['weekly', 'fortnightly'] as const) {
+    const ids = employees.filter((e) => lineFrequency(e, period) === frequency).map((e) => e.id);
+    const fixed = ids.filter((id) => directives.get(id)?.current?.type === 'fixed_amount');
+    const run = { runId, frequency, periodStart: period.start, periodEnd: period.end, payDate };
+    for (const [id, line] of await loadLineSlots(companyId, run, fixed, ids.filter((id) => !fixed.includes(id)))) out.set(id, line);
+  }
+  return out;
 }
 
 /** A line's frequency for its fringe benefits (FW1): a run with its own dates pays its employees' frequency; else monthly. */

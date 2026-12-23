@@ -5,7 +5,8 @@
  * ONLY the directive number MUST be completed"; from transaction year 2022 they are written as "3230,directive no,
  * 3230,directive no"; code 3230 is AN15 and "If Transaction Year is >= 2022, then Directive Number can be repeated up to
  * 5 times". The numbers are the ones the year's approved or paid lines were taxed by (PAYE_OUTSIDE_TABLES, treatment
- * 'directive', `directive.number`), read from the stored lines, never from the directive's live status. Company-scoped.
+ * 'directive', `directive.number`; on a weekly or fortnightly line every one of `directive.applied`, an earlier pay day's
+ * included, wave 7 FW2), read from the stored lines, never from the directive's live status. Company-scoped.
  */
 import { sql } from '@/lib/neon';
 import { pspLineFlag } from './payrollOutsideTables';
@@ -22,17 +23,18 @@ export async function listRegularDirectiveNumbers(
   companyId: string, bounds: { start: string; end: string }, employeeId: string | null = null,
 ): Promise<Map<string, string[]>> {
   const rows = (await sql`
-    SELECT l.employee_id, v->'directive'->>'number' AS number, MIN(make_date(h.period_year, h.period_month, 1)) AS first_used
+    SELECT l.employee_id, a->>'number' AS number, MIN(make_date(h.period_year, h.period_month, 1)) AS first_used
     FROM payroll_run_lines l
     JOIN payroll_run_headers h ON h.id = l.run_id
     CROSS JOIN LATERAL jsonb_array_elements(CASE WHEN jsonb_typeof(l.validation_results) = 'array' THEN l.validation_results ELSE '[]'::jsonb END) v
+    CROSS JOIN LATERAL jsonb_array_elements(COALESCE(v->'directive'->'applied', jsonb_build_array(v->'directive'))) a
     WHERE h.company_id = ${companyId}::uuid
       AND ${sql.unsafe(payRunFinalSql('h'))}
       AND make_date(h.period_year, h.period_month, 1) BETWEEN ${bounds.start}::date AND ${bounds.end}::date
       AND (${employeeId}::uuid IS NULL OR l.employee_id = ${employeeId}::uuid)
       AND v->>'code' = ${PAYE_OUTSIDE_TABLES} AND v->>'treatment' = 'directive'
       AND NOT COALESCE(l.validation_results @> ${pspLineFlag}::jsonb, false) -- a PSP's directive is on the PSP's own certificate, never a natural person's (wave 6 PSP)
-    GROUP BY l.employee_id, v->'directive'->>'number'
+    GROUP BY l.employee_id, a->>'number'
     ORDER BY l.employee_id, first_used, number
   `) as DbRow[];
   const out = new Map<string, string[]>();

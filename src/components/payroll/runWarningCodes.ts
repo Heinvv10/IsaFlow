@@ -31,6 +31,11 @@ export const GROUP_LABEL: Record<string, string> = {
   FRINGE_PERIOD_VALUE_UNVERIFIED: 'A company vehicle on a weekly or fortnightly line: its twelve monthly values are spread over the year\'s 52 (or 26) pay days, so a 53rd (or 27th) pay day, or a pay day another run already carries, carries none. SARS states no per-period figure, so the conversion is unverified',
   // W1 (wave 7 W53): SARS's guide is silent on an extra pay day (PAYE-GEN-01-G21 (2027) Rev 1 p. 9); not blocking.
   WEEK_53_PAY_DAY: 'A 53rd weekly or 27th fortnightly pay day in the tax year — PAYE kept at ×52 / ×26 a period (SARS\'s guide is silent); an alternate tax period avoids it',
+  // Wave 7 FW2: weekly and fortnightly lines (directiveSlotLoad, payrollPaidAtOldFrequency, payrollFrequencyTerms). Not blocking.
+  DIRECTIVE_SLOT_NOT_WITHHELD: 'A fixed-amount directive: part of the year\'s tax is on no run, because a later run is already approved — to withhold it, reopen that run, recalculate it and approve it again',
+  COMPONENT_PAID_AT_OLD_FREQUENCY: 'A component that ended was already paid by the runs at the old pay frequency — not paid again here',
+  COMPONENT_PART_PAID_AT_OLD_FREQUENCY: 'A component that ended was paid a different amount by the runs at the old pay frequency — not paid here; check whether the difference is owed',
+  FRINGE_BENEFIT_PAID_AS_CASH: 'A hand-entered fringe benefit is paid as cash, as when this run was approved — end it for later periods and correct the cash already paid',
   RECURRING_NEEDS_PRO_RATA: 'A recurring component starts after the 27th or ends before month end — needs a manual pro-rata: use Edit dates on the employee\'s Pay Components, then recalculate',
 };
 
@@ -41,6 +46,10 @@ export const OWN_FIGURES: ReadonlySet<string> = new Set([
   'UIF_CLAWBACK', // the clawback and the UIF pay left
   'OVERTIME_ABOVE_BCEA_THRESHOLD', // the employee's earnings a year
   'FRINGE_PERIOD_VALUE_UNVERIFIED', // the vehicle's monthly and period values
+  'DIRECTIVE_SLOT_NOT_WITHHELD', // the slot, its amount and the later run
+  'COMPONENT_PAID_AT_OLD_FREQUENCY', // the components and the days they ended
+  'COMPONENT_PART_PAID_AT_OLD_FREQUENCY', // both amounts and what to do
+  'FRINGE_BENEFIT_PAID_AS_CASH', // the component
 ]);
 
 /** Line results the approval gate refuses on (payrollLineBlockers, payrollRecurringProRata): blocking, not warnings. */
