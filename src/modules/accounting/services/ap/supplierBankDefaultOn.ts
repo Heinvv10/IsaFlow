@@ -6,9 +6,8 @@
  * never overwrites, never raises and writes no baseline (a new company has no suppliers). It is not callable by
  * app_user; the onboarding wizard path gets it inside create_company_with_owner instead.
  *
- * actorUserId is the new owner, or for an admin-created company (no owner yet) the platform admin who made it. Call it
- * after the actor's users row exists: the switch's audit_log row (which makes a later off-then-on accept nothing)
- * references users and is skipped without one.
+ * actorUserId is the new owner, or for an admin-created company (no owner yet) the platform admin who made it; it is
+ * recorded as the switch's enabled_by.
  */
 import { sql } from '@/lib/neon';
 import type { DefaultOnRunner } from '@/lib/mcp/connectorDefault';

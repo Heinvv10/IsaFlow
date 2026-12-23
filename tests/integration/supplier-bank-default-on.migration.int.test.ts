@@ -131,7 +131,7 @@ describe('1069: the backfill', () => {
 });
 
 describe('1069: a new company', () => {
-  it('create_company_with_owner switches it on, by its owner, with the audit row that makes a later re-enable accept nothing', async () => {
+  it('create_company_with_owner switches it on, by its owner', async () => {
     await rolledBack(async (c) => {
       await c.query(M1069); // this file's functions, not whatever the fixture was built with
       const u = id();
@@ -141,10 +141,8 @@ describe('1069: a new company', () => {
       const co = (await one(c, "SELECT id FROM public.create_company_with_owner('{\"name\":\"SBD new\"}'::jsonb)")).id as string;
       await c.query('RESET ROLE');
       expect(await switchOf(c, co)).toEqual([{ enabled_by: u }]);
-      const audit = await one(c, `SELECT user_id, changes FROM audit_log WHERE company_id = $1 AND entity_type = 'approval_enforcement'
-        AND entity_ref = 'supplier_bank_details' AND action = 'create'`, [co]);
-      expect(audit.user_id).toBe(u);
-      expect(audit.changes.metadata.defaultOn).toBe('new_company');
+      // No audit_log row (it would reference the user and block deleting them); the entity history records the switch.
+      expect((await c.query("SELECT 1 FROM audit_log WHERE company_id = $1 AND entity_type = 'approval_enforcement'", [co])).rows).toEqual([]);
     });
   });
 
@@ -160,8 +158,6 @@ describe('1069: a new company', () => {
       await c.query('RESET ROLE');
       expect(await switchOf(c, fresh)).toEqual([{ enabled_by: 'admin-actor' }]);
       expect(await switchOf(c, old)).toEqual([]);
-      // No users row for the actor: no audit row (audit_log.user_id references users), and no error.
-      expect((await c.query("SELECT 1 FROM audit_log WHERE company_id = $1 AND entity_type = 'approval_enforcement'", [fresh])).rows).toEqual([]);
 
       await c.query('SET LOCAL ROLE app_user');
       await c.query('SAVEPOINT denied');

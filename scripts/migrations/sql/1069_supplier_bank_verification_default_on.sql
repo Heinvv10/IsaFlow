@@ -11,11 +11,10 @@
 --   1. supplier_bank_verification_default_on(company, actor), SECURITY DEFINER (owner: approval_enforcement's
 --      owner, which alone may write it since 881): one approval_enforcement row (supplier_bank_details, enabled_by =
 --      actor) for a company created in the last 10 minutes; never overwrites, never raises, answers whether it wrote.
---      It writes no baseline (a new company has no suppliers). The audit_log 'create' row it writes (when the actor
---      has a users row; audit_log.user_id references users) makes bankVerificationEverOn true, so a later
---      off-then-on accepts nothing, as for any company switched on before. EXECUTE: migration_admin (tenant
---      provisioning) and platform_admin (admin create); not app_user, which reaches it only through
---      create_company_with_owner. Registered in 930's app_definer_reviews.
+--      It writes no baseline (a new company has no suppliers) and no audit_log row (audit_log.user_id references
+--      users, and a row there would block deleting that user; 888's capture records the switch in the entity
+--      history). EXECUTE: migration_admin (tenant provisioning) and platform_admin (admin create); not app_user,
+--      which reaches it only through create_company_with_owner. Registered in 930's app_definer_reviews.
 --   2. create_company_with_owner(jsonb): 1058's body verbatim plus one PERFORM of the above. Re-registered (930).
 --   3. The backfill, for every company without the row:
 --      - switched on (enabled_by 'IsaFlow default-on (1069)');
@@ -30,10 +29,13 @@
 --      The 876 guard trigger, which only admits a baseline written by a person switching on in the same
 --      transaction, is disabled for these INSERTs and re-enabled in the same transaction (the ALTER holds ACCESS
 --      EXCLUSIVE on supplier_bank_verifications until COMMIT, so no other session sees it off).
---      No audit_log row per backfilled company: there is no users row to attribute it to. A backfilled company
---      with no supplier bank details has no verification row either, so bankVerificationEverOn stays false for
---      it: an owner who later switches it off and then on gets the first-switch-on baseline (still by a person
---      holding the verifier role and Suppliers Approve, never for details they set).
+--      No audit_log row per backfilled company: there is no users row to attribute it to.
+--
+-- NAMED LIMIT: a company switched on here or at creation with no supplier bank details yet has no verification row
+-- and no audit 'create' row, so bankVerificationEverOn stays false for it. If an owner later switches it off, details
+-- are entered, and someone switches it on again, that switch-on is treated as the first and writes the baseline. It
+-- is still a second person's approval: the switcher needs the verifier role and Suppliers Approve, in their own
+-- session, and the baseline skips every supplier whose current details the switcher set.
 --
 -- OWNERS CAN STILL SWITCH IT OFF through the existing path (approval_enforcement_set: own session, authority above
 -- the verifier role). That is a deliberate choice of theirs; this migration changes only the default.
@@ -73,17 +75,7 @@ BEGIN
   VALUES (p_company, 'supplier_bank_details', p_actor)
   ON CONFLICT ON CONSTRAINT approval_enforcement_company_type_uq DO NOTHING
   RETURNING e.id INTO v_id;
-  IF v_id IS NULL THEN
-    RETURN false;
-  END IF;
-  IF EXISTS (SELECT 1 FROM public.users u WHERE u.id = p_actor) THEN
-    INSERT INTO public.audit_log (company_id, user_id, action, entity_type, entity_id, entity_ref, changes)
-    VALUES (p_company, p_actor, 'create', 'approval_enforcement', v_id, 'supplier_bank_details',
-            pg_catalog.jsonb_build_object('fields', '[]'::pg_catalog.jsonb, 'metadata',
-              pg_catalog.jsonb_build_object('enforcementId', v_id::pg_catalog.text, 'defaultOn', 'new_company',
-                                            'baselineSuppliers', '0')));
-  END IF;
-  RETURN true;
+  RETURN v_id IS NOT NULL;
 END;
 $$;
 REVOKE ALL ON FUNCTION public.supplier_bank_verification_default_on(uuid, text) FROM PUBLIC;
@@ -259,7 +251,7 @@ SELECT v.signature, v.writes, public.app_definer_hash(v.fn::regprocedure)
     ('create_company_with_owner(jsonb)', 'public.create_company_with_owner(jsonb)',
      'a NEW company, with its caller as owner (company_users); since 1058 also that new company''s mcp_connector override (enabled, default_new_company) through enable_mcp_connector_default; since 1069 its supplier_bank_details approval_enforcement row through supplier_bank_verification_default_on; grants nothing over an existing one'),
     ('supplier_bank_verification_default_on(uuid,text)', 'public.supplier_bank_verification_default_on(uuid, text)',
-     'approval_enforcement: one supplier_bank_details row for a company created in the last 10 minutes, never overwriting, and its one audit_log create row when the actor is a user; switches a control ON only (never off, no baseline, no verification); nothing for an older company')
+     'approval_enforcement: one supplier_bank_details row for a company created in the last 10 minutes, never overwriting; switches a control ON only (never off, no baseline, no verification, no audit_log row); nothing for an older company')
   ) AS v(signature, fn, writes)
 ON CONFLICT (signature) DO UPDATE SET writes = EXCLUDED.writes, body_md5 = EXCLUDED.body_md5;
 
@@ -285,6 +277,12 @@ BEGIN
   END IF;
   IF pg_catalog.to_regrole('platform_admin') IS NOT NULL AND NOT pg_catalog.has_function_privilege('platform_admin', v_fn, 'EXECUTE') THEN
     RAISE EXCEPTION '1069: platform_admin (admin create) cannot execute %', v_fn;
+  END IF;
+  IF NOT pg_catalog.has_table_privilege((SELECT pg_catalog.pg_get_userbyid(p.proowner) FROM pg_catalog.pg_proc p
+                                           WHERE p.oid = v_fn::regprocedure), 'public.approval_enforcement', 'INSERT')
+     OR NOT pg_catalog.has_table_privilege((SELECT pg_catalog.pg_get_userbyid(p.proowner) FROM pg_catalog.pg_proc p
+                                              WHERE p.oid = v_fn::regprocedure), 'public.companies', 'SELECT') THEN
+    RAISE EXCEPTION '1069: the owner of % cannot INSERT approval_enforcement or SELECT companies', v_fn;
   END IF;
   IF EXISTS (SELECT 1 FROM pg_catalog.pg_trigger t
               WHERE t.tgrelid = 'public.supplier_bank_verifications'::regclass

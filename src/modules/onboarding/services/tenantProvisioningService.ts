@@ -163,8 +163,7 @@ export async function provisionTenant(
     [input.ownerUserId, input.email, input.firstName, input.lastName],
   );
 
-  // Supplier bank verification is on by default for a new company (#1661, migration 1069), after the owner's users
-  // row (its audit_log row references it) and in this transaction.
+  // Supplier bank verification is on by default for a new company (#1661, migration 1069), in this transaction.
   await enableSupplierBankVerificationDefault(client, companyId, input.ownerUserId);
 
   // The first financial year (the one holding `now`), built from the company's
