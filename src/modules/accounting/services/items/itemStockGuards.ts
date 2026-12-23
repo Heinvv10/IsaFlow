@@ -109,6 +109,16 @@ export async function assertItemMergeKeepsStock(companyId: string, primaryId: st
 }
 
 /**
+ * The session's active company must be the company being written: row security lets a member READ every company of theirs, but lets a
+ * write touch only the active one, and skips the other rows of an UPDATE without an error. withAuth and the bearer pipeline set both from
+ * one value, so a difference is a fault in our code and never the user's: a plain Error, answered 500 and logged by the route.
+ */
+export async function assertActiveCompany(companyId: string, what: string): Promise<void> {
+  const row = ((await sql`SELECT app.current_company_id()::text AS active, app.current_company_id() IS NOT DISTINCT FROM ${companyId}::uuid AS same`) as DbRow[])[0]!;
+  if (row.same !== true) throw new Error(`The ${what} was stopped: the active company of the database session (${row.active ? String(row.active) : 'none'}) is not the company it writes (${companyId}). Nothing was changed`);
+}
+
+/**
  * After a merge has re-pointed the duplicate's rows and before the duplicate is deleted: refuses when a row of this company still names
  * it. Row security leaves a row its UPDATE policy does not allow out of an UPDATE without an error, so the merge would report success and
  * leave that row on a deleted item. A plain read, never FOR UPDATE: a locking read is filtered by that same policy and would hide exactly

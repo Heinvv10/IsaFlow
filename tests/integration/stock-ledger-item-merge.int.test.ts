@@ -1,23 +1,42 @@
 /**
  * An item merge does not succeed while a row still names the duplicate (Phase C1; docs/design/items-inventory-po-mcp.md), real PostgreSQL.
  * Row security leaves a row its UPDATE policy refuses out of an UPDATE without an error. Each case puts such a policy on one table, inside
- * a transaction that is rolled back, and merges as app_user. Fixture route: isaflow_schema_fixture (assertDisposable). Never skips.
+ * a transaction that is rolled back, and merges as app_user. Nor does it start in a session whose active company is another one. Fixture route: isaflow_schema_fixture (assertDisposable). Never skips.
  */
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { Pool } from 'pg';
 import { assertDisposable } from './mfa-impersonation-postgres.helpers';
-import { dropBillFixture, openRequest, seedBillFixture, type BillFixture } from './helpers/budgetBillFixture';
+import { callRoute, dropBillFixture, openRequest, seedBillFixture, type BillFixture } from './helpers/budgetBillFixture';
 import { dropGrnExtras, dropMaintExtras } from './helpers/grnHarness';
 import { dropStock, LINE_TABLES, seedLinesNaming, seedStockItem } from './helpers/stockWorld';
 import { mergeEntities } from '@/modules/accounting/services/core/duplicateMergeService';
+import { sql } from '@/lib/neon';
+// eslint-disable-next-line @typescript-eslint/ban-ts-comment
+// @ts-ignore -- pages/ is outside the src alias
+import mergeRoute from '../../pages/api/accounting/duplicates-merge';
+
+/** What the request's session has as its active company when the route calls the merge; undefined leaves what withAuth set. */
+let active: string | undefined;
+vi.mock('@/modules/accounting/services/core/duplicateMergeService', async (original) => {
+  const real = await original<{ mergeEntities: (...a: unknown[]) => Promise<unknown> }>();
+  return { ...real, mergeEntities: async (...a: unknown[]) => {
+    if (active !== undefined) await sql`SELECT set_config('app.current_company_id', ${active}, true)`;
+    return real.mergeEntities(...a);
+  } };
+});
 
 assertDisposable();
 const pool = new Pool({ connectionString: process.env.DATABASE_URL, max: 4 });
-let f: BillFixture;
+let f: BillFixture; let second: BillFixture; let foreign: BillFixture;
 
-beforeAll(async () => { f = await seedBillFixture(pool, 'item-merge'); }, 60_000);
+beforeAll(async () => {
+  [f, second, foreign] = [await seedBillFixture(pool, 'item-merge'), await seedBillFixture(pool, 'item-merge-2'), await seedBillFixture(pool, 'item-merge-3')];
+  await pool.query("INSERT INTO company_users (company_id, user_id, role) VALUES ($1, $2, 'owner')", [second.co, f.owner]);
+}, 60_000);
 afterAll(async () => {
   try {
+    await pool.query('DELETE FROM company_users WHERE company_id = $1 AND user_id = $2', [second.co, f.owner]);
+    await dropBillFixture(pool, second); await dropBillFixture(pool, foreign);
     for (const [lines, parent, key] of [['customer_invoice_items', 'customer_invoices', 'invoice_id'], ['customer_sales_order_items', 'customer_sales_orders', 'sales_order_id'],
       ['customer_quote_lines', 'customer_quotes', 'quote_id'], ['supplier_invoice_items', 'supplier_invoices', 'supplier_invoice_id']]) {
       await pool.query(`DELETE FROM ${lines} l USING ${parent} d WHERE d.id = l.${key} AND d.company_id = $1`, [f.co]);
@@ -77,4 +96,19 @@ describe('an item merge', () => {
       expect(await state(req, rows, duplicate)).toEqual({ named: TABLES.map(() => duplicate), deleted: false });
     } finally { await req.rollback(); }
   });
+
+  it.each([['none', () => ''], ['another company of the user', () => second.co], ['a company the user is no member of', () => foreign.co]])(
+    'through the route with an active company that is not the merged one (%s) is a 500 that names it, and changes nothing', async (_, company) => {
+      const { keep, duplicate, rows } = await pair();
+      active = company();
+      const r = await callRoute(mergeRoute, f, f.owner, '/api/accounting/duplicates-merge', { entityType: 'item', primaryId: keep, duplicateId: duplicate })
+        .finally(() => { active = undefined; });
+      expect(r.statusCode, JSON.stringify(r.body)).toBe(500);
+      const req = await openRequest(pool, f, f.owner);
+      try {
+        await req.client.query("SELECT set_config('app.current_company_id', $1, true)", [company()]);
+        expect(String((await merge(req, keep, duplicate)).err)).toContain(`the active company of the database session (${company() || 'none'}) is not the company it writes (${f.co})`);
+        expect(await state(req, rows, duplicate)).toEqual({ named: TABLES.map(() => duplicate), deleted: false });
+      } finally { await req.rollback(); }
+    });
 });

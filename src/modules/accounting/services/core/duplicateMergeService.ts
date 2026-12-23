@@ -10,7 +10,7 @@ import { sql, withSavepoint } from '@/lib/neon';
 import { SupplierMergeRefusal } from './supplierMergeRefusal';
 import { assertSupplierMergeMovesNoNotedBill, refuseIfMovedNotedBills } from './supplierMergeNotedBills';
 import { log } from '@/lib/logger';
-import { assertItemMergeKeepsStock, assertNothingNamesDuplicate, mergedItemGone } from '../items/itemStockGuards';
+import { assertActiveCompany, assertItemMergeKeepsStock, assertNothingNamesDuplicate, mergedItemGone } from '../items/itemStockGuards';
 import { mergeCustomers } from '../ar/customerMergeService';
 import type { RuleWriteGuard } from '../bank/bankRuleChangeControl';
 import { lockBatchesPayingSupplier, stampBatchesOfMovedPayments } from '../ap/supplierPaymentAuthors';
@@ -195,6 +195,7 @@ async function mergeSuppliers(
 // ── Item merge ────────────────────────────────────────────────────────────────
 
 async function mergeItems(companyId: string, primaryId: string, duplicateId: string): Promise<MergeResult> {
+  await assertActiveCompany(companyId, 'item merge');
   const check = await sql`
     SELECT id FROM items
     WHERE id IN (${primaryId}::UUID, ${duplicateId}::UUID)

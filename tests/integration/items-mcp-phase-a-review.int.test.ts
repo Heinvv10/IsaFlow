@@ -25,6 +25,7 @@ import { text } from './helpers/mcpBudgetFixture';
 import { mergeEntities } from '../../src/modules/accounting/services/core/duplicateMergeService';
 import { purgeExpiredDeletes } from '../../src/modules/accounting/services/core/softDeleteService';
 import { findConfigurationReferences } from '../../src/modules/accounting/services/gl/accountMergeReferences';
+import { als } from '../../src/lib/als';
 import { getStockValuation } from '../../src/modules/accounting/services/items/stockValuationService';
 import { WIPE_STEPS, deleteSql } from '../../scripts/lib/demoReseed/wipePlan';
 
@@ -197,6 +198,25 @@ describe('migration 1005 re-applies and repairs', () => {
   });
 });
 
+/** An item merge in a request transaction, as app_user; `role` null stays the owner, who alone sees a movement of no company. */
+const mergeItem = async (primary: string, duplicate: string, role: 'app_user' | null = 'app_user') => {
+  const [company, user] = [w.a.u.homeCompanyId, w.a.u.userId];
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    if (role) await client.query('SET LOCAL ROLE app_user');
+    await client.query(`SELECT set_config('request.jwt.claims', $1, true), set_config('app.current_company_id', $2, true)`, [JSON.stringify({ sub: user }), company]);
+    const result = await als.run({ client, userId: user, companyId: company, claims: { sub: user } } as never, () => mergeEntities(company, 'item', primary, duplicate, user, (async () => undefined) as never));
+    await client.query('COMMIT');
+    return result;
+  } catch (err) {
+    await client.query('ROLLBACK');
+    throw err;
+  } finally {
+    client.release();
+  }
+};
+
 describe('merge and purge', () => {
   it('mergeItems repoints item_id on every line table and on stock movements, scoped to the company', async () => {
     await upsert([{ code: 'M-P', description: 'primary' }, { code: 'M-D', description: 'duplicate' }]);
@@ -209,7 +229,7 @@ describe('merge and purge', () => {
     const product = String((await pool.query(`INSERT INTO products (company_id, code, name) VALUES ($1, 'IR-MP', 'IR-MP') RETURNING id`, [w.a.u.homeCompanyId])).rows[0].id);
     await pool.query(`INSERT INTO stock_movements (product_id, item_id, movement_type, quantity) VALUES ($1, $2, 'purchase', 1)`, [product, d]);
 
-    const result = await mergeEntities(w.a.u.homeCompanyId, 'item', p, d, w.a.u.userId);
+    const result = await mergeItem(p, d);
     expect(result.reassignedTransactions).toBe(5);
     for (const [table, fkCol, id] of [['customer_invoice_items', 'invoice_id', inv], ['supplier_invoice_items', 'supplier_invoice_id', bill],
       ['customer_quote_lines', 'quote_id', quote], ['po_items', 'purchase_order_id', poId]] as const) {
@@ -227,7 +247,7 @@ describe('merge and purge', () => {
       `INSERT INTO stock_movements (product_id, item_id, movement_type, quantity) VALUES ($1, $2, 'purchase', 1) RETURNING id`, [orphan, d])).rows[0].id);
     expect((await pool.query('SELECT company_id FROM stock_movements WHERE id = $1', [row])).rows[0].company_id).toBeNull();
 
-    const result = await mergeEntities(w.a.u.homeCompanyId, 'item', p, d, w.a.u.userId);
+    const result = await mergeItem(p, d, null);
     expect(result.reassignedTransactions).toBe(1);
     expect((await pool.query('SELECT item_id FROM stock_movements WHERE id = $1', [row])).rows).toEqual([{ item_id: p }]);
 
@@ -531,7 +551,7 @@ describe('round 2 breaker: VAT on resent lines, merged refs, header-FK trigger, 
   it('a merge gives the duplicate\'s external ref to a primary that has none, so a re-sync of that ref matches the primary', async () => {
     await upsert([{ code: 'R2-P', description: 'primary' }, { code: 'R2-D', description: 'dup', external_system: 'sage', external_ref: 'SAGE-R2-D' }]);
     const [p, d] = [await idOf('R2-P'), await idOf('R2-D')];
-    await mergeEntities(w.a.u.homeCompanyId, 'item', p, d, w.a.u.userId);
+    await mergeItem(p, d);
     expect((await pool.query('SELECT external_system, external_ref FROM items WHERE id = $1', [p])).rows).toEqual([{ external_system: 'sage', external_ref: 'SAGE-R2-D' }]);
     expect((await pool.query('SELECT external_ref FROM items WHERE id = $1', [d])).rows).toEqual([{ external_ref: null }]);
     const again = await A.ok('bulk_upsert_items', { items: [{ code: 'R2-P', description: 'primary again', external_system: 'sage', external_ref: 'SAGE-R2-D' }] });
@@ -541,7 +561,7 @@ describe('round 2 breaker: VAT on resent lines, merged refs, header-FK trigger, 
   it('a primary with its own ref keeps it; the duplicate\'s is cleared and noted, and no longer blocks a new item with that ref', async () => {
     await upsert([{ code: 'R2-P2', description: 'primary', external_system: 'sage', external_ref: 'SAGE-P2' }, { code: 'R2-D2', description: 'dup', external_system: 'sage', external_ref: 'SAGE-D2' }]);
     const [p, d] = [await idOf('R2-P2'), await idOf('R2-D2')];
-    await mergeEntities(w.a.u.homeCompanyId, 'item', p, d, w.a.u.userId);
+    await mergeItem(p, d);
     expect((await pool.query('SELECT external_ref FROM items WHERE id = $1', [p])).rows).toEqual([{ external_ref: 'SAGE-P2' }]);
     const dup = (await pool.query('SELECT external_ref, notes FROM items WHERE id = $1', [d])).rows[0];
     expect(dup.external_ref).toBeNull();
