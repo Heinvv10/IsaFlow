@@ -5,10 +5,12 @@
  * "R 1 234,56" -> "1234.56"; "1,234.50" -> "1234.50"; "1,234" -> "1234"; "12,5" -> "12.5". Anything else is left for the caller to refuse.
  * A thousands group never starts with 0, so the comma in "0,500" is a decimal one: "0.500". Below 1, zeros past `decimals`
  * are dropped ("0.500" -> "0.50" at 2); "1.500" is not touched, because its dot could be a thousands separator.
+ * With both separators the same holds: "0,500.00" reads as "0,500", and "0.500,25" has no reading, so it is left to be refused.
  */
 export function normaliseAmountText(raw: string, decimals = 2): string {
   let t = raw.replace(/[Rr]/g, '').replace(/[\s  ]/g, '');
   if (t.includes(',') && t.includes('.')) {
+    if (t.startsWith('0')) return /^\d+[.,]\d{3}[.,]0+$/.test(t) ? normaliseAmountText(t.replace(/[.,]0+$/, ''), decimals) : t;
     const decimalIsComma = t.lastIndexOf(',') > t.lastIndexOf('.');
     t = decimalIsComma ? t.replace(/\./g, '').replace(',', '.') : t.replace(/,/g, '');
   } else if (t.includes(',')) {
