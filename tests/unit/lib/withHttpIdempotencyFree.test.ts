@@ -1,15 +1,17 @@
 // Freeing a claim must never take the place of the handler's answer or error, whatever makes the DELETE fail.
 import type { NextApiRequest, NextApiResponse } from 'next';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-const db = vi.hoisted(() => ({ freeError: null as unknown }));
+const db = vi.hoisted(() => ({ freeError: null as unknown, wait: null as Promise<void> | null, noClaim: false }));
 vi.mock('@/lib/neon', () => ({
   sql: async (strings: TemplateStringsArray) => {
     const text = strings.join('?');
     if (text.includes('pg_settings')) return [{ prev: 0 }];
     if (text.includes('INSERT INTO http_idempotency_keys')) return [{ id: 'claim' }];
-    if (text.includes('WHERE id = ?::UUID AND company_id') && text.startsWith('DELETE')) throw db.freeError;
-    return [];
+    if (!text.includes('WHERE id = ?::UUID AND company_id')) return []; // else: the claim's own UPDATE or DELETE
+    await db.wait;
+    if (text.startsWith('DELETE') && db.freeError) throw db.freeError;
+    return db.noClaim ? [] : [{ id: 'claim' }];
   },
 }));
 
@@ -56,5 +58,36 @@ describe('a claim that cannot be freed', () => {
     const thrown = new Error('from the handler');
     await expect(call(() => { throw thrown; }).done).rejects.toBe(thrown);
     expect(warn).toHaveBeenCalledWith('Idempotency claim not freed', { error: db.freeError, route: 'unit' }, 'idempotency');
+  });
+});
+
+describe('the request waits for its claim', () => {
+  beforeEach(() => { db.freeError = null; });
+  afterEach(() => { db.wait = null; db.noClaim = false; });
+
+  async function settlesOnlyAfterTheClaim(handler: Parameters<typeof call>[0]) {
+    let release!: () => void;
+    db.wait = new Promise<void>((resolve) => { release = resolve; });
+    let settled = false;
+    const done = call(handler).done.finally(() => { settled = true; });
+    done.catch(() => {});
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(settled).toBe(false);
+    release();
+    return done;
+  }
+
+  it.each([['stored', 201], ['freed', 409]])('until it is %s', async (_how, status) => {
+    await settlesOnlyAfterTheClaim((_req, res) => res.status(status).json({ answer: status }));
+  });
+
+  it('until it is freed, when the handler threw', async () => {
+    const thrown = new Error('from the handler');
+    await expect(settlesOnlyAfterTheClaim(() => { throw thrown; })).rejects.toBe(thrown);
+  });
+
+  it('fails when there is no claim left to store the answer on', async () => {
+    db.noClaim = true;
+    await expect(call((_req, res) => res.status(201).json({ made: true })).done).rejects.toThrow('Idempotency claim gone');
   });
 });
