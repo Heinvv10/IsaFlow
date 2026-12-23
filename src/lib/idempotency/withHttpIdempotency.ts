@@ -11,7 +11,8 @@
  * (company_id, route, key) in its own transaction:
  *   - claimed: the handler runs. A 2xx answer is stored on the claim; any other answer, returned OR thrown, frees the
  *     claim (a refusal is not a result to replay: the person fixes the form and resends); a 5xx rolls the request
- *     back, claim included.
+ *     back, claim included. Freeing never changes what was answered or thrown: a SQL error the handler already dealt
+ *     with leaves the transaction aborted, so the DELETE is refused and the rollback takes the claim instead.
  *   - already there: the first request's committed answer comes back verbatim (same status, same body), no handler
  *     run, no second journal. The same key on a different body, or from a different user, is refused 422.
  * Two requests racing on one key: the second INSERT waits on the unique index until the first commits (then replays
@@ -133,15 +134,21 @@ export function withHttpIdempotency<Req extends NextApiRequest>(route: string, h
       answered = { status: res.statusCode, body };
       return send(body);
     };
-    const free = () => sql`DELETE FROM http_idempotency_keys WHERE id = ${claimed}::UUID AND company_id = ${companyId}::UUID`;
+    // Never throws: the handler's answer or error is what the client must get. 25P02: an earlier statement aborted
+    // the transaction, which rolls back and takes the claim with it. Any other failure is logged; the claim then goes
+    // with the rollback too, or, should it commit without an answer, the same user's resend reclaims it (above).
+    const free = async () => {
+      try {
+        await sql`DELETE FROM http_idempotency_keys WHERE id = ${claimed}::UUID AND company_id = ${companyId}::UUID`;
+      } catch (freeErr) {
+        if ((freeErr as { code?: unknown }).code !== '25P02') log.warn('Idempotency claim not freed', { error: freeErr, route }, 'idempotency');
+      }
+    };
     try {
       await handler(req, res);
     } catch (err) {
       // Mapped below 500 by withErrorHandler (a 409, say) the request would COMMIT the claim with no answer.
-      try { await free(); } catch (freeErr) {
-        // 25P02: the handler's own SQL error aborted the transaction; it rolls back, claim included. Nothing to say.
-        if ((freeErr as { code?: unknown }).code !== '25P02') log.warn('Idempotency claim not freed after a handler error', { error: freeErr, route }, 'idempotency');
-      }
+      await free();
       throw err;
     }
 
