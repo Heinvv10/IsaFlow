@@ -159,10 +159,9 @@ describe('credit note MCP tools — real round trip', () => {
 
   it('supplier note: create -> approve -> cancel, stamping the ledger', async (t) => {
     if (!ready) t.skip();
+    const [expense] = (await sql`SELECT id FROM gl_accounts WHERE company_id = ${COMPANY}::UUID AND account_code = '6000'`) as { id: string }[];
     const created = J(await inTx(() => createCreditNoteTool.handler(
-      { type: 'supplier', supplier_id: supplier, gl_account_id: String(((await sql`
-      SELECT id FROM gl_accounts WHERE company_id = ${COMPANY}::UUID AND account_code = '6000'`) as { id: string }[])[0]!.id),
-    credit_date: '2026-06-30', subtotal: 200, idempotency_key: 'k1' }, ctx())));
+      { type: 'supplier', supplier_id: supplier, gl_account_id: expense!.id, credit_date: '2026-06-30', subtotal: 200, idempotency_key: 'k1' }, ctx())));
     expect(created.status).toBe('draft');
     expect(created.total_amount).toBeCloseTo(230, 2);
 

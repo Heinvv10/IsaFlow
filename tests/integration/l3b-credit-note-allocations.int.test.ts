@@ -26,6 +26,7 @@ import { als } from '@/lib/als';
 import { sql, getPoolForTests } from '@/lib/neon';
 import { postSupplierInvoiceToGL } from '@/modules/accounting/services/ap/supplierInvoiceWorkflowService';
 import { approveCreditNote } from '@/modules/accounting/services/ar/creditNoteApproveService';
+import { applyCreditNoteToDocument } from '@/modules/accounting/services/shared/creditNoteDocumentApply';
 import { cancelCreditNote } from '@/modules/accounting/services/ar/creditNoteCancelService';
 import { reconcileSubledger } from '@/modules/accounting/services/reconciliation/subledgerReconciliationService';
 
@@ -136,14 +137,15 @@ describeIfDb('L3b — a credit note relieves the documents its allocation rows n
     supplierCancel = await supplier('cancel');
     supplierUnlinked = await supplier('unlinked');
 
-    // ── ONE NOTE, TWO BILLS. The note names the first and is worth both, so
-    // the FIFO walk carries its remainder to the second. Before the fix the
+    // ── ONE NOTE, TWO BILLS. The note names the first and is worth both; approval
+    // applies it to that one only, and its remainder is then applied to the second. Before the fix the
     // whole 2,300 was charged to the linked bill and the walked one was
     // reported as absent from the control account.
     splitLinked = await bill('-SPLIT-A', supplierSplit, DOC_DATE);
     splitWalked = await bill('-SPLIT-B', supplierSplit, LATER_DATE);
     splitNote = await note('-SPLIT-CN', supplierSplit, splitLinked, GROSS * 2);
     await inTx(() => approveCreditNote(COMPANY, splitNote, USER));
+    await inTx(() => applyCreditNoteToDocument(COMPANY, { creditNoteId: splitNote, invoiceId: splitWalked }, USER));
 
     // ── NO LINK AT ALL, settled by the walk alone. This is the shape that
     // does not cancel itself out: the old read attributed the note to the one
@@ -196,7 +198,7 @@ describeIfDb('L3b — a credit note relieves the documents its allocation rows n
     await sql`DELETE FROM companies WHERE id = ${COMPANY}::UUID`;
   }, 120000);
 
-  it('the FIFO approval really did split the note over both bills', async () => {
+  it('the note really is split over both bills', async () => {
     // The premise of the case below, asserted rather than assumed: without
     // these rows the reconciler would be reading a shape the fixture never
     // built, and the test would pass for the wrong reason.

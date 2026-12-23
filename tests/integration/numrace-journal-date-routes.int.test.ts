@@ -77,7 +77,9 @@ describeIfDb('ledger-date window: stored-date posting routes answer 400 with not
 
   it('G1: a supplier credit note dated 2205-01-01, PATCH post: 400, still draft, no journal', async () => {
     const created = await callRoute(c.fx, token, supplierCreditNotes, {
-      supplierId: c.fx.supplierId, creditDate: '2205-01-01', description: 'NRJR G1', submitAction: 'draft',
+      supplierId: c.fx.supplierId, glAccountId: ((await sql`
+        SELECT id FROM gl_accounts WHERE company_id = ${c.fx.companyId}::UUID AND account_subtype = 'default_expense'`) as { id: string }[])[0]!.id,
+      creditDate: '2205-01-01', description: 'NRJR G1', submitAction: 'draft',
       lineItems: [{ description: 'x', quantity: 1, unitPrice: 100, vatType: 'standard' }],
     });
     const id = String((created.body as { data?: { id?: string } }).data?.id ?? '');

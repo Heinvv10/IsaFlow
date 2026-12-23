@@ -19,7 +19,8 @@ import { isDisposableDb } from '../helpers/assertDisposableDb';
 import { billState, dropFixture, dropFixtureMember, inTx, seedBill, seedFixture, seedFixtureMember, seedSupplier, type Fixture } from './helpers/l1FifoFixture';
 
 // The route's handler itself, inside this file's own request transaction.
-vi.mock('@/lib/auth', async (orig) => ({ ...(await orig<object>()), withAuth: (fn: unknown) => fn }));
+vi.mock('@/lib/auth', async (orig) => ({ ...(await orig<object>()), withAuth: (fn: unknown) => fn, withWriteAccess: (fn: unknown) => fn }));
+vi.mock('@/lib/auth/withCsrf', () => ({ withCsrf: (fn: unknown) => fn }));
 
 const describeIfDisposable = isDisposableDb() ? describe : describe.skip;
 type Row = Record<string, unknown>;
@@ -38,7 +39,7 @@ async function bill(supplierId: string, amount: number, date = '2026-06-01'): Pr
   return created.id;
 }
 const input = (supplierId: string, billId: string | undefined, subtotal: number) => ({
-  type: 'supplier' as const, supplierId, supplierInvoiceId: billId, creditDate: '2026-06-10', subtotal,
+  type: 'supplier' as const, supplierId, supplierInvoiceId: billId, creditDate: '2026-06-10', subtotal, taxRate: 0,
   ...(billId ? {} : { glAccountId: expenseId }),
 });
 const notesOf = async (supplierId: string): Promise<number> => Number(((await sql`
@@ -116,7 +117,11 @@ describeIfDisposable('supplier credit note: the chosen bill, or what was shown',
 
   it.each([
     ['reverse-charge', /reverse-charge/i, async (id: string) => { await sql`UPDATE supplier_invoices SET is_drc = true WHERE id = ${id}::UUID`; }],
-    ['foreign-currency', /currency/i, async (id: string) => { await sql`UPDATE supplier_invoices SET currency_code = 'USD' WHERE id = ${id}::UUID`; }],
+    ['foreign-currency', /currency/i, async (id: string) => {
+      // The bill predates the currency switch being off.
+      await sql`UPDATE companies SET fx_documents_enabled = true WHERE id = ${fx.companyId}::UUID`;
+      await sql`UPDATE supplier_invoices SET currency_code = 'USD' WHERE id = ${id}::UUID`;
+    }],
   ])('refuses a %s bill at create, and a draft made before at post', async (kind, sentence, change) => {
     const s = await seedSupplier(fx, kind);
     const named = await bill(s, 100);

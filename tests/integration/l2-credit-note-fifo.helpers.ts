@@ -9,6 +9,8 @@
 import { Pool, type PoolClient } from 'pg';
 import { randomUUID } from 'crypto';
 import { als } from '@/lib/als';
+import { createJournalEntry, postJournalEntry } from '@/modules/accounting/services/gl/journalEntryService';
+import { sql } from '@/lib/neon';
 
 export interface Fixture {
   pool: Pool;
@@ -120,6 +122,19 @@ export async function makeBill(
      VALUES($1,$2,$3,$4,$5,$5,0,'approved',$6,$7)`,
     [id, f.company, number, f.supplier, total, f.user, invoiceDate]);
   return id;
+}
+
+/** The journal of a bill a note names: DR expense, CR payable. */
+export async function postBillJournal(f: Fixture, billId: string, total: number): Promise<void> {
+  const account = async (subtype: string): Promise<string> => String((await f.pool.query(
+    'SELECT id FROM gl_accounts WHERE company_id = $1 AND account_subtype = $2', [f.company, subtype])).rows[0].id);
+  const lines = [{ glAccountId: await account('default_expense'), debit: total, credit: 0 },
+    { glAccountId: await account('payable'), debit: 0, credit: total }];
+  await f.inTx(async () => {
+    const je = await createJournalEntry(f.company, { entryDate: '2026-03-01', description: 'Bill', source: 'manual', lines }, f.user);
+    await postJournalEntry(f.company, je.id, f.user);
+    await sql`UPDATE supplier_invoices SET gl_journal_entry_id = ${je.id}::UUID WHERE id = ${billId}::UUID AND company_id = ${f.company}::UUID`;
+  });
 }
 
 /** A posted customer invoice, open for the full amount. */

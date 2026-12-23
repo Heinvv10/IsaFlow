@@ -192,6 +192,7 @@ describe('createCreditNote — supplier credit notes reach the table with their 
       {
         type: 'supplier',
         supplierId: supplierA,
+        glAccountId: expenseA,
         creditDate: '2026-04-15',
         reason: 'supplier uuid regression',
         subtotal: 200,

@@ -9,7 +9,7 @@
  */
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import {
-  setupFixture, makeBill, makeInvoice, makeDraftNote, makeApprovedNote,
+  setupFixture, makeBill, postBillJournal, makeInvoice, makeDraftNote, makeApprovedNote,
   billState, invoiceState, noteState, type Fixture,
 } from './l2-credit-note-fifo.helpers';
 import { als } from '@/lib/als';
@@ -32,6 +32,7 @@ describeIfDb('L2 credit-note FIFO application', () => {
 
   it('8a — applies a LINKED note to its own bill, capped at that bill\'s balance', async () => {
     const bill = await makeBill(f, 'L2-8A-1', 400, '2026-03-01');
+    await postBillJournal(f, bill, 400);
     const note = await makeDraftNote(f, {
       type: 'supplier', number: 'L2-8A-CN', total: 1000, creditDate: '2026-03-05',
       linkedInvoiceId: bill,
@@ -144,6 +145,7 @@ describeIfDb('L2 credit-note FIFO application', () => {
 
   it('auto_apply "none" leaves a LINKED note on account too — not even its own bill (CN-2026-00563)', async () => {
     const bill = await makeBill(f, 'L2-NONE-LINKED-1', 400, '2026-09-10');
+    await postBillJournal(f, bill, 400);
     const note = await makeDraftNote(f, {
       type: 'supplier', number: 'L2-NONE-LINKED-CN', total: 100, creditDate: '2026-09-11',
       linkedInvoiceId: bill,

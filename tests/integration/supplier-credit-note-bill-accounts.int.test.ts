@@ -118,15 +118,10 @@ describeIfDisposable('supplier credit notes reverse the bill\'s own accounts (89
     expect((await noteJournal(n3))['6000']).toBeUndefined();
   });
 
-  it('a bill with no journal (pre-coding) falls back to the note\'s account, then to default_expense', async () => {
+  it('a bill with no journal is refused: there is nothing for the note to reverse', async () => {
     const s = await seedSupplier(fx, 'no-journal');
     const b = await seedBill(fx, { number: `NJ${++seq}`, date: '2026-06-01', total: 2300, supplierId: s });
-    const withAccount = await draft(s, b, 100, { glAccountId: acct.own! });
-    await approve(withAccount);
-    expect(await noteJournal(withAccount)).toMatchObject({ '5030': 100 });
-    const without = await draft(s, b, 100);
-    await approve(without);
-    expect(await noteJournal(without)).toMatchObject({ '6000': 100 });
+    await expect(draft(s, b, 100, { glAccountId: acct.own! })).rejects.toThrow(/no posted journal/);
   });
 
   it('an unlinked note posts on its own account with its header CC1', async () => {
