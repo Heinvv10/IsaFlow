@@ -15,8 +15,9 @@
  *     with leaves the transaction aborted, so the DELETE is refused and the rollback takes the claim instead.
  *     If storing the answer fails, or finds no claim to carry it, the request fails and rolls back: the answer
  *     `withAuth` is holding until COMMIT is dropped, so the error answer is the one that goes out.
- *   - already there: the first request's committed answer comes back verbatim (same status, same body), no handler
- *     run, no second journal. The same key on a different body, or from a different user, is refused 422.
+ *   - already there: the first request's committed answer comes back verbatim (same status, same body) with
+ *     `Idempotent-Replayed: true`, no handler run, no second journal. The same key on a different body, or from a
+ *     different user, is refused 422.
  * Two requests racing on one key: the second INSERT waits on the unique index until the first commits (then replays
  * it) or rolls back (then it claims and runs). The wait is bounded at 5 s (503 + Retry-After), and the bound is put
  * back to the caller's own setting once the claim is decided, so the handler's waits are not changed by it.
@@ -123,6 +124,7 @@ export function withHttpIdempotency<Req extends NextApiRequest>(route: string, h
           + 'Reload the page to see the result.');
       } else {
         await sql`SELECT set_config('lock_timeout', ${`${prev}ms`}, true)`;
+        res.setHeader('Idempotent-Replayed', 'true'); // a page can then say "already saved", not "saved"
         return void res.status(first.status_code).json(first.response_body);
       }
       if (claimed === null) {
