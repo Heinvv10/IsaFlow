@@ -5,15 +5,16 @@
  */
 
 import { chromium, Browser, BrowserContext, Page } from 'playwright';
-import { assertDevOrCiBaseUrl, assertDevServer } from '../tests/e2e/helpers/devTarget';
+import { assertDevOrCiBaseUrl, assertDevServer, devOnlyBrowserArgs } from '../tests/e2e/helpers/devTarget';
 
 const BASE = assertDevOrCiBaseUrl('http://localhost:3200');
 /**
  * Admin pages are opened on the admin host name, which the browser maps onto BASE (ADMIN_LAUNCH_ARGS). On localhost the
- * middleware redirects /admin/* to NEXT_PUBLIC_ADMIN_URL, by default the real https://admin.isaflow.co.za.
+ * middleware redirects /admin/* to NEXT_PUBLIC_ADMIN_URL, by default the real https://admin.isaflow.co.za. The browser can
+ * connect to nothing but BASE.
  */
 const ADMIN_HOST = 'http://admin.isaflow.co.za';
-const ADMIN_LAUNCH_ARGS = [`--host-resolver-rules=MAP admin.isaflow.co.za ${new URL(BASE).host}`];
+const ADMIN_LAUNCH_ARGS = devOnlyBrowserArgs(BASE, new URL(ADMIN_HOST).hostname);
 const EMAIL = 'admin@isaflow.co.za';
 const PASS = process.env.ADMIN_PASSWORD;
 if (!PASS) { console.error('ADMIN_PASSWORD env var is required (hardcoded default removed for security)'); process.exit(1); }
@@ -84,17 +85,17 @@ async function login(page: Page): Promise<boolean> {
   }
 }
 
-/** Ends the run, past every test's catch, when a page is on another server than the one assertDevServer asked. */
+/** Ends the run, past every test's catch, when the browser asks for another server than the one assertDevServer asked. */
 function stopUnlessOnDevServer(url: string): void {
   if (!/^https?:/i.test(url)) return; // about:blank, or Chromium's own page for a failed load
   if ([new URL(BASE).origin, ADMIN_HOST].includes(new URL(url).origin)) return;
-  console.error(`ABORTED: the browser left the verified dev server ${BASE} for ${new URL(url).origin}`);
+  console.error(`ABORTED: the browser asked for ${new URL(url).origin}, not the verified dev server ${BASE} (nothing was sent)`);
   process.exit(1);
 }
 
 /** Navigate and return { url, bodyText, is404, hasError } */
-async function safeNav(page: Page, path: string, origin: string = BASE): Promise<{ url: string; bodyText: string; is404: boolean; hasAppError: boolean }> {
-  await page.goto(`${origin}${path}`, { waitUntil: 'networkidle', timeout: 20000 });
+async function safeNav(page: Page, path: string, onAdminHost = false): Promise<{ url: string; bodyText: string; is404: boolean; hasAppError: boolean }> {
+  await page.goto(`${onAdminHost ? ADMIN_HOST : BASE}${path}`, { waitUntil: 'networkidle', timeout: 20000 });
   await page.waitForTimeout(2000);
   const url = page.url();
   stopUnlessOnDevServer(url);
@@ -333,7 +334,7 @@ async function testAdminCompanies(page: Page) {
     // The login's cookies belong to localhost; the mapped admin host needs its own copy.
     const session = await page.context().cookies(BASE);
     await page.context().addCookies(session.map((c) => ({ ...c, domain: new URL(ADMIN_HOST).hostname, secure: false })));
-    const { url, bodyText, is404, hasAppError } = await safeNav(page, '/companies', ADMIN_HOST);
+    const { url, bodyText, is404, hasAppError } = await safeNav(page, '/companies', true);
     if (url.includes('/login')) {
       record(F, 'Navigate to /admin/companies', 'Page loads', 'Redirected to login (auth issue)', 'FAIL', 'Admin route rejects auth');
       return;
@@ -410,11 +411,8 @@ function printReport(consoleErrors: string[]) {
     ignoreHTTPSErrors: true,
     bypassCSP: true,
   });
-  // Every navigation, a click's or a popup's too, not only safeNav's.
-  context.on('page', (opened) => {
-    stopUnlessOnDevServer(opened.url());
-    opened.on('framenavigated', (frame) => { if (frame === opened.mainFrame()) stopUnlessOnDevServer(frame.url()); });
-  });
+  // Every request of every page, popups and redirect hops included. ADMIN_LAUNCH_ARGS has already refused the connection.
+  context.on('request', (request) => stopUnlessOnDevServer(request.url()));
   const page = await context.newPage();
 
   const consoleErrors: string[] = [];

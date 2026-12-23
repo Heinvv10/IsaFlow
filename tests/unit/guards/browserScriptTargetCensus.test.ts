@@ -6,8 +6,8 @@
  * the uptime probe, so a search of every script for the host name would refuse those. A JS/TS file uses a browser when it
  * imports Playwright or Puppeteer, and is read as syntax, so comments do not count. Files are read, never run.
  *
- * Named limits: a guarded script that then navigates to an address it assembles from pieces or takes from another
- * variable, a saved state changed after it was judged (its file or its object), a browser started as a child process of a JS/TS file, and scripts that call production without a browser.
+ * Named limits: what follows the guarded address in `${BASE}${path}`, a navigation that is not a direct call (an alias of
+ * `goto`, `location` set in the page, a clicked link), a saved state changed after it was judged (its file or its object), a browser started as a child process of a JS/TS file, and scripts that call production without a browser.
  */
 import { execFileSync } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
@@ -80,6 +80,90 @@ function bind(src: string): { file: ts.SourceFile; checker: ts.TypeChecker } {
   return { file, checker: program.getTypeChecker() };
 }
 
+const ADMIN_HOST = 'http://admin.isaflow.co.za';
+const REQUEST_CALL = /^(?:get|post|put|patch|delete|head|fetch)$/;
+interface TargetOptions {
+  /** The browser maps the admin host onto the guarded server (MAPS_ADMIN_HOST). */
+  mapsAdminHost?: boolean;
+  /** Whether the `name` this file imports from its own module `from` is a guarded address there. */
+  imported?: (from: string, name: string) => boolean;
+}
+
+/** Judges expressions of one file: is this address the guarded constant, that constant with a path, or a relative path? */
+function targetJudge(src: string, options: TargetOptions): { file: ts.SourceFile; declared: (n: ts.Node) => ts.Declaration | undefined; guarded: (e: ts.Expression) => boolean } {
+  const { file, checker } = bind(src);
+  const guard = importsFromGuard(file);
+  const declared = (n: ts.Node): ts.Declaration | undefined => {
+    const symbol = ts.isShorthandPropertyAssignment(n.parent) ? checker.getShorthandAssignmentValueSymbol(n.parent) : checker.getSymbolAtLocation(n);
+    return symbol?.declarations?.[0];
+  };
+  const fixed = (text: string): boolean => /^\/(?![/\\])/.test(text) || (!!options.mapsAdminHost && text === ADMIN_HOST);
+  const guarded = (e: ts.Expression): boolean => {
+    if (ts.isParenthesizedExpression(e) || ts.isAsExpression(e) || ts.isNonNullExpression(e)) return guarded(e.expression);
+    if (ts.isStringLiteralLike(e)) return fixed(e.text);
+    if (ts.isConditionalExpression(e)) return guarded(e.whenTrue) && guarded(e.whenFalse);
+    if (ts.isBinaryExpression(e)) return e.operatorToken.kind === ts.SyntaxKind.PlusToken && guarded(e.left);
+    if (ts.isTemplateExpression(e)) {
+      // `/${x}` can become `//host`, and `${BASE}.host` is another host.
+      if (e.head.text) return /^\/[^/\\]/.test(e.head.text);
+      const [first] = e.templateSpans;
+      return !!first && guarded(first.expression) && /^(?:$|[/?#])/.test(first.literal.text);
+    }
+    if (ts.isCallExpression(e)) {
+      const from = ts.isIdentifier(e.expression) ? declared(e.expression) : undefined;
+      return !!from && ts.isImportSpecifier(from) && guard.has(from.name.text) && /^(?:assertDevOrCiBaseUrl|devBaseUrl)$/.test(from.name.text);
+    }
+    if (!ts.isIdentifier(e)) return false;
+    const d = declared(e);
+    if (d && ts.isImportSpecifier(d)) {
+      const from = d.parent.parent.parent.moduleSpecifier as ts.StringLiteral;
+      return !!options.imported?.(from.text, (d.propertyName ?? d.name).text);
+    }
+    return !!d && ts.isVariableDeclaration(d) && (ts.getCombinedNodeFlags(d) & ts.NodeFlags.Const) !== 0 && !!d.initializer && ts.isIdentifier(d.name) && guarded(d.initializer);
+  };
+  return { file, declared, guarded };
+}
+
+/** Whether the file exports a top-level constant `name` that is a guarded address. */
+export function exportsGuardedTarget(src: string, name: string): boolean {
+  const { file, guarded } = targetJudge(src, {});
+  return file.statements.some((s) => ts.isVariableStatement(s) && (s.declarationList.flags & ts.NodeFlags.Const) !== 0
+    && !!s.modifiers?.some((m) => m.kind === ts.SyntaxKind.ExportKeyword)
+    && s.declarationList.declarations.some((d) => d.name.getText() === name && !!d.initializer && guarded(d.initializer)));
+}
+
+/**
+ * Every address the script opens or requests that is not the guarded constant (or a path on it): the argument of any
+ * `.goto()`, of `fetch()`, of a verb on a Playwright request context, and every `baseURL` option, which moves relative
+ * paths. Anything the rule cannot follow (a parameter, a `let`, process.env) is refused.
+ */
+export function unguardedTargets(src: string, options: TargetOptions = {}): string[] {
+  const { file, declared, guarded } = targetJudge(src, options);
+  /** `request`, `x.request`, `await x.request.newContext()`, or a constant that holds one. */
+  const isRequestContext = (e: ts.Expression): boolean => {
+    if (ts.isAwaitExpression(e) || ts.isParenthesizedExpression(e)) return isRequestContext(e.expression);
+    if (ts.isPropertyAccessExpression(e)) return e.name.text === 'request';
+    if (ts.isCallExpression(e)) return ts.isPropertyAccessExpression(e.expression) && e.expression.name.text === 'newContext' && isRequestContext(e.expression.expression);
+    if (!ts.isIdentifier(e)) return false;
+    const d = declared(e);
+    return e.text === 'request' || (!!d && ts.isVariableDeclaration(d) && !!d.initializer && isRequestContext(d.initializer));
+  };
+  return nodes(file).flatMap((n) => {
+    if (ts.isPropertyAssignment(n) || ts.isShorthandPropertyAssignment(n)) {
+      if (!(ts.isIdentifier(n.name) || ts.isStringLiteralLike(n.name)) || n.name.text !== 'baseURL') return [];
+      return guarded(ts.isPropertyAssignment(n) ? n.initializer : n.name) ? [] : [n.getText()];
+    }
+    if (!ts.isCallExpression(n)) return [];
+    const called = n.expression;
+    const method = ts.isPropertyAccessExpression(called) ? called.name.text
+      : ts.isElementAccessExpression(called) && ts.isStringLiteralLike(called.argumentExpression) ? called.argumentExpression.text : '';
+    const opens = ts.isIdentifier(called) ? called.text === 'fetch'
+      : method === 'goto' || (REQUEST_CALL.test(method) && isRequestContext((called as ts.PropertyAccessExpression | ts.ElementAccessExpression).expression));
+    const [target] = n.arguments;
+    return opens && !(target && guarded(target)) ? [n.getText()] : [];
+  });
+}
+
 /**
  * A script that restores a saved session must have the guard judge it: its cookies can belong to production. Each restore
  * needs its own `assertDevStorageState(<the same state>);` statement, earlier in a block that encloses the restore, so it
@@ -138,7 +222,7 @@ export function productionTargets(src: string): string[] {
     if (!ts.isStringLiteralLike(n) && !ts.isTemplateHead(n) && !ts.isTemplateMiddleOrTemplateTail(n)) return [];
     if (PRODUCTION_HOST.test(n.text)) return [n.text];
     const settled = ts.isStringLiteralLike(n) || (ts.isTemplateHead(n) && /^https?:\/\/(?:[^/?#]+[/?#]|[^/?#]+:\d{4,}$)/i.test(n.text));
-    if (!settled || !/^https?:\/\/(?:localhost|127\.0\.0\.1)(?![\w.-])/i.test(n.text)) return [];
+    if (!settled || !/^https?:\/\/(?:localhost|127\.0\.0\.1|0\.0\.0\.0|\[::1\])(?![\w.-])/i.test(n.text)) return [];
     try { assertDevOrCiBaseUrl(n.text); return []; } catch { return [n.text]; }
   });
 }
@@ -181,7 +265,7 @@ const EXTERNAL: Record<string, RegExp> = {
 /** Map the admin host name onto the guarded dev server (ADMIN_LAUNCH_ARGS), so the name never reaches production. */
 const MAPS_ADMIN_HOST: Record<string, string> = {
   'scripts/acceptance/entity-onboarding-admin.ts': '[`--host-resolver-rules=MAP admin.isaflow.co.za ${BASE_URL.hostname}:${BASE_URL.port',
-  'scripts/qa-new-features-3200.ts': '[`--host-resolver-rules=MAP admin.isaflow.co.za ${new URL(BASE).host}`]',
+  'scripts/qa-new-features-3200.ts': 'devOnlyBrowserArgs(BASE, new URL(ADMIN_HOST).hostname)',
 };
 
 const all = scriptFiles();
@@ -202,6 +286,14 @@ describe('browser script target census', () => {
 
   it.each(launchers.filter((f) => !EXTERNAL[f]))('%s takes its target through the dev-target guard', (f) => {
     expect(takesGuardedTarget(read(f)), `${f}: const BASE_URL = assertDevOrCiBaseUrl(...) from tests/e2e/helpers/devTarget`).toBe(true);
+  });
+
+  it.each(browserFiles.filter((f) => !EXTERNAL[f]))('%s opens and requests the guarded address only', (f) => {
+    const imported = (from: string, name: string): boolean => {
+      const module = path.join(path.dirname(f), from.endsWith('.ts') ? from : `${from}.ts`);
+      return from.startsWith('.') && existsSync(path.join(ROOT, module)) && exportsGuardedTarget(read(module), name);
+    };
+    expect(unguardedTargets(read(f), { mapsAdminHost: f in MAPS_ADMIN_HOST, imported })).toEqual([]);
   });
 
   it.each(browserFiles.filter((f) => !MAPS_ADMIN_HOST[f]))('%s names no production address', (f) => {
@@ -239,11 +331,11 @@ describe('browser script target census', () => {
     expect(read('scripts/qa-new-features-3200.ts')).toMatch(/\n\(async \(\) => \{\n {2}await assertDevServer\(BASE\);\n/);
   });
 
-  it('the feature QA script launches with the admin mapping and stops when a page leaves the dev server', () => {
+  it('the feature QA script launches with the admin mapping and stops when any request is for another server', () => {
     const src = read('scripts/qa-new-features-3200.ts');
     expect(src).toMatch(/chromium\.launch\(\{[^}]*\.\.\.ADMIN_LAUNCH_ARGS\]/);
     expect(src).toMatch(/const url = page\.url\(\);\n {2}stopUnlessOnDevServer\(url\);/);
-    const watch = src.indexOf("opened.on('framenavigated', (frame) => { if (frame === opened.mainFrame()) stopUnlessOnDevServer(frame.url()); });");
+    const watch = src.indexOf("context.on('request', (request) => stopUnlessOnDevServer(request.url()));");
     expect(watch).toBeGreaterThan(0);
     expect(watch).toBeLessThan(src.indexOf('context.newPage()'));
   });
@@ -290,9 +382,43 @@ describe('the rules', () => {
     ]) expect(takesGuardedTarget(src), src).toBe(false);
   });
 
+  describe('for the address a script opens', () => {
+    const base = `${guard}const BASE = assertDevOrCiBaseUrl(process.env.X ?? 'http://localhost:3200');\n`;
+
+    it.each([
+      ['the constant', 'await page.goto(BASE);'], ['a path on it', 'await page.goto(`${BASE}/x/${id}`);'], ['a path added', "await page.goto(BASE + '/x');"],
+      ['a constant made from it', 'const url = `${BASE}${route}`;\nawait page.goto(url);'], ['a relative path', "await page.request.get('/api/x'); await fetch(`/api/${x}`);"],
+      ['the guard called in place', "await page.goto(assertDevOrCiBaseUrl('x'));"],
+      ['a baseURL option', 'await b.newContext({ baseURL: BASE });'], ['other calls of the same names', 'map.get(key); resp.request().method(); params.delete(name);'],
+    ])('accept %s', (_name, src) => expect(unguardedTargets(base + src)).toEqual([]));
+
+    it.each([
+      ['a separate address from the environment', 'const url = process.env.QA_URL;\nawait page.goto(url);'],
+      ['the environment in place', 'await page.goto(process.env.QA_URL ?? BASE);'], ['a path on another address', 'const OTHER = process.env.QA_URL;\nawait page.goto(`${OTHER}/login`);'],
+      ['either of two', 'await page.goto(x ? BASE : process.env.QA_URL);'], ['a literal', "await page.goto('http://localhost:3200/x');"],
+      ['a parameter', 'const go = async (url) => { await page.goto(url); };'], ['a variable that can be reassigned', 'let url = BASE;\nurl = process.env.QA_URL;\nawait page.goto(url);'],
+      ['an inner constant of the same name', 'const main = async () => { const BASE = process.env.QA_URL; await page.goto(BASE); };'],
+      ['a request', 'await page.request.post(`${process.env.QA_URL}/api/auth/login`, {});'], ['a request context held in a constant', 'const api = page.request;\nawait api.get(process.env.QA_URL);'],
+      ['a new request context', 'const api = await request.newContext();\nawait api.get(process.env.QA_URL);'], ['fetch', 'await fetch(process.env.QA_URL);'],
+      ['a baseURL option', "await b.newContext({ baseURL: process.env.QA_URL });\nawait page.goto('/x');"], ['a quoted method', "await page['goto'](process.env.QA_URL);"],
+      ['a protocol-relative address', "await page.goto('//app.example/x');"], ['a host that starts like it', 'await page.goto(`${BASE}.example/x`);'],
+      ['the admin host, not mapped', "await page.goto('http://admin.isaflow.co.za');"], ['an import nobody judged', "import { URL2 } from './x';\nawait page.goto(URL2);"],
+    ])('refuse %s, though the script has a guarded constant', (_name, src) => {
+      expect(takesGuardedTarget(base + src)).toBe(true);
+      expect(unguardedTargets(base + src)).toHaveLength(1);
+    });
+
+    it('follow the mapped admin host and an import from another script', () => {
+      expect(unguardedTargets("const A = 'http://admin.isaflow.co.za';\nawait page.goto(`${A}/users`);", { mapsAdminHost: true })).toEqual([]);
+      const imported = (from: string, name: string): boolean => from === './support' && exportsGuardedTarget(`${guard}export const BASE = assertDevOrCiBaseUrl('x');\nexport const RAW = process.env.X;`, name);
+      expect(unguardedTargets("import { BASE as B } from './support';\nawait page.goto(`${B}/x`);", { imported })).toEqual([]);
+      expect(unguardedTargets("import { RAW } from './support';\nawait page.goto(RAW);", { imported })).toHaveLength(1);
+    });
+  });
+
   it('find a production address, and leave other text alone', () => {
     for (const url of ['https://app.isaflow.co.za', 'https://admin.isaflow.co.za/users', 'HTTPS://APP.ISAFLOW.CO.ZA', 'admin.isaflow.co.za',
-      'http://localhost:3101', 'http://127.0.0.1:3111/x', 'http://localhost']) expect(productionTargets(`const B = '${url}';`), url).toEqual([url]);
+      'http://localhost:3101', 'http://127.0.0.1:3111/x', 'http://localhost', 'http://[::1]:3111', 'http://[::1]', 'http://0.0.0.0:3112/x']) expect(productionTargets(`const B = '${url}';`), url).toEqual([url]);
     expect(productionTargets('const B = `https://app.isaflow.co.za/${p}`;')).toEqual(['https://app.isaflow.co.za/']);
     expect(productionTargets("// https://app.isaflow.co.za\nconst A = 'admin@isaflow.co.za'; const B = 'http://localhost:3200/x'; const C = `http://localhost:${p}`;")).toEqual([]);
   });
@@ -301,9 +427,9 @@ describe('the rules', () => {
     for (const [template, head] of [
       ['http://localhost:3111/${p}', 'http://localhost:3111/'], ['http://127.0.0.1:3112/x/${p}?q=${q}', 'http://127.0.0.1:3112/x/'],
       ['http://localhost:3101?next=${p}', 'http://localhost:3101?next='], ['http://localhost/${p}', 'http://localhost/'],
-      ['http://localhost:3111${p}', 'http://localhost:3111'],
+      ['http://localhost:3111${p}', 'http://localhost:3111'], ['http://[::1]:3111${p}', 'http://[::1]:3111'], ['http://0.0.0.0:3101/${p}', 'http://0.0.0.0:3101/'],
     ]) expect(productionTargets(`await page.goto(\`${template}\`);`), template).toEqual([head]);
-    for (const template of ['http://localhost:3200/${p}', 'http://localhost:3200${p}', 'http://localhost:${port}/x', 'http://localhost:3${n}/x',
+    for (const template of ['http://localhost:3200/${p}', 'http://localhost:3200${p}', 'http://localhost:${port}/x', 'http://localhost:3${n}/x', 'http://[::1]:${port}/x',
       'http://localhost${suffix}', 'http://localhost.example/${p}']) expect(productionTargets(`await page.goto(\`${template}\`);`), template).toEqual([]);
   });
 

@@ -170,6 +170,18 @@ export function assertDevStorageState(state: StorageState): void {
   for (const saved of origins) assertDevOrCiBaseUrl(saved?.origin, 'storageState origin');
 }
 
+/**
+ * Chromium switches that let a browser reach the dev server at `baseUrl` and nothing else, whatever asks: a redirect hop, a
+ * popup, a frame, a WebSocket. Every other name, address or port fails before a connection is opened. `alias` is a host
+ * name (port 80) that the browser takes to the same server. A Playwright route cannot do this: it never sees a redirect hop.
+ */
+export function devOnlyBrowserArgs(baseUrl: string, alias?: string): string[] {
+  const { host } = new URL(assertDevOrCiBaseUrl(baseUrl));
+  // The first rule that matches wins. A proxy would resolve names itself, past these rules.
+  const rules = [`MAP ${host} ${host}`, ...(alias ? [`MAP ${alias}:80 ${host}`] : []), 'MAP * ~NOTFOUND'];
+  return [`--host-resolver-rules=${rules.join(', ')}`, '--no-proxy-server'];
+}
+
 /** The server's own answer (pages/api/health/test-database.ts). */
 export const TEST_DATABASE_PATH = '/api/health/test-database';
 /** Long enough for a dev server to compile the route on its first request. */
