@@ -4,6 +4,11 @@
  * not touched.
  */
 import { sql } from '@/lib/neon';
+import { formatMoney } from '@/lib/money/formatMoney';
+import { round2 } from '../shared/autoAllocateStrategy';
+import { lockDocumentJournalAccounts } from '../shared/documentJournalAccountsLock';
+import { findJournalChainHead } from '../shared/journalChainHead';
+import { lockSupplierInvoiceForUpdate } from './supplierInvoiceLock';
 import { loadCompanyCurrency } from '../shared/documentCurrency';
 import { supplierBillKind } from './supplierOpeningBill';
 
@@ -25,15 +30,31 @@ const NO_JOURNAL = 'This bill has no posted journal, so a supplier credit note c
   + 'posting choose to keep it on the supplier\'s account (autoApply / MCP auto_apply "none"); otherwise it lowers that supplier\'s open '
   + 'bills, oldest first. If it was not settled before the move, ask your accountant.';
 
-interface BillFacts { is_drc: boolean | null; gl_journal_entry_id: string | null; currency_code: string | null; currency: string | null }
+interface BillFacts {
+  is_drc: boolean | null; gl_journal_entry_id: string | null; currency_code: string | null; currency: string | null;
+  status: string; deleted_at: unknown;
+}
+
+/** The statuses of a bill that is in the books and may be credited. */
+export const CREDITABLE_BILL_STATUSES = ['approved', 'partially_paid', 'paid'];
+
+/** Whether the bill's journal is in the ledger: posted, and not reversed (or reversed and put back). */
+export async function billJournalStands(companyId: string, journalId: string): Promise<boolean> {
+  const head = await findJournalChainHead(companyId, journalId);
+  return head?.kind === 'head' && head.standing;
+}
 
 /** Why the bill cannot be credited, or null. A bill that is not this company's is the link check's to answer. */
 async function billProblem(companyId: string, billId: string): Promise<string | null> {
   const [bill] = (await sql`
-    SELECT is_drc, gl_journal_entry_id, currency_code, currency
+    SELECT is_drc, gl_journal_entry_id, currency_code, currency, status, deleted_at
     FROM supplier_invoices WHERE id = ${billId}::UUID AND company_id = ${companyId}::UUID
   `) as BillFacts[];
   if (!bill) return null;
+  if (bill.deleted_at) return 'This bill was deleted, so it cannot be credited.';
+  if (!CREDITABLE_BILL_STATUSES.includes(bill.status)) {
+    return `This bill is ${bill.status.replace(/_/g, ' ')}, and only an approved, part-paid or paid bill can be credited.`;
+  }
   if (bill.is_drc === true) return 'This is a reverse-charge bill, and a supplier credit note cannot be raised against it yet.';
   const { functionalCurrency } = await loadCompanyCurrency(companyId);
   const foreign = [bill.currency_code, bill.currency]
@@ -41,6 +62,8 @@ async function billProblem(companyId: string, billId: string): Promise<string | 
     .find((code) => code !== '' && code !== functionalCurrency);
   if (foreign) return `This bill is in ${foreign}, and a supplier credit note cannot be raised in that currency yet.`;
   if (!bill.gl_journal_entry_id) return NO_JOURNAL;
+  if (!await billJournalStands(companyId, bill.gl_journal_entry_id)) return 'This bill\'s journal is reversed or not posted, so it cannot be credited.';
+  if (await supplierBillKind(companyId, billId) === 'unclear') return 'A credit on this bill\'s own lines would land on an equity account.';
   return null;
 }
 
@@ -56,8 +79,7 @@ export const OPENING_NEEDS_VAT = 'This bill came in as an opening balance, so it
 
 async function openingProblem(companyId: string, billId: string, given: CreditNoteGiven): Promise<string | null> {
   const kind = await supplierBillKind(companyId, billId);
-  if (kind === 'posted') return null;
-  if (kind === 'unclear') return 'This bill\'s take-on journal is not one a supplier credit note can follow.';
+  if (kind !== 'opening') return null;
   let facts: { glAccountId: string | null; vatGiven: boolean; mirror: boolean };
   if ('noteId' in given) {
     const [note] = (await sql`
@@ -84,4 +106,43 @@ export async function billCreditRefusal(companyId: string, billId: string, given
 export async function assertBillCanBeCredited(companyId: string, billId: string, given: CreditNoteGiven): Promise<void> {
   const refusal = await billCreditRefusal(companyId, billId, given);
   if (refusal) throw new SupplierCreditNoteRefusal(refusal);
+}
+
+/** What of the bill is still to credit, net and VAT: its own figures less the supplier notes posted against it. */
+export async function billLeftToCredit(companyId: string, billId: string, exceptNoteId: string | null = null): Promise<{ net: number; vat: number }> {
+  const [row] = (await sql`
+    SELECT si.subtotal - COALESCE(SUM(cn.subtotal), 0) AS net, si.tax_amount - COALESCE(SUM(cn.tax_amount), 0) AS vat
+    FROM supplier_invoices si
+    LEFT JOIN credit_notes cn ON cn.supplier_invoice_id = si.id AND cn.company_id = si.company_id AND cn.type = 'supplier'
+      AND cn.status NOT IN ('draft', 'cancelled') AND cn.id IS DISTINCT FROM ${exceptNoteId}::UUID
+    WHERE si.id = ${billId}::UUID AND si.company_id = ${companyId}::UUID
+    GROUP BY si.id
+  `) as { net: number | string | null; vat: number | string | null }[];
+  return { net: Math.max(0, round2(Number(row?.net ?? 0))), vat: Math.max(0, round2(Number(row?.vat ?? 0))) };
+}
+
+export const overBillRefusal = (left: { net: number; vat: number }): string =>
+  `Only ${formatMoney(left.net)} excluding VAT and ${formatMoney(left.vat)} VAT of this bill is left to credit. `
+  + 'Lower the credit note to that, or name the account for the rest (glAccountId, MCP gl_account_id).';
+
+/** A note naming no account of its own may not be for more than is left of its bill: nothing falls to a default account. */
+export async function assertWithinBill(
+  companyId: string, billId: string, figures: { net: number; vat: number }, noteId: string | null = null,
+): Promise<void> {
+  const left = await billLeftToCredit(companyId, billId, noteId);
+  if (round2(figures.net) <= left.net && round2(figures.vat) <= left.vat) return;
+  throw new SupplierCreditNoteRefusal(noteId ? `${overBillRefusal(left)} Cancel this draft and raise it again.` : overBillRefusal(left));
+}
+
+/**
+ * Posting: hold the bill to the end of the transaction, then judge it. The lock order is the bill cancellation's (its journal's
+ * accounts, then the bill row), so a cancel or a payment either finishes first and is seen here, or waits for this posting.
+ */
+export async function holdBillForSupplierNote(
+  companyId: string, billId: string, note: { id: string; net: number; vat: number; hasAccount: boolean },
+): Promise<void> {
+  await lockDocumentJournalAccounts(companyId, 'supplier_invoices', billId);
+  await lockSupplierInvoiceForUpdate(companyId, billId);
+  await assertBillCanBeCredited(companyId, billId, { noteId: note.id });
+  if (!note.hasAccount) await assertWithinBill(companyId, billId, note, note.id);
 }

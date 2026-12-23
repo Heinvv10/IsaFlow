@@ -12,6 +12,8 @@ interface Props {
   billId: string;
   accountId: string;
   openingBalance: boolean;
+  /** The note is for more than is left of the chosen bill, so the rest needs an account. */
+  overBill: boolean;
   onBillId: (id: string) => void;
   onAccountId: (id: string) => void;
   keep: boolean;
@@ -20,7 +22,7 @@ interface Props {
 
 const field = 'w-full px-3 py-2 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg text-sm text-slate-900 dark:text-slate-100';
 
-export function SupplierCreditTarget({ bills, preview, error, billId, accountId, openingBalance, onBillId, onAccountId, keep, onKeep }: Props) {
+export function SupplierCreditTarget({ bills, preview, error, billId, accountId, openingBalance, overBill, onBillId, onAccountId, keep, onKeep }: Props) {
   return (
     <div className="space-y-3">
       <div>
@@ -40,7 +42,13 @@ export function SupplierCreditTarget({ bills, preview, error, billId, accountId,
           claimed, choose no VAT.
         </p>
       )}
-      {billId && !openingBalance
+      {overBill && preview?.billLeft && (
+        <p className="text-sm text-amber-700 dark:text-amber-400">
+          Only {formatCurrency(preview.billLeft.net)} excluding VAT and {formatCurrency(preview.billLeft.vat)} VAT of this bill is left
+          to credit. Lower the amounts, or choose the account for the rest.
+        </p>
+      )}
+      {billId && !openingBalance && !overBill
         ? <p className="text-xs text-ink-muted">The account and cost centre come from the bill&apos;s lines.</p>
         : <AccountPicker label="Account to credit" value={accountId || null} onChange={(v) => onAccountId(v ?? '')} />}
       {!billId && <SupplierCreditKeepChoice keep={keep} onKeep={onKeep} />}

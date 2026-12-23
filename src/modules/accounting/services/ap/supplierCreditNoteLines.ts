@@ -27,8 +27,10 @@ export function priceSupplierCreditLines(lineItems: CreditLineInput[], creditDat
   // VAT per line, by the line's VAT type at the rate of the credit date (shared/vatLineAmounts). A line naming
   // no type is standard, as every line was before the type was read.
   const vatTypes = lineItems.map((li) => (li.vatType == null ? 'standard' : normaliseVatType(li.vatType)));
-  const badLine = vatTypes.findIndex((t) => !t || !(DOCUMENT_LINE_VAT_TYPES as readonly string[]).includes(t));
-  if (badLine >= 0) return { error: `Line ${badLine + 1}: unknown VAT type. Use one of ${DOCUMENT_LINE_VAT_TYPES.join(', ')}.` };
+  // 'no_vat' too: an opening balance bill whose VAT was never claimed.
+  const allowed: readonly string[] = [...DOCUMENT_LINE_VAT_TYPES, 'no_vat'];
+  const badLine = vatTypes.findIndex((t) => !t || !allowed.includes(t));
+  if (badLine >= 0) return { error: `Line ${badLine + 1}: unknown VAT type. Use one of ${allowed.join(', ')}.` };
   let lines: VatLineAmounts[];
   try {
     lines = lineItems.map((li, i) => vatLineAmounts(lineAmount(li.quantity, li.unitPrice), vatTypes[i]!, creditDate));

@@ -7,7 +7,7 @@
  * remains the single import surface every caller and test mock already uses.
  */
 
-import { NEEDS_BILL_OR_ACCOUNT, assertBillCanBeCredited } from '../ap/supplierCreditNoteRules';
+import { NEEDS_BILL_OR_ACCOUNT, assertBillCanBeCredited, assertWithinBill } from '../ap/supplierCreditNoteRules';
 import { sql } from '@/lib/neon';
 import { log } from '@/lib/logger';
 import type { CreditNote, CreditNoteCreateInput, CreditNoteStatus } from '../../types/ar.types';
@@ -155,6 +155,9 @@ export async function createCreditNote(companyId: string,
     const { taxAmount, totalAmount } = creditNoteVatAndTotal(input.subtotal, taxRate, typed ? typed.taxAmount : input.taxAmount);
     const totalProblem = creditNoteTotalProblem(totalAmount);
     if (totalProblem) throw new CreditNoteLinkError(totalProblem);
+    if (input.type === 'supplier' && input.supplierInvoiceId && !glAccountId) {
+      await assertWithinBill(companyId, input.supplierInvoiceId, { net: input.subtotal, vat: taxAmount });
+    }
 
     // supplier_id is a UUID column (migration 202) referencing suppliers(id),
     // NOT an integer. The previous `Number(input.supplierId)` turned every real

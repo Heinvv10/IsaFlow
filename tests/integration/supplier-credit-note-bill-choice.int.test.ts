@@ -80,10 +80,12 @@ describeIfDisposable('supplier credit note: the chosen bill, or what was shown',
     expect('posted' in result).toBe(true);
     expect(await paid(named)).toBe(60);
     expect(await paid(older)).toBe(0);
-    const [line] = (await sql`
-      SELECT jl.gl_account_id FROM credit_notes cn JOIN gl_journal_lines jl ON jl.journal_entry_id = cn.gl_journal_entry_id
-      WHERE cn.company_id = ${fx.companyId}::UUID AND cn.supplier_id = ${s}::UUID AND jl.credit > 0`) as Row[];
-    expect(String(line!.gl_account_id)).toBe(expenseId);
+    // Every expense leg, the excess included: all on the account the note names.
+    const credits = (await sql`
+      SELECT jl.gl_account_id, SUM(jl.credit)::FLOAT8 AS credit FROM credit_notes cn
+      JOIN gl_journal_lines jl ON jl.journal_entry_id = cn.gl_journal_entry_id
+      WHERE cn.company_id = ${fx.companyId}::UUID AND cn.supplier_id = ${s}::UUID AND jl.credit > 0 GROUP BY 1`) as Row[];
+    expect(credits.map((r) => [String(r.gl_account_id), r.credit])).toEqual([[expenseId, 90]]);
   });
 
   it('a paid named bill takes nothing and no other bill does', async () => {

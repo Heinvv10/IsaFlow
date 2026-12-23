@@ -131,12 +131,6 @@ export const createCreditNoteTool: McpTool = {
     const mirrorArgs = readMirrorArgs(args, type, supplierInvoiceId);
     if ('error' in mirrorArgs) return toolError(mirrorArgs.error);
     if (mirrorArgs.mirror && taxAmountArg !== undefined) return toolError('tax_amount cannot be given with mirror_bill: the bill gives the VAT');
-    if (type === 'supplier') {
-      if (!supplierInvoiceId && !glAccountId) return toolError(NEEDS_BILL_OR_ACCOUNT);
-      const billRefusal = supplierInvoiceId ? await billCreditRefusal(ctx.companyId, supplierInvoiceId, { glAccountId: glAccountId ?? null,
-        vatGiven: taxRate !== undefined || taxAmountArg !== undefined, mirror: mirrorArgs.mirror }) : null;
-      if (billRefusal) return toolError(billRefusal);
-    }
     const mirror = mirrorArgs.mirror
       ? await planMirroredSupplierNote(ctx.companyId, supplierInvoiceId!, subtotal, mirrorArgs.ack)
       : null;
@@ -200,6 +194,13 @@ export const createCreditNoteTool: McpTool = {
       },
     });
     if (replay) return replay;
+    // After the replay: a note raised before the rule, sent again, is returned rather than refused.
+    if (type === 'supplier') {
+      if (!supplierInvoiceId && !glAccountId) return toolError(NEEDS_BILL_OR_ACCOUNT);
+      const billRefusal = supplierInvoiceId ? await billCreditRefusal(ctx.companyId, supplierInvoiceId, { glAccountId: glAccountId ?? null,
+        vatGiven: taxRate !== undefined || taxAmountArg !== undefined, mirror: mirrorArgs.mirror }) : null;
+      if (billRefusal) return toolError(billRefusal);
+    }
     // The required VAT against a typed invoice (reads only); a tax_rate missing it is refused here, a registered refusal, pre-write.
     const typed = typedCandidate ? await typedCreditNoteVat(ctx.companyId, { type: 'customer', customerInvoiceId, subtotal, taxRate }) : null;
     const figure = typed?.taxAmount ?? taxAmountArg;

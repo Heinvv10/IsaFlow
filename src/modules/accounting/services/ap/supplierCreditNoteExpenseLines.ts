@@ -20,8 +20,8 @@
  *     records it; notes approved before 892 recorded nothing and are REPLAYED
  *     in approval order. A leg whose account was deactivated since is credited
  *     on the fallback account, keeping its tags.
- *  2. What no leg can take (no bill, a bill with no journal, a bill already
- *     fully credited): the note's own `gl_account_id`, else default_expense —
+ *  2. What no leg can take: the note's own `gl_account_id`. Without one a note
+ *     that names a bill is refused; an unlinked note falls to default_expense;
  *     untagged on a linked note; an unlinked note carries its header CC1 / CC2
  *     / BU there, as 870 posted them.
  *
@@ -30,6 +30,7 @@
  * a note on this bill can run between these reads and this note's rows.
  */
 import { sql } from '@/lib/neon';
+import { SupplierCreditNoteRefusal } from './supplierCreditNoteRules';
 import type { JournalLineInput } from '../../types/gl.types';
 import { canonicalSubtype } from '../gl/accountSubtypes';
 import { LATE_CLAIM_CLEARING_SUBTYPE } from '../gl/accountSubtypeVocabulary';
@@ -117,7 +118,7 @@ export async function creditNoteExpenseJournalLines(
   }
   const billLegs = (await sql`
     SELECT jl.id AS journal_line_id, jl.gl_account_id, a.is_active, a.account_subtype,
-           jl.project_id, jl.cc1_id, jl.cc2_id, jl.bu_id, jl.debit - jl.credit AS net, je.source,
+           jl.project_id, jl.cc1_id, jl.cc2_id, jl.bu_id, jl.debit - jl.credit AS net, je.source, a.account_type,
            EXISTS (SELECT 1 FROM supplier_invoice_items i WHERE i.supplier_invoice_id = si.id) AS has_items
     FROM supplier_invoices si
     JOIN gl_journal_lines jl
@@ -154,6 +155,11 @@ export async function creditNoteExpenseJournalLines(
     && classifyBill(billLegs, await takeOnRoleIds(companyId)) === 'opening';
   const legs = openingBalance ? [] : billExpenseLegs(billLegs, roles, takenByLine, fallback);
   const out = allocateCreditNote(legs, note.amount, note.number, fallback, legacy.map((e) => Number(e.subtotal)), 'credit');
+  // What no leg of the bill can take goes to the note's own account, never to default expense.
+  if (!note.glAccountId && out.allocations.some((a) => a.isExcess)) {
+    throw new SupplierCreditNoteRefusal(`Credit note ${note.number} is for more than this bill's lines still carry. `
+      + 'Lower it, or name the account for the rest (glAccountId, MCP gl_account_id).');
+  }
   return { lines: out.lines, allocations: out.allocations };
 }
 

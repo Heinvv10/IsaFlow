@@ -68,9 +68,13 @@ export default function NewSupplierCreditNotePage() {
     setBillId(fromBill);
   }, [fromSupplier, fromBill]);
 
+  const left = target.preview?.billLeft;
+  const overBill = !!billId && !target.openingBalance && !!left && (subtotal > left.net || vatAmount > left.vat);
+  const needsAccount = !billId || target.openingBalance || overBill;
+
   // Choosing an opening balance empties every line's VAT type for the person to choose; leaving it restores the usual one.
   useEffect(() => {
-    setLineItems(prev => prev.map(li => ({ ...li, vatType: target.openingBalance ? '' : li.vatType || 'standard' })));
+    setLineItems(prev => prev.map(li => ({ ...li, vatType: target.openingBalance ? '' : li.vatType === 'no_vat' ? 'standard' : li.vatType || 'standard' })));
   }, [target.openingBalance]);
 
   const updateLine = (idx: number, patch: Partial<CreditLine>) =>
@@ -92,7 +96,7 @@ export default function NewSupplierCreditNotePage() {
     if (!form.supplierId) { setError('Please select a supplier'); return; }
     if (submitAction === 'draft' && keepOnAccount) { setError('A draft cannot keep the credit on account. Post it now, or choose to lower open bills.'); return; }
     if (!billId && !accountId) { setError('Choose the bill being credited, or the account to credit'); return; }
-    if (target.openingBalance && !accountId) { setError('Choose the account to credit'); return; }
+    if (needsAccount && !accountId) { setError(overBill ? 'Choose the account for the rest, or lower the amounts' : 'Choose the account to credit'); return; }
     if (lineItems.some(li => !li.vatType)) { setError('Choose the VAT type on every line'); return; }
     if (submitAction === 'post' && !target.preview) { setError('Wait for the list of bills this will lower, then post'); return; }
     if (lineItems.some(li => !li.description.trim())) { setError('All line items need a description'); return; }
@@ -109,7 +113,7 @@ export default function NewSupplierCreditNotePage() {
         body: JSON.stringify({
           supplierId: form.supplierId,
           ...(billId ? { supplierInvoiceId: billId } : {}),
-          ...(!billId || target.openingBalance ? { glAccountId: accountId } : {}),
+          ...(needsAccount ? { glAccountId: accountId } : {}),
           ...(submitAction === 'post' ? { expectedApplication: target.preview!.application, autoApply: keepOnAccount ? 'none' : 'fifo' } : {}),
           creditDate: form.creditDate,
           reference: form.reference || undefined,
@@ -188,11 +192,11 @@ export default function NewSupplierCreditNotePage() {
               </div>
 
               <div className={`${card} p-5`}>
-                <SupplierCreditTarget bills={target.bills} preview={target.preview} error={target.error}
+                <SupplierCreditTarget overBill={overBill} bills={target.bills} preview={target.preview} error={target.error}
                   billId={billId} accountId={accountId} openingBalance={target.openingBalance} keep={keep} onKeep={setKeep} onBillId={setBillId} onAccountId={setAccountId} />
               </div>
 
-              <SupplierCreditLines lines={lineItems} vatDate={vatDate} amountOf={pricedAmount} className={card} inputClassName={inp}
+              <SupplierCreditLines noVat={target.openingBalance} lines={lineItems} vatDate={vatDate} amountOf={pricedAmount} className={card} inputClassName={inp}
                 onAdd={() => setLineItems(prev => [...prev, emptyLine(target.openingBalance)])} onChange={updateLine} onRemove={removeLine} />
 
               {/* Section 3 — Notes */}

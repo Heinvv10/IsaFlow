@@ -160,7 +160,12 @@ export default function CreditNoteDetailPage() {
                   <CreditCard className="h-4 w-4" />Apply to Invoice
                 </button>
               )}
-              {canApprove && (
+              {canApprove && note.type === 'supplier' && (
+                <Link href={`/accounting/supplier-credit-notes/${note.id}`} className="inline-flex items-center gap-1.5 px-3 py-2 bg-brand-600 text-white rounded-lg text-sm hover:bg-brand-700">
+                  <CheckCircle2 className="h-4 w-4" />Review and post
+                </Link>
+              )}
+              {canApprove && note.type !== 'supplier' && (
                 <button onClick={() => handleAction('approve')} disabled={!!actionLoading}
                   className="inline-flex items-center gap-1.5 px-3 py-2 bg-brand-600 text-white rounded-lg text-sm hover:bg-brand-700 disabled:opacity-50">
                   <CheckCircle2 className="h-4 w-4" />{actionLoading === 'approve' ? 'Approving...' : 'Approve & Post GL'}

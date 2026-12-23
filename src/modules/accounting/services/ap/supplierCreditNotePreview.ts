@@ -11,7 +11,7 @@ import { invoiceFloor, planGreedyAllocations, round2 } from '../shared/autoAlloc
 import { UNAPPLICABLE_STATUSES } from '../shared/creditNoteApplicationWrites';
 import { listCreditNoteAllocations, type CreditNoteApplicationLine, type CreditNoteAutoApply } from '../shared/creditNoteFifo';
 import { fetchOpenSupplierBills } from './supplierAutoAllocate';
-import { billCreditRefusal } from './supplierCreditNoteRules';
+import { billCreditRefusal, billJournalStands, billLeftToCredit } from './supplierCreditNoteRules';
 import { supplierBillKind } from './supplierOpeningBill';
 
 export interface CreditableBill { id: string; invoiceNumber: string; status: string; totalAmount: number; outstanding: number }
@@ -24,6 +24,8 @@ export interface SupplierCreditPreview {
   remainder: number;
   /** Why the chosen bill cannot be credited. */
   billRefusal: string | null;
+  /** What of the chosen bill is still to credit; more than this needs an account of the note's own. */
+  billLeft: { net: number; vat: number } | null;
   /** The chosen bill came in as an opening balance: the account and each line's VAT type are for the person to choose. */
   openingBalance: boolean;
 }
@@ -31,13 +33,23 @@ export interface SupplierCreditPreview {
 export async function previewSupplierCredit(
   companyId: string, supplierId: string, billId: string | null, total: number, autoApply: CreditNoteAutoApply = 'fifo',
 ): Promise<SupplierCreditPreview> {
-  const bills = ((await sql`
-    SELECT id, invoice_number, status, total_amount, total_amount - COALESCE(amount_paid, 0) AS outstanding
-    FROM supplier_invoices
-    WHERE company_id = ${companyId}::UUID AND supplier_id = ${supplierId}::UUID AND deleted_at IS NULL
-      AND status IN ('approved', 'partially_paid', 'paid')
-    ORDER BY invoice_date DESC, id
-  `) as Record<string, unknown>[]).map((r) => ({
+  const rows = (await sql`
+    SELECT si.id, si.invoice_number, si.status, si.total_amount, si.total_amount - COALESCE(si.amount_paid, 0) AS outstanding,
+           si.gl_journal_entry_id, je.status AS journal_status, je.reversed_at
+    FROM supplier_invoices si
+    LEFT JOIN gl_journal_entries je ON je.id = si.gl_journal_entry_id AND je.company_id = si.company_id
+    WHERE si.company_id = ${companyId}::UUID AND si.supplier_id = ${supplierId}::UUID AND si.deleted_at IS NULL
+      AND si.status IN ('approved', 'partially_paid', 'paid')
+    ORDER BY si.invoice_date DESC, si.id
+  `) as Record<string, unknown>[];
+  // A bill whose journal is not in the ledger is not offered. One with no journal stays: choosing it says what to do.
+  const live: Record<string, unknown>[] = [];
+  for (const r of rows) {
+    const journal = r.gl_journal_entry_id ? String(r.gl_journal_entry_id) : null;
+    if (journal && (r.journal_status !== 'posted' || r.reversed_at) && !await billJournalStands(companyId, journal)) continue;
+    live.push(r);
+  }
+  const bills = live.map((r) => ({
     id: String(r.id), invoiceNumber: String(r.invoice_number), status: String(r.status),
     totalAmount: Number(r.total_amount), outstanding: Math.max(0, round2(Number(r.outstanding))),
   }));
@@ -45,7 +57,7 @@ export async function previewSupplierCredit(
   const application: SupplierCreditPreview['application'] = [];
   const billRefusal = billId ? await billCreditRefusal(companyId, billId) : null;
   const openingBalance = billId ? await supplierBillKind(companyId, billId) === 'opening' : false;
-  if (autoApply === 'none') {
+  if (autoApply === 'none' || (autoApply === 'linked' && !billId)) {
     // Kept on the supplier's account: posting lowers no bill.
   } else if (billId) {
     // A named bill takes what it has open and no other bill takes the rest.
@@ -59,7 +71,11 @@ export async function previewSupplierCredit(
     }
   }
   const applied = application.reduce((sum, a) => round2(sum + a.amount), 0);
-  return { openingBalance, bills, application, remainder: billRefusal ? 0 : Math.max(0, round2(total - applied)), billRefusal };
+  const billLeft = billId && !billRefusal ? await billLeftToCredit(companyId, billId) : null;
+  // A supplier note's last cent counts as used (deriveCreditNoteStatus), so it is not shown as credit left.
+  const rest = round2(total - applied);
+  const remainder = billRefusal || (applied > 0 && rest <= floor) ? 0 : Math.max(0, rest);
+  return { openingBalance, bills, application, remainder, billRefusal, billLeft };
 }
 
 export class OpenBillsChangedError extends Error {

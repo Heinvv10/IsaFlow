@@ -5,10 +5,12 @@ import { formatCurrency } from '@/utils/formatters';
 import { DOCUMENT_LINE_VAT_TYPES, vatTypeLabel } from '@/modules/accounting/services/shared/vatTypes';
 
 /** `vatType` '' is not chosen yet: an opening balance's VAT is never filled in for the person. */
-export interface CreditLine { description: string; quantity: number; unitPrice: number; vatType: (typeof DOCUMENT_LINE_VAT_TYPES)[number] | '' }
+export interface CreditLine { description: string; quantity: number; unitPrice: number; vatType: (typeof DOCUMENT_LINE_VAT_TYPES)[number] | 'no_vat' | '' }
 
 interface Props {
   lines: CreditLine[];
+  /** Offered only for an opening balance bill. */
+  noVat: boolean;
   vatDate: string;
   amountOf: (line: CreditLine) => number;
   className: string;
@@ -18,7 +20,7 @@ interface Props {
   onRemove: (index: number) => void;
 }
 
-export function SupplierCreditLines({ lines, vatDate, amountOf, className, inputClassName, onAdd, onChange, onRemove }: Props) {
+export function SupplierCreditLines({ lines, noVat, vatDate, amountOf, className, inputClassName, onAdd, onChange, onRemove }: Props) {
   return (
               <div className={`${className} overflow-hidden`}>
                 <div className="px-5 py-4 border-b border-slate-100 dark:border-slate-800 flex items-center justify-between">
@@ -51,7 +53,7 @@ export function SupplierCreditLines({ lines, vatDate, amountOf, className, input
                           <td className="px-2 py-2">
                             <select name="vatType" aria-label={`Line ${idx + 1} VAT type`} value={li.vatType} onChange={e => onChange(idx, { vatType: e.target.value as CreditLine['vatType'] })} className={inputClassName}>
                               {li.vatType === '' && <option value="">Choose VAT</option>}
-                              {DOCUMENT_LINE_VAT_TYPES.map(v => <option key={v} value={v}>{vatTypeLabel(v, vatDate)}</option>)}
+                              {[...DOCUMENT_LINE_VAT_TYPES, ...(noVat ? ['no_vat' as const] : [])].map(v => <option key={v} value={v}>{vatTypeLabel(v, vatDate)}</option>)}
                             </select>
                           </td>
                           <td className="px-3 py-2 text-right tabular-nums text-xs font-semibold text-slate-700 dark:text-slate-300">
