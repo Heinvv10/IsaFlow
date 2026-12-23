@@ -39,8 +39,8 @@ interface BillFacts {
   status: string; deleted_at: unknown;
 }
 
-const MIXED_VAT = 'This bill has lines of more than one VAT type, so a credit note cannot name it yet. Raise one credit note per '
-  + 'VAT type, without naming a bill, with your own account and that VAT type; cancel this draft first if there is one.';
+const MIXED_VAT = 'This bill has items with different VAT types, so a credit note cannot be linked to it yet. Make one credit note '
+  + 'per VAT type without choosing a bill, and pick the expense account yourself.';
 
 /** The statuses of a bill that is in the books and may be credited. */
 export const CREDITABLE_BILL_STATUSES = ['approved', 'partially_paid', 'paid'];

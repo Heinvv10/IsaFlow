@@ -12,7 +12,8 @@ import { approveSupplierInvoice } from '@/modules/accounting/services/ap/supplie
 import { createCreditNote } from '@/modules/accounting/services/ar/creditNoteService';
 import { approveCreditNote } from '@/modules/accounting/services/ar/creditNoteApproveService';
 import { createJournalEntry, postJournalEntry, reverseJournalEntry } from '@/modules/accounting/services/gl/journalEntryService';
-import { approveCreditNoteTool } from '@/lib/mcp/tools/writeCreditNotes';
+import { applyCreditNoteTool } from '@/lib/mcp/tools/writeApplyCreditNote';
+import { approveCreditNoteTool, createCreditNoteTool } from '@/lib/mcp/tools/writeCreditNotes';
 import { bulkApproveCreditNotesTool } from '@/lib/mcp/tools/writeBulkApproveCreditNotes';
 import { cancelDraftCreditNote } from '@/modules/accounting/services/ar/creditNoteDraftCancelService';
 import type { McpToolContext } from '@/lib/mcp/types';
@@ -365,20 +366,37 @@ describeIfDisposable('supplier credit note: the chosen bill, or what was shown',
     inTx(fx, () => createCreditNote(fx.companyId, { ...input(s, billId, net), ...extra }, fx.userId));
   const approve = (id: string) => inTx(fx, () => approveCreditNote(fx.companyId, id, fx.userId));
 
-  it('a bill with more than one VAT type cannot be named; one note per type without a bill posts, and an old draft can be cancelled', async () => {
+  it('a bill with a standard and an unclassified zero-rate line cannot be linked: create, preview and posting say so', async () => {
     const s = await seedSupplier(fx, 'mixed');
     const mixed = await bill(s, 100);
     const old = await draftOn(s, mixed, 10);
     await sql`INSERT INTO supplier_invoice_items (supplier_invoice_id, description, quantity, unit_price, tax_rate, tax_amount, line_total)
       VALUES (${mixed}::UUID, 'Standard', 1, 100, 15, 15, 115)`;
-    await expect(draftOn(s, mixed, 10)).rejects.toThrow(/more than one VAT type/);
-    await expect(approve(old.id)).rejects.toThrow(/cancel this draft/);
-    await inTx(fx, () => cancelDraftCreditNote(fx.companyId, old.id, fx.userId));
-    for (const [taxRate, taxAmount] of [[15, 15], [0, 0]] as const) {
-      const note = await draftOn(s, undefined, 100, { taxRate, taxAmount });
-      await approve(note.id);
+    const words = /This bill has items with different VAT types, so a credit note cannot be linked to it yet/;
+    await expect(draftOn(s, mixed, 10)).rejects.toThrow(words);
+    await expect(approve(old.id)).rejects.toThrow(words);
+    expect((await inTx(fx, () => previewSupplierCredit(fx.companyId, s, mixed, 10))).billRefusal).toMatch(words);
+    await inTx(fx, () => cancelDraftCreditNote(fx.companyId, old.id, fx.userId)); // a saved draft is not stuck
+  });
+
+  it('the way out: one note per VAT type without a bill posts, by the page\'s route and by MCP, and MCP sets one off against the bill', async () => {
+    const s = await seedSupplier(fx, 'mixed-out');
+    const mixed = await bill(s, 100);
+    await sql`INSERT INTO supplier_invoice_items (supplier_invoice_id, description, quantity, unit_price, tax_rate, tax_amount, line_total)
+      VALUES (${mixed}::UUID, 'Standard', 1, 100, 15, 15, 115)`;
+    for (const vatType of ['standard', 'exempt']) {
+      expect(await restPost(s, { autoApply: 'none', lineItems: [{ description: vatType, quantity: 1, unitPrice: 20, vatType }] })).toBe(201);
     }
+    const [note] = (await sql`SELECT id FROM credit_notes WHERE company_id = ${fx.companyId}::UUID AND supplier_id = ${s}::UUID LIMIT 1`) as Row[];
+    const ctx = { companyId: fx.companyId, userId: fx.userId, tokenJti: 'jti', companyRole: 'owner', scopes: ['write:invoices'] } as unknown as McpToolContext;
+    const made = await inTx(fx, () => createCreditNoteTool.handler({ type: 'supplier', supplier_id: s, credit_date: '2026-06-10',
+      subtotal: 5, tax_amount: 0, tax_rate: 0, gl_account_id: expenseId, idempotency_key: 'mixed-create' }, ctx));
+    expect(made.isError ?? false).toBe(false);
     expect(await notesOf(s)).toBe(3);
+    const before = await paid(mixed);
+    const out = await inTx(fx, () => applyCreditNoteTool.handler({ credit_note_id: String(note!.id), invoice_id: mixed, idempotency_key: 'set-off' }, ctx));
+    expect(out.isError ?? false).toBe(false);
+    expect(await paid(mixed)).toBeGreaterThan(before);
   });
 
   it('a journal that is no longer the one shown is refused, and the shown one posts', async () => {
