@@ -53,7 +53,7 @@ function DimensionCell({ name, title, children }: { name: string; title?: string
   return (
     <td data-label={name} className="py-1 px-2">
       {/* 80px, with the trigger padded tighter so a cost centre code still reads. */}
-      <div data-dim-cell title={title} className="lg:w-20 lg:[&_[role=combobox]]:px-1.5 lg:[&_[role=combobox]]:gap-1">{children}</div>
+      <div data-dim-cell title={title} className="max-lg:min-w-0 lg:w-20 lg:[&_[role=combobox]]:px-1.5 lg:[&_[role=combobox]]:gap-1">{children}</div>
     </td>
   );
 }

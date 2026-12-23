@@ -67,8 +67,9 @@ export function BankTxTable(props: BankTxTableProps) {
                   aria-label="Select all transactions on this page" />
               </th>
               <th className={`${TH} w-24`}>Date</th>
-              {/* The description takes whatever width the other columns leave (#1658). */}
-              <th className={`${TH} lg:w-full lg:min-w-[12rem]`}>Description</th>
+              {/* The description takes whatever width the other columns leave (#1658). The floor stays low: at 1280 a higher one
+                  pushes the Actions column off screen. */}
+              <th className={`${TH} lg:w-full lg:min-w-[7rem]`}>Description</th>
               {/* Compact keeps Notes, as narrow as its heading: each cell is an icon button. */}
               <th className={`${TH} w-24 ${compact ? 'lg:w-8' : 'lg:min-w-[3.5rem]'}`}>Notes</th>
               <th className={`${TH} w-24`}>Type</th>
