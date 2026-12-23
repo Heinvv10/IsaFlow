@@ -194,7 +194,7 @@ export function PayrollRunLinesTable({ lines, edit, onPayslip, onExplain, fullTi
             <td className="py-2 px-4 text-[var(--ff-text-primary)]">
               {l.employeeName}
               {fullTimeAssumed?.has(l.employeeId) && (
-                <span className="block"><Badge variant="warning" size="sm" title={FULL_TIME_WHY}>Full-time assumed<span className="sr-only">: no weekly hours</span></Badge></span>
+                <span className="block"><Badge variant="warning" size="sm" className="whitespace-nowrap" title={FULL_TIME_WHY}>Full-time assumed<span className="sr-only">: no weekly hours</span></Badge></span>
               )}
               {edit?.statusCell(l)}
             </td>
