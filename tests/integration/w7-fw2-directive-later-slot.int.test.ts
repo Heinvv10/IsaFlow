@@ -132,6 +132,31 @@ describe('FW2: a run approved again with a later slot of its first directive', (
   }, 240_000);
 });
 
+describe('FW2: a leaver whose earlier directive ended by itself before the leave date', () => {
+  it('is taken out of the week once the second directive is ended: the first does not hold them', async () => {
+    const f = await fixture('fw2-later-slot-self', 'weekly', 6000);
+    ok(await payWeek(f.r, { payWeekStartDow: 1, payWeekday: 7, fortnightAnchor: null }));
+    const other = await f.r.employee(6000);
+    await f.r.pool.query("UPDATE payroll_employees SET pay_frequency = 'weekly' WHERE id = $1", [other.employee]);
+    const one = await insertDirective(f.r.pool, f.r.company, f.employee, { type: 'fixed_amount', amount: 1000, effective: '2026-03-01', expiry: '2026-05-09', number: 'FW2A' });
+    const two = await insertDirective(f.r.pool, f.r.company, f.employee, { type: 'fixed_amount', amount: 2500, effective: '2026-05-10', number: 'FW2B' });
+    // Paid on 2 May (slot 9), then the week of 11 to 17 May paid on 16 May: slot 10 (9 May) under the first, slot 11 under the second.
+    ok(await f.r.api.approve(await weekPaid(f, '2026-05-04', '2026-05-02')));
+    const run = await weekPaid(f, '2026-05-11', '2026-05-16');
+    expect((await lineOf(f, run))?.units).toEqual([10, 11]);
+    ok(await f.r.api.approve(run));
+    expect(await recorded(f, run)).toEqual([{ id: one, day: '2026-05-09' }, { id: two, day: '2026-05-16' }]);
+    await reopened(f, run);
+    await left(f, '2026-05-10'); // a day after the first directive ended, and before the week
+    const held = await f.r.api.calculate(run);
+    expect([held.statusCode, said(held)]).toEqual([409, expect.stringContaining('FW2B')]);
+    expect(said(held)).not.toContain('FW2A');
+    ok(await change(f, two, { expiry_date: '2026-05-10' }));
+    ok(await f.r.api.calculate(run));
+    expect(await lineOf(f, run)).toBeUndefined();
+  }, 240_000);
+});
+
 describe('FW2: a monthly run approved again', () => {
   it('keeps the pay date it was recorded for', async () => {
     const f = await fixture('fw2-later-slot-monthly', 'monthly', 20000);

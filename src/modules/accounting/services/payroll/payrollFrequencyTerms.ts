@@ -12,7 +12,7 @@ import { formatMoney } from '@/lib/money/formatMoney';
 import { formatDay } from './payrollPayWeek';
 import { everApprovedSql } from './payrollRunRegularDirective';
 import { runPeriodLabel } from './payrollRunPeriodLabel';
-import { anyRunRowSql, reopenedOldRunsSql, weeklyRunRowSql } from './payrollRunRowsSql';
+import { anyRunRowSql, paidAtOldFrequencySql, reopenedOldRunsSql, weeklyRunRowSql } from './payrollRunRowsSql';
 import { normaliseSarsCode } from './payeAnnualPayment';
 import type { EmployeeComponent, ValidationResult } from './payrollTypes';
 
@@ -119,16 +119,19 @@ function awaitingReason(a: AwaitingRow): RunKindReason {
 
 /**
  * At approval (runLinesRefusal): a row this weekly or fortnightly run's line left out as already paid (`assignments` on the
- * line's COMPONENT_..._AT_OLD_FREQUENCY result), while a run that paid it is reopened. Approved, the employee could not go back
- * to the old frequency, nor that run be approved with them on it. Not for a run approved before: that has already happened.
+ * line's COMPONENT_..._AT_OLD_FREQUENCY result) must still be paid by the final runs at the old frequency (paidAtOldFrequencySql,
+ * the rule it was left out by), else nobody pays it. A run that paid it is reopened: the steps, since approved now, the employee
+ * could not go back to the old frequency, nor that run be approved with them on it. Otherwise (that run was calculated again
+ * without them): recalculate, which pays the row for this run's own days. Not for a run approved before: it cannot be cancelled.
  */
-export async function leftOutRunReopenedRefusal(
+export async function leftOutRowsRefusal(
   companyId: string, runId: string, frequency: string, periodStart: string,
 ): Promise<{ code: string; detail: string } | null> {
   if (frequency !== 'weekly' && frequency !== 'fortnightly') return null;
   const rows = (await sql`
     SELECT x.* FROM (
-      SELECT DISTINCT pe.employee_number AS employee, pc.name AS component, ${sql.unsafe(reopenedOldRunsSql(periodStart, `'${frequency}'`))} AS runs, TRUE AS calculated
+      SELECT DISTINCT pe.employee_number AS employee, pc.name AS component, ${sql.unsafe(reopenedOldRunsSql(periodStart, `'${frequency}'`))} AS runs, TRUE AS calculated,
+             ${sql.unsafe(paidAtOldFrequencySql(periodStart, `'${frequency}'`))} AS still_paid
         FROM payroll_run_headers h
         JOIN payroll_run_lines l ON l.run_id = h.id
         JOIN payroll_employees pe ON pe.id = l.employee_id AND pe.company_id = h.company_id
@@ -137,11 +140,14 @@ export async function leftOutRunReopenedRefusal(
         JOIN payroll_employee_components pec ON pec.id::text = left_out AND pec.employee_id = l.employee_id
         JOIN payroll_components pc ON pc.id = pec.component_id AND pc.company_id = h.company_id
        WHERE h.id = ${runId}::uuid AND h.company_id = ${companyId}::uuid AND NOT ${everApprovedSql()}) x
-     WHERE x.runs IS NOT NULL
+     WHERE NOT x.still_paid
      ORDER BY x.employee, x.component
   `) as DbRow[];
   if (rows.length === 0) return null;
-  return { code: 'old_frequency_run_reopened', detail: `Refused: ${(rows as unknown as AwaitingRow[]).map((r) => awaitingReason(r).detail).join('; ')}.` };
+  const reopened = rows.filter((r) => r.runs != null) as unknown as AwaitingRow[];
+  if (reopened.length > 0) return { code: 'old_frequency_run_reopened', detail: `Refused: ${reopened.map((r) => awaitingReason(r).detail).join('; ')}.` };
+  return { code: 'left_out_row_not_paid', detail: `This run left out ${rows.map((r) => `${String(r.employee)}'s ${String(r.component)}`).join(', ')} because a run at the old pay frequency `
+    + 'had paid it, and no approved run pays it to its last day any more. Recalculate this run, then approve it.' };
 }
 
 export function termsReasons(row: DbRow, periodStart: string): RunKindReason[] {

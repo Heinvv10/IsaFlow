@@ -1,13 +1,14 @@
 /**
  * Wave 7 FW2, through the real routes: approving a week whose line left a component row out, by what has happened since to
  * February's monthly run, which paid it.
- * February reopened once the week that left its row out is calculated: that week is not approved until February is again.
+ * February reopened once the week that left its row out is calculated: that week is not approved until February is again,
+ * nor once February no longer pays the employee, until it is calculated again itself.
  */
 import { describe, expect, it } from 'vitest';
 import type { Route } from './brkr.helpers';
 import cancelRoute from '../../pages/api/payroll/runs/[id]/cancel';
 import {
-  amounts, end, february, firstRun, monthly, move, ok, said, type Fixture,
+  amounts, end, february, firstRun, lineOf, monthly, move, ok, result, said, type Fixture,
 } from './w7-fw2-guard-period.helpers';
 
 const PAID = 'COMPONENT_PAID_AT_OLD_FREQUENCY';
@@ -69,6 +70,63 @@ describe('FW2: February reopened after the week that left its row out was calcul
     expect(await blocked(f, run)).not.toContain('Component 3714');
     await name([]);
     ok(await f.r.api.approve(run));
+  }, 240_000);
+
+  /** February with another monthly employee, its row ended, the week calculated, then February reopened and calculated without the employee. */
+  const withoutThem = async (label: string, code: string) => {
+    const f = await monthly(label);
+    await f.r.employee(9000);
+    const row = await f.row(code, 700, '2026-01-01');
+    const feb = await february(f);
+    ok(await end(f, row, '2026-02-28'));
+    const run = await firstRun(f, 'weekly');
+    ok(await f.r.api.reopen(feb));
+    ok(await f.r.api.calculate(feb));
+    expect(await lineOf(f, feb)).toBeUndefined();
+    return { f, row, feb, run };
+  };
+  const NOT_PAID = (code: string) => `This run left out BRK-1's Component ${code} because a run at the old pay frequency had paid it, and no approved run pays it to its last day any more. Recalculate this run`;
+  const refuses = async (f: Fixture, run: string, says: string) => {
+    expect(await blocked(f, run)).toContain(says);
+    const refused = await f.r.api.approveOnly(run);
+    expect([refused.statusCode, said(refused)]).toEqual([400, expect.stringContaining(says)]);
+    expect(await status(f, run)).toBe('calculated');
+  };
+
+  it.each([false, true])('February calculated again without the employee (and approved: %s): the week is refused, and recalculated it pays the row for its own days', async (approved) => {
+    const { f, feb, run } = await withoutThem(`fw2-dropped-${approved}`, '3713');
+    if (approved) {
+      ok(await f.r.api.reverse(String((await f.r.header(feb)).journal_entry_id)));
+      ok(await f.r.api.approve(feb));
+    }
+    await refuses(f, run, NOT_PAID('3713'));
+    ok(await f.r.api.calculate(run));
+    expect(await amounts(f, run, '3713')).toEqual([100]); // 28 February, 1 of 7 days of R700
+    expect(result(await lineOf(f, run), PAID)).toBeNull();
+    ok(await f.r.api.approve(run));
+    expect([await status(f, run), await lineOf(f, feb)]).toEqual(['approved', undefined]);
+  }, 240_000);
+
+  it('the same with a cash fringe benefit: the recalculation says to end it before the week, and then the week is approved', async () => {
+    const { f, row, run } = await withoutThem('fw2-dropped-3804', '3804');
+    await refuses(f, run, NOT_PAID('3804'));
+    const recalculated = await f.r.api.calculate(run);
+    expect([recalculated.statusCode, said(recalculated)]).toEqual([400, expect.stringContaining('end it before this pay period starts on 28 Feb 2026')]);
+    ok(await end(f, row, '2026-02-27'));
+    ok(await f.r.api.calculate(run));
+    expect(await amounts(f, run, '3804')).toEqual([]);
+    ok(await f.r.api.approve(run));
+  }, 240_000);
+
+  it('a row February paid in full is left out and the week approved', async () => {
+    const f = await monthly('fw2-left-out-approved');
+    const row = await f.row('3713', 700, '2026-01-01');
+    await february(f);
+    ok(await end(f, row, '2026-02-28'));
+    const run = await firstRun(f, 'weekly');
+    expect(result(await lineOf(f, run), PAID)).toContain('Component 3713');
+    ok(await f.r.api.approve(run));
+    expect(await amounts(f, run, '3713')).toEqual([]);
   }, 240_000);
 
   it('a week approved before, then reopened, is approved again as before', async () => {

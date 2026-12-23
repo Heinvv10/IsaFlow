@@ -48,7 +48,7 @@ const coveredSql = (from: string): string => `sum(${PAID_SQL}) <> 0
  * which). A row with no end is never one, nor one with a day on no final run. EXISTS, so never null; CASE, because a range that
  * ends before it starts is an error and this may be asked of a row that ended before `from`.
  */
-const paidAtOldFrequencySql = (from: string, frequency = 'pe.pay_frequency'): string => `EXISTS (
+export const paidAtOldFrequencySql = (from: string, frequency = 'pe.pay_frequency'): string => `EXISTS (
         SELECT 1 FROM ${oldRunsSql(from, frequency)}
         HAVING ${coveredSql(from)})`;
 

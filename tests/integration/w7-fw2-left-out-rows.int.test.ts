@@ -58,7 +58,8 @@ describe.each([['weekly', 100], ['fortnightly', 50]] as const)('FW2: rows ended 
     expect(added.statusCode, JSON.stringify(added.body)).toBe(201);
     ok(await f.r.api.calculate(run));
     expect(await amounts(f, run, '3713')).toEqual([300]);
-    ok(await f.r.api.approve(run));
+    expect(result(await lineOf(f, run), PART)).not.toBeNull();
+    ok(await f.r.api.approve(run)); // part paid: warned, not refused
   }, 240_000);
 
   it('two rows of one component, one of them paid: both left out, with what was paid and what both come to, and approved', async () => {
@@ -73,6 +74,30 @@ describe.each([['weekly', 100], ['fortnightly', 50]] as const)('FW2: rows ended 
     expect(await amounts(f, run, '3713')).toEqual([]);
     expect(result(await lineOf(f, run), PART)).toMatch(/Component 3713.*Component 3713.* are not on this line.*paid R\s?500[.,]00.*come to R\s?800[.,]00/);
     ok(await f.r.api.approve(run));
+  }, 240_000);
+});
+
+describe('FW2: a once-off February paid, on the first weekly run', () => {
+  // `hours`: priced by hours and a rate, as the pay-run grid stores overtime; its row covers the run's whole month.
+  it.each([
+    ['an amount on 28 February', '3713', '2026-02-28', null, true],
+    ['hours and a rate on 28 February', '3607', '2026-02-28', 10, true],
+    ['hours and a rate for the month, as the pay-run grid enters them', '3607', '2026-02-01', 10, false],
+  ] as const)('%s: not paid again', async (label, code, from, hours, noted) => {
+    const f = await monthly(`fw2-once-${label.slice(0, 8)}-${from}`);
+    const row = await f.row(code, 500, from);
+    await f.r.pool.query(
+      `UPDATE payroll_employee_components SET is_recurring = FALSE, effective_to = '2026-02-28', quantity = $2::numeric,
+              quantity_unit = CASE WHEN $2::numeric IS NULL THEN NULL ELSE 'hour' END, rate_multiplier = CASE WHEN $2::numeric IS NULL THEN NULL ELSE 1.5 END
+        WHERE id = $1`, [row, hours]);
+    const feb = await february(f);
+    expect(await amounts(f, feb, code)).toEqual([500]);
+    const run = await firstRun(f, 'weekly');
+    const line = await lineOf(f, run);
+    expect([line.gross, await amounts(f, run, code)]).toEqual([20000, []]);
+    expect(result(line, PART)).toBeNull();
+    if (noted) expect(result(line, PAID)).toContain(`Component ${code} (ended 28 Feb 2026) is not on this line`);
+    else expect(result(line, PAID)).toBeNull();
   }, 240_000);
 });
 
@@ -132,6 +157,20 @@ describe('FW2: from weekly to fortnightly pay on 1 March, a R200 a week 3804 end
     await set(f, benefit, 300);
     ok(await f.r.api.calculate(run));
     expect(result(await lineOf(f, run), PART)).toMatch(/weekly runs for 15–28 Feb 2026 covered those days\. Together they paid R\s?400[.,]00.*come to R\s?600[.,]00/);
+  }, 240_000);
+
+  it.each([
+    ['no day between them', true, async () => undefined],
+    ['a day between them', false, (f: Fixture, runs: string[]) =>
+      f.r.pool.query("UPDATE payroll_run_headers SET period_start = '2026-02-23' WHERE id = $1", [runs[1]])],
+  ] as const)('the benefit still running, %s: the fortnight names the last day already paid: %s', async (label, named, before) => {
+    const { f, benefit } = await weekly(`fw2-weeks-named-${named}`, before);
+    await f.r.pool.query('UPDATE payroll_employee_components SET effective_to = NULL WHERE id = $1', [benefit]);
+    await f.r.pool.query("UPDATE payroll_employees SET pay_frequency = 'fortnightly' WHERE id = $1", [f.employee]); // past the writer
+    const refused = await f.r.api.calculate(await create(f.r, { frequency: 'fortnightly', periodStart: '2026-02-20' }));
+    expect([refused.statusCode, said(refused)], label).toEqual([400, expect.stringContaining('end it before this pay period starts on 20 Feb 2026')]);
+    // Ended on 28 February it would stay due for the day between, so that day is not offered.
+    expect(said(refused).includes('on 28 Feb 2026, the last day already paid')).toBe(named);
   }, 240_000);
 
   it.each([
