@@ -21,6 +21,13 @@ describe('termsReasons', () => {
     ]);
   });
 
+  it('on a run that already pays the employee: that run is cancelled first, since they cannot change frequency on it', () => {
+    expect(said({ awaiting: [{ employee: 'E1', component: 'Meals', runs: [february], calculated: true }] })).toEqual([
+      "employee E1's Meals was paid by the monthly run for 2026-02 until that run was reopened: cancel this run, change the employee back to "
+      + 'monthly pay, approve that run again, then change the pay frequency once more and create and calculate this run again',
+    ]);
+  });
+
   it('two reopened weeks are named by their days', () => {
     const [only, ...rest] = said({ awaiting: [{ employee: 'E1', component: 'Meals', runs: [week('2026-02-15', '2026-02-21'), week('2026-02-22', '2026-02-28')] }] });
     expect(rest).toEqual([]);

@@ -167,6 +167,8 @@ export interface ValidationResult {
   loans?: string[];
   /** LOAN_DEDUCTION_MISSING only: the components missing, 'LOAN' and, when also missing, '3801'. */
   missing?: string[];
+  /** COMPONENT_PAID_AT_OLD_FREQUENCY and COMPONENT_PART_PAID_AT_OLD_FREQUENCY only (FW2): the component rows this line left out (the approval gate reads them). */
+  assignments?: string[];
   /** RECURRING_SHARE_BESIDE_ONCE_OFF only (W29): the rows and amounts paired; an acknowledgement names this key. */
   pairKey?: string;
 }

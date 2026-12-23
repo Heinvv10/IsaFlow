@@ -45,6 +45,11 @@ describe('leftOutWarnings', () => {
     expect(got[0]![1]).toMatch(/Allowance A \(ended 28 Feb 2026\), Allowance A \(ended 28 Feb 2026\) are not on this line/);
   });
 
+  it('names the rows it speaks of, by id, for the approval gate', () => {
+    const got = leftOutWarnings([row('A', 500), row('A', 500, { assignmentId: 'second' }), row('B', 70)], new Map([['A', 800], ['B', 70]]));
+    expect(got.map((r) => [r.code, r.assignments])).toEqual([[PAID, ['row B']], [PART, ['row A', 'second']]]);
+  });
+
   it('two weekly runs together: the total they paid is compared, each run counted once whatever rows it covered', () => {
     const rows = [row('A', 0, { runs: weeks(200, 200) }), row('A', 0, { assignmentId: 'second', runs: weeks(200, 200).slice(1) })];
     const [[code, message], ...more] = said(rows, [['A', 400]]) as [readonly [string, string]];

@@ -45,7 +45,7 @@ const INDIRECT: Record<string, [number, string]> = {
   // Wave 6 FQc: the weekly/fortnightly refusal reads which employees hold a 3810/3801/percent-of-RFI row.
   // Wave 6 OC (gate ruling 1 on e0eec1dea1): the month's earlier lines read a historical item's assignment kind.
   'src/modules/accounting/services/payroll/payrollOffCycleMonthRead.ts': [1, 'read-only: recovers a historical basic pay item\'s is_recurring; the one sql.unsafe is payRunFinalSql (final runs), no write'],
-  'src/modules/accounting/services/payroll/payrollFrequencyTerms.ts': [3, 'read-only (wave 6 FQc frequency refusals, split from payrollFrequencyGuard): the sql.unsafe are payRunFinalSql (final runs), the run\'s row predicate and the reopened runs that paid a row (payrollRunRowsSql), no write'],
+  'src/modules/accounting/services/payroll/payrollFrequencyTerms.ts': [4, 'read-only (wave 6 FQc frequency refusals, split from payrollFrequencyGuard): the sql.unsafe are payRunFinalSql (final runs), the run\'s row predicate and, twice, the reopened runs that paid a row (payrollRunRowsSql), no write'],
   'src/modules/accounting/services/payroll/payrollPaidAtOldFrequency.ts': [2, 'read-only (FW2 round 2): lists the rows a run leaves out; the sql.unsafe are their predicate and the run that covered them (payrollRunRowsSql.leftOutRowSql, leftOutRunSql), no write'],
   'src/modules/accounting/services/payroll/payrollComponentService.ts': [2, 'read-only: the sql.unsafe are the readers\' row predicates, lastDayRowSql and endedRowSql (payrollRunRowsSql, FW2 round 1), no write'],
 };

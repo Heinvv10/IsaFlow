@@ -109,7 +109,7 @@ export function leftOutWarnings(rows: readonly LeftOutRow[], due: ReadonlyMap<st
   if (paid.length > 0) {
     const many = paid.length > 1;
     out.push({
-      code: COMPONENT_PAID_AT_OLD_FREQUENCY, severity: 'warning',
+      code: COMPONENT_PAID_AT_OLD_FREQUENCY, severity: 'warning', assignments: paid.map((r) => r.assignmentId),
       message: `${listed(paid)} ${many ? 'are' : 'is'} not on this line: ${runWords(runsOf(paid))} `
         + `already paid ${many ? 'them' : 'it'} to the last day. Do not take ${many ? 'those days' : 'that day'} off again with a once-off.`,
     });
@@ -121,7 +121,7 @@ export function leftOutWarnings(rows: readonly LeftOutRow[], due: ReadonlyMap<st
     const owed = due.get(id)!;
     const many = runs.length > 1;
     out.push({
-      code: COMPONENT_PART_PAID_AT_OLD_FREQUENCY, severity: 'warning',
+      code: COMPONENT_PART_PAID_AT_OLD_FREQUENCY, severity: 'warning', assignments: mine.map((r) => r.assignmentId),
       message: `${listed(mine)} ${mine.length > 1 ? 'are' : 'is'} not on this line: ${runWords(runs)} for ${formatDayRange(runs[0]!.start, last)} covered those days. `
         + `${many ? 'Together they' : 'It'} paid ${formatMoney(paidFor(id))} for this component, but its rows now come to ${formatMoney(owed)} for ${many ? 'those runs' : 'that run'}. `
         + remedy(mine[0]!, last, owed - paidFor(id)),

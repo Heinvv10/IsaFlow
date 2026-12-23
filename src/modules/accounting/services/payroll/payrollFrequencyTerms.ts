@@ -53,6 +53,10 @@ export async function unsupportedTerms(companyId: string, employeeIds: string[],
                 WHERE h.id = ${runId}::uuid AND h.company_id = ${companyId}::uuid AND ${everApprovedSql()} AND l.employee_id = p.id
                   AND i->>'componentId' = pc.id::text AND i->'isNonCash' IS DISTINCT FROM 'true'::jsonb
              ) AS paid_before,
+             EXISTS (
+               SELECT 1 FROM payroll_run_headers h JOIN payroll_run_lines l ON l.run_id = h.id
+                WHERE h.id = ${runId}::uuid AND h.company_id = ${companyId}::uuid AND NOT ${everApprovedSql()} AND l.employee_id = p.id
+             ) AS calculated,
              ${sql.unsafe(reopened)} AS awaiting
         FROM people p
         JOIN payroll_employees pe ON pe.id = p.id AND pe.company_id = ${companyId}::uuid
@@ -69,7 +73,7 @@ export async function unsupportedTerms(companyId: string, employeeIds: string[],
       (SELECT array_agg(DISTINCT employee_number) FROM refused WHERE awaiting IS NULL AND code = ${LOAN_BENEFIT_CODE}) AS loan_benefit,
       (SELECT array_agg(DISTINCT employee_number) FROM refused WHERE awaiting IS NULL AND code <> ${LOAN_BENEFIT_CODE}) AS cash_benefit,
       (SELECT array_agg(DISTINCT employee_number) FROM refused WHERE awaiting IS NULL AND code = ${VEHICLE_CODE}) AS vehicle_benefit,
-      (SELECT jsonb_agg(DISTINCT jsonb_build_object('employee', employee_number, 'component', name, 'runs', awaiting)) FROM refused WHERE awaiting IS NOT NULL) AS awaiting,
+      (SELECT jsonb_agg(DISTINCT jsonb_build_object('employee', employee_number, 'component', name, 'runs', awaiting, 'calculated', calculated)) FROM refused WHERE awaiting IS NOT NULL) AS awaiting,
       -- Employees whose old frequency's final runs paid such a row in days of this run: by number, the last day they paid, when
       -- they cover every day up to it (else ending the row there would not take it off this run: paidAtOldFrequencySql).
       (SELECT jsonb_object_agg(x.employee_number, x.paid_to) FROM (
@@ -93,13 +97,52 @@ export const LOANS_NOT_SUPPORTED = "loans aren't supported for weekly or fortnig
 /** Every refusal of a hand-entered 38xx outside NON_CASH_WHEN_ASSIGNED says this (wave 7 FW2). */
 export const CASH_BENEFIT_NOT_SUPPORTED = "would be paid out as cash, so it can't be given on weekly or fortnightly pay yet";
 
-export interface AwaitingRow { employee: string; component: string; runs: DbRow[] }
+/** `calculated`: the run judged already pays the employee and was never approved, so it can be cancelled. */
+export interface AwaitingRow { employee: string; component: string; runs: DbRow[]; calculated?: boolean }
 export const awaitingRows = (terms: DbRow): AwaitingRow[] => (Array.isArray(terms.awaiting) ? terms.awaiting as AwaitingRow[] : []);
 /** 'Meals was paid by the monthly run for 2026-02 until that run was reopened'. */
 export const awaitingWords = ({ component, runs }: AwaitingRow): string => {
   const many = runs.length > 1;
   return `${component} was paid by the ${String(runs[0]!.pay_frequency)} run${many ? 's' : ''} for ${runs.map(runPeriodLabel).join(' and ')} until ${many ? 'those runs were' : 'that run was'} reopened`;
 };
+
+/**
+ * What calculate and approval say of such a row: how to get both runs approved. A run is approved, and pays, only employees at its
+ * own frequency (payrollRunKindGuard, listPayrollRunEmployees), and an employee on a calculated run cannot change frequency
+ * (payrollFrequencyChange), so that run is cancelled first.
+ */
+function awaitingReason(a: AwaitingRow): RunKindReason {
+  return { clause: 'frequency_terms', detail: `employee ${a.employee}'s ${awaitingWords(a)}: ${a.calculated ? 'cancel this run, ' : ''}`
+    + `change the employee back to ${String(a.runs[0]!.pay_frequency)} pay, approve ${a.runs.length > 1 ? 'those runs' : 'that run'} again, `
+    + `then change the pay frequency once more and ${a.calculated ? 'create and calculate this run again' : 'calculate this run'}` };
+}
+
+/**
+ * At approval (runLinesRefusal): a row this weekly or fortnightly run's line left out as already paid (`assignments` on the
+ * line's COMPONENT_..._AT_OLD_FREQUENCY result), while a run that paid it is reopened. Approved, the employee could not go back
+ * to the old frequency, nor that run be approved with them on it. Not for a run approved before: that has already happened.
+ */
+export async function leftOutRunReopenedRefusal(
+  companyId: string, runId: string, frequency: string, periodStart: string,
+): Promise<{ code: string; detail: string } | null> {
+  if (frequency !== 'weekly' && frequency !== 'fortnightly') return null;
+  const rows = (await sql`
+    SELECT x.* FROM (
+      SELECT DISTINCT pe.employee_number AS employee, pc.name AS component, ${sql.unsafe(reopenedOldRunsSql(periodStart, `'${frequency}'`))} AS runs, TRUE AS calculated
+        FROM payroll_run_headers h
+        JOIN payroll_run_lines l ON l.run_id = h.id
+        JOIN payroll_employees pe ON pe.id = l.employee_id AND pe.company_id = h.company_id
+        CROSS JOIN LATERAL jsonb_array_elements(CASE WHEN jsonb_typeof(l.validation_results) = 'array' THEN l.validation_results ELSE '[]'::jsonb END) v
+        CROSS JOIN LATERAL jsonb_array_elements_text(COALESCE(v->'assignments', '[]'::jsonb)) left_out
+        JOIN payroll_employee_components pec ON pec.id::text = left_out AND pec.employee_id = l.employee_id
+        JOIN payroll_components pc ON pc.id = pec.component_id AND pc.company_id = h.company_id
+       WHERE h.id = ${runId}::uuid AND h.company_id = ${companyId}::uuid AND NOT ${everApprovedSql()}) x
+     WHERE x.runs IS NOT NULL
+     ORDER BY x.employee, x.component
+  `) as DbRow[];
+  if (rows.length === 0) return null;
+  return { code: 'old_frequency_run_reopened', detail: `Refused: ${(rows as unknown as AwaitingRow[]).map((r) => awaitingReason(r).detail).join('; ')}.` };
+}
 
 export function termsReasons(row: DbRow, periodStart: string): RunKindReason[] {
   const reasons: RunKindReason[] = [];
@@ -108,12 +151,7 @@ export function termsReasons(row: DbRow, periodStart: string): RunKindReason[] {
   };
   say('a 3801 low-interest loan benefit component', row.loan_benefit);
   say('an active loan', row.loans);
-  for (const a of awaitingRows(row)) {
-    const old = String(a.runs[0]!.pay_frequency);
-    // A run is approved, and pays, only employees at its own frequency (payrollRunKindGuard, listPayrollRunEmployees).
-    reasons.push({ clause: 'frequency_terms', detail: `employee ${a.employee}'s ${awaitingWords(a)}: change the employee back to ${old} pay, `
-      + `approve ${a.runs.length > 1 ? 'those runs' : 'that run'} again, then change the pay frequency once more and calculate this run` });
-  }
+  reasons.push(...awaitingRows(row).map(awaitingReason));
   const paidTo = (row.paid_to ?? {}) as Record<string, string>;
   if (names(row.cash_benefit)) {
     reasons.push({ clause: 'frequency_terms', detail: `employees ${names(row.cash_benefit)} have a hand-entered fringe benefit (a 38xx code) that `
