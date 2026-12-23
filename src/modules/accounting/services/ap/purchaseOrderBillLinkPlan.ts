@@ -101,7 +101,10 @@ export function planLinks(input: PlanInput): { plan: LinkPlan | null; refusals: 
     const existing = input.existing.find((l) => l.poId === po.id && l.billId === bill.id) ?? null;
     const owner = r.ref ? input.refOwners.get(refKey(r.ref)) : undefined;
     if (owner && owner.id !== existing?.id) {
-      refuse(`external_ref ${r.ref!.ref} (${r.ref!.system}) is already used by another purchase order link`);
+      // Migration 1074: a cancelled bill keeps its link; say which bill and how to free the reference. The holder is this company's.
+      const freeIt = owner.billStatus === 'cancelled'
+        ? `: cancelled bill ${owner.billNumber} holds it. Unlink that bill from the order first with unlink_bill_from_purchase_order` : '';
+      refuse(`external_ref ${r.ref!.ref} (${r.ref!.system}) is already used by another purchase order link${freeIt}`);
       continue;
     }
     if (existing) {

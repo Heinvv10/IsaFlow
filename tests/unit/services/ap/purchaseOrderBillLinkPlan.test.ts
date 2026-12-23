@@ -212,6 +212,19 @@ describe('a replay compares the STORED amount (review r3 L1)', () => {
 
 describe('idempotency (decision 9)', () => {
   const ref = { system: 'sage', ref: '7' };
+  // Migration 1074: the two holders of a taken reference. The read is company-scoped, so another company's bill never reaches here.
+  it('a reference held by a cancelled bill names it and the tool that frees it; held by a live bill, the message is unchanged', () => {
+    const ref = { system: 'sage', ref: 'R-1' };
+    const taken = (billStatus: string) => reasons(plan([req(0, 'p1', 'b1', { ref })], {
+      refOwners: new Map([['sage\u0000R-1', existing({ id: 'other', billId: 'b9', billStatus, billNumber: 'INV-OLD' })]]),
+    }))[0];
+    expect(taken('cancelled')).toContain('is already used by another purchase order link: cancelled bill INV-OLD holds it. '
+      + 'Unlink that bill from the order first with unlink_bill_from_purchase_order');
+    for (const live of ['approved', 'paid', 'partially_paid', 'deleted']) {
+      expect(taken(live)).toMatch(/is already used by another purchase order link$/);
+    }
+  });
+
   it('the same pair under the same reference is existing, not written', () => {
     const e = existing({ refSystem: 'sage', refRef: '7' });
     const r = plan([req(0, 'p1', 'b1', { ref })], { existing: [e] });

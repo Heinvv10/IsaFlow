@@ -36,6 +36,7 @@ export function existingLinkOf(r: DbRow): ExistingLink {
     billStatus: r.bill_deleted === true ? 'deleted' : String(r.bill_status), amountCents: toCents(Number(r.amount)), storedAmountCents: toCents(Number(r.amount)),
     refSystem: r.external_system == null ? null : String(r.external_system),
     refRef: r.external_ref == null ? null : String(r.external_ref),
+    ...(r.bill_number == null ? {} : { billNumber: String(r.bill_number) }),
   };
 }
 
@@ -195,7 +196,7 @@ export async function readLinkFacts(companyId: string, requests: readonly LinkRe
   const refOwners = new Map<string, ExistingLink>();
   if (refs.length > 0) {
     const owned = (await sql`
-      SELECT ${sql.unsafe(LINK_SELECT_COLUMNS)}, si.status AS bill_status, (si.deleted_at IS NOT NULL) AS bill_deleted
+      SELECT ${sql.unsafe(LINK_SELECT_COLUMNS)}, si.status AS bill_status, (si.deleted_at IS NOT NULL) AS bill_deleted, si.invoice_number AS bill_number
         FROM purchase_order_bill_links l
         JOIN supplier_invoices si ON si.id = l.supplier_invoice_id AND si.company_id = l.company_id
        WHERE l.company_id = ${companyId}::UUID

@@ -185,7 +185,7 @@ describe('a purchase order and the replacement bill (1074)', () => {
     await pool.query(`UPDATE supplier_invoices SET status = 'cancelled' WHERE id = $1`, [old]);
     expect(await billed()).toBe(0);
     const replacement = await approved();
-    await expect(link(replacement, ref)).rejects.toThrow(/already used/);
+    await expect(link(replacement, ref)).rejects.toThrow(new RegExp(`cancelled bill ${n} holds it`));
     await link(replacement, null);
     expect(await billed()).toBe(10000);
     expect((await pool.query('SELECT supplier_invoice_id FROM purchase_order_bill_links WHERE company_id = $1 AND external_ref = $2',
