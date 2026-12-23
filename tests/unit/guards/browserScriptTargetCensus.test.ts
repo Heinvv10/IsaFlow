@@ -58,11 +58,11 @@ const importsFromGuard = (file: ts.SourceFile): Set<string> => new Set(file.stat
   return named && ts.isNamedImports(named) ? named.elements.filter((e) => !e.propertyName).map((e) => e.name.text) : [];
 }));
 
-/** The address is a top-level constant the guard returned, so a refused target stops the script as it loads. */
+/** The address is a top-level `const` the guard returned: a refused target stops the script as it loads, and nothing replaces it later. */
 export function takesGuardedTarget(src: string): boolean {
   const file = parse(src);
   const guard = importsFromGuard(file);
-  return file.statements.some((s) => ts.isVariableStatement(s) && s.declarationList.declarations.some((d) => {
+  return file.statements.some((s) => ts.isVariableStatement(s) && (s.declarationList.flags & ts.NodeFlags.Const) !== 0 && s.declarationList.declarations.some((d) => {
     const call = d.initializer;
     return !!call && ts.isCallExpression(call) && /^(?:assertDevOrCiBaseUrl|devBaseUrl)$/.test(call.expression.getText())
       && guard.has(call.expression.getText());
@@ -83,7 +83,10 @@ function bind(src: string): { file: ts.SourceFile; checker: ts.TypeChecker } {
 /**
  * A script that restores a saved session must have the guard judge it: its cookies can belong to production. Each restore
  * needs its own `assertDevStorageState(<the same state>);` statement, earlier in a block that encloses the restore, so it
- * always runs first; `if (state)` around it is fine. The same state is the same `const`, or the same string.
+ * always runs first; `if (state)` around it is fine. A function declaration between that block and the restore is refused:
+ * it is hoisted, so a call above the statement would restore first. Judge inside that function instead. A function
+ * expression or class below the statement does not exist until the statement has run. The same state is the same `const`,
+ * or the same string.
  */
 export function restoresUnjudgedSession(src: string): boolean {
   const { file, checker } = bind(src);
@@ -113,7 +116,9 @@ export function restoresUnjudgedSession(src: string): boolean {
       at = test;
     }
     const block = at.parent;
-    return (ts.isBlock(block) || ts.isSourceFile(block)) && at.end <= restore.pos && restore.end <= block.end;
+    if (!(ts.isBlock(block) || ts.isSourceFile(block)) || at.end > restore.pos || restore.end > block.end) return false;
+    for (let up = restore.parent; up !== block; up = up.parent) if (ts.isFunctionDeclaration(up)) return false;
+    return true;
   };
   return all.some((n) => {
     if (!ts.isPropertyAssignment(n) && !ts.isShorthandPropertyAssignment(n)) return false;
@@ -193,6 +198,10 @@ describe('browser script target census', () => {
     expect(others.filter((f) => /https?:\/\/(?:[\w-]+\.)*isaflow\.co\.za/i.test(code(f)))).toEqual([]);
   });
 
+  it('the feature QA script asks the server for its database before it launches or logs in', () => {
+    expect(read('scripts/qa-new-features-3200.ts')).toMatch(/\n\(async \(\) => \{\n {2}await assertDevServer\(BASE\);\n/);
+  });
+
   it('the UI audit asks the server for its database before it launches or logs in', () => {
     const src = read('scripts/market-readiness-ui-audit.mjs');
     expect(src).toMatch(/async function main\(\) \{\n {2}await assertDevServer\(BASE_URL\);\n/);
@@ -216,6 +225,7 @@ describe('the rules', () => {
     for (const src of [
       "const BASE = assertDevOrCiBaseUrl('x');", `${guard}// const BASE = assertDevOrCiBaseUrl('x');`,
       `${guard}function f() { const BASE = assertDevOrCiBaseUrl('x'); }`, `${guard}const BASE = process.env.QA_BASE_URL;`,
+      `${guard}let BASE = assertDevOrCiBaseUrl('x');\nBASE = process.env.QA_BASE_URL;`, `${guard}var BASE = assertDevOrCiBaseUrl('x');\nBASE = process.env.QA_BASE_URL;`,
       "import { assertDevOrCiBaseUrl } from './mine';\nconst BASE = assertDevOrCiBaseUrl('x');",
     ]) expect(takesGuardedTarget(src), src).toBe(false);
   });
@@ -247,7 +257,8 @@ describe('the rules', () => {
       ['two contexts, each judged', `${judge}const a = f(); const c = g();\nassertDevStorageState(a);\n${open('a')}assertDevStorageState(c);\n${open('c')}`],
       ['one state restored twice', `${judge}const a = f();\nassertDevStorageState(a);\n${open('a')}${open('a')}`],
       ['judged when set, spread when set', `${judge}const storageState = f();\nif (storageState) { log(); assertDevStorageState(storageState); }\nawait b.newContext({ ...(storageState ? { storageState } : {}) });`],
-      ['judged at the top, restored in a function', `${judge}const s = f();\nassertDevStorageState(s);\nasync function main() { ${open('s')} }`],
+      ['judged at the top, restored in a function made after it', `${judge}const s = f();\nassertDevStorageState(s);\nconst main = async () => { ${open('s')} };\nmain();`],
+      ['judged and restored in one hoisted function', `${judge}const s = f();\nmain();\nasync function main() { assertDevStorageState(s); ${open('s')} }`],
       ['only saved, never restored', "await ctx.storageState({ path: 'x.json' });"],
     ])('accept %s', (_name, src) => expect(restoresUnjudgedSession(src)).toBe(false));
 
@@ -262,7 +273,10 @@ describe('the rules', () => {
       ['judged only on some other condition', `${judge}const s = f();\nif (process.env.CI) assertDevStorageState(s);\n${open('s')}`],
       ['judged only when it is unset', `${judge}const s = f();\nif (s) { log(); } else { assertDevStorageState(s); }\n${open('s')}`],
       ['a refusal that is caught', `${judge}const s = f();\ntry { assertDevStorageState(s); } catch { log(); }\n${open('s')}`],
-      ['an inner variable of the same name', `${judge}const s = f();\nassertDevStorageState(s);\nasync function main() { const s = g(); ${open('s')} }`],
+      ['an inner variable of the same name', `${judge}const s = f();\nassertDevStorageState(s);\nconst main = async () => { const s = g(); ${open('s')} };\nmain();`],
+      ['a hoisted function called before the judgement', `${judge}const s = f();\nmain();\nassertDevStorageState(s);\nasync function main() { ${open('s')} }`],
+      ['a hoisted function around the function that restores', `${judge}const s = f();\nmain();\nassertDevStorageState(s);\nfunction main() { const go = async () => { ${open('s')} }; go(); }`],
+      ['a function hoisted inside another', `${judge}async function run() { const s = f(); go(); assertDevStorageState(s); async function go() { ${open('s')} } }`],
       ['a variable that can be reassigned', `${judge}let s = f();\nassertDevStorageState(s);\ns = g();\n${open('s')}`],
       ['a guard of its own', `const s = f();\nfunction assertDevStorageState() {}\nassertDevStorageState(s);\n${open('s')}`],
     ])('refuse %s', (_name, src) => expect(restoresUnjudgedSession(src)).toBe(true));

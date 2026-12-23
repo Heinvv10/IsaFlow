@@ -5,7 +5,7 @@
  */
 
 import { chromium, Browser, BrowserContext, Page } from 'playwright';
-import { assertDevOrCiBaseUrl } from '../tests/e2e/helpers/devTarget';
+import { assertDevOrCiBaseUrl, assertDevServer } from '../tests/e2e/helpers/devTarget';
 
 const BASE = assertDevOrCiBaseUrl('http://localhost:3200');
 const EMAIL = 'admin@isaflow.co.za';
@@ -381,6 +381,7 @@ function printReport(consoleErrors: string[]) {
 // ── Main ──────────────────────────────────────────────────────────────────────
 
 (async () => {
+  await assertDevServer(BASE);
   // Use ignoreHTTPSErrors and bypassCSP so Secure cookies work on localhost
   const browser: Browser = await chromium.launch({
     headless: true,
