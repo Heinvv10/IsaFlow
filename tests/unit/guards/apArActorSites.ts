@@ -119,7 +119,7 @@ export const AP_AR_SITES: Readonly<Record<string, Readonly<Record<number, string
     177: "/\\b(?:company_id|customer_id|client_id|invoice_id|supplier_id|deleted_at|amount_paid|total_amount|portal_token|created_by)\\b/i,",
   },
   "src/modules/accounting/services/ar/recurringInvoiceMint.ts": {
-    43: "status, notes, created_by",
+    45: "status, notes, created_by",
   },
   "src/modules/accounting/services/ar/recurringInvoiceService.ts": {
     102: "total_amount, amounts_are, payment_terms, created_by, content_authors",
