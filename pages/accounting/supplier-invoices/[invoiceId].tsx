@@ -28,6 +28,7 @@ import type { DocumentApprovalState } from '@/modules/accounting/types/approval.
 import { useDateGate } from '@/hooks/useDateGate';
 import { BudgetApproveDialog } from '@/components/accounting/ap/BudgetApproveDialog';
 import { DueDateEditor } from '@/components/accounting/terms/DueDateEditor';
+import { PostedBillEditNotice } from '@/components/accounting/supplier-invoices/PostedBillEditNotice';
 import { useBudgetApprove } from '@/components/accounting/ap/useBudgetApprove';
 import { CommentsPanel } from '@/components/accounting/comments/CommentsPanel';
 import { LoanClearingPanel } from '@/components/accounting/intercompany/LoanClearingPanel';
@@ -214,6 +215,7 @@ export default function SupplierInvoiceDetailPage() {
             onEditFormChange={(patch) => setEditForm(p => ({ ...p, ...patch }))}
             dates={dates}
           />
+          <PostedBillEditNotice invoiceNumber={invoice.invoiceNumber} status={invoice.status} amountPaid={Number(invoice.amountPaid ?? 0)} />
           <DueDateEditor
             kind="bill" invoiceId={invoiceId as string} status={invoice.status} balance={invoice.balance} invoiceDate={invoice.invoiceDate}
             dueDate={invoice.dueDate} dueDateSource={invoice.dueDateSource} onSaved={loadInvoice}

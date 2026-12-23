@@ -18,6 +18,7 @@ import { refreshAppBillLinks } from '@/modules/accounting/services/ap/billPurcha
 import { withContentEditorStamp } from '@/modules/accounting/services/ap/supplierInvoiceContentEditor';
 import { draftBillEditDueDate } from '@/modules/accounting/services/ap/draftBillDueDate';
 import { describeApprovalGate } from '@/modules/accounting/services/gl/approvalGate';
+import { postedBillEditRefusal } from '@/modules/accounting/services/ap/postedBillEditMessage';
 
 async function handler(req: NextApiRequest, res: NextApiResponse) {
   const { companyId } = req as CompanyAuthedRequest;
@@ -72,8 +73,10 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
         if (existing.status === 'draft' || existing.status === 'pending_approval') {
           return apiResponse.conflict(res, 'The invoice changed while saving; reload and try again');
         }
-        return apiResponse.badRequest(res,
-          `Only draft or pending-approval invoices can be edited (this invoice is ${existing.status})`);
+        // #1659: a posted bill has no edit path; the refusal names its status, what is applied, and the steps that change it.
+        return apiResponse.badRequest(res, postedBillEditRefusal({
+          invoiceNumber: existing.invoiceNumber, status: existing.status, amountPaid: Number(existing.amountPaid ?? 0),
+        }));
       }
       log.info('Supplier invoice updated', { id });
       const updated = await getSupplierInvoiceById(companyId, id);

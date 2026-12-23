@@ -22,6 +22,8 @@ vi.mock('@/modules/accounting/services/ap/supplierInvoiceService', () => ({ getS
 vi.mock('@/modules/accounting/services/ap/supplierInvoiceLock', () => ({ lockSupplierInvoiceForUpdate: async () => null }));
 
 import handler from '../../../pages/api/accounting/supplier-invoices-detail';
+import { formatMoney } from '@/lib/money/formatMoney';
+import { postedBillEditRefusal } from '@/modules/accounting/services/ap/postedBillEditMessage';
 
 const COMPANY = '11111111-1111-4111-8111-111111111111';
 const INVOICE = '22222222-2222-4222-8222-222222222222';
@@ -49,11 +51,16 @@ describe('supplier-invoice PUT — zero-row UPDATE', () => {
     expect(text(res)).toContain('reload');
   });
 
-  it('answers 400 naming the status when the invoice is not editable', async () => {
-    mocks.getById.mockResolvedValueOnce({ id: INVOICE, status: 'paid' });
+  it('answers 400 naming the status, the amount paid and the steps when the invoice is not editable (#1659)', async () => {
+    mocks.getById.mockResolvedValueOnce({ id: INVOICE, invoiceNumber: 'INV-9', status: 'partially_paid', amountPaid: 400 });
     const res = response();
     await handler(put(), res);
     expect(status(res)).toBe(400);
-    expect(text(res)).toContain('paid');
+    const body = vi.mocked(res.json).mock.calls[0]?.[0] as { error: { message: string } };
+    expect(body.error.message).toBe(
+      postedBillEditRefusal({ invoiceNumber: 'INV-9', status: 'partially_paid', amountPaid: 400 }),
+    );
+    expect(body.error.message).toContain(`partially paid with ${formatMoney(400)} paid`);
+    expect(body.error.message).toContain('1) unapply the payments');
   });
 });

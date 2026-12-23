@@ -15,6 +15,9 @@ import {
 } from '@/modules/accounting/services/ap/supplierInvoiceDraftUpdate';
 import { createSupplierInvoice } from '@/modules/accounting/services/ap/supplierInvoiceService';
 import { approveSupplierInvoice } from '@/modules/accounting/services/ap/supplierInvoiceWorkflowService';
+import { processSupplierPayment } from '@/modules/accounting/services/ap/supplierPaymentWorkflowService';
+import { postedBillEditRefusal } from '@/modules/accounting/services/ap/postedBillEditMessage';
+import { formatMoney } from '@/lib/money/formatMoney';
 import { applyDRCVat } from '@/modules/accounting/services/reports/drcVatService';
 import { reverseJournalEntry } from '@/modules/accounting/services/gl/journalEntryPostingService';
 import { withSavepoint } from '@/lib/neon';
@@ -209,8 +212,41 @@ describeIfDb('update_supplier_invoice — drafts over a real ledger', () => {
     const before = await snapshot(id);
     const r = await update(id, { reference: 'x' });
     expect(r.isError).toBe(true);
+    // #1659: the shared wording, with the status, the amount paid and the tool for each step.
+    const number = String(before.invoice_number);
+    expect(text(r)).toBe(postedBillEditRefusal({ invoiceNumber: number, status: 'approved', amountPaid: 0 }, { tools: true }));
+    expect(text(r)).toContain(`is approved with ${formatMoney(0)} paid`);
     expect(text(r)).toContain('cancel_supplier_invoice');
     expect(await snapshot(id)).toEqual(before);
+  });
+
+  it('refuses a part-paid bill naming the amount paid and the unapply / re-apply steps, and keeps the payment (#1659)', async () => {
+    const id = await draft();
+    await inTx(fx, () => approveSupplierInvoice(fx.companyId, id, fx.userId));
+    const [p] = (await sql`
+      INSERT INTO supplier_payments (company_id, payment_number, supplier_id, payment_date, total_amount, status,
+        payment_method, bank_account_id, created_by)
+      VALUES (${fx.companyId}::UUID, ${`PP-${++seq}-${fx.tag.slice(-12)}`}, ${fx.supplierId}::UUID, '2026-05-20', 40,
+        'approved', 'eft', ${fx.bankAccountId}::UUID, ${fx.userId}::UUID)
+      RETURNING id`) as Row[];
+    const paymentId = String(p!.id);
+    await sql`INSERT INTO payment_allocations (payment_id, invoice_id, amount_allocated) VALUES (${paymentId}::UUID, ${id}::UUID, 40)`;
+    await inTx(fx, () => processSupplierPayment(fx.companyId, paymentId, fx.userId));
+    const before = await snapshot(id);
+    expect(before.status).toBe('partially_paid');
+
+    const r = await update(id, { lines: [{ description: 'Corrected', quantity: 1, unit_price: 90 }] });
+    expect(r.isError).toBe(true);
+    expect(text(r)).toBe(postedBillEditRefusal(
+      { invoiceNumber: String(before.invoice_number), status: 'partially_paid', amountPaid: 40 }, { tools: true }));
+    expect(text(r)).toContain(`is partially paid with ${formatMoney(40)} paid`);
+    expect(text(r)).toContain('1) unapply the payments and credit notes applied to it (unapply_supplier_payment');
+    expect(text(r)).toContain('(apply_payment_to_supplier_invoice, apply_credit_note)');
+    expect(await snapshot(id)).toEqual(before);
+    const [kept] = (await sql`
+      SELECT si.amount_paid::FLOAT8 AS paid, (SELECT count(*)::INT FROM payment_allocations pa WHERE pa.invoice_id = si.id) AS allocs
+      FROM supplier_invoices si WHERE si.id = ${id}::UUID`) as Row[];
+    expect(kept).toEqual({ paid: 40, allocs: 1 });
   });
 
   it('answers Not found for another tenant\'s bill, supplier or account', async () => {

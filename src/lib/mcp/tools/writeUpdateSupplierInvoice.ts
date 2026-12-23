@@ -41,7 +41,7 @@ export const updateSupplierInvoiceTool: McpTool = {
     + 'REPLACES every line and the subtotal, VAT and total are recomputed exactly as create_supplier_invoice '
     + 'computes them (amounts NET of VAT; tax_rate defaults the lines\' rate and is accepted only with lines). '
     + 'Refused, with the reason, when: the bill is not a draft (approved bills: cancel_supplier_invoice, then '
-    + 're-enter); a posted journal (e.g. DRC VAT) is sourced from it; the total, supplier or number would '
+    + 're-enter; a bill with payments or credit notes applied: unapply them first and apply them to the new bill); a posted journal (e.g. DRC VAT) is sourced from it; the total, supplier or number would '
     + 'change while a payment, credit note, approval request or matched statement line names the bill, or '
     + 'the supplier already has a live bill with that number; or the '
     + 'stored lines carry a purchase-order link, project, cost centre or VAT classification that replacing '
