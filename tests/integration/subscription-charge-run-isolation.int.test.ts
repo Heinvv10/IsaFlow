@@ -239,7 +239,8 @@ describe('a cancel that lands during the debit', () => {
     await pool.query("UPDATE subscriptions SET status = 'cancelled' WHERE id = $1", [subscription]);
     await settleSubscriptionCharge(id, company);
     expect((await charge(id)).status).toBe('settled');
-    expect(warn.mock.calls.some((c) => String(c[0]).includes('refund needed'))).toBe(true);
+    expect(warn.mock.calls.some((c) => String(c[0]).includes('refund needed') && (c[1] as { chargeId: string }).chargeId === id))
+      .toBe(true);
     warn.mockRestore();
   });
 });
