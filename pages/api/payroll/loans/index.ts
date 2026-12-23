@@ -16,6 +16,7 @@ import {
 import {
   createLoan,
   listLoans,
+  LoanFirstPeriodError,
   type LoanMethod,
   type LoanStatus,
 } from '@/modules/accounting/services/payroll/payrollLoanService';
@@ -73,6 +74,7 @@ async function handler(req: AuthenticatedNextApiRequest, res: NextApiResponse): 
       return apiResponse.created(res, loan);
     } catch (err) {
       if (respondIfRunKindUnsupported(res, err)) return; // wave 6 FQc: refused for a weekly or fortnightly employee (400)
+      if (err instanceof LoanFirstPeriodError) return apiResponse.badRequest(res, err.message);
       return apiResponse.badRequestFromError(res, err, 'Create failed');
     }
   }
