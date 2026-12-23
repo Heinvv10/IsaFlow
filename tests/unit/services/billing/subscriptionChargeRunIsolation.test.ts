@@ -20,6 +20,7 @@ const h = vi.hoisted(() => ({
   charge: vi.fn(),
   verify: vi.fn(async () => ({ status: 'pending' })),
   error: vi.fn(),
+  pastDue: [] as string[],
 }));
 
 const charges = () => h.charges as unknown as Charge[];
@@ -57,7 +58,8 @@ function run(strings: TemplateStringsArray, ...values: unknown[]): Promise<Row[]
   if (text.includes('above_mandate_ceiling')) {
     const freshOnly = text.includes("c.status = 'queued' AND c.attempt_count = 0");
     return Promise.resolve(charges()
-      .filter((c) => (c.status === 'queued' && (!freshOnly || c.attempt_count === 0)) || c.status === 'failed')
+      .filter((c) => c.attempt_count < 3
+        && ((c.status === 'queued' && (!freshOnly || c.attempt_count === 0)) || c.status === 'failed'))
       .map((c) => ({
         ...c, mandate_id: 'm', amount_cents: '1000', paystack_reference: c.external_reference,
         paystack_authorization_code: 'AUTH', mandate_status: 'active', above_mandate_ceiling: false,
@@ -70,6 +72,7 @@ function run(strings: TemplateStringsArray, ...values: unknown[]): Promise<Row[]
     if (!c || !values.includes(c.status) || !values.includes(c.attempt_count)) return Promise.resolve([]);
     c.attempt_count += 1;
     c.last_attempt_at = Date.now();
+    if (text.includes('paystack_reference = COALESCE') && values[0]) c.external_reference = values[0] as string;
     if (text.includes("SET status = 'queued'")) c.status = 'queued';
     return Promise.resolve([{ attempt_count: c.attempt_count }]);
   }
@@ -79,11 +82,12 @@ function run(strings: TemplateStringsArray, ...values: unknown[]): Promise<Row[]
     if (c) c.status = values[0] as string;
     return Promise.resolve(c ? [{ id: c.id }] : []);
   }
-  if (text.includes("UPDATE subscription_charges SET status = 'failed'")) {
+  if (text.includes("THEN 'cancelled' ELSE 'failed' END")) {
     const c = byId();
     if (c) c.status = 'failed';
-    return Promise.resolve([]);
+    return Promise.resolve(c ? [{ id: c.id, attempt_count: c.attempt_count }] : []);
   }
+  if (text.includes("SET status = 'past_due'")) h.pastDue.push(values[0] as string);
   return Promise.resolve([]); // resolver, void, close-out, period and past_due writes
 }
 
@@ -138,6 +142,7 @@ beforeEach(() => {
   h.subs = [1, 2, 3].map((n) => ({ n, periodEnd: new Date(Date.now() - 86_400_000).toISOString() }));
   h.charges = [];
   h.fail = () => null;
+  h.pastDue = [];
   h.error.mockClear();
   h.verify.mockClear();
   h.charge.mockReset().mockImplementation(async (i: { reference: string }) => ({ status: 'success', reference: i.reference }));
@@ -277,5 +282,67 @@ describe('a debit whose answer is unknown is never sent again', () => {
     h.fail = () => null;
     await cron();
     expect(debited().filter((id) => id === 'sub-1')).toHaveLength(2);
+  });
+});
+
+/** A charge already sent with no answer, old enough for the resolver. */
+const unanswered = (attempt_count: number) => ({
+  id: 'ch-9', company_id: 'co-9', subscription_id: 'sub-9', period_start: '2026-04-01', period_end: '2026-05-01',
+  status: 'submitted', attempt_count, last_attempt_at: 0, external_reference: 'ref-9',
+});
+const paystack = (status: number, code?: string) => new PaystackRefusal('Paystack /transaction/verify: no', status, code);
+const sentReferences = () => h.charge.mock.calls
+  .map((c) => (c[0] as { reference: string }).reference).filter((r) => r.startsWith('ref-9'));
+
+describe('the resolver, on an unanswered debit', () => {
+  it.each([400, 404])('a definite "not found" (%i + code) is a failure, retried under a fresh reference', async (status) => {
+    h.subs = [];
+    h.charges = [unanswered(1)];
+    h.verify.mockRejectedValueOnce(paystack(status, 'transaction_not_found') as never);
+    const r = await cron();
+    expect(sentReferences()).toEqual(['ref-9_r2']);
+    expect(chargeOf(9).status).toBe('settled');
+    expect(r.status).toBe(200);
+    expect(h.pastDue).toEqual([]);
+  });
+
+  it.each([
+    ['401', paystack(401, 'invalid_Key')],
+    ['429', paystack(429, 'rate_limited')],
+    ['400 with no code', paystack(400)],
+    ['404 with no code', paystack(404)],
+    ['a 401 carrying the code', paystack(401, 'transaction_not_found')],
+    ['a 5xx', new Error('Paystack /transaction/verify: HTTP 502')],
+  ])('%s proves nothing: left submitted, not sent again', async (_what, error) => {
+    h.subs = [];
+    h.charges = [unanswered(1)];
+    h.verify.mockRejectedValueOnce(error as never);
+    const r = await cron();
+    expect(chargeOf(9).status).toBe('submitted');
+    expect(sentReferences()).toEqual([]);
+    expect(r.status).toBe(500);
+  });
+
+  it.each([
+    ['not found', () => h.verify.mockRejectedValueOnce(paystack(400, 'transaction_not_found') as never)],
+    ['reported failed', () => h.verify.mockResolvedValueOnce({ status: 'failed' })],
+  ])('the last attempt %s: the subscription goes past_due and nothing more is sent', async (_what, arrange) => {
+    h.subs = [];
+    h.charges = [unanswered(3)];
+    arrange();
+    await cron();
+    expect(chargeOf(9).status).toBe('failed');
+    expect(h.pastDue).toEqual(['ch-9']);
+  });
+});
+
+describe('a retry after a confirmed failure', () => {
+  it('goes out under a fresh reference; the first attempt keeps the charge\'s own', async () => {
+    h.subs = h.subs.slice(0, 1);
+    h.charge.mockRejectedValueOnce(new PaystackRefusal('declined', 400));
+    await cron();
+    await cron();
+    const [first, second] = h.charge.mock.calls.map((c) => (c[0] as { reference: string }).reference);
+    expect(second).toBe(`${first}_r2`);
   });
 });

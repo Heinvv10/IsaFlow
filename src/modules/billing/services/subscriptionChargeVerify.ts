@@ -16,7 +16,8 @@ import { sql } from '@/lib/neon';
 import { log } from '@/lib/logger';
 import { migrationAdminSqlTx } from '@/lib/auth/migrationAdminPool';
 import { verifyTransaction } from './paystackClient';
-import { STALE_SUBMITTED_HOURS, settleSubscriptionCharge } from './subscriptionPeriod';
+import { isTransactionNotFound } from './paystackRefusal';
+import { STALE_SUBMITTED_HOURS, markPastDueIfExhausted, settleSubscriptionCharge } from './subscriptionPeriod';
 import { reportSubscriptionFailure, type SubscriptionFailure } from './subscriptionRunErrors';
 
 /** How long one resolver run owns a charge before another may retry it. */
@@ -137,14 +138,17 @@ export async function resolveStaleSubmittedCharges(
 
     const reference = c.paystack_reference ?? c.external_reference;
     try {
-      const result = await verifyTransaction(reference);
+      const answer = await verifyTransaction(reference).then((r) => r.status, (err: unknown) => {
+        if (!isTransactionNotFound(err)) throw err;
+        return 'transaction_not_found' as const;
+      });
 
-      if (result.status === 'success') {
+      if (answer === 'success') {
         await settleSubscriptionCharge(c.id, c.company_id);
         settled++;
         continue;
       }
-      if (result.status === 'pending') {
+      if (answer === 'pending') {
         pending++;
         continue;
       }
@@ -153,19 +157,25 @@ export async function resolveStaleSubmittedCharges(
       // Paystack, the row is already 'settled' and must not be overwritten.
       const marked = (await migrationAdminSqlTx('subscription_verify_failed', (tx) => tx`
         UPDATE subscription_charges
-        SET status = 'failed',
-            failure_reason = ${`paystack_${result.status}`},
+        SET status = CASE WHEN EXISTS (
+              SELECT 1 FROM subscriptions s JOIN companies co ON co.id = s.company_id
+              WHERE s.id = subscription_charges.subscription_id AND s.company_id = subscription_charges.company_id
+                AND (s.current_period_end IS NULL
+                     OR subscription_charges.period_start >= (s.current_period_end AT TIME ZONE 'UTC')::date)
+                AND (s.status = 'cancelled' OR co.status = 'deleted')) THEN 'cancelled' ELSE 'failed' END,
+            failure_reason = ${`paystack_${answer}`},
             updated_at = now()
         WHERE id = ${c.id}
           AND company_id = ${c.company_id}
           AND status = 'submitted'
-        RETURNING id
-      `)) as Array<{ id: string }>;
+        RETURNING id, attempt_count
+      `)) as Array<{ id: string; attempt_count: number }>;
       if (!marked[0]) {
         // The missing webhook arrived while we were asking. Leave it settled.
         pending++;
         continue;
       }
+      await markPastDueIfExhausted(c.id, c.company_id, marked[0].attempt_count);
       failed++;
     } catch (err) {
       errored++;

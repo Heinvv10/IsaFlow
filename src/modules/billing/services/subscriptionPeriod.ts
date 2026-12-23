@@ -86,7 +86,7 @@ export async function settleSubscriptionCharge(
       WHERE c.id = ${chargeId} AND c.company_id = ${companyId}
       FOR UPDATE OF s
     `;
-    const settled = (await tx`
+    const rows = (await tx`
       UPDATE subscription_charges
       SET status = 'settled',
           settled_at = COALESCE(settled_at, now()),
@@ -95,12 +95,21 @@ export async function settleSubscriptionCharge(
         AND company_id = ${companyId}
         AND status <> 'cancelled'
         AND (${paidCents}::bigint IS NULL OR amount_cents <= ${paidCents}::bigint)
-      RETURNING id
-    `) as Array<{ id: string }>;
-    if (!settled[0]) return false;
+      RETURNING id, EXISTS (
+        SELECT 1 FROM subscriptions s JOIN companies co ON co.id = s.company_id
+        WHERE s.id = subscription_charges.subscription_id AND s.company_id = subscription_charges.company_id
+          AND (s.current_period_end IS NULL
+               OR subscription_charges.period_start >= (s.current_period_end AT TIME ZONE 'UTC')::date)
+          AND (s.status = 'cancelled' OR co.status = 'deleted')) AS not_owed
+    `) as Array<{ id: string; not_owed?: boolean }>;
+    if (!rows[0]) return null;
     await advancePeriod(tx, chargeId, companyId);
-    return true;
+    return rows[0];
   });
+  if (done?.not_owed) {
+    log.warn('Settlement for a subscription since cancelled or deleted; refund needed',
+      { chargeId, companyId, paidCents }, 'BillingCron');
+  }
   if (!done) {
     log.warn(
       'Settlement arrived for a charge that is no longer settleable',
@@ -121,11 +130,14 @@ export async function claimChargeAttempt(
   companyId: string,
   status: string,
   attemptCount: number,
+  /** A retry's new reference: the provider may treat a reused one as the old, failed transaction. */
+  retryReference: string | null = null,
 ): Promise<number | null> {
   const claimed = (await migrationAdminSqlTx('subscription_claim_attempt', (tx) => tx`
     UPDATE subscription_charges
     -- 'queued' until the answer is recorded, a retry too (see subscriptionChargeDebit).
     SET status = 'queued',
+        paystack_reference = COALESCE(${retryReference}, paystack_reference),
         attempt_count = attempt_count + 1,
         last_attempt_at = now(),
         updated_at = now()
@@ -178,9 +190,9 @@ export async function markPastDueIfExhausted(
 
 /**
  * A charge queued for a subscription the customer has since flagged to cancel
- * must not be debited. Only 'queued' and 'failed' rows are voided — 'submitted'
- * means Paystack already has the request, so that one is left to settle and the
- * close-out below waits for it. A charge whose period starts before the
+ * must not be debited. Only never-attempted 'queued' and 'failed' rows are
+ * voided: a 'submitted' row, or a claimed one with no answer yet, may hold the
+ * money, so it is left to resolve and the close-out below waits for it. A charge whose period starts before the
  * boundary the subscription has already been granted is money the customer
  * owes for service taken; cancelling does not write that off.
  */
@@ -194,7 +206,8 @@ export async function voidChargesForCancellingSubscriptions(): Promise<number> {
     WHERE s.id = c.subscription_id
       AND s.company_id = c.company_id
       AND COALESCE(s.cancel_at_period_end, false) = true
-      AND c.status IN ('queued','failed')
+      -- Never a claimed row with no answer yet (queued, attempt spent): the money may have moved.
+      AND (c.status = 'failed' OR (c.status = 'queued' AND c.attempt_count = 0))
       AND (s.current_period_end IS NULL
            OR c.period_start >= (s.current_period_end AT TIME ZONE 'UTC')::date)
     RETURNING c.id

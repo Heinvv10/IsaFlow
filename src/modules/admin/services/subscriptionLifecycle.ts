@@ -35,7 +35,8 @@ async function lockStatus(subscriptionId: string): Promise<string | null> {
  * the next run raises one charge from today. current_period_start moves too,
  * or the admin billing tab, the subscriptions list and the CSV export, which
  * all show it, would display a period of months. Not restarted while a charge
- * is 'submitted' at Paystack: it settles into the old period.
+ * is 'submitted' at Paystack, or claimed with no answer yet: it may settle into
+ * the old period.
  */
 async function restartLapsedPeriod(subscriptionId: string): Promise<void> {
   await sql`
@@ -45,7 +46,8 @@ async function restartLapsedPeriod(subscriptionId: string): Promise<void> {
       AND s.current_period_end < NOW()
       AND NOT EXISTS (
         SELECT 1 FROM subscription_charges c
-        WHERE c.subscription_id = s.id AND c.company_id = s.company_id AND c.status = 'submitted')
+        WHERE c.subscription_id = s.id AND c.company_id = s.company_id
+          AND (c.status = 'submitted' OR (c.status = 'queued' AND c.attempt_count > 0)))
   `;
 }
 

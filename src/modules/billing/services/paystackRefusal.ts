@@ -8,6 +8,19 @@ import { NEVER_SENT } from '@/lib/quotaUse';
 
 export class PaystackRefusal extends Error {
   override name = 'PaystackRefusal';
+  constructor(message: string, readonly status?: number, readonly code?: string) {
+    super(message);
+  }
+}
+
+/**
+ * Paystack's definite "no transaction under this reference", so no debit exists. Status AND code: any other
+ * 4xx (a bad key, a rate limit) says nothing about the transaction. If Paystack words it differently this
+ * never matches, and the charge stays 'submitted'.
+ */
+export function isTransactionNotFound(err: unknown): boolean {
+  return err instanceof PaystackRefusal
+    && (err.status === 400 || err.status === 404) && err.code === 'transaction_not_found';
 }
 
 export function noMoneyMoved(err: unknown): boolean {

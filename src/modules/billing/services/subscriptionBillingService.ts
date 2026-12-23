@@ -184,7 +184,7 @@ export async function generateDueCharges(now = new Date()): Promise<GenerateResu
 
 export interface RunChargesResult {
   submitted: number;
-  /** Card debited for a charge an admin voided mid-flight: a refund case, not a submission. */
+  /** Card debited for a subscription cancelled or deleted mid-flight: a refund case, not a submission. */
   refundNeeded: number;
   failed: number;
   skipped: number;

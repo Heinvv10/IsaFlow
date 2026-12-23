@@ -29,11 +29,16 @@ export async function recordChargeSubmitted(
     WHERE id = ${chargeId}
       AND company_id = ${companyId}
       AND status <> 'cancelled'
-    RETURNING id
-  `)) as Array<{ id: string }>;
-  if (rows.length === 0) {
+    RETURNING id, EXISTS (
+      SELECT 1 FROM subscriptions s JOIN companies co ON co.id = s.company_id
+      WHERE s.id = subscription_charges.subscription_id AND s.company_id = subscription_charges.company_id
+        AND (s.current_period_end IS NULL
+             OR subscription_charges.period_start >= (s.current_period_end AT TIME ZONE 'UTC')::date)
+        AND (s.status = 'cancelled' OR co.status = 'deleted')) AS not_owed
+  `)) as Array<{ id: string; not_owed?: boolean }>;
+  if (rows.length === 0 || rows[0]!.not_owed) {
     log.warn(
-      'Card debited for a charge that was voided mid-flight (cancelled after the attempt was claimed); refund needed',
+      'Card debited for a charge cancelled mid-flight (after the attempt was claimed); refund needed',
       { chargeId, companyId, reference, localStatus },
       'BillingCron',
     );
@@ -42,7 +47,10 @@ export async function recordChargeSubmitted(
   return true;
 }
 
-/** Record a failed attempt; a charge voided meanwhile stays voided. */
+/**
+ * Record an attempt that took no money. A charge voided meanwhile stays voided; one whose subscription
+ * was cancelled or deleted during the attempt (a void leaves claimed rows alone) is voided now.
+ */
 export async function recordChargeFailed(
   chargeId: string,
   companyId: string,
@@ -50,7 +58,12 @@ export async function recordChargeFailed(
 ): Promise<void> {
   await migrationAdminSqlTx('subscription_charge_failed', (tx) => tx`
     UPDATE subscription_charges
-    SET status = 'failed',
+    SET status = CASE WHEN EXISTS (
+          SELECT 1 FROM subscriptions s JOIN companies co ON co.id = s.company_id
+          WHERE s.id = subscription_charges.subscription_id AND s.company_id = subscription_charges.company_id
+            AND (s.current_period_end IS NULL
+                 OR subscription_charges.period_start >= (s.current_period_end AT TIME ZONE 'UTC')::date)
+            AND (s.status = 'cancelled' OR co.status = 'deleted')) THEN 'cancelled' ELSE 'failed' END,
         failure_reason = ${reason.slice(0, 500)},
         updated_at = now()
     WHERE id = ${chargeId}

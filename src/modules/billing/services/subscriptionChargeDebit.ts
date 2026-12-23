@@ -35,7 +35,9 @@ export async function debitCharge(c: ChargeableCharge): Promise<DebitOutcome> {
 
   // Claim the attempt before spending it, so a concurrent run that read the
   // same snapshot cannot also charge this card.
-  const attemptCount = await claimChargeAttempt(c.id, c.company_id, c.status, c.attempt_count);
+  // 'failed' is only written when no money moved, so its retry is a new transaction under a new reference.
+  const retryReference = c.status === 'failed' ? `${c.external_reference}_r${c.attempt_count + 1}` : null;
+  const attemptCount = await claimChargeAttempt(c.id, c.company_id, c.status, c.attempt_count, retryReference);
   if (attemptCount === null) return 'skipped';
 
   const refused = async (reason: string): Promise<void> => {
@@ -48,7 +50,7 @@ export async function debitCharge(c: ChargeableCharge): Promise<DebitOutcome> {
     return 'skipped';
   }
 
-  const reference = c.paystack_reference ?? c.external_reference;
+  const reference = retryReference ?? c.paystack_reference ?? c.external_reference;
 
   let result: Awaited<ReturnType<typeof chargeAuthorization>>;
   try {
