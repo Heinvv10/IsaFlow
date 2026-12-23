@@ -107,7 +107,7 @@ describe('compact view by account kind', () => {
   it('the toggle says that grouped accounts open compact', async () => {
     render(<BankTransactionsPage />);
     await ready();
-    expect(compactButton().getAttribute('title')).toContain('Accounts in a group (such as pay cards) open in this view');
+    expect(compactButton().getAttribute('title')).toContain('Accounts in a group (such as pay cards) open in this view by default.');
   });
 });
 

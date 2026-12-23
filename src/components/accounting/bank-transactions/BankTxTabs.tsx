@@ -35,7 +35,7 @@ export function BankTxTabs({ tab, onTab, provisionalCount = 0, compact = false, 
       </div>
       {onToggleCompact && (
         <button type="button" onClick={onToggleCompact} aria-pressed={compact}
-          title="One-line rows with the account, VAT and cost centre dropdowns inline. Accounts in a group (such as pay cards) open in this view."
+          title="One-line rows with the account, VAT and cost centre dropdowns inline. Accounts in a group (such as pay cards) open in this view by default."
           className={`max-lg:hidden px-2 min-h-7 rounded text-xs font-medium transition-colors ${compact
             ? 'bg-blue-500/20 text-blue-700 dark:text-blue-400'
             : 'bg-[var(--ff-bg-primary)] text-[var(--ff-text-tertiary)] border border-[var(--ff-border-light)]'}`}>
