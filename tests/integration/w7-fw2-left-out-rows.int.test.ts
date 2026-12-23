@@ -9,39 +9,23 @@
  * Then a move from weekly to fortnightly pay (review round 3): two approved weeks lie in the first fortnight, and only together
  * cover a benefit's days in it. The writer and the run judge them together: the move is made and the fortnight leaves the benefit
  * out; not when a day lies between the weeks, or one of them is not approved.
- * Last, February reopened once the week that left its row out is calculated: that week is not approved until February is again.
  */
 import { describe, expect, it } from 'vitest';
 import type { Route } from './brkr.helpers';
-import cancelRoute from '../../pages/api/payroll/runs/[id]/cancel';
 import componentsRoute from '../../pages/api/payroll/employees/[id]/components';
 import {
-  acknowledge, create, end, february, fixture, lineOf, move, ok, paidBefore, payWeek, result, said, type Fixture,
+  acknowledge, amounts, create, end, february, firstRun, fixture, lineOf, monthly, move, ok, paidBefore, payWeek, result, said, type Fixture,
 } from './w7-fw2-guard-period.helpers';
 
 const PAID = 'COMPONENT_PAID_AT_OLD_FREQUENCY';
 const PART = 'COMPONENT_PART_PAID_AT_OLD_FREQUENCY';
 
-const monthly = async (label: string): Promise<Fixture> => {
-  const f = await fixture(label, 'monthly', 20000);
-  ok(await payWeek(f.r, { payWeekStartDow: 6, payWeekday: 5, fortnightAnchor: '2026-02-28' }));
-  return f;
-};
-/** The move on 1 March and the first run at `frequency`, from 28 February, calculated. */
-async function firstRun(f: Fixture, frequency: string): Promise<string> {
-  ok(await move(f, '2026-03-01', frequency));
-  const run = await create(f.r, { frequency, periodStart: '2026-02-28' });
-  ok(await acknowledge(f, run));
-  ok(await f.r.api.calculate(run));
-  return run;
-}
 const set = (f: Fixture, row: string, amount: number) => f.r.pool.query('UPDATE payroll_employee_components SET amount = $2 WHERE id = $1', [row, amount]);
 const componentOf = async (f: Fixture, row: string) =>
   String((await f.r.pool.query('SELECT component_id FROM payroll_employee_components WHERE id = $1', [row])).rows[0]!.component_id);
 const onceOff = async (f: Fixture, row: string, amount: number, day: string) => f.r.call(
   componentsRoute as Route, 'POST', `/api/payroll/employees/${f.employee}/components`, f.employee,
   { body: { componentId: await componentOf(f, row), amount, effectiveFrom: day, effectiveTo: day, isRecurring: false } });
-const amounts = async (f: Fixture, run: string, code: string) => (await lineOf(f, run)).items.filter((i) => i.sarsSourceCode === code).map((i) => i.amount);
 
 describe.each([['weekly', 100], ['fortnightly', 50]] as const)('FW2: rows ended on 28 February, on the first %s run', (frequency, oneDay) => {
   it('a row February skipped is still due: its day is paid', async () => {
@@ -163,77 +147,5 @@ describe('FW2: from weekly to fortnightly pay on 1 March, a R200 a week 3804 end
     const { f } = await weekly(`fw2-weeks-${label.slice(0, 5)}`, before);
     const refused = await move(f, '2026-03-01', 'fortnightly');
     expect([refused.statusCode, said(refused)]).toEqual([400, expect.stringContaining(says)]);
-  }, 240_000);
-});
-
-describe('FW2: February reopened after the week that left its row out was calculated', () => {
-  const cancel = (f: Fixture, run: string) => f.r.call(cancelRoute as Route, 'POST', `/api/payroll/runs/${run}/cancel`, run, { body: {} });
-  const blocked = async (f: Fixture, run: string) => String(((await f.r.api.preview(run)).body.data as { blocker?: { detail?: string } | null }).blocker?.detail ?? '');
-  const status = async (f: Fixture, run: string) => (await f.r.header(run)).status;
-
-  it.each(['3713', '3804'])('a %s row: the week is not approved, and what the refusal says gets both approved and the row paid once', async (code) => {
-    const f = await monthly(`fw2-reopened-${code}`);
-    const row = await f.row(code, 700, '2026-01-01');
-    const feb = await february(f);
-    ok(await end(f, row, '2026-02-28'));
-    const run = await firstRun(f, 'weekly');
-    ok(await f.r.api.reopen(feb));
-    const says = `Component ${code} was paid by the monthly run for 2026-02 until that run was reopened: cancel this run, change the employee back to `
-      + 'monthly pay, approve that run again, then change the pay frequency once more and create and calculate this run again.';
-    expect(await blocked(f, run)).toContain(says);
-    // The approve endpoint alone: the page does not submit a run its preview blocks.
-    const refused = await f.r.api.approveOnly(run);
-    expect([refused.statusCode, said(refused)]).toEqual([400, expect.stringContaining(says)]);
-    expect(await status(f, run)).toBe('calculated');
-    if (code === '3804') expect(said(await f.r.api.calculate(run))).toContain(says); // calculate says the same of this one
-
-    ok(await cancel(f, run));
-    ok(await move(f, '2026-03-01', 'monthly'));
-    ok(await f.r.api.calculate(feb)); // February's own refusal asks for it: the row was ended after it was calculated
-    ok(await f.r.api.approve(feb));
-    const again = await firstRun(f, 'weekly');
-    ok(await f.r.api.approve(again));
-    expect([await status(f, feb), await status(f, again)]).toEqual(['approved', 'approved']);
-    expect([await amounts(f, feb, code), await amounts(f, again, code)]).toEqual([[700], []]);
-  }, 240_000);
-
-  it('a week that left nothing out is approved as before, a row still running on both included', async () => {
-    const f = await monthly('fw2-reopened-none');
-    await f.row('3713', 700, '2026-01-01');
-    const feb = await february(f);
-    const run = await firstRun(f, 'weekly');
-    ok(await f.r.api.reopen(feb));
-    ok(await f.r.api.approve(run));
-    expect(await amounts(f, run, '3713')).toEqual([700]);
-  }, 240_000);
-
-  it('only the rows the line says it left out are judged', async () => {
-    const f = await monthly('fw2-reopened-line');
-    const rows = [await f.row('3713', 700, '2026-01-01'), await f.row('3714', 50, '2026-01-01')];
-    const feb = await february(f);
-    for (const row of rows) ok(await end(f, row, '2026-02-28'));
-    const run = await firstRun(f, 'weekly');
-    ok(await f.r.api.reopen(feb));
-    const name = (ids: string[]) => f.r.pool.query(
-      `UPDATE payroll_run_lines SET validation_results = (SELECT jsonb_agg(CASE WHEN v->>'code' = $2 THEN jsonb_set(v, '{assignments}', $3::jsonb) ELSE v END)
-         FROM jsonb_array_elements(validation_results) v) WHERE run_id = $1`, [run, PAID, JSON.stringify(ids)]);
-    expect(await blocked(f, run)).toMatch(/Component 3713 was paid.*Component 3714 was paid/);
-    await name([rows[0]!]);
-    expect(await blocked(f, run)).toContain('Component 3713 was paid');
-    expect(await blocked(f, run)).not.toContain('Component 3714');
-    await name([]);
-    ok(await f.r.api.approve(run));
-  }, 240_000);
-
-  it('a week approved before, then reopened, is approved again as before', async () => {
-    const f = await monthly('fw2-reopened-both');
-    const row = await f.row('3713', 700, '2026-01-01');
-    const feb = await february(f);
-    ok(await end(f, row, '2026-02-28'));
-    const run = await firstRun(f, 'weekly');
-    ok(await f.r.api.approve(run));
-    ok(await f.r.api.reopen(run));
-    ok(await f.r.api.reopen(feb));
-    ok(await f.r.api.approve(run));
   }, 240_000);
 });

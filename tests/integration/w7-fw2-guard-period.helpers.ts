@@ -90,3 +90,20 @@ export const february = async (f: Fixture): Promise<string> => {
 export const week = (r: R) => create(r, { frequency: 'weekly', periodStart: '2026-02-28' });
 export const acknowledge = (f: Fixture, run: string) =>
   f.r.call(straddleRoute as Route, 'POST', `/api/payroll/runs/${run}/frequency-change`, run, { body: { employeeId: f.employee } });
+
+/** A company on monthly pay, with Saturday to Friday weeks and fortnights from 28 February. */
+export const monthly = async (label: string): Promise<Fixture> => {
+  const f = await fixture(label, 'monthly', 20000);
+  ok(await payWeek(f.r, { payWeekStartDow: 6, payWeekday: 5, fortnightAnchor: '2026-02-28' }));
+  return f;
+};
+/** The move on 1 March and the first run at `frequency`, from 28 February, calculated. */
+export async function firstRun(f: Fixture, frequency: string): Promise<string> {
+  ok(await move(f, '2026-03-01', frequency));
+  const run = await create(f.r, { frequency, periodStart: '2026-02-28' });
+  ok(await acknowledge(f, run));
+  ok(await f.r.api.calculate(run));
+  return run;
+}
+/** What a run's line paid for the components of a code. */
+export const amounts = async (f: Fixture, run: string, code: string) => (await lineOf(f, run)).items.filter((i) => i.sarsSourceCode === code).map((i) => i.amount);
