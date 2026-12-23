@@ -16,7 +16,7 @@ export interface PostedBillEditFacts {
   invoiceNumber: string;
   status: string;
   amountPaid: number;
-  /** A reverse-charge bill, or a currency that cannot be written now (`postedBillAdditionalBill`). */
+  /** A reverse-charge or foreign-currency bill (`postedBillAdditionalBill`). */
   noAdditionalBill?: boolean;
 }
 
@@ -54,6 +54,8 @@ export function postedBillEditRefusal(facts: PostedBillEditFacts, opts: { tools?
     const { text, tool } = POSTED_BILL_CORRECTIONS[c];
     return opts.tools && tool ? `${text} (${tool})` : text;
   });
+  // Only the tool is limited to drafts: the bill's page edits one that awaits approval.
+  if (opts.tools && facts.status === 'pending_approval') return `${postedBillEditHeadline(facts).replace(', so it cannot be edited.', ', so this tool cannot edit it.')} It can be edited on its page.`;
   if (list.length === 0) return postedBillEditHeadline(facts);
   return `${postedBillEditHeadline(facts)} ${POSTED_BILL_CORRECTIONS_LEAD} ${list.join('; ')}.`
     + (corrections.includes('tooLow') ? ` ${POSTED_BILL_CORRECTIONS_END}` : '');

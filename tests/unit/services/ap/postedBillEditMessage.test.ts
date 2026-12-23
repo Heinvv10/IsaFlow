@@ -39,3 +39,10 @@ describe('postedBillEditMessage', () => {
       .toBe('Supplier invoice A is cancelled, so it cannot be edited.');
   });
 });
+
+describe('a bill awaiting approval, told to the MCP tool', () => {
+  it('says it can be edited on its page', () => {
+    const facts = { invoiceNumber: 'INV-1', status: 'pending_approval', amountPaid: 0 };
+    expect(postedBillEditRefusal(facts, { tools: true })).toBe('Supplier invoice INV-1 is pending approval, so this tool cannot edit it. It can be edited on its page.');
+  });
+});

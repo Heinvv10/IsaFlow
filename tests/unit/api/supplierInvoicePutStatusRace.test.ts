@@ -73,16 +73,17 @@ describe('supplier-invoice PUT — zero-row UPDATE', () => {
   });
 
   it.each([
-    ['GET', 'a foreign bill while the switch is off', 'USD', false],
-    ['PUT', 'a foreign bill while the switch is off', 'USD', false],
-    ['GET', 'a reverse-charge bill', 'ZAR', true],
-    ['PUT', 'a reverse-charge bill', 'ZAR', true],
-  ])('%s offers no additional bill for %s', async (method, _what, currency, isDrc) => {
+    ['GET', 'a foreign bill while the switch is off', 'USD', false, false],
+    ['PUT', 'a foreign bill while the switch is off', 'USD', false, false],
+    ['GET', 'a foreign bill while the switch is on', 'USD', false, true],
+    ['PUT', 'a foreign bill while the switch is on', 'USD', false, true],
+    ['GET', 'a reverse-charge bill', 'ZAR', true, false],
+    ['PUT', 'a reverse-charge bill', 'ZAR', true, false],
+  ])('%s offers no additional bill for %s', async (method, _what, currency, isDrc, on) => {
     mocks.sql.mockImplementation(async (strings: TemplateStringsArray) => {
       const q = strings.join('?');
-      if (q.includes('SELECT currency_code, currency')) return [{ currency_code: currency, currency }];
-      if (q.includes('functional_currency')) return [{ functional_currency: 'ZAR', fx_documents_enabled: false }];
-      if (q.includes('SELECT is_drc')) return [{ is_drc: isDrc }];
+      if (q.includes('SELECT is_drc')) return [{ is_drc: isDrc, currency_code: currency, currency }];
+      if (q.includes('functional_currency')) return [{ functional_currency: 'ZAR', fx_documents_enabled: on }];
       return [];
     });
     mocks.getById.mockResolvedValueOnce({ id: INVOICE, invoiceNumber: 'INV-9', status: 'paid', amountPaid: 0 });

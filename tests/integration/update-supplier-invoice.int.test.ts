@@ -248,12 +248,15 @@ describeIfDb('update_supplier_invoice — drafts over a real ledger', () => {
     expect(kept).toEqual({ paid: 40, allocs: 1 });
   });
 
-  it('offers no additional bill for a foreign bill once the currency switch is off (#1659)', async () => {
+  it.each([false, true])('offers no additional bill for a foreign bill, currency switch %s (#1659)', async (on) => {
     const id = await draft();
     await inTx(fx, () => approveSupplierInvoice(fx.companyId, id, fx.userId));
-    // The column a bill written while the switch was on would carry; the switch is off for this company.
+    // A bill in a foreign currency, as one written while the switch was on; then the switch as the case names it.
+    await sql`UPDATE companies SET fx_documents_enabled = true WHERE id = ${fx.companyId}::UUID`;
     await sql`UPDATE supplier_invoices SET currency = 'USD' WHERE id = ${id}::UUID`;
+    await sql`UPDATE companies SET fx_documents_enabled = ${on} WHERE id = ${fx.companyId}::UUID`;
     const r = await update(id, { reference: 'x' });
+    await sql`UPDATE companies SET fx_documents_enabled = false WHERE id = ${fx.companyId}::UUID`;
     expect(text(r)).toContain('if the total is wrong, ask your accountant');
     expect(text(r)).not.toContain('create_supplier_invoice');
   });
