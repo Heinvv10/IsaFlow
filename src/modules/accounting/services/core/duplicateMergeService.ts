@@ -10,6 +10,7 @@ import { sql, withSavepoint } from '@/lib/neon';
 import { SupplierMergeRefusal } from './supplierMergeRefusal';
 import { assertSupplierMergeMovesNoNotedBill, refuseIfMovedNotedBills } from './supplierMergeNotedBills';
 import { log } from '@/lib/logger';
+import { assertItemMergeKeepsStock } from '../items/itemStockGuards';
 import { mergeCustomers } from '../ar/customerMergeService';
 import type { RuleWriteGuard } from '../bank/bankRuleChangeControl';
 import { lockBatchesPayingSupplier, stampBatchesOfMovedPayments } from '../ap/supplierPaymentAuthors';
@@ -200,6 +201,8 @@ async function mergeItems(companyId: string, primaryId: string, duplicateId: str
       AND deleted_at IS NULL
   `;
   if ((check as unknown[]).length !== 2) throw new Error('One or both items not found for this company');
+  // An item's own stock rows are append-only (migration 1069) and stay with it; only legacy product rows are re-pointed below.
+  await assertItemMergeKeepsStock(companyId, primaryId, duplicateId);
 
   let count = 0;
 
@@ -246,7 +249,7 @@ async function mergeItems(companyId: string, primaryId: string, duplicateId: str
   // duplicate: left behind, it would keep the duplicate from ever being purged.
   const r7 = await sql`
     UPDATE stock_movements SET item_id = ${primaryId}::UUID
-    WHERE item_id = ${duplicateId}::UUID
+    WHERE item_id = ${duplicateId}::UUID AND product_id IS NOT NULL
       AND (company_id = ${companyId}::UUID
            OR (company_id IS NULL AND NOT EXISTS (SELECT 1 FROM products p WHERE p.id = stock_movements.product_id AND p.company_id <> ${companyId}::UUID)))
     RETURNING id

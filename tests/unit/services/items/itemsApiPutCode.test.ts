@@ -18,6 +18,7 @@ vi.mock('@/modules/accounting/services/items/itemService', () => ({
   updateItem: vi.fn(async (_c: string, i: unknown) => i),
 }));
 
+import { ItemStockRefusal } from '@/modules/accounting/services/items/itemStockGuards';
 import { MAX_CODE_LENGTH } from '@/modules/accounting/services/items/itemCatalogTypes';
 import { checkCodeDuplicate, createItem, updateItem } from '@/modules/accounting/services/items/itemService';
 // eslint-disable-next-line @typescript-eslint/ban-ts-comment
@@ -49,6 +50,15 @@ describe('items PUT code', () => {
     expect(res.statusCode).toBe(200);
     expect(checkCodeDuplicate).toHaveBeenCalledWith('c1', 'FIB-0001', ID);
     expect(updateItem).toHaveBeenCalledWith('c1', expect.objectContaining({ id: ID, code: 'FIB-0001' }));
+  });
+
+  it('answers the stock guard\'s refusal on the field it names, and rethrows anything else', async () => {
+    vi.mocked(updateItem).mockRejectedValueOnce(new ItemStockRefusal('current_qty', 'tracked'));
+    const res = await put({ id: ID, current_qty: 5 });
+    expect(res.statusCode).toBe(422);
+    expect(JSON.stringify(res.body)).toContain('"current_qty":"tracked"');
+    vi.mocked(updateItem).mockRejectedValueOnce(new Error('boom'));
+    await expect(put({ id: ID, current_qty: 5 })).rejects.toThrow('boom');
   });
 
   it('refuses a blank code and writes nothing', async () => {

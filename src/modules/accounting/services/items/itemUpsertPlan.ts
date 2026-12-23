@@ -240,6 +240,9 @@ export function planItemRows(rows: PlanInputRow[], ctx: UpsertContext): ItemPlan
     if (values.item_type === 'service' && match.itemType !== 'service' && ctx.itemsWithMovements.has(match.id)) {
       refuse('has_stock_movements', 'an item with stock movements cannot become a service'); continue;
     }
+    if (values.inventory_tracked === false && ctx.itemsWithMovements.has(match.id)) {
+      refuse('has_stock_movements', 'an item with stock movements stays tracked'); continue;
+    }
     const typeOrTrackedChanged = values.item_type !== undefined || values.inventory_tracked !== undefined;
     const bad = accountRefusal(values, ctx)
       ?? (typeOrTrackedChanged ? trackedRefusal(values.item_type ?? match.itemType, values.inventory_tracked ?? match.inventoryTracked) : null);

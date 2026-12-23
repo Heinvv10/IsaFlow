@@ -11,6 +11,7 @@ import { sql, withSavepoint } from '@/lib/neon';
 import type { DbRow } from '@/lib/neon';
 import { log } from '@/lib/logger';
 import { loadUpsertContext } from './itemUpsertContext';
+import { lockStockItems, syncItemQuantities } from './stockLedgerService';
 import { planItemRows, type ItemPlan, type PlanInputRow, type PlannedItemRow } from './itemUpsertPlan';
 
 /** `dryRun` plans without row locks on the accounts it inspects (a preview must not queue behind, or block, an account merge). */
@@ -83,6 +84,9 @@ export class ItemWriteConflict extends Error {
 
 function conflictOf(err: unknown, index: number): ItemWriteConflict | null {
   const e = err as { code?: string; constraint?: string };
+  if (e?.constraint === 'items_keep_tracking_with_stock') {
+    return new ItemWriteConflict(index, 'has_stock_movements', 'an item with stock movements stays tracked');
+  }
   if (e?.code !== '23505') return null;
   if (e.constraint === 'items_company_external_ref_key') {
     return new ItemWriteConflict(index, 'external_ref_in_use', 'another item took this external reference while the batch was running');
@@ -101,6 +105,8 @@ function conflictOf(err: unknown, index: number): ItemWriteConflict | null {
 export async function applyItemPlan(companyId: string, planned: PlannedItemRow[]): Promise<Map<number, string>> {
   const ids = new Map<number, string>();
   await withSavepoint('items_apply', async () => {
+    // Every item it will update, in id order, as the stock ledger locks them: two writers of the same items never wait on each other.
+    await lockStockItems(companyId, planned.flatMap((p) => (p.outcome === 'updated' ? [p.itemId as string] : [])), { trackedOnly: false });
     for (const p of planned) {
       try {
         if (p.outcome === 'created') ids.set(p.index, await insertItem(companyId, p));
@@ -112,6 +118,9 @@ export async function applyItemPlan(companyId: string, planned: PlannedItemRow[]
         throw conflictOf(err, p.index) ?? err;
       }
     }
+    // An item starts being tracked: from here on current_qty is its ledger sum, not what the items API last wrote.
+    const started = planned.flatMap((p) => (p.outcome === 'updated' && p.values.inventory_tracked === true ? [p.itemId as string] : []));
+    if (started.length > 0) await syncItemQuantities(companyId, started);
   });
   log.info('Items written', { companyId, rows: planned.length, written: ids.size }, 'accounting');
   return ids;

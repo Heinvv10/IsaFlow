@@ -24,6 +24,7 @@ import {
   type CreateItemInput,
   type UpdateItemInput,
 } from '@/modules/accounting/services/items/itemService';
+import { ItemStockRefusal } from '@/modules/accounting/services/items/itemStockGuards';
 import { expandBundle } from '@/modules/accounting/services/items/itemBundleService';
 
 async function handler(req: CompanyAuthedRequest, res: NextApiResponse) {
@@ -175,8 +176,12 @@ async function handler(req: CompanyAuthedRequest, res: NextApiResponse) {
     if (body.notes !== undefined) input.notes = String(body.notes);
     if (body.image_url !== undefined) input.image_url = String(body.image_url);
 
-    const updated = await updateItem(companyId, input);
-    return apiResponse.success(res, updated);
+    try {
+      return apiResponse.success(res, await updateItem(companyId, input));
+    } catch (err) {
+      if (err instanceof ItemStockRefusal) return apiResponse.validationError(res, { [err.field]: err.message });
+      throw err;
+    }
   }
 
   /* ------------------------------------------------------------------ */

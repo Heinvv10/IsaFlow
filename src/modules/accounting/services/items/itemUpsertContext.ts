@@ -50,7 +50,7 @@ export interface UpsertContext {
   categories: CategoryRef[];
   /** account id -> is_active, for the accounts of THIS company only (anything else is absent). */
   accounts: Map<string, boolean>;
-  /** Items with at least one stock movement, which may not become a service. */
+  /** Items with at least one stock movement, which may not become a service or stop being tracked. */
   itemsWithMovements: Set<string>;
   /**
    * `purchases:<id>` / `sales:<id>` -> why that account may not be an item's default on that side: the refusal the line

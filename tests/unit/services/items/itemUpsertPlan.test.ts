@@ -148,6 +148,15 @@ describe('planItemRows — refusals (each with the row index and a code)', () =>
     expect(codes([row(0, { code: 'A', item_type: 'service' })], ctxOf([a]))).toEqual([]);
   });
 
+  it('refuses turning tracking off for an item with stock movements; without movements, or tracked already, it plans', () => {
+    const tracked = stored({ id: 'a', code: 'A', inventoryTracked: true });
+    const off = row(0, { code: 'A', inventory_tracked: false });
+    expect(codes([off], ctxOf([tracked], ['a']))).toEqual(['0:has_stock_movements']);
+    expect(codes([off], ctxOf([tracked]))).toEqual([]);
+    expect(codes([row(0, { code: 'A', inventory_tracked: true })], ctxOf([tracked], ['a']))).toEqual([]);
+    expect(codes([off], ctxOf([stored({ id: 'a', code: 'A' })], ['a']))).toEqual([]);
+  });
+
   it('refuses a deleted item', () => {
     expect(codes([row(0, { code: 'A', description: 'd' })], ctxOf([stored({ id: 'a', code: 'A', deleted: true })]))).toEqual(['0:item_deleted']);
   });

@@ -19,6 +19,7 @@ import { autoPostApprovalGuard } from '@/modules/accounting/services/bank/bankRu
 import { mayApprove } from '@/modules/accounting/services/core/approvePermission';
 import { respondIfApprovePermissionRefused } from '@/modules/accounting/services/core/approvePermissionResponse';
 import { mergeEntities } from '@/modules/accounting/services/core/duplicateDetectionService';
+import { ItemStockRefusal } from '@/modules/accounting/services/items/itemStockGuards';
 import { SupplierMergeRefusal } from '@/modules/accounting/services/core/duplicateMergeService';
 import { ArRequestError } from '@/modules/accounting/services/ar/arErrors';
 import { respondIfBankControlRefused } from '@/modules/accounting/services/bank/bankControlResponse';
@@ -94,6 +95,7 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
       log.warn('Supplier merge refused', { companyId, primaryId, duplicateId, reason: err.message }, 'duplicates-api');
       return apiResponse.badRequest(res, err.message);
     }
+    if (err instanceof ItemStockRefusal) return apiResponse.badRequest(res, err.message);
     if (err instanceof ArRequestError) {
       return err.status === 409 ? apiResponse.conflict(res, err.message) : apiResponse.badRequest(res, err.message);
     }
