@@ -1,5 +1,7 @@
 /** Employee loan types, errors and the amortisation schedule (moved out of payrollLoanService.ts, unchanged). */
 
+import type { LoanExemption } from './payrollLoanExemptionText';
+
 export type LoanMethod = 'declining_balance' | 'straight_line' | 'interest_free';
 export type LoanStatus = 'active' | 'settled' | 'written_off' | 'cancelled';
 
@@ -21,6 +23,7 @@ export interface PayrollLoan {
   totalInterestCharged: number;
   totalPrincipalPaid: number;
   notes: string | null;
+  fringeExemption: LoanExemption | null;
   createdBy: string | null;
   createdAt: Date;
   updatedAt: Date;
@@ -75,6 +78,11 @@ export function round2(n: number): number {
 /** The month's low-interest-loan fringe benefit (Seventh Schedule §7): the rate shortfall on the opening balance. */
 export function fringeBenefitOf(officialRate: number, loanRate: number, opening: number): number {
   return round2((Math.max(0, officialRate - loanRate) * opening) / 12);
+}
+
+/** As fringeBenefitOf, but nil for a loan the user marked exempt (payrollLoanExemption). */
+export function loanBenefit(exemption: unknown, officialRate: number, loanRate: number, opening: number): number {
+  return exemption ? 0 : fringeBenefitOf(officialRate, loanRate, opening);
 }
 
 export interface BuildScheduleInput {

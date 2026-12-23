@@ -2,7 +2,7 @@
 import { sql } from '@/lib/neon';
 import type { DbRow, TxSql } from '@/lib/neon';
 import { log } from '@/lib/logger';
-import { fringeBenefitOf, round2, type LoanStatus } from './payrollLoanSchedule';
+import { loanBenefit, round2, type LoanStatus } from './payrollLoanSchedule';
 
 type Row = DbRow;
 
@@ -39,7 +39,7 @@ export async function applyLoanToRun(
   const loanRows = (await db`
     SELECT id, company_id, employee_id, loan_number, status, outstanding_balance,
            total_interest_charged, total_principal_paid,
-           method, annual_interest_rate
+           method, annual_interest_rate, fringe_exemption
       FROM payroll_loans
      WHERE id = ${input.loanId}::uuid AND company_id = ${input.companyId}::uuid
      LIMIT 1
@@ -73,7 +73,7 @@ export async function applyLoanToRun(
   // opening/closing balances are not the loan's.
   const balanceBefore = Number(loanRow.outstanding_balance);
 
-  const fringeBenefit = fringeBenefitOf(input.officialRate, Number(loanRow.annual_interest_rate), opening);
+  const fringeBenefit = loanBenefit(loanRow.fringe_exemption, input.officialRate, Number(loanRow.annual_interest_rate), opening);
 
   await db`
     INSERT INTO payroll_loan_payments (

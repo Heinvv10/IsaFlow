@@ -16,6 +16,8 @@ import {
 import {
   createLoan,
   listLoans,
+  LOAN_EXEMPTIONS,
+  LoanExemptionRefusedError,
   type LoanMethod,
   type LoanStatus,
 } from '@/modules/accounting/services/payroll/payrollLoanService';
@@ -36,6 +38,7 @@ const CreateBody = z
     firstPeriodYear: z.number().int().min(2000).max(2100),
     firstPeriodMonth: z.number().int().min(1).max(12),
     notes: z.string().max(1000).optional(),
+    fringeExemption: z.enum(LOAN_EXEMPTIONS).nullable().optional(),
   })
   .strict();
 
@@ -69,10 +72,12 @@ async function handler(req: AuthenticatedNextApiRequest, res: NextApiResponse): 
         firstPeriodYear: parsed.data.firstPeriodYear,
         firstPeriodMonth: parsed.data.firstPeriodMonth,
         notes: parsed.data.notes,
+        fringeExemption: parsed.data.fringeExemption,
       });
       return apiResponse.created(res, loan);
     } catch (err) {
       if (respondIfRunKindUnsupported(res, err)) return; // wave 6 FQc: refused for a weekly or fortnightly employee (400)
+      if (err instanceof LoanExemptionRefusedError) return apiResponse.badRequest(res, err.message);
       return apiResponse.badRequestFromError(res, err, 'Create failed');
     }
   }
