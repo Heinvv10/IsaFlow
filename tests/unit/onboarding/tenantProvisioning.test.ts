@@ -18,6 +18,7 @@ import {
   type QueryRunner,
 } from '@/modules/onboarding/services/tenantProvisioningService';
 import { ENABLE_MCP_DEFAULT_SQL } from '@/lib/mcp/connectorDefault';
+import { ENABLE_SUPPLIER_BANK_DEFAULT_SQL } from '@/modules/accounting/services/ap/supplierBankDefaultOn';
 
 vi.mock('@/lib/logger', () => ({
   log: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() },
@@ -262,5 +263,22 @@ describe('provisionTenant: MCP connector default-on', () => {
     const { runner, calls } = fakeRunner();
     await provisionTenant(runner, baseInput, now);
     expect(calls.some((c) => /company_feature_overrides/i.test(c.text))).toBe(false);
+  });
+});
+
+/** Migration 1069 (#1661): supplier bank verification is on by default for every new tenant. */
+describe('provisionTenant: supplier bank verification default-on', () => {
+  const now = new Date('2026-08-19T10:00:00.000Z');
+
+  it.each(['direct', 'accountant'] as const)('%s sign-up: calls supplier_bank_verification_default_on with the owner, after the users row', async (signupType) => {
+    const { runner, calls } = fakeRunner();
+    await provisionTenant(runner, { ...baseInput, signupType }, now);
+    const defaultOn = calls.filter((c) => c.text === ENABLE_SUPPLIER_BANK_DEFAULT_SQL);
+    expect(defaultOn).toHaveLength(1);
+    expect(defaultOn[0]!.values).toEqual(['company-1', 'user-1']);
+    // After the owner's users row: the switch's audit_log row references it.
+    const user = calls.findIndex((c) => /INSERT INTO users/i.test(c.text));
+    expect(user).toBeGreaterThan(-1);
+    expect(calls.indexOf(defaultOn[0]!)).toBeGreaterThan(user);
   });
 });

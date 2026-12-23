@@ -36,6 +36,28 @@ describe('adminCompanyMutations.createCompany: MCP connector default-on', () => 
   });
 });
 
+describe('adminCompanyMutations.createCompany: supplier bank verification default-on (#1661, migration 1069)', () => {
+  beforeEach(() => {
+    sqlMock.mockReset();
+    sqlMock.mockImplementation(async (strings: string[]) => {
+      const text = strings.join('?');
+      if (/INSERT INTO companies/.test(text)) return [{ id: 'co-new', name: 'Acme' }];
+      if (/_default/.test(text)) return [{ enabled: true }];
+      return [];
+    });
+  });
+
+  it('calls supplier_bank_verification_default_on once for the new company with the admin as actor, after the INSERT', async () => {
+    await createCompany({ name: 'Acme', actorUserId: 'admin-1' });
+    const calls = sqlMock.mock.calls;
+    const insert = calls.findIndex((c) => /INSERT INTO companies/.test(joined(c)));
+    const defaultOn = calls.findIndex((c) => /supplier_bank_verification_default_on/.test(joined(c)));
+    expect(defaultOn).toBeGreaterThan(insert);
+    expect(calls[defaultOn]!.slice(1)).toEqual(['co-new', 'admin-1']);
+    expect(calls.filter((c) => /supplier_bank_verification_default_on/.test(joined(c)))).toHaveLength(1);
+  });
+});
+
 describe('POST /api/admin/companies passes the admin as actor', () => {
   it('forwards req.user.id as actorUserId', async () => {
     vi.resetModules();
