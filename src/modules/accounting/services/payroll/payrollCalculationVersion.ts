@@ -48,12 +48,10 @@
  *    slot, nil on a slot another run already carries for the employee (#1973 rulings); the breakdown item keeps the monthly value and slot and the line warns FRINGE_PERIOD_VALUE_UNVERIFIED
  *    (SARS PAYE-GEN-01-G02 Rev 16 p. 9: the vehicle "accrues monthly"; no per-period figure is stated); a 3701 / 38xx row
  *    and a percent-of-RFI row are already the period's amount (G02 p. 5-6: accrued at the intervals cash pay is) (W22, wave 7 FW1).
- * 24: a weekly or fortnightly run pays a once-off only when its date falls in the run's own days (payrollComponentService).
+ * 24: a weekly or fortnightly run does not take a once-off another run holds (a final run, or an earlier draft), and
+ *    stores on each once-off item the assignment it paid (payrollOnceOffHold).
  */
 export const PAYROLL_CALCULATION_VERSION = 24;
-
-/** The version from which a weekly or fortnightly run pays a once-off by its date alone (the 24 entry above). */
-export const ONCE_OFF_ONE_RUN_VERSION = 24;
 
 /** The version whose lines first carry the breakdown's onceOff marker (the 20 entry above); older lines do not. */
 export const ONCE_OFF_MARKER_VERSION = 20;

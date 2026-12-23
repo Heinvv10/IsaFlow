@@ -41,6 +41,8 @@ import {
   assignmentReadInPeriod, lockCompanyPayrollForComponentChange, paidNote, paidPeriodChanged, paidPeriodsOf, paidRemedy, periodLabel, windowOf,
   type AssignmentWindow,
 } from './payrollComponentPaidMonths';
+import { onceOffHolders } from './payrollOnceOffHold';
+import { windowReachesRun } from './payrollOnceOffOwner';
 
 export type { ComponentChangeActor } from './payrollComponentAudit';
 export type DateChange = { kind: 'edit'; from: string; to: string | null } | { kind: 'end'; to: string; cancel?: boolean };
@@ -125,6 +127,10 @@ export async function changeAssignmentDates(
     `) as DbRow[];
     const siblings: Sibling[] = rows.map((r) => ({ ...windowOf(r), id: String(r.id) }));
     const self = siblings.find((r) => r.id === assignmentId)!;
+    // A once-off's weekly and fortnightly runs are read from what they stored, not from its dates (payrollOnceOffHold).
+    const holding = self.recurring ? [] : ((await onceOffHolders(companyId, String(target.employee_id), null, [assignmentId], tx)).get(assignmentId) ?? [])
+      .filter((h) => !h.monthly && (h.final || h.posted));
+    if (!self.recurring) self.heldIn = holding.map((h) => `${h.start}|${h.end}`);
     const paid = await paidPeriodsOf(tx, companyId, String(target.employee_id));
     const { after, kind } = nextWindow(self, change, paid.find((p) => assignmentReadInPeriod(self, p)) ?? null);
 
@@ -138,7 +144,8 @@ export async function changeAssignmentDates(
           + 'both would be paid. Change or end that one first.');
       }
     }
-    const changed = paidPeriodChanged(paid, self, after);
+    const changed = paidPeriodChanged(paid, self, { ...after, heldIn: self.heldIn })
+      ?? (holding.some((h) => !windowReachesRun(after, h.start, h.end)) ? paid.find((p) => assignmentReadInPeriod(self, p)) ?? null : null);
     if (changed) {
       refuse(`${periodLabel(changed)} is already paid ${paidNote(changed)} and this changes what it paid. `
         + `${paidRemedy(changed)}, or capture the correction in an open period.`);
@@ -147,7 +154,8 @@ export async function changeAssignmentDates(
       // After the employee's own paid months, judged company-wide: a run this employee is not on will never pay a
       // month the row gains. A row already dated in a paid month may stay in it (paidPeriodChanged judged that).
       if (after.recurring) await refuseRecurringInPaidMonth(tx, companyId, self, after);
-      else await refuseOnceOffInPaidMonth(tx, companyId, String(target.employee_id), after.from, after.to, self);
+      // A once-off a run holds is paid: no other run has to be able to pay it.
+      else if (holding.length === 0) await refuseOnceOffInPaidMonth(tx, companyId, String(target.employee_id), after.from, after.to, self);
       // DBF: a ticked contribution or a factor row re-dated onto another of its kind (DbFactorConflict, 409).
       await refuseDbOverlapOnEdit(tx, companyId, assignmentId, after);
     }

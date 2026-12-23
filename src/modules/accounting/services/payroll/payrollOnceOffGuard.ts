@@ -43,7 +43,7 @@ const joinedLabels = (parts: string[]): string => (parts.length < 2 ? parts.join
 
 /**
  * A once-off no run would pay: refused. `before`: an edit. A monthly employee's is judged on the calendar month the
- * company has paid; a weekly or fortnightly employee's on the run of its date (payrollOnceOffRun).
+ * company has paid; a weekly or fortnightly employee's on whether any run can still pay it (payrollOnceOffRun).
  */
 export async function refuseOnceOffInPaidMonth(
   tx: TxSql, companyId: string, employeeId: string, from: string, to: string | null, before: Window | null = null,
@@ -59,7 +59,7 @@ export async function refuseOnceOffInPaidMonth(
     throw new EmployeeComponentRefused(
       `${periodLabel(hit)} is already paid ${paidNote(hit)}: a once-off dated in it would never be paid. Date it in an open month.`);
   }
-  if (employee) await refuseOnceOffNoRunPays(tx, companyId, employee, from, before?.from ?? null, paid ?? await paidPeriodsOf(tx, companyId, null));
+  if (employee) await refuseOnceOffNoRunPays(tx, companyId, employee, { from, to }, before, paid ?? await paidPeriodsOf(tx, companyId, null));
 }
 
 /**

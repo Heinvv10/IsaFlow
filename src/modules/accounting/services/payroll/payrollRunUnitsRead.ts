@@ -7,6 +7,7 @@ import type { DbRow, TxSql } from '@/lib/neon';
 import { normaliseSarsCode } from './payeAnnualPayment';
 import { hoursComponentOf } from './payrollRunHoursRead';
 import { getEmployeeComponents } from './payrollComponentService';
+import { onceOffsHeldFromRun } from './payrollOnceOffHold';
 import { overtimeHourlyRate } from './payrollRunInputUnits';
 import { monthBounds, type RunPeriod } from './payrollRunPeriodInputsRead';
 import { payrollRunReadDate } from './payrollRunReadDate';
@@ -52,14 +53,23 @@ export async function unitRows(db: TxSql, companyId: string, period: RunPeriod, 
      WHERE pec.employee_id = ANY(${employeeIds}::uuid[]) AND pec.superseded_at IS NULL
        AND (pec.rate_multiplier IS NOT NULL OR pec.quantity_unit = 'km')
        AND pec.effective_from <= ${to}::date AND (pec.effective_to IS NULL OR pec.effective_to >= ${from}::date)
-       -- A weekly or fortnightly run does not pay an earlier period's once-off, so its grid does not list it.
-       AND (${period.start ?? null}::date IS NULL OR pec.is_recurring IS NOT FALSE OR pec.effective_from >= ${period.start ?? null}::date)
      ORDER BY pec.employee_id, pec.quantity_unit, pec.rate_multiplier, pec.id
   `) as DbRow[];
-  if (lock && rows.length > 0) {
-    await db`SELECT id FROM payroll_employee_components WHERE id = ANY(${rows.map((r) => String(r.id))}::uuid[]) ORDER BY id FOR UPDATE`;
+  // A weekly or fortnightly grid lists what its run pays: not a row another run holds.
+  const shown = period.start && period.end ? await notHeld(db, companyId, { start: period.start, end: period.end }, rows) : rows;
+  if (lock && shown.length > 0) {
+    await db`SELECT id FROM payroll_employee_components WHERE id = ANY(${shown.map((r) => String(r.id))}::uuid[]) ORDER BY id FOR UPDATE`;
   }
-  return rows;
+  return shown;
+}
+
+async function notHeld(db: TxSql, companyId: string, self: { start: string; end: string }, rows: DbRow[]): Promise<DbRow[]> {
+  const held = new Set<string>();
+  for (const employeeId of new Set(rows.map((r) => String(r.employee_id)))) {
+    const ids = rows.filter((r) => String(r.employee_id) === employeeId).map((r) => String(r.id));
+    for (const id of await onceOffsHeldFromRun(companyId, employeeId, self, ids, db)) held.add(id);
+  }
+  return rows.filter((r) => !held.has(String(r.id)));
 }
 
 /** Km rows of the tax year (from 1 March) to this month's end, summed per employee. Read for display: tax never turns on it. */

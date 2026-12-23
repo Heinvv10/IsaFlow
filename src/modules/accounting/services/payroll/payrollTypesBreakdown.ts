@@ -46,6 +46,8 @@ export interface ComponentBreakdownItem {
   isNonCash?: true;
   /** A once-off assignment (EmployeeComponent.isRecurring false): not time-worked pay for classification (timeWorkedEarnings). */
   onceOff?: true;
+  /** The once-off assignment a weekly or fortnightly line paid: what says the run holds it (payrollOnceOffHold). */
+  assignmentId?: string;
   /** As on EmployeeComponent: the PAYE inclusion the line was costed with, kept so a reader need not re-derive it. */
   payeInclusionRate?: number;
   /** What the calculator took as remuneration for PAYE from this item (amount x rate, to the cent): exact for the certificate's 4582. */

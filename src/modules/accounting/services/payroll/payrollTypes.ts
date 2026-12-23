@@ -97,6 +97,8 @@ export interface EmployeeComponent {
   isRecurring?: boolean;
   /** The payroll_employee_components row it was read from (the pro-rata guard asks which rows the reader paid). */
   assignmentId?: string;
+  /** A once-off on a weekly or fortnightly run: the line records `assignmentId` (payrollOnceOffHold). */
+  storeAssignmentId?: true;
   /** Hours or days this row pays (HD, migration 967): amount = quantity x the rate at entry. Absent on a plain amount. */
   quantity?: number | null;
   quantityUnit?: QuantityUnit | null;

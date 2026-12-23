@@ -21,6 +21,7 @@
 import { sql } from '@/lib/neon';
 import type { DbRow } from '@/lib/neon';
 import { PAYROLL_CALCULATION_VERSION } from './payrollCalculationVersion';
+import { onceOffHeldElsewhereRefusal } from './payrollOnceOffHold';
 import { listPayrollRunEmployees } from './payrollEmployeeService';
 import { payFrequencyOf, runPeriodOf } from './payrollFrequency';
 import { EMPLOYMENT_TERMS_BLOCKING_CODES } from './validationEngine';
@@ -58,6 +59,8 @@ export async function runLinesRefusal(companyId: string, runId: string): Promise
     SELECT period_year, period_month, pay_frequency, period_start, period_end FROM payroll_run_headers WHERE id = ${runId}::uuid AND company_id = ${companyId}::uuid
   `) as DbRow[])[0];
   if (!head) return null;
+  const heldElsewhere = await onceOffHeldElsewhereRefusal(companyId, runId);
+  if (heldElsewhere) return heldElsewhere;
   // The run's lines AND everyone the run would pay now: a hire with pay added after calculation has no line yet.
   const lineIds = ((await sql`SELECT employee_id FROM payroll_run_lines WHERE run_id = ${runId}::uuid`) as DbRow[])
     .map((r) => String(r.employee_id));
