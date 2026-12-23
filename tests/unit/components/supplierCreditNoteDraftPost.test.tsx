@@ -8,7 +8,7 @@ vi.mock('@/lib/apiFetch', async () => (await import('../helpers/apiJsonOverMock'
 useApiJsonOverMock();
 vi.mock('next/router', () => ({ useRouter: () => ({ query: { id: 'cn-1' }, push: vi.fn() }) }));
 vi.mock('@/components/layout/AppLayout', () => ({ AppLayout: ({ children }: { children: React.ReactNode }) => <div>{children}</div> }));
-vi.mock('@/components/accounting/approvals/DocumentApprovalPanel', () => ({ DocumentApprovalPanel: () => null }));
+vi.mock('@/components/accounting/approvals/DocumentApprovalPanel', async (orig) => ({ ...(await orig<object>()), DocumentApprovalPanel: () => null }));
 
 import { apiFetch } from '@/lib/apiFetch';
 import Page from '../../../pages/accounting/supplier-credit-notes/[id]';
