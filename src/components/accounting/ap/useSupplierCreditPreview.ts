@@ -5,12 +5,20 @@ import type { SupplierCreditPreview } from '@/modules/accounting/services/ap/sup
 
 const FAILED = 'Could not read the supplier\'s bills - try again';
 
-export function useSupplierCreditPreview(supplierId: string, billId: string, total: number, keepOnAccount = false) {
+/** The note's own figures: with them the preview also answers with the journal posting would write. */
+export interface NoteDraftFigures { net: number; vat: number; glAccountId: string; creditDate: string }
+
+export function useSupplierCreditPreview(
+  supplierId: string, billId: string, total: number, keepOnAccount = false, note?: NoteDraftFigures,
+) {
   const autoApply = keepOnAccount ? 'none' : 'fifo';
   const [held, setHeld] = useState<{ key: string; preview: SupplierCreditPreview | null; error: string }>({ key: '', preview: null, error: '' });
   const [version, setVersion] = useState(0);
   const amount = Number.isFinite(total) && total > 0 ? total.toFixed(2) : '0';
-  const key = supplierId ? `${supplierId}|${billId}|${amount}|${autoApply}|${version}` : '';
+  const figures = note && Number.isFinite(note.net) && note.net > 0
+    ? new URLSearchParams({ net: note.net.toFixed(2), vat: note.vat.toFixed(2), glAccountId: note.glAccountId, creditDate: note.creditDate }).toString()
+    : '';
+  const key = supplierId ? `${supplierId}|${billId}|${amount}|${autoApply}|${version}|${figures}` : '';
 
   useEffect(() => {
     if (!key) return;
@@ -18,7 +26,7 @@ export function useSupplierCreditPreview(supplierId: string, billId: string, tot
     void (async () => {
       try {
         const query = new URLSearchParams({ supplierId, billId, total: amount, autoApply });
-        const res = await apiFetch(`/api/accounting/supplier-credit-note-preview?${query.toString()}`);
+        const res = await apiFetch(`/api/accounting/supplier-credit-note-preview?${query.toString()}${figures ? `&${figures}` : ''}`);
         await assertOk(res, FAILED);
         const json = await res.json() as { data: SupplierCreditPreview };
         if (current) setHeld({ key, preview: json.data, error: '' });
@@ -27,7 +35,7 @@ export function useSupplierCreditPreview(supplierId: string, billId: string, tot
       }
     })();
     return () => { current = false; };
-  }, [key, supplierId, billId, amount, autoApply]);
+  }, [key, supplierId, billId, amount, autoApply, figures]);
 
   const fresh = held.key === key && key !== '';
   return {
@@ -38,6 +46,9 @@ export function useSupplierCreditPreview(supplierId: string, billId: string, tot
     error: fresh ? held.error : '',
     /** Holds while an amount is typed: it depends on the chosen bill only. */
     openingBalance: held.key.startsWith(`${supplierId}|${billId}|`) && held.preview?.openingBalance === true,
+    /** The chosen bill's VAT type and what it can still take: they hold while an amount is typed. */
+    billVat: held.key.startsWith(`${supplierId}|${billId}|`) ? held.preview?.billVat ?? null : null,
+    billLeft: held.key.startsWith(`${supplierId}|${billId}|`) ? held.preview?.billLeft ?? null : null,
     reload: useCallback(() => setVersion((v) => v + 1), []),
   };
 }

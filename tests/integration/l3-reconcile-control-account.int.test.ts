@@ -178,9 +178,9 @@ async function linkedNote(n: string, invoiceId: string): Promise<string> {
   return ((await sql`
     INSERT INTO credit_notes (company_id, type, supplier_id, supplier_invoice_id,
       credit_note_number, credit_date, subtotal, tax_amount, total_amount, status,
-      applied_amount, created_by)
+      applied_amount, created_by, gl_account_id)
     VALUES (${COMPANY}::UUID, 'supplier', ${supplier}::UUID, ${invoiceId}::UUID,
-      ${TAG + n}, ${SETTLE_DATE}::date, ${SUB}, ${VAT}, ${GROSS}, 'draft', 0, ${USER}::UUID)
+      ${TAG + n}, ${SETTLE_DATE}::date, ${SUB}, ${VAT}, ${GROSS}, 'draft', 0, ${USER}::UUID, ${expense}::UUID)
     RETURNING id`) as { id: string }[])[0]!.id;
 }
 

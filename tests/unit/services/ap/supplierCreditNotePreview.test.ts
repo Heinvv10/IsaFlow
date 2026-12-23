@@ -8,8 +8,10 @@ const db = vi.hoisted(() => ({ bills: [] as Record<string, unknown>[], applied: 
 vi.mock('@/lib/neon', () => ({ sql: vi.fn(async () => db.bills), withSavepoint: vi.fn(async (_n: string, fn: () => Promise<unknown>) => fn()) }));
 vi.mock('@/modules/accounting/services/ap/supplierCreditNoteRules', () => ({
   billCreditRefusal: vi.fn(async () => db.refusal), billJournalStands: vi.fn(async () => false),
-  billLeftToCredit: vi.fn(async () => ({ net: 90, vat: 0 })),
+  billLeftToCredit: vi.fn(async () => ({ net: 90, vat: 0 })), overBillProblem: vi.fn(() => null),
 }));
+vi.mock('@/modules/accounting/services/ap/supplierOpeningBill', () => ({ supplierBillKind: vi.fn(async () => 'posted') }));
+vi.mock('@/modules/accounting/services/ap/supplierCreditPostingPreview', () => ({ billVatType: vi.fn(async () => 'standard'), postingPreview: vi.fn(async () => null) }));
 vi.mock('@/modules/accounting/services/ar/creditNoteService', () => ({ approveCreditNote: vi.fn(async () => ({ id: 'cn' })), createCreditNote: vi.fn() }));
 vi.mock('@/modules/accounting/services/shared/creditNoteFifo', () => ({ listCreditNoteAllocations: vi.fn(async () => db.applied) }));
 vi.mock('@/modules/accounting/services/ap/supplierAutoAllocate', () => ({

@@ -59,7 +59,8 @@ export default function NewSupplierCreditNotePage() {
   const [keep, setKeep] = useState(false);
   // Only a note naming no bill has the choice; it is always sent with a posting.
   const keepOnAccount = keep && !billId;
-  const target = useSupplierCreditPreview(form.supplierId, billId, total, keepOnAccount);
+  const target = useSupplierCreditPreview(form.supplierId, billId, total, keepOnAccount,
+    { net: subtotal, vat: vatAmount, glAccountId: accountId, creditDate: vatDate });
   // "Credit this bill" on a bill page arrives with both.
   const { supplierId: fromSupplier, billId: fromBill } = router.query;
   useEffect(() => {
@@ -68,13 +69,19 @@ export default function NewSupplierCreditNotePage() {
     setBillId(fromBill);
   }, [fromSupplier, fromBill]);
 
-  const left = target.preview?.billLeft;
-  const overBill = !!billId && !target.openingBalance && !!left && (subtotal > left.net || vatAmount > left.vat);
+  // More than the bill can still take, excluding VAT: the rest needs an account. VAT alone over the bill's is for lowering.
+  const overBill = !!billId && !target.openingBalance && !!target.billLeft && subtotal > target.billLeft.net;
   const needsAccount = !billId || target.openingBalance || overBill;
+
+  // The bill's own VAT type, not the standard one, once it is chosen ('' when its lines differ: the person chooses).
+  useEffect(() => {
+    if (target.billVat === null) return;
+    setLineItems(prev => prev.map(li => ({ ...li, vatType: target.billVat as CreditLine['vatType'] })));
+  }, [target.billVat]);
 
   // Choosing an opening balance empties every line's VAT type for the person to choose; leaving it restores the usual one.
   useEffect(() => {
-    setLineItems(prev => prev.map(li => ({ ...li, vatType: target.openingBalance ? '' : li.vatType === 'no_vat' ? 'standard' : li.vatType || 'standard' })));
+    setLineItems(prev => prev.map(li => ({ ...li, vatType: target.openingBalance ? '' : li.vatType === 'no_vat' && !target.billVat ? 'standard' : li.vatType || (target.billVat === '' ? '' : 'standard') })));
   }, [target.openingBalance]);
 
   const updateLine = (idx: number, patch: Partial<CreditLine>) =>
@@ -192,11 +199,11 @@ export default function NewSupplierCreditNotePage() {
               </div>
 
               <div className={`${card} p-5`}>
-                <SupplierCreditTarget overBill={overBill} bills={target.bills} preview={target.preview} error={target.error}
+                <SupplierCreditTarget overBill={overBill} net={subtotal} bills={target.bills} preview={target.preview} error={target.error}
                   billId={billId} accountId={accountId} openingBalance={target.openingBalance} keep={keep} onKeep={setKeep} onBillId={setBillId} onAccountId={setAccountId} />
               </div>
 
-              <SupplierCreditLines noVat={target.openingBalance} lines={lineItems} vatDate={vatDate} amountOf={pricedAmount} className={card} inputClassName={inp}
+              <SupplierCreditLines noVat={target.openingBalance || target.billVat === 'no_vat'} lines={lineItems} vatDate={vatDate} amountOf={pricedAmount} className={card} inputClassName={inp}
                 onAdd={() => setLineItems(prev => [...prev, emptyLine(target.openingBalance)])} onChange={updateLine} onRemove={removeLine} />
 
               {/* Section 3 — Notes */}

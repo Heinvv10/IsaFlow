@@ -11,7 +11,10 @@ import { invoiceFloor, planGreedyAllocations, round2 } from '../shared/autoAlloc
 import { UNAPPLICABLE_STATUSES } from '../shared/creditNoteApplicationWrites';
 import { listCreditNoteAllocations, type CreditNoteApplicationLine, type CreditNoteAutoApply } from '../shared/creditNoteFifo';
 import { fetchOpenSupplierBills } from './supplierAutoAllocate';
-import { billCreditRefusal, billJournalStands, billLeftToCredit } from './supplierCreditNoteRules';
+import { NO_TAGS } from '../ar/invoiceRevenueLines';
+import { billCreditRefusal, billJournalStands, billLeftToCredit, overBillProblem } from './supplierCreditNoteRules';
+import { supplierNoteJournalLines } from './supplierCreditNoteJournal';
+import { billVatType, postingPreview, type PostingPreviewLine } from './supplierCreditPostingPreview';
 import { supplierBillKind } from './supplierOpeningBill';
 
 export interface CreditableBill { id: string; invoiceNumber: string; status: string; totalAmount: number; outstanding: number }
@@ -24,6 +27,12 @@ export interface SupplierCreditPreview {
   remainder: number;
   /** Why the chosen bill cannot be credited. */
   billRefusal: string | null;
+  /** The journal posting would write, when the note's figures allow one. */
+  posting: PostingPreviewLine[] | null;
+  /** The VAT type the chosen bill's lines carry; '' when they differ, null with no ordinary bill chosen. */
+  billVat: string | null;
+  /** Why the figures are more than the bill can still take. */
+  overBill: string | null;
   /** What of the chosen bill is still to credit; more than this needs an account of the note's own. */
   billLeft: { net: number; vat: number } | null;
   /** The chosen bill came in as an opening balance: the account and each line's VAT type are for the person to choose. */
@@ -32,6 +41,7 @@ export interface SupplierCreditPreview {
 
 export async function previewSupplierCredit(
   companyId: string, supplierId: string, billId: string | null, total: number, autoApply: CreditNoteAutoApply = 'fifo',
+  note?: { net: number; vat: number; glAccountId: string | null; creditDate: string },
 ): Promise<SupplierCreditPreview> {
   const rows = (await sql`
     SELECT si.id, si.invoice_number, si.status, si.total_amount, si.total_amount - COALESCE(si.amount_paid, 0) AS outstanding,
@@ -75,7 +85,11 @@ export async function previewSupplierCredit(
   // A supplier note's last cent counts as used (deriveCreditNoteStatus), so it is not shown as credit left.
   const rest = round2(total - applied);
   const remainder = billRefusal || (applied > 0 && rest <= floor) ? 0 : Math.max(0, rest);
-  return { openingBalance, bills, application, remainder, billRefusal, billLeft };
+  const billVat = billId && !billRefusal && !openingBalance ? await billVatType(companyId, billId) : null;
+  const overBill = note && billLeft ? overBillProblem(billLeft, { ...note, hasAccount: !!note.glAccountId }, openingBalance) : null;
+  const posting = note && note.net > 0 && !billRefusal && !overBill && (billId || note.glAccountId)
+    ? await postingPreview(companyId, billId, note, supplierNoteJournalLines, NO_TAGS) : null;
+  return { openingBalance, bills, application, remainder, billRefusal, billLeft, billVat, overBill, posting };
 }
 
 export class OpenBillsChangedError extends Error {

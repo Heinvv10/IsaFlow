@@ -36,12 +36,16 @@ let previews: string[] = [];
 let posted: Record<string, unknown>[] = [];
 let openingBalance = false;
 let billLeft: { net: number; vat: number } | null = null;
+let billVat: string | null = null;
+let posting: { accountCode: string; accountName: string; debit: number; credit: number }[] | null = null;
 let answer = () => json(201, { success: true, data: { id: 'cn-1' } });
 
 beforeEach(() => {
   router.query = {};
   openingBalance = false;
   billLeft = null;
+  billVat = null;
+  posting = null;
   previews = [];
   posted = [];
   answer = () => json(201, { success: true, data: { id: 'cn-1' } });
@@ -52,7 +56,8 @@ beforeEach(() => {
     if (url.includes('autoApply=none')) return json(200, { success: true, data: { bills, billRefusal: null, openingBalance, remainder: 100, application: [] } });
     const named = url.includes('billId=bill-1');
     return json(200, { success: true, data: {
-      bills, billRefusal: null, openingBalance, billLeft: named ? billLeft : null, remainder: named ? 100 : 0,
+      bills, billRefusal: null, openingBalance, billLeft: named ? billLeft : null, billVat: named ? billVat : null, posting: named ? posting : null,
+      overBill: billLeft && Number(new URL(url, 'http://x').searchParams.get('net')) > billLeft.net ? 'This bill can still take R 60.00 excluding VAT.' : null, remainder: named ? 100 : 0,
       application: named ? [] : [{ invoiceId: 'bill-2', invoiceNumber: 'INV-2', amount: 100 }],
     } });
   });
@@ -79,6 +84,7 @@ describe('new supplier credit note: what it is for', () => {
     expect(await screen.findByText('Choose the bill being credited, or the account to credit')).toBeDefined();
     expect(posted).toHaveLength(0);
     fireEvent.click(screen.getByText('pick-account'));
+    expect(await screen.findByText(/INV-2 by/)).toBeDefined(); // read again for the chosen account
     press(/post credit note/i);
     await waitFor(() => expect(posted).toHaveLength(1));
     expect(posted[0]).toMatchObject({ glAccountId: 'acc-1', expectedApplication: [{ invoiceId: 'bill-2', amount: 100 }] });
@@ -166,11 +172,12 @@ describe('new supplier credit note: what it is for', () => {
     router.query = { supplierId: 'sup-1', billId: 'bill-1' };
     render(<NewSupplierCreditNotePage />);
     fill();
-    expect(await screen.findByText(/excluding VAT and .* VAT of this bill is left/)).toBeDefined();
+    expect(await screen.findByText(/This bill can still take R 60.00/)).toBeDefined();
     press(/post credit note/i);
     expect(await screen.findByText('Choose the account for the rest, or lower the amounts')).toBeDefined();
     expect(posted).toHaveLength(0);
     fireEvent.click(screen.getByText('pick-account'));
+    expect(await screen.findByText(/stay as a credit on the supplier/)).toBeDefined(); // read again for the chosen account
     press(/post credit note/i);
     await waitFor(() => expect(posted).toHaveLength(1));
     expect(posted[0]).toMatchObject({ supplierInvoiceId: 'bill-1', glAccountId: 'acc-1' });
@@ -190,5 +197,22 @@ describe('new supplier credit note: what it is for', () => {
     fill();
     await screen.findByText(/stay as a credit on the supplier/);
     expect(screen.queryByRole('option', { name: 'No VAT' })).toBeNull();
+  });
+
+  it('takes the VAT type from the chosen bill, not standard by default', async () => {
+    billVat = 'zero_rated';
+    router.query = { supplierId: 'sup-1', billId: 'bill-1' };
+    render(<NewSupplierCreditNotePage />);
+    await waitFor(() => expect((screen.getByLabelText('Line 1 VAT type') as HTMLSelectElement).value).toBe('zero_rated'));
+  });
+
+  it('shows the journal posting will write, says it is divided in proportion, and asks the server with the figures', async () => {
+    posting = [{ accountCode: '5010', accountName: 'Cost of sales', debit: 0, credit: 100 }];
+    router.query = { supplierId: 'sup-1', billId: 'bill-1' };
+    render(<NewSupplierCreditNotePage />);
+    fill();
+    expect(await screen.findByText('5010 Cost of sales')).toBeDefined();
+    expect(screen.getByText(/divided over the bill.s accounts in proportion/)).toBeDefined();
+    expect(previews.some((u) => u.includes('net=100.00') && u.includes('vat=15.00'))).toBe(true);
   });
 });

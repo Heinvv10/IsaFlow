@@ -155,8 +155,9 @@ export async function createCreditNote(companyId: string,
     const { taxAmount, totalAmount } = creditNoteVatAndTotal(input.subtotal, taxRate, typed ? typed.taxAmount : input.taxAmount);
     const totalProblem = creditNoteTotalProblem(totalAmount);
     if (totalProblem) throw new CreditNoteLinkError(totalProblem);
-    if (input.type === 'supplier' && input.supplierInvoiceId && !glAccountId) {
-      await assertWithinBill(companyId, input.supplierInvoiceId, { net: input.subtotal, vat: taxAmount });
+    if (input.type === 'supplier' && input.supplierInvoiceId) {
+      await assertWithinBill(companyId, input.supplierInvoiceId,
+        { net: input.subtotal, vat: taxAmount, hasAccount: !!glAccountId, creditDate: input.creditDate });
     }
 
     // supplier_id is a UUID column (migration 202) referencing suppliers(id),

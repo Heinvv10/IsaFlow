@@ -39,8 +39,9 @@ import { lockCustomerWalkKeys } from '../shared/creditNoteWalkKeys';
 import { assertStoredDocumentPostable, storedDocumentsSettleable } from '../shared/documentCurrency';
 import { POST_AS_STORED, assertPostsStoredDimensions } from '../gl/dimensions/dimensionStoredPosting';
 import {
-  assertSupplierNoteHeaderTags, creditNoteExpenseJournalLines, recordCreditNoteExpenseAllocations,
+  assertSupplierNoteHeaderTags, recordCreditNoteExpenseAllocations,
 } from '../ap/supplierCreditNoteExpenseLines';
+import { supplierNoteJournalLines } from '../ap/supplierCreditNoteJournal';
 import { ackMatchesOf, assertMirroredNoteVatStands, isoOf } from '../ap/supplierCreditNoteMirrorApprove';
 import { mirrorApprovedCreditNote } from '../intercompany/outboxService';
 import { syncGroupRowFor } from '../intercompany/mirrorHooks';
@@ -90,7 +91,7 @@ export async function approveCreditNote(
     // Before any write: a draft raised before the rule is refused here, with what to do.
     if (String(cn.type) === 'supplier' && cn.supplier_invoice_id) {
       await holdBillForSupplierNote(companyId, String(cn.supplier_invoice_id),
-        { id, net: Number(cn.subtotal), vat: Number(cn.tax_amount ?? 0), hasAccount: !!cn.gl_account_id });
+        { id, net: Number(cn.subtotal), vat: Number(cn.tax_amount ?? 0), hasAccount: !!cn.gl_account_id, creditDate: fmtDate(cn.credit_date) });
     }
     // 988: a mirror_bill note is re-checked against the VAT its bill still carries (under the bill's key, pre-write).
     await assertMirroredNoteVatStands(companyId, {
@@ -149,25 +150,12 @@ export async function approveCreditNote(
         description: `AR credit: ${cn.credit_note_number}` });
     } else {
       // Supplier CN: DR Accounts Payable, CR VAT Input, CR the bill's own expense legs (892)
-      const apAccount = await getSystemAccount('payable', companyId);
-      const expenseAccount = await getSystemAccount('default_expense', companyId);
-      const vatAccount = await getSystemAccount('vat_input', companyId);
-
-      lines = [
-        { glAccountId: apAccount.id, debit: Number(cn.total_amount), credit: 0,
-          description: `AP credit: ${cn.credit_note_number}` },
-      ];
-      if (Number(cn.tax_amount) > 0 && vatAccount) {
-        lines.push({ glAccountId: vatAccount.id, debit: 0, credit: Number(cn.tax_amount),
-          description: `VAT reversal: ${cn.credit_note_number}`, vatType: 'standard' });
-      }
-      const expense = await creditNoteExpenseJournalLines(companyId, {
+      ({ lines, allocations } = await supplierNoteJournalLines(companyId, {
         id, number: String(cn.credit_note_number), amount: Number(cn.subtotal),
+        vat: Number(cn.tax_amount ?? 0), total: Number(cn.total_amount),
         supplierInvoiceId: cn.supplier_invoice_id ? String(cn.supplier_invoice_id) : null,
         glAccountId: cn.gl_account_id ? String(cn.gl_account_id) : null, tags: supplierTags!,
-      }, { defaultExpenseAccountId: expenseAccount.id, payableAccountId: apAccount.id, vatInputAccountId: vatAccount?.id ?? null });
-      lines.push(...expense.lines);
-      allocations = expense.allocations;
+      }));
     }
 
     // credit_date comes back from pg as a Date object (or a string on some

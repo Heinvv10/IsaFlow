@@ -162,20 +162,24 @@ export async function makeDraftNote(
   },
 ): Promise<string> {
   const id = randomUUID();
-  const subtotal = Math.round((opts.total / 1.15) * 100) / 100;
+  // A linked supplier note: makeBill's bills carry no VAT, so neither does the note, and it names the account for any excess.
+  const onBill = opts.type === 'supplier' && !!opts.linkedInvoiceId;
+  const account = onBill ? String((await f.pool.query(
+    "SELECT id FROM gl_accounts WHERE company_id = $1 AND account_subtype = 'default_expense'", [f.company])).rows[0].id) : null;
+  const subtotal = onBill ? opts.total : Math.round((opts.total / 1.15) * 100) / 100;
   const tax = Math.round((opts.total - subtotal) * 100) / 100;
   await f.pool.query(
     `INSERT INTO credit_notes(id,company_id,credit_note_number,type,client_id,supplier_id,
        customer_invoice_id,supplier_invoice_id,credit_date,subtotal,tax_rate,tax_amount,
-       total_amount,status,created_by,applied_amount)
-     VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,15,$11,$12,'draft',$13,0)`,
+       total_amount,status,created_by,applied_amount,gl_account_id)
+     VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,15,$11,$12,'draft',$13,0,$14)`,
     [
       id, f.company, opts.number, opts.type,
       opts.type === 'customer' ? f.customer : null,
       opts.type === 'supplier' ? f.supplier : null,
       opts.type === 'customer' ? (opts.linkedInvoiceId ?? null) : null,
       opts.type === 'supplier' ? (opts.linkedInvoiceId ?? null) : null,
-      opts.creditDate, subtotal, tax, opts.total, f.user,
+      opts.creditDate, subtotal, tax, opts.total, f.user, account,
     ]);
   return id;
 }

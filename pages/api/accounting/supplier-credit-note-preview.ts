@@ -24,7 +24,16 @@ async function handler(req: AuthenticatedNextApiRequest, res: NextApiResponse): 
   const autoApply = req.query.autoApply === undefined ? 'fifo' as const : parseCreditNoteAutoApply(req.query.autoApply);
   if (autoApply === null) return apiResponse.badRequest(res, `autoApply must be one of: ${CREDIT_NOTE_AUTO_APPLY.join(', ')}`);
   const bill = typeof billId === 'string' && billId ? billId : null;
-  return apiResponse.success(res, await previewSupplierCredit(companyId, supplierId, bill, amount, autoApply));
+  // The note's own figures, for the accounts and VAT posting would write.
+  const { net, vat, glAccountId, creditDate } = req.query;
+  const figures = net === undefined ? undefined : {
+    net: Number(net), vat: Number(vat), creditDate: String(creditDate),
+    glAccountId: typeof glAccountId === 'string' && isUuidParam(glAccountId) ? glAccountId : null,
+  };
+  if (figures && !(Number.isFinite(figures.net) && figures.net >= 0 && Number.isFinite(figures.vat) && figures.vat >= 0 && /^\d{4}-\d{2}-\d{2}$/.test(figures.creditDate))) {
+    return apiResponse.badRequest(res, 'net, vat and creditDate must be figures and a date (YYYY-MM-DD)');
+  }
+  return apiResponse.success(res, await previewSupplierCredit(companyId, supplierId, bill, amount, autoApply, figures));
 }
 
 export default withAuth(withErrorHandler(handler));

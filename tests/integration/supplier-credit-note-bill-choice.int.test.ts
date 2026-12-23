@@ -79,7 +79,7 @@ describeIfDisposable('supplier credit note: the chosen bill, or what was shown',
     const shown = await inTx(fx, () => previewSupplierCredit(fx.companyId, s, named, 90));
     expect(shown.application.map((a) => [a.invoiceId, a.amount])).toEqual([[named, 60]]);
     expect(shown.remainder).toBe(30);
-    await expect(post(s, named, 90, shown.application)).rejects.toThrow(/left to credit/);
+    await expect(post(s, named, 90, shown.application)).rejects.toThrow(/can still take/);
     const result = await post(s, named, 90, shown.application, expenseId);
     expect('posted' in result).toBe(true);
     expect(await paid(named)).toBe(60);
@@ -163,7 +163,7 @@ describeIfDisposable('supplier credit note: the chosen bill, or what was shown',
     await sql`UPDATE supplier_invoices SET status = 'draft' WHERE id = ${cancelled}::UUID AND company_id = ${fx.companyId}::UUID`;
     const [row] = (await sql`SELECT gl_journal_entry_id AS je FROM supplier_invoices WHERE id = ${reversed}::UUID`) as Row[];
     await inTx(fx, () => reverseJournalEntry(fx.companyId, String(row!.je), fx.userId));
-    for (const [id, why] of [[deleted, /was deleted/], [cancelled, /is draft/], [reversed, /reversed or not posted/]] as const) {
+    for (const [id, why] of [[deleted, /was deleted/], [cancelled, /is .?draft/], [reversed, /reversed or not posted/]] as const) {
       await expect(inTx(fx, () => createCreditNote(fx.companyId, input(s, id, 5), fx.userId))).rejects.toThrow(why);
     }
     const shown = await inTx(fx, () => previewSupplierCredit(fx.companyId, s, null, 5));

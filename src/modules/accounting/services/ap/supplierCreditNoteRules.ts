@@ -5,6 +5,7 @@
  */
 import { sql } from '@/lib/neon';
 import { formatMoney } from '@/lib/money/formatMoney';
+import { standardVatRatePctOn } from '@/lib/vat/standardRate';
 import { round2 } from '../shared/autoAllocateStrategy';
 import { lockDocumentJournalAccounts } from '../shared/documentJournalAccountsLock';
 import { findJournalChainHead } from '../shared/journalChainHead';
@@ -111,7 +112,8 @@ export async function assertBillCanBeCredited(companyId: string, billId: string,
 /** What of the bill is still to credit, net and VAT: its own figures less the supplier notes posted against it. */
 export async function billLeftToCredit(companyId: string, billId: string, exceptNoteId: string | null = null): Promise<{ net: number; vat: number }> {
   const [row] = (await sql`
-    SELECT si.subtotal - COALESCE(SUM(cn.subtotal), 0) AS net, si.tax_amount - COALESCE(SUM(cn.tax_amount), 0) AS vat
+    -- A bill brought in with a total only (no subtotal) is taken as its total less its VAT.
+    SELECT COALESCE(NULLIF(si.subtotal, 0), si.total_amount - COALESCE(si.tax_amount, 0)) - COALESCE(SUM(cn.subtotal), 0) AS net, si.tax_amount - COALESCE(SUM(cn.tax_amount), 0) AS vat
     FROM supplier_invoices si
     LEFT JOIN credit_notes cn ON cn.supplier_invoice_id = si.id AND cn.company_id = si.company_id AND cn.type = 'supplier'
       AND cn.status NOT IN ('draft', 'cancelled') AND cn.id IS DISTINCT FROM ${exceptNoteId}::UUID
@@ -121,28 +123,35 @@ export async function billLeftToCredit(companyId: string, billId: string, except
   return { net: Math.max(0, round2(Number(row?.net ?? 0))), vat: Math.max(0, round2(Number(row?.vat ?? 0))) };
 }
 
-export const overBillRefusal = (left: { net: number; vat: number }): string =>
-  `Only ${formatMoney(left.net)} excluding VAT and ${formatMoney(left.vat)} VAT of this bill is left to credit. `
-  + 'Lower the credit note to that, or name the account for the rest (glAccountId, MCP gl_account_id).';
+export interface NoteFigures { net: number; vat: number; hasAccount: boolean; creditDate: string }
 
-/** A note naming no account of its own may not be for more than is left of its bill: nothing falls to a default account. */
-export async function assertWithinBill(
-  companyId: string, billId: string, figures: { net: number; vat: number }, noteId: string | null = null,
-): Promise<void> {
+/**
+ * Why the note is for more than this bill can still take, or null. Without an account of its own it may exceed neither the net
+ * nor the VAT that is left: nothing falls to a default account. With one, the excess goes there, and VAT beyond the bill's is
+ * allowed only as the VAT on that excess. An opening balance's header says nothing about its VAT: see `openingBalance`.
+ */
+export function overBillProblem(left: { net: number; vat: number }, note: NoteFigures, openingBalance = false): string | null {
+  const can = `This bill can still take ${formatMoney(left.net)} excluding VAT and ${formatMoney(left.vat)} VAT.`;
+  const excess = Math.max(0, round2(note.net - left.net));
+  if (excess > 0 && !note.hasAccount) return `${can} Choose an account for the rest (glAccountId, MCP gl_account_id), or lower the amount.`;
+  const onExcess = excess > 0 ? round2(excess * standardVatRatePctOn(note.creditDate) / 100) : 0;
+  if (!openingBalance && round2(note.vat) > round2(left.vat + onExcess)) return `${can} Lower the VAT on this credit note.`;
+  return null;
+}
+
+export async function assertWithinBill(companyId: string, billId: string, note: NoteFigures, noteId: string | null = null): Promise<void> {
   const left = await billLeftToCredit(companyId, billId, noteId);
-  if (round2(figures.net) <= left.net && round2(figures.vat) <= left.vat) return;
-  throw new SupplierCreditNoteRefusal(noteId ? `${overBillRefusal(left)} Cancel this draft and raise it again.` : overBillRefusal(left));
+  const problem = overBillProblem(left, note, await supplierBillKind(companyId, billId) === 'opening');
+  if (problem) throw new SupplierCreditNoteRefusal(noteId ? `${problem} Cancel this draft and raise it again.` : problem);
 }
 
 /**
  * Posting: hold the bill to the end of the transaction, then judge it. The lock order is the bill cancellation's (its journal's
  * accounts, then the bill row), so a cancel or a payment either finishes first and is seen here, or waits for this posting.
  */
-export async function holdBillForSupplierNote(
-  companyId: string, billId: string, note: { id: string; net: number; vat: number; hasAccount: boolean },
-): Promise<void> {
+export async function holdBillForSupplierNote(companyId: string, billId: string, note: NoteFigures & { id: string }): Promise<void> {
   await lockDocumentJournalAccounts(companyId, 'supplier_invoices', billId);
   await lockSupplierInvoiceForUpdate(companyId, billId);
   await assertBillCanBeCredited(companyId, billId, { noteId: note.id });
-  if (!note.hasAccount) await assertWithinBill(companyId, billId, note, note.id);
+  await assertWithinBill(companyId, billId, note, note.id);
 }

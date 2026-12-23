@@ -63,9 +63,17 @@ describe('billCreditRefusal', () => {
   });
 
   it('a note without its own account is held to what is left of the bill, net and VAT separately', async () => {
-    await expect(assertWithinBill(C, B, { net: 60, vat: 9 })).resolves.toBeUndefined();
-    await expect(assertWithinBill(C, B, { net: 60.01, vat: 0 })).rejects.toThrow(/left to credit/);
-    await expect(assertWithinBill(C, B, { net: 10, vat: 9.01 })).rejects.toThrow(/left to credit/);
+    const note = (net: number, vat: number) => ({ net, vat, hasAccount: false, creditDate: '2026-06-10' });
+    await expect(assertWithinBill(C, B, note(60, 9))).resolves.toBeUndefined();
+    await expect(assertWithinBill(C, B, note(60.01, 0))).rejects.toThrow(/Choose an account for the rest/);
+    await expect(assertWithinBill(C, B, note(10, 9.01))).rejects.toThrow(/Lower the VAT/);
+  });
+
+  it('with an account the excess is allowed, and VAT beyond the bill\'s only as the VAT on that excess', async () => {
+    const note = (net: number, vat: number) => ({ net, vat, hasAccount: true, creditDate: '2026-06-10' });
+    await expect(assertWithinBill(C, B, note(160, 24))).resolves.toBeUndefined();
+    await expect(assertWithinBill(C, B, note(160, 24.01))).rejects.toThrow(/Lower the VAT/);
+    await expect(assertWithinBill(C, B, note(60, 9.01))).rejects.toThrow(/Lower the VAT/);
   });
 
   it('tells the person posting a draft to cancel it', async () => {

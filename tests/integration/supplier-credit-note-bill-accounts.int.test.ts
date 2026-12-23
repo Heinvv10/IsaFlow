@@ -68,6 +68,7 @@ describeIfDisposable('supplier credit notes reverse the bill\'s own accounts (89
     acct.cos = await account('5010');
     acct.overheads = await account('5020');
     acct.own = await account('5030');
+    acct.other = String(((await sql`SELECT id FROM gl_accounts WHERE company_id = ${fx.companyId}::UUID AND account_code = '6000'`) as Row[])[0]!.id);
     dim.fno = String(((await sql`
       INSERT INTO cost_centres (company_id, code, name, cc_type, is_active)
       VALUES (${fx.companyId}::UUID, 'FT', 'Fibertime', 'cc1', true) RETURNING id`) as Row[])[0]!.id);
@@ -109,21 +110,39 @@ describeIfDisposable('supplier credit notes reverse the bill\'s own accounts (89
     const n1 = await draft(s, b, 600);
     await approve(n1);
     // Only 400 of the bill is left: without an account of its own the note is refused, never sent to default expense.
-    await expect(draft(s, b, 600)).rejects.toThrow(/left to credit/);
-    const n2 = await draft(s, b, 600, { glAccountId: acct.own! });
+    await expect(draft(s, b, 600)).rejects.toThrow(/can still take/);
+    const n2 = await draft(s, b, 600, { glAccountId: acct.other! });
     await approve(n2);
-    expect(await noteJournal(n2)).toMatchObject({ '5010': 400, '5030': 200 });
+    expect(await noteJournal(n2)).toMatchObject({ '5010': 400, '6000': 200 });
     await inTx(fx, () => cancelCreditNote(fx.companyId, n1, fx.userId, 'issued in error'));
     const n3 = await draft(s, b, 600);
     await approve(n3);
     expect(await noteJournal(n3)).toMatchObject({ '5010': 600 });
-    expect((await noteJournal(n3))['5030']).toBeUndefined();
+    expect((await noteJournal(n3))['6000']).toBeUndefined();
   });
 
   it('a bill with no journal is refused: there is nothing for the note to reverse', async () => {
     const s = await seedSupplier(fx, 'no-journal');
     const b = await seedBill(fx, { number: `NJ${++seq}`, date: '2026-06-01', total: 2300, supplierId: s });
     await expect(draft(s, b, 100, { glAccountId: acct.own! })).rejects.toThrow(/no posted journal/);
+  });
+
+  it('700 + 700 without an account: the second, posted together with the first, is refused under the bill\'s lock', async () => {
+    const s = await seedSupplier(fx, 'concurrent-bare');
+    const b = await bill([{ amount: 1000, glAccountId: acct.cos! }], s);
+    const [n1, n2] = [await draft(s, b, 700), await draft(s, b, 700)];
+    const done = await Promise.allSettled([approve(n1), approve(n2)]);
+    expect(done.map((d) => d.status).sort()).toEqual(['fulfilled', 'rejected']);
+    expect(String((done.find((d) => d.status === 'rejected') as PromiseRejectedResult).reason)).toMatch(/can still take/);
+  });
+
+  it('VAT above the bill\'s is refused; VAT on an excess goes only with an account for that excess', async () => {
+    const s = await seedSupplier(fx, 'vat-cap');
+    const b = await bill([{ amount: 100, glAccountId: acct.cos! }], s);
+    await expect(draft(s, b, 100, { taxAmount: 30 })).rejects.toThrow(/Lower the VAT/);
+    await expect(draft(s, b, 100, { taxAmount: 30, glAccountId: acct.other! })).rejects.toThrow(/Lower the VAT/);
+    await expect(draft(s, b, 200)).rejects.toThrow(/Choose an account for the rest/);
+    await expect(draft(s, b, 200, { glAccountId: acct.other! })).resolves.toBeTruthy();
   });
 
   it('an unlinked note posts on its own account with its header CC1', async () => {
@@ -146,11 +165,12 @@ describeIfDisposable('supplier credit notes reverse the bill\'s own accounts (89
   it('concurrent approvals of two notes on one bill are serialised: the leg is never over-credited', async () => {
     const s = await seedSupplier(fx, 'concurrent');
     const b = await bill([{ amount: 1000, glAccountId: acct.cos! }], s);
-    const [n1, n2] = [await draft(s, b, 700, { glAccountId: acct.own! }), await draft(s, b, 700, { glAccountId: acct.own! })];
+    // 700 + 700 on 1000: the one posted second takes the 300 left, and the 400 over it goes to the account it names.
+    const [n1, n2] = [await draft(s, b, 700, { glAccountId: acct.other! }), await draft(s, b, 700, { glAccountId: acct.other! })];
     await Promise.all([approve(n1!), approve(n2!)]);
     const j1 = await noteJournal(n1!);
     const j2 = await noteJournal(n2!);
     expect((j1['5010'] ?? 0) + (j2['5010'] ?? 0)).toBe(1000);
-    expect((j1['5030'] ?? 0) + (j2['5030'] ?? 0)).toBe(400);
+    expect((j1['6000'] ?? 0) + (j2['6000'] ?? 0)).toBe(400);
   });
 });
