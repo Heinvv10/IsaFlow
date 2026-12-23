@@ -51,15 +51,22 @@ async function approvedWithoutIt(label: string) {
   return { f, one, two, run, holder };
 }
 
-/** Then reopened, once the other run is cancelled, and approved again with slot 12. */
-async function approvedAgain(label: string) {
+/** Then reopened, once the other run is cancelled, and recalculated with slot 12. */
+async function recalculatedWithIt(label: string) {
   const made = await approvedWithoutIt(label);
-  const { f, one, two, run, holder } = made;
+  const { f, run, holder } = made;
   ok(await f.r.call(cancelRoute as Route, 'POST', `/api/payroll/runs/${holder}/cancel`, holder, { body: {} }));
   await reopened(f, run);
   ok(await f.r.api.calculate(run));
-  ok(await f.r.api.approve(run));
   expect(await lineOf(f, run)).toEqual({ paye: 1038.46, units: [11, 12, 13] });
+  return made;
+}
+
+/** And approved again. */
+async function approvedAgain(label: string) {
+  const made = await recalculatedWithIt(label);
+  const { f, one, two, run } = made;
+  ok(await f.r.api.approve(run));
   expect(await recorded(f, run)).toEqual([{ id: one, day: '2026-05-10' }, { id: two, day: '2026-05-24' }]);
   return made;
 }
@@ -88,6 +95,12 @@ describe('FW2: a run approved again with a later slot of its first directive', (
     const { f, one } = await approvedWithoutIt('fw2-later-slot-once');
     expect((await change(f, one, { expiry_date: '2026-05-09' })).statusCode).toBe(400);
     ok(await change(f, one, { expiry_date: '2026-05-10' }));
+  }, 240_000);
+
+  it('reopened and recalculated with that slot, not yet approved again: the directive may not end before it either', async () => {
+    const { f, one } = await recalculatedWithIt('fw2-later-slot-open');
+    expect((await change(f, one, { expiry_date: '2026-05-10' })).statusCode).toBe(400);
+    ok(await change(f, one, { expiry_date: '2026-05-17' }));
   }, 240_000);
 
   it('is not recalculated without it once the directive no longer covers that day', async () => {
