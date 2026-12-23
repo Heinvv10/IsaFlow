@@ -1,4 +1,4 @@
-import { allImportedLine, couldNotBeRead, type FileTotals } from '@/modules/accounting/services/bank/bankStatementUnchecked';
+import { allImportedLine, couldNotBeRead, TOTAL_NOTE, type FileTotals } from '@/modules/accounting/services/bank/bankStatementUnchecked';
 import { formatCurrency } from '@/utils/formatters';
 
 export type AccountMatchStatus = 'match' | 'mismatch' | 'inconclusive' | 'parse_error';
@@ -21,7 +21,7 @@ export interface BulkPreviewResponse {
   uncheckedFile?: FileTotals;
 }
 
-export { allImportedLine };
+export { allImportedLine, TOTAL_NOTE };
 
 /** The preview's line for such a file. The totals leave out its lines the account holds and those not read. */
 export const uncheckedLine = ({ newLines, totalIn, totalOut }: FileTotals, alreadyImported: number, unread: number) => {

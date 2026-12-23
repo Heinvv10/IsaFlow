@@ -26,7 +26,7 @@ const oldestLineNote = (line: number) => `Line ${line} could not be checked, bec
 export const beforeImport = (note: string) => note.replace('nothing was posted', 'nothing will be posted').replace('does not post', 'will not post');
 
 /** A plain number as the parsers read it in full. No part of it can match the same text two ways at length. */
-const PLAIN = /^[+-]?[\s\u00A0]*(?:(?:(?:\d{1,3}(?:[\s\u00A0,]\d{3})+|\d+)(?:\.\d{1,2}0*|,\d{2})?)|\.\d{1,2}0*)$/;
+export const PLAIN = /^[+-]?[\s\u00A0]*(?:(?:(?:\d{1,3}(?:[\s\u00A0,]\d{3})+|\d+)(?:\.\d{1,2}0*|,\d{2})?)|\.\d{1,2}0*)$/;
 /** A figure and its decimals. One class before the point, so there is one way to match. */
 const DECIMALS = /^[+\-\d\s\u00A0,]*\.(\d+)$/;
 /** A figure printed with cents. */
@@ -55,7 +55,7 @@ export const bare = (cell = '') => {
   const text = cell.replace(/^["']|["']$/g, '').trim();
   return text === '-' ? '' : dropResidue(text);
 };
-const fitsFigure = (text: string, pattern: RegExp) => text.length <= LONGEST_FIGURE && pattern.test(text);
+export const fitsFigure = (text: string, pattern: RegExp) => text.length <= LONGEST_FIGURE && pattern.test(text);
 const tooFine = (text: string) => /[1-9]/.test(DECIMALS.exec(text)?.[1]?.slice(2) ?? '');
 const quoted = (text: string) => `"${text.slice(0, 30)}"`;
 export const labelOf = (text: string) => (OPENING_LABEL.test(text) ? 'opening' : CLOSING_LABEL.test(text) ? 'closing'
@@ -92,6 +92,13 @@ function checkAmountCells(read: CsvRead, fields: string[], line: number): void {
   if ((debit !== 0 && credit !== 0) || debit! < 0 || credit! < 0) {
     refuse(`Line ${line} has a debit and a credit, or a negative one.`);
   }
+}
+
+/** A total line is its label and figures under the amounts; a repeated header or a page line carries no figure. */
+export function isTotalLine(fields: string[], read: CsvRead, column: number | null): boolean {
+  const total = fields.findIndex((c) => TOTAL_LABEL.test(c));
+  if (total === -1 || (read.descriptionColumns.includes(total) && column !== null && bare(fields[column]) !== '')) return false;
+  return fields.every((c, j) => j === total || bare(c) === '' || ([...read.amountColumns, column].includes(j) && fitsFigure(bare(c), MONEYISH)));
 }
 
 /** Every line of the file is a transaction, a named line, a header, title or footer, or a refusal. */
@@ -226,11 +233,7 @@ function readLines(result: BankCsvParseResult, read: CsvRead, csv: string, colum
     }
     if (label !== -1) return named(fields, label, line);
     if (oddQuote) refuse(unread);
-    // A total line is its label and figures under the amounts; a repeated header or a page line carries no figure.
-    const total = fields.findIndex((c) => TOTAL_LABEL.test(c));
-    const isTotal = total !== -1 && !(descriptions.has(total) && column !== null && bare(fields[column]) !== '')
-      && fields.every((c, j) => j === total || bare(c) === '' || (figureColumns.includes(j) && fitsFigure(bare(c), MONEYISH)));
-    if (figure && !isTotal) found.doubt = true;
+    if (figure && !isTotalLine(fields, read, column)) found.doubt = true;
   });
   return found;
 }

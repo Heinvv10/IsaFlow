@@ -6,6 +6,8 @@ import { toCents } from './bankStatementBalances';
 
 export interface FileTotals { newLines: number; totalIn: number; totalOut: number }
 
+export const TOTAL_NOTE = 'This file has a total line whose figure was not checked.';
+
 export const couldNotBeRead = (unread: number) => `${unread} ${unread === 1 ? 'line' : 'lines'} could not be read.`;
 
 /** What a file with nothing new says. `unread`: its lines that could not be read, which it may still hold. */

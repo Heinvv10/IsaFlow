@@ -100,7 +100,7 @@ function StatusPill({ row }: { row: BulkImportRowState }) {
     case 'match':
       return <Pill icon={<CheckCircle2 className="h-3 w-3" />} text="Ready" tone="success" />;
     case 'inconclusive':
-      return <Pill icon={<CheckCircle2 className="h-3 w-3" />} text="Account not compared, using selected" tone="info" />;
+      return <Pill icon={<CheckCircle2 className="h-3 w-3" />} text="Account not compared" tone="info" />;
     case 'mismatch':
       return <Pill icon={<AlertCircle className="h-3 w-3" />} text="Wrong account" tone="danger" />;
     case 'parse_error':
@@ -139,8 +139,9 @@ export function BulkImportFileRow({ row, onRemove, onRetry }: BulkImportFileRowP
 
   return (
     <li ref={rowRef} tabIndex={-1} className="flex flex-col gap-2 rounded-lg border border-[var(--ff-border)] bg-[var(--ff-bg-secondary)] px-3 py-2.5">
-      <div className="flex items-start justify-between gap-3">
-        <div className="flex min-w-0 items-start gap-2">
+      {/* On a narrow screen the pill and buttons go under the name, which keeps its width. */}
+      <div className="flex flex-wrap items-start justify-between gap-x-3 gap-y-1">
+        <div className="flex min-w-[12rem] flex-1 items-start gap-2">
           <FileText className="mt-0.5 h-4 w-4 flex-shrink-0 text-[var(--ff-text-muted)]" />
           <div className="min-w-0">
             <p className="truncate text-sm font-medium text-[var(--ff-text-primary)]" title={row.relativePath}>
@@ -154,7 +155,7 @@ export function BulkImportFileRow({ row, onRemove, onRetry }: BulkImportFileRowP
             </p>
           </div>
         </div>
-        <div className="flex flex-shrink-0 items-center gap-2">
+        <div className="ml-auto flex flex-shrink-0 items-center gap-2">
           <StatusPill row={row} />
           {showRetry && (
             <button
