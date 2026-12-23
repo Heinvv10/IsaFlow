@@ -71,14 +71,6 @@ describe('the R3 000 limit on casual loans', () => {
     expect((await mark(fits, 'casual_small')).statusCode).toBe(200);
   });
 
-  it('marking a settled loan casual counts its own amount lent with the active casual loans', async () => {
-    await made(1000, 'casual_small');
-    const settled = await made(2500, null);
-    await pool.query(`UPDATE payroll_loans SET status = 'settled', outstanding_balance = 0 WHERE id = $1`, [settled]);
-    expect((await mark(settled, 'casual_small')).statusCode).toBe(400);
-    expect(await stored(settled)).toBeNull();
-  });
-
   it('two requests at the same moment: one wins', async () => {
     // Hold the employee's lock until both requests wait on it, so neither has counted what is owed.
     const key = `payroll_loan_casual:${state.coA}:${state.employee}`;
@@ -95,6 +87,40 @@ describe('the R3 000 limit on casual loans', () => {
       holder.release();
     }
     expect(results.map((r) => r.statusCode).sort()).toEqual([201, 400]);
+  });
+});
+
+// A settled loan that ran from January 2026; the other loan starts in November 2026. Marking sums the amounts lent on
+// casual loans whose terms overlap, so the answer cannot depend on which is marked first.
+describe('casual loans that ran at the same time', () => {
+  const settled = async (settledAt: string | null, lastRepaid?: number) => {
+    const id = await made(2500, null);
+    await pool.query(
+      `UPDATE payroll_loans SET start_date = '2026-01-01', status = 'settled', outstanding_balance = 0, settled_at = $2 WHERE id = $1`,
+      [id, settledAt]);
+    if (lastRepaid) {
+      await pool.query(
+        `INSERT INTO payroll_loan_payments (loan_id, period_year, period_month, opening_balance, interest_charged,
+           principal_paid, fringe_benefit, closing_balance) VALUES ($1, 2026, $2, 2500, 0, 2500, 0, 0)`, [id, lastRepaid]);
+    }
+    return id;
+  };
+
+  it.each<[string, string | null, number | undefined, number]>([
+    ['settled in the month the other starts', '2026-11-15', undefined, 400],
+    ['settled the month before', '2026-10-15', undefined, 200],
+    ['no settlement date, last repaid in that month', null, 11, 400],
+    ['no settlement date, last repaid the month before', null, 10, 200],
+    ['stamped a month early, repaid by the November run', '2026-10-15', 11, 400],
+    ['nothing to say when it ended', null, undefined, 400],
+  ])('%s: %s, last repayment %s', async (_case, settledAt, lastRepaid, second) => {
+    const [old, current] = [await settled(settledAt, lastRepaid), await made(1000, null)];
+    expect((await mark(old, 'casual_small')).statusCode).toBe(200);
+    expect((await mark(current, 'casual_small')).statusCode).toBe(second);
+    await mark(old, null);
+    await mark(current, null);
+    expect((await mark(current, 'casual_small')).statusCode).toBe(200);
+    expect((await mark(old, 'casual_small')).statusCode).toBe(second);
   });
 });
 
