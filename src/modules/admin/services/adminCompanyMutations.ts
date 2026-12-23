@@ -8,6 +8,7 @@
 import { sql } from '@/lib/neon';
 import { log } from '@/lib/logger';
 import { enableMcpConnectorDefaultViaSql } from '@/lib/mcp/connectorDefault';
+import { enableSupplierBankVerificationDefaultViaSql } from '@/modules/accounting/services/ap/supplierBankDefaultOn';
 import { AdminRequestError } from '@/modules/admin/middleware/adminRequestErrors';
 import { trialEndsAt } from '@/modules/onboarding/services/trialPeriod';
 import type { AdminCompanyDetail } from '../types/admin.types';
@@ -129,6 +130,8 @@ export async function createCompany(input: {
 
   // The MCP connector is on by default for a new company (migration 1058).
   await enableMcpConnectorDefaultViaSql(created.id, input.actorUserId);
+  // …and so is supplier bank verification (#1661, migration 1069).
+  await enableSupplierBankVerificationDefaultViaSql(created.id, input.actorUserId);
 
   // Plan gating counts a trial only while its end is in the future, so both
   // companies.trial_ends_at (above) and the subscription's current_period_end

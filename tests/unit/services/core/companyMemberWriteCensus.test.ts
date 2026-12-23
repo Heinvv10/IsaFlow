@@ -169,6 +169,10 @@ const KNOWN_MIGRATIONS: Record<string, string[]> = {
   // #1927: replaces create_company_with_owner(jsonb) with 513's exact body plus one PERFORM enable_mcp_connector_default
   // after the owner membership INSERT (tested verbatim by migration1058Shape.test.ts). Changes no membership rule, guard or grant.
   '1058_mcp_connector_default_on_self_serve.sql': ['writes'],
+  // #1661: replaces create_company_with_owner(jsonb) with 1058's exact body plus one PERFORM
+  // supplier_bank_verification_default_on after the owner membership INSERT (migration1069Shape.test.ts). Changes no
+  // membership rule, guard or grant.
+  '1069_supplier_bank_verification_default_on.sql': ['writes'],
 };
 
 const all = (() => { let cache: SourceFile[] | undefined; return () => (cache ??= sourceFiles()); })();
