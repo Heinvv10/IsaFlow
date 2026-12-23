@@ -34,18 +34,18 @@ export function SupplierCreditLines({ lines, vatDate, amountOf, className, input
                   <table className="w-full text-sm">
                     <thead className="bg-slate-50 dark:bg-slate-800/60">
                       <tr>
-                        <th className="px-3 py-2 text-left text-xs font-semibold text-slate-500 dark:text-slate-400">Description</th>
-                        <th className="px-3 py-2 text-right text-xs font-semibold text-slate-500 dark:text-slate-400 w-20">Qty</th>
-                        <th className="px-3 py-2 text-right text-xs font-semibold text-slate-500 dark:text-slate-400 w-28">Unit Price</th>
-                        <th className="px-3 py-2 text-left text-xs font-semibold text-slate-500 dark:text-slate-400 w-36">VAT Type</th>
-                        <th className="px-3 py-2 text-right text-xs font-semibold text-slate-500 dark:text-slate-400 w-28">Total</th>
+                        <th className="px-3 py-2 text-left text-xs font-semibold text-ink-muted">Description</th>
+                        <th className="px-3 py-2 text-right text-xs font-semibold text-ink-muted w-20">Qty</th>
+                        <th className="px-3 py-2 text-right text-xs font-semibold text-ink-muted w-28">Unit Price</th>
+                        <th className="px-3 py-2 text-left text-xs font-semibold text-ink-muted w-36">VAT Type</th>
+                        <th className="px-3 py-2 text-right text-xs font-semibold text-ink-muted w-28">Total</th>
                         <th className="w-9" />
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
                       {lines.map((li, idx) => (
                         <tr key={idx} className="group hover:bg-slate-50/50 dark:hover:bg-slate-800/20 transition-colors">
-                          <td className="px-2 py-2"><input type="text" value={li.description} onChange={e => onChange(idx, { description: e.target.value })} placeholder="Item description" className={inputClassName} required /></td>
+                          <td className="px-2 py-2"><input type="text" aria-label={`Line ${idx + 1} description`} value={li.description} onChange={e => onChange(idx, { description: e.target.value })} placeholder="Item description" className={inputClassName} required /></td>
                           <td className="px-2 py-2"><AmountInput aria-label={`Line ${idx + 1} quantity`} min={0.001} decimals={3} value={li.quantity} onValueChange={n => onChange(idx, { quantity: n })} className={`${inputClassName} text-right`} /></td>
                           <td className="px-2 py-2"><AmountInput aria-label={`Line ${idx + 1} unit price`} placeholder="0.00" min={0} decimals={6} value={li.unitPrice} onValueChange={n => onChange(idx, { unitPrice: n })} className={`${inputClassName} text-right`} /></td>
                           <td className="px-2 py-2">

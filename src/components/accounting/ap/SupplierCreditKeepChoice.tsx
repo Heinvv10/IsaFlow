@@ -11,7 +11,7 @@ export function SupplierCreditKeepChoice({ keep, onKeep }: { keep: boolean; onKe
         <input type="radio" name="credit-apply" checked={keep} onChange={() => onKeep(true)} />
         Keep on the supplier&apos;s account
       </label>
-      <p className="text-xs text-slate-500 dark:text-slate-400">You cannot yet apply it to a later bill on this page.</p>
+      <p className="text-xs text-ink-muted">You cannot yet apply it to a later bill on this page.</p>
     </fieldset>
   );
 }

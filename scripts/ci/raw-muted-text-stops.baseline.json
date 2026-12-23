@@ -232,7 +232,7 @@
   "pages/accounting/recurring-invoices/new.tsx": 4,
   "pages/accounting/supplier-credit-notes/[id].tsx": 2,
   "pages/accounting/supplier-credit-notes/index.tsx": 8,
-  "pages/accounting/supplier-credit-notes/new.tsx": 7,
+  "pages/accounting/supplier-credit-notes/new.tsx": 2,
   "pages/accounting/suppliers/rules/index.tsx": 2,
   "pages/accounting/suppliers/expectations.tsx": 1,
   "pages/accounting/suppliers/[supplierId].tsx": 1,

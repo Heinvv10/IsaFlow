@@ -41,11 +41,11 @@ export function SupplierCreditTarget({ bills, preview, error, billId, accountId,
         </p>
       )}
       {billId && !openingBalance
-        ? <p className="text-xs text-slate-500 dark:text-slate-400">The account and cost centre come from the bill&apos;s lines.</p>
+        ? <p className="text-xs text-ink-muted">The account and cost centre come from the bill&apos;s lines.</p>
         : <AccountPicker label="Account to credit" value={accountId || null} onChange={(v) => onAccountId(v ?? '')} />}
       {!billId && <SupplierCreditKeepChoice keep={keep} onKeep={onKeep} />}
       {!billId && keep && (
-        <p className="text-xs text-slate-500 dark:text-slate-400">A draft cannot hold this choice, so it can only be posted now.</p>
+        <p className="text-xs text-ink-muted">A draft cannot hold this choice, so it can only be posted now.</p>
       )}
       <SupplierCreditApplication preview={preview} error={error} />
     </div>
