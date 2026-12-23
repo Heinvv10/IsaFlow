@@ -30,8 +30,8 @@ async function withWorld(fn: (w: World) => Promise<void>) {
 }
 /**
  * The changer polls, so one look at its wait event can fall between two sleeps. Look repeatedly: any look that finds it blocked on
- * a lock fails at once; it passes on a PgSleep seen `POLL_FROM_MS` or more after the start, so polling first and blocking later
- * fails too. `settled` true means the statement ended, which fails as well.
+ * a lock fails at once; it passes on the first PgSleep seen `POLL_FROM_MS` or more after the start. Blocking that begins after that
+ * look is not seen here. `settled` true means the statement ended, which fails as well.
  */
 const POLL_FROM_MS = 400, POLL_LIMIT_MS = 5000;
 async function expectPolling(pid: number, settled: () => boolean) {
