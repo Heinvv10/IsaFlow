@@ -1,7 +1,7 @@
 -- Rollback of scripts/migrations/sql/1069_child_table_parent_join_rls.sql.
 --
 -- Restores the state before 1069 on exactly its 28 tables: no policy, row security neither enabled nor forced. Also
--- drops 1069's three indexes and its one function. After this, app_user can again read and write every company's rows
+-- drops its one function and the indexes it built. After this, app_user can again read and write every company's rows
 -- in those tables. No data is touched, and no application code depends on the policies, so no code rollback is needed.
 --
 -- Run as postgres, in one transaction:
@@ -37,6 +37,8 @@ BEGIN
   END LOOP;
 END $$;
 
+-- 1069 builds each of these only where no other index led with the parent key, and only under these names. Where 311's
+-- index was there first, the name below does not exist and 311's index stays.
 DROP INDEX IF EXISTS public.idx_customer_invoice_items_invoice;
 DROP INDEX IF EXISTS public.idx_customer_quote_lines_quote;
 DROP INDEX IF EXISTS public.idx_customer_sales_order_items_order;

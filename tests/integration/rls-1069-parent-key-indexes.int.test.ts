@@ -1,0 +1,92 @@
+/**
+ * Migration 1069's three parent-key indexes: each is built only where no usable index already leads with the key
+ * (migration 311 has the same three under other names), and the rollback drops only what 1069 built.
+ * Each test runs in one transaction that is rolled back.
+ */
+import { readFileSync } from 'node:fs';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { Pool, type PoolClient } from 'pg';
+import { assertLocalFixtureDbUrl } from './fixtureDbGuard';
+
+assertLocalFixtureDbUrl('DATABASE_URL', process.env.DATABASE_URL, ['isaflow_schema_fixture']);
+
+const MIGRATION = readFileSync('scripts/migrations/sql/1069_child_table_parent_join_rls.sql', 'utf8');
+const ROLLBACK = readFileSync('scripts/rollback/1069_child_table_parent_join_rls.sql', 'utf8');
+/** [table, parent key, 311's index, 1069's index] */
+const KEYS = [
+  ['customer_invoice_items', 'invoice_id', 'idx_cii_invoice_id', 'idx_customer_invoice_items_invoice'],
+  ['customer_quote_lines', 'quote_id', 'idx_cql_quote_id', 'idx_customer_quote_lines_quote'],
+  ['customer_sales_order_items', 'sales_order_id', 'idx_csoi_sales_order_id', 'idx_customer_sales_order_items_order'],
+] as const;
+const FROM_311: string[] = KEYS.map((k) => k[2]);
+const FROM_1069: string[] = KEYS.map((k) => k[3]);
+
+let pool: Pool;
+let c: PoolClient;
+
+beforeAll(() => { pool = new Pool({ connectionString: process.env.DATABASE_URL, max: 1 }); });
+afterAll(() => pool.end());
+beforeEach(async () => {
+  c = await pool.connect();
+  await c.query('BEGIN');
+  // The state before 1069 on a database without 311's indexes.
+  await c.query(ROLLBACK);
+  for (const name of FROM_311) await c.query(`DROP INDEX IF EXISTS public.${name}`);
+  expect(await leading()).toEqual([]);
+});
+afterEach(async () => {
+  await c.query('ROLLBACK');
+  c.release();
+});
+
+/** Every index, usable or not, whose first column is one of the three parent keys, in KEYS order. */
+async function leading(): Promise<string[]> {
+  const out: string[] = [];
+  for (const [table, key] of KEYS) {
+    const r = await c.query(`SELECT i.indexrelid::regclass::text AS name FROM pg_index i
+      JOIN pg_attribute a ON a.attrelid = i.indrelid AND a.attnum = i.indkey[0]
+      WHERE i.indrelid = $1::regclass AND a.attname = $2 ORDER BY 1`, [`public.${table}`, key]);
+    out.push(...r.rows.map((x) => x.name as string));
+  }
+  return out;
+}
+
+describe('1069: parent-key indexes', () => {
+  it('absent: builds its three, a second run adds none, and the rollback drops them', async () => {
+    await c.query(MIGRATION);
+    expect(await leading()).toEqual(FROM_1069);
+    await c.query(MIGRATION);
+    expect(await leading()).toEqual(FROM_1069);
+    await c.query(ROLLBACK);
+    expect(await leading()).toEqual([]);
+  });
+
+  it('311\'s present: builds no duplicate, on a second run either, and the rollback leaves 311\'s', async () => {
+    for (const [table, key, name] of KEYS) await c.query(`CREATE INDEX ${name} ON public.${table} (${key})`);
+    await c.query(MIGRATION);
+    expect(await leading()).toEqual(FROM_311);
+    await c.query(MIGRATION);
+    expect(await leading()).toEqual(FROM_311);
+    await c.query(ROLLBACK);
+    expect(await leading()).toEqual(FROM_311);
+  });
+
+  it('each table is judged on its own: with one of 311\'s present, only the other two are built', async () => {
+    const [table, key, name] = KEYS[1];
+    await c.query(`CREATE INDEX ${name} ON public.${table} (${key})`);
+    await c.query(MIGRATION);
+    expect(await leading()).toEqual([FROM_1069[0], name, FROM_1069[2]]);
+    await c.query(ROLLBACK);
+    expect(await leading()).toEqual([name]);
+  });
+
+  it('a partial, an invalid or a non-btree index does not count, nor one where the key comes second', async () => {
+    await c.query('CREATE INDEX zz_partial ON public.customer_invoice_items (invoice_id) WHERE invoice_id IS NOT NULL');
+    await c.query('CREATE INDEX zz_second ON public.customer_invoice_items (id, invoice_id)');
+    await c.query('CREATE INDEX zz_invalid ON public.customer_quote_lines (quote_id)');
+    await c.query("UPDATE pg_index SET indisvalid = false WHERE indexrelid = 'public.zz_invalid'::regclass");
+    await c.query('CREATE INDEX zz_hash ON public.customer_sales_order_items USING hash (sales_order_id)');
+    await c.query(MIGRATION);
+    expect(await leading()).toEqual([FROM_1069[0], 'zz_partial', FROM_1069[1], 'zz_invalid', FROM_1069[2], 'zz_hash']);
+  });
+});

@@ -13,10 +13,10 @@
 -- the subqueries here, so a forged active company alone satisfies no write policy (497's "second barrier").
 --
 -- COST. A read is one primary-key probe of the parent per row the query reads. That is cheap when the query reaches the
--- child through its fk index, and three live tables had none: this adds it to customer_invoice_items (invoice_id),
--- customer_quote_lines (quote_id) and customer_sales_order_items (sales_order_id). Without it even a one-invoice read
--- scans the table, the planner prices a probe for every row, and that turns JIT on (~340 ms at 200,000 lines, against
--- ~0.5 ms with the index). An unfiltered scan of a whole large table still pays the JIT cost.
+-- child through its fk index, and three live tables have none on dev: this adds it, where missing, to
+-- customer_invoice_items (invoice_id), customer_quote_lines (quote_id) and customer_sales_order_items (sales_order_id).
+-- Without it even a one-invoice read scans the table, the planner prices a probe for every row, and that turns JIT on
+-- (~340 ms at 200,000 lines, against ~0.5 ms with the index). An unfiltered scan of a whole large table still pays the JIT cost.
 -- An UPDATE or DELETE with a WHERE must pass the select policy as well as its own, so it makes one more probe per row than
 -- under a FOR ALL policy. Its rows are still found through the fk index: changing or deleting one invoice's 10 lines
 -- among 200,000 takes about 1 ms, and 200 upserts of gl_account_balances 25-40 ms (23-32 ms under FOR ALL).
@@ -24,9 +24,9 @@
 -- the ledger trigger reads and updates gl_account_balances once per journal line, and 200 lines took 1,480 ms (20
 -- companies, 6,000 accounts) against 34 ms for EXISTS.
 --
--- LOCK HOLD. The three CREATE INDEX statements are plain, so writes to those tables wait from the first one until this
--- file commits. CONCURRENTLY is not available: the runner (applyOne in scripts/lib/migrationFiles.ts) wraps each file in
--- BEGIN/COMMIT, PostgreSQL refuses CREATE INDEX CONCURRENTLY inside a transaction, and the runner has no other mode.
+-- LOCK HOLD. The CREATE INDEX statements (up to three) are plain, so writes to those tables wait from the first one until
+-- this file commits. CONCURRENTLY is not available: the runner (applyOne in scripts/lib/migrationFiles.ts) wraps each
+-- file in BEGIN/COMMIT, PostgreSQL refuses CREATE INDEX CONCURRENTLY inside a transaction, and the runner has no other mode.
 -- Measured on a throwaway PostgreSQL 16 (fsync on, busy machine, file cache warm), five runs per size through applyOne,
 -- with other sessions writing and reading in a loop:
 --   invoice items / quote lines / order items   invoice_id index   whole file    longest blocked write   longest blocked read
@@ -90,9 +90,37 @@ ON CONFLICT (signature) DO UPDATE SET writes = EXCLUDED.writes, body_md5 = EXCLU
 
 -- ── the missing parent-key indexes (see COST) ────────────────────────────────
 
-CREATE INDEX IF NOT EXISTS idx_customer_invoice_items_invoice ON public.customer_invoice_items (invoice_id);
-CREATE INDEX IF NOT EXISTS idx_customer_quote_lines_quote ON public.customer_quote_lines (quote_id);
-CREATE INDEX IF NOT EXISTS idx_customer_sales_order_items_order ON public.customer_sales_order_items (sales_order_id);
+-- Each is built only where no usable index (valid, not partial, btree) already leads with the parent key. Migration 311
+-- has the same three under other names (idx_cii_invoice_id, idx_cql_quote_id, idx_csoi_sales_order_id): isaflow_dev and
+-- the CI baseline record 311 as applied but lack them, and another database may still have them. A second run finds the
+-- index the first one built. CREATE INDEX has no IF NOT EXISTS on purpose: an unusable index under one of these names
+-- must stop the migration, not pass for the index. The rollback drops these three names only, so never 311's.
+
+DO $$
+DECLARE
+  r record;
+BEGIN
+  FOR r IN SELECT * FROM (VALUES
+    ('idx_customer_invoice_items_invoice',   'customer_invoice_items',     'invoice_id'),
+    ('idx_customer_quote_lines_quote',       'customer_quote_lines',       'quote_id'),
+    ('idx_customer_sales_order_items_order', 'customer_sales_order_items', 'sales_order_id')
+  ) AS v(index_name, child, fk) LOOP
+    IF NOT EXISTS (
+      SELECT 1
+        FROM pg_index i
+        JOIN pg_class ic ON ic.oid = i.indexrelid
+        JOIN pg_am am ON am.oid = ic.relam
+        JOIN pg_attribute a ON a.attrelid = i.indrelid AND a.attnum = i.indkey[0]
+       WHERE i.indrelid = format('public.%I', r.child)::regclass
+         AND a.attname = r.fk
+         AND am.amname = 'btree'
+         AND i.indisvalid
+         AND i.indpred IS NULL
+    ) THEN
+      EXECUTE format('CREATE INDEX %I ON public.%I (%I)', r.index_name, r.child, r.fk);
+    END IF;
+  END LOOP;
+END $$;
 
 -- ── the four policies on each table ──────────────────────────────────────────
 -- 27 parents carry company_id. document_links' parent does not: its two predicates are written out below.
