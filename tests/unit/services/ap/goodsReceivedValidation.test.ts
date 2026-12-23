@@ -34,6 +34,17 @@ describe('parseGoodsReceived requires quantityReceived on every line (review of 
   });
 });
 
+describe('parseGoodsReceived receivedDate', () => {
+  const dated = (receivedDate: string) => () => parseGoodsReceived({ ...input({ quantityReceived: 1 }), receivedDate }, 'u1');
+  it('is 1900-01-01 or later, as stock_movements_item_row requires: an earlier one is a typed refusal, never a 23514 from the insert', () => {
+    expect(dated('1900-01-01')().receivedDate).toBe('1900-01-01');
+    for (const day of ['1899-12-31', '0001-01-01']) {
+      expect(dated(day)).toThrow(GoodsReceivedError);
+      expect(dated(day)).toThrow('The receipt date must be 1900-01-01 or later');
+    }
+  });
+});
+
 describe('parseGoodsReceived quantities', () => {
   it('the storage maximum is NUMERIC(15,2)\'s', () => {
     expect(GRN_QUANTITY_MAX).toBe(9999999999999.99);

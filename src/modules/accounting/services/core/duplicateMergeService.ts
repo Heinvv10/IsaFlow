@@ -10,7 +10,7 @@ import { sql, withSavepoint } from '@/lib/neon';
 import { SupplierMergeRefusal } from './supplierMergeRefusal';
 import { assertSupplierMergeMovesNoNotedBill, refuseIfMovedNotedBills } from './supplierMergeNotedBills';
 import { log } from '@/lib/logger';
-import { assertItemMergeKeepsStock } from '../items/itemStockGuards';
+import { assertItemMergeKeepsStock, mergedItemGone } from '../items/itemStockGuards';
 import { mergeCustomers } from '../ar/customerMergeService';
 import type { RuleWriteGuard } from '../bank/bankRuleChangeControl';
 import { lockBatchesPayingSupplier, stampBatchesOfMovedPayments } from '../ap/supplierPaymentAuthors';
@@ -200,7 +200,7 @@ async function mergeItems(companyId: string, primaryId: string, duplicateId: str
       AND company_id = ${companyId}::UUID
       AND deleted_at IS NULL
   `;
-  if ((check as unknown[]).length !== 2) throw new Error('One or both items not found for this company');
+  if ((check as unknown[]).length !== 2) throw mergedItemGone();
   // An item's own stock rows are append-only (migration 1069) and stay with it; only legacy product rows are re-pointed below. It also
   // locks the document lines updated below, before the items: that order is what keeps this from deadlocking with a receipt or a GL merge.
   await assertItemMergeKeepsStock(companyId, primaryId, duplicateId);

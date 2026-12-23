@@ -126,6 +126,29 @@ describe('a reversal has the opposite type of its original', () => {
   });
 });
 
+describe('a forged row that names a receipt does not spoil its cancel', () => {
+  const forge = (grn: string, itemId: string, day: string) => asApp((c) => c.query(FORGE, [grn, itemId, day]));
+  const FORGE = `INSERT INTO stock_movements (company_id, item_id, warehouse_id, movement_type, quantity, unit_cost, total_cost, movement_date, reference_type, reference_id, source_line_id)
+    SELECT company_id, $2::uuid, warehouse_id, 'grn', 1, NULL, NULL, $3::date, reference_type, reference_id, gen_random_uuid() FROM stock_movements WHERE reference_id = $1`;
+
+  it('a date before 1900, BC or -infinity is refused: the service could not read it back', async () => {
+    const { grn } = await received([10]);
+    for (const day of ['-infinity', '4000-01-01 BC', '1899-12-31']) expect(await forge(grn, item, day), day).toBe('23514:stock_movements_item_row');
+    expect(await forge(grn, item, 'infinity')).toBe('23514:stock_movements_not_future');
+    expect(await forge(grn, item, '1900-01-01')).toBe('ok');
+  });
+
+  it('a row of an untracked item is reversed with the note, and the quantity typed for that item stays', async () => {
+    const { grn } = await received([10]);
+    const typed = await seedStockItem(pool, f, false);
+    await pool.query('UPDATE items SET current_qty = 25 WHERE id = $1', [typed]);
+    await pool.query(FORGE, [grn, typed, '2026-06-01']);
+    const r = await callTool(pool, f, cancel, { grn_id: grn, reason: 'wrong delivery' });
+    expect(r.isError, r.text).toBe(false);
+    expect([await onHand(pool, typed), await onHand(pool, item)]).toEqual(['25', '0']);
+  });
+});
+
 describe('no item row in the future, no tracked item below zero', () => {
   it('refuses tomorrow in South Africa and takes today; a legacy product row is not judged', async () => {
     const day = async (n: number) => String((await pool.query("SELECT ((now() AT TIME ZONE 'Africa/Johannesburg')::date + $1::int)::text AS d", [n])).rows[0].d);

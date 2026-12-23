@@ -97,6 +97,7 @@ export function parseGoodsReceived(input: unknown, userId: string): GRNInput & {
     || !Number.isFinite(Date.parse(date)) || new Date(date).toISOString().slice(0, 10) !== date) {
     throw new GoodsReceivedError('A valid receipt date is required');
   }
+  if (date < '1900-01-01') throw new GoodsReceivedError('The receipt date must be 1900-01-01 or later'); // stock_movements_item_row's bound
   if (!Array.isArray(body.items) || body.items.length === 0) throw new GoodsReceivedError('At least one receipt line is required');
   const items = body.items.map(value => {
     const item = record(value);

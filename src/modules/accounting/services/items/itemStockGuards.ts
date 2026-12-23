@@ -65,6 +65,10 @@ async function lockLinesNaming(companyId: string, itemId: string, deadline: numb
   }, () => new RowLockTimeoutError('A document line of an item being merged'), { deadline });
 }
 
+/** One of the two items of a merge is not there, whether it went before the merge began or while it waited for its locks. */
+export const mergedItemGone = (): ItemStockRefusal => new ItemStockRefusal('duplicateId',
+  'One of the two items was not found: it may have been deleted or merged. Nothing was changed. Reload the items and try again');
+
 /**
  * An item's stock rows are never moved to another item (append-only), so the duplicate of a merge may have none; the item that has
  * them is the one to keep. Nor may a tracked duplicate go into an untracked item: its open purchase order lines would stop moving stock.
@@ -85,7 +89,7 @@ export async function assertItemMergeKeepsStock(companyId: string, primaryId: st
   await lockLinesNaming(companyId, duplicateId, deadline);
   const [primary, duplicate] = await lockStockItems(companyId, [primaryId, duplicateId], { trackedOnly: false, deadline });
   if (!primary || primary.deleted || !duplicate || duplicate.deleted) {
-    throw new ItemStockRefusal('duplicateId', 'One of the two items was deleted or merged in the meantime. Nothing was changed: reload the items and try again');
+    throw mergedItemGone();
   }
   await withRowLockBudget(async () => sql`SELECT id FROM items WHERE id = ${duplicateId}::uuid AND company_id = ${companyId}::uuid FOR UPDATE`,
     () => new RowLockTimeoutError('A document naming the item being merged'), { deadline });

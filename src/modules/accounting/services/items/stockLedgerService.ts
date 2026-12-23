@@ -100,7 +100,7 @@ export async function assertCompanyWarehouse(companyId: string, warehouseId: str
 }
 
 const defaultInactive = (code: string) => new StockLedgerError(
-  `The default warehouse (${code}) is inactive: name an active warehouse, or make the default one active again`, 'default_warehouse_inactive');
+  `The default warehouse (${code}) is inactive, so nothing can be received into it. Contact support to have it made active again`, 'default_warehouse_inactive');
 
 /**
  * The company's default warehouse: the one marked default, else its MAIN; null when it has neither yet. The one place this is decided:
@@ -192,7 +192,7 @@ export async function prepareStock(companyId: string, movements: readonly StockM
   if (mine.length === 0) return null;
   const gone = [...new Set(locked.flatMap((i) => (i?.deleted ? [i.code] : [])))];
   if (gone.length > 0) {
-    throw new StockLedgerError(`${gone.length === 1 ? `Item ${gone[0]} has` : `Items ${gone.join(', ')} have`} been deleted, so stock cannot be moved on ${gone.length === 1 ? 'it' : 'them'}. Leave ${gone.length === 1 ? 'its line' : 'their lines'} out, or put another item on the purchase order line (possible until the order has a receipt)`, 'item_deleted');
+    throw new StockLedgerError(`${gone.length === 1 ? `Item ${gone[0]} has` : `Items ${gone.join(', ')} have`} been deleted, so stock cannot be moved on ${gone.length === 1 ? 'it' : 'them'}. Leave ${gone.length === 1 ? 'its line' : 'their lines'} out, or contact support to have ${gone.length === 1 ? 'the item' : 'the items'} restored first`, 'item_deleted');
   }
   const main = mine.some((m) => m.warehouseId === null) ? await defaultWarehouseId(companyId) : null;
   return judged(companyId, mine.map((m) => (m.warehouseId === null ? { ...m, warehouseId: main } : m)));
@@ -241,13 +241,16 @@ export async function stockOnHand(companyId: string, itemId: string): Promise<st
   return String(row.q);
 }
 
-/** `current_qty` of these items := the signed sum of their item rows, over every warehouse. The caller holds the item locks. */
+/**
+ * `current_qty` of these items := the signed sum of their item rows, over every warehouse. An untracked item's quantity is typed, never the ledger's.
+ * The caller holds the item locks.
+ */
 async function syncItemQuantities(companyId: string, itemIds: readonly string[]): Promise<void> {
   await sql`
     UPDATE items i SET current_qty = COALESCE((
       SELECT sum(CASE WHEN sm.movement_type = ANY(${INBOUND}::text[]) THEN sm.quantity WHEN sm.movement_type = ANY(${OUTBOUND}::text[]) THEN -sm.quantity END)
         FROM stock_movements sm WHERE sm.company_id = i.company_id AND sm.item_id = i.id AND sm.product_id IS NULL), 0)
-     WHERE i.company_id = ${companyId}::uuid AND i.id = ANY(${[...new Set(itemIds)]}::uuid[])
+     WHERE i.company_id = ${companyId}::uuid AND i.id = ANY(${[...new Set(itemIds)]}::uuid[]) AND i.inventory_tracked
   `;
 }
 

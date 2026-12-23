@@ -210,7 +210,7 @@ describe('stock races', () => {
 
     it('deleted: the merge and the item update are refused', async () => {
       const [keep, dup] = [await seedStockItem(pool, f), await seedStockItem(pool, f)];
-      expect((await behind(keep, 'deleted_at = now()', () => mergeEntities(f.co, 'item', keep, dup, f.owner, {} as never))).err).toMatchObject({ code: 'ITEM_STOCK_REFUSED', message: expect.stringContaining('was deleted or merged in the meantime') });
+      expect((await behind(keep, 'deleted_at = now()', () => mergeEntities(f.co, 'item', keep, dup, f.owner, {} as never))).err).toMatchObject({ code: 'ITEM_STOCK_REFUSED', message: expect.stringContaining('may have been deleted or merged') });
       const plan = [{ index: 0, outcome: 'updated', itemId: dup, code: 'x', changed: ['description'], values: { description: 'y' } }] as unknown as Parameters<typeof applyItemPlan>[1];
       expect((await behind(dup, 'deleted_at = now()', () => applyItemPlan(f.co, plan))).err).toMatchObject({ code: 'item_deleted' });
     });

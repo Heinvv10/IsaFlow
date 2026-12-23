@@ -24,6 +24,9 @@ import itemsRoute from '../../pages/api/accounting/items';
 // eslint-disable-next-line @typescript-eslint/ban-ts-comment
 // @ts-ignore -- pages/ is outside the src alias
 import softDeleteRoute from '../../pages/api/accounting/soft-delete';
+// eslint-disable-next-line @typescript-eslint/ban-ts-comment
+// @ts-ignore -- pages/ is outside the src alias
+import mergeRoute from '../../pages/api/accounting/duplicates-merge';
 
 assertDisposable();
 const pool = new Pool({ connectionString: process.env.DATABASE_URL, max: 12 });
@@ -48,7 +51,7 @@ describe('a deleted item', () => {
     for (const dry_run of [true, false]) {
       const out = refusal((await callTool(pool, f, create, grnArgs(po, [[0, 1], [1, 7]], { dry_run }))).text);
       expect(out).toMatchObject({ code: 'item_deleted', written: false });
-      expect(out.message).toMatch(/STK-DELETED.*Leave its line out/);
+      expect(out.message).toMatch(/STK-DELETED.*Leave its line out, or contact support/);
     }
     expect((await grnRows(pool, f)).length).toBe(notes);
     expect((await poState(pool, po)).received).toEqual([0, 0]);
@@ -200,6 +203,17 @@ describe('an item merge', () => {
     expect((await run(both, tracked)).err).toBeUndefined();
     expect(await lineItem()).toBe(both);
     expect((await run(both, plain)).err).toBeUndefined();
+  });
+
+  it('of an item already deleted is a 400 naming what happened, whichever side it is on', async () => {
+    const [keep, gone] = [await seedStockItem(pool, f), await seedStockItem(pool, f)];
+    await pool.query('UPDATE items SET deleted_at = now() WHERE id = $1', [gone]);
+    for (const [primaryId, duplicateId] of [[keep, gone], [gone, keep]]) {
+      const r = await callRoute(mergeRoute, f, f.owner, '/api/accounting/duplicates-merge', { entityType: 'item', primaryId, duplicateId });
+      expect(r.statusCode).toBe(400);
+      expect(JSON.stringify(r.body)).toContain('may have been deleted or merged');
+    }
+    expect(await row(keep)).toEqual({ is_active: true, deleted: false });
   });
 
   it('waits for a document that has just named the duplicate, then moves that line too', async () => {

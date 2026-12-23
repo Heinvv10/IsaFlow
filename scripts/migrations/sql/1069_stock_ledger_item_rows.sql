@@ -18,7 +18,8 @@
 --     quantity              NUMERIC(15,2) -> NUMERIC(19,4). items.current_qty NUMERIC(12,4) -> NUMERIC(19,4), so the cache holds what
 --                           the rows can (a goods receipt line holds up to 9999999999999.99).
 --     movement_type         gains issue (out), grn_reversal (out) and issue_reversal (in).
---     stock_movements_item_row: an item row (product_id NULL) has company_id, movement_date, warehouse_id and source_line_id, a positive
+--     stock_movements_item_row: an item row (product_id NULL) has company_id, movement_date (1900 or later: a BC date or -infinity does
+--                           not survive the service's YYYY-MM-DD text), warehouse_id and source_line_id, a positive
 --                           quantity (a NaN is refused: Postgres sorts it above every number), one of the ledger's own eight types and
 --                           NO COST: unit_cost and total_cost are NULL, not the columns' default 0. A row of another type, or with no
 --                           source line, could not be reversed, so the receipt it names could never be cancelled.
@@ -38,7 +39,7 @@
 --   items_keep_tracking_with_stock (AFTER UPDATE OF inventory_tracked, item_type): tracking is not turned off on an item that has
 --                           stock movements, whichever path writes it. It runs with the row lock held, so it sees a movement a
 --                           concurrent receipt committed while the update waited.
---   items_current_qty_is_stock (AFTER INSERT OR UPDATE OF current_qty, inventory_tracked, on a tracked item): current_qty is the signed
+--   items_current_qty_is_stock (AFTER INSERT OR UPDATE OF current_qty, inventory_tracked, deleted_at, on a tracked item): current_qty is the signed
 --                           sum of the item's own rows, whoever writes it; any other value is refused. An update that leaves the value
 --                           as it was passes, so an item tracked before this migration with a quantity typed in by hand can still be
 --                           edited (its first stock movement corrects it). Turning tracking on sets the sum, replacing what was typed.
@@ -180,7 +181,7 @@ ALTER TABLE public.stock_movements VALIDATE CONSTRAINT stock_movements_product_o
 ALTER TABLE public.stock_movements DROP CONSTRAINT IF EXISTS stock_movements_item_row;
 ALTER TABLE public.stock_movements ADD CONSTRAINT stock_movements_item_row CHECK (
   product_id IS NOT NULL
-  OR (company_id IS NOT NULL AND movement_date IS NOT NULL AND warehouse_id IS NOT NULL
+  OR (company_id IS NOT NULL AND movement_date >= DATE '1900-01-01' AND movement_date IS NOT NULL AND warehouse_id IS NOT NULL
       AND unit_cost IS NULL AND total_cost IS NULL
       AND quantity > 0 AND quantity <> 'NaN'::numeric AND source_line_id IS NOT NULL
       AND movement_type IN ('grn', 'grn_reversal', 'issue', 'issue_reversal', 'adjustment_in', 'adjustment_out', 'transfer_in', 'transfer_out'))) NOT VALID;
@@ -274,13 +275,17 @@ DROP POLICY IF EXISTS app_service_delete ON public.stock_movements;
 -- ── Tracking stays on while there is stock history ───────────────────────────────────────────────────────────────
 CREATE OR REPLACE FUNCTION public.items_keep_tracking_with_stock() RETURNS trigger
 LANGUAGE plpgsql SECURITY INVOKER SET search_path = pg_catalog, public, pg_temp AS $$
+DECLARE
+  has_stock_rows boolean;
 BEGIN
   -- Row security applies in here with the claims as they are NOW, and RETURNING runs before this trigger: a statement can change its own
-  -- claims there, and the item's movements would then read as none. Who cannot see the item cannot see its movements (one company, one rule).
-  IF NOT EXISTS (SELECT 1 FROM public.items i WHERE i.id = NEW.id) THEN
+  -- claims there, and the item's movements would then read as none. So they are read THROUGH the item: who cannot see the item cannot see
+  -- its movements (one company, one rule), gets no row, and is refused.
+  SELECT EXISTS (SELECT 1 FROM public.stock_movements sm WHERE sm.item_id = i.id) INTO has_stock_rows FROM public.items i WHERE i.id = NEW.id;
+  IF NOT FOUND THEN
     RAISE EXCEPTION 'the item changed is not visible to this session, so its stock cannot be checked' USING ERRCODE = '42501';
   END IF;
-  IF EXISTS (SELECT 1 FROM public.stock_movements sm WHERE sm.item_id = NEW.id) THEN
+  IF has_stock_rows THEN
     RAISE EXCEPTION 'an item with stock movements stays tracked' USING ERRCODE = '23514', CONSTRAINT = 'items_keep_tracking_with_stock';
   END IF;
   RETURN NULL;
@@ -300,16 +305,17 @@ DECLARE
   deleting boolean := TG_OP = 'UPDATE' AND NEW.deleted_at IS NOT NULL AND OLD.deleted_at IS NULL;
   on_hand numeric;
 BEGIN
-  -- Row security applies in here with the claims as they are NOW, and RETURNING runs before this trigger: a statement can change its own
-  -- claims there, and the item's movements would then read as none. Who cannot see the item cannot see its movements (one company, one rule).
-  IF NOT EXISTS (SELECT 1 FROM public.items i WHERE i.id = NEW.id) THEN
-    RAISE EXCEPTION 'the item changed is not visible to this session, so its stock cannot be checked' USING ERRCODE = '42501';
-  END IF;
-  IF unchanged AND OLD.inventory_tracked AND NOT deleting THEN RETURN NULL; END IF;
+  -- Read through the item, for the reason given in items_keep_tracking_with_stock.
   SELECT COALESCE(sum(CASE
            WHEN sm.movement_type IN ('purchase', 'return_in', 'adjustment_in', 'transfer_in', 'grn', 'issue_reversal') THEN sm.quantity
            WHEN sm.movement_type IN ('sale', 'return_out', 'adjustment_out', 'transfer_out', 'write_off', 'issue', 'grn_reversal') THEN -sm.quantity END), 0)
-    INTO on_hand FROM public.stock_movements sm WHERE sm.company_id = NEW.company_id AND sm.item_id = NEW.id AND sm.product_id IS NULL;
+    INTO on_hand
+    FROM public.items i LEFT JOIN public.stock_movements sm ON sm.company_id = i.company_id AND sm.item_id = i.id AND sm.product_id IS NULL
+   WHERE i.id = NEW.id GROUP BY i.id;
+  IF NOT FOUND THEN
+    RAISE EXCEPTION 'the item changed is not visible to this session, so its stock cannot be checked' USING ERRCODE = '42501';
+  END IF;
+  IF unchanged AND OLD.inventory_tracked AND NOT deleting THEN RETURN NULL; END IF;
   IF on_hand < 0 THEN
     RAISE EXCEPTION 'the stock of a tracked item cannot be below zero (its movements add up to %)', on_hand
       USING ERRCODE = '23514', CONSTRAINT = 'items_current_qty_not_negative';
