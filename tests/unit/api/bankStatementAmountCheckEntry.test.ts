@@ -258,7 +258,7 @@ describe('MCP says when to compare, and what the totals of a partly imported fil
       expect(say).toContain('These totals cover the new line only: ask them, before you import, to compare them with the line on their statement not imported yet.');
     }
   });
-  it.each([[[], '1 line could not be read. Show the user'], [['Deposit', 'Fee'], 'The 2 lines that could be read are already imported. 1 line could not be read.']])(
+  it.each([[[], '1 line could not be read. Show the user the number of new lines, the total in, the total out and the number of lines that could not be read.'], [['Deposit', 'Fee'], 'The 2 lines that could be read are already imported. 1 line could not be read.']])(
     'gives the count of unread lines, with %j stored', async (names, said) => {
       stored(...(names as string[]));
       const file = `${TWO}\n,Stray words,12x,`;
@@ -276,8 +276,8 @@ describe('a balance line is not reported as a line that could not be read', () =
   // Transactions whose line holds a balance label outside the description: each must be listed.
   const LOST = ['Reference', 'Category'].flatMap((column) => [false, true].map((balance) => {
     const good = [990, 980, 970].map((left, i) => `2026-11-0${i + 2},A${i},x,-10.00${balance ? `,${left}.00` : ''}`);
-    const bad = ['', '3 Desember 2026'].flatMap((date) => [`${date},Pay Supplier,Closing balance,-5000.00${balance ? ',' : ''}`, `${date},Pay Supplier,Closing balance`]);
-    return [[`Date,Description,${column},Amount${balance ? ',Balance' : ''}`, ...good, ...bad].join('\n'), Array(4).fill(expect.any(String))] as const;
+    const bad = ['', '3 Desember 2026'].flatMap((date) => [`${date},Pay Supplier,Closing balance,-5000.00${balance ? ',' : ''}`, `${date},Pay Supplier,Closing balance`]).concat(',0821234567,Closing balance,,-5000.00');
+    return [[`Date,Description,${column},Amount${balance ? ',Balance' : ''}`, ...good, ...bad].join('\n'), Array(5).fill(expect.any(String))] as const;
   }));
   const CASES = [[WITH_BALANCES, []], [WITH_STRAY, STRAY], ...LOST] as const;
   const passesErrorsOn = () => vi.mocked(importParsedTransactions).mockImplementationOnce(

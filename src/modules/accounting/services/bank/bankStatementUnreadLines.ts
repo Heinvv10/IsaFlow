@@ -1,20 +1,22 @@
 /** Which of a parser's errors a person should hear of. Pure. */
 import type { CsvRead } from '../../types/bankParse.types';
-import { bare, labelOf, SHORT_FORWARD } from './bankStatementAmountCheck';
+import { balanceColumn, bare, labelOf, SHORT_FORWARD } from './bankStatementAmountCheck';
 
 const namesBalance = (text: string) => SHORT_FORWARD.test(text) || labelOf(text) === 'opening' || labelOf(text) === 'closing';
 
 /**
- * A balance line with no amount: the label is the description, or the line's only words, AND no amount stands beside
- * it. Anything else may be a transaction, so in doubt the answer is no.
+ * A balance line, told strictly: the description is exactly a balance label, or is empty and the label is the only
+ * filled cell besides the date and the balance; the amount is empty; and no figure stands outside the date and the
+ * balance. Anything else may be a transaction, so in doubt the answer is no.
  */
-function isBalanceLine(fields: string[], { amountColumns, descriptionColumns, dateColumn }: CsvRead): boolean {
-  if (amountColumns.some((c) => bare(fields[c]) !== '')) return false;
-  // A line too short to have the amount cell may have moved a figure into another one.
-  if (fields.length <= Math.max(...amountColumns) && fields.some((f, c) => c !== dateColumn && /\d/.test(f))) return false;
-  const words = fields.filter((f) => /\p{L}/u.test(f));
-  const described = descriptionColumns.map((c) => fields[c] ?? '').filter((f) => f !== '').join(' ');
-  return namesBalance(described) || (words.length === 1 && namesBalance(words[0]!));
+function isBalanceLine(fields: string[], read: CsvRead): boolean {
+  const balance = balanceColumn(read);
+  const others = fields.filter((f, c) => c !== balance && !(c === read.dateColumn && read.date(f) !== null));
+  if (others.some((f) => /\d/.test(f)) || read.amountColumns.some((c) => bare(fields[c]) !== '')) return false;
+  const described = read.descriptionColumns.map((c) => fields[c] ?? '').filter((f) => f !== '').join(' ');
+  if (described !== '') return namesBalance(described);
+  const filled = others.filter((f) => bare(f) !== '');
+  return filled.length === 1 && namesBalance(filled[0]!);
 }
 
 /**

@@ -40,7 +40,9 @@ export const agentNextStep = ({ newLines }: FileTotals, alreadyImported: number,
   const compare = alreadyImported > 0
     ? `These totals cover the new ${lines} only: ask them, before you import, to compare them with the ${lines} on their statement not imported yet.`
     : 'Then ask them, before you import, to compare these totals with their statement.';
-  return `${unread > 0 ? `${couldNotBeRead(unread)} ` : ''}Show the user the number of new lines, the total in and the total out. ${compare}`
+  const show = unread > 0 ? `${couldNotBeRead(unread)} Show the user the number of new lines, the total in, the total out and the number of lines that could not be read.`
+    : 'Show the user the number of new lines, the total in and the total out.';
+  return `${show} ${compare}`
     + ' Only if they confirm, send the call with confirm_unchecked: true.';
 };
 

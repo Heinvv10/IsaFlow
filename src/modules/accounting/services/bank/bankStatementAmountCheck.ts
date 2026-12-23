@@ -62,7 +62,7 @@ export const labelOf = (text: string) => (OPENING_LABEL.test(text) ? 'opening' :
   : AVAILABLE_LABEL.test(text) ? 'available' : undefined);
 
 /** The column whose header names it as a running balance; null when there is none, or the layout reads another one. */
-function balanceColumn(read: CsvRead): number | null {
+export function balanceColumn(read: CsvRead): number | null {
   const header = read.lines[read.header] ?? [];
   const running = (i: number) => isRunningBalanceName(header[i] ?? '');
   if (read.positional) return read.balanceColumn !== null && running(read.balanceColumn) ? read.balanceColumn : null;
