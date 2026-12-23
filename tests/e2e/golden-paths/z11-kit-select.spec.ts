@@ -12,6 +12,7 @@ import { Api } from './_api';
 import { findOrCreateSandbox, switchApiCompany, switchBrowserCompany } from './_migrationSandbox';
 import { expectNoSeriousA11yViolations } from './helpers/axe';
 import { seedTheme, settle, THEMES } from '../helpers/themeSpec';
+import { warmInvoiceRoutes } from './helpers/warmInvoiceRoutes';
 import { guardDevTarget } from '../helpers/devTarget';
 
 guardDevTarget(test);
@@ -22,6 +23,9 @@ const LIST = '/accounting/customer-invoices';
 const SANDBOX_NAME = '0GP Golden Invoice Form Sandbox';
 const SANDBOX_ONBOARDING_ID = 'd6630d3e-22b5-4c1f-b872-262d940a869a';
 const JOB = '0GP Golden Select Job';
+
+// Fresh `next dev` compiles the create API on Create and reloads /new under the save: see helpers/warmInvoiceRoutes.ts.
+test.beforeAll(warmInvoiceRoutes);
 
 async function open(page: Page, url: string, heading: RegExp | string): Promise<void> {
   await page.goto(url, { waitUntil: 'domcontentloaded' });

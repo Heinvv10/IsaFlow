@@ -227,7 +227,7 @@ export default function BureauClientsPage() {
 
           {/* Linkable companies — only owner sees this */}
           {isOwner && (
-            <div className="rounded-lg border border-[var(--ff-border-primary)] bg-[var(--ff-surface-primary)] overflow-hidden">
+            <div className="rounded-lg border border-[var(--ff-border-primary)] bg-[var(--ff-surface-primary)] overflow-hidden max-lg:overflow-x-auto">
               <div className="px-4 py-3 border-b border-[var(--ff-border-primary)]">
                 <h2 className="text-sm font-medium text-[var(--ff-text-primary)]">Available to link</h2>
                 <p className="text-xs text-[var(--ff-text-tertiary)] mt-0.5">Companies you can access that aren&apos;t linked to this bureau yet.</p>

@@ -249,7 +249,7 @@ export default function DeliveryNoteDetailPage() {
               </div>
 
               {/* Line items */}
-              <div className="bg-[var(--ff-bg-secondary)] rounded-lg border border-[var(--ff-border-light)] overflow-hidden">
+              <div className="bg-[var(--ff-bg-secondary)] rounded-lg border border-[var(--ff-border-light)] overflow-hidden max-lg:overflow-x-auto">
                 <div className="px-5 py-3 border-b border-[var(--ff-border-light)] bg-[var(--ff-bg-tertiary)]">
                   <h2 className="text-sm font-semibold text-[var(--ff-text-primary)] uppercase tracking-wide">
                     Line Items

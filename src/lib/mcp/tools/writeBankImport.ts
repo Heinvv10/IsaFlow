@@ -15,6 +15,7 @@ import {
 import type { StatementFileType } from '@/modules/accounting/services/bank/bankStatementParseService';
 import { StatementNotImportableError } from '@/modules/accounting/services/bank/bankStatementImportErrors';
 import { checkRateLimit } from '@/lib/rateLimit';
+import { agentNextStep } from '@/modules/accounting/services/bank/bankStatementUnchecked';
 import { statementFileSha256 } from '@/modules/accounting/services/bank/importProvenance';
 import { NOT_FOUND, guardCastableArgs, ok, strArg, toolError } from './toolHelpers';
 
@@ -50,7 +51,7 @@ type AgentBankFormat = (typeof BANK_FORMATS)[number];
 export const importBankStatementTool: McpTool = {
   name: 'import_bank_statement',
   description:
-    'Import a bank statement (OFX, CSV, QIF or MT940) into a bank account. A statement reference is stored WHERE THE FORMAT CARRIES ONE — the generic and ABSA header CSV layouts (a Reference column), FNB CSV, OFX, QIF and MT940 — and is then what bank_reference resolves against in allocate_bank_transaction and reverse_bank_allocation. The Standard Bank, Capitec and Nedbank CSV layouts and the legacy positional ABSA layout carry no reference column at all, so rows imported from those resolve by transaction_id only. Transactions already present are skipped by a (date, amount, description, balance) content hash — the reference is NOT part of it, so two same-day rows with the same amount, description and balance still collapse into one even when their references differ, so re-sending the same statement is safe. Note the flip side: two genuinely separate transactions on the same day with the same amount and description hash alike, and the second will be skipped as a duplicate — reconcile the closing balance after importing rather than trusting the row count. Creates transactions only: it posts no journals and does not touch transactions it did not create. Allocate afterwards with allocate_bank_transaction. Use dry_run to see what would land before writing.',
+    'Import a bank statement (OFX, CSV, QIF or MT940) into a bank account. A statement reference is stored WHERE THE FORMAT CARRIES ONE — the generic and ABSA header CSV layouts (a Reference column), FNB CSV, OFX, QIF and MT940 — and is then what bank_reference resolves against in allocate_bank_transaction and reverse_bank_allocation. The Standard Bank, Capitec and Nedbank CSV layouts and the legacy positional ABSA layout carry no reference column at all, so rows imported from those resolve by transaction_id only. Transactions already present are skipped by a (date, amount, description, balance) content hash — the reference is NOT part of it, so two same-day rows with the same amount, description and balance still collapse into one even when their references differ, so re-sending the same statement is safe. Note the flip side: two genuinely separate transactions on the same day with the same amount and description hash alike, and the second will be skipped as a duplicate — reconcile the closing balance after importing rather than trusting the row count. Creates transactions only: it posts no journals and does not touch transactions it did not create. Allocate afterwards with allocate_bank_transaction. Use dry_run to see what would land before writing. A CSV whose amounts cannot be checked against balances is not imported without confirm_unchecked: true. The refusal, the dry run and the confirmed import give the number of new lines, total in and total out: show these to the user and ask before confirming.',
   scope: 'write:bank-tx',
   write: true,
   inputSchema: {
@@ -68,6 +69,10 @@ export const importBankStatementTool: McpTool = {
       dry_run: {
         type: 'boolean',
         description: 'Parse and report new/duplicate counts without writing anything.',
+      },
+      confirm_unchecked: {
+        type: 'boolean',
+        description: 'Only after the user compared the totals of a file that could not be checked against balances with their statement.',
       },
       idempotency_key: { type: 'string' },
     },
@@ -124,6 +129,7 @@ export const importBankStatementTool: McpTool = {
         statementDate,
         bankFormat: rawBankFormat as AgentBankFormat | undefined,  // validated above
         dryRun: args.dry_run === true,
+        confirmUnchecked: args.confirm_unchecked === true,
         // Step 2: the TOKEN'S user is the importer (who may then not allocate its lines), with the content's hash.
         provenance: { importedBy: ctx.userId, importChannel: 'mcp', fileSha256: statementFileSha256({ csvContent: content }) },
         sourceFilename: 'mcp-import',
@@ -137,6 +143,15 @@ export const importBankStatementTool: McpTool = {
         date_range: result.dateRange,
         net_total: result.netTotal,
         parse_errors: result.parseErrors,
+        ...(result.notes ? { notes: result.notes } : {}),
+        ...(result.uncheckedFile ? {
+          unchecked_file: {
+            new_lines: result.uncheckedFile.newLines,
+            total_in: result.uncheckedFile.totalIn,
+            total_out: result.uncheckedFile.totalOut,
+            ...(args.confirm_unchecked === true ? {} : { next_step: agentNextStep(result.uncheckedFile, result.duplicates, result.parseErrors.length) }),
+          },
+        } : {}),
       });
       // Nothing was written — every row was already present. The description
       // tells the agent re-sending is safe, so it must also be free; charging

@@ -12,17 +12,19 @@
  * - Left before the 800 ms are up (Back, a link), the page writes what was typed as it goes; not while a kept draft is
  *   unanswered, and not after the user chose "Leave without them".
  * - A storage that throws is shown, never raised; the next change tries again.
+ * - `sending` keeps the form before a create goes out, and marks that create until it is answered (useSentCreates).
  * - `clear` after a successful create; sign-out and a company switch clear every draft (AuthContext, CompanyContext).
  */
 import { useCallback, useContext, useEffect, useRef, useState } from 'react';
 import { AuthContext } from '@/contexts/AuthContext';
 import { CompanyContext } from '@/contexts/CompanyContext';
 import type { AutosaveState } from '@/components/ui/AutosaveStatus';
-import { INVOICE_DRAFT_GENERATION_KEY, invoiceDraftGeneration, invoiceDraftsClearedSince, invoiceDraftKey, readInvoiceDraft, removeInvoiceDraft, writeInvoiceDraft, type StoredDraft } from '@/lib/invoiceDrafts';
+import { INVOICE_DRAFT_GENERATION_KEY, invoiceDraftGeneration, invoiceDraftsClearedSince, invoiceDraftKey, readInvoiceDraft, removeInvoiceDraft, writeInvoiceDraft, type SentCreate, type StoredDraft } from '@/lib/invoiceDrafts';
 import type { InvoiceHeaderForm } from './invoiceHeaderForm';
 import type { InvoiceLine } from './InvoiceLineItemsTable';
 import type { TaxMode } from './taxMode';
 import { useCommitEffect } from './useServerInvoiceAutosave';
+import { useSentCreates } from './useSentCreates';
 
 export const LOCAL_DEBOUNCE_MS = 800;
 
@@ -48,6 +50,12 @@ export interface LocalDraft {
   discard: () => void;
   /** The invoice was created: forget the draft, and start again from the form as it is next. */
   clear: () => void;
+  /** A create is about to go out: its id, and `settle` with whether the app answered it (created or refused). */
+  sending: () => { id: string; settle: (answered: boolean) => void };
+  saveOut: () => boolean;
+  /** Creates from this device with no answer: those invoices may already exist. */
+  unanswered: SentCreate[];
+  dismissUnanswered: () => void;
   unsaved: () => boolean;
   /** The form as it would be kept, at the moment of asking. */
   current: () => string | null;
@@ -93,6 +101,7 @@ export function useLocalInvoiceDraft(opts: LocalDraftOptions | null): LocalDraft
   const [writtenJson, setWrittenJson] = useState<string | null>(null);
   const [savedAt, setSavedAt] = useState<number | null>(null);
   const [failed, setFailed] = useState(false);
+  const { start, isOut, unanswered, dismiss } = useSentCreates(key);
 
   useCommitEffect(() => {
     // A real change after "Leave without them" (even one typed back to the same text) ends it: the form is kept again.
@@ -138,12 +147,14 @@ export function useLocalInvoiceDraft(opts: LocalDraftOptions | null): LocalDraft
     setWrittenJson(now.json);
     setSavedAt(blank ? null : Date.now());
   }, []);
-  // Declared before the timer's effect, so on unmount it runs first: the draft keeps the typed values, so it restores
-  // what was on screen.
-  useEffect(() => () => {
+  /** A change the timer has not written yet, unless a kept draft is unanswered or the user chose to leave without it. */
+  const writePending = useCallback(() => {
     const { key: k, offered } = writer.current;
     if (k && !offered && discarded.current === null && latest.current.json !== written.current) writeNow();
   }, [writeNow]);
+  // Declared before the timer's effect, so on unmount it runs first: the draft keeps the typed values, so it restores
+  // what was on screen.
+  useEffect(() => () => writePending(), [writePending]);
   useEffect(() => {
     if (!armed || !key || json === written.current) return undefined;
     timer.current = setTimeout(() => { timer.current = null; writeNow(); }, LOCAL_DEBOUNCE_MS);
@@ -171,15 +182,20 @@ export function useLocalInvoiceDraft(opts: LocalDraftOptions | null): LocalDraft
     setSavedAt(null);
     setFailed(false);
   }, [key, offer]);
+  const sending = useCallback(() => {
+    writePending();
+    return start(since.current);
+  }, [writePending, start]);
   const unsaved = useCallback(() => {
-    if (!key) return false;
+    if (!key) return isOut();
     const cleared = invoiceDraftsClearedSince(since.current);
     // Cleared here: this tab is signing out or switching, and leaving is the point. Elsewhere: the screen is the only
     // copy. A form back to how the page opened has nothing to lose.
     const json = latest.current.json;
+    if (isOut() && cleared !== 'here') return true; // the draft is kept, but the create has no answer yet
     if (comparableDraft(latest.current.data) === comparableBaseline.current) return false;
     return cleared === 'elsewhere' || (cleared === 'none' && json !== written.current);
-  }, [key]);
+  }, [key, isOut]);
   const current = useCallback(() => latest.current.json, []);
   const leaveWithout = useCallback(() => { discarded.current = latest.current.json; }, []);
   /** "Leave without them" was chosen for the form on screen now. */
@@ -189,5 +205,5 @@ export function useLocalInvoiceDraft(opts: LocalDraftOptions | null): LocalDraft
     : failed || clearedElsewhere ? 'error'
       : writtenJson !== null && json !== writtenJson ? 'dirty'
         : savedAt !== null ? 'saved' : null;
-  return { state, savedAt, error: clearedElsewhere ? CLEARED_ELSEWHERE : failed ? FAILED : null, offer: offer ? { savedAt: offer.savedAt } : null, restore, discard, clear, unsaved, current, leaveWithout, leftWithout };
+  return { state, savedAt, error: clearedElsewhere ? CLEARED_ELSEWHERE : failed ? FAILED : null, offer: offer ? { savedAt: offer.savedAt } : null, restore, discard, clear, sending, saveOut: isOut, unanswered, dismissUnanswered: dismiss, unsaved, current, leaveWithout, leftWithout };
 }

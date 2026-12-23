@@ -60,7 +60,7 @@ const REPORT_DESCRIPTIONS: Record<string, string> = {
   'sales-by-customer':       'Invoice and receipt totals broken down by customer for a selected period',
   'sales-by-item':           'Revenue and quantity sold per inventory item or service line',
   'purchases-by-supplier':   'Purchase invoice totals broken down by supplier for a selected period',
-  'purchases-by-item':       'Purchase spend and quantity per inventory item or expense category',
+  'purchases-by-item':       'Quantity and cost ordered per product or catalogue item on purchase orders',
   'project-profitability':   'Revenue and costs tracked per project to show individual project margins',
   // Inventory
   'item-listing':            'Complete list of all inventory items with current cost and selling prices',

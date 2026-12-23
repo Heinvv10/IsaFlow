@@ -55,6 +55,9 @@ export function toSqlPattern(matchType: string, matchPattern: string): string {
  */
 export const MAX_RULE_CANDIDATES = 500;
 
+/** The lines of one upload, without those the amount check marked `noAutoPost`. */
+export interface BatchScope { batchId: string; except: string[] }
+
 /**
  * Find still-imported bank transactions that match a rule's pattern.
  *
@@ -66,7 +69,10 @@ export async function findMatchingTxs(
   bankAccountId: string,
   field: string,
   pattern: string,
+  onlyBatch: BatchScope | null = null, // the pass after an upload takes that upload's lines only (bankBulkCommitRules)
 ): Promise<Record<string, unknown>[]> {
+  const batchId = onlyBatch?.batchId ?? null;
+  const except = onlyBatch?.except ?? [];
   if (field === 'description') {
     return (await sql`
       SELECT id, amount, transaction_date, description, reference
@@ -76,6 +82,8 @@ export async function findMatchingTxs(
         AND status = 'imported'
         AND feed_state = 'posted'
         AND matched_journal_line_id IS NULL
+        AND (${batchId}::UUID IS NULL OR import_batch_id = ${batchId}::UUID)
+        AND id <> ALL(${except}::UUID[])
         AND description ILIKE ${pattern}
       ORDER BY transaction_date
       LIMIT ${MAX_RULE_CANDIDATES + 1}
@@ -90,6 +98,8 @@ export async function findMatchingTxs(
         AND status = 'imported'
         AND feed_state = 'posted'
         AND matched_journal_line_id IS NULL
+        AND (${batchId}::UUID IS NULL OR import_batch_id = ${batchId}::UUID)
+        AND id <> ALL(${except}::UUID[])
         AND reference ILIKE ${pattern}
       ORDER BY transaction_date
       LIMIT ${MAX_RULE_CANDIDATES + 1}
@@ -103,6 +113,8 @@ export async function findMatchingTxs(
       AND status = 'imported'
       AND feed_state = 'posted'
       AND matched_journal_line_id IS NULL
+      AND (${batchId}::UUID IS NULL OR import_batch_id = ${batchId}::UUID)
+      AND id <> ALL(${except}::UUID[])
       AND (description ILIKE ${pattern} OR reference ILIKE ${pattern})
     ORDER BY transaction_date
     LIMIT ${MAX_RULE_CANDIDATES + 1}
