@@ -8,6 +8,8 @@ import Link from 'next/link';
 import { AppLayout } from '@/components/layout/AppLayout';
 import { apiFetch, assertOk, apiErrorMessage, ApiEnvelopeError } from '@/lib/apiFetch';
 import { formatCurrency } from '@/utils/formatters';
+import { fractionAsPercent } from '@/modules/accounting/services/payroll/loanRateInput';
+import { chargedLoanRate } from '@/modules/accounting/services/payroll/payrollLoanSchedule';
 import { Banknote, Loader2, AlertCircle, ArrowLeft, CheckCircle2, XCircle } from 'lucide-react';
 import { payrollLoadMessage } from '@/lib/payrollDetailAccess';
 
@@ -126,7 +128,7 @@ export default function LoanDetailPage() {
             <div>
               <h1 className="text-xl font-semibold text-[var(--ff-text-primary)]">{loan.loanNumber} — {loan.description}</h1>
               <p className="text-sm text-[var(--ff-text-secondary)]">
-                {loan.method.replace('_', ' ')} · {(loan.annualInterestRate * 100).toFixed(2)}% · {loan.termMonths} months · {loan.status}
+                {loan.method.replace('_', ' ')} · {fractionAsPercent(chargedLoanRate(loan.method, loan.annualInterestRate)).toFixed(2)}% · {loan.termMonths} months · {loan.status}
               </p>
             </div>
           </div>
