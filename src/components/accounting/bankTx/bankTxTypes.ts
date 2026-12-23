@@ -130,6 +130,8 @@ export interface BankTxTableProps {
   buOptions: SelectOption[];
   showCC?: boolean;
   showBU?: boolean;
+  /** The compact allocation view (#1658): one-line rows, densest dropdowns, no Notes / Rule columns on desktop. */
+  compact?: boolean;
   selectedIds: Set<string>;
   rowSelections: Record<string, RowSelection>;
   allSelected: boolean;

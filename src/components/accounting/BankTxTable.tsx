@@ -17,7 +17,7 @@ export type { AllocType, VatCode, BankTx, SelectOption, RowSelection } from './b
 
 export function BankTxTable(props: BankTxTableProps) {
   const {
-    transactions, showCC, showBU,
+    transactions, showCC, showBU, compact,
     rowSelections, allSelected, tab,
     onSelectAll,
     onAccept, onExclude, onSplit,
@@ -47,6 +47,7 @@ export function BankTxTable(props: BankTxTableProps) {
   }, [openSel]);
 
   const TH = 'py-2 px-2 font-medium text-left';
+  const FULL_ONLY = compact ? 'lg:hidden' : '';
 
   return (
     <div className="overflow-x-auto" ref={ref}>
@@ -57,7 +58,8 @@ export function BankTxTable(props: BankTxTableProps) {
         aria-label={kbdEnabled ? 'Bank transactions — use arrow keys to navigate, Enter to accept, E edit, X exclude, S split' : undefined}
         className="outline-none"
       >
-        <table data-testid="bank-tx-table" className="table-cards w-full text-sm">
+        {/* Tighter cell padding on laptop widths, so the description keeps room beside the CC1 / CC2 / BU columns (#1658). */}
+        <table data-testid="bank-tx-table" className="table-cards w-full text-sm lg:max-2xl:[&_td]:px-1 lg:max-2xl:[&_th]:px-1">
           <thead>
             <tr className="border-b border-[var(--ff-border-light)] text-[var(--ff-text-tertiary)] text-xs">
               <th className="py-2 px-2 w-8">
@@ -65,14 +67,15 @@ export function BankTxTable(props: BankTxTableProps) {
                   aria-label="Select all transactions on this page" />
               </th>
               <th className={`${TH} w-24`}>Date</th>
-              <th className={`${TH} lg:min-w-[6.25rem]`}>Description</th>
-              <th className={`${TH} w-24 lg:min-w-[3.5rem]`}>Notes</th>
+              {/* The description takes whatever width the other columns leave (#1658). */}
+              <th className={`${TH} lg:w-full lg:min-w-[12rem]`}>Description</th>
+              <th className={`${TH} w-24 lg:min-w-[3.5rem] ${FULL_ONLY}`}>Notes</th>
               <th className={`${TH} w-24`}>Type</th>
               <th className={`${TH} w-52 lg:min-w-[9rem]`}>Selection</th>
               {/* Always rendered. Deriving its presence from the loaded rows made the
                   column appear and vanish between pages depending on which rows
                   happened to be rule-allocated. */}
-              <th className={`${TH} w-20 lg:min-w-[3.5rem]`}>Rule</th>
+              <th className={`${TH} w-20 lg:min-w-[3.5rem] ${FULL_ONLY}`}>Rule</th>
               <th className={`${TH} w-24`}>VAT</th>
               {showCC && <th className={`${TH} w-24`}>CC1</th>}
               {showCC && <th className={`${TH} w-24`}>CC2</th>}

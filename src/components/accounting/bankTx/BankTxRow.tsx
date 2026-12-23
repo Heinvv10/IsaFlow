@@ -98,8 +98,8 @@ interface Props {
 }
 
 export function BankTxRow({ tx, label, rowProps, table, dropdown }: Props) {
-  const selectSize = useBankTxSelectSize();
-  const { selectedIds, rowSelections, onToggleSelect, onRowTypeChange, onUpdateNotes, onOpenDetails } = table;
+  const selectSize = useBankTxSelectSize(table.compact);
+  const { compact, selectedIds, rowSelections, onToggleSelect, onRowTypeChange, onUpdateNotes, onOpenDetails } = table;
   const isNew = tx.status === 'imported';
   const isAllocated = tx.status === 'allocated';
   const sel = rowSelections[tx.id];
@@ -109,6 +109,16 @@ export function BankTxRow({ tx, label, rowProps, table, dropdown }: Props) {
   const received = tx.amount > 0 ? tx.amount : null;
 
   const isExcluded = tx.status === 'excluded';
+  const fullOnly = compact ? 'lg:hidden' : '';
+  // Compact has no Notes or Rule column on desktop: both are said in the description's tooltip instead.
+  const descriptionTitle = compact
+    ? [tx.description, tx.notes && `Note: ${tx.notes}`, tx.allocationRuleName && `Rule: ${tx.allocationRuleName}`].filter(Boolean).join('\n')
+    : tx.description;
+  const description = (
+    <span className={`line-clamp-1 text-xs ${compact ? 'lg:break-all' : 'lg:break-words lg:line-clamp-2'}`} title={descriptionTitle || undefined}>
+      {tx.description || '—'}
+    </span>
+  );
 
   return (
     <tr
@@ -132,11 +142,9 @@ export function BankTxRow({ tx, label, rowProps, table, dropdown }: Props) {
         {onOpenDetails ? (
           <button type="button" onClick={() => onOpenDetails(tx.id)} aria-label={`Details, ${label}`}
             className={`block w-full text-left hover:underline ${TOUCH_ROW}`}>
-            <span className="line-clamp-1 lg:line-clamp-2 lg:break-words text-xs" title={tx.description || undefined}>{tx.description || '—'}</span>
+            {description}
           </button>
-        ) : (
-          <span className="line-clamp-1 lg:line-clamp-2 lg:break-words text-xs" title={tx.description || undefined}>{tx.description || '—'}</span>
-        )}
+        ) : description}
         {isPendingFeedRow(tx) && <PendingFeedBadge />}
         <BankTxReviewBadge tx={tx} />
         {tx.status === 'provisional' && (
@@ -153,7 +161,7 @@ export function BankTxRow({ tx, label, rowProps, table, dropdown }: Props) {
         )}
       </td>
       {/* Notes — inline editable */}
-      <td data-label="Notes" className="py-1 px-2">
+      <td data-label="Notes" className={`py-1 px-2 ${fullOnly}`}>
         {onUpdateNotes ? (
           <NotesCell
             txId={tx.id}
@@ -189,7 +197,7 @@ export function BankTxRow({ tx, label, rowProps, table, dropdown }: Props) {
       </td>
       {/* Selection — GL account / Supplier / Customer selector */}
       <BankTxSelectionCell tx={tx} sel={sel} rowType={rowType} isNew={isNew} label={label} table={table} dropdown={dropdown} />
-      <td data-label="Rule" className="py-1 px-2">
+      <td data-label="Rule" className={`py-1 px-2 ${fullOnly}`}>
         <span className="text-xs text-[var(--ff-text-tertiary)] truncate max-w-[120px] lg:max-w-[64px] block"
           title={tx.allocationRuleName || ''}>
           {tx.allocationRuleName || '—'}
