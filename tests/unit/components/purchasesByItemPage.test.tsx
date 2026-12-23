@@ -39,6 +39,19 @@ describe('the Purchases by Item page', () => {
     expect(cell(screen.getByText(/^Not linked/).closest('tr')!, 'Avg Cost')).toBe('');
   });
 
+  it('on a phone card, the unlinked row has a heading and no empty Avg Cost line; the desktop table is unchanged', async () => {
+    await show();
+    const unlinked = screen.getByText(/^Not linked to/).closest('tr')!;
+    // The card's heading is the cell without a label (the code): blank for this row, so it gets text shown below lg only.
+    const heading = unlinked.querySelector('td:not([data-label])')!;
+    expect(heading.textContent).toBe('Unlinked lines');
+    expect(heading.firstElementChild!.className.split(' ')).toContain('lg:hidden');
+    expect(unlinked.querySelector('[data-label="Avg Cost"]')!.className.split(' ')).toContain('max-lg:!hidden');
+    const product = screen.getByText('Widget').closest('tr')!;
+    expect(product.querySelector('td:not([data-label])')!.textContent).toBe('P-1');
+    expect(product.querySelector('[data-label="Avg Cost"]')!.className.split(' ')).not.toContain('max-lg:!hidden');
+  });
+
   it('says closed orders count in full', async () => {
     await show();
     expect(screen.getByText(/Closed orders count at their full ordered quantity, even if not everything was delivered/)).toBeTruthy();

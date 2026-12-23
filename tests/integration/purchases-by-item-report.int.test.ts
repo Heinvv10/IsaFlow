@@ -179,12 +179,12 @@ describe('date bounds and CSV', () => {
   it('includes both ends and nothing outside; the CSV sums exactly and says the catalogue', async () => {
     const t = tag();
     const p = await product(`D-${t}`);
-    for (const [date, price] of [['2026-03-31', 1000], ['2026-04-01', 0.1], ['2026-04-30', 0.2], ['2026-05-01', 1000]] as const) {
+    for (const [date, price] of [['2026-08-31', 1000], ['2026-09-01', 0.1], ['2026-09-30', 0.2], ['2026-10-01', 1000]] as const) {
       await po(date, [{ qty: 1, price, product: p }]);
     }
-    await po('2026-04-15', [{ qty: 1, price: 3 }]);
-    expect(brief(await report('2026-04-01', '2026-04-30'))).toEqual([['product', `D-${t}`, 2, 2, 0.3], ['unlinked', '', 1, 1, 3]]);
-    const csv = await get({ from: '2026-04-01', to: '2026-04-30', format: 'csv' });
+    await po('2026-09-15', [{ qty: 1, price: 3 }]);
+    expect(brief(await report('2026-09-01', '2026-09-30'))).toEqual([['product', `D-${t}`, 2, 2, 0.3], ['unlinked', '', 1, 1, 3]]);
+    const csv = await get({ from: '2026-09-01', to: '2026-09-30', format: 'csv' });
     expect(String((csv as unknown as { body: unknown }).body).split('\n')).toEqual([
       'Catalogue,Item Code,Name,Category,PO Count,Qty Ordered,Total Cost,Avg Cost',
       `product,"D-${t}","Product D-${t}","",2,2,0.30,0.15`,

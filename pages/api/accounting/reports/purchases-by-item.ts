@@ -40,8 +40,7 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
         FROM po_items poi
         JOIN purchase_orders po ON po.id = poi.purchase_order_id AND po.company_id = ${companyId}
         LEFT JOIN products p ON p.id = poi.product_id AND p.company_id = ${companyId}
-        -- A product category may be shared (company_id NULL), as the categories API scopes it.
-        LEFT JOIN product_categories pc ON pc.id = p.category_id AND (pc.company_id = ${companyId} OR pc.company_id IS NULL)
+        LEFT JOIN product_categories pc ON pc.id = p.category_id AND pc.company_id = ${companyId}
         LEFT JOIN items it ON p.id IS NULL AND it.id = poi.item_id AND it.company_id = ${companyId}
         LEFT JOIN item_categories ic ON ic.id = it.category_id AND ic.company_id = ${companyId}
         WHERE po.status = ANY(${PURCHASE_STATUSES}::TEXT[])

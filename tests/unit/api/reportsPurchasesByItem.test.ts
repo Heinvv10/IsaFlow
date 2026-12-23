@@ -30,9 +30,17 @@ beforeEach(() => { vi.clearAllMocks(); sql.mockResolvedValue(ROWS); });
 describe('purchases-by-item', () => {
   it('scopes by company and dates, and asks only for statuses that are purchases', async () => {
     await call();
-    const values = sql.mock.calls[0]!.slice(1);
-    expect(values).toEqual(expect.arrayContaining(['c1', '2026-04-01', '2026-04-30']));
-    expect(values).toContainEqual(['approved', 'partially_received', 'received', 'closed']);
+    const [strings, ...values] = sql.mock.calls[0]! as [TemplateStringsArray, ...unknown[]];
+    // The value bound right after the predicate, so removing the predicate (not just any use of the company) goes red.
+    const boundTo = (predicate: string) => {
+      const at = strings.findIndex((s) => s.replace(/\s+/g, ' ').endsWith(predicate));
+      expect(at, predicate).toBeGreaterThanOrEqual(0);
+      return values[at];
+    };
+    expect(boundTo('po.id = poi.purchase_order_id AND po.company_id = ')).toBe('c1');
+    expect(boundTo('po.order_date >= ')).toBe('2026-04-01');
+    expect(boundTo('po.order_date <= ')).toBe('2026-04-30');
+    expect(boundTo('po.status = ANY(')).toEqual(['approved', 'partially_received', 'received', 'closed']);
   });
 
   it('maps rows, and names the unlinked row with its line count', async () => {
