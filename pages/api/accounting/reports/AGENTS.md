@@ -15,7 +15,7 @@ Inventory / sales-analysis / cash-movement / comms reports. Complement the 25+ f
 - `GET /api/accounting/reports/sales-by-customer` — grouped summary for date range
 - `GET /api/accounting/reports/sales-by-item`
 - `GET /api/accounting/reports/purchases-by-supplier`
-- `GET /api/accounting/reports/purchases-by-item`
+- `GET /api/accounting/reports/purchases-by-item` — ordered qty and ex-VAT cost per product, else catalogue item (`kind`), plus one `unlinked` row for lines with neither; PO statuses approved / partially_received / received / closed only; `?format=csv`
 - `GET /api/accounting/reports/due-by-date?by_date=YYYY-MM-DD` — AP + AR open documents bucketed by recorded due date (overdue now / due today to date / due later / no due date) per contact, plus net position (AR less AP by the date; it leaves out the no-due-date amounts). The summary carries NO invoice lists; `?side=ap|ar&entity_id=UUID` returns that one contact with its invoices (400 on a missing side or non-UUID, 404 when nothing is open). `by_date` defaults to end of current SAST month, must be today or later (400 otherwise). Current balances only; foots to the AP/AR aging total. `due-by-date-xlsx` is the same data with every invoice as an Excel download. Neither route logs: withErrorHandler logs a thrown error once
 
 ## Auth
@@ -32,6 +32,7 @@ Inventory / sales-analysis / cash-movement / comms reports. Complement the 25+ f
 - All routes read-only — no mutations in this subtree
 - Item stock reports read from `items` and `stock_adjustments` — NOT GL-based
 - `purchases-by-*` / `sales-by-*` reports use `gl_account_id` (fixed in custom reports 2026-04-20)
+- `purchases-by-item` reads `po_items` + `purchase_orders` (not `gl_account_id`, not `stock_items`)
 - AFS overview 404s on Balance Sheet / Income Statement fixed 2026-04-21
 
 ## Related files
