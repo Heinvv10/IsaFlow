@@ -6,6 +6,7 @@
 import { sql } from '@/lib/neon';
 import { fmtDate } from '@/lib/fmtDate';
 import { log } from '@/lib/logger';
+import { todayInSast } from '@/lib/saDateParser';
 import type { DbRow } from '@/types/db';
 import { RecurringTemplateNotDueError, RecurringTemplateNotFoundError } from './recurringTransactionErrors';
 import { lockRecurringTransactionTemplate } from './recurringTemplateLock';
@@ -18,7 +19,9 @@ import {
 } from './recurringTransactionInvoices';
 import type { JournalLineInput } from '../../types/gl.types';
 import { isHeaderAccountRefusal } from '../gl/headerAccountGuard';
+import { nextRunAfter } from './recurringTemplateSchedule';
 
+export { calculateNextRunDate } from './recurringTemplateSchedule';
 
 export interface RecurringTemplate {
   id: string;
@@ -68,18 +71,6 @@ function mapRow(row: DbRow): RecurringTemplate {
     createdBy: String(row.created_by),
     createdAt: String(row.created_at),
   };
-}
-
-export function calculateNextRunDate(currentDate: Date, frequency: string): Date {
-  const d = new Date(currentDate);
-  switch (frequency) {
-    case 'daily':     d.setDate(d.getDate() + 1); break;
-    case 'weekly':    d.setDate(d.getDate() + 7); break;
-    case 'monthly':   d.setMonth(d.getMonth() + 1); break;
-    case 'quarterly': d.setMonth(d.getMonth() + 3); break;
-    case 'annually':  d.setFullYear(d.getFullYear() + 1); break;
-  }
-  return d;
 }
 
 export async function getRecurringTemplates(companyId: string): Promise<RecurringTemplate[]> {
@@ -170,7 +161,9 @@ export async function executeRecurring(
   templateId: string,
   userId: string,
 ): Promise<{ entityType: string; entityId: string; posted: boolean; heldForApproval: string[]; warnings?: string[] }> {
-  const row = await lockRecurringTransactionTemplate(companyId, templateId);
+  // The South African day, for the due check and every date this run writes: not UTC's, nor the database's.
+  const today = todayInSast();
+  const row = await lockRecurringTransactionTemplate(companyId, templateId, today);
   if (!row) throw new RecurringTemplateNotFoundError(templateId);
   // THE SCHEDULE IS THE IDEMPOTENCY KEY. Without this check `executeRecurring`
   // ran whenever it was called: it advanced next_run_date at the end but never
@@ -210,7 +203,7 @@ export async function executeRecurring(
     const approval = await newManualJournalGate(companyId, lines);
     const held = template.autoPost && approval.held;
     const je = await createJournalEntry(companyId, {
-      entryDate: new Date().toISOString().split('T')[0]!,
+      entryDate: today,
       description: data.description || template.name,
       source: 'auto_recurring',
       lines,
@@ -230,21 +223,20 @@ export async function executeRecurring(
       posted = true;
     }
   } else if (template.entityType === 'customer_invoice') {
-    const minted = await afterFirstWrite(() => mintRecurringCustomerInvoice(companyId, template, userId));
+    const minted = await afterFirstWrite(() => mintRecurringCustomerInvoice(companyId, template, userId, today));
     ({ entityId, posted } = minted);
     warnings = minted.warnings ?? []; // #1656: left a draft without Customers & AR Approve
   } else {
-    const minted = await afterFirstWrite(() => mintRecurringSupplierInvoice(companyId, template, userId));
+    const minted = await afterFirstWrite(() => mintRecurringSupplierInvoice(companyId, template, userId, today));
     ({ entityId, posted } = minted);
     warnings = minted.warnings ?? []; // P5-2: over budget (warn), or left a draft over budget (block)
   }
 
-  // Advance schedule
-  const now = new Date();
-  const nextDate = calculateNextRunDate(now, template.frequency).toISOString().split('T')[0]!;
+  // Advance from the date the template was due on, not from the day it was run, so it keeps its place in the month.
+  const nextDate = nextRunAfter(fmtDate(row.next_run_date) || today, template.frequency, today);
   await sql`
     UPDATE recurring_transaction_templates
-    SET last_run_date = CURRENT_DATE, next_run_date = ${nextDate}::DATE
+    SET last_run_date = ${today}::DATE, next_run_date = ${nextDate}::DATE
     WHERE id = ${templateId}::UUID AND company_id = ${companyId}
   `;
 

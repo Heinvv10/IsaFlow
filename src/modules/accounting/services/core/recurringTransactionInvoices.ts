@@ -7,7 +7,7 @@
  */
 
 import { sql } from '@/lib/neon';
-import { fmtDate } from '@/lib/fmtDate';
+import { todayInSast } from '@/lib/saDateParser';
 import { dueDateForContact } from './paymentTermsResolver';
 import type { DbRow } from '@/types/db';
 import { computeFingerprint } from '../capture/captureDeduplicationService';
@@ -36,6 +36,7 @@ export async function mintRecurringCustomerInvoice(
   companyId: string,
   template: RecurringTemplate,
   userId: string,
+  runDate: string = todayInSast(),
 ): Promise<{ entityId: string; posted: boolean; warnings?: string[] }> {
   // BL-56: populate invoice_number, customer_id, created_by (all NOT-NULL)
   const data = template.templateData;
@@ -71,7 +72,7 @@ export async function mintRecurringCustomerInvoice(
   // The customer's FNO is stored on each line, so it is what posts and what an approval covers (dimensionStoredPosting).
   const dims = await revenueLineDefaults(companyId, clientId);
   // The customer's terms, else the company default (migration 960), from the date this run writes.
-  const invoiceDate = fmtDate(new Date());
+  const invoiceDate = runDate;
   const dueDate = await dueDateForContact(companyId, 'customer', String(clientId), invoiceDate);
   const entityId = await insertWithReservedNumber(
     companyId, 'customer_invoice', 'rec_txn_inv_', 'uq_customer_invoices_company_number', async (invoiceNumber) => {
@@ -149,6 +150,7 @@ export async function mintRecurringSupplierInvoice(
   companyId: string,
   template: RecurringTemplate,
   userId: string,
+  runDate: string = todayInSast(),
 ): Promise<{ entityId: string; posted: boolean; warnings?: string[] }> {
   // BL-57: populate invoice_number, created_by (NOT-NULL)
   const data = template.templateData;
@@ -206,7 +208,7 @@ export async function mintRecurringSupplierInvoice(
   }
 
   // The supplier's terms, else the company default (migration 960), from the date this run writes.
-  const invoiceDate = fmtDate(new Date());
+  const invoiceDate = runDate;
   const dueDate = await dueDateForContact(companyId, 'supplier', String(supplierId), invoiceDate);
   const entityId = await insertWithReservedNumber(
     companyId, 'supplier_invoice', 'rec_txn_bill_', 'uq_supplier_invoices_supplier_number', async (invoiceNumber) => {
