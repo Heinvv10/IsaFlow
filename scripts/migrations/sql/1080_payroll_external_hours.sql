@@ -100,6 +100,7 @@ CREATE TABLE IF NOT EXISTS public.payroll_external_hours_workers (
   public_holiday_off_hours NUMERIC(8,2) NOT NULL DEFAULT 0 CHECK (public_holiday_off_hours >= 0),
   removed_hours NUMERIC(8,2) NOT NULL DEFAULT 0 CHECK (removed_hours >= 0),
   removed_days NUMERIC(8,2) NOT NULL DEFAULT 0 CHECK (removed_days >= 0),
+  company_schedule_lines INTEGER NOT NULL DEFAULT 0 CHECK (company_schedule_lines >= 0),
   CONSTRAINT payroll_external_hours_workers_push_fk FOREIGN KEY (push_id, company_id)
     REFERENCES public.payroll_external_hours_pushes (id, company_id) ON DELETE CASCADE,
   CONSTRAINT payroll_external_hours_workers_reason CHECK ((status = 'held') = (reason IS NOT NULL)),
@@ -168,7 +169,7 @@ GRANT INSERT (id, company_id, source, external_lock_id, version, period_start, p
   ON public.payroll_external_hours_pushes TO app_user;
 GRANT INSERT (push_id, company_id, worker_ref, worker_name, payroll_code, employee_id, status, reason, ordinary_hours,
   overtime_hours, sunday_hours, public_holiday_hours, leave_hours, sick_hours, unpaid_hours, held_lines,
-  public_holiday_off_hours, removed_hours, removed_days) ON public.payroll_external_hours_workers TO app_user;
+  public_holiday_off_hours, removed_hours, removed_days, company_schedule_lines) ON public.payroll_external_hours_workers TO app_user;
 GRANT INSERT (push_id, company_id, employee_id, pay_frequency, period_start, period_end, run_id, kind, quantity, carried)
   ON public.payroll_external_hours_contributions TO app_user;
 

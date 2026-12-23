@@ -4,10 +4,21 @@
  * much of it was approved (`day_fraction`). Saturday, part-time and unsaid are held, and so is part of a day: never pro
  * rata. Fixture: payroll-external-hours.helpers.ts.
  */
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Pool } from 'pg';
 import { assertDisposable } from './mfa-impersonation-postgres.helpers';
 import { externalHoursFixture, type Line } from './payroll-external-hours.helpers';
+
+/** The pay basis the match read, when it is already stale by the time the run is written. */
+const stale = vi.hoisted(() => ({ basis: null as 'hourly' | 'daily' | null }));
+vi.mock('@/modules/accounting/services/payroll/externalHours/externalHoursMatch', async (original) => {
+  const real = await original<typeof import('@/modules/accounting/services/payroll/externalHours/externalHoursMatch')>();
+  return {
+    ...real,
+    matchWorkers: async (...args: Parameters<typeof real.matchWorkers>) => (await real.matchWorkers(...args)).map((m) =>
+      (m.employee && stale.basis ? { ...m, employee: { ...m.employee, payBasis: stale.basis } } : m)),
+  };
+});
 
 assertDisposable();
 const pool = new Pool({ connectionString: process.env.DATABASE_URL, max: 4 });
@@ -17,7 +28,7 @@ const DAY_RATE = 800;
 
 beforeAll(h.fx.setUp);
 beforeEach(h.each);
-afterEach(h.drop);
+afterEach(async () => { stale.basis = null; await h.drop(); });
 afterAll(h.fx.tearDown);
 
 const ok = (res: Awaited<ReturnType<typeof post>>) => { expect(res.statusCode, JSON.stringify(res.body)).toBe(200); return res.body.data!; };
@@ -95,5 +106,48 @@ describe('a day-paid worker', () => {
     expect(data).toMatchObject({ sent: 0, held: 1 });
     expect(String(data.workers![0]!.reason)).toContain('1.00 days from the previous push were removed');
     expect(await cells()).toEqual([]);
+  });
+});
+
+describe('a public holiday worked: 2x only where 2x meets BCEA s18', () => {
+  const at = (date: string, hours: number, more: Partial<Line> = {}) => line(date, 'public_holiday', hours, { ordinary_day: 'yes', day_hours: 8, ...more });
+
+  it('s18(2)(b): a full day is paid at 2x; s18(2)(b) and (3): a short shift and a 5 hour Saturday are held with the minimum', async () => {
+    const data = ok(await post(body([at('2026-11-02', 8), at('2026-11-03', 4), at('2026-11-07', 5, { ordinary_day: 'saturday' })])));
+    expect(heldOf(data).map((l) => [l.workDate, l.reason])).toEqual([
+      ['2026-11-03', expect.stringMatching(/at least 16\.00 hours/)], ['2026-11-07', expect.stringMatching(/at least 13\.00 hours/)]]);
+    expect(await cells()).toEqual([{ code: '3607', quantity: 8, amount: 1600, multiplier: 2 }]);
+  });
+
+  it('s18(2)(b): on a monthly salary nothing is put on top; the line is held with what payroll must add', async () => {
+    await pool.query(`UPDATE payroll_employees SET pay_basis = 'monthly', hourly_rate = NULL WHERE id = $1`, [state.employee]);
+    const data = ok(await post(body([at('2026-11-02', 8)])));
+    expect(data).toMatchObject({ sent: 0, held: 1 });
+    expect(heldOf(data)[0]!.reason).toMatch(/monthly salary.*at least 8\.00 hours' pay on top/);
+    expect(await cells()).toEqual([]);
+  });
+});
+
+describe('hours are never written as days, nor days as hours', () => {
+  it.each([
+    ['hours meant for a day-paid worker', 'daily', 'hourly', /now paid by the day/],
+    ['days meant for an hourly worker', 'hourly', 'daily', /now paid by the hour/],
+  ] as const)('%s: the worker is held and the run is untouched', async (_name, is, read, why) => {
+    if (is === 'daily') await makeDaily();
+    stale.basis = read;
+    const data = ok(await post(body([worked('2026-11-02')])));
+    expect(data).toMatchObject({ sent: 0, held: 1 });
+    expect(String(data.workers![0]!.reason)).toMatch(why);
+    expect(await cells()).toEqual([]);
+  });
+});
+
+describe('the company schedule standing in for shift or flexible staff', () => {
+  it('counts the written lines that rest on it, for the run banner', async () => {
+    await makeDaily();
+    const assumed = { ...ordinaryDay, assumed_schedule: true };
+    ok(await post(body([worked('2026-11-02', assumed), worked('2026-11-03', assumed), line('2026-11-02', 'overtime', 1, assumed)])));
+    const banner = await h.held(state.nov);
+    expect(banner.body.data).toEqual({ held: [], onCompanySchedule: { workers: 1, lines: 2 } });
   });
 });

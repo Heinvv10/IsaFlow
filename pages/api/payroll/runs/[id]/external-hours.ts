@@ -1,6 +1,6 @@
 /**
  * GET /api/payroll/runs/[id]/external-hours — the workers FibreFlow sent for this run's dates that were held, with the
- * reason (#1662 Phase 1, plan ruling 6): the draft run's banner. Payroll detail (names and reasons) for the roles that may
+ * reason (#1662 Phase 1, plan ruling 6), and how many written lines rest on the company schedule: the draft run's banner. Payroll detail (names and reasons) for the roles that may
  * see per-employee pay, as the run's own inputs.
  */
 import type { NextApiResponse } from 'next';
@@ -18,9 +18,9 @@ async function handler(req: AuthenticatedNextApiRequest, res: NextApiResponse): 
   const { companyId } = req as CompanyAuthedRequest;
   const id = req.query.id;
   if (typeof id !== 'string' || !UUID_RE.test(id)) return apiResponse.badRequest(res, 'Invalid payroll run ID');
-  const held = await heldWorkersForRun(companyId, id);
-  if (!held) return apiResponse.notFound(res, 'PayrollRun', id);
-  return apiResponse.success(res, { held });
+  const hours = await heldWorkersForRun(companyId, id);
+  if (!hours) return apiResponse.notFound(res, 'PayrollRun', id);
+  return apiResponse.success(res, hours);
 }
 
 export default withAuth(withErrorHandler(withPayrollModule(withPayrollDetailAccess(handler))));

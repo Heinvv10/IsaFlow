@@ -23,14 +23,18 @@ The token reaches only its own company. A body naming another company is refused
   "period_end": "2026-11-08",
   "lines": [
     { "worker_ref": "ff-staff-17", "worker_name": "Thandi M", "payroll_code": "E017", "id_number": "8001015009087",
-      "work_date": "2026-11-03", "hour_type": "overtime", "hours": 2.5, "ordinary_day": "yes", "day_fraction": 1 }
+      "work_date": "2026-11-03", "hour_type": "overtime", "hours": 2.5 }
   ]
 }
 ```
 
 - `version` goes up each time the week is locked again. The same version sent again is answered from the record (`replayed: true`). The same version with different hours is refused (`VERSION_CONFLICT`), and so is an older version (`STALE_VERSION`).
 - One line per worker, date and hour type. Hours are above 0, at most 24 a day per worker, and have at most two decimals. The period is at most 31 days, and every `work_date` falls inside it.
-- `ordinary_day` and `day_fraction` may be left out (unsaid). `ordinary_day` is `yes`, `saturday`, `part_time` or `unknown`: whether the date is one of the worker's ordinary working days, read from the company schedule when the week was locked (weekdays only, per the owner's ruling of 23 Dec), never inferred from attendance. `day_fraction` is 0 to 1: 1 is a full approved day (a person approved it, or the scheduled hours were reached). Both matter only on a `public_holiday_off` line and on a day-paid worker's `ordinary` line.
+- Four line fields may be left out. They are read when the week is locked, never inferred from attendance:
+  - `ordinary_day`: whether the date is one of the worker's ordinary working days, by the company schedule (weekdays only, per the owner's ruling of 23 Dec). `yes`, `saturday`, `sunday`, `part_time`, `short_hours` (weekly hours under the full company week), `contract_unknown` (no contract type that shows full-time work), `not_employed` (not employed on that date) or `unknown`. Left out: `unknown`.
+  - `day_fraction`: 0 to 1. 1 is a full day: the APPROVED hours reach that day's scheduled paid hours. An approval of fewer hours is part of a day. Left out: unsaid.
+  - `day_hours`: the company schedule's ordinary paid hours in a weekday, on a `public_holiday` line. Left out: the line is held.
+  - `assumed_schedule`: `true` for a shift or flexible worker, whose own working days are not recorded. The run banner counts these lines.
 - The first time a worker matches, `payroll_code` must equal the IsaFlow employee number, and the link between `worker_ref` and that employee is stored. Later pushes follow the link: a changed `payroll_code` does not move or hold the worker. A link that was stored and is gone is not matched again by code.
 - When both sides have an ID number, the two must match, at every push.
 - Lines dated after the employee's last working day (end date) are held; lines up to and including it are sent.
@@ -40,14 +44,22 @@ The token reaches only its own company. A body naming another company is refused
 | `hour_type` | On the pay run |
 |---|---|
 | `ordinary` | Hourly staff: Basic Salary hours. Day-paid staff: one day, only when `ordinary_day` is `yes` and `day_fraction` is 1; anything else is held, never pro rata. A monthly salary is unchanged |
-| `public_holiday_off` | A public holiday not worked; `hours` is the scheduled hours. Hourly: those hours at 1x. Day-paid: one day. Monthly: nothing more, the salary pays it. Hourly and day-paid lines are held unless `ordinary_day` is `yes` |
+| `public_holiday_off` | A public holiday not worked; `hours` is the scheduled hours. Hourly: those hours at 1x. Day-paid: one day. Monthly: nothing more, the salary pays it. Hourly and day-paid lines are held unless `ordinary_day` is `yes`, the date is on or after the IsaFlow start date, and no hours worked are sent for the same date |
 | `overtime` | Overtime at 1.5x |
-| `public_holiday` | Hours worked on a public holiday: overtime at 2x |
+| `public_holiday` | Hours worked on a public holiday: overtime at 2x, only where 2x the hours meets the BCEA s18 minimum (below); otherwise held |
 | `sunday` | Overtime at 1.5x if the employee is marked "Ordinarily works on Sundays", otherwise 2x |
 | `unpaid` | Hourly staff: recorded only (FibreFlow already sends 0 ordinary hours for the day). Monthly staff: the line is held |
 | `leave`, `sick` | The line is held: enter the leave in IsaFlow. The worker's other hours are sent |
 
 Any other type, `night` included, refuses the whole push with `UNKNOWN_HOUR_TYPE`.
+
+### A public holiday worked (BCEA s18)
+
+The minimum is at least double the day's wage, or the day's wage plus the time worked if that is more, on a day the worker would ordinarily work (s18(2)(b)); and the day's wage plus the time worked on any other day (s18(3)). IsaFlow never tops a line up. It holds it, and the reason names the minimum, when:
+
+- 2x the hours worked is under the minimum (in practice, less than a full ordinary day worked). For a day-paid worker the day is the longer of `day_hours` and their own hours a day;
+- the worker is monthly-paid: the salary already holds the ordinary day, so 2x on top would pay it again;
+- `ordinary_day` is not `yes`, `saturday` or `sunday`, or `day_hours` is missing.
 
 ## Answers
 
@@ -57,7 +69,7 @@ Any other type, `night` included, refuses the whole push with `UNKNOWN_HOUR_TYPE
 - When a held worker had hours on the draft run from an earlier version, they come off and `reason` ends with the number (hours, days or both): `8.00 hours from the previous push were removed; enter them by hand or fix the link.` A run past draft refuses the whole push instead.
 - `sent`: the worker's hours were written, except the lines in `heldLines`, which are entered by hand. `sent` and `held` count workers, not lines.
 
-The draft run shows held workers and held lines in a banner.
+The draft run shows held workers and held lines in a banner, and how many written lines rest on the company schedule for shift or flexible staff.
 
 A whole-push refusal writes nothing. It returns `error.details = { code, retryable }`:
 

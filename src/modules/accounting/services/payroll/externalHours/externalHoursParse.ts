@@ -1,6 +1,6 @@
 /**
  * The push body, judged strictly before anything is read or written (#1662): every key known, each of its type (a line's
- * `ordinary_day` and `day_fraction` may be left out: unsaid), every
+ * `ordinary_day`, `day_fraction`, `day_hours` and `assumed_schedule` may be left out: unsaid), every
  * line inside the locked week, and every hour type one with a ruling. Pure; the route answers ExternalHoursRefused as
  * a 4xx. The sha256 is of the parsed push in a fixed order, so a retry of the same lock version matches whatever
  * order FibreFlow sends its lines in.
@@ -20,7 +20,7 @@ const ID_NUMBER_RE = /^\d{13}$/;
 const CONTROL_RE = /[\u0000-\u001F\u007F-\u009F]/;
 const BODY_KEYS = ['company_id', 'ff_week_lock_id', 'version', 'period_start', 'period_end', 'lines'];
 const LINE_KEYS = ['worker_ref', 'worker_name', 'payroll_code', 'id_number', 'work_date', 'hour_type', 'hours'];
-const OPTIONAL_LINE_KEYS = ['ordinary_day', 'day_fraction'];
+const OPTIONAL_LINE_KEYS = ['ordinary_day', 'day_fraction', 'day_hours', 'assumed_schedule'];
 
 const invalid = (message: string) => new ExternalHoursRefused(400, 'INVALID_PAYLOAD', message);
 const isObject = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
@@ -71,6 +71,18 @@ function ordinaryDayOf(v: unknown, where: string): OrdinaryDay {
 function dayFractionOf(v: unknown, where: string): number | null {
   if (v === undefined || v === null) return null;
   if (typeof v !== 'number' || !(v >= 0 && v <= 1)) throw invalid(`${where}: day_fraction must be from 0 to 1, or null`);
+  return v;
+}
+
+function dayHoursOf(v: unknown, where: string): number | null {
+  if (v === undefined || v === null) return null;
+  if (typeof v !== 'number' || !(v > 0 && v <= 24)) throw invalid(`${where}: day_hours must be above 0 and at most 24, or null`);
+  return v;
+}
+
+function assumedScheduleOf(v: unknown, where: string): boolean {
+  if (v === undefined) return false;
+  if (typeof v !== 'boolean') throw invalid(`${where}: assumed_schedule must be true or false`);
   return v;
 }
 
@@ -130,7 +142,9 @@ export function parseExternalHoursPush(body: unknown): ExternalHoursPush {
     dayTotals.set(day, total);
     const ordinaryDay = ordinaryDayOf(raw.ordinary_day, where);
     const dayFraction = dayFractionOf(raw.day_fraction, where);
-    lines.push({ workerRef, workerName, payrollCode, idNumber, workDate, hourType, hours: hours / 100, ordinaryDay, dayFraction });
+    const dayHours = dayHoursOf(raw.day_hours, where);
+    const assumedSchedule = assumedScheduleOf(raw.assumed_schedule, where);
+    lines.push({ workerRef, workerName, payrollCode, idNumber, workDate, hourType, hours: hours / 100, ordinaryDay, dayFraction, dayHours, assumedSchedule });
   });
 
   lines.sort((a, b) => a.workerRef.localeCompare(b.workerRef) || a.workDate.localeCompare(b.workDate) || a.hourType.localeCompare(b.hourType));

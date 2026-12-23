@@ -51,7 +51,7 @@ async function writeCell(companyId: string, w: CellWrite & { runId: string }, ac
   const quantity = w.target > 0 ? w.target / 100 : null;
   const expected = w.expected > 0 ? w.expected / 100 : null;
   if (w.kind === 'ordinary' || w.kind === 'day') { // the run's Basic Salary quantity: hours or days, by pay basis
-    await setRunHours(companyId, w.runId, w.employeeId, quantity, { quantity: expected, amount: null }, actor);
+    await setRunHours(companyId, w.runId, w.employeeId, quantity, { quantity: expected, amount: null }, actor, w.kind === 'day' ? 'day' : 'hour');
     return;
   }
   await setRunUnits(companyId, w.runId, w.employeeId, {
@@ -88,6 +88,7 @@ export async function applyExternalHours(push: ExternalHoursPush, companyId: str
   const ruleHeld = new Map<string, string>(); // workerRef -> reason
   const linesHeld = new Map<string, HeldLine[]>(); // workerRef -> the lines not written
   const onRun = new Map<string, ReadonlySet<string>>();
+  const scheduled = new Map<string, number>(); // workerRef -> written lines that rest on the company schedule
   for (const m of matches) {
     if (m.held || !m.employee) continue;
     const e = m.employee;
@@ -103,6 +104,7 @@ export async function applyExternalHours(push: ExternalHoursPush, companyId: str
       return key;
     });
     linesHeld.set(m.worker.workerRef, mapping.heldLines);
+    scheduled.set(m.worker.workerRef, mapping.onCompanySchedule);
     for (const [key, quantities] of mapping.contributions) {
       const run = slots.get(key)!;
       for (const kind of CONTRIBUTION_KINDS) {
@@ -146,7 +148,8 @@ export async function applyExternalHours(push: ExternalHoursPush, companyId: str
     else contributions.push(...[...next.values()].filter((c) => c.employeeId === id));
   }
 
-  const workers = buildWorkers(matches, groups, ruleHeld, linesHeld, refusedOf);
+  const workers = buildWorkers(matches, groups, ruleHeld, linesHeld, refusedOf)
+    .map((w) => ({ ...w, onCompanySchedule: w.status === 'sent' ? scheduled.get(w.workerRef) ?? 0 : 0 }));
   // A worker this version dropped (or no longer matches) whose earlier hours could not be taken back: named, so it is seen.
   const before = await previousWorkers(companyId, push.lockId);
   const previous = new Map(before.flatMap((p) => (p.employeeId ? [[p.employeeId, p] as const] : [])));
@@ -156,7 +159,7 @@ export async function applyExternalHours(push: ExternalHoursPush, companyId: str
     const kept = `FibreFlow's earlier hours for this worker are still on the run. ${why}`;
     const same = p ? workers.find((w) => w.workerRef === p.workerRef) : undefined;
     if (same) same.reason = `${same.reason} ${kept}`;
-    else workers.push({ workerRef: p?.workerRef ?? employeeId, workerName: p?.workerName ?? 'Previously sent worker', payrollCode: p?.payrollCode ?? null, employeeId, employeeNumber: null, status: 'held', reason: kept, heldLines: [], totals: null, removedHours: 0, removedDays: 0 });
+    else workers.push({ workerRef: p?.workerRef ?? employeeId, workerName: p?.workerName ?? 'Previously sent worker', payrollCode: p?.payrollCode ?? null, employeeId, employeeNumber: null, status: 'held', reason: kept, heldLines: [], totals: null, removedHours: 0, removedDays: 0, onCompanySchedule: 0 });
   }
   noteRemoved(workers, before, prior.filter((c) => c.lockId === push.lockId), [...next.values()], refusedOf);
   workers.sort((a, b) => a.workerName.localeCompare(b.workerName) || a.workerRef.localeCompare(b.workerRef));
@@ -164,7 +167,7 @@ export async function applyExternalHours(push: ExternalHoursPush, companyId: str
   const result: PushResult = {
     pushId: randomUUID(), lockId: push.lockId, version: push.version, replayed: false,
     sent: workers.filter((w) => w.status === 'sent').length, held: workers.filter((w) => w.status === 'held').length,
-    workers: workers.map(({ totals: _t, removedHours: _h, removedDays: _d, ...w }) => w),
+    workers: workers.map(({ totals: _t, removedHours: _h, removedDays: _d, onCompanySchedule: _s, ...w }) => w),
   };
   await insertPush({ companyId, periodStart: push.periodStart, periodEnd: push.periodEnd, sha256: push.sha256, createdBy: actor.userId, result, workers, contributions });
   log.info('FibreFlow hours applied', { companyId, lockId: push.lockId, version: push.version, sent: result.sent, held: result.held }, 'payrollExternalHours');
@@ -203,7 +206,7 @@ function noteRemoved(
 function buildWorkers(
   matches: readonly MatchOutcome[], groups: ReadonlyMap<string, { lines: ExternalHoursLine[] }>,
   ruleHeld: ReadonlyMap<string, string>, linesHeld: ReadonlyMap<string, HeldLine[]>, refusedOf: ReadonlyMap<string, string>,
-): StoredWorker[] {
+): Array<Omit<StoredWorker, 'onCompanySchedule'>> {
   return matches.map((m) => {
     const totals = totalsOf(groups.get(m.worker.workerRef)!.lines);
     const e = m.employee;

@@ -42,6 +42,18 @@ describe('ExternalHoursBanner', () => {
     expect(screen.queryByText(/None of their hours/)).toBeNull();
   });
 
+  it('says how many lines rest on the company schedule for shift or flexible staff, with or without anything held', async () => {
+    fetchMock.mockResolvedValue(json({ held: [], onCompanySchedule: { workers: 2, lines: 3 } }));
+    const view = render(<ExternalHoursBanner runId="r1" />);
+    expect(await screen.findByText(/3 lines for 2 shift or flexible workers on the run rest on the company schedule/)).toBeTruthy();
+    expect(screen.queryByText(/hours held back/)).toBeNull();
+    view.unmount();
+    fetchMock.mockResolvedValue(json({ held: [worker('ff-1', 'Thandi M', 'E017', 'No such employee.')], onCompanySchedule: { workers: 1, lines: 1 } }));
+    render(<ExternalHoursBanner runId="r2" />);
+    expect(await screen.findByText(/1 line for 1 shift or flexible worker on the run rests on the company schedule/)).toBeTruthy();
+    expect(screen.getByText('FibreFlow hours held back for 1 worker')).toBeTruthy();
+  });
+
   it('renders nothing when no worker was held', async () => {
     fetchMock.mockResolvedValue(json({ held: [] }));
     const { container } = render(<ExternalHoursBanner runId="r1" />);

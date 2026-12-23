@@ -28,13 +28,13 @@ describe('BCEA mapping (hourly employee, R100 an hour)', () => {
   it('ordinary is Basic Salary hours; overtime 1.5x; public holiday worked 2x; Sunday 2x when not ordinarily worked', async () => {
     const data = ok(await post(body([
       line('2026-11-02', 'ordinary', 8), line('2026-11-03', 'ordinary', 8), line('2026-11-03', 'overtime', 2.5),
-      line('2026-11-04', 'public_holiday', 3), line('2026-11-08', 'sunday', 4), line('2026-11-05', 'unpaid', 8),
+      line('2026-11-04', 'public_holiday', 8, { ordinary_day: 'yes', day_hours: 8 }), line('2026-11-08', 'sunday', 4), line('2026-11-05', 'unpaid', 8),
     ])));
     expect(data).toMatchObject({ sent: 1, held: 0, replayed: false, version: 1 });
     expect(data.workers).toEqual([expect.objectContaining({ workerRef: 'ff-staff-1', status: 'sent', reason: null, employeeId: state.employee })]);
     // Unpaid is recorded only: FibreFlow already left the day's ordinary hours at 0.
-    expect(await cells()).toEqual([ordinary(16), overtime(2.5, 1.5), overtime(7, 2)]);
-    expect((await h.fx.line(state.nov)).gross).toBeCloseTo(1600 + 375 + 1400, 2);
+    expect(await cells()).toEqual([ordinary(16), overtime(2.5, 1.5), overtime(12, 2)]);
+    expect((await h.fx.line(state.nov)).gross).toBeCloseTo(1600 + 375 + 2400, 2);
     expect((await h.fx.header(state.nov)).status).toBe('calculated');
   });
 
@@ -44,7 +44,7 @@ describe('BCEA mapping (hourly employee, R100 an hour)', () => {
     expect(await cells()).toEqual([overtime(6, 1.5)]);
   });
 
-  it('a monthly-paid employee gets overtime, Sunday and holiday hours, never ordinary hours', async () => {
+  it('a monthly-paid employee gets overtime and Sunday hours, never ordinary hours', async () => {
     await pool.query(`UPDATE payroll_employees SET pay_basis = 'monthly', hourly_rate = NULL WHERE id = $1`, [state.employee]);
     await h.fx.addRow((await pool.query("SELECT id FROM payroll_components WHERE company_id = $1 AND name = 'Basic Salary'", [state.coA])).rows[0]!.id,
       20000, '2020-01-01', null, true);

@@ -21,6 +21,8 @@ export interface MatchedEmployee {
   payBasis: 'monthly' | 'hourly' | 'daily';
   payFrequency: 'monthly' | 'fortnightly' | 'weekly';
   ordinarilyWorksSundays: boolean;
+  startDate: string | null;
+  hoursPerDay: number | null;
   /** Their last working day ('YYYY-MM-DD'), null while employed with no end date. */
   endDate: string | null;
 }
@@ -39,6 +41,8 @@ function employeeOf(r: DbRow): MatchedEmployee {
     idNumber: r.id_number == null || String(r.id_number).trim() === '' ? null : String(r.id_number).trim(),
     payBasis: r.pay_basis as MatchedEmployee['payBasis'], payFrequency: r.pay_frequency as MatchedEmployee['payFrequency'],
     ordinarilyWorksSundays: r.ordinarily_works_sundays === true,
+    startDate: r.start_date == null ? null : fmtDate(r.start_date as Date | string),
+    hoursPerDay: r.hours_per_day == null ? null : Number(r.hours_per_day),
     endDate: r.end_date == null ? null : fmtDate(r.end_date as Date | string),
   };
 }
@@ -66,7 +70,7 @@ export async function matchWorkers(companyId: string, workers: readonly WorkerId
   const linkedTo = new Map(links.map((l) => [String(l.external_ref), String(l.employee_id)]));
   const rows = (await sql`
     SELECT e.id::text AS id, e.employee_number, e.first_name, e.last_name, e.id_number, e.pay_basis, e.pay_frequency,
-           e.ordinarily_works_sundays, e.end_date,
+           e.ordinarily_works_sundays, e.start_date, e.hours_per_day, e.end_date,
            (SELECT l.external_ref FROM payroll_external_employee_links l
              WHERE l.company_id = e.company_id AND l.source = ${EXTERNAL_HOURS_SOURCE} AND l.employee_id = e.id) AS linked_ref
       FROM payroll_employees e

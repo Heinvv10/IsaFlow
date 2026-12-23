@@ -106,6 +106,8 @@ export interface StoredWorker extends WorkerResult {
   /** Hours and days taken off the draft run because this worker is held; repeated while they stay held. */
   removedHours: number;
   removedDays: number;
+  /** Written lines whose pay rests on the company schedule (a shift or flexible worker). */
+  onCompanySchedule: number;
 }
 
 /** What this push leaves on a cell; `carried` when it is the previous version's, kept because it could not be taken back. */
@@ -129,10 +131,10 @@ export async function insertPush(args: {
     await sql`
       INSERT INTO payroll_external_hours_workers (push_id, company_id, worker_ref, worker_name, payroll_code, employee_id, status, reason,
         ordinary_hours, overtime_hours, sunday_hours, public_holiday_hours, leave_hours, sick_hours, unpaid_hours, public_holiday_off_hours, held_lines,
-        removed_hours, removed_days)
+        removed_hours, removed_days, company_schedule_lines)
       VALUES (${id}::uuid, ${companyId}::uuid, ${w.workerRef}, ${w.workerName}, ${w.payrollCode}, ${w.employeeId}::uuid, ${w.status}, ${w.reason},
         ${hours('ordinary')}, ${hours('overtime')}, ${hours('sunday')}, ${hours('public_holiday')}, ${hours('leave')}, ${hours('sick')}, ${hours('unpaid')},
-        ${hours('public_holiday_off')}, ${JSON.stringify(w.heldLines)}::jsonb, ${w.removedHours}, ${w.removedDays})
+        ${hours('public_holiday_off')}, ${JSON.stringify(w.heldLines)}::jsonb, ${w.removedHours}, ${w.removedDays}, ${w.onCompanySchedule})
     `;
   }
   for (const c of args.contributions) {

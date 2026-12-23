@@ -1,7 +1,8 @@
 /**
  * The draft run's banner of FibreFlow hours that were held (#1662, plan ruling 6; GET /api/payroll/runs/[id]/external-hours):
  * each worker by name and payroll code, with why none of their hours were sent or which lines were not, so payroll enters
- * them by hand or fixes the cause and FibreFlow locks the week again. Nothing renders when nothing was held.
+ * them by hand or fixes the cause and FibreFlow locks the week again. It also says how many written lines assumed the company
+ * schedule for shift or flexible staff, so payroll checks them. Nothing renders when there is neither.
  */
 import { useCallback, useEffect, useState } from 'react';
 import { AlertTriangle } from 'lucide-react';
@@ -29,11 +30,14 @@ const TYPE_LABEL: Record<string, string> = {
 export function ExternalHoursBanner({ runId }: { runId: string }) {
   const [held, setHeld] = useState<HeldWorker[]>([]);
   const [error, setError] = useState('');
+  const [assumed, setAssumed] = useState({ workers: 0, lines: 0 });
 
   const load = useCallback(async () => {
     try {
-      const data = (await apiJson(`/api/payroll/runs/${runId}/external-hours`, undefined, 'Could not load the FibreFlow hours held back')) as { held?: HeldWorker[] };
+      const data = (await apiJson(`/api/payroll/runs/${runId}/external-hours`, undefined, 'Could not load the FibreFlow hours held back')) as
+        { held?: HeldWorker[]; onCompanySchedule?: { workers: number; lines: number } };
       setHeld(Array.isArray(data?.held) ? data.held : []);
+      setAssumed(data?.onCompanySchedule ?? { workers: 0, lines: 0 });
       setError('');
     } catch (err) {
       setError(apiErrorMessage(err, 'Could not load the FibreFlow hours held back'));
@@ -41,7 +45,14 @@ export function ExternalHoursBanner({ runId }: { runId: string }) {
   }, [runId]);
   useEffect(() => { void load(); }, [load]);
 
-  if (held.length === 0 && !error) return null;
+  const schedule = assumed.lines > 0 && (
+    <p className="text-sm text-[var(--ff-text-secondary)]">
+      {assumed.lines === 1 ? '1 line' : `${assumed.lines} lines`} for {assumed.workers === 1 ? '1 shift or flexible worker' : `${assumed.workers} shift or flexible workers`}
+      {' '}on the run {assumed.lines === 1 ? 'rests' : 'rest'} on the company schedule (Monday to Friday). Check {assumed.lines === 1 ? 'it' : 'them'} before approving.
+    </p>
+  );
+  if (held.length === 0 && !error && !schedule) return null;
+  if (held.length === 0 && !error) return <section aria-label="FibreFlow hours to check" className="rounded-lg border border-amber-500/40 bg-amber-500/5 p-4">{schedule}</section>;
   return (
     <section aria-label="FibreFlow hours held back" className="rounded-lg border border-amber-500/40 bg-amber-500/5 p-4 space-y-3">
       <h2 className="flex items-center gap-2 text-sm font-semibold text-[var(--ff-text-primary)]">
@@ -69,6 +80,7 @@ export function ExternalHoursBanner({ runId }: { runId: string }) {
           </li>
         ))}
       </ul>
+      {schedule}
       {error && <p role="alert" className="text-sm text-red-700 dark:text-red-400">{error}</p>}
     </section>
   );
