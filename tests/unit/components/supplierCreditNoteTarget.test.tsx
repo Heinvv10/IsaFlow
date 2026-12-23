@@ -34,6 +34,7 @@ const bills = [{ id: 'bill-1', invoiceNumber: 'INV-1', status: 'paid', totalAmou
 const json = (status: number, body: unknown) => new Response(JSON.stringify(body), { status });
 let previews: string[] = [];
 let posted: Record<string, unknown>[] = [];
+let keys: string[] = [];
 let openingBalance = false;
 let billLeft: { net: number; vat: number } | null = null;
 let billVat: string | null = null;
@@ -48,10 +49,11 @@ beforeEach(() => {
   posting = null;
   previews = [];
   posted = [];
+  keys = [];
   answer = () => json(201, { success: true, data: { id: 'cn-1' } });
   fetchMock.mockReset();
   fetchMock.mockImplementation(async (url: string, init?: RequestInit) => {
-    if (init?.method === 'POST') { posted.push(JSON.parse(String(init.body)) as Record<string, unknown>); return answer(); }
+    if (init?.method === 'POST') { keys.push((init.headers as Record<string, string>)['Idempotency-Key']!); posted.push(JSON.parse(String(init.body)) as Record<string, unknown>); return answer(); }
     previews.push(url);
     if (url.includes('autoApply=none')) return json(200, { success: true, data: { bills, billRefusal: null, openingBalance, remainder: 100, application: [] } });
     const named = url.includes('billId=bill-1');
@@ -214,5 +216,24 @@ describe('new supplier credit note: what it is for', () => {
     expect(await screen.findByText('5010 Cost of sales')).toBeDefined();
     expect(screen.getByText(/divided over the bill.s accounts in proportion/)).toBeDefined();
     expect(previews.some((u) => u.includes('net=100.00') && u.includes('vat=15.00'))).toBe(true);
+  });
+
+  it('sent again it carries the same Idempotency-Key; changed, another', async () => {
+    answer = () => json(500, { success: false, error: { code: 'INTERNAL', message: 'The answer was lost.' } });
+    router.query = { supplierId: 'sup-1', billId: 'bill-1' };
+    render(<NewSupplierCreditNotePage />);
+    fill();
+    await screen.findByText(/stay as a credit on the supplier/);
+    press(/post credit note/i);
+    await waitFor(() => expect(posted).toHaveLength(1));
+    await screen.findByText('The answer was lost.');
+    press(/post credit note/i);
+    await waitFor(() => expect(posted).toHaveLength(2));
+    fireEvent.change(screen.getByLabelText('Line 1 unit price'), { target: { value: '90' } });
+    await screen.findByText(/stay as a credit on the supplier/);
+    press(/post credit note/i);
+    await waitFor(() => expect(posted).toHaveLength(3));
+    expect(keys[0]).toMatch(/^[0-9a-f-]{36}$/);
+    expect([keys[1] === keys[0], keys[2] === keys[0]]).toEqual([true, false]);
   });
 });

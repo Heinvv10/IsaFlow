@@ -249,15 +249,29 @@ describeIfDisposable('supplier credit note: the chosen bill, or what was shown',
   });
 
   /** POST /api/accounting/supplier-credit-notes, creating and posting a note that names no bill. */
-  async function restPost(supplierId: string, extra: Record<string, unknown>): Promise<number> {
+  async function restPost(supplierId: string, extra: Record<string, unknown>, key?: string): Promise<number> {
     let status = 0;
-    const res = { setHeader: () => res, getHeader: () => undefined, status: (c: number) => { status = c; return res; }, json: () => res, end: () => res };
-    const req = { method: 'POST', url: '/api/accounting/supplier-credit-notes', headers: {}, query: {}, companyId: fx.companyId, user: { id: fx.userId },
+    const res = { statusCode: 200, setHeader: () => res, getHeader: () => undefined,
+      status: (c: number) => { status = c; res.statusCode = c; return res; }, json: () => res, end: () => res };
+    const req = { method: 'POST', url: '/api/accounting/supplier-credit-notes', headers: key ? { 'idempotency-key': key } : {}, query: {}, companyId: fx.companyId, user: { id: fx.userId },
       body: { supplierId, glAccountId: expenseId, creditDate: '2026-06-10', submitAction: 'post',
         lineItems: [{ description: 'Return', quantity: 1, unitPrice: 40, vatType: 'exempt' }], ...extra } };
     await inTx(fx, () => (supplierCreditNotesRoute as unknown as (a: unknown, b: unknown) => Promise<void>)(req, res));
     return status;
   }
+
+  it('a resend under the same key books one note, for a paid bill and for a credit kept on account', async () => {
+    const s = await seedSupplier(fx, 'resend');
+    const settled = await bill(s, 100);
+    await sql`UPDATE supplier_invoices SET amount_paid = total_amount, status = 'paid' WHERE id = ${settled}::UUID AND company_id = ${fx.companyId}::UUID`;
+    const onBill = { supplierInvoiceId: settled, expectedApplication: [] };
+    const kept = { autoApply: 'none', expectedApplication: [] };
+    const [k1, k2] = [crypto.randomUUID(), crypto.randomUUID()];
+    expect([await restPost(s, onBill, k1), await restPost(s, onBill, k1)]).toEqual([201, 201]);
+    expect(await notesOf(s)).toBe(1);
+    expect([await restPost(s, kept, k2), await restPost(s, kept, k2)]).toEqual([201, 201]);
+    expect(await notesOf(s)).toBe(2);
+  });
 
   it('REST: autoApply none keeps the credit on account; missing lowers the oldest open bill; a typo is refused', async () => {
     const s = await seedSupplier(fx, 'rest');

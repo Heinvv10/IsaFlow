@@ -9,6 +9,7 @@
 
 import { SupplierCreditNoteRefusal } from '@/modules/accounting/services/ap/supplierCreditNoteRules';
 import type { NextApiResponse } from 'next';
+import { withHttpIdempotency } from '@/lib/idempotency/withHttpIdempotency';
 import { withErrorHandler } from '@/lib/api-error-handler';
 import { apiResponse } from '@/lib/apiResponse';
 import { JOURNAL_DATE_REFUSED, withJournalDateRefusal } from '@/lib/apiJournalDate';
@@ -105,6 +106,7 @@ async function handler(req: AuthenticatedNextApiRequest, res: NextApiResponse) {
         lineItems?: Array<{ description: string; quantity: number; unitPrice: number; vatType?: unknown }>;
         notes?: string;
         submitAction?: 'draft' | 'post';
+        /** `expectedApplication` is optional: sent, posting applies exactly that or nothing; left out, it applies what is open. */
         /** On 'post': what the credit lowers. Missing is 'fifo' (open bills oldest first; a named bill only); 'none' keeps it on account. */
         autoApply?: string;
       };
@@ -266,4 +268,6 @@ async function handler(req: AuthenticatedNextApiRequest, res: NextApiResponse) {
   return apiResponse.methodNotAllowed(res, req.method ?? 'UNKNOWN', ['GET', 'POST', 'PATCH']);
 }
 
-export default withAuth(withErrorHandler(withCsrf(withWriteAccess(handler as never))));
+// A resend under the same Idempotency-Key answers with the first result: a lost answer never books a second note, also when the
+// bill is paid or the credit stays on account (nothing about the bills would differ then). Every refusal is pre-write or in a savepoint.
+export default withAuth(withErrorHandler(withCsrf(withWriteAccess(withHttpIdempotency('supplier-credit-notes', handler as never) as never))));

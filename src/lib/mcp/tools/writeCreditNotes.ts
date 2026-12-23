@@ -59,7 +59,8 @@ export const approveCreditNoteTool: McpTool = {
     'Approving also APPLIES the note. A linked invoice is settled first, capped at its outstanding balance; the REMAINDER is then applied FIFO to that same customer\'s or supplier\'s other open documents, oldest first (except a supplier note that names a bill, below). '
     + 'A supplier note that names a bill is applied to that bill only (the rest stays on the supplier\'s account), whatever auto_apply says short of "none". Pass auto_apply "linked" to skip the FIFO walk and apply only to the linked document (nothing, if there is no link), or "none" to apply NOTHING, not even to the linked document: the note posts and the whole credit stays on account for apply_credit_note. '
     + 'The resulting status is DERIVED: "approved" when nothing was applied, "partially_applied" when some of the face value is still on account, "applied" when all of it was consumed. '
-    + 'applied_amount is what was consumed and applied_to_invoice_ids names every document it settled. Whatever is left is on-account credit, which aged_debtors / aged_creditors report as unapplied and net off. Reverse the whole thing with cancel_credit_note.',
+    + 'applied_amount is what was consumed and applied_to_invoice_ids names every document it settled. Whatever is left is on-account credit, which aged_debtors / aged_creditors report as unapplied and net off. Reverse the whole thing with cancel_credit_note. '
+    + 'This tool takes no expected list of bills: it applies to what is open when it posts (the page, and REST with expectedApplication, check against the list shown; over REST it is optional).',
   scope: 'write:invoices',
   write: true,
   requiresPost: true,

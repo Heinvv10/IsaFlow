@@ -3,6 +3,7 @@
  */
 import { useEffect, useState } from 'react';
 import { useRouter } from 'next/router';
+import { v4 as uuid, v5 as uuidOf } from 'uuid';
 import { AppLayout } from '@/components/layout/AppLayout';
 import { Loader2, Receipt, FileText } from 'lucide-react';
 import { formatCurrency } from '@/utils/formatters';
@@ -38,6 +39,7 @@ export default function NewSupplierCreditNotePage() {
   // R-035: the draft a refused create-and-post kept. Posting again opens it —
   // a second POST would create a second draft.
   const [keptDraftId, setKeptDraftId] = useState<string | null>(null);
+  const [formId] = useState<string>(() => uuid());
   const [form, setForm] = useState({
     supplierId: '',
     creditDate: localISODate(),
@@ -114,21 +116,24 @@ export default function NewSupplierCreditNotePage() {
     setError('');
     setIsSubmitting(true);
     try {
+      const note = {
+        supplierId: form.supplierId,
+        ...(billId ? { supplierInvoiceId: billId } : {}),
+        ...(needsAccount ? { glAccountId: accountId } : {}),
+        ...(submitAction === 'post' ? { expectedApplication: target.preview!.application, autoApply: keepOnAccount ? 'none' : 'fifo' } : {}),
+        creditDate: form.creditDate,
+        reference: form.reference || undefined,
+        description: form.description || undefined,
+        lineItems,
+        notes: form.notes || undefined,
+        submitAction,
+      };
+      // The key is this form and what it asks to book (not the list it was shown): sent again, it is the same request.
+      const { expectedApplication: _shown, ...asked } = note as typeof note & { expectedApplication?: unknown };
       const res = await apiFetch('/api/accounting/supplier-credit-notes', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          supplierId: form.supplierId,
-          ...(billId ? { supplierInvoiceId: billId } : {}),
-          ...(needsAccount ? { glAccountId: accountId } : {}),
-          ...(submitAction === 'post' ? { expectedApplication: target.preview!.application, autoApply: keepOnAccount ? 'none' : 'fifo' } : {}),
-          creditDate: form.creditDate,
-          reference: form.reference || undefined,
-          description: form.description || undefined,
-          lineItems,
-          notes: form.notes || undefined,
-          submitAction,
-        }),
+        headers: { 'Content-Type': 'application/json', 'Idempotency-Key': uuidOf(JSON.stringify(asked), formId) },
+        body: JSON.stringify(note),
       });
       // R-035: approval refused the post AFTER the draft was created, and the
       // server kept it (409 naming it). Go to it — its page offers Submit for approval.
