@@ -98,6 +98,12 @@ describe('compareTemplate: the VAT type a line sent with none keeps', () => {
     expect(of([units(1)], { storedMode: null, storedTaxRate: 0 })).toEqual(['zero_rated', 'zero_rated']);
     expect(of([units(1)], { storedTaxRate: 0 })).toEqual([undefined, undefined]);
   });
+  it('at a header rate a line is the stored one of that rate\'s type, wherever it is sent', () => {
+    const alike = [units(1.004, 'exempt'), units(1.004, 'standard')];
+    const at = (sent: ReturnType<typeof units>[]) => compareTemplate(sent, alike, { amountsAre: 'exclusive', storedMode: 'exclusive', storedTaxRate: 15, taxRate: 15 });
+    expect(at([units(1.004), units(3)])).toMatchObject({ matches: [1, null], left: [true, false] });
+    expect(at([units(3), units(1.004)])).toMatchObject({ matches: [null, 1], left: [false, true] });
+  });
 });
 
 describe('compareTemplate: unchanged', () => {
