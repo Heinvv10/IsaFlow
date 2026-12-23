@@ -144,8 +144,8 @@ export const AP_AR_SITES: Readonly<Record<string, Readonly<Record<number, string
     46: "SELECT je.id, je.entry_date as date, jl.debit + jl.credit as amount, je.created_by as user_id, je.description",
   },
   "src/modules/accounting/services/core/recurringTransactionInvoices.ts": {
-    81: "notes, subtotal, tax_amount, total_amount, status, created_by",
-    218: "reference, notes, subtotal, tax_amount, total_amount, status, created_by,",
+    82: "notes, subtotal, tax_amount, total_amount, status, created_by",
+    220: "reference, notes, subtotal, tax_amount, total_amount, status, created_by,",
   },
   "src/modules/accounting/services/core/sageSupplierInvoiceImportService.ts": {
     153: "amount_paid, status, sage_invoice_id, notes, created_by,",
