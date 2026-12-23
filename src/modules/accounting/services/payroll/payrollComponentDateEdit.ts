@@ -147,7 +147,7 @@ export async function changeAssignmentDates(
       // After the employee's own paid months, judged company-wide: a run this employee is not on will never pay a
       // month the row gains. A row already dated in a paid month may stay in it (paidPeriodChanged judged that).
       if (after.recurring) await refuseRecurringInPaidMonth(tx, companyId, self, after);
-      else await refuseOnceOffInPaidMonth(tx, companyId, after.from, after.to, self);
+      else await refuseOnceOffInPaidMonth(tx, companyId, String(target.employee_id), after.from, after.to, self);
       // DBF: a ticked contribution or a factor row re-dated onto another of its kind (DbFactorConflict, 409).
       await refuseDbOverlapOnEdit(tx, companyId, assignmentId, after);
     }

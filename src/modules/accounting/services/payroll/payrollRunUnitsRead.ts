@@ -52,6 +52,8 @@ export async function unitRows(db: TxSql, companyId: string, period: RunPeriod, 
      WHERE pec.employee_id = ANY(${employeeIds}::uuid[]) AND pec.superseded_at IS NULL
        AND (pec.rate_multiplier IS NOT NULL OR pec.quantity_unit = 'km')
        AND pec.effective_from <= ${to}::date AND (pec.effective_to IS NULL OR pec.effective_to >= ${from}::date)
+       -- A weekly or fortnightly run does not pay an earlier period's once-off, so its grid does not list it.
+       AND (${period.start ?? null}::date IS NULL OR pec.is_recurring IS NOT FALSE OR pec.effective_from >= ${period.start ?? null}::date)
      ORDER BY pec.employee_id, pec.quantity_unit, pec.rate_multiplier, pec.id
   `) as DbRow[];
   if (lock && rows.length > 0) {

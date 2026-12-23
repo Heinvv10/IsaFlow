@@ -8,6 +8,7 @@ import { payrollRunReadDate } from './payrollRunReadDate';
 import { payrollJournalInForce } from './payrollJournalChain';
 import type { PayrollPeriod } from './payrollTypes';
 import { paidShareOf } from './payrollRecurringShare';
+import { ONCE_OFF_ONE_RUN_VERSION } from './payrollCalculationVersion';
 
 export interface AssignmentWindow {
   from: string;
@@ -63,6 +64,13 @@ export function assignmentReadInPeriod(w: AssignmentWindow, period: PaidPeriod):
   // visible here, so this may say "read" where the run did not: it refuses more, never less.
   if (w.recurring && w.to !== null && w.to === w.employeeEnd && w.to >= `${last.slice(0, 8)}27`) return true;
   const cutBefore = w.supersededAt != null && period.calculatedAt != null && w.supersededAt <= period.calculatedAt;
+  // A once-off on a weekly or fortnightly run belongs to the run of its date. A run costed before
+  // ONCE_OFF_ONE_RUN_VERSION is judged on the row's window.
+  if (!w.recurring && period.runStart && period.runEnd) {
+    if (w.from > period.runEnd) return false;
+    const reaches = w.to === null || w.to >= period.runEnd;
+    return w.from >= period.runStart ? reaches || !cutBefore : reaches && (period.version ?? 0) < ONCE_OFF_ONE_RUN_VERSION;
+  }
   return w.to === null || w.to >= last || (!w.recurring && !cutBefore && w.from >= first);
 }
 

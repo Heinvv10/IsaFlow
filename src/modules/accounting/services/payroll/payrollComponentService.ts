@@ -5,6 +5,7 @@ import { fmtDate } from '@/lib/fmtDate';
 import { LEAVER_ROW_HAS_SUCCESSOR_SQL, onceOffSuccessorApportionedSql } from './payrollLeaverSuccessor';
 import type { PayrollComponent, EmployeeComponent, QuantityUnit } from './payrollTypes';
 import { paidOutsidePayrollRefusal } from './retirementFund';
+import { onceOffsPaidByAnEarlierRule } from './payrollOnceOffRun';
 
 type Row = DbRow;
 
@@ -53,9 +54,9 @@ export async function getEmployeeComponents(
   companyId: string,
   asOf: string,
   /**
-   * The run's first day (wave 6 FQc): a once-off dated from it to `asOf` is the run's. Absent = the first of `asOf`'s
-   * month, which is a monthly run's first day, so a monthly run reads as it always did. A weekly or fortnightly run
-   * passes its own start, so each run of a month pays only the once-offs dated in its own period, each once.
+   * The first day of a weekly or fortnightly run: it reads a once-off only when its date falls from here to `asOf`,
+   * whatever its end date, so each once-off belongs to one run. Absent: a monthly run, which reads once-offs by the
+   * rules above from the first of `asOf`'s month.
    */
   periodStart?: string,
 ): Promise<EmployeeComponent[]> {
@@ -107,10 +108,15 @@ export async function getEmployeeComponents(
         )
       )
       AND pc.is_active = TRUE
+      -- A run with its own dates (weekly, fortnightly) pays a once-off only when its date falls in those days.
+      AND (${periodStart ?? null}::date IS NULL OR pec.is_recurring IS NOT FALSE OR pec.effective_from >= ${periodStart ?? null}::date)
     ORDER BY pc.component_type, pc.name
   `) as Row[];
 
-  return rows.map(mapEmployeeComponent);
+  const read = rows.map(mapEmployeeComponent);
+  if (periodStart === undefined) return read;
+  const paid = await onceOffsPaidByAnEarlierRule(companyId, employeeId, read.filter((c) => !c.isRecurring).map((c) => c.assignmentId!));
+  return read.filter((c) => !paid.has(c.assignmentId!));
 }
 
 /**
