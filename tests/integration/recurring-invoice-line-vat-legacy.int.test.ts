@@ -53,6 +53,21 @@ describeIfDisposable('legacy recurring invoice templates (amounts_are NULL)', ()
     expect(await version(id)).toBe(3);
   });
 
+  it('an older build writing typed lines onto a legacy row whose lines had none is refused (reload)', async () => {
+    const id = await plantLegacy([{ description: 'Fee', quantity: 1, unitPrice: 100 }], { subtotal: 100, rate: 15, tax: 15, total: 115 });
+    const before = await lineText(id);
+    await expect(pool.query(`UPDATE recurring_invoices SET line_items = '[{"description": "Fee", "quantity": 1, "unitPrice": 100, "vatType": "standard"}]'::JSONB
+      WHERE id = $1`, [id])).rejects.toMatchObject({ code: '23514', message: expect.stringContaining('out-of-date page or client; reload and try again') });
+    expect([await lineText(id), await version(id)]).toEqual([before, 1]);
+  });
+
+  it.each([['subtotal', 'subtotal = 101'], ['tax_amount', 'tax_amount = 16'], ['total_amount', 'total_amount = 116'], ['tax_rate', 'tax_rate = 14']])(
+    'a legacy row whose %s alone changes without a bump is advanced exactly once', async (_col, set) => {
+      const id = await plantLegacy([{ description: 'Fee', quantity: 1, unitPrice: 100 }], { subtotal: 100, rate: 15, tax: 15, total: 115 });
+      await pool.query(`UPDATE recurring_invoices SET ${set} WHERE id = $1`, [id]);
+      expect(await version(id)).toBe(2);
+    });
+
   it('a writer that bumps the version itself is bumped once; the run, a pause and a name-only edit of the previous build are not bumped', async () => {
     const id = await plantLegacy([{ description: 'Fee', quantity: 1, unitPrice: 100 }], { subtotal: 100, rate: 15, tax: 15, total: 115 });
     // The current code's edits (a priced edit, a name-only edit) each bump exactly once.
