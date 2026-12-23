@@ -14,7 +14,7 @@ const POSTED = new Set(['approved', 'partially_paid', 'paid']);
 /** Where each step is done. Cancel is this page's own Cancel Invoice action, so it has no link. */
 const WHERE: Record<PostedBillEditStep, { href?: string; label: string }> = {
   unapply: { href: '/accounting/supplier-payments', label: 'Supplier payments: open the payment, then Unapply' },
-  cancel: { label: 'Cancel Invoice on this page' },
+  cancel: { label: 'More > Cancel Invoice on this page' },
   reenter: { href: '/accounting/supplier-invoices/new', label: 'New supplier invoice' },
   reapply: { href: '/accounting/supplier-allocations', label: 'Allocate payments' },
 };

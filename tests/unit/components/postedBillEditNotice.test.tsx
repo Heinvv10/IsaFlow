@@ -47,7 +47,7 @@ describe('supplier invoice detail: a posted bill explains why it cannot be edite
     const items = within(note).getAllByRole('listitem').map((li) => li.textContent);
     expect(items).toEqual([
       'Unapply the payments and credit notes applied to it (Supplier payments: open the payment, then Unapply)',
-      'Cancel the bill (Cancel Invoice on this page, once nothing is applied to it)',
+      'Cancel the bill (More > Cancel Invoice on this page, once nothing is applied to it)',
       'Re-enter it as a new bill with the corrected figures (New supplier invoice)',
       'Apply the payments and credit notes to the new bill (Allocate payments)',
     ]);
@@ -67,7 +67,7 @@ describe('supplier invoice detail: a posted bill explains why it cannot be edite
     const note = screen.getByRole('note', { name: 'Why this invoice cannot be edited' });
     expect(note.textContent).toContain(`is approved with ${formatMoney(0)} paid`);
     expect(within(note).getAllByRole('listitem').map((li) => li.textContent)).toEqual([
-      'Cancel the bill (Cancel Invoice on this page)',
+      'Cancel the bill (More > Cancel Invoice on this page)',
       'Re-enter it as a new bill with the corrected figures (New supplier invoice)',
     ]);
   });
