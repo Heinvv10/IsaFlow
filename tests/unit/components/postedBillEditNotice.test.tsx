@@ -41,23 +41,23 @@ describe('supplier invoice detail: a posted bill explains why it cannot be edite
   afterEach(() => { cleanup(); });
 
   const ITEMS = [
-    'If the bill is too high, a supplier credit note for the difference (New supplier credit note)',
+    'If the bill is too high, ask your accountant',
     'If it is too low, an additional bill for the difference, under its own invoice number (New supplier invoice)',
-    'If the total is right but the account, cost centre or bill date is wrong, a correcting journal by your accountant',
+    'If the total is right but the account or cost centre is wrong, a correcting journal by your accountant, not on the supplier control account',
   ];
   const noteEl = () => screen.getByRole('note', { name: 'Why this invoice cannot be edited' });
   const itemTexts = () => within(noteEl()).getAllByRole('listitem').map((li) => li.textContent);
 
-  it('a part-paid bill: status, amount paid, the three corrections with their links; no Edit, no cancel', async () => {
+  it('a part-paid bill: status, amount paid, the corrections and the one link; no Edit, no cancel', async () => {
     await renderWith({ status: 'partially_paid', amountPaid: 400, balance: 750 });
     expect(noteEl().textContent).toContain(
       `Supplier invoice INV-001 is partially paid with ${formatMoney(400)} paid, so it cannot be edited. `
-      + 'The bill and its payments stay as they are.');
-    expect(noteEl().textContent).toContain('A credit note or bill takes effect once it is approved.');
+      + 'The bill and its payments stay as they are. To correct it:');
+    expect(noteEl().textContent).toContain('An additional bill takes effect once it is approved.');
     expect(noteEl().textContent).not.toMatch(/cancel the bill|unapply/i);
     expect(itemTexts()).toEqual(ITEMS);
     expect(within(noteEl()).getAllByRole('link').map((a) => a.getAttribute('href')))
-      .toEqual(['/accounting/supplier-credit-notes/new', '/accounting/supplier-invoices/new']);
+      .toEqual(['/accounting/supplier-invoices/new']);
     expect(screen.queryByText('Edit')).toBeNull();
   });
 
@@ -71,7 +71,14 @@ describe('supplier invoice detail: a posted bill explains why it cannot be edite
     role.value = 'viewer';
     await renderWith({ status: 'paid', amountPaid: 1150 });
     expect(within(noteEl()).queryAllByRole('link')).toHaveLength(0);
-    expect(noteEl().textContent).toContain('Someone who is allowed to can correct it:');
+    expect(noteEl().textContent).toContain('To correct it:');
+  });
+
+  it('a bill whose currency cannot be written is offered no additional bill and no link', async () => {
+    await renderWith({ status: 'approved', noAdditionalBill: true });
+    expect(itemTexts()).toEqual(['If the total is wrong, ask your accountant', ITEMS[2]]);
+    expect(within(noteEl()).queryAllByRole('link')).toHaveLength(0);
+    expect(noteEl().textContent).not.toMatch(/additional bill/i);
   });
 
   it('a draft keeps its Edit and shows no notice', async () => {

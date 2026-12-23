@@ -164,6 +164,14 @@ export async function assertStoredDocumentPostable(
   if (row) await assertDocumentPostable(companyId, row.codes, row.noun);
 }
 
+/** Whether {@link assertStoredDocumentPostable} would pass: for wording that must not offer what it refuses. */
+export async function storedDocumentPostable(companyId: string, kind: StoredDocumentKind, id: string): Promise<boolean> {
+  const row = await storedCurrencyRow(companyId, kind, id);
+  if (!row) return true;
+  const company = await loadCompanyCurrency(companyId);
+  return company.fxDocumentsEnabled || !row.codes.map(storedCode).some((c) => c !== null && c !== company.functionalCurrency);
+}
+
 /** {@link assertSettleableCurrency} for a document read by id; absent rows pass, as above. */
 export async function assertStoredDocumentSettleable(
   companyId: string, kind: StoredDocumentKind, id: string,

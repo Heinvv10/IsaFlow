@@ -2,9 +2,10 @@
  * Why a bill past draft cannot be edited, and what corrects it instead (#1659).
  *
  * No writer edits a posted bill: the detail PUT edits draft and pending-approval bills only, MCP
- * update_supplier_invoice drafts only. The corrections offered are the ones that leave the bill and its
- * payments as they are. Cancel-and-re-enter is NOT offered: several states refuse the cancel after the
- * payments have been taken off.
+ * update_supplier_invoice drafts only. Only corrections that land where they are meant to are named: an additional
+ * bill (too low) and a correcting journal (account or cost centre). A supplier credit note is NOT named: the page
+ * that enters one cannot choose this bill or an account. Cancel-and-re-enter is not named either: several states
+ * refuse the cancel after the payments have been taken off.
  * The REST 400, the MCP refusal and the detail page's notice all say it from here, so they cannot drift.
  * `amountPaid` is the bill's `amount_paid`: payments AND applied credit notes. Pure (no database): the page
  * imports it too.
@@ -15,26 +16,29 @@ export interface PostedBillEditFacts {
   invoiceNumber: string;
   status: string;
   amountPaid: number;
+  /** The bill's currency cannot be written now (foreign, the company's switch off), so no additional bill in it. */
+  noAdditionalBill?: boolean;
 }
 
-export type PostedBillCorrection = 'tooHigh' | 'tooLow' | 'wrongCoding';
+export type PostedBillCorrection = 'tooHigh' | 'tooLow' | 'wrongTotal' | 'wrongCoding';
 
 /** What each correction says, and the MCP tool that starts it. */
 export const POSTED_BILL_CORRECTIONS: Record<PostedBillCorrection, { text: string; tool?: string }> = {
-  tooHigh: { text: 'if the bill is too high, a supplier credit note for the difference', tool: 'create_credit_note' },
+  tooHigh: { text: 'if the bill is too high, ask your accountant' },
   tooLow: { text: 'if it is too low, an additional bill for the difference, under its own invoice number', tool: 'create_supplier_invoice' },
-  wrongCoding: { text: 'if the total is right but the account, cost centre or bill date is wrong, a correcting journal by your accountant' },
+  wrongTotal: { text: 'if the total is wrong, ask your accountant' },
+  wrongCoding: { text: 'if the total is right but the account or cost centre is wrong, a correcting journal by your accountant, not on the supplier control account' },
 };
 
-/** Who can do it is left to the company's permissions: the wording is true for a reader who cannot. */
-export const POSTED_BILL_CORRECTIONS_LEAD = 'The bill and its payments stay as they are. Someone who is allowed to can correct it:';
-export const POSTED_BILL_CORRECTIONS_END = 'A credit note or bill takes effect once it is approved.';
+export const POSTED_BILL_CORRECTIONS_LEAD = 'The bill and its payments stay as they are. To correct it:';
+export const POSTED_BILL_CORRECTIONS_END = 'An additional bill takes effect once it is approved.';
 
 const POSTED = new Set(['approved', 'partially_paid', 'paid']);
 
-/** The corrections for a bill in this status: none for a cancelled (or other unposted) one. */
-export function postedBillCorrections(status: string): PostedBillCorrection[] {
-  return POSTED.has(status) ? ['tooHigh', 'tooLow', 'wrongCoding'] : [];
+/** The corrections for a posted bill: none for a cancelled (or other unposted) one. */
+export function postedBillCorrections(status: string, noAdditionalBill = false): PostedBillCorrection[] {
+  if (!POSTED.has(status)) return [];
+  return noAdditionalBill ? ['wrongTotal', 'wrongCoding'] : ['tooHigh', 'tooLow', 'wrongCoding'];
 }
 
 /** "Supplier invoice INV-1 is partially paid with R 500.00 paid, so it cannot be edited." */
@@ -45,10 +49,12 @@ export function postedBillEditHeadline(facts: PostedBillEditFacts): string {
 
 /** The headline and the corrections; `tools` names the MCP tool where one starts the correction. */
 export function postedBillEditRefusal(facts: PostedBillEditFacts, opts: { tools?: boolean } = {}): string {
-  const list = postedBillCorrections(facts.status).map((c) => {
+  const corrections = postedBillCorrections(facts.status, facts.noAdditionalBill);
+  const list = corrections.map((c) => {
     const { text, tool } = POSTED_BILL_CORRECTIONS[c];
     return opts.tools && tool ? `${text} (${tool})` : text;
   });
   if (list.length === 0) return postedBillEditHeadline(facts);
-  return `${postedBillEditHeadline(facts)} ${POSTED_BILL_CORRECTIONS_LEAD} ${list.join('; ')}. ${POSTED_BILL_CORRECTIONS_END}`;
+  return `${postedBillEditHeadline(facts)} ${POSTED_BILL_CORRECTIONS_LEAD} ${list.join('; ')}.`
+    + (corrections.includes('tooLow') ? ` ${POSTED_BILL_CORRECTIONS_END}` : '');
 }

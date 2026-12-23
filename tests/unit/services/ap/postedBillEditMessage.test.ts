@@ -9,20 +9,27 @@ import {
 } from '@/modules/accounting/services/ap/postedBillEditMessage';
 
 describe('postedBillEditMessage', () => {
-  it('names the status, the amount paid and the corrections that leave payments alone', () => {
+  it('names the status, the amount paid, the additional bill and the journal, and when a bill takes effect', () => {
     const msg = postedBillEditRefusal({ invoiceNumber: 'INV-7', status: 'partially_paid', amountPaid: 500 });
     expect(msg).toContain('Supplier invoice INV-7 is partially paid with');
-    expect(msg).toContain('supplier credit note for the difference');
+    expect(msg).toContain('if the bill is too high, ask your accountant');
     expect(msg).toContain('an additional bill for the difference, under its own invoice number');
-    expect(msg).toContain('a correcting journal by your accountant');
-    expect(msg).not.toMatch(/cancel|unapply|re-enter|create_/i);
+    expect(msg).toContain('a correcting journal by your accountant, not on the supplier control account');
+    expect(msg.endsWith('An additional bill takes effect once it is approved.')).toBe(true);
+    expect(msg).not.toMatch(/credit|cancel|unapply|re-enter|create_/i);
   });
 
-  it('names the MCP tools only when asked', () => {
+  it('names the MCP tool only when asked, and never a credit note', () => {
     const msg = postedBillEditRefusal({ invoiceNumber: 'INV-7', status: 'paid', amountPaid: 1150 }, { tools: true });
-    expect(msg).toContain('(create_credit_note)');
     expect(msg).toContain('(create_supplier_invoice)');
-    expect(msg).not.toMatch(/cancel|unapply/i);
+    expect(msg).not.toMatch(/credit|cancel|unapply/i);
+  });
+
+  it('does not offer an additional bill where the bill\'s currency cannot be written', () => {
+    const msg = postedBillEditRefusal({ invoiceNumber: 'INV-7', status: 'paid', amountPaid: 0, noAdditionalBill: true }, { tools: true });
+    expect(msg).toContain('if the total is wrong, ask your accountant');
+    expect(msg).toContain('not on the supplier control account');
+    expect(msg).not.toMatch(/additional bill|create_|credit/i);
   });
 
   it('offers nothing for a bill that is not posted', () => {

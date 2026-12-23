@@ -51,7 +51,7 @@ function StatusBadge({ status }: { status: string }) {
   );
 }
 
-type InvoiceWithItems = SupplierInvoice & { items: SupplierInvoiceItem[]; approval?: DocumentApprovalState | null };
+type InvoiceWithItems = SupplierInvoice & { items: SupplierInvoiceItem[]; approval?: DocumentApprovalState | null; noAdditionalBill?: boolean };
 
 export default function SupplierInvoiceDetailPage() {
   const router = useRouter();
@@ -215,7 +215,7 @@ export default function SupplierInvoiceDetailPage() {
             onEditFormChange={(patch) => setEditForm(p => ({ ...p, ...patch }))}
             dates={dates}
           />
-          <PostedBillEditNotice invoiceNumber={invoice.invoiceNumber} status={invoice.status} amountPaid={Number(invoice.amountPaid ?? 0)} />
+          <PostedBillEditNotice invoiceNumber={invoice.invoiceNumber} status={invoice.status} amountPaid={Number(invoice.amountPaid ?? 0)} noAdditionalBill={invoice.noAdditionalBill} />
           <DueDateEditor
             kind="bill" invoiceId={invoiceId as string} status={invoice.status} balance={invoice.balance} invoiceDate={invoice.invoiceDate}
             dueDate={invoice.dueDate} dueDateSource={invoice.dueDateSource} onSaved={loadInvoice}

@@ -18,7 +18,8 @@ import { refreshAppBillLinks } from '@/modules/accounting/services/ap/billPurcha
 import { withContentEditorStamp } from '@/modules/accounting/services/ap/supplierInvoiceContentEditor';
 import { draftBillEditDueDate } from '@/modules/accounting/services/ap/draftBillDueDate';
 import { describeApprovalGate } from '@/modules/accounting/services/gl/approvalGate';
-import { postedBillEditRefusal } from '@/modules/accounting/services/ap/postedBillEditMessage';
+import { postedBillCorrections, postedBillEditRefusal } from '@/modules/accounting/services/ap/postedBillEditMessage';
+import { storedDocumentPostable } from '@/modules/accounting/services/shared/documentCurrency';
 
 async function handler(req: NextApiRequest, res: NextApiResponse) {
   const { companyId } = req as CompanyAuthedRequest;
@@ -32,7 +33,9 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
       // R-035: the derived approval state, while the bill can still be approved.
       const approval = invoice.status === 'draft' || invoice.status === 'pending_approval'
         ? await describeApprovalGate(companyId, 'supplier_invoice', id) : null;
-      return apiResponse.success(res, { ...invoice, approval });
+      const noAdditionalBill = postedBillCorrections(invoice.status).length > 0
+        && !(await storedDocumentPostable(companyId, 'supplier_invoice', id));
+      return apiResponse.success(res, { ...invoice, approval, noAdditionalBill });
     } catch (err) {
       log.error('Failed to get supplier invoice detail', { error: err }, 'accounting-api');
       return apiResponse.badRequest(res, 'Failed to get supplier invoice');
@@ -76,6 +79,7 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
         // #1659: a posted bill has no edit path; the refusal names its status, what is applied, and the steps that change it.
         return apiResponse.badRequest(res, postedBillEditRefusal({
           invoiceNumber: existing.invoiceNumber, status: existing.status, amountPaid: Number(existing.amountPaid ?? 0),
+          noAdditionalBill: !(await storedDocumentPostable(companyId, 'supplier_invoice', id)),
         }));
       }
       log.info('Supplier invoice updated', { id });

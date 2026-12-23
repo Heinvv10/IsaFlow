@@ -1,6 +1,6 @@
 /**
- * #1659: a posted bill has no Edit. This says why and what corrects it, with a link to where a credit note
- * or an additional bill is entered. The wording is the REST 400's and the MCP refusal's (postedBillEditMessage).
+ * #1659: a posted bill has no Edit. This says why and what corrects it, with a link to where an additional
+ * bill is entered. The wording is the REST 400's and the MCP refusal's (postedBillEditMessage).
  */
 import Link from 'next/link';
 import { Info } from 'lucide-react';
@@ -10,17 +10,16 @@ import {
   postedBillCorrections, postedBillEditHeadline, type PostedBillCorrection,
 } from '@/modules/accounting/services/ap/postedBillEditMessage';
 
-/** Where a correction is entered. The journal is the accountant's, so it has no link. */
+/** Where a correction is entered. What is the accountant's has no link. */
 const WHERE: Partial<Record<PostedBillCorrection, { href: string; label: string }>> = {
-  tooHigh: { href: '/accounting/supplier-credit-notes/new', label: 'New supplier credit note' },
   tooLow: { href: '/accounting/supplier-invoices/new', label: 'New supplier invoice' },
 };
 
-export function PostedBillEditNotice({ invoiceNumber, status, amountPaid }: {
-  invoiceNumber: string; status: string; amountPaid: number;
+export function PostedBillEditNotice({ invoiceNumber, status, amountPaid, noAdditionalBill }: {
+  invoiceNumber: string; status: string; amountPaid: number; noAdditionalBill?: boolean;
 }) {
   const { companyRole } = useCompany();
-  const corrections = postedBillCorrections(status);
+  const corrections = postedBillCorrections(status, noAdditionalBill);
   if (corrections.length === 0) return null;
   return (
     <div role="note" aria-label="Why this invoice cannot be edited" data-testid="posted-bill-edit-notice"
@@ -43,7 +42,7 @@ export function PostedBillEditNotice({ invoiceNumber, status, amountPaid }: {
               );
             })}
           </ul>
-          <p className="text-[var(--ff-text-secondary)]">{POSTED_BILL_CORRECTIONS_END}</p>
+          {corrections.includes('tooLow') && <p className="text-[var(--ff-text-secondary)]">{POSTED_BILL_CORRECTIONS_END}</p>}
         </div>
       </div>
     </div>

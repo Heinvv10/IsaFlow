@@ -29,6 +29,7 @@ import { asBillSupplierDeleted, BillSupplierDeletedError, DraftBillChangedError 
 import { lockSupplierIfLive } from '../core/supplierLiveLock';
 import { lockSuppliersBeforeBill } from './draftBillSupplierLocks';
 import { postedBillEditRefusal } from './postedBillEditMessage';
+import { storedDocumentPostable } from '../shared/documentCurrency';
 import { asBillGrnRefused, lockNotePo } from './billGoodsReceivedLink';
 import type { DueDateSource } from '../shared/dueDateSource';
 import {
@@ -117,7 +118,8 @@ export async function lockAndPlanSupplierInvoiceDraftUpdate(
   if (status !== 'draft') {
     // #1659: the wording the detail PUT and page share: status, amount paid, and the steps with their tools.
     throw new SupplierInvoiceDraftUpdateRefusal(postedBillEditRefusal(
-      { invoiceNumber: number, status, amountPaid: Number(row.amount_paid ?? 0) }, { tools: true }));
+      { invoiceNumber: number, status, amountPaid: Number(row.amount_paid ?? 0),
+        noAdditionalBill: !(await storedDocumentPostable(companyId, 'supplier_invoice', invoiceId)) }, { tools: true }));
   }
   // Neither should exist on a draft. Editing the amounts under either would
   // leave a journal or an applied amount built from figures the bill no longer has.

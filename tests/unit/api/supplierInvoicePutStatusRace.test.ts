@@ -61,6 +61,31 @@ describe('supplier-invoice PUT — zero-row UPDATE', () => {
       postedBillEditRefusal({ invoiceNumber: 'INV-9', status: 'partially_paid', amountPaid: 400 }),
     );
     expect(body.error.message).toContain(`partially paid with ${formatMoney(400)} paid`);
-    expect(body.error.message).toContain('supplier credit note for the difference');
+    expect(body.error.message).toContain('an additional bill for the difference');
+    expect(body.error.message).not.toMatch(/credit note/i);
+  });
+
+  it('only ever updates a draft or pending-approval bill', async () => {
+    mocks.getById.mockResolvedValueOnce({ id: INVOICE, invoiceNumber: 'INV-9', status: 'approved', amountPaid: 0 });
+    await handler(put(), response());
+    const update = mocks.sql.mock.calls.map((c) => (c[0] as string[]).join('?')).find((q) => q.includes('UPDATE supplier_invoices'));
+    expect(update).toContain("status IN ('draft', 'pending_approval')");
+  });
+
+  it.each(['GET', 'PUT'])('%s offers no additional bill for a foreign bill while the switch is off', async (method) => {
+    mocks.sql.mockImplementation(async (strings: TemplateStringsArray) => {
+      const q = strings.join('?');
+      if (q.includes('SELECT currency_code, currency')) return [{ currency_code: 'USD', currency: 'USD' }];
+      if (q.includes('functional_currency')) return [{ functional_currency: 'ZAR', fx_documents_enabled: false }];
+      return [];
+    });
+    mocks.getById.mockResolvedValueOnce({ id: INVOICE, invoiceNumber: 'INV-9', status: 'paid', amountPaid: 0 });
+    const res = response();
+    await handler({ ...put(), method, query: { id: INVOICE } } as unknown as NextApiRequest, res);
+    if (method === 'GET') expect(text(res)).toContain('"noAdditionalBill":true');
+    else {
+      expect(text(res)).toContain('if the total is wrong, ask your accountant');
+      expect(text(res)).not.toContain('additional bill');
+    }
   });
 });

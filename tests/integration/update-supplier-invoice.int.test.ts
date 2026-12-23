@@ -216,7 +216,7 @@ describeIfDb('update_supplier_invoice — drafts over a real ledger', () => {
     const number = String(before.invoice_number);
     expect(text(r)).toBe(postedBillEditRefusal({ invoiceNumber: number, status: 'approved', amountPaid: 0 }, { tools: true }));
     expect(text(r)).toContain(`is approved with ${formatMoney(0)} paid`);
-    expect(text(r)).toContain('create_credit_note');
+    expect(text(r)).not.toContain('create_credit_note');
     expect(await snapshot(id)).toEqual(before);
   });
 
@@ -246,6 +246,16 @@ describeIfDb('update_supplier_invoice — drafts over a real ledger', () => {
       SELECT si.amount_paid::FLOAT8 AS paid, (SELECT count(*)::INT FROM payment_allocations pa WHERE pa.invoice_id = si.id) AS allocs
       FROM supplier_invoices si WHERE si.id = ${id}::UUID`) as Row[];
     expect(kept).toEqual({ paid: 40, allocs: 1 });
+  });
+
+  it('offers no additional bill for a foreign bill once the currency switch is off (#1659)', async () => {
+    const id = await draft();
+    await inTx(fx, () => approveSupplierInvoice(fx.companyId, id, fx.userId));
+    // The column a bill written while the switch was on would carry; the switch is off for this company.
+    await sql`UPDATE supplier_invoices SET currency = 'USD' WHERE id = ${id}::UUID`;
+    const r = await update(id, { reference: 'x' });
+    expect(text(r)).toContain('if the total is wrong, ask your accountant');
+    expect(text(r)).not.toContain('create_supplier_invoice');
   });
 
   it('answers Not found for another tenant\'s bill, supplier or account', async () => {

@@ -1,14 +1,12 @@
 /**
- * #1659: the two corrections the posted-bill refusal offers, walked to the end against a real ledger on a part-paid
- * and on a paid bill. The payment and its allocation must be left as they are.
+ * #1659: the additional bill the posted-bill refusal offers, walked to the end against a real ledger beside a part-paid
+ * and a paid bill. The payment and its allocation must be left as they are.
  */
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import { sql } from '@/lib/neon';
 import { createSupplierInvoice } from '@/modules/accounting/services/ap/supplierInvoiceService';
 import { approveSupplierInvoice } from '@/modules/accounting/services/ap/supplierInvoiceWorkflowService';
 import { processSupplierPayment } from '@/modules/accounting/services/ap/supplierPaymentWorkflowService';
-import { createCreditNote } from '@/modules/accounting/services/ar/creditNoteService';
-import { approveCreditNote } from '@/modules/accounting/services/ar/creditNoteApproveService';
 import { assertNotProductionDb } from '../helpers/assertNotProductionDb';
 import { dropFixture, inTx, seedFixture, type Fixture } from './helpers/l1FifoFixture';
 
@@ -40,29 +38,13 @@ async function paidBill(paid: number) {
 const allocation = async (billId: string, paymentId: string) => Number(((await sql`
   SELECT amount_allocated FROM payment_allocations WHERE invoice_id = ${billId}::UUID AND payment_id = ${paymentId}::UUID`) as Row[])[0]?.amount_allocated);
 
-describeIfDb('corrections for a posted bill (#1659)', () => {
+describeIfDb('an additional bill beside a posted bill (#1659)', () => {
   beforeAll(async () => {
-    assertNotProductionDb('This test creates and approves supplier bills and credit notes.');
+    assertNotProductionDb('This test creates and approves supplier bills.');
     fx = await seedFixture('PBC', DATABASE_URL!);
   }, 120000);
   afterAll(async () => {
-    if (!fx) return;
-    await sql`DELETE FROM credit_note_allocations WHERE company_id = ${fx.companyId}::UUID`;
-    await sql`DELETE FROM credit_notes WHERE company_id = ${fx.companyId}::UUID`;
-    await dropFixture(fx);
-  });
-
-  it.each([['part-paid', 40], ['paid', 100]])('a supplier credit note on a %s bill is posted and leaves the payment alone', async (_s, paid) => {
-    const b = await paidBill(paid);
-    const note = await inTx(fx, () => createCreditNote(fx.companyId, {
-      type: 'supplier', supplierId: fx.supplierId, supplierInvoiceId: b.id, creditDate: '2026-05-25',
-      reason: 'billed too high', subtotal: 10, taxRate: 0,
-    }, fx.userId));
-    const posted = await inTx(fx, () => approveCreditNote(fx.companyId, note.id, fx.userId));
-    expect(posted.status).not.toBe('draft');
-    const [je] = (await sql`SELECT gl_journal_entry_id FROM credit_notes WHERE id = ${note.id}::UUID`) as Row[];
-    expect(je!.gl_journal_entry_id).not.toBeNull();
-    expect(await allocation(b.id, b.paymentId)).toBe(paid);
+    if (fx) await dropFixture(fx);
   });
 
   it.each([['part-paid', 40], ['paid', 100]])('an additional bill beside a %s bill is approved and leaves the payment alone', async (_s, paid) => {
