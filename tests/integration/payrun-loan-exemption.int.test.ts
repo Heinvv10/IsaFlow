@@ -2,7 +2,7 @@
  * A loan the user marks as carrying no fringe benefit (casual up to R3 000, or own studies): the R3 000 limit, the
  * audit row, and that a run calculated before the change is calculated again before approval. Disposable fixture DB only.
  */
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Pool } from 'pg';
 import loans from '../../pages/api/payroll/loans';
 import exemption from '../../pages/api/payroll/loans/[id]/exemption';
@@ -72,7 +72,20 @@ describe('the R3 000 limit on casual loans', () => {
   });
 
   it('two requests at the same moment: one wins', async () => {
-    const results = await Promise.all([create(2000, 'casual_small'), create(2000, 'casual_small')]);
+    // Hold the employee's lock until both requests wait on it, so neither has counted what is owed.
+    const key = `payroll_loan_casual:${state.coA}:${state.employee}`;
+    const holder = await pool.connect();
+    let results: Array<Awaited<ReturnType<typeof create>>>;
+    try {
+      await holder.query('BEGIN');
+      await holder.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', [key]);
+      const both = Promise.all([create(2000, 'casual_small'), create(2000, 'casual_small')]);
+      await vi.waitFor(async () => expect(await fx.lockWaiters(key)).toBe(2), { timeout: 4000 });
+      await holder.query('COMMIT');
+      results = await both;
+    } finally {
+      holder.release();
+    }
     expect(results.map((r) => r.statusCode).sort()).toEqual([201, 400]);
   });
 });
