@@ -22,17 +22,14 @@ import { isDisposableDb } from '../helpers/assertDisposableDb';
 import { inTx } from './helpers/l1FifoFixture';
 import type { LineRevenueFixture } from './helpers/lineRevenueFixture';
 import { callRoute } from './r035-approval.helpers';
-import { URL, body, create, due, lineText, setupRecurringVat, teardownRecurringVat, tmpl } from './helpers/recurringLineVatFixture';
+import { URL, body, create, due, lineText, plantLegacy, setupRecurringVat, teardownRecurringVat, tmpl } from './helpers/recurringLineVatFixture';
 
 vi.mock('@/modules/accounting/services/ar/invoicePdfSnapshotService', () => ({
   snapshotInvoicePdf: vi.fn(async () => ({ documentId: null, wasExisting: false })),
 }));
 
 const describeIfDisposable = isDisposableDb() ? describe : describe.skip;
-let f: LineRevenueFixture;
-let pool: Pool;
-let tokens: Record<string, string> = {};
-let user = '';
+let f: LineRevenueFixture, pool: Pool, tokens: Record<string, string> = {}, user = '';
 
 const version = async (id: string) => Number(((await sql`SELECT version FROM recurring_invoices WHERE id = ${id}::UUID`) as { version: number }[])[0]!.version);
 // The current edit page's PUT: based on the template's version unless the body names one (`version: undefined`: a page
@@ -209,14 +206,33 @@ describeIfDisposable('per-line VAT on recurring invoices: what an edit must be b
     expect(((await tmpl(id)).line_items as Record<string, unknown>[])[0]).toEqual({ description: 'Other', quantity: 1, unitPrice: 100 });
   });
 
-  it('lines sent without a version are refused (reload) for an untyped template too; a header-only edit without one saves', async () => {
-    const id = await create(f.fx.companyId, f.fx.customerId, { taxRate: 0, lineItems: [{ description: 'Fee', quantity: 1, unitPrice: 100 }] });
+  it.each([['legacy', 'fx'], ['no-VAT', 'other']] as const)('lines sent without a version are refused (reload) for a %s template; a header-only edit without one saves', async (_k, co) => {
+    const { companyId, customerId } = f[co];
+    // A real legacy row (amounts_are NULL, as the code before 1068 wrote it), or a no-VAT one (the company not registered).
+    const id = co === 'fx' ? await plantLegacy([{ description: 'Fee', quantity: 1, unitPrice: 100 }], { subtotal: 100, rate: 15, tax: 15, total: 115 })
+      : await create(companyId, customerId, { lineItems: [{ description: 'Fee', quantity: 1, unitPrice: 100 }] });
+    expect([(await tmpl(id)).amounts_are, (await lineText(id)).includes('vatType')]).toEqual([co === 'fx' ? null : 'exclusive', false]);
     const before = await lineText(id);
-    const r = await put(f.fx.companyId, { id, version: undefined, lineItems: [{ description: 'Fee', quantity: 2, unitPrice: 100, vatType: 'zero_rated' }] });
+    const r = await put(companyId, { id, version: undefined, lineItems: [{ description: 'Fee', quantity: 2, unitPrice: 100 }] });
     expect(r.state.statusCode).toBe(409);
     expect(body(r).error?.details?.code).toBe('RECURRING_INVOICE_PAGE_OUTDATED');
     expect(await lineText(id)).toBe(before);
-    expect((await put(f.fx.companyId, { id, version: undefined, endDate: '2027-12-31' })).state.statusCode).toBe(200);
+    expect((await put(companyId, { id, version: undefined, endDate: '2027-12-31' })).state.statusCode).toBe(200);
+  });
+
+  it.each([['0x10'], ['1e21'], [1e21], ['12abc'], [''], [' ']])('a quantity or price of %j is a line-numbered 400 on create and on edit', async (v) => {
+    const post = (line: Record<string, unknown>) => callRoute(recurringInvoices, tokens[user]!, f.fx.companyId, 'POST', {
+      templateName: 'Bad number', clientId: f.fx.customerId, frequency: 'monthly', nextRunDate: '2026-12-01', lineItems: [std(100), line],
+    }, URL);
+    const id = await create(f.fx.companyId, f.fx.customerId, { lineItems: [std(100)] });
+    const before = await lineText(id);
+    for (const [field, line] of [['quantity', { ...std(100), quantity: v }], ['unit price', std(100, { unitPrice: v })]] as const) {
+      for (const r of [await post(line), await put(f.fx.companyId, { id, amountsAre: 'exclusive', lineItems: [std(100), line] })]) {
+        expect(r.state.statusCode).toBe(400);
+        expect(JSON.stringify(r.state.body)).toMatch(new RegExp(`Line 2: ${field} (is required|is not a valid number)`));
+      }
+    }
+    expect(await lineText(id)).toBe(before);
   });
 
   it('the trigger refuses an older build\'s INSERT of typed lines as a legacy template, and its header-only recalculation', async () => {

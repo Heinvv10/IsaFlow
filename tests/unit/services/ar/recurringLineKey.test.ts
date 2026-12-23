@@ -14,9 +14,10 @@ describe('exactDecimal', () => {
     expect(exactDecimal(1.5)).toBe(exactDecimal('1.50'));
     expect(exactDecimal(10)).toBe(exactDecimal('10.000'));
     expect(exactDecimal(0.3333)).not.toBe(exactDecimal(0.33));
-    expect(exactDecimal('1e3')).toBe(exactDecimal(1000));
+    expect(exactDecimal(' 2.50 ')).toBe(exactDecimal(2.5));
+    expect(exactDecimal('-1.5')).toBe(exactDecimal(-1.5));
   });
-  it.each([[null], [undefined], [''], ['  '], [true], [Number.NaN], [Number.POSITIVE_INFINITY], ['abc']])('%j is not a number', (v) => {
+  it.each([[null], [undefined], [''], ['  '], [true], [Number.NaN], [Number.POSITIVE_INFINITY], ['abc'], ['0x10'], ['1e3'], ['1e21'], [1e21], [1e-7], ['12abc'], ['1.'], ['.5']])('%j is not a plain decimal number', (v) => {
     expect(exactDecimal(v)).toBeNull();
   });
 });

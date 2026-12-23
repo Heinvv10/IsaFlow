@@ -289,7 +289,7 @@ describe('edit: an unchanged edit keeps the stored figures', () => {
 describe('a price or quantity that is not a number is refused, never read as 0', () => {
   it.each([[null], [''], ['  '], [true], [undefined]])('unit price %j', async (unitPrice) => {
     await expect(price([{ description: 'A', quantity: 1, unitPrice: 100 }, { description: 'B', quantity: 1, unitPrice }]))
-      .rejects.toThrow(/^Line 2: unit price (is required|must be a number)/);
+      .rejects.toThrow(/^Line 2: unit price (is required|must be a number|is not a valid number)/);
   });
   it.each([[null], [''], [true]])('quantity %j', async (quantity) => {
     await expect(price([{ description: 'A', quantity, unitPrice: 100 }])).rejects.toThrow(/^Line 1: quantity/);

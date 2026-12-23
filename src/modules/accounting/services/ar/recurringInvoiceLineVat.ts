@@ -106,16 +106,19 @@ function storedTemplateOf(ri: DbRow): StoredQuote {
 }
 
 /**
- * A template line's quantity and unit price must each be a number (a finite number, or a numeric string from an API
- * body): a missing, blank, null or other value is refused, never read as Number(null) = 0. The description is checked
- * first, as assertValidLines words it.
+ * A template line's quantity and unit price must each be a plain decimal (recurringLineKey.exactDecimal: a number, or a
+ * numeric string from an API body): a missing, blank or null one is refused as required, any other (true, '0x10', '1e21',
+ * '12abc') as not a valid number, never read as Number(null) = 0 or as hex. The description is checked first, as
+ * assertValidLines words it.
  */
 function assertTemplateFigures(sent: readonly Record<string, unknown>[]): void {
   sent.forEach((l, i) => {
     const n = shownPosition(l.lineNo, i + 1);
     if (typeof l.description !== 'string' || l.description.trim() === '') throw new LineValidationError(`Line ${n}: description is required`);
-    if (exactDecimal(l.quantity) === null) throw new LineValidationError(`Line ${n}: quantity is required and must be a number`);
-    if (exactDecimal(l.unitPrice) === null) throw new LineValidationError(`Line ${n}: unit price is required and must be a number`);
+    for (const [field, v] of [['quantity', l.quantity], ['unit price', l.unitPrice]] as const) {
+      if (v === undefined || v === null || (typeof v === 'string' && v.trim() === '')) throw new LineValidationError(`Line ${n}: ${field} is required and must be a number`);
+      if (exactDecimal(v) === null) throw new LineValidationError(`Line ${n}: ${field} is not a valid number`);
+    }
   });
 }
 

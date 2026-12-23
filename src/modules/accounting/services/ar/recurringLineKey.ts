@@ -9,14 +9,17 @@
  */
 import { parseDecimal } from '../shared/functionalAmounts';
 
-/** The number as an exact decimal text (trailing zeros dropped), or null when it is not a finite number. */
+const PLAIN = /^[+-]?\d+(\.\d+)?$/;
+
+/**
+ * The number as an exact decimal text (trailing zeros dropped), or null when it is not a PLAIN decimal: a finite number
+ * that prints as digits with an optional sign and point, or such a string (spaces around it allowed). Anything else (hex
+ * such as '0x10', an exponent such as '1e3' or 1e21, '12abc', blank) is not a template figure.
+ */
 export function exactDecimal(v: unknown): string | null {
-  if (typeof v === 'number' ? !Number.isFinite(v) : typeof v !== 'string' || v.trim() === '') return null;
-  const n = typeof v === 'number' ? v : Number(v);
-  if (!Number.isFinite(n)) return null;
-  // A plain decimal string keeps its own places; any other spelling of a number (1e3) is read as that number.
-  const text = typeof v === 'string' ? v.trim() : '';
-  let { digits, scale } = parseDecimal(/^-?\d+(\.\d+)?$/.test(text) ? text : n);
+  const text = typeof v === 'number' ? (Number.isFinite(v) ? String(v) : '') : typeof v === 'string' ? v.trim() : '';
+  if (!PLAIN.test(text)) return null;
+  let { digits, scale } = parseDecimal(text.replace(/^\+/, ''));
   while (scale > 0 && digits % 10n === 0n) { digits /= 10n; scale -= 1; }
   return `${digits}e-${scale}`;
 }
