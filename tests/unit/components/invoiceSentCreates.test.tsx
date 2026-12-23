@@ -48,6 +48,29 @@ describe('whose mark it is', () => {
     });
 });
 
+describe('what a mark says', () => {
+  const plant = (id: string, data: unknown) => localStorage.setItem(sentCreatePrefix(KEY) + id, JSON.stringify({ data, savedAt: 1 }));
+
+  it('two marks kept before keys are two invoices, not one', () => {
+    plant('first', true);
+    plant('second', true);
+    expect(tab().result.current.unanswered.map((c) => c.id).sort()).toEqual(['first', 'second']);
+  });
+
+  it.each([['a number', 7], ['an object', { text: 'x' }]])('a name that is %s is not taken as one', (_as, what) => {
+    plant('odd', { key: 'k', what });
+    expect(tab().result.current.unanswered).toEqual([{ id: 'odd', sentAt: 1, key: 'k' }]);
+  });
+
+  it('Dismiss leaves the mark of a create still waiting, so a later visit reports it', () => {
+    const page = tab();
+    lose(send(page));
+    const waiting = send(page);
+    act(() => { page.result.current.dismiss(); });
+    expect(tab().result.current.unanswered.map((c) => c.id)).toEqual([waiting.id]);
+  });
+});
+
 describe('the mark is gone before the answer is lost', () => {
   it.each([
     ['another tab dismissed it', () => { const other = tab(); act(() => { other.result.current.dismiss(); }); }],
