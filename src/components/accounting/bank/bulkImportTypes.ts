@@ -21,21 +21,23 @@ export interface BulkPreviewResponse {
   uncheckedFile?: FileTotals;
 }
 
+const couldNotBeRead = (unread: number) => `${unread} ${unread === 1 ? 'line' : 'lines'} could not be read.`;
+
 /** What a file with nothing new says. `unread`: its lines the preview could not read, which the file may still hold. */
 export const allImportedLine = (readable: number, unread: number) => {
   if (unread === 0) return 'All lines in this file are already imported.';
   const stored = readable === 1 ? 'The line that could be read is' : `The ${readable} lines that could be read are`;
-  return `${stored} already imported. ${unread} ${unread === 1 ? 'line' : 'lines'} could not be read.`;
+  return `${stored} already imported. ${couldNotBeRead(unread)}`;
 };
 
-/** The preview's line for such a file. `alreadyImported`: the file's lines the account holds, left out of the totals. */
-export const uncheckedLine = ({ newLines, totalIn, totalOut }: FileTotals, alreadyImported: number) => {
+/** The preview's line for such a file. The totals leave out its lines the account holds and those not read. */
+export const uncheckedLine = ({ newLines, totalIn, totalOut }: FileTotals, alreadyImported: number, unread: number) => {
   const lines = newLines === 1 ? 'line' : 'lines';
   const compare = alreadyImported > 0
     ? `These totals cover the new ${lines} only. Before you import, compare them with the ${lines} on your statement not imported yet.`
     : 'Before you import, compare these totals with your statement.';
   return `These amounts could not be checked against balances. ${newLines} new ${lines} in this file, `
-    + `${formatCurrency(totalIn)} in, ${formatCurrency(totalOut)} out. ${compare} This import will not post anything automatically.`;
+    + `${formatCurrency(totalIn)} in, ${formatCurrency(totalOut)} out. ${unread > 0 ? `${couldNotBeRead(unread)} ` : ''}${compare} This import will not post anything automatically.`;
 };
 
 export interface BulkCommitResponse {

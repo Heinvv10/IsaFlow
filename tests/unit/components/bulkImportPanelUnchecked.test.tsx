@@ -28,10 +28,11 @@ const ok = (data: unknown) => new Response(JSON.stringify({ success: true, data 
 const commits: string[] = [];
 /**
  * `open*` files are unchecked, with the given totals. `*stored*` files have `stored` of their lines in the account.
- * `previews` scripts each preview in turn: true answers, false fails. After it runs out, every preview answers.
+ * `previews` scripts each preview in turn: true answers, false fails, an object answers with those fields changed.
+ * After it runs out, every preview answers.
  */
 function pick(totals: object, names: string[], { stored = 0, parsed = 3, accountMatch = 'match', warnings = [] as string[],
-  commit = 'imported', previews = [] as boolean[] } = {}) {
+  commit = 'imported', previews = [] as Array<boolean | object> } = {}) {
   commits.length = 0;
   const script = [...previews];
   vi.mocked(apiFetch).mockClear(); // each test counts its own calls
@@ -42,12 +43,14 @@ function pick(totals: object, names: string[], { stored = 0, parsed = 3, account
       if (commit === 'fails') throw new Error('offline');
       return ok({ filename, status: commit, transactionCount: 1, warnings: [], autoPost: { warnings: [] } });
     }
-    if (script.shift() === false) throw new Error('offline');
+    const step = script.shift();
+    if (step === false) throw new Error('offline');
     const open = filename.startsWith('open');
     return ok({
       filename, detectedBank: 'Generic', extractedAccountNumber: null, accountMatch, dateRange: null,
       totalParsed: parsed, duplicatesVsDb: filename.includes('stored') ? stored : 0, rowHashes: [filename],
       sampleTransactions: [], warnings, notes: open ? [NOTE] : [], ...(open ? { uncheckedFile: totals } : {}),
+      ...(typeof step === 'object' ? step : {}),
     });
   });
   const view = render(<BulkImportPanel />);
@@ -202,5 +205,84 @@ describe('bulk import panel: checking an already imported file again', () => {
     pick(TOTALS, ['open.csv']);
     await screen.findByText(LINE);
     expect(screen.queryByRole('button', { name: 'Check again' })).toBeNull();
+  });
+});
+
+const UNREAD = 'Invalid TRNAMT amount: 12x,75';
+const LIST = 'Lines that could not be read';
+const NOTHING_NEW = { newLines: 0, totalIn: 0, totalOut: 0 };
+const checkAgain = async () => {
+  fireEvent.click(await screen.findByRole('button', { name: 'Check again' }));
+};
+
+describe('bulk import panel: unreadable lines of a file that does have new lines', () => {
+  it('lists them beside the comparison and says the totals are short of them', async () => {
+    pick(TOTALS, ['open.csv'], { warnings: [UNREAD] });
+    const line = text(await screen.findByText(LINE));
+    expect(line).toContain(' R 1.00 out. 1 line could not be read. Before you import, ');
+    expect(screen.getByText(LIST)).toBeTruthy();
+    expect(screen.getByText(UNREAD)).toBeTruthy();
+    expect(screen.getByRole('button', { name: /Import 1 statement/ })).toBeTruthy();
+  });
+  it('lists them for a checked file too', async () => {
+    pick(TOTALS, ['fine.csv'], { warnings: [UNREAD] });
+    expect(await screen.findByText(LIST)).toBeTruthy();
+  });
+  it('leaves the list to the import once the file is imported', async () => {
+    pick(TOTALS, ['open.csv'], { warnings: [UNREAD] });
+    await importThem();
+    await screen.findByText('Imported 1');
+    expect(screen.queryByText(LIST)).toBeNull();
+  });
+});
+
+describe('bulk import panel: after checking a file again', () => {
+  const nothing = { stored: 3, warnings: [UNREAD] };
+  it('drops the list when the file cannot be read', async () => {
+    pick(NOTHING_NEW, ['fine-stored.csv'], { ...nothing, previews: [true, false] });
+    await checkAgain();
+    await screen.findByText('Parse error');
+    expect(screen.queryByText(LIST)).toBeNull();
+    expect(screen.queryByText(UNREAD)).toBeNull();
+  });
+  it('shows the list of the latest reading only', async () => {
+    pick(NOTHING_NEW, ['fine-stored.csv'], { ...nothing, previews: [true, { duplicatesVsDb: 0, warnings: [] }] });
+    await checkAgain();
+    await screen.findByRole('button', { name: /Import 1 statement/ });
+    expect(screen.queryByText(LIST)).toBeNull();
+  });
+  it('does not let a file with nothing new block the others when the check fails, twice over', async () => {
+    pick(NOTHING_NEW, ['fine-stored.csv', 'fine.csv'], { stored: 3, previews: [true, true, false, false] });
+    await checkAgain();
+    await screen.findByText('Parse error');
+    fireEvent.click(screen.getByRole('button', { name: 'Retry parse' }));
+    await screen.findByText('Parse error');
+    expect(screen.queryByText(/blocking/)).toBeNull();
+    await importThem();
+    await screen.findByText('Imported 1');
+    expect(commits).toEqual(['fine.csv']);
+  });
+  it('lets a file block again once it reads as wrong for another reason', async () => {
+    pick(NOTHING_NEW, ['fine-stored.csv'], { stored: 3, previews: [true, false, { accountMatch: 'mismatch', duplicatesVsDb: 0 }] });
+    await checkAgain();
+    await screen.findByText('Parse error');
+    fireEvent.click(screen.getByRole('button', { name: 'Retry parse' }));
+    expect(await screen.findByText('1 blocking')).toBeTruthy();
+  });
+  it('keeps the focus on the file', async () => {
+    pick(NOTHING_NEW, ['fine-stored.csv'], { stored: 3 });
+    const row = (await screen.findByRole('button', { name: 'Check again' })).closest('li')!;
+    await checkAgain();
+    expect(document.activeElement).toBe(row);
+    await screen.findByRole('button', { name: 'Check again' });
+    expect(document.activeElement).toBe(row);
+  });
+});
+
+describe('bulk import panel: a file that could not be read at all', () => {
+  it('says so once, with no second list', async () => {
+    pick(TOTALS, ['fine.csv'], { warnings: [UNREAD], accountMatch: 'parse_error', parsed: 0 });
+    await screen.findByText('Parse error');
+    expect(screen.queryByText(LIST)).toBeNull();
   });
 });

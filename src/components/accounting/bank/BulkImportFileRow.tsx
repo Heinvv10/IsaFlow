@@ -1,3 +1,4 @@
+import { useRef } from 'react';
 import {
   CheckCircle2, AlertCircle, AlertTriangle, Loader2, X, RotateCw,
   FileText, Calendar,
@@ -42,8 +43,10 @@ export interface BulkImportRowState {
   importNotes?: string[];
   /** What to compare before importing a file that could not be checked. */
   compareNote?: string;
-  /** The preview's unreadable lines, shown when the file has nothing new. */
+  /** The preview's lines that could not be read. */
   unreadLines?: string[];
+  /** The last reading found nothing new, and the one after it failed: the file holds no other file back. */
+  hadNothingNew?: boolean;
 }
 
 /** Every line of the file is in the account already, so there is nothing to import. */
@@ -130,11 +133,12 @@ function Pill({ icon, text, tone }: {
 export function BulkImportFileRow({ row, onRemove, onRetry }: BulkImportFileRowProps) {
   const isTerminalSuccess = row.phase === 'imported' || row.phase === 'skipped';
   const showRemove = !isTerminalSuccess && row.phase !== 'previewing' && row.phase !== 'committing';
+  const rowRef = useRef<HTMLLIElement>(null);
   const checkAgain = row.phase === 'previewed' && allImported(row); // the stored lines may have changed since
   const showRetry = row.phase === 'failed' || row.accountMatch === 'parse_error' || checkAgain;
 
   return (
-    <li className="flex flex-col gap-2 rounded-lg border border-[var(--ff-border)] bg-[var(--ff-bg-secondary)] px-3 py-2.5">
+    <li ref={rowRef} tabIndex={-1} className="flex flex-col gap-2 rounded-lg border border-[var(--ff-border)] bg-[var(--ff-bg-secondary)] px-3 py-2.5">
       <div className="flex items-start justify-between gap-3">
         <div className="flex min-w-0 items-start gap-2">
           <FileText className="mt-0.5 h-4 w-4 flex-shrink-0 text-[var(--ff-text-muted)]" />
@@ -155,7 +159,7 @@ export function BulkImportFileRow({ row, onRemove, onRetry }: BulkImportFileRowP
           {showRetry && (
             <button
               type="button"
-              onClick={() => onRetry(row.id)}
+              onClick={() => { rowRef.current?.focus(); onRetry(row.id); }} // the button goes while the file is read
               className="rounded p-1 text-[var(--ff-text-muted)] hover:bg-[var(--ff-bg-tertiary)] hover:text-[var(--ff-text-primary)]"
               aria-label={checkAgain ? 'Check again' : 'Retry parse'}
               title={checkAgain ? 'Check again' : undefined}
@@ -205,7 +209,7 @@ export function BulkImportFileRow({ row, onRemove, onRetry }: BulkImportFileRowP
         </div>
       )}
       {row.importWarnings && <ImportWarningsNote warnings={row.importWarnings} />}
-      {row.unreadLines && <ImportWarningsNote warnings={row.unreadLines} heading="Lines that could not be read" />}
+      {row.unreadLines && row.phase !== 'imported' && <ImportWarningsNote warnings={row.unreadLines} heading="Lines that could not be read" />}
       {row.importNotes?.map((note) => <p key={note} role="status" className="pl-6 text-xs text-[var(--ff-text-muted)]">{note}</p>)}
       {row.droppedPicks && <DroppedPicksList lines={row.droppedPicks} />}
 

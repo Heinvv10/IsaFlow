@@ -73,7 +73,7 @@ export function BulkImportPanel({ initialAccountId }: { initialAccountId?: strin
     for (const r of rows) {
       if (r.phase === 'previewing' || r.phase === 'committing') inFlight++;
       else if (r.phase === 'previewed') {
-        if (r.accountMatch !== 'match' && r.accountMatch !== 'inconclusive') blocking++;
+        if (r.accountMatch !== 'match' && r.accountMatch !== 'inconclusive') blocking += r.hadNothingNew ? 0 : 1;
         else if (!allImported(r)) ready++;
       }
     }
@@ -165,8 +165,9 @@ export function BulkImportPanel({ initialAccountId }: { initialAccountId?: strin
         dateRange: data.dateRange,
         // A file with nothing new says only that; an unchecked one has its comparison in place of the note.
         importNotes: allImported(data) ? [allImportedLine(data.totalParsed, data.warnings?.length ?? 0)] : data.uncheckedFile ? undefined : data.notes,
-        unreadLines: allImported(data) && data.warnings?.length ? data.warnings : undefined,
-        compareNote: data.uncheckedFile && !allImported(data) ? uncheckedLine(data.uncheckedFile, data.duplicatesVsDb) : undefined,
+        unreadLines: data.totalParsed > 0 && data.warnings?.length ? data.warnings : undefined,
+        hadNothingNew: undefined,
+        compareNote: data.uncheckedFile && !allImported(data) ? uncheckedLine(data.uncheckedFile, data.duplicatesVsDb, data.warnings?.length ?? 0) : undefined,
         // Stash hashes on a non-rendered field via index by row id.
         ...(data.rowHashes ? { _rowHashes: data.rowHashes } as unknown as Partial<BulkImportRowState> : {}),
       };
@@ -177,7 +178,7 @@ export function BulkImportPanel({ initialAccountId }: { initialAccountId?: strin
   function markPreviewFailed(rowId: string, err: unknown) {
     // Nothing an earlier reading of the file said stands beside the failure.
     const cleared = { totalParsed: undefined, duplicatesVsDb: undefined, importNotes: undefined, compareNote: undefined, unreadLines: undefined };
-    setRows(prev => prev.map(r => r.id === rowId ? { ...r, ...cleared, phase: 'previewed', accountMatch: 'parse_error', errorMessage: apiErrorMessage(err, 'Could not preview this file - try again') } : r));
+    setRows(prev => prev.map(r => r.id === rowId ? { ...r, ...cleared, hadNothingNew: r.hadNothingNew || allImported(r), phase: 'previewed', accountMatch: 'parse_error', errorMessage: apiErrorMessage(err, 'Could not preview this file - try again') } : r));
   }
 
   function annotateCrossFileDedup(currentRows: BulkImportRowState[]): BulkImportRowState[] {
