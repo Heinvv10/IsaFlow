@@ -21,6 +21,31 @@ export async function seedItemPo(pool: Pool, f: BillFixture, itemIds: Array<stri
   return po;
 }
 
+/** The tables an item merge re-points, by the document each line hangs from. */
+export const LINE_TABLES = ['supplier_invoice_items', 'customer_invoice_items', 'po_items', 'customer_sales_order_items', 'customer_quote_lines'] as const;
+
+/** One line naming the item on a document of each kind, in LINE_TABLES' order; returns the line ids. */
+export async function seedLinesNaming(pool: Pool, f: BillFixture, itemId: string): Promise<string[]> {
+  const add = async (text: string, params: unknown[]) => String((await pool.query(`${text} RETURNING id`, params)).rows[0].id);
+  const tag = crypto.randomUUID().slice(0, 8);
+  const customer = await add('INSERT INTO customers (company_id, name) VALUES ($1, $2)', [f.co, `C ${tag}`]);
+  const bill = await add(`INSERT INTO supplier_invoices (company_id, invoice_number, supplier_id, invoice_date, subtotal, total_amount, created_by, status)
+    VALUES ($1, $2, $3, '2026-06-15', 100, 115, $4, 'draft')`, [f.co, `B-${tag}`, f.supplier, f.owner]);
+  const invoice = await add(`INSERT INTO customer_invoices (company_id, invoice_number, customer_id, client_id, subtotal, total_amount, created_by, status)
+    VALUES ($1, $2, $3, $3, 100, 115, $4, 'draft')`, [f.co, `I-${tag}`, customer, f.owner]);
+  const order = await add(`INSERT INTO customer_sales_orders (company_id, order_number, customer_id, order_date, subtotal, tax_amount, total_amount, status, created_by)
+    VALUES ($1, $2, $3, '2026-06-15', 100, 15, 115, 'confirmed', $4)`, [f.co, `S-${tag}`, customer, f.owner]);
+  const quote = await add(`INSERT INTO customer_quotes (company_id, quote_number, client_id, quote_date, status, subtotal, tax_rate, tax_amount, total, created_by)
+    VALUES ($1, $2, $3, '2026-06-15', 'draft', 100, 15, 15, 115, $4)`, [f.co, `Q-${tag}`, customer, f.owner]);
+  return [
+    await add('INSERT INTO supplier_invoice_items (supplier_invoice_id, description, quantity, unit_price, line_total, item_id) VALUES ($1, \'x\', 1, 100, 100, $2)', [bill, itemId]),
+    await add('INSERT INTO customer_invoice_items (invoice_id, description, quantity, unit_price, amount, item_id) VALUES ($1, \'x\', 1, 100, 100, $2)', [invoice, itemId]),
+    (await seedItemPo(pool, f, [itemId])).items[0]!,
+    await add('INSERT INTO customer_sales_order_items (sales_order_id, description, quantity, unit_price, tax_rate, line_total, item_id) VALUES ($1, \'x\', 1, 100, 15, 100, $2)', [order, itemId]),
+    await add('INSERT INTO customer_quote_lines (quote_id, description, quantity, unit_price, tax_rate, amount, sort_order, item_id) VALUES ($1, \'x\', 1, 100, 15, 100, 1, $2)', [quote, itemId]),
+  ];
+}
+
 export async function seedWarehouse(pool: Pool, co: string | null, code: string, extra: { isDefault?: boolean; active?: boolean } = {}): Promise<string> {
   return String((await pool.query(
     `INSERT INTO warehouses (company_id, code, name, is_default, is_active) VALUES ($1, $2, $2, $3, $4) RETURNING id`,

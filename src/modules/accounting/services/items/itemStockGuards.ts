@@ -5,6 +5,7 @@
  */
 import { sql } from '@/lib/neon';
 import type { DbRow } from '@/lib/neon';
+import { log } from '@/lib/logger';
 import { ROW_LOCK_BUDGET_MS, RowLockTimeoutError, withRowLockBudget } from '../core/rowLockBudget';
 import { lockStockItems, stockOnHand } from './stockLedgerService';
 
@@ -105,4 +106,35 @@ export async function assertItemMergeKeepsStock(companyId: string, primaryId: st
   if (duplicate.tracked && !primary.tracked) {
     throw new ItemStockRefusal('duplicateId', `The duplicate (${duplicate.code}) is tracked and the item to keep (${primary.code}) is not, so its purchase order lines would stop adding to stock. Turn tracking on for ${primary.code}, or merge the other way. Nothing was changed`);
   }
+}
+
+/**
+ * After a merge has re-pointed the duplicate's rows and before the duplicate is deleted: refuses when a row of this company still names
+ * it. Row security leaves a row its UPDATE policy does not allow out of an UPDATE without an error, so the merge would report success and
+ * leave that row on a deleted item. A plain read, never FOR UPDATE: a locking read is filtered by that same policy and would hide exactly
+ * these rows. The caller's savepoint takes back what has moved.
+ */
+export async function assertNothingNamesDuplicate(companyId: string, duplicateId: string): Promise<void> {
+  const left = ((await sql`
+    SELECT 'supplier invoice lines' AS kind, count(*)::int AS n FROM supplier_invoice_items l JOIN supplier_invoices d ON d.id = l.supplier_invoice_id
+     WHERE d.company_id = ${companyId}::uuid AND l.item_id = ${duplicateId}::uuid
+    UNION ALL
+    SELECT 'customer invoice lines', count(*)::int FROM customer_invoice_items l JOIN customer_invoices d ON d.id = l.invoice_id
+     WHERE d.company_id = ${companyId}::uuid AND l.item_id = ${duplicateId}::uuid
+    UNION ALL
+    SELECT 'purchase order lines', count(*)::int FROM po_items l JOIN purchase_orders d ON d.id = l.purchase_order_id
+     WHERE d.company_id = ${companyId}::uuid AND l.item_id = ${duplicateId}::uuid
+    UNION ALL
+    SELECT 'sales order lines', count(*)::int FROM customer_sales_order_items l JOIN customer_sales_orders d ON d.id = l.sales_order_id
+     WHERE d.company_id = ${companyId}::uuid AND l.item_id = ${duplicateId}::uuid
+    UNION ALL
+    SELECT 'quote lines', count(*)::int FROM customer_quote_lines l JOIN customer_quotes d ON d.id = l.quote_id
+     WHERE d.company_id = ${companyId}::uuid AND l.item_id = ${duplicateId}::uuid
+    UNION ALL
+    SELECT 'stock movements', count(*)::int FROM stock_movements WHERE company_id = ${companyId}::uuid AND item_id = ${duplicateId}::uuid
+  `) as DbRow[]).filter((r) => Number(r.n) > 0).map((r) => `${String(r.kind)}: ${Number(r.n)}`);
+  if (left.length === 0) return;
+  log.error('Item merge refused: rows still name the duplicate', { companyId, duplicateId, left }, 'duplicate-merge');
+  throw new ItemStockRefusal('duplicateId',
+    `The merge was not done: some lines still name the duplicate and could not be moved (${left.join(', ')}). Nothing was changed. Try again, and contact support if it happens again`);
 }

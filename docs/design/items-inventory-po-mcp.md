@@ -140,7 +140,7 @@ behaves exactly as before.
    created the first time one is needed. A company with none marked default uses its `MAIN`. An inactive
    one receives nothing: refused.
 10. Stock is never put on a deleted item, and a tracked item with stock is not deleted (`deleted_at`; the database refuses it too). An
-   inactive item is not deleted: it keeps its stock and still receives goods on order, because goods that arrive must be recorded. A tracked item is not merged into an untracked one. A Sage re-import does not change whether an item is tracked.
+   inactive item is not deleted: it keeps its stock and still receives goods on order, because goods that arrive must be recorded. A tracked item is not merged into an untracked one. A merge that leaves a row naming the duplicate is refused and takes back what it moved. A Sage re-import does not change whether an item is tracked.
 
 **What the database holds and what only the service does.** The database (migration 1070) holds: one company per row, append-only rows,
 one reversal per movement with the same item, warehouse and quantity and the opposite type, no future date, no negative

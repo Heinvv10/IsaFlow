@@ -10,7 +10,7 @@ import { sql, withSavepoint } from '@/lib/neon';
 import { SupplierMergeRefusal } from './supplierMergeRefusal';
 import { assertSupplierMergeMovesNoNotedBill, refuseIfMovedNotedBills } from './supplierMergeNotedBills';
 import { log } from '@/lib/logger';
-import { assertItemMergeKeepsStock, mergedItemGone } from '../items/itemStockGuards';
+import { assertItemMergeKeepsStock, assertNothingNamesDuplicate, mergedItemGone } from '../items/itemStockGuards';
 import { mergeCustomers } from '../ar/customerMergeService';
 import type { RuleWriteGuard } from '../bank/bankRuleChangeControl';
 import { lockBatchesPayingSupplier, stampBatchesOfMovedPayments } from '../ap/supplierPaymentAuthors';
@@ -104,7 +104,8 @@ export async function mergeEntities(
     };
   }
   if (entityType === 'supplier') return mergeSuppliers(companyId, primaryId, duplicateId, userId, companyRole);
-  return mergeItems(companyId, primaryId, duplicateId);
+  // One savepoint: a refusal after the lines have moved must take them back, because withAuth commits a 4xx answer.
+  return withSavepoint('merge_items', () => mergeItems(companyId, primaryId, duplicateId));
 }
 
 // ── Supplier merge ────────────────────────────────────────────────────────────
@@ -256,6 +257,7 @@ async function mergeItems(companyId: string, primaryId: string, duplicateId: str
     RETURNING id
   `;
   count += r4.length + r5.length + r6.length + r7.length;
+  await assertNothingNamesDuplicate(companyId, duplicateId);
 
   // The duplicate's external identity (migration 1005): left on the soft-deleted row it would refuse every re-sync of that
   // reference (item_deleted / external_ref_in_use) for good. Free it first (the unique index counts deleted rows), then give it to
