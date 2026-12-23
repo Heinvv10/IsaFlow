@@ -153,16 +153,18 @@ describe('stock races', () => {
       const po = await seedItemPo(pool, f, [a, b]);
       const doc = await document(2);
       const rec = await openRequest(pool, f, f.owner);
-      await doc.add(b, 0);
-      const receiving = settle(rec.run(() => receiveGoods(f.co, {
-        purchaseOrderId: po.po, receivedDate: '2026-06-20', items: po.items.map((poItemId) => ({ poItemId, quantityReceived: 1 })),
-      }, f.owner)));
-      // Written (the lock modes agree) or stuck behind the document, already holding A: either way the document now names A.
-      await Promise.race([receiving, waitUntilBlocked(pool, rec.pid).catch(() => undefined)]);
-      const naming = settle(doc.add(a, 1));
-      expect({ receipt: (await receiving).err, document: (await naming).err }).toEqual({ receipt: undefined, document: undefined });
-      await rec.commit();
-      await doc.req.commit();
+      try {
+        await doc.add(b, 0);
+        const receiving = settle(rec.run(() => receiveGoods(f.co, f.owner, {
+          purchaseOrderId: po.po, receivedDate: '2026-06-20', items: po.items.map((poItemId) => ({ poItemId, quantityReceived: 1 })),
+        })));
+        // Written (the lock modes agree) or stuck behind the document, already holding A: either way the document now names A.
+        await Promise.race([receiving, waitUntilBlocked(pool, rec.pid).catch(() => undefined)]);
+        const naming = settle(doc.add(a, 1));
+        expect({ receipt: (await receiving).err, document: (await naming).err }).toEqual({ receipt: undefined, document: undefined });
+        await rec.commit();
+        await doc.req.commit();
+      } finally { await rec.rollback(); await doc.req.rollback(); } // no-ops once committed; an open one would block afterAll
       expect([await onHand(pool, a), await onHand(pool, b)]).toEqual(['1', '1']);
     }, 20_000);
 

@@ -104,10 +104,10 @@ describe('a goods received note keeps its stock and its status together', () => 
   it('the function is reviewed as it stands, and is still owned and granted as migration 1021 left it', async () => {
     const row = (await pool.query(`
       SELECT r.body_md5 = public.app_definer_hash(p.oid::regprocedure) AS reviewed, r.writes LIKE '%stock_movements' AS reads_stock, p.prosecdef, pg_get_userbyid(p.proowner) AS owner,
-             has_function_privilege('app_user', p.oid, 'EXECUTE') AS app, has_function_privilege('anon', p.oid, 'EXECUTE') AS anon
+             has_function_privilege('app_user', p.oid, 'EXECUTE') AS app, has_function_privilege('public', p.oid, 'EXECUTE') AS everyone
         FROM pg_proc p JOIN app_definer_reviews r ON r.signature = 'goods_received_note_cancel(uuid,text)'
        WHERE p.oid = 'public.goods_received_note_cancel(uuid, text)'::regprocedure`)).rows;
-    expect(row).toEqual([{ reviewed: true, reads_stock: true, prosecdef: true, owner: 'migration_admin', app: true, anon: false }]);
+    expect(row).toEqual([{ reviewed: true, reads_stock: true, prosecdef: true, owner: 'migration_admin', app: true, everyone: false }]);
   });
 });
 
