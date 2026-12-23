@@ -326,6 +326,9 @@
    {"line":22,"text":"JOIN payroll_loan_schedule s ON s.loan_id = l.id","class":"S","owner":"FQb1","why":"loans due in the month"},
    {"line":40,"text":"JOIN payroll_loan_schedule s ON s.loan_id = l.id","class":"S","owner":"FQb1","why":"loans with an unpaid instalment in the month"}
   ],
+  "src/modules/accounting/services/payroll/payrollLoanExemption.ts": [
+   {"line":62,"text":"(SELECT MAX(p.period_year * 12 + p.period_month) FROM payroll_loan_payments p WHERE p.loan_id = l.id)","class":"S","owner":"FQb1","why":"a loan's last repayment period: MAX over its payments, so several runs in a month do not change it"}
+  ],
   "src/modules/accounting/services/payroll/payrollLoanPreview.ts": [
    {"line":21,"text":"FROM payroll_loan_schedule","class":"S","owner":"FQb1","why":"loan instalment by due month (an instalment is monthly by schedule; loans on weekly refused, §0a.11)"}
   ],
@@ -478,6 +481,7 @@
    {"line":68,"text":"LEFT JOIN payroll_employee_components pec ON pec.id = a.entity_id","class":"S","owner":"FQb1","why":"assignments named by audit rows"},
    {"line":80,"text":"FROM payroll_run_headers h","class":"S","owner":"FQb1","why":"by run id"},
    {"line":92,"text":"FROM payroll_run_headers h","class":"S","owner":"FQb1","why":"by run id"},
+   {"line":109,"text":"FROM payroll_run_headers h","class":"S","owner":"FQb1","why":"by run id (a loan exemption changed after calculation)"},
    {"line":128,"text":"JOIN payroll_run_headers h ON h.id = l.run_id","class":"S","owner":"FQb1","why":"by run id"},
    {"line":145,"text":"JOIN payroll_run_headers h ON h.id = l.run_id","class":"S","owner":"FQb1","why":"by run id"},
    {"line":164,"text":"JOIN payroll_run_headers h ON h.id = l.run_id","class":"S","owner":"FQb1","why":"by run id"},
