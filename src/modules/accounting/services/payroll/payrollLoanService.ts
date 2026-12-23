@@ -92,6 +92,8 @@ export async function createLoan(input: CreateLoanInput): Promise<PayrollLoan> {
   await assertFrequencyTermsAssignable(input.companyId, input.employeeId, 'a loan'); // wave 6 FQc, §0a.11
   if (input.principal <= 0) throw new Error('principal must be > 0');
   if (input.termMonths < 1) throw new Error('termMonths must be >= 1');
+  // An interest-free loan charges nothing, so a rate kept on it would understate the fringe benefit.
+  const annualInterestRate = input.method === 'interest_free' ? 0 : input.annualInterestRate;
 
   log.info(
     'Creating payroll loan',
@@ -118,7 +120,7 @@ export async function createLoan(input: CreateLoanInput): Promise<PayrollLoan> {
       ${input.loanNumber},
       ${input.description},
       ${input.principal},
-      ${input.annualInterestRate},
+      ${annualInterestRate},
       ${input.termMonths},
       ${input.method},
       ${input.startDate.toISOString().slice(0, 10)},
@@ -135,7 +137,7 @@ export async function createLoan(input: CreateLoanInput): Promise<PayrollLoan> {
 
   const schedule = buildSchedule({
     principal: input.principal,
-    annualInterestRate: input.annualInterestRate,
+    annualInterestRate,
     termMonths: input.termMonths,
     method: input.method,
     firstPeriodYear: input.firstPeriodYear,
