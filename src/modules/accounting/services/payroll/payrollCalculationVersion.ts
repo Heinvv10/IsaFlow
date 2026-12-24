@@ -54,7 +54,8 @@
  * 25: a salaried employee's overtime is priced on the basic salary of the days worked, never on another 3601 earning: where the
  *    basic starts, ends or changes in the period the hours are entered by stretch (migration 1086), and a total without a
  *    split, or a split that no longer fits, is a blocking error (OVERTIME_SPLIT_NEEDED). Numbers rise in MERGE order (the recalculation check
- *    is >=): a payroll change takes master's number + 1 at its last merge of master.
+ *    is >=): a payroll change takes master's number + 1 at its last merge of master (tests/unit/guards/
+ *    payrollCalculationVersionOrder.test.ts).
  */
 export const PAYROLL_CALCULATION_VERSION = 25;
 
