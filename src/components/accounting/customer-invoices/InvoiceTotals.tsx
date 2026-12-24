@@ -24,6 +24,8 @@ interface Props {
   fx?: { zarTotal: number; rate: number };
   /** Inclusive mode only: the gross the shown prices add up to. Shown beside `total` whenever the two differ; the stored total is the invoice (taxMode.ts). */
   typedTotal?: number;
+  /** One VAT row under this label instead of the per-type rows (stored figures shown as stored: vat-lines/VatLineGrid). */
+  vatLabel?: string;
 }
 
 /** The ZAR preview for a foreign-currency invoice (none for ZAR). A preview only: the stored figure is
@@ -45,15 +47,16 @@ function singleLabel(t: VatByType, date: string): string {
   return t.type === 'exempt' ? 'VAT (exempt)' : 'VAT (zero-rated)';
 }
 
-export function InvoiceTotals({ subtotal, tax, total, currencyCode, byType, date, fx, typedTotal }: Props) {
+export function InvoiceTotals({ subtotal, tax, total, currencyCode, byType, date, fx, typedTotal, vatLabel }: Props) {
   const money = (n: number) => formatCurrencyAmount(n, currencyCode);
   return (
     <section aria-label="Invoice totals" className="px-5 py-4 border-t border-slate-100 dark:border-slate-800 flex justify-end">
       <div className="w-full sm:w-96 space-y-2">
         <div className={row}><span className="text-ink-muted">Subtotal</span><span className={figure}>{money(subtotal)}</span></div>
         {/* Lines with no VAT type yet carry no VAT figure: none is known until a type is picked. */}
-        {byType.length === 1 && <div className={row}><span className="text-ink-muted">{singleLabel(byType[0]!, date)}</span><span className={figure}>{byType[0]!.type === null ? '—' : money(tax)}</span></div>}
-        {byType.length > 1 && byType.map((t) => (
+        {vatLabel !== undefined && <div className={row}><span className="text-ink-muted">{vatLabel}</span><span className={figure}>{money(tax)}</span></div>}
+        {vatLabel === undefined && byType.length === 1 && <div className={row}><span className="text-ink-muted">{singleLabel(byType[0]!, date)}</span><span className={figure}>{byType[0]!.type === null ? '—' : money(tax)}</span></div>}
+        {vatLabel === undefined && byType.length > 1 && byType.map((t) => (
           <div key={t.type ?? 'none'} className={row}>
             <span className="text-ink-muted">{t.type === null ? TYPE_NEEDED : `VAT ${lineVatTypeLabel(t.type, date)}`} <span className="text-xs">on {money(t.net)}</span></span>
             <span className={figure}>{t.type === null ? '—' : money(t.vat)}</span>

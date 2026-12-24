@@ -8,7 +8,10 @@
  *     taxRate, so editing the lines of a 0% / non-VAT template wrote 15% tax
  *     into tax_amount/total_amount while tax_rate stayed 0 — and the run then
  *     refused the template ("totals disagree with its lines"). An edit without
- *     taxRate now keeps the stored rate.
+ *     taxRate now keeps the stored rate. Since migration 1068 the lines are typed
+ *     (recurringInvoiceLineVat): resent unchanged they keep the stored figures,
+ *     changed they are priced by their types; a header taxRate is the standard
+ *     rate or 0.
  */
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { Pool } from 'pg';
@@ -52,8 +55,11 @@ async function template(c: string, customer: string, o: Opts): Promise<string> {
   return id;
 }
 
-const put = (c: string, body: Record<string, unknown>) =>
-  callRoute(recurringInvoices, tokens[user]!, c, 'PUT', body, '/api/accounting/recurring-invoices');
+// The current edit page's PUT: with the template's version (recurringInvoiceEditBasis), unless the body names one.
+const put = async (c: string, body: Record<string, unknown>) => {
+  const v = (await pool.query('SELECT version FROM recurring_invoices WHERE id::TEXT = $1', [String(body.id ?? '')])).rows[0] as { version: number } | undefined;
+  return callRoute(recurringInvoices, tokens[user]!, c, 'PUT', 'version' in body ? body : { ...body, version: v ? Number(v.version) : 1 }, '/api/accounting/recurring-invoices');
+};
 const row = async (id: string) => (await pool.query(
   `SELECT end_date::text AS end_date, next_run_date::text AS next_run_date, status, tax_rate::float AS tax_rate, tax_amount::float AS tax_amount,
           total_amount::float AS total_amount, subtotal::float AS subtotal, template_name
@@ -119,11 +125,13 @@ describe('PUT recurring-invoices: tax basis', () => {
     expect(inv).toEqual({ tax: 0, total: 1200 });
   });
 
-  it('keeps a stored non-standard rate (14%) when taxRate is omitted', async () => {
+  it('a legacy 14% template keeps its figures while its lines are resent unchanged; changed lines are typed at the date\'s rate', async () => {
     const { c, customer } = await fixture();
     const id = await template(c, customer, { taxRate: 14 });
-    expect((await put(c, { id, lineItems: lines(500) })).state.statusCode).toBe(200);
+    expect((await put(c, { id, lineItems: [{ description: 'Retainer', quantity: 1, unitPrice: 1000 }] })).state.statusCode).toBe(200);
     expect(await row(id)).toMatchObject({ subtotal: 1000, tax_rate: 14, tax_amount: 140, total_amount: 1140 });
+    expect((await put(c, { id, lineItems: lines(500) })).state.statusCode).toBe(200);
+    expect(await row(id)).toMatchObject({ subtotal: 1000, tax_rate: 15, tax_amount: 150, total_amount: 1150 });
   });
 
   it('an explicit taxRate (including 0) is applied and stored', async () => {
@@ -196,16 +204,13 @@ describe('PUT recurring-invoices: review findings', () => {
     expect(await row(id)).toMatchObject({ subtotal: 1000, tax_rate: 15, tax_amount: 150 });
   });
 
-  it('a 2-decimal rate on a R10 000 line stores a header the run accepts (7.55% = R755.00)', async () => {
-    const { c, customer } = await fixture(true);
-    const id = await template(c, customer, { taxRate: 15, due: true });
+  it('refuses a 2-decimal rate that is neither the standard rate nor 0 (7.55%: migration 1068) and changes nothing', async () => {
+    const { c, customer } = await fixture();
+    const id = await template(c, customer, { taxRate: 15 });
     const res = await put(c, { id, lineItems: [{ description: 'Big', quantity: 1, unitPrice: 10000 }], taxRate: 7.55 });
-    expect(res.state.statusCode, JSON.stringify(res.state.body)).toBe(200);
-    expect(await row(id)).toMatchObject({ tax_rate: 7.55, tax_amount: 755, total_amount: 10755 });
-    const out = dataOf<{ generated: number; errors: string[] }>(await callRoute(recurringRun, tokens[user]!, c, 'POST',
-      { recurring_invoice_id: id }, '/api/accounting/recurring-invoices-run'));
-    expect(out.errors).toEqual([]);
-    expect(out.generated).toBe(1);
+    expect(res.state.statusCode, JSON.stringify(res.state.body)).toBe(400);
+    expect(JSON.stringify(res.state.body)).toMatch(/INVOICE_LINE_VAT_REFUSED/);
+    expect(await row(id)).toMatchObject({ subtotal: 1000, tax_rate: 15, tax_amount: 150 });
   });
 
   it('refuses an End Date before the stored next run date', async () => {

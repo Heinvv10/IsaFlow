@@ -42,6 +42,8 @@ export const AP_AR_GENERIC_IN_FILE: Readonly<Record<string, ReadonlySet<string>>
   'src/modules/accounting/services/ap/supplierInvoiceWorkflowService.ts': new Set(['id']),
   'src/modules/accounting/services/ar/creditNoteDraftCancelService.ts': new Set(['id']),
   'src/modules/accounting/services/ar/creditNoteService.ts': new Set(['id']),
+  // The template row id the edit page reads one template by (GET ?id=).
+  'src/modules/accounting/services/ar/recurringInvoiceService.ts': new Set(['id']),
   'src/modules/accounting/services/core/recurringTransactionInvoices.ts': new Set(['id']),
   // #1900: the source supplier's id and the moved documents' row ids
   'src/modules/accounting/services/core/supplierMergePosted.ts': new Set(['ids', 'sourceId']),

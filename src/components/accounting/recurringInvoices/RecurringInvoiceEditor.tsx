@@ -1,7 +1,8 @@
 /**
  * Edit form for one recurring invoice template (the page supplies AppLayout). The page renders it with
  * key={id}, so every piece of per-template state (form, lines, date-gate refusals, error, submitting) is
- * fresh for each template.
+ * fresh for each template. Lines carry VAT per line (migration 1068): the shared grid, priced at the next
+ * run date, the body from recurringFormVat (a legacy template left unchanged keeps its stored figures).
  */
 
 import { useState, useEffect, useRef } from 'react';
@@ -12,14 +13,13 @@ import {
 } from 'lucide-react';
 import { apiFetch, assertOk, apiErrorMessage } from '@/lib/apiFetch';
 import { log } from '@/lib/logger';
-import {
-  LineItemsSection,
-  type LineItem,
-} from './LineItemsSection';
+import { LineItemsSection } from './LineItemsSection';
 import { DateField } from '@/components/ui';
 import { useDateGate } from '@/hooks/useDateGate';
 import { datePayload, endBeforeNextRefused } from './recurringEditDates';
-import { useRecurringTemplateLoad, newLine } from './useRecurringTemplateLoad';
+import { templateVersion, useRecurringTemplateLoad } from './useRecurringTemplateLoad';
+import { useRecurringVatLines } from './useRecurringVatLines';
+import { changedTotal, keptFigures, templateLineNotes, templateLinesBody } from './recurringFormVat';
 
 interface Customer { id: string; name?: string; company_name?: string }
 
@@ -43,7 +43,13 @@ export function RecurringInvoiceEditor({ id }: { id: string }) {
     mounted.current = true;
     return () => { mounted.current = false; };
   }, []);
-  const { form, setForm, lines, setLines, loading, loaded, loadError, loadedDates } = useRecurringTemplateLoad(id);
+  const { form, setForm, lines, setLines, taxMode, setTaxMode, original, version, loading, loaded, loadError, loadedDates, apply } = useRecurringTemplateLoad(id);
+  // Saved, but the answer could not be read: the page no longer knows the version its next save would be based on.
+  const [savedUnknown, setSavedUnknown] = useState(false);
+  const vat = useRecurringVatLines({ clientId: form.clientId, date: form.nextRunDate, lines, setLines, taxMode, setTaxMode });
+  const built = templateLinesBody(lines, vat.mode, vat.types, form.nextRunDate, { loaded: original.current, defaultUnknown: vat.defaultUnknown });
+  const shown = { loaded: original.current, lines, mode: vat.mode, types: vat.types, date: form.nextRunDate };
+  const kept = keptFigures(shown) ?? changedTotal(shown);
 
   useEffect(() => {
     apiFetch('/api/accounting/customers')
@@ -59,43 +65,43 @@ export function RecurringInvoiceEditor({ id }: { id: string }) {
       });
   }, []);
 
-  const updateLine = (key: string, field: keyof Omit<LineItem, 'key'>, value: string | number) => {
-    setLines(prev => prev.map(l => l.key === key ? { ...l, [field]: value } : l));
-  };
-  const addLine = () => setLines(prev => [...prev, newLine()]);
-  const removeLine = (key: string) => {
-    if (lines.length > 1) setLines(prev => prev.filter(l => l.key !== key));
-  };
-
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!loaded) return;
+    if (!loaded || savedUnknown) return;
     if (dates.blocked) { setError('Fix the date marked in red before saving.'); return; }
     setError(''); if (!form.nextRunDate) { setError('Enter the next run date.'); return; }
     if (endBeforeNextRefused(form, loadedDates.current)) { setError('The end date cannot be before the next run date.'); return; }
-    if (lines.some(l => !l.description)) { setError('All line items must have a description'); return; }
+    if (vat.pending) return;
+    if ('problem' in built) { setError(built.problem); return; }
     setSubmitting(true);
     try {
+      // description is always sent: '' clears it (the server keeps a description only when the key is left out).
       const payload = {
         id,
         templateName: form.templateName,
         frequency: form.frequency,
         ...datePayload(form, loadedDates.current),
-        description: form.description || undefined,
-        lineItems: lines.map(l => ({
-          description: l.description,
-          quantity: l.quantity,
-          unitPrice: l.unitPrice,
-          glAccountId: l.glAccountId || undefined,
-        })),
+        description: form.description,
+        // The version loaded: a save from an older one (someone else saved since) is refused with a 409 shown below.
+        ...(version.current !== undefined ? { version: version.current } : {}),
+        ...built.body,
       };
       const res = await apiFetch('/api/accounting/recurring-invoices', {
         method: 'PUT',
         body: JSON.stringify(payload),
       });
       await assertOk(res, 'Could not save the recurring invoice - try again');
+      const saved = await res.json().catch(() => null) as { data?: { version?: unknown; template?: unknown } } | null;
       if (!mounted.current) return;
-      loadedDates.current = { nextRunDate: form.nextRunDate, endDate: form.endDate };
+      // The save answers with the template as stored: the baseline (lines, mode, figures, version) for a next save from
+      // this page. Without it the page has no baseline: it says so and holds Save; the version the save answered is kept
+      // (when it is a whole number).
+      const stored = saved?.data?.template;
+      if (stored && typeof stored === 'object') apply(stored as Record<string, unknown>);
+      else {
+        version.current = templateVersion(saved?.data?.version);
+        setSavedUnknown(true);
+      }
       try { await router.push('/accounting/recurring-invoices'); } catch (navErr) { log.warn('navigation failed', { error: navErr }, 'recurring-invoices-id'); }
     } catch (err) {
       log.error('Failed to update recurring invoice', { id, error: err }, 'recurring-edit');
@@ -140,7 +146,12 @@ export function RecurringInvoiceEditor({ id }: { id: string }) {
         </div>
       </div>
 
-      <form onSubmit={e => void handleSubmit(e)} className="px-6 py-6 max-w-4xl space-y-6">
+      <form onSubmit={e => void handleSubmit(e)} data-version={version.current ?? ''} className="px-6 py-6 max-w-4xl space-y-6">
+        {savedUnknown && (
+          <div role="status" className="p-3 bg-amber-500/10 border border-amber-500/30 rounded-lg text-amber-400 text-sm">
+            Saved. Reload the page before editing again.
+          </div>
+        )}
         {(error || loadError || customersError) && (
           <div role="alert" className="flex items-center gap-2 p-3 bg-red-500/10 border border-red-500/30 rounded-lg text-red-400 text-sm">
             <AlertCircle className="h-4 w-4 flex-shrink-0" /> {error || loadError || customersError}
@@ -227,15 +238,9 @@ export function RecurringInvoiceEditor({ id }: { id: string }) {
         </div>
 
         {/* Line Items */}
-        <LineItemsSection
-          lines={lines}
-          taxRate={form.taxRate}
-          onTaxRateChange={rate => setForm(f => ({ ...f, taxRate: rate }))}
-          onUpdateLine={updateLine}
-          onAddLine={addLine}
-          onRemoveLine={removeLine}
-          inputCls={inputCls}
-        />
+        <LineItemsSection lines={lines} setLines={setLines} types={vat.types} mode={vat.mode} modeSwitch={vat.modeSwitch}
+          date={form.nextRunDate} customerVat={vat.customerVat} defaultUnknown={vat.defaultUnknown} kept={kept}
+          notes={templateLineNotes(lines, vat.mode, vat.types, original.current)} />
 
         {/* Actions */}
         <div className="flex justify-end gap-3 pb-8">
@@ -247,7 +252,7 @@ export function RecurringInvoiceEditor({ id }: { id: string }) {
           </Link>
           <button
             type="submit"
-            disabled={submitting || !loaded}
+            disabled={submitting || !loaded || vat.pending || savedUnknown}
             className="inline-flex items-center gap-2 px-6 py-2 bg-violet-600 text-white rounded-lg hover:bg-violet-700 transition-colors text-sm font-medium disabled:opacity-50"
           >
             {submitting && <Loader2 className="h-4 w-4 animate-spin" />}

@@ -4,12 +4,14 @@
  */
 
 import { sql } from '@/lib/neon';
+import { UUID_RE } from '@/lib/validation';
 import { fmtDate } from '@/lib/fmtDate';
 import type { DbRow } from '@/lib/neon';
 import { log } from '@/lib/logger';
 import { RecurringInvoiceTemplateError } from './recurringInvoiceTemplate';
 import { RecurringInvoiceLockTimeoutError } from './recurringInvoiceLock';
-import { parseTaxRate, validateCreateDates } from './recurringInvoiceEdit';
+import { validateCreateDates } from './recurringInvoiceEdit';
+import { priceRecurringLines } from './recurringInvoiceLineVat';
 import { assertCustomerInCompany } from '../core/contactDirectoryService';
 import type {
   RecurringInvoice,
@@ -21,6 +23,8 @@ type Row = DbRow;
 export async function getRecurringInvoices(companyId: string, filters?: {
   status?: string;
   clientId?: string;
+  /** One template by id (the edit page's read: never limited to the first page of the list). */
+  id?: string;
   limit?: number;
   offset?: number;
 }): Promise<{ items: RecurringInvoice[]; total: number }> {
@@ -29,6 +33,16 @@ export async function getRecurringInvoices(companyId: string, filters?: {
   let rows: Row[];
   let countRows: Row[];
 
+  if (filters?.id !== undefined) {
+    const id = filters.id;
+    // A value that is not a uuid is no template (not a 22P02 500).
+    rows = UUID_RE.test(id) ? (await sql`
+      SELECT ri.*, c.name AS client_name
+      FROM recurring_invoices ri LEFT JOIN customers c ON c.id = ri.client_id AND c.company_id = ri.company_id
+      WHERE ri.company_id = ${companyId} AND ri.id = ${id}::UUID
+    `) as Row[] : [];
+    return { items: rows.map(mapRow), total: rows.length };
+  }
   if (filters?.clientId) {
     rows = (await sql`
       SELECT ri.*, c.name AS client_name
@@ -75,37 +89,23 @@ export async function createRecurringInvoice(companyId: string,
   // a foreign client_id accepted here becomes a recurring cross-tenant document.
   await assertCustomerInCompany(companyId, input.clientId);
 
-  // Validated like an edit's: tax_rate is NUMERIC(5,2), so a 3-decimal rate would be
-  // stored rounded while this header used the unrounded one.
-  const taxRate = input.taxRate == null ? 15 : parseTaxRate(input.taxRate);
-  // W1 family (P2.1): a template with negative lines re-mints a negative
-  // approved invoice EVERY period.
-  // A line is named by its position, never its description: this message reaches error capture, and a description is customer text.
-  for (const [i, li] of (input.lineItems || []).entries()) {
-    if (!(Number(li.quantity) > 0)) {
-      throw new Error(`Line ${i + 1}: quantity must be positive`);
-    }
-    if (Number(li.unitPrice) < 0) {
-      throw new Error(`Line ${i + 1}: unit price cannot be negative`);
-    }
-  }
-  const subtotal = input.lineItems.reduce(
-    (s, li) => s + li.quantity * li.unitPrice, 0
-  );
-  const taxAmount = Math.round(subtotal * (taxRate / 100) * 100) / 100;
-  const totalAmount = subtotal + taxAmount;
+  // Migration 1068 (recurringInvoiceLineVat): every line typed and priced at the first run date, the invoice contract's
+  // rules (vatType per line, or the legacy taxRate: the standard rate or 0), W1 line checks first. Refused before any write.
+  const priced = await priceRecurringLines(companyId, {
+    clientId: input.clientId, date: dates.nextRunDate, lines: input.lineItems, taxRate: input.taxRate, amountsAre: input.amountsAre, noVat: input.noVat,
+  });
 
   const rows = (await sql`
     INSERT INTO recurring_invoices (
       company_id, template_name, client_id, project_id, frequency, next_run_date,
       end_date, description, line_items, subtotal, tax_rate, tax_amount,
-      total_amount, payment_terms, created_by, content_authors
+      total_amount, amounts_are, payment_terms, created_by, content_authors
     ) VALUES (
       ${companyId}, ${input.templateName}, ${input.clientId}::UUID,
       ${input.projectId || null}, ${input.frequency}, ${dates.nextRunDate},
       ${dates.endDate}, ${input.description || null},
-      ${JSON.stringify(input.lineItems)}::JSONB, ${subtotal}, ${taxRate},
-      ${taxAmount}, ${totalAmount}, ${input.paymentTerms || null}, ${userId},
+      ${JSON.stringify(priced.lineItems)}::JSONB, ${priced.subtotal}, ${priced.taxRate},
+      ${priced.tax}, ${priced.total}, ${priced.amountsAre}, ${input.paymentTerms || null}, ${userId},
       ARRAY[${userId}::UUID]
     ) RETURNING *
   `) as Row[];
@@ -148,6 +148,8 @@ function mapRow(row: Row): RecurringInvoice {
     lineItems: Array.isArray(row.line_items) ? row.line_items as RecurringInvoice['lineItems'] : JSON.parse(typeof row.line_items === 'string' ? row.line_items : '[]'),
     subtotal: Number(row.subtotal),
     taxRate: Number(row.tax_rate),
+    amountsAre: row.amounts_are === 'inclusive' || row.amounts_are === 'exclusive' ? row.amounts_are : null,
+    version: Number(row.version ?? 1),
     taxAmount: Number(row.tax_amount),
     totalAmount: Number(row.total_amount),
     paymentTerms: row.payment_terms ? String(row.payment_terms) : undefined,

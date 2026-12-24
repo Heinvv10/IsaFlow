@@ -74,7 +74,7 @@ describe('recurring-journals: an untouched empty First Run Date', () => {
 describe('recurring-invoices/[id]: a template loaded without a next run date', () => {
   it('is refused at submit with a message, and nothing is saved', async () => {
     route.query = { id: 'ri-1' };
-    respond = (u) => (u.endsWith('recurring-invoices') ? invoiceItem({ nextRunDate: null }) : undefined);
+    respond = (u) => (u.includes('recurring-invoices?id=') ? invoiceItem({ nextRunDate: null }) : undefined);
     render(<RecurringInvoiceEdit />);
     await screen.findByDisplayValue('Fee');
     expect(box('Next Run Date').value).toBe('');
@@ -104,12 +104,15 @@ const endBeforeStart = /end date cannot be before the (first|next) run date/i;
 
 describe('recurring-invoices/new: End Date before the First Run Date', () => {
   const fill = async (): Promise<void> => {
-    respond = (u) => (u.includes('/customers') ? customers : undefined);
+    // The single-customer GET (?id=) is the picked customer's VAT default (useCustomerLookup); the list is the select's.
+    respond = (u) => (u.includes('/customers?id=') ? customers[0] : u.includes('/customers') ? customers : undefined);
     render(<RecurringInvoiceNew />);
     await screen.findByRole('option', { name: 'Acme' });
     change(document.querySelector('select[name="clientId"]')!, 'c1');
-    change(screen.getByPlaceholderText('Description *'), 'Retainer');
-    change(screen.getByLabelText('Line 1 unit price'), '100');
+    change(screen.getByPlaceholderText('Item description'), 'Retainer');
+    change(screen.getByLabelText('Unit price, line 1'), '100');
+    // Save waits while the picked customer's VAT default is read (useCustomerLookup).
+    await waitFor(() => expect((screen.getByRole('button', { name: /Create Recurring Invoice/ }) as HTMLButtonElement).disabled).toBe(false));
   };
 
   it('refuses a First Run Date moved past an existing End Date', async () => {
@@ -139,7 +142,7 @@ describe('recurring-invoices/new: End Date before the First Run Date', () => {
 describe('recurring-invoices/[id]: End Date before the Next Run Date', () => {
   const load = async (): Promise<void> => {
     route.query = { id: 'ri-1' };
-    respond = (u) => (u.endsWith('recurring-invoices') ? invoiceItem({ nextRunDate: '2031-12-01', endDate: '2032-01-01' }) : undefined);
+    respond = (u) => (u.includes('recurring-invoices?id=') ? invoiceItem({ nextRunDate: '2031-12-01', endDate: '2032-01-01' }) : undefined);
     render(<RecurringInvoiceEdit />);
     await screen.findByDisplayValue('Fee');
   };

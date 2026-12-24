@@ -15,7 +15,11 @@ import { assertTxUsable } from '@/lib/als';
 import {
   updateRecurringStatus,
   runRecurringInvoice,
+  RecurringInvoiceNotDueError,
+  RecurringInvoiceTemplateError,
 } from '@/modules/accounting/services/ar/recurringInvoiceService';
+import { RecurringInvoiceNotRunnableError } from '@/modules/accounting/services/ar/recurringInvoiceRun';
+import { InvoiceLineVatRefusal, InvoiceVatNotRegisteredRefusal } from '@/modules/accounting/services/ar/invoiceLineVatTypes';
 import { refuseWithoutApprove } from '@/modules/accounting/services/core/approvePermissionResponse';
 
 async function handler(req: AuthenticatedNextApiRequest, res: NextApiResponse) {
@@ -53,6 +57,12 @@ async function handler(req: AuthenticatedNextApiRequest, res: NextApiResponse) {
     }
   } catch (err) {
     if (respondIfLockTimeout(res, err)) return;
+    // A run refused before any write (the template cannot be minted as stored, or VAT it can no longer charge): its own
+    // words and code, as recurring-invoices-run reports them per item, not "Action failed".
+    if (err instanceof RecurringInvoiceTemplateError || err instanceof RecurringInvoiceNotDueError || err instanceof RecurringInvoiceNotRunnableError
+      || err instanceof InvoiceLineVatRefusal || err instanceof InvoiceVatNotRegisteredRefusal) {
+      return apiResponse.badRequest(res, err.message, { code: err.code });
+    }
     log.error('Recurring invoice action failed', { error: err }, 'accounting-api');
     // A 4xx is COMMITted by withAuth. That is right for a refusal, which writes
     // nothing — but not when the failure poisoned the request transaction, so

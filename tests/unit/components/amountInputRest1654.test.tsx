@@ -22,7 +22,10 @@ import { apiFetch } from '@/lib/apiFetch';
 import { PricingSection, OpeningBalancesSection } from '@/components/accounting/items/ItemFormSections';
 import { AssetFinancialFields } from '@/components/accounting/assets/AssetFinancialFields';
 import { TimeEntryModal, type TimeEntryForm } from '@/components/accounting/time-tracking/TimeEntryModal';
-import { LineItemsSection, type LineItem } from '@/components/accounting/recurringInvoices/LineItemsSection';
+import { LineItemsSection } from '@/components/accounting/recurringInvoices/LineItemsSection';
+import { useRecurringVatLines } from '@/components/accounting/recurringInvoices/useRecurringVatLines';
+import { blankTemplateLine, type TemplateFormLine } from '@/components/accounting/recurringInvoices/recurringFormVat';
+import type { TaxMode } from '@/components/accounting/customer-invoices/taxMode';
 import AdjustmentsPage from '../../../pages/accounting/adjustments/index';
 import WriteOffsPage from '../../../pages/accounting/write-offs/index';
 import VatAdjustmentsPage from '../../../pages/accounting/vat-adjustments/index';
@@ -102,26 +105,28 @@ describe('TimeEntryModal', () => {
 
 describe('recurring invoice LineItemsSection', () => {
   it('unit price and quantity reach the parent as numbers', () => {
-    const updates: Array<[string, number | string]> = [];
+    const seen: TemplateFormLine[][] = [];
     function H() {
-      const [lines, setLines] = useState<LineItem[]>([{ key: 'a', description: '', quantity: 1, unitPrice: 0, glAccountId: '' }]);
-      return <LineItemsSection lines={lines} taxRate={15} onTaxRateChange={() => {}} inputCls="" onAddLine={() => {}} onRemoveLine={() => {}}
-        onUpdateLine={(key, field, val) => { updates.push([field, val]); setLines(p => p.map(l => (l.key === key ? { ...l, [field]: val } : l))); }} />;
+      const [lines, setLines] = useState<TemplateFormLine[]>(() => [blankTemplateLine()]);
+      const [taxMode, setTaxMode] = useState<TaxMode>('exclusive');
+      const vat = useRecurringVatLines({ clientId: '', date: '2026-12-01', lines, setLines, taxMode, setTaxMode });
+      seen.push(lines);
+      return <LineItemsSection lines={lines} setLines={setLines} types={vat.types} mode={vat.mode} modeSwitch={vat.modeSwitch} date="2026-12-01" customerVat={null} defaultUnknown={false} />;
     }
     render(<H />);
-    typeText(screen.getByLabelText('Line 1 unit price'), '5000');
-    expect(v(screen.getByLabelText('Line 1 unit price'))).toBe('5000');
-    expect(updates.at(-1)).toEqual(['unitPrice', 5000]);
-    fireEvent.change(screen.getByLabelText('Line 1 unit price'), { target: { value: '' } });
-    expect(v(screen.getByLabelText('Line 1 unit price'))).toBe('');
-    typeText(screen.getByLabelText('Line 1 quantity'), '2.5');
-    expect(updates.at(-1)).toEqual(['quantity', 2.5]);
+    typeText(screen.getByLabelText('Unit price, line 1'), '5000');
+    expect(v(screen.getByLabelText('Unit price, line 1'))).toBe('5000');
+    expect(seen.at(-1)![0]!.unitPrice).toBe(5000);
+    fireEvent.change(screen.getByLabelText('Unit price, line 1'), { target: { value: '' } });
+    expect(v(screen.getByLabelText('Unit price, line 1'))).toBe('');
+    typeText(screen.getByLabelText('Quantity, line 1'), '2.5');
+    expect(seen.at(-1)![0]!.quantity).toBe(2.5);
     // decimals equal the target column scale (customer_invoice_items: quantity numeric(10,2), unit_price numeric(15,2))
-    fireEvent.change(screen.getByLabelText('Line 1 unit price'), { target: { value: '10.255' } });
-    expect(v(screen.getByLabelText('Line 1 unit price'))).toBe('');
-    typeText(screen.getByLabelText('Line 1 unit price'), '10.25');
-    fireEvent.change(screen.getByLabelText('Line 1 unit price'), { target: { value: '10.255' } });
-    expect(v(screen.getByLabelText('Line 1 unit price'))).toBe('10.25');
+    fireEvent.change(screen.getByLabelText('Unit price, line 1'), { target: { value: '10.255' } });
+    expect(v(screen.getByLabelText('Unit price, line 1'))).toBe('');
+    typeText(screen.getByLabelText('Unit price, line 1'), '10.25');
+    fireEvent.change(screen.getByLabelText('Unit price, line 1'), { target: { value: '10.255' } });
+    expect(v(screen.getByLabelText('Unit price, line 1'))).toBe('10.25');
   });
 });
 

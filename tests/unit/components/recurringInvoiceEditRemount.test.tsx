@@ -41,8 +41,10 @@ beforeEach(() => {
   vi.mocked(apiFetch).mockReset();
   vi.mocked(apiFetch).mockImplementation(async (url: unknown, init?: RequestInit) => {
     if (init?.method === 'PUT') {
-      if (!deferPut) return ok({});
-      return new Promise<Response>(resolve => { putResolvers.push(() => resolve(ok({}))); });
+      // The save answers with the template as stored.
+      const saved = { updated: true, template: row(String((JSON.parse(String(init.body)) as { id: string }).id)) };
+      if (!deferPut) return ok(saved);
+      return new Promise<Response>(resolve => { putResolvers.push(() => resolve(ok(saved))); });
     }
     if (String(url).endsWith('customers')) return customersFail ? boom() : ok([]);
     return ok({ items: [row('ri-A'), row('ri-B')] });

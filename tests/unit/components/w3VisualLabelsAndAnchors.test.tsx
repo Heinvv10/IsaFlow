@@ -1,9 +1,13 @@
 /**
  * Wave 3 PR V follow-ups: a repeating row's controls carry the row number, and the Scan & Fill popover is anchored.
  */
+import { useState } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, render, screen, waitFor } from '@testing-library/react';
-import { LineItemsSection, type LineItem } from '@/components/accounting/recurringInvoices/LineItemsSection';
+import { LineItemsSection } from '@/components/accounting/recurringInvoices/LineItemsSection';
+import { useRecurringVatLines } from '@/components/accounting/recurringInvoices/useRecurringVatLines';
+import { blankTemplateLine, type TemplateFormLine } from '@/components/accounting/recurringInvoices/recurringFormVat';
+import type { TaxMode } from '@/components/accounting/customer-invoices/taxMode';
 import { ScanAndFillButton } from '@/components/accounting/ScanAndFillButton';
 
 vi.mock('@/lib/apiFetch', () => ({
@@ -16,18 +20,21 @@ vi.mock('@/utils/toast', () => ({ notify: vi.fn() }));
 
 afterEach(cleanup);
 
-const line = (key: string): LineItem => ({ key, description: '', quantity: 1, unitPrice: 0, glAccountId: '' });
+function Grid() {
+  const [lines, setLines] = useState<TemplateFormLine[]>(() => [blankTemplateLine(), blankTemplateLine()]);
+  const [taxMode, setTaxMode] = useState<TaxMode>('exclusive');
+  const vat = useRecurringVatLines({ clientId: '', date: '2026-12-01', lines, setLines, taxMode, setTaxMode });
+  return <LineItemsSection lines={lines} setLines={setLines} types={vat.types} mode={vat.mode} modeSwitch={vat.modeSwitch} date="2026-12-01" customerVat={null} defaultUnknown={false} />;
+}
 
 describe('recurring invoice LineItemsSection', () => {
   it('names every control with its row number', () => {
-    render(
-      <LineItemsSection lines={[line('a'), line('b')]} taxRate={15} onTaxRateChange={vi.fn()}
-        onUpdateLine={vi.fn()} onAddLine={vi.fn()} onRemoveLine={vi.fn()} inputCls="" />,
-    );
+    render(<Grid />);
     for (const n of [1, 2]) {
-      expect(screen.getByLabelText(`Line ${n} description`)).toBeTruthy();
-      expect(screen.getByLabelText(`Line ${n} quantity`)).toBeTruthy();
-      expect(screen.getByLabelText(`Line ${n} unit price`)).toBeTruthy();
+      expect(screen.getByLabelText(`Description, line ${n}`)).toBeTruthy();
+      expect(screen.getByLabelText(`Quantity, line ${n}`)).toBeTruthy();
+      expect(screen.getByLabelText(`Unit price, line ${n}`)).toBeTruthy();
+      expect(screen.getByLabelText(`VAT type, line ${n}`)).toBeTruthy();
       expect(screen.getByRole('button', { name: `Remove line ${n}` })).toBeTruthy();
     }
   });

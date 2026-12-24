@@ -17,15 +17,12 @@ import { fmtDate } from '@/lib/fmtDate';
 import { todayInSast } from '@/lib/saDateParser';
 import { advanceDate } from '@/modules/accounting/services/gl/recurringSchedule';
 import type { DbRow } from '@/lib/neon';
-import { log } from '@/lib/logger';
-import { approveCustomerInvoice } from './customerInvoiceApprovalService';
 import { assertAggregateAgrees, deriveTotals, parseLineItems } from './recurringInvoiceTemplate';
 import { lockRecurringTemplate } from './recurringInvoiceLock';
 import { insertWithReservedNumber } from '../core/documentNumberRetry';
-import { evaluateApprovalGate } from '../gl/approvalGate';
-import { raiseUnattendedApproval } from '../gl/approvalUnattended';
-import { stampUpstreamAuthors } from './customerInvoiceUpstreamAuthors';
 import { revenueLineDefaults } from '../gl/dimensions/dimensionDerivation';
+import { recurringRunVat } from './recurringInvoiceRunVat';
+import { finishRun, mintTyped } from './recurringInvoiceMint';
 import { companyTermsFromSetting, dueDateWithDefault } from '../shared/paymentTerms';
 
 type Row = DbRow;
@@ -34,6 +31,15 @@ type Row = DbRow;
 export interface RecurringInvoiceRun {
   invoiceId: string;
   heldForApproval: boolean;
+}
+
+/** Raised when the template is not this company's, or not active: said as it is (recurringRunMessages shows it). */
+export class RecurringInvoiceNotRunnableError extends Error {
+  readonly code = 'RECURRING_INVOICE_NOT_RUNNABLE';
+  constructor(message: string) {
+    super(message);
+    this.name = 'RecurringInvoiceNotRunnableError';
+  }
 }
 
 /** Raised when the template is not yet due; carries the date it next runs. */
@@ -57,6 +63,12 @@ export class RecurringInvoiceNotDueError extends Error {
  */
 let genSeq = 0;
 
+/** The next run's savepoint name: wrapped below a million, so it stays a valid identifier (src/lib/neon's, at most 31). */
+export function nextRunSavepoint(): string {
+  genSeq = (genSeq + 1) % 1_000_000;
+  return `recurring_invoice_gen_${genSeq}`;
+}
+
 /** The invoice a run minted; callers that report a held invoice use runRecurringInvoice. */
 export async function generateInvoiceFromRecurring(companyId: string, id: string, userId: string): Promise<string> {
   return (await runRecurringInvoice(companyId, id, userId)).invoiceId;
@@ -76,8 +88,7 @@ export async function runRecurringInvoice(companyId: string,
   // exist. `assertTxUsable` cannot see this: `txUnusable` is set only when a
   // savepoint's own rollback fails. Covering the lock and the invoice-number
   // read makes the typed "retry in a moment" error mean what it says.
-  const savepoint = `recurring_invoice_gen_${++genSeq}`;
-  return withSavepoint(savepoint, () => runOneTemplate(companyId, id, userId));
+  return withSavepoint(nextRunSavepoint(), () => runOneTemplate(companyId, id, userId));
 }
 
 async function runOneTemplate(companyId: string, id: string, userId: string): Promise<RecurringInvoiceRun> {
@@ -85,8 +96,8 @@ async function runOneTemplate(companyId: string, id: string, userId: string): Pr
   // concurrent runs of one template used to collide only by luck, on the
   // invoice-number unique index.
   const ri = await lockRecurringTemplate(companyId, id);
-  if (!ri) throw new Error('Recurring invoice not found');
-  if (ri.status !== 'active') throw new Error('Recurring invoice is not active');
+  if (!ri) throw new RecurringInvoiceNotRunnableError('Recurring invoice not found');
+  if (ri.status !== 'active') throw new RecurringInvoiceNotRunnableError('Recurring invoice is not active');
 
   // A REPEAT RUN NOW POSTS A REAL JOURNAL, so it has to be refused. Before the
   // canonical approve path was wired in, running the single-template endpoint
@@ -102,6 +113,19 @@ async function runOneTemplate(companyId: string, id: string, userId: string): Pr
   const endDate = ri.end_date ? String(ri.end_date) : null;
   const newStatus = endDate && nextDate > endDate ? 'completed' : 'active';
 
+
+  // The customer's terms, else the company default (migration 960), from the invoice date this run writes. The
+  // template row carries both (recurringInvoiceLock joins them), so there is no query of its own.
+  const invoiceDate = todayInSast(); // the same South African day recurringInvoiceLock's is_due used
+  const dueDate = dueDateWithDefault(
+    invoiceDate, ri.contact_payment_terms == null ? null : Number(ri.contact_payment_terms),
+    ri.contact_payment_terms_type, companyTermsFromSetting(ri.company_default_terms, companyId),
+  );
+  // Migration 1068: a template written since (amounts_are set) mints a per-line-VAT invoice, its lines priced at the
+  // invoice date by the invoice's own pricing and its stored figures checked (recurringInvoiceRunVat). A LEGACY template
+  // takes the arm below, unchanged. Refused before any write.
+  const vat = await recurringRunVat(companyId, id, ri, invoiceDate);
+  if (vat.kind === 'priced') return mintTyped(companyId, id, ri, userId, invoiceDate, vat, { nextDate, newStatus });
 
   // The template's lines ARE the invoice. Minting a header with none of them
   // put a receivable in AR with no detail behind it, so refuse rather than
@@ -126,13 +150,6 @@ async function runOneTemplate(companyId: string, id: string, userId: string): Pr
   // configured width. The helper reserves, and retries past a number some
   // legacy row already holds under its own savepoint — without that, a single
   // such row stalls this template on every future run.
-  // The customer's terms, else the company default (migration 960), from the invoice date this run writes. The
-  // template row carries both (recurringInvoiceLock joins them), so there is no query of its own.
-  const invoiceDate = todayInSast(); // the same South African day recurringInvoiceLock's is_due used
-  const dueDate = dueDateWithDefault(
-    invoiceDate, ri.contact_payment_terms == null ? null : Number(ri.contact_payment_terms),
-    ri.contact_payment_terms_type, companyTermsFromSetting(ri.company_default_terms, companyId),
-  );
   const invoiceId = await insertWithReservedNumber(
     companyId, 'customer_invoice', 'rec_inv_', 'uq_customer_invoices_company_number', async (invoiceNumber) => {
       const inv = (await sql`
@@ -164,31 +181,5 @@ async function runOneTemplate(companyId: string, id: string, userId: string): Pr
     `;
   }
 
-  // Approve through the canonical path so the GL journal (DR AR / CR Revenue /
-  // CR VAT Output) is posted. Inserting 'approved' directly left the invoice in
-  // AR with gl_journal_entry_id NULL — AR and the GL out of agreement by the
-  // invoice total. A failure here propagates and rolls the header back with it,
-  // and the schedule below is advanced only once the invoice really exists.
-  // R-035 PR4: unless an enforced rule governs it — then it stays a draft, the
-  // request is raised as the runner (nothing is raised under Login-as; the
-  // invoice page then still offers Submit), and the schedule advances below.
-  // The template's authors become the invoice's first, so none of them may
-  // approve what their template billed (review F1).
-  await stampUpstreamAuthors(companyId, invoiceId, { kind: 'recurring_invoice', id });
-  const heldForApproval = (await evaluateApprovalGate(companyId, 'customer_invoice', invoiceId)) !== null;
-  if (heldForApproval) {
-    await raiseUnattendedApproval(companyId, 'customer_invoice', invoiceId, userId);
-  } else {
-    await approveCustomerInvoice(companyId, invoiceId, userId);
-  }
-
-  await sql`
-    UPDATE recurring_invoices
-    SET last_run_date = CURRENT_DATE, next_run_date = ${nextDate}::DATE,
-        run_count = run_count + 1, status = ${newStatus}
-    WHERE id = ${id} AND company_id = ${companyId}
-  `;
-
-  log.info('Generated invoice from recurring', { recurringId: id, invoiceId, heldForApproval }, 'accounting');
-  return { invoiceId, heldForApproval };
+  return finishRun(companyId, id, invoiceId, userId, { nextDate, newStatus });
 }

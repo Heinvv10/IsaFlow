@@ -3,20 +3,20 @@
  *
  *  - End Date: a body WITHOUT the key keeps the stored value; the key with
  *    null / '' clears it; a real date sets it; anything else is refused.
- *  - Tax basis: an edit that omits taxRate keeps the template's STORED rate.
- *    It must never fall back to 15 — a 0% template edited without taxRate used
- *    to get 15% tax on its header while tax_rate stayed 0, so the run refused
- *    it ("totals disagree with its lines").
+ *  - Description: a body without the key keeps it; null / '' clears it (as a
+ *    sales order's optional header fields).
+ *  - taxRate scale. The lines' VAT (and what an edit without taxRate keeps) is
+ *    recurringInvoiceLineVat's since migration 1068 (recurringInvoiceLineVat.test.ts).
  */
 import { describe, expect, it } from 'vitest';
 import {
   assertEditDatesConsistent,
-  editTotals,
+  nextPutSavepoint,
+  parseDescriptionEdit,
   parseEndDateEdit,
   parseNextRunDateEdit,
   parseTaxRate,
   RecurringInvoiceEditError,
-  resolveEditTaxRate,
   validateCreateDates,
 } from '@/modules/accounting/services/ar/recurringInvoiceEdit';
 import { RecurringInvoiceLockTimeoutError } from '@/modules/accounting/services/ar/recurringInvoiceLock';
@@ -44,52 +44,25 @@ describe('parseEndDateEdit', () => {
     });
 });
 
-describe('resolveEditTaxRate', () => {
-  it('keeps a stored 0% rate when taxRate is omitted (the 15% default bug)', () => {
-    expect(resolveEditTaxRate(undefined, '0.00')).toBe(0);
-    expect(resolveEditTaxRate(null, 0)).toBe(0);
+describe('parseDescriptionEdit', () => {
+  it('keeps the stored description when the key is absent', () => {
+    expect(parseDescriptionEdit({ id: 'x' })).toEqual({ provided: false, value: null });
   });
-
-  it('keeps a stored non-standard rate when taxRate is omitted', () => {
-    expect(resolveEditTaxRate(undefined, '14.00')).toBe(14);
+  it.each([null, '', '   '])('clears it for %j', (v) => {
+    expect(parseDescriptionEdit({ description: v })).toEqual({ provided: true, value: null });
   });
-
-  it('uses an explicit rate, including an explicit 0', () => {
-    expect(resolveEditTaxRate(0, '15.00')).toBe(0);
-    expect(resolveEditTaxRate(15, '0.00')).toBe(15);
-    expect(resolveEditTaxRate('7.5', '15.00')).toBe(7.5);
+  it('sets text as sent', () => {
+    expect(parseDescriptionEdit({ description: 'Monthly fee' })).toEqual({ provided: true, value: 'Monthly fee' });
   });
-
-  it.each([-1, 100.01, Number.NaN, 'abc', '', true, {}])('refuses a requested rate of %j', (v) => {
-    expect(() => resolveEditTaxRate(v, '15.00')).toThrow(RecurringInvoiceEditError);
-  });
-
-  it('refuses rather than defaulting when no rate was sent and none is stored', () => {
-    expect(() => resolveEditTaxRate(undefined, null)).toThrow(RecurringInvoiceEditError);
-    expect(() => resolveEditTaxRate(undefined, 'n/a')).toThrow(RecurringInvoiceEditError);
-  });
-});
-
-describe('editTotals', () => {
-  const lines = [{ quantity: 2, unitPrice: 500 }, { quantity: 1, unitPrice: 250 }];
-
-  it('adds tax at the given rate', () => {
-    expect(editTotals(lines, 15)).toEqual({ subtotal: 1250, taxAmount: 187.5, totalAmount: 1437.5 });
-  });
-
-  it('adds no tax at 0%', () => {
-    expect(editTotals(lines, 0)).toEqual({ subtotal: 1250, taxAmount: 0, totalAmount: 1250 });
-  });
-
-  it('rounds tax to cents once, as create does', () => {
-    expect(editTotals([{ quantity: 1, unitPrice: 33.33 }], 15).taxAmount).toBe(5);
+  it.each([7, true, {}])('refuses %j', (v) => {
+    expect(() => parseDescriptionEdit({ description: v })).toThrow(RecurringInvoiceEditError);
   });
 });
 
 describe('tax rate scale (tax_rate is NUMERIC(5,2))', () => {
   it.each([7.555, '7.555', 0.001, 14.999, 15.001])('refuses %j: it would round differently in the column', (v) => {
     expect(() => parseTaxRate(v)).toThrow(RecurringInvoiceEditError);
-    expect(() => resolveEditTaxRate(v, '15.00')).toThrow(/2 decimal/);
+    expect(() => parseTaxRate(v)).toThrow(/2 decimal/);
   });
 
   it.each([[7.55, 7.55], ['7.5', 7.5], [14.5, 14.5], [1.15, 1.15], [0.07, 0.07], [100, 100], [0, 0]])(
@@ -199,5 +172,17 @@ describe('RecurringInvoiceLockTimeoutError', () => {
 
   it('keeps the run wording by default', () => {
     expect(new RecurringInvoiceLockTimeoutError('ri-1').message).toMatch(/being run by another request/);
+  });
+});
+
+describe('nextPutSavepoint', () => {
+  it('names are sequenced, valid identifiers, and wrap below a million', () => {
+    const valid = /^[a-zA-Z_][a-zA-Z0-9_]{0,30}$/;
+    const first = nextPutSavepoint();
+    expect(nextPutSavepoint()).not.toBe(first);
+    let last = '';
+    for (let i = 0; i < 1_000_001; i += 1) last = nextPutSavepoint();
+    expect(last).toMatch(valid);
+    expect(Number(last.split('_').pop())).toBeLessThan(1_000_000);
   });
 });

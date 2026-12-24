@@ -226,7 +226,7 @@ function standardOnly(sent: readonly SentQuoteLine[], stored: readonly StoredQuo
  * zero-rated or exempt line and the edit is not a positional resend, so every line with neither `id` nor `vatType`
  * (nor a legacy rate above 0) is asked for one. Named by position, never by description.
  */
-export function unmatchedVatProblem(sent: readonly SentQuoteLine[], m: LineMatches, doc: 'quote' | 'sales order' = 'quote'): string | null {
+export function unmatchedVatProblem(sent: readonly SentQuoteLine[], m: LineMatches, doc: 'quote' | 'sales order' | 'recurring invoice' = 'quote'): string | null {
   if (!m.sensitive || m.positional) return null;
   const i = sent.findIndex((l, k) => !given(l.vatType) && !m.matches[k] && !(given(l.taxRate) && Number(l.taxRate) !== 0));
   if (i < 0) return null;

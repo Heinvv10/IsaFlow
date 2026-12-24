@@ -5,7 +5,7 @@
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-const written = vi.hoisted(() => ({ nextRunDate: null as string | null, template: {} as Record<string, unknown> }));
+const written = vi.hoisted(() => ({ nextRunDate: null as string | null, template: {} as Record<string, unknown>, savepoints: [] as string[] }));
 
 vi.mock('@/lib/neon', () => ({
   sql: vi.fn(async (strings: TemplateStringsArray, ...values: unknown[]) => {
@@ -15,7 +15,7 @@ vi.mock('@/lib/neon', () => ({
     }
     return [{ id: 'inv-1' }];
   }),
-  withSavepoint: async (_name: string, fn: () => Promise<unknown>) => fn(),
+  withSavepoint: async (name: string, fn: () => Promise<unknown>) => { written.savepoints.push(name); return fn(); },
 }));
 vi.mock('@/lib/logger', () => ({ log: { info: vi.fn(), warn: vi.fn(), error: vi.fn() } }));
 vi.mock('@/modules/accounting/services/ar/customerInvoiceApprovalService', () => ({ approveCustomerInvoice: vi.fn() }));
@@ -28,7 +28,7 @@ vi.mock('@/modules/accounting/services/gl/approvalUnattended', () => ({ raiseUna
 vi.mock('@/modules/accounting/services/ar/customerInvoiceUpstreamAuthors', () => ({ stampUpstreamAuthors: vi.fn() }));
 vi.mock('@/modules/accounting/services/gl/dimensions/dimensionDerivation', () => ({ revenueLineDefaults: vi.fn(async () => ({ cc1Id: null })) }));
 
-import { runRecurringInvoice } from '@/modules/accounting/services/ar/recurringInvoiceRun';
+import { nextRunSavepoint, runRecurringInvoice } from '@/modules/accounting/services/ar/recurringInvoiceRun';
 
 function template(nextRunDate: string, frequency: string): Record<string, unknown> {
   return {
@@ -56,5 +56,41 @@ describe('runRecurringInvoice advances next_run_date by calendar month, clamped 
     written.template = template(from, frequency);
     await runRecurringInvoice('co', 't1', 'u1');
     expect(written.nextRunDate).toBe(to);
+  });
+});
+
+describe('nextRunSavepoint', () => {
+  it('names are sequenced, valid identifiers, and wrap below a million', () => {
+    const valid = /^[a-zA-Z_][a-zA-Z0-9_]{0,30}$/;
+    const first = nextRunSavepoint();
+    expect(nextRunSavepoint()).not.toBe(first);
+    let last = '';
+    for (let i = 0; i < 1_000_001; i += 1) last = nextRunSavepoint();
+    expect(last).toMatch(valid);
+    expect(Number(last.split('_').pop())).toBeLessThan(1_000_000);
+  });
+
+  // Advances the sequence until it has just handed out `_n`; bounded, so a changed name format fails here, not by timeout.
+  const windTo = (n: number) => {
+    for (let i = 0; i <= 1_000_000; i += 1) if (nextRunSavepoint() === `recurring_invoice_gen_${n}`) return;
+    expect.fail(`nextRunSavepoint never handed out recurring_invoice_gen_${n}`);
+  };
+  const runOnce = async () => {
+    written.template = template('2026-10-31', 'monthly');
+    written.savepoints = [];
+    await runRecurringInvoice('co', 't1', 'u1');
+    return written.savepoints[0];
+  };
+
+  it('the run opens its savepoint under the next name from nextRunSavepoint', async () => {
+    windTo(41);
+    expect(await runOnce()).toBe('recurring_invoice_gen_42');
+    expect(await runOnce()).toBe('recurring_invoice_gen_43');
+  });
+
+  it('the run\'s savepoint names wrap at a million', async () => {
+    windTo(999_998);
+    expect(await runOnce()).toBe('recurring_invoice_gen_999999');
+    expect(await runOnce()).toBe('recurring_invoice_gen_0');
   });
 });

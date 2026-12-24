@@ -60,7 +60,7 @@ const cases: Case[] = [
     data: (u) => (u.endsWith('purchase-orders/po-1') ? { id: 'po-1', po_number: 'PO-1', status: 'draft', supplier_id: 's1', order_date: '2026-10-01', expected_delivery_date: null, items: [] } : undefined),
     open: async () => { await click(/^edit$/i); }, save: () => click(/save changes/i), ready: () => screen.findByRole('textbox', { name: /^order date/i }) },
   { page: 'recurring-invoices/[id]', query: { id: 'ri-1' }, ui: <RecurringInvoiceEdit />, field: 'Next Run Date',
-    data: (u) => (u.endsWith('recurring-invoices') ? { items: [{ id: 'ri-1', templateName: 'T', clientId: 'c1', frequency: 'monthly', nextRunDate: '2026-11-01', lineItems: [{ description: 'Fee', quantity: 1, unitPrice: 10 }] }] } : undefined),
+    data: (u) => (u.includes('recurring-invoices?id=') ? { items: [{ id: 'ri-1', templateName: 'T', clientId: 'c1', frequency: 'monthly', nextRunDate: '2026-11-01', lineItems: [{ description: 'Fee', quantity: 1, unitPrice: 10 }] }] } : undefined),
     save: () => { fireEvent.submit(document.querySelector('form')!); }, ready: () => screen.findByDisplayValue('Fee') },
   { page: 'document-capture/[docId]', query: { docId: 'doc-1' }, ui: <DocCapture />, field: 'Date',
     data: (u) => (u.includes('document-capture?id=doc-1') ? { id: 'doc-1', status: 'pending', readState: 'done', documentDate: '2026-10-01', extractedData: null, vendorName: 'V' } : undefined),

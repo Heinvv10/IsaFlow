@@ -1,129 +1,41 @@
 /**
- * Recurring Invoice — Line Items section (shared between new and edit pages)
+ * Recurring Invoice — Line Items section (shared between the new and edit pages): the quote and sales-order modals' grid
+ * (vat-lines/VatLineGrid: "Amounts are" above the lines, a VAT type per line, each line's net and the totals with one VAT
+ * row per type below them; labelled cards below md). The page owns the lines, their types and the mode switch
+ * (useRecurringVatLines), so what the grid shows is what the body sends (recurringFormVat) and what the run mints.
  */
-import { Plus, Trash2 } from 'lucide-react';
-import { formatMoney } from '@/lib/money/formatMoney';
-import { AmountInput } from '@/components/ui/AmountInput';
-
-export interface LineItem {
-  key: string;
-  description: string;
-  quantity: number;
-  unitPrice: number;
-  glAccountId: string;
-}
+import { VatLineGrid } from '@/components/accounting/vat-lines/VatLineGrid';
+import type { LineVatTypeOrNone } from '@/components/accounting/customer-invoices/formVat';
+import type { TaxMode } from '@/components/accounting/customer-invoices/taxMode';
+import type { useTaxModeSwitch } from '@/components/accounting/customer-invoices/useTaxModeSwitch';
+import { billedTemplateLine, blankTemplateLine, type keptFigures, type TemplateFormLine } from './recurringFormVat';
 
 interface Props {
-  lines: LineItem[];
-  taxRate: number;
-  onTaxRateChange: (rate: number) => void;
-  onUpdateLine: (key: string, field: keyof Omit<LineItem, 'key'>, value: string | number) => void;
-  onAddLine: () => void;
-  onRemoveLine: (key: string) => void;
-  inputCls: string;
+  lines: TemplateFormLine[];
+  setLines: (update: (lines: TemplateFormLine[]) => TemplateFormLine[]) => void;
+  types: readonly LineVatTypeOrNone[];
+  mode: TaxMode;
+  modeSwitch: ReturnType<typeof useTaxModeSwitch>;
+  date: string;
+  customerVat: string | null;
+  defaultUnknown: boolean;
+  /** On an edit: recurringFormVat.keptFigures (the stored figures shown instead, and the sentence saying so), else changedTotal. */
+  kept?: ReturnType<typeof keptFigures> | { notice: string; figures?: undefined };
+  /** recurringFormVat.templateLineNotes: a sentence under a line, by its key. */
+  notes?: Readonly<Record<string, string>>;
 }
 
-const fmt = (n: number) => formatMoney(n);
-
-export function LineItemsSection({
-  lines, taxRate, onTaxRateChange, onUpdateLine, onAddLine, onRemoveLine, inputCls,
-}: Props) {
-  const subtotal = lines.reduce((s, l) => s + l.quantity * l.unitPrice, 0);
-  const taxAmount = Math.round(subtotal * (taxRate / 100) * 100) / 100;
-  const total = subtotal + taxAmount;
-
+export function LineItemsSection({ lines, setLines, types, mode, modeSwitch, date, customerVat, defaultUnknown, kept, notes }: Props) {
   return (
-    <div className="bg-[var(--ff-bg-secondary)] border border-[var(--ff-border-light)] rounded-lg p-5 space-y-3">
-      <div className="flex items-center justify-between">
-        <h2 className="text-sm font-semibold text-[var(--ff-text-primary)] uppercase tracking-wide">Line Items</h2>
-        <button
-          type="button"
-          onClick={onAddLine}
-          className="inline-flex items-center gap-1.5 text-xs text-violet-400 hover:text-violet-300 transition-colors"
-        >
-          <Plus className="h-3.5 w-3.5" /> Add Line
-        </button>
-      </div>
-
-      <div className="hidden md:grid grid-cols-12 gap-2 text-xs text-[var(--ff-text-secondary)] px-1">
-        <div className="col-span-5">Description</div>
-        <div className="col-span-2">Qty</div>
-        <div className="col-span-2">Unit Price</div>
-        <div className="col-span-2 text-right">Line Total</div>
-        <div className="col-span-1" />
-      </div>
-
-      {lines.map((line, index) => (
-        <div key={line.key} className="grid grid-cols-12 gap-2 items-center">
-          <div className="col-span-5">
-            <input
-              className={inputCls}
-              aria-label={`Line ${index + 1} description`}
-              value={line.description}
-              onChange={e => onUpdateLine(line.key, 'description', e.target.value)}
-              placeholder="Description *"
-              required
-            />
-          </div>
-          <div className="col-span-2">
-            <AmountInput min={0.01}
-              aria-label={`Line ${index + 1} quantity`}
-              className={inputCls}
-              value={line.quantity}
-              onValueChange={(n) => onUpdateLine(line.key, 'quantity', n)}
-              required
-            />
-          </div>
-          <div className="col-span-2">
-            <AmountInput min={0}
-              aria-label={`Line ${index + 1} unit price`}
-              className={inputCls}
-              value={line.unitPrice}
-              onValueChange={(n) => onUpdateLine(line.key, 'unitPrice', n)}
-              required
-            />
-          </div>
-          <div className="col-span-2 text-right text-sm text-[var(--ff-text-primary)] pr-1">
-            {fmt(line.quantity * line.unitPrice)}
-          </div>
-          <div className="col-span-1 flex justify-end">
-            <button
-              type="button"
-              aria-label={`Remove line ${index + 1}`}
-              onClick={() => onRemoveLine(line.key)}
-              disabled={lines.length === 1}
-              className="p-1 text-red-400 hover:text-red-300 disabled:opacity-30 transition-colors"
-            >
-              <Trash2 className="h-4 w-4" />
-            </button>
-          </div>
-        </div>
-      ))}
-
-      {/* Totals */}
-      <div className="border-t border-[var(--ff-border-light)] pt-3 space-y-1 text-sm">
-        <div className="flex justify-between text-[var(--ff-text-secondary)]">
-          <span>Subtotal</span><span>{fmt(subtotal)}</span>
-        </div>
-        <div className="flex justify-between items-center text-[var(--ff-text-secondary)]">
-          <div className="flex items-center gap-2">
-            <span>VAT</span>
-            <select
-              aria-label="VAT rate"
-              className="text-xs px-2 py-0.5 bg-[var(--ff-bg-primary)] border border-[var(--ff-border-light)] rounded text-[var(--ff-text-secondary)]"
-              value={taxRate}
-              onChange={e => onTaxRateChange(Number(e.target.value))}
-            >
-              <option value={0}>0%</option>
-              <option value={15}>15%</option>
-            </select>
-          </div>
-          <span>{fmt(taxAmount)}</span>
-        </div>
-        <div className="flex justify-between font-semibold text-[var(--ff-text-primary)] text-base pt-1">
-          <span>Total</span><span>{fmt(total)}</span>
-        </div>
-      </div>
+    <div className="space-y-2 min-w-0">
+      <VatLineGrid lines={lines} setLines={setLines} blank={blankTemplateLine} types={types} mode={mode} modeSwitch={modeSwitch}
+        date={date} customerVat={customerVat} label="Recurring invoice line items" storedTotals={kept?.figures}
+        billed={lines.map(billedTemplateLine)} lineNotes={notes} />
+      {defaultUnknown && mode !== 'none' && (
+        <p role="status" className="text-xs text-amber-700 dark:text-amber-300">The customer&apos;s VAT default could not be read: pick a VAT type for each new line before saving.</p>
+      )}
+      <p role="status" className="text-xs text-amber-700 dark:text-amber-300 empty:hidden">{kept?.notice}</p>
+      <p className="text-xs text-ink-muted">Each invoice the template mints is priced at the VAT rate on its own date.</p>
     </div>
   );
 }

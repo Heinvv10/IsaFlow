@@ -178,12 +178,19 @@ export interface WriteOffCreateInput {
 export type RecurringInvoiceFrequency = 'weekly' | 'monthly' | 'quarterly' | 'annually';
 export type RecurringInvoiceStatus = 'active' | 'paused' | 'completed' | 'cancelled';
 
+/**
+ * A template line. Migration 1068: a TYPED line (a template whose amountsAre is set) also carries its VAT type, its NET
+ * amount, its VAT and its type's rate as priced when saved (recurringInvoiceLineVat); an untyped one carries none.
+ */
 export interface RecurringInvoiceLineItem {
   description: string;
   quantity: number;
   unitPrice: number;
   taxRate?: number;
   glAccountId?: string;
+  vatType?: string;
+  amount?: number;
+  taxAmount?: number;
 }
 
 export interface RecurringInvoice {
@@ -200,7 +207,12 @@ export interface RecurringInvoice {
   description?: string;
   lineItems: RecurringInvoiceLineItem[];
   subtotal: number;
+  /** The highest line rate (a legacy template: its one rate). */
   taxRate: number;
+  /** Migration 1068: how the lines' unit prices were entered; null on a legacy template (one header rate). */
+  amountsAre: 'exclusive' | 'inclusive' | null;
+  /** Migration 1068: bumped by every edit; the edit page sends it back (recurringInvoiceEditBasis). */
+  version: number;
   taxAmount: number;
   totalAmount: number;
   paymentTerms?: string;
@@ -219,8 +231,13 @@ export interface RecurringInvoiceCreateInput {
   nextRunDate: string;
   endDate?: string;
   description?: string;
-  lineItems: RecurringInvoiceLineItem[];
+  /** Per line `vatType` (standard | zero_rated | exempt), or the legacy header `taxRate` (the standard rate or 0), never both. */
+  lineItems: (Pick<RecurringInvoiceLineItem, 'description' | 'quantity' | 'unitPrice' | 'vatType' | 'glAccountId'> & { lineNo?: number })[];
   taxRate?: number;
+  /** 'exclusive' (default) | 'inclusive'. */
+  amountsAre?: unknown;
+  /** The form priced it with no VAT (it read the company as not registered): refused if the company is registered now. */
+  noVat?: unknown;
   paymentTerms?: string;
 }
 

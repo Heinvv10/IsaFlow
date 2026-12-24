@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { datePayload, endBeforeNextRefused, editLines, rawLineItems } from '@/components/accounting/recurringInvoices/recurringEditDates';
+import { datePayload, endBeforeNextRefused } from '@/components/accounting/recurringInvoices/recurringEditDates';
+import { templateFormLines } from '@/components/accounting/recurringInvoices/recurringFormVat';
 
 const loaded = { nextRunDate: '2026-11-01', endDate: '2026-12-31' };
 
@@ -44,19 +45,18 @@ describe('endBeforeNextRefused', () => {
   });
 });
 
-describe('rawLineItems / editLines', () => {
+describe('templateFormLines (the stored lines, either casing)', () => {
+  const shape = (found: Record<string, unknown>) => templateFormLines(found).map(({ key: _k, ...l }) => l);
   it('reads camelCase lineItems', () => {
-    const found = { lineItems: [{ description: 'A', quantity: 2, unitPrice: 5, glAccountId: 'g1' }] };
-    expect(rawLineItems(found)).toHaveLength(1);
-    expect(editLines(found)).toEqual([{ key: '0', description: 'A', quantity: 2, unitPrice: 5, glAccountId: 'g1' }]);
+    expect(shape({ amountsAre: null, taxRate: 15, lineItems: [{ description: 'A', quantity: 2, unitPrice: 5, glAccountId: 'g1' }] }))
+      .toEqual([{ description: 'A', quantity: 2, unitPrice: 5, glAccountId: 'g1', stored: true, vatType: 'standard', legacyType: 'standard' }]);
   });
   it('falls back to snake_case line_items', () => {
-    const found = { line_items: [{ description: 'B', unit_price: 7, gl_account_id: 'g2' }] };
-    expect(editLines(found)).toEqual([{ key: '0', description: 'B', quantity: 1, unitPrice: 7, glAccountId: 'g2' }]);
+    expect(shape({ tax_rate: 0, line_items: [{ description: 'B', unit_price: 7, gl_account_id: 'g2' }] }))
+      .toEqual([{ description: 'B', quantity: 1, unitPrice: 7, glAccountId: 'g2', stored: true, vatType: 'zero_rated', legacyType: 'zero_rated' }]);
   });
   it('returns [] when neither is present or not an array', () => {
-    expect(rawLineItems({})).toEqual([]);
-    expect(editLines({})).toEqual([]);
-    expect(editLines({ lineItems: 'x', line_items: null })).toEqual([]);
+    expect(templateFormLines({})).toEqual([]);
+    expect(templateFormLines({ lineItems: 'x', line_items: null })).toEqual([]);
   });
 });

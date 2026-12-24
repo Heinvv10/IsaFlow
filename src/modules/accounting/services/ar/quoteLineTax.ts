@@ -120,8 +120,11 @@ export async function quoteEditItemLines<L extends { description: string; quanti
 }
 
 const given = (v: unknown): boolean => v !== undefined && v !== null;
-/** The document priced, as its refusals name it: a quote, or a sales order (salesOrderLineVat prices its lines here). */
-export type PricedDocument = 'quote' | 'sales order';
+/**
+ * The document priced, as its refusals name it: a quote, a sales order (salesOrderLineVat prices its lines here) or a
+ * recurring invoice template (recurringInvoiceLineVat).
+ */
+export type PricedDocument = 'quote' | 'sales order' | 'recurring invoice';
 type QuoteVatParties = Awaited<ReturnType<typeof invoiceVatParties>>;
 
 /** Each line's type (or untyped for a non-vendor): the invoice contract, the legacy per-line rate read as a header rate. */
@@ -159,6 +162,8 @@ export async function priceQuoteLines(companyId: string, args: {
   sent?: readonly QuoteVatLineIn[];
   /** Default 'quote'. */
   document?: PricedDocument;
+  /** The VAT registration and customer VAT status, when the caller has read them already: read once per save, not again here. */
+  parties?: QuoteVatParties;
 }): Promise<PricedQuote> {
   const doc = args.document ?? 'quote';
   const amountsAre = quoteAmountsAre(args.amountsAre);
@@ -177,7 +182,7 @@ export async function priceQuoteLines(companyId: string, args: {
       refs: lineRefs(args.lines, sent, matches),
     };
   }
-  const parties = await invoiceVatParties(companyId, args.clientId);
+  const parties = args.parties ?? await invoiceVatParties(companyId, args.clientId);
   // A line whose saved type cannot be read (quoteEditLines: a zero-rated / exempt quote edited other than in place):
   // asked, not guessed. Not for a company not registered for VAT: its lines carry no type at all.
   const unread = parties.registered && matched ? unmatchedVatProblem(sent, matched, doc) : null;

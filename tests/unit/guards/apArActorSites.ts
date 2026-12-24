@@ -118,12 +118,12 @@ export const AP_AR_SITES: Readonly<Record<string, Readonly<Record<number, string
   "src/modules/accounting/services/ar/portalChatbotService.ts": {
     177: "/\\b(?:company_id|customer_id|client_id|invoice_id|supplier_id|deleted_at|amount_paid|total_amount|portal_token|created_by)\\b/i,",
   },
-  "src/modules/accounting/services/ar/recurringInvoiceRun.ts": {
-    142: "status, notes, created_by",
+  "src/modules/accounting/services/ar/recurringInvoiceMint.ts": {
+    45: "status, notes, created_by",
   },
   "src/modules/accounting/services/ar/recurringInvoiceService.ts": {
-    102: "total_amount, payment_terms, created_by, content_authors",
-    154: "createdBy: String(row.created_by),",
+    102: "total_amount, amounts_are, payment_terms, created_by, content_authors",
+    156: "createdBy: String(row.created_by),",
   },
   "src/modules/accounting/services/ar/writeOffService.ts": {
     104: "company_id, client_id, invoice_id, amount, reason, write_off_date, created_by",

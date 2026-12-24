@@ -58,6 +58,7 @@ describe('customer-invoice writers', () => {
     'pages/api/accounting/time-entries-invoice.ts', // billing time entries
     'src/modules/accounting/services/ar/customerInvoiceCreateService.ts', // the create route and MCP create_draft_invoice
     'src/modules/accounting/services/ar/quoteConvertService.ts', // quote → invoice
+    'src/modules/accounting/services/ar/recurringInvoiceMint.ts', // a typed template's (1068); then gated or held (unattended)
     'src/modules/accounting/services/ar/recurringInvoiceRun.ts', // then gated or held (unattended)
     'src/modules/accounting/services/ar/salesOrderWorkflowService.ts', // sales order → invoice
     'src/modules/accounting/services/core/recurringTransactionInvoices.ts', // then gated or held (unattended)
@@ -97,7 +98,7 @@ describe('customer-invoice writers', () => {
       'src/lib/mcp/tools/writeBulkFinalizeInvoices.ts', // bulk: pre-read skip + racedReason approval_required
       'src/lib/mcp/tools/writeInvoices.ts', // finalize_invoice: pre-read refusal (Q6)
       'src/modules/accounting/services/ar/customerInvoiceApprovalService.ts', // the definition: assertApprovalCleared under the lock
-      'src/modules/accounting/services/ar/recurringInvoiceRun.ts', // only when the gate clears; else held
+      'src/modules/accounting/services/ar/recurringInvoiceMint.ts', // the run (both arms): only when the gate clears; else held
       'src/modules/accounting/services/core/recurringTransactionInvoices.ts', // autoPost: only when the gate clears; else held
     ]);
     expect(text('src/modules/accounting/services/ar/customerInvoiceApprovalService.ts'))
