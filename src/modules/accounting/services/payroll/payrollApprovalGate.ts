@@ -47,6 +47,7 @@ import type { DbRow } from '@/lib/neon';
 import { approvalStatusRefusal } from './payrollApprovalRefusal';
 import { datedForReplacement } from './payrollReplacementDating';
 import { comparableLines, foldNetPayBank, predatesTagging, sameFigures, type PostedFigureLine } from './payrollLabourComparison';
+import { openHeldDayAdvisories } from './externalHours/externalHoursHeldDays';
 import { netPayReplacementAdvisories, netPayTargetChangeNote, unresolvedNetPayBlocker } from './payrollNetPayTargetChange';
 import { readJournalChain, runRecalculatedSince } from './payrollJournalChain';
 import { judgeRunDirectives, unpaidLeaverDirectiveNotes } from './payrollRunDirectiveClaim';
@@ -197,6 +198,7 @@ export async function judgePayrollApproval(companyId: string, runId: string): Pr
     ...dated,
     advisories: [
       ...dated.advisories, ...await unpaidLeaverDirectiveNotes(companyId, runId), ...yearToDate.advisories,
+      ...await openHeldDayAdvisories(companyId, runId), // #1662: named, never blocking
       ...(replaces && read ? netPayReplacementAdvisories(dated.lines, read.current, replaces) : []),
     ],
   };

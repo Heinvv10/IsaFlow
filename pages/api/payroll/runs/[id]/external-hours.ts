@@ -6,8 +6,8 @@
  * POST { workerRef, employeeNumber, confirmed?, reason? } — link again a held FibreFlow worker whose stored link is gone
  * (externalHoursRelink). `linked: false` asks for the confirmation and reason: no ID or passport number could be compared.
  *
- * POST { resolve: { lockId, employeeId, workDate, hourType, action } } — mark a day held at a month end entered or dismissed
- * (externalHoursMonthEnd). Writes no pay.
+ * POST { day: { lockId, employeeId, workDate, hourType, action: 'add' | 'dismiss' | 'restore', reason? } } — a day held at a
+ * month end (externalHoursDayActions): 'add' writes it on this run, 'dismiss' needs a reason, 'restore' undoes a dismissal.
  */
 import type { NextApiResponse } from 'next';
 import { withErrorHandler } from '@/lib/api-error-handler';
@@ -18,18 +18,21 @@ import { respondIfLockTimeout } from '@/lib/apiDocumentLock';
 import { withPayrollModule } from '@/lib/auth/withPayrollModule';
 import { withPayrollDetailAccess } from '@/lib/auth/withPayrollDetailAccess';
 import { heldWorkersForRun } from '@/modules/accounting/services/payroll/externalHours/externalHoursHeld';
-import { resolveHeldDay, type Resolution } from '@/modules/accounting/services/payroll/externalHours/externalHoursMonthEnd';
+import { addHeldDay, dismissHeldDay, restoreHeldDay } from '@/modules/accounting/services/payroll/externalHours/externalHoursDayActions';
+import type { HeldDayRef } from '@/modules/accounting/services/payroll/externalHours/externalHoursHeldDays';
 import { ExternalLinkRefused, linkAgain } from '@/modules/accounting/services/payroll/externalHours/externalHoursRelink';
 import { PayrollRunInputRefusedError } from '@/modules/accounting/services/payroll/payrollRunInputRefused';
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
-function isResolution(v: unknown): v is Resolution {
+type DayAction = HeldDayRef & { action: 'add' | 'dismiss' | 'restore'; reason?: string };
+
+function isDayAction(v: unknown): v is DayAction {
   if (typeof v !== 'object' || v === null) return false;
   const r = v as Record<string, unknown>;
   return typeof r.lockId === 'string' && /^[A-Za-z0-9:._-]{1,100}$/.test(r.lockId) && typeof r.employeeId === 'string' && UUID_RE.test(r.employeeId)
     && typeof r.workDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(r.workDate) && typeof r.hourType === 'string' && /^[a-z_]{1,30}$/.test(r.hourType)
-    && (r.action === 'entered' || r.action === 'dismissed');
+    && (r.action === 'add' || r.action === 'dismiss' || r.action === 'restore') && (r.reason === undefined || typeof r.reason === 'string');
 }
 
 async function handler(req: AuthenticatedNextApiRequest, res: NextApiResponse): Promise<void> {
@@ -41,13 +44,18 @@ async function handler(req: AuthenticatedNextApiRequest, res: NextApiResponse): 
   if (!hours) return apiResponse.notFound(res, 'PayrollRun', id);
   if (req.method === 'GET') return apiResponse.success(res, hours);
 
-  const { resolve } = (req.body ?? {}) as Record<string, unknown>;
-  if (resolve !== undefined) {
-    if (!isResolution(resolve)) return apiResponse.badRequest(res, 'resolve needs lockId, employeeId, workDate, hourType and action (entered or dismissed)');
+  const { day } = (req.body ?? {}) as Record<string, unknown>;
+  if (day !== undefined) {
+    if (!isDayAction(day)) return apiResponse.badRequest(res, 'day needs lockId, employeeId, workDate, hourType and action (add, dismiss or restore)');
+    const actor = { userId: req.user.id, userEmail: req.user.email, channel: 'rest' } as const;
+    const ref = { lockId: day.lockId, employeeId: day.employeeId, workDate: day.workDate, hourType: day.hourType };
     try {
-      await resolveHeldDay(companyId, id, resolve, req.user.id);
-      return apiResponse.success(res, { resolved: true });
+      if (day.action === 'add') await addHeldDay(companyId, id, ref, actor);
+      else if (day.action === 'dismiss') await dismissHeldDay(companyId, id, ref, day.reason ?? '', actor);
+      else await restoreHeldDay(companyId, id, ref, actor);
+      return apiResponse.success(res, { done: true });
     } catch (err) {
+      if (respondIfLockTimeout(res, err)) return;
       if (!(err instanceof PayrollRunInputRefusedError)) throw err;
       if (err.status === 404) return apiResponse.notFound(res, 'PayrollRun', id);
       return err.status === 409 ? apiResponse.conflict(res, err.message) : apiResponse.badRequest(res, err.message);

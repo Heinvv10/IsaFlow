@@ -68,7 +68,9 @@ export async function overlappingLocks(companyId: string, lockId: string, period
 }
 
 /**
- * The contributions of the LATEST version of every lock: together they are what FibreFlow has on the run's cells.
+ * The contributions of the LATEST version of every lock, plus the held days payroll added from the banner: together they are
+ * what FibreFlow has on the run's cells. An added day stands under its own lock id (`+` is in no real one), so a later
+ * version of its lock neither expects it as its own nor takes it off.
  * Restricted to `employeeIds` plus every employee `lockId` itself holds a cell for (so a worker dropped from a re-lock is
  * found), with every lock's contributions for those employees (the `others` of a cell).
  */
@@ -78,14 +80,24 @@ export async function latestContributions(companyId: string, lockId: string, emp
       SELECT DISTINCT ON (external_lock_id) id, external_lock_id FROM payroll_external_hours_pushes
        WHERE company_id = ${companyId}::uuid AND source = ${EXTERNAL_HOURS_SOURCE}
        ORDER BY external_lock_id, version DESC
+    ), wanted AS (
+      SELECT unnest(${employeeIds}::uuid[]) AS employee_id
+      UNION
+      SELECT m.employee_id FROM payroll_external_hours_contributions m JOIN latest ml ON ml.id = m.push_id
+       WHERE m.company_id = ${companyId}::uuid AND ml.external_lock_id = ${lockId}
     )
     SELECT l.external_lock_id, c.employee_id::text AS employee_id, c.pay_frequency, c.period_start, c.period_end,
            c.run_id::text AS run_id, c.kind, round(c.quantity * 100)::int AS hundredths, c.days
       FROM payroll_external_hours_contributions c JOIN latest l ON l.id = c.push_id
-     WHERE c.company_id = ${companyId}::uuid
-       AND (c.employee_id = ANY(${employeeIds}::uuid[])
-            OR c.employee_id IN (SELECT m.employee_id FROM payroll_external_hours_contributions m JOIN latest ml ON ml.id = m.push_id
-                                  WHERE m.company_id = ${companyId}::uuid AND ml.external_lock_id = ${lockId}))
+     WHERE c.company_id = ${companyId}::uuid AND c.employee_id IN (SELECT employee_id FROM wanted)
+    UNION ALL
+    SELECT '+' || r.external_lock_id, r.employee_id::text, r.pay_frequency, r.period_start, r.period_end,
+           r.run_id::text, r.kind, round(r.quantity * 100)::int,
+           CASE WHEN r.kind LIKE 'overtime%' THEN jsonb_build_object(to_char(r.work_date, 'YYYY-MM-DD'), round(r.quantity * 100)::int)
+                ELSE '{}'::jsonb END
+      FROM payroll_external_hours_resolutions r
+     WHERE r.company_id = ${companyId}::uuid AND r.source = ${EXTERNAL_HOURS_SOURCE} AND r.action = 'added'
+       AND r.employee_id IN (SELECT employee_id FROM wanted)
   `) as DbRow[];
   return rows.map((r) => ({
     lockId: String(r.external_lock_id), employeeId: String(r.employee_id), payFrequency: String(r.pay_frequency),

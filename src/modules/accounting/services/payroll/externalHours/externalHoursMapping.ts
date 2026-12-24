@@ -115,7 +115,7 @@ export function mapWorker(
     if (!kind) continue;
     const monthEnd = monthEndOf(l.workDate);
     if (monthEnd) {
-      heldLines.push({ workDate: l.workDate, hourType: l.hourType, hours: l.hours, reason: monthEnd, monthEnd: true });
+      heldLines.push({ workDate: l.workDate, hourType: l.hourType, hours: l.hours, reason: monthEnd, monthEnd: true, kind });
       continue;
     }
     if (l.assumedSchedule && restsOnSchedule(l, terms)) onCompanySchedule += 1;

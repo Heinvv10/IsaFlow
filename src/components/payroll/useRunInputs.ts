@@ -233,5 +233,11 @@ export function useRunInputs(runId: string, active: boolean, onRun: (run: RunDet
     return null;
   }, [drained]);
 
-  return { inputs, loadError, saves, resets, commit, commitHours, commitUnits, commitHoliday, refuse, forgetRefused, drained, settled };
+  /** Something else wrote the run (a held FibreFlow day was added): read it again, after the grid's own writes. */
+  const refresh = useCallback(async () => {
+    await drained();
+    await reload(true);
+  }, [drained, reload]);
+
+  return { inputs, loadError, saves, resets, commit, commitHours, commitUnits, commitHoliday, refuse, forgetRefused, drained, settled, refresh };
 }

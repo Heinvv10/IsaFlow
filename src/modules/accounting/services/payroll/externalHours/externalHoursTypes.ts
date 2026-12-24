@@ -78,8 +78,12 @@ export interface HeldLine {
   reason: string;
   /** Kept for a holiday worked on a fixed salary, to work out the proposal (externalHoursProposal). */
   ordinaryDay?: OrdinaryDay;
-  /** Held because its month has no open run while the week's other month has (externalHoursMonthEnd): kept until resolved. */
+  /** Held because its month has no open run while the week's other month has (externalHoursMonthEnd): kept until added or dismissed. */
   monthEnd?: true;
+  /** What adding a month-end day writes, as the push would have. */
+  kind?: ContributionKind;
+  /** Banner only: hours of this day already added to a run, where FibreFlow now sends other hours for it. */
+  addedHours?: number;
 }
 
 export interface WorkerResult {

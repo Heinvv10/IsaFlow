@@ -147,36 +147,69 @@ describe('ExternalHoursBanner', () => {
   });
 });
 
-/** A day held at a month end stays until payroll marks it (B4). */
+/** A day held at a month end stays until payroll adds it to a run or dismisses it (B4). */
 describe('a day held at a month end', () => {
   const day = { workDate: '2027-01-02', hourType: 'overtime', hours: 2, reason: 'No monthly pay run for January 2027 is open yet.', monthEnd: true };
   const held = { ...worker('ff-3', 'Lerato N', 'E020', ''), employeeId: 'e-9', reason: null, lines: [day] };
+  const who = 'Lerato N, 02 Jan 2027';
+  const ref = { lockId: held.lockId, employeeId: 'e-9', workDate: '2027-01-02', hourType: 'overtime' };
+  const sent = () => { const [url, init] = fetchMock.mock.calls[1]!; return [url, init.method, JSON.parse(init.body as string)]; };
+  const once = (first: unknown) => fetchMock.mockResolvedValueOnce(json(first)).mockResolvedValueOnce(json({ done: true })).mockResolvedValue(json({ held: [] }));
 
-  it.each([['Mark entered', 'entered'], ['Dismiss', 'dismissed']])('"%s" records it and reads the banner again', async (label, action) => {
-    fetchMock.mockResolvedValueOnce(json({ held: [held] })).mockResolvedValueOnce(json({ resolved: true })).mockResolvedValue(json({ held: [] }));
-    render(<ExternalHoursBanner runId="r1" />);
-    fireEvent.click(await screen.findByRole('button', { name: `${label}: Lerato N, 02 Jan 2027` }));
+  it('"Add to this run" writes that day, reads the banner again and says the run changed', async () => {
+    once({ held: [held] });
+    const onAdded = vi.fn();
+    render(<ExternalHoursBanner runId="r1" onAdded={onAdded} />);
+    fireEvent.click(await screen.findByRole('button', { name: `Add to this run: ${who}` }));
     await waitFor(() => expect(screen.queryByText(/Lerato N/)).toBeNull());
-    const [url, init] = fetchMock.mock.calls[1]!;
-    expect([url, init.method]).toEqual(['/api/payroll/runs/r1/external-hours', 'POST']);
-    expect(JSON.parse(init.body as string)).toEqual({ resolve: {
-      lockId: held.lockId, employeeId: 'e-9', workDate: '2027-01-02', hourType: 'overtime', action,
-    } });
+    expect(sent()).toEqual(['/api/payroll/runs/r1/external-hours', 'POST', { day: { ...ref, action: 'add' } }]);
+    expect(onAdded).toHaveBeenCalledTimes(1);
   });
 
-  it('keeps the day and says why when recording it is refused', async () => {
-    fetchMock.mockResolvedValueOnce(json({ held: [held] })).mockResolvedValue(json('This run is approved.', 409));
+  it('"Dismiss" asks why before anything is sent', async () => {
+    once({ held: [held] });
     render(<ExternalHoursBanner runId="r1" />);
-    fireEvent.click(await screen.findByRole('button', { name: /^Mark entered/ }));
+    fireEvent.click(await screen.findByRole('button', { name: `Dismiss: ${who}` }));
+    const confirm = screen.getByRole('button', { name: 'Confirm dismissal' }) as HTMLButtonElement;
+    expect(confirm.disabled).toBe(true);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    fireEvent.change(screen.getByRole('textbox', { name: `Reason for dismissing: ${who}` }), { target: { value: ' paid in cash ' } });
+    fireEvent.click(confirm);
+    await waitFor(() => expect(screen.queryByText(/Lerato N/)).toBeNull());
+    expect(sent()[2]).toEqual({ day: { ...ref, action: 'dismiss', reason: 'paid in cash' } });
+  });
+
+  it('lists a dismissed day with its reason and undoes it', async () => {
+    once({ held: [], dismissed: [{ ...ref, workerName: 'Lerato N', hours: 2, reason: 'paid in cash' }] });
+    render(<ExternalHoursBanner runId="r1" />);
+    expect(await screen.findByText(/Dismissed: Lerato N, 02 Jan 2027, 2\.00 hours of overtime\. paid in cash/)).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: `Undo dismissal: ${who}` }));
+    await waitFor(() => expect(screen.queryByText(/Lerato N/)).toBeNull());
+    expect(sent()[2]).toEqual({ day: { ...ref, action: 'restore' } });
+  });
+
+  it('keeps the day and shows why when adding it is refused', async () => {
+    fetchMock.mockResolvedValueOnce(json({ held: [held] })).mockResolvedValue(json('Not added: changed by hand.', 409));
+    const onAdded = vi.fn();
+    render(<ExternalHoursBanner runId="r1" onAdded={onAdded} />);
+    fireEvent.click(await screen.findByRole('button', { name: /^Add to this run/ }));
     expect(await screen.findByRole('alert')).toBeTruthy();
     expect(screen.getByText(/Lerato N/)).toBeTruthy();
+    expect(onAdded).not.toHaveBeenCalled();
+  });
+
+  it('offers no second add for a day already added at other hours', async () => {
+    fetchMock.mockResolvedValue(json({ held: [{ ...held, lines: [{ ...day, addedHours: 1 }] }] }));
+    render(<ExternalHoursBanner runId="r1" />);
+    expect(await screen.findByText(/1\.00 hours of this day were already added/)).toBeTruthy();
+    expect(screen.queryByRole('button', { name: /^Add to this run/ })).toBeNull();
+    expect(screen.getByRole('button', { name: `Dismiss: ${who}` })).toBeTruthy();
   });
 
   it('gives no buttons to a line held for any other reason', async () => {
     fetchMock.mockResolvedValue(json({ held: [{ ...held, lines: [{ ...day, monthEnd: undefined }] }] }));
     render(<ExternalHoursBanner runId="r1" />);
     await screen.findByText(/Lerato N/);
-    expect(screen.queryByRole('button', { name: /Dismiss/ })).toBeNull();
+    expect(screen.queryByRole('button', { name: /Dismiss|Add to/ })).toBeNull();
   });
 });
-

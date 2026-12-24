@@ -132,6 +132,12 @@ describe('overtime priced on the basic of the days worked', () => {
       .rejects.toThrow(/Overtime for Thandi Mokoena on 20 .*cannot be priced: Basic Salary is not in force on 20 /);
   });
 
+  it('an earlier month\'s day in a month whose basic changes is refused: no part is picked for payroll', async () => {
+    salary([basic('2020-01-01', '2026-12-14'), basic('2026-12-15', null, 25000)]);
+    await expect(priceOvertime('c1', person(), december, { quantity: 2, multiplier: 1.5, dates: { '2026-11-30': 200 } }))
+      .rejects.toThrow(/on 30 .*is before this pay period, in which the basic salary changes/);
+  });
+
   it('dates change nothing in a month with one basic', async () => {
     salary([basic('2020-01-01', null)]);
     await expect(priceOvertime('c1', person(), december, { quantity: 10, multiplier: 1.5, dates: { '2026-12-02': 1000 } }))

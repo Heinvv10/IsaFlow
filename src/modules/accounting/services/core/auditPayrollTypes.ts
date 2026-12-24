@@ -16,6 +16,8 @@ export const PAYROLL_AUDIT_ENTITY_TYPES: readonly string[] = [
   'payroll_employee',
   'payroll_employee_component',
   'payroll_explanation',
+  // #1662: a held FibreFlow day added to a run or dismissed names the employee and their hours.
+  'payroll_external_held_day',
   // #1662: a FibreFlow worker linked again to an employee names that employee.
   'payroll_external_link',
   'payroll_fringe_benefit',

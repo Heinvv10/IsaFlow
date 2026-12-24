@@ -3,13 +3,16 @@
  * each worker by name and payroll code, with why none of their hours were sent or which lines were not, so payroll enters
  * them by hand or fixes the cause and FibreFlow locks the week again. It also says how many written lines assumed the company
  * schedule for shift or flexible staff, and names the permanent staff taken as full-time for want of weekly hours, so payroll
- * checks them, and the workers linked again with no ID check. Nothing renders when there is none of these. `onMarks` tells
+ * checks them, and the workers linked again with no ID check. A day held at a month end is added to the run or dismissed on
+ * its line, and the dismissed ones stay listed with an undo. Nothing renders when there is none of these. `onAdded` tells the
+ * page the run changed; `onMarks` tells
  * the page which of the run's employees are taken as full-time or not ID-checked, so the grid marks their rows.
  */
 import { useCallback, useEffect, useState } from 'react';
 import { AlertTriangle } from 'lucide-react';
 import { apiErrorMessage, apiJson } from '@/lib/apiFetch';
 import { formatDisplayDate } from '@/utils/dateFormat';
+import { ExternalHoursDayButtons, type DayAction } from './ExternalHoursDayButtons';
 import { ExternalHoursLinkAgain } from './ExternalHoursLinkAgain';
 import { formatCurrency } from '@/utils/formatters';
 
@@ -18,7 +21,7 @@ interface HeldWorker {
   workerName: string;
   payrollCode: string | null;
   reason: string | null;
-  lines: { workDate: string; hourType: string; hours: number; reason: string; monthEnd?: true; proposal?: { amount: number; basis: string } }[];
+  lines: { workDate: string; hourType: string; hours: number; reason: string; monthEnd?: true; addedHours?: number; proposal?: { amount: number; basis: string } }[];
   employeeId: string | null;
   lockId: string;
   version: number;
@@ -26,6 +29,8 @@ interface HeldWorker {
   periodEnd: string;
   link?: 'missing' | 'relinked' | null;
 }
+
+interface DismissedDay { lockId: string; employeeId: string; workerName: string; workDate: string; hourType: string; hours: number; reason: string }
 
 interface FullTimeAssumed { workerRef: string; workerName: string; payrollCode: string | null; employeeId: string | null; lines: number }
 
@@ -40,19 +45,22 @@ const TYPE_LABEL: Record<string, string> = {
   leave: 'leave', sick: 'sick leave', unpaid: 'unpaid time',
 };
 
-export function ExternalHoursBanner({ runId, onMarks }: { runId: string; onMarks?: (found: RunRowMarks) => void }) {
+export function ExternalHoursBanner({ runId, onMarks, onAdded }: { runId: string; onMarks?: (found: RunRowMarks) => void; onAdded?: () => void }) {
   const [held, setHeld] = useState<HeldWorker[]>([]);
   const [error, setError] = useState('');
   const [assumed, setAssumed] = useState({ workers: 0, lines: 0 });
   const [notice, setNotice] = useState('');
   const [fullTime, setFullTime] = useState<FullTimeAssumed[]>([]);
   const [unchecked, setUnchecked] = useState<Unchecked[]>([]);
+  const [dismissed, setDismissed] = useState<DismissedDay[]>([]);
+  const [busy, setBusy] = useState(false);
 
   const load = useCallback(async () => {
     try {
       const data = (await apiJson(`/api/payroll/runs/${runId}/external-hours`, undefined, 'Could not load the FibreFlow hours held back')) as
-        { held?: HeldWorker[]; onCompanySchedule?: { workers: number; lines: number }; assumedFullTime?: FullTimeAssumed[]; idNotChecked?: Unchecked[] };
+        { held?: HeldWorker[]; dismissed?: DismissedDay[]; onCompanySchedule?: { workers: number; lines: number }; assumedFullTime?: FullTimeAssumed[]; idNotChecked?: Unchecked[] };
       setHeld(Array.isArray(data?.held) ? data.held : []);
+      setDismissed(Array.isArray(data?.dismissed) ? data.dismissed : []);
       setAssumed(data?.onCompanySchedule ?? { workers: 0, lines: 0 });
       const found = Array.isArray(data?.assumedFullTime) ? data.assumedFullTime : [];
       setFullTime(found);
@@ -66,18 +74,35 @@ export function ExternalHoursBanner({ runId, onMarks }: { runId: string; onMarks
   }, [runId, onMarks]);
   useEffect(() => { void load(); }, [load]);
 
-  const resolve = async (w: HeldWorker, line: HeldWorker['lines'][number], action: 'entered' | 'dismissed') => {
+  const act = async (day: { lockId: string; employeeId: string | null; workDate: string; hourType: string }, action: DayAction, reason?: string) => {
+    setBusy(true);
     try {
+      const { lockId, employeeId, workDate, hourType } = day;
       await apiJson(`/api/payroll/runs/${runId}/external-hours`, {
         method: 'POST',
-        body: JSON.stringify({ resolve: { lockId: w.lockId, employeeId: w.employeeId, workDate: line.workDate, hourType: line.hourType, action } }),
+        body: JSON.stringify({ day: { lockId, employeeId, workDate, hourType, action, ...(reason ? { reason } : {}) } }),
       }, 'Could not record that');
       await load();
+      if (action === 'add') onAdded?.();
     } catch (err) {
       setError(apiErrorMessage(err, 'Could not record that'));
+    } finally {
+      setBusy(false);
     }
   };
 
+  const dismissedNote = dismissed.length > 0 && (
+    <ul aria-label="Dismissed FibreFlow days" className="space-y-1 text-sm text-[var(--ff-text-secondary)]">
+      {dismissed.map((d) => (
+        <li key={`${d.lockId}|${d.employeeId}|${d.workDate}|${d.hourType}`}>
+          Dismissed: {d.workerName}, {formatDisplayDate(d.workDate)}, {d.hours.toFixed(2)} hours of {TYPE_LABEL[d.hourType] ?? d.hourType}. {d.reason}
+          <button type="button" disabled={busy} onClick={() => void act(d, 'restore')}
+            aria-label={`Undo dismissal: ${d.workerName}, ${formatDisplayDate(d.workDate)}`}
+            className="ml-2 text-xs text-teal-700 underline disabled:opacity-50 dark:text-teal-300">Undo</button>
+        </li>
+      ))}
+    </ul>
+  );
   const schedule = assumed.lines > 0 && (
     <p className="text-sm text-[var(--ff-text-secondary)]">
       {assumed.lines === 1 ? '1 line' : `${assumed.lines} lines`} for {assumed.workers === 1 ? '1 shift or flexible worker' : `${assumed.workers} shift or flexible workers`}
@@ -98,9 +123,13 @@ export function ExternalHoursBanner({ runId, onMarks }: { runId: string; onMarks
     </p>
   );
   if (held.length === 0) {
-    if (error) return <p role="alert" className="text-sm text-red-700 dark:text-red-400">{error}</p>;
-    if (!schedule && !fullTimeNote && !uncheckedNote) return null;
-    return <section aria-label="FibreFlow hours to check" className="rounded-lg border border-amber-500/40 bg-amber-500/5 p-4 space-y-2">{uncheckedNote}{schedule}{fullTimeNote}</section>;
+    const errorNote = error && <p role="alert" className="text-sm text-red-700 dark:text-red-400">{error}</p>;
+    if (!schedule && !fullTimeNote && !uncheckedNote && !dismissedNote) return errorNote || null;
+    return (
+      <section aria-label="FibreFlow hours to check" className="rounded-lg border border-amber-500/40 bg-amber-500/5 p-4 space-y-2">
+        {uncheckedNote}{schedule}{fullTimeNote}{dismissedNote}{errorNote}
+      </section>
+    );
   }
   return (
     <section aria-label="FibreFlow hours held back" className="rounded-lg border border-amber-500/40 bg-amber-500/5 p-4 space-y-3">
@@ -110,6 +139,7 @@ export function ExternalHoursBanner({ runId, onMarks }: { runId: string; onMarks
       </h2>
       <p className="text-sm text-[var(--ff-text-secondary)]">
         These locked hours are not on the run. Enter them yourself, or fix the reason and lock the week in FibreFlow again.
+        A day held at a month end is added or dismissed on its own line.
       </p>
       <ul className="divide-y divide-[var(--ff-border-primary)]">
         {held.map((w) => (
@@ -130,15 +160,8 @@ export function ExternalHoursBanner({ runId, onMarks }: { runId: string; onMarks
               <p key={`${l.workDate}|${l.hourType}`} className="text-[var(--ff-text-secondary)]">
                 {formatDisplayDate(l.workDate)}: {l.hours.toFixed(2)} hours of {TYPE_LABEL[l.hourType] ?? l.hourType}. {l.reason}
                 {l.monthEnd && (
-                  <span className="ml-2 inline-flex gap-3">
-                    {(['entered', 'dismissed'] as const).map((action) => (
-                      <button key={action} type="button" onClick={() => void resolve(w, l, action)}
-                        aria-label={`${action === 'entered' ? 'Mark entered' : 'Dismiss'}: ${w.workerName}, ${formatDisplayDate(l.workDate)}`}
-                        className="text-xs text-teal-700 underline dark:text-teal-300">
-                        {action === 'entered' ? 'Mark entered' : 'Dismiss'}
-                      </button>
-                    ))}
-                  </span>
+                  <ExternalHoursDayButtons label={`${w.workerName}, ${formatDisplayDate(l.workDate)}`} addedHours={l.addedHours} busy={busy}
+                    onAct={(action, reason) => void act({ ...w, workDate: l.workDate, hourType: l.hourType }, action, reason)} />
                 )}
                 {l.proposal && (
                   <span className="block text-[var(--ff-text-primary)] tabular-nums">
@@ -150,6 +173,7 @@ export function ExternalHoursBanner({ runId, onMarks }: { runId: string; onMarks
           </li>
         ))}
       </ul>
+      {dismissedNote}
       {uncheckedNote}
       {schedule}
       {notice && <p role="status" className="text-sm text-[var(--ff-text-primary)]">{notice}</p>}

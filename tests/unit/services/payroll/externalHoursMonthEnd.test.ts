@@ -4,6 +4,7 @@ import { describe, expect, it, vi } from 'vitest';
 vi.mock('@/lib/neon', () => ({ sql: vi.fn() }));
 
 import { mapWorker } from '@/modules/accounting/services/payroll/externalHours/externalHoursMapping';
+import { isOpenDay } from '@/modules/accounting/services/payroll/externalHours/externalHoursHeldDays';
 import { monthEndHold, type MonthEndArgs } from '@/modules/accounting/services/payroll/externalHours/externalHoursMonthEnd';
 import type { RunSlot } from '@/modules/accounting/services/payroll/externalHours/externalHoursRuns';
 import type { ExternalHoursLine } from '@/modules/accounting/services/payroll/externalHours/externalHoursTypes';
@@ -28,7 +29,7 @@ describe.each([
 
   it('holds the approved month and applies the open one', () => {
     const runs = [run(first, firstDays, 'approved'), run(second, secondDays)];
-    expect(held({ ...week, runs }, before)).toBe(`The monthly pay run for ${firstName} is approved: enter this day on the next run. A later push will not write it.`);
+    expect(held({ ...week, runs }, before)).toBe(`The monthly pay run for ${firstName} is approved: add this day to the next run. A later push will not write it.`);
     expect(held({ ...week, runs }, after)).toBeNull();
   });
 
@@ -53,6 +54,22 @@ describe.each([
   });
 });
 
+describe('a held day', () => {
+  const state = (added: number | null, dismissed: number[] = []) =>
+    ({ added, dismissed: new Map(dismissed.map((h) => [h, { reason: 'r', runId: 'run' }])) });
+
+  it('is open until added, or dismissed at the hours FibreFlow sends', () => {
+    expect(isOpenDay(undefined, 200)).toBe(true);
+    expect(isOpenDay(state(200), 200)).toBe(false);
+    expect(isOpenDay(state(null, [200]), 200)).toBe(false);
+  });
+
+  it('comes back when FibreFlow sends other hours, added ones for correction only', () => {
+    expect(isOpenDay(state(200), 300)).toBe(true);
+    expect(isOpenDay(state(null, [200]), 300)).toBe(true);
+  });
+});
+
 describe('the mapping', () => {
   const terms = { payBasis: 'monthly' as const, ordinarilyWorksSundays: false, startDate: '2020-01-01', hoursPerDay: 8, endDate: null };
   const line = (workDate: string, hourType: ExternalHoursLine['hourType']): ExternalHoursLine => ({
@@ -62,7 +79,7 @@ describe('the mapping', () => {
   it('lists a held day with its hours, and only one that would have been written', () => {
     const mapped = mapWorker([line('2026-12-30', 'overtime'), line('2027-01-02', 'overtime'), line('2027-01-02', 'ordinary')], terms,
       () => 'dec', (d) => (d > '2026-12-31' ? 'later' : null));
-    expect(mapped.heldLines).toEqual([{ workDate: '2027-01-02', hourType: 'overtime', hours: 2, reason: 'later', monthEnd: true }]);
+    expect(mapped.heldLines).toEqual([{ workDate: '2027-01-02', hourType: 'overtime', hours: 2, reason: 'later', monthEnd: true, kind: 'overtime_1_5' }]);
     expect(mapped.contributions.get('dec')).toMatchObject({ overtime_1_5: 200 });
   });
 });

@@ -132,7 +132,7 @@ export default function PayrollRunDetailPage() {
             <FrequencyChangeCard runId={runId} canAcknowledge={companyRole === 'owner' || companyRole === 'admin'} />
           )}
           {open && (
-            <ExternalHoursBanner runId={runId} onMarks={setMarks} />
+            <ExternalHoursBanner runId={runId} onMarks={setMarks} onAdded={() => void grid.refresh()} />
           )}
           {(run.status === 'draft' || run.status === 'calculated') && canWrite(companyRole) && (
             <RecurringShareCard runId={runId} canAcknowledge={companyRole === 'owner' || companyRole === 'admin'} refreshKey={sharePairsKey(run.lines)} />

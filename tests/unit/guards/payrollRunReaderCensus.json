@@ -138,8 +138,11 @@
   "src/modules/accounting/services/payroll/employeePortalReads.ts": [
    {"line":44,"text":"JOIN payroll_run_headers h ON h.id = prl.run_id","class":"S","owner":"FQb1","why":"SS: a list of the signed-in employee's own final slips, one row per run (every final kind and frequency, wave 7 PP), in pay order (runOrderKeySql)"}
   ],
+  "src/modules/accounting/services/payroll/externalHours/externalHoursHeldDays.ts": [
+    {"line":78,"text":"SELECT status, pay_frequency, run_kind, period_end FROM payroll_run_headers","class":"S","owner":"FQb1","why":"by run id: the run whose held days the approval warning names"}
+  ],
   "src/modules/accounting/services/payroll/externalHours/externalHoursHeld.ts": [
-   {"line":28,"text":"SELECT period_month, period_year, period_start, period_end, pay_frequency, run_kind FROM payroll_run_headers","class":"S","owner":"FQb1","why":"by run id: the run whose held banner is read"}
+   {"line":77,"text":"SELECT period_month, period_year, period_start, period_end, pay_frequency, run_kind FROM payroll_run_headers","class":"S","owner":"FQb1","why":"by run id: the run whose held banner is read"}
   ],
   "src/modules/accounting/services/payroll/externalHours/externalHoursRuns.ts": [
    {"line":31,"text":"SELECT id::text AS id, status, pay_frequency, period_start, period_end FROM payroll_run_headers","class":"S","owner":"FQb1","why":"a list by the runs' own dates: a day is matched by frequency and period_start..period_end, and two that cover it refuse the push (RUN_AMBIGUOUS)"}

@@ -14,7 +14,7 @@ import { logAuditOrThrow } from '@/modules/accounting/services/core/auditTrailSe
 import { payrollIdentityChangedSince } from '@/modules/accounting/services/core/entityChanges/entityChangeQuery';
 import type { ComponentChangeActor } from '../payrollComponentAudit';
 import { lockCompanyPayrollApprovals } from '../payrollRunLock';
-import { BELONGS_TO_ANOTHER, identitiesOf, identityVerdict, normaliseIdentity, type IdentityKind } from './externalHoursIdentity';
+import { BELONGS_TO_ANOTHER, hasNumberRun, identitiesOf, identityVerdict, normaliseIdentity, type IdentityKind } from './externalHoursIdentity';
 import { matchedBefore } from './externalHoursMatch';
 import { EXTERNAL_HOURS_SOURCE } from './externalHoursTypes';
 
@@ -37,8 +37,7 @@ export interface LinkedAgain {
 
 /** A reason is free text in the audit log: an ID or passport number must not get in through it. */
 function refuseNumberIn(reason: string, numbers: readonly string[]): void {
-  // Spaces only for the digit run: a date written with hyphens is not an ID number.
-  if (/\d{6,}/.test(reason.replace(/\s+/g, '')) || numbers.some((n) => (normaliseIdentity(reason) ?? '').includes(n))) {
+  if (hasNumberRun(reason) || numbers.some((n) => (normaliseIdentity(reason) ?? '').includes(n))) {
     throw new ExternalLinkRefused(400, 'Leave ID and passport numbers out of the reason.');
   }
 }

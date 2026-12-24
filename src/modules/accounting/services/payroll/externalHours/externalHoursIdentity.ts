@@ -23,6 +23,12 @@ export const isMalformedId = (sent: string): boolean => NEARLY_ID_RE.test(sent) 
 export const identitiesOf = (e: IdentityColumns): string[] =>
   [normaliseIdentity(e.id_number), normaliseIdentity(e.passport_number)].filter((v): v is string => v !== null);
 
+/**
+ * Free text that goes into the audit log must not carry an ID or passport number in. Spaces only are joined for the digit
+ * run: a date written with hyphens is not an ID number.
+ */
+export const hasNumberRun = (text: string): boolean => /\d{6,}/.test(text.replace(/\s+/g, ''));
+
 export const BELONGS_TO_ANOTHER = 'The ID or passport number FibreFlow sent for this worker belongs to another employee.';
 
 /**

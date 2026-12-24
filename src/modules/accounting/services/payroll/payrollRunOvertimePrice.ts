@@ -19,6 +19,11 @@ export const SALARY_CHANGED = 'The salary changed, so these parts of the pay per
 export function splitByDates(basis: Extract<OvertimeBasis, { split: true }>, employee: PayrollEmployee, dates: Record<string, number>): SplitHours[] {
   const priced = pricedStretches(basis.stretches);
   const stray = Object.keys(dates).sort().find((d) => !priced.some((s) => s.from <= d && d <= s.to));
+  if (stray && basis.stretches[0] && stray < basis.stretches[0].from) {
+    // An earlier month's day (FibreFlow's month end): no part of this period holds it, and none is picked for payroll.
+    throw new PayrollRunInputRefusedError(400, `Overtime for ${employee.firstName} ${employee.lastName} on ${formatDisplayDate(stray)} is before this pay `
+      + 'period, in which the basic salary changes, so IsaFlow cannot tell which part to price it in: enter it on the pay run yourself, part by part.');
+  }
   if (stray) {
     throw new PayrollRunInputRefusedError(400, `Overtime for ${employee.firstName} ${employee.lastName} on ${formatDisplayDate(stray)} cannot be `
       + `priced: ${notInForce(basis.name, stray)}`);

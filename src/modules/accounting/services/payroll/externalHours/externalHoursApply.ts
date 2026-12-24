@@ -51,7 +51,8 @@ function groupByWorker(lines: readonly ExternalHoursLine[]): Map<string, { ident
   return out;
 }
 
-async function writeCell(companyId: string, w: CellWrite & { runId: string }, actor: ComponentChangeActor): Promise<void> {
+/** The pay-run grid's own writers, for a push and for a held day added from the banner alike. */
+export async function writeCell(companyId: string, w: CellWrite & { runId: string }, actor: ComponentChangeActor): Promise<void> {
   const quantity = w.target > 0 ? w.target / 100 : null;
   const expected = w.expected > 0 ? w.expected / 100 : null;
   if (w.kind === 'ordinary' || w.kind === 'day') { // the run's Basic Salary quantity: hours or days, by pay basis
@@ -108,7 +109,13 @@ export async function applyExternalHours(push: ExternalHoursPush, companyId: str
     const monthEndOf = e.payFrequency === 'monthly' ? monthEndHold(monthEnd, e.id) : () => null;
     const employed = lines.filter((l) => (e.endDate === null || l.workDate <= e.endDate) && !monthEndOf(l.workDate)).map((l) => l.workDate);
     const off = await notOnRunReason(companyId, e, runs, employed, onRun);
-    if (off) { ruleHeld.set(m.worker.workerRef, off); continue; }
+    if (off) {
+      ruleHeld.set(m.worker.workerRef, off);
+      // Days already held at a month end stay listed, so payroll still sees them. Only those: periodOf is never asked.
+      const kept = lines.filter((l) => monthEnd.before.has(`${e.id}|${l.workDate}`));
+      linesHeld.set(m.worker.workerRef, mapWorker(kept, e, () => '', monthEndOf).heldLines.filter((l) => l.monthEnd));
+      continue;
+    }
     const slots = new Map<string, RunSlot>();
     const mapping = mapWorker(lines, e, (date) => {
       const run = runFor(runs, e.payFrequency, date);

@@ -2,14 +2,15 @@
  * The draft run's banner (#1662, plan ruling 6): every worker FibreFlow sent for this run's dates with something held
  * (the whole worker, with the reason, or single lines), from the LATEST version of each FibreFlow lock overlapping the run. A worker IsaFlow could not match is shown
  * on every regular run of those dates (its pay frequency is not known); a matched one only on its own frequency's run.
- * A day held at a month end (externalHoursMonthEnd) also stays on every later monthly run until it is entered or dismissed.
+ * A day held at a month end (externalHoursMonthEnd) also stays on every later monthly run until it is added or dismissed,
+ * and the run a day was dismissed on lists it, so the dismissal can be undone.
  * With them, how many written lines rest on the company schedule standing in for a shift or flexible worker's own days, and
  * who is treated as full-time for want of weekly hours. A worker in several locks of one run is counted once.
  */
 import { sql } from '@/lib/neon';
 import type { DbRow } from '@/lib/neon';
 import { fmtDate } from '@/lib/fmtDate';
-import { resolutionKey, resolvedDays } from './externalHoursMonthEnd';
+import { dayKey, dayStates, isOpenDay, monthEndDays, type DayState, type HeldDayRef } from './externalHoursHeldDays';
 import { withHolidayProposals, type ProposedLine } from './externalHoursProposal';
 import { uncheckedWorkersOf, type UncheckedWorker } from './externalHoursUnchecked';
 import { EXTERNAL_HOURS_SOURCE, type HeldLine } from './externalHoursTypes';
@@ -31,12 +32,43 @@ export interface HeldWorker {
   link: 'missing' | 'relinked' | null;
 }
 
+export interface DismissedDay extends HeldDayRef { workerName: string; hours: number; reason: string }
+
 export interface RunHeldHours {
   held: HeldWorker[];
+  /** Month-end days dismissed on this run. */
+  dismissed: DismissedDay[];
   onCompanySchedule: { workers: number; lines: number };
   assumedFullTime: { workerRef: string; workerName: string; payrollCode: string | null; employeeId: string | null; lines: number }[];
   /** Linked again with no number to compare, and no push since has had one that agrees. */
   idNotChecked: UncheckedWorker[];
+}
+
+/** A worker's month-end lines still open on this run, one per date and type, noting hours already added for one. */
+function openMonthEnd(lines: readonly HeldLine[], lockId: string, employeeId: string, states: ReadonlyMap<string, DayState>, runEnd: string): HeldLine[] {
+  const byDay = new Map<string, HeldLine>();
+  for (const l of lines) {
+    if (!l.monthEnd || l.workDate > runEnd) continue;
+    const key = `${l.workDate}|${l.hourType}`;
+    const at = byDay.get(key);
+    byDay.set(key, at ? { ...at, hours: at.hours + l.hours } : l);
+  }
+  return [...byDay.values()].flatMap((l) => {
+    const state = states.get(dayKey({ lockId, employeeId, workDate: l.workDate, hourType: l.hourType }));
+    if (!isOpenDay(state, Math.round(l.hours * 100))) return [];
+    return [state?.added == null ? l : { ...l, addedHours: state.added / 100 }];
+  });
+}
+
+async function dismissedOn(companyId: string, runId: string, states: ReadonlyMap<string, DayState>): Promise<DismissedDay[]> {
+  if (![...states.values()].some((s) => [...s.dismissed.values()].some((d) => d.runId === runId))) return [];
+  return (await monthEndDays(companyId)).flatMap((d) => {
+    const found = states.get(dayKey(d))?.dismissed.get(d.hundredths);
+    return found?.runId !== runId ? [] : [{
+      lockId: d.lockId, employeeId: d.employeeId, workerName: d.workerName, workDate: d.workDate, hourType: d.hourType,
+      hours: d.hundredths / 100, reason: found.reason,
+    }];
+  });
 }
 
 /** null: no such run in this company. */
@@ -47,7 +79,7 @@ export async function heldWorkersForRun(companyId: string, runId: string): Promi
   `) as DbRow[];
   const run = runs[0];
   if (!run) return null;
-  if (run.run_kind !== 'regular') return { held: [], onCompanySchedule: { workers: 0, lines: 0 }, assumedFullTime: [], idNotChecked: [] };
+  if (run.run_kind !== 'regular') return { held: [], dismissed: [], onCompanySchedule: { workers: 0, lines: 0 }, assumedFullTime: [], idNotChecked: [] };
   const rows = (await sql`
     WITH latest AS (
       SELECT DISTINCT ON (external_lock_id) id, external_lock_id, version, period_start, period_end, created_at
@@ -90,11 +122,13 @@ export async function heldWorkersForRun(companyId: string, runId: string): Promi
       lines: (fullTime.get(workerRef)?.lines ?? 0) + Number(r.full_time_assumed_lines),
     });
   }
-  const resolved = await resolvedDays(companyId);
+  const states = await dayStates(companyId);
   const held = rows.filter((r) => r.status === 'held' || (r.held_lines as HeldLine[]).length > 0).flatMap((r) => {
     const all = r.held_lines as HeldLine[];
-    const lines = all.filter((l) => !l.monthEnd ? inRun(r)
-      : l.workDate <= runEnd && !resolved.has(resolutionKey(String(r.external_lock_id), String(r.employee_id), l.workDate, l.hourType, l.hours)));
+    const lines = [
+      ...all.filter((l) => !l.monthEnd && inRun(r)),
+      ...openMonthEnd(all, String(r.external_lock_id), String(r.employee_id), states, runEnd),
+    ];
     // An earlier week is here only for its month-end days; a worker whose every line has been dealt with is gone.
     if (lines.length === 0 && (!inRun(r) || (all.length > 0 && all.every((l) => l.monthEnd)))) return [];
     return [{
@@ -107,6 +141,7 @@ export async function heldWorkersForRun(companyId: string, runId: string): Promi
   });
   return {
     held: await withHolidayProposals(companyId, run, held),
+    dismissed: await dismissedOn(companyId, runId, states),
     onCompanySchedule: {
       workers: new Set(onSchedule.map((r) => String(r.worker_ref))).size,
       lines: onSchedule.reduce((total, r) => total + Number(r.company_schedule_lines), 0),
