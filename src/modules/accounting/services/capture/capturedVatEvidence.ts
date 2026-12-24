@@ -30,6 +30,7 @@ import type { DbRow } from '@/lib/neon';
 import type { ExtractedDocument } from '@/modules/accounting/types/documentCapture.types';
 import { mealsVatNeedsAPerson } from '@/modules/accounting/services/bank/receiptToJournalService';
 import { printedFigures } from '@/modules/accounting/services/core/ocrPrintedFigures';
+import { buildInvoiceFromExtraction } from '@/modules/accounting/services/core/aiInvoicePipelineService';
 
 const VAT = String.raw`(?:V\.?\s?A\.?\s?T\.?|B\.?\s?T\.?\s?W\.?)`;
 /** The supplier's own registration status, as a whole line: a statement about an item or a customer is not one. */
@@ -147,6 +148,19 @@ const unevidenced = (claimed: number, evidenced: number | null) => evidenced ===
 export const CAPTURED_VAT_UNEVIDENCED_REASON = 'its VAT is not the VAT read off the captured document it was raised from '
   + '(none only where the supplier declares itself not VAT registered), so the document does not evidence it — a person must approve it';
 
+export const CAPTURED_LINES_NEED_CHECK_REASON = 'the lines or amounts read off its captured document need checking by a person, '
+  + 'so a person must approve it';
+
+/**
+ * Lines read that need checking. Worked out again from the stored reading, so it holds whenever the draft was raised.
+ * A header that does not add up is left to approval itself, which refuses it for everyone and names the figures.
+ */
+function linesNeedAPerson(extracted: Partial<ExtractedDocument> | null): boolean {
+  if (!extracted) return false;
+  const built = buildInvoiceFromExtraction({ ...extracted, lineItems: extracted.lineItems ?? [] } as ExtractedDocument, '');
+  return built.needsVatReview === true && built.withoutLines !== true;
+}
+
 export const MEALS_VAT_HELD_REASON = 'it claims a meals merchant\'s input VAT on an account that does not deny it '
   + '(s17(2)(a) denies entertainment input tax unless the business trades in it), so it is held for a person';
 
@@ -174,6 +188,8 @@ export async function invoiceVatRefusals(companyId: string, invoiceIds: readonly
     else if (mealsVatNeedsAPerson({ confirmed: row.vendor_name as string | null, extracted: extracted?.vendorName }, tax)
       || mealsVatNeedsAPerson({ confirmed: row.supplier_name as string | null }, tax)) {
       refusals.set(String(row.id), MEALS_VAT_HELD_REASON);
+    } else if (linesNeedAPerson(row.extracted_data as Partial<ExtractedDocument> | null)) {
+      refusals.set(String(row.id), CAPTURED_LINES_NEED_CHECK_REASON);
     }
   }
   return refusals;

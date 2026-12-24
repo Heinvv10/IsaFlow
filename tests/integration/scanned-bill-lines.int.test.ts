@@ -213,6 +213,20 @@ describe.each(['pipeline', 'capturePost'] as const)('a scanned bill that needs c
     expect([(await bill()).status, await gl()]).toEqual(['draft', []]);
   }, 120_000);
 
+  it('is not approved by a connected assistant when its lines could not be made out; a person can', async () => {
+    await posted('AGENT', [['Cable', 300, 'standard']], 300, 2300, 'pipeline', 2000);
+    const made = await bill();
+    const ctx = { co: company, owner: admin } as never;
+    const one = await callTool(pool, ctx, approveSupplierInvoiceTool, { invoice_id: made.id });
+    expect([one.isError, one.text]).toEqual([true, expect.stringContaining('need checking by a person')]);
+    for (const dry_run of [true, false]) {
+      expect((await callTool(pool, ctx, bulkApproveSupplierInvoicesTool, { invoice_ids: [made.id], dry_run })).text)
+        .toContain('need checking by a person');
+    }
+    expect([(await bill()).status, await gl()]).toEqual(['draft', []]);
+    expect((await call(billAction, 'POST', {}, { action: 'approve', invoiceId: made.id })).statusCode).toBe(200);
+  }, 120_000);
+
   it('can be approved when its header adds up, although its line does not come to the header net', async () => {
     await posted(`differs-${via}`, [['Widget', 1150, 'standard'], ['Other', 1, null]], 150, 1150, via);
     const made = await bill();

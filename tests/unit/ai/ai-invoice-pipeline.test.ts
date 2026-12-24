@@ -319,6 +319,19 @@ describe('Invoice Building — line items (PRD-05 Phase 2)', () => {
     expect(inv.needsVatReview).toBe(true);
   });
 
+  it('lines that were read but cannot be reconciled at all say to check the VAT: a line total below nil', () => {
+    const inv = buildInvoiceFromExtraction(makeExtracted({
+      subtotal: 700, vatAmount: 105, totalAmount: 805,
+      lineItems: [
+        { description: 'Work', quantity: 1, unitPrice: 750, total: 750, vatAmount: null, vatClassification: null, glAccountSuggestion: null },
+        { description: 'Discount', quantity: 1, unitPrice: 0, total: -50, vatAmount: null, vatClassification: null, glAccountSuggestion: null },
+      ],
+    }), 'sup-001');
+
+    expect(inv.needsVatReview).toBe(true);
+    expect(inv.notes).toMatch(/^Check the VAT per line\.\nRead from the scan, does not add up to the bill total:\n/);
+  });
+
   it('a header whose net and VAT do not make its total gets no line, and says so', () => {
     const inv = buildInvoiceFromExtraction(makeExtracted({ subtotal: 2000, vatAmount: 300, totalAmount: 2500 }), 'sup-001');
 

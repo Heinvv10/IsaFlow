@@ -198,8 +198,10 @@ export function buildInvoiceFromExtraction(
   const scanned = header === null && extracted.lineItems.length > 0
     ? scannedBillLines(extracted.lineItems, { total: extracted.totalAmount ?? 0, vat: vatRead ? extracted.vatAmount! : 0, rate: taxRate })
     : null;
-  const needsVatReview = header !== null || scanned?.checkVat === true;
-  const said = [vatRead ? null : VAT_UNREAD_NOTE, header, scanned?.checkVat ? CHECK_LINE_VAT_NOTE : null].filter(Boolean).join(' ');
+  // Lines that were read and could not be reconciled at all are checked too, not only those replaced by one line.
+  const checkLines = header === null && extracted.lineItems.length > 0 && (scanned === null || scanned.checkVat);
+  const needsVatReview = header !== null || checkLines;
+  const said = [vatRead ? null : VAT_UNREAD_NOTE, header, checkLines ? CHECK_LINE_VAT_NOTE : null].filter(Boolean).join(' ');
   const notes = [said, needsVatReview && extracted.lineItems.length > 0 ? readNote(extracted.lineItems) : ''].filter(Boolean).join('\n');
 
   return {
