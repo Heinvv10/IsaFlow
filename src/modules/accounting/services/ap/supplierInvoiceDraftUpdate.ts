@@ -286,7 +286,7 @@ export async function applySupplierInvoiceDraftUpdate(
           ) VALUES (
             COALESCE(${item.id ?? null}::UUID, gen_random_uuid()), ${plan.invoiceId}::UUID, ${item.description}, ${item.quantity}, ${item.unitPrice},
             ${item.taxRate}, ${item.taxAmount}, ${item.lineTotal}, ${item.glAccountId ?? null}::UUID,
-            ${defaultVatClassification(item.taxRate)},
+            ${item.unclassed ? null : defaultVatClassification(item.taxRate)},
             ${item.cc1Id ?? null}::UUID, ${item.cc2Id ?? null}::UUID, ${item.buId ?? null}::UUID, ${item.itemId ?? null}::UUID
           )`;
       }

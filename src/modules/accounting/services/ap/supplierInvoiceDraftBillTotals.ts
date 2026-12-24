@@ -4,17 +4,19 @@ import { formatMoney } from '@/lib/money/formatMoney';
 import type { SupplierInvoiceTotals } from './supplierInvoiceTotals';
 
 /**
- * A line sent as it is stored (text, quantity, price, rate) keeps its stored net and VAT. A scanned bill's rounding sits on
- * one line, which quantity x price does not give back.
+ * A line whose quantity, price and rate are as stored keeps its stored net and VAT: the stored VAT leads and is not worked
+ * back from a rate (a scanned bill's rounding sits on one line, and its one line for an unsplit mix carries an effective
+ * rate). A stored line with no VAT class keeps none. The line of the same text is taken first.
  */
 export function keepStoredCents(totals: SupplierInvoiceTotals, kept: DbRow[]): SupplierInvoiceTotals {
   const free = new Set(kept);
   const items = totals.items.map((i) => {
-    const same = [...free].find((l) => String(l.description) === i.description && Number(l.quantity) === i.quantity
-      && Number(l.unit_price) === i.unitPrice && Number(l.tax_rate ?? 0) === i.taxRate);
+    const alike = [...free].filter((l) => Number(l.quantity) === i.quantity && Number(l.unit_price) === i.unitPrice
+      && Number(l.tax_rate ?? 0) === i.taxRate);
+    const same = alike.find((l) => String(l.description) === i.description) ?? alike[0];
     if (!same) return i;
     free.delete(same);
-    return { ...i, lineTotal: Number(same.line_total), taxAmount: Number(same.tax_amount ?? 0) };
+    return { ...i, lineTotal: Number(same.line_total), taxAmount: Number(same.tax_amount ?? 0), unclassed: same.vat_classification === null };
   });
   const sum = (values: number[]) => values.reduce((t, v) => t + Math.round(v * 100), 0) / 100;
   const subtotal = sum(items.map((i) => i.lineTotal));

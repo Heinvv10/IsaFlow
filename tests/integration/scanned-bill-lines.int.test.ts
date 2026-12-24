@@ -25,6 +25,9 @@ import { generateSupplierInvoicePdf } from '@/modules/accounting/services/ap/sup
 import { fmtZAR } from '@/modules/accounting/services/core/pdfShared';
 import { getBankLineInvoices } from '@/modules/accounting/services/bank/bankLineInvoiceService';
 import { getSupplierInvoiceTool } from '@/lib/mcp/tools/supplierInvoices';
+import { callTool } from './helpers/poImportHarness';
+import { updateSupplierInvoiceTool } from '@/lib/mcp/tools/writeUpdateSupplierInvoice';
+import { generateVAT201 } from '@/modules/accounting/services/reports/vat201Service';
 
 assertDisposable();
 const realFetch = globalThis.fetch;
@@ -288,5 +291,26 @@ describe('the project and cost centre split of a mixed VAT-inclusive bill', () =
       .map((x) => [names.get(x.project_id), names.get(x.cc1_id), x.dr]).sort();
     expect(split).toEqual([['A', 'A', 1000], ['B', 'B', 500]]);
     expect(await gl()).toEqual(journal(150, 1650));
+  }, 120_000);
+});
+
+describe('the one line of an unsplit bill keeps the bill\'s VAT to the cent', () => {
+  it('when its text is edited over MCP, on the page, in MCP reads and in the VAT201', async () => {
+    // Net 140, VAT 15: 10.71%, which worked back from the rate gives 14.99.
+    await posted('lead', [['Taxed', 140, 'standard'], ['Other', 0.5, null]], 15, 155, 'pipeline');
+    const made = await bill();
+    const stored = async () => (await lineRows()).map((x) => [x.line, x.tax, x.cls, x.rate]);
+    expect([made.status, await stored()]).toEqual(['draft', [[140, 15, null, 10.71]]]);
+    const out = await callTool(pool, { co: company, owner: admin } as never, updateSupplierInvoiceTool,
+      { invoice_id: made.id, lines: [{ description: 'Stationery', quantity: 1, unit_price: 140, tax_rate: 10.71 }] });
+    expect([out.isError, out.isError ? out.text : '']).toEqual([false, '']);
+    expect((await lineRows()).map((x) => [x.d, x.line, x.tax, x.cls, x.rate])).toEqual([['Stationery', 140, 15, null, 10.71]]);
+    expect([(await bill()).tax, (await bill()).total]).toEqual([15, 155]);
+    const page = await call(billDetail, 'GET', { id: made.id });
+    expect((page.body.data as unknown as { taxAmount: number }).taxAmount).toBe(15);
+    expect((await call(billAction, 'POST', {}, { action: 'approve', invoiceId: made.id })).statusCode).toBe(200);
+    const report = await generateVAT201(company, '2026-11-01', '2026-11-30');
+    expect([report.field10_totalInputVAT, report.inputInvoices.map((i) => i.vatAmount)]).toEqual([15, [15]]);
+    expect(await gl()).toEqual(journal(15, 155));
   }, 120_000);
 });
