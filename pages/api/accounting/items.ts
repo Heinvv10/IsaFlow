@@ -26,7 +26,7 @@ import {
 } from '@/modules/accounting/services/items/itemService';
 import { isUuidParam } from '@/lib/validation';
 import { ItemStockRefusal } from '@/modules/accounting/services/items/itemStockGuards';
-import { quantityText } from '@/modules/accounting/services/items/typedQuantity';
+import { enteredQuantity, quantityText } from '@/modules/accounting/services/items/typedQuantity';
 import { withQuantityNote } from '@/modules/accounting/services/items/stockQuantityNote';
 import { expandBundle } from '@/modules/accounting/services/items/itemBundleService';
 
@@ -98,6 +98,9 @@ async function handler(req: CompanyAuthedRequest, res: NextApiResponse) {
       }
     }
 
+    const openingQty = body.opening_qty === undefined ? null : enteredQuantity(body.opening_qty, 'opening_qty');
+    if (openingQty && !openingQty.ok) return apiResponse.validationError(res, { opening_qty: openingQty.reason });
+
     const input: CreateItemInput = {
       code: code || undefined,
       description,
@@ -113,7 +116,7 @@ async function handler(req: CompanyAuthedRequest, res: NextApiResponse) {
       vat_on_purchases: String(body.vat_on_purchases || 'standard'),
       sales_account_id: body.sales_account_id ? String(body.sales_account_id) : null,
       purchases_account_id: body.purchases_account_id ? String(body.purchases_account_id) : null,
-      opening_qty: Number(body.opening_qty) || 0,
+      opening_qty: openingQty ? Number(openingQty.quantity) : 0,
       opening_cost: Number(body.opening_cost) || 0,
       opening_date: body.opening_date ? String(body.opening_date) : null,
       notes: body.notes ? String(body.notes) : null,
@@ -173,10 +176,18 @@ async function handler(req: CompanyAuthedRequest, res: NextApiResponse) {
     if (body.vat_on_purchases !== undefined) input.vat_on_purchases = String(body.vat_on_purchases);
     if (body.sales_account_id !== undefined) input.sales_account_id = String(body.sales_account_id);
     if (body.purchases_account_id !== undefined) input.purchases_account_id = String(body.purchases_account_id);
-    if (body.opening_qty !== undefined) input.opening_qty = Number(body.opening_qty);
+    if (body.opening_qty !== undefined) {
+      const opening = enteredQuantity(body.opening_qty, 'opening_qty');
+      if (!opening.ok) return apiResponse.validationError(res, { opening_qty: opening.reason });
+      input.opening_qty = Number(opening.quantity);
+    }
     if (body.opening_cost !== undefined) input.opening_cost = Number(body.opening_cost);
     if (body.opening_date !== undefined) input.opening_date = String(body.opening_date);
-    if (body.current_qty !== undefined) input.current_qty = Number(body.current_qty);
+    if (body.current_qty !== undefined) {
+      const typed = enteredQuantity(body.current_qty, 'current_qty');
+      if (!typed.ok) return apiResponse.validationError(res, { current_qty: typed.reason });
+      input.current_qty = { quantity: typed.quantity, userId: req.user.id };
+    }
     if (body.clear_typed_quantity !== undefined) {
       const quantity = quantityText(body.clear_typed_quantity);
       if (quantity === null) return apiResponse.validationError(res, { clear_typed_quantity: 'Send the number to clear, as the item has it (for example 25)' });

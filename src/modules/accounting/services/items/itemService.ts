@@ -7,8 +7,7 @@ import { sql, type DbRow } from '@/lib/neon';
 import { log } from '@/lib/logger';
 import { ITEM_CODE_SEED, takeCompanyNumberLock } from '@/modules/accounting/services/core/numberLock';
 import { ITEM_CODE_WHITESPACE } from './itemCodeWhitespace';
-import { assertItemStockEdit } from './itemStockGuards';
-import { clearFromItemsApi } from './typedQuantityClear';
+import { prepareItemStockEdit, type QuantityByUser } from './typedQuantityEdit';
 type Row = DbRow;
 
 export interface ItemFilters {
@@ -61,8 +60,8 @@ export interface UpdateItemInput {
   opening_qty?: number;
   opening_cost?: number;
   opening_date?: string;
-  current_qty?: number;
-  clear_typed_quantity?: { quantity: string; userId: string }; // the quantity typed by hand to clear, and who asks
+  current_qty?: QuantityByUser;
+  clear_typed_quantity?: QuantityByUser; // the quantity typed by hand to clear, and who asks
   notes?: string;
   image_url?: string;
 }
@@ -247,8 +246,7 @@ export async function createItem(companyId: string, input: CreateItemInput): Pro
 /** Throws `ItemStockRefusal` before any write: a tracked item's quantity is the stock ledger's, and one with movements stays tracked. */
 export async function updateItem(companyId: string, input: UpdateItemInput): Promise<Row> {
   const { id } = input;
-  await assertItemStockEdit(companyId, id, { currentQty: input.current_qty !== undefined, toService: input.item_type === 'service' });
-  if (input.clear_typed_quantity) await clearFromItemsApi(companyId, id, input.clear_typed_quantity);
+  await prepareItemStockEdit(companyId, id, input);
 
   const updated = await sql`
     UPDATE items SET
@@ -271,7 +269,7 @@ export async function updateItem(companyId: string, input: UpdateItemInput): Pro
       opening_qty        = COALESCE(${input.opening_qty !== undefined ? Number(input.opening_qty) : null}, opening_qty),
       opening_cost       = COALESCE(${input.opening_cost !== undefined ? Number(input.opening_cost) : null}, opening_cost),
       opening_date       = COALESCE(${input.opening_date !== undefined ? String(input.opening_date) : null}, opening_date),
-      current_qty        = COALESCE(${input.current_qty !== undefined ? Number(input.current_qty) : null}, current_qty),
+      current_qty        = COALESCE(${input.current_qty?.quantity ?? null}::numeric, current_qty),
       notes              = COALESCE(${input.notes !== undefined ? String(input.notes) : null}, notes),
       image_url          = COALESCE(${input.image_url !== undefined ? String(input.image_url) : null}, image_url),
       updated_at         = NOW()

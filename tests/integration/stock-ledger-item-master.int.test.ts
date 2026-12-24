@@ -125,7 +125,7 @@ describe('the item master', () => {
     const other = await seedStockItem(pool, f);
     const req = await openRequest(pool, f, f.owner);
     try {
-      await expect(req.run(() => updateItem(f.co, { id: item, current_qty: 1 }))).rejects.toMatchObject({ field: 'current_qty' });
+      await expect(req.run(() => updateItem(f.co, { id: item, current_qty: { quantity: '1', userId: f.owner } }))).rejects.toMatchObject({ field: 'current_qty' });
       await expect(req.run(() => mergeEntities(f.co, 'item', other, item, f.owner, {} as never))).rejects.toMatchObject({ field: 'duplicateId' });
     } finally { await req.rollback(); }
   });
@@ -158,7 +158,7 @@ describe.each(SPELLINGS)('an item id written with %s', (name, spell) => {
   });
 
   it('the services behind the routes refuse it too: the edit guard and the merge guard, on either side', async () => {
-    await expect(inRequest(() => updateItem(f.co, { id: spell(item), current_qty: 99 }))).rejects.toMatchObject({ field: 'current_qty' });
+    await expect(inRequest(() => updateItem(f.co, { id: spell(item), current_qty: { quantity: '99', userId: f.owner } }))).rejects.toMatchObject({ field: 'current_qty' });
     await expect(inRequest(() => updateItem(f.co, { id: spell(item), item_type: 'service' }))).rejects.toMatchObject({ field: 'item_type' });
     const other = await seedStockItem(pool, f);
     await expect(inRequest(() => assertItemMergeKeepsStock(f.co, other, spell(item)))).rejects.toMatchObject({ field: 'duplicateId', message: expect.stringContaining('Merge the other way') });

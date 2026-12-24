@@ -1,6 +1,6 @@
 /**
  * items API PUT — the item code is stored trimmed (the dupe check and PO-import lookups
- * trim), and a code that is blank after trimming is refused with nothing written.
+ * trim), and a code that is blank after trimming is refused with nothing written. Its quantities, on PUT and POST: a number, or left out.
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { NextApiRequest, NextApiResponse } from 'next';
@@ -155,5 +155,39 @@ describe('items POST code', () => {
       expect(vi.mocked(createItem).mock.calls.at(-1)![1].code).toBeUndefined();
     }
     expect(checkCodeDuplicate).not.toHaveBeenCalled();
+  });
+});
+
+describe('a quantity in the body (rule 11): a number, or left out', () => {
+  beforeEach(() => { vi.clearAllMocks(); vi.mocked(createItem).mockResolvedValue({ id: ID } as never); });
+  const BAD = [null, '', '  ', false, true, 'abc', 'NaN', '0x10', '1,5', '5 m', NaN, Infinity, 1e15, '1000000000000000', [], [5], {}];
+  const FIELDS = [['PUT', 'current_qty'], ['PUT', 'opening_qty'], ['POST', 'opening_qty']] as const;
+
+  it.each(FIELDS)('%s %s: blank, not a number or too large is refused by name, and nothing is written', async (method, field) => {
+    for (const bad of [...BAD, ...(field === 'opening_qty' ? [1e8, 99999999.99999] : [])]) {
+      const res = await call(method, { id: ID, description: 'Fibre', [field]: bad });
+      expect(res.statusCode, JSON.stringify(bad)).toBe(422);
+      expect(JSON.stringify(res.body), JSON.stringify(bad)).toMatch(new RegExp(`"${field}":"${field} (must be a number|is too large)`));
+    }
+    expect(updateItem).not.toHaveBeenCalled();
+    expect(createItem).not.toHaveBeenCalled();
+  });
+
+  it('PUT: a number or its decimal text reaches the service, 0 and a negative one included, with the user for current_qty', async () => {
+    for (const [sent, quantity] of [[0, '0'], [2.5, '2.5'], ['2.50', '2.50'], [-3, '-3'], [' 7 ', '7'], ['99999999999999.9999', '99999999999999.9999']] as const) {
+      expect((await put({ id: ID, current_qty: sent })).statusCode).toBe(200);
+      expect(vi.mocked(updateItem).mock.calls.at(-1)![1]).toEqual({ id: ID, current_qty: { quantity, userId: 'u1' } });
+    }
+    expect((await put({ id: ID, opening_qty: '2.50' })).statusCode).toBe(200);
+    expect(vi.mocked(updateItem).mock.calls.at(-1)![1]).toEqual({ id: ID, opening_qty: 2.5 });
+  });
+
+  it('left out: unchanged on PUT, none on POST', async () => {
+    await put({ id: ID, description: 'x' });
+    expect(vi.mocked(updateItem).mock.calls[0]![1]).toEqual({ id: ID, description: 'x' });
+    expect((await post({})).statusCode).toBe(201);
+    expect(vi.mocked(createItem).mock.calls[0]![1].opening_qty).toBe(0);
+    expect((await post({ opening_qty: '12.5' })).statusCode).toBe(201);
+    expect(vi.mocked(createItem).mock.calls[1]![1].opening_qty).toBe(12.5);
   });
 });

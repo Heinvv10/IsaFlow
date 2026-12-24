@@ -205,7 +205,7 @@ describe('stock races', () => {
 
     it('tracking turned on: the quantity edit is refused', async () => {
       const item = await seedStockItem(pool, f, false);
-      expect((await behind(item, 'inventory_tracked = true', () => updateItem(f.co, { id: item, current_qty: 9 }))).err).toMatchObject({ field: 'current_qty' });
+      expect((await behind(item, 'inventory_tracked = true', () => updateItem(f.co, { id: item, current_qty: { quantity: '9', userId: f.owner } }))).err).toMatchObject({ field: 'current_qty' });
     });
 
     it('deleted: the merge and the item update are refused', async () => {

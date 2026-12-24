@@ -152,7 +152,12 @@ behaves exactly as before.
    because it has to be entered again when opening stock can be counted. Clearing sets `current_qty` alone: `opening_qty`, `opening_cost` and
    `opening_date` stay as they are. No create sets tracking and a quantity together: `POST /api/accounting/items` takes no `inventory_tracked`,
    `bulk_upsert_items` takes no quantity, and the database refuses such an INSERT. A bare `current_qty: 0` for a tracked item is refused like any other quantity; an
-   untracked item's quantity is typed as before. A cancel is never refused for this. No screen clears it yet.
+   untracked item's quantity is typed as before, 0 included. A cancel is never refused for this. No screen clears it yet.
+   A quantity sent to the items API (`opening_qty` on POST and PUT, `current_qty` on PUT) is a finite number or its plain decimal text. A blank,
+   null or anything else is refused by name and never stored as 0; a field left out is unchanged (none on a new item). Typing over an
+   untracked item's `current_qty` when it is not 0 writes one `audit_log` row (the old number, the new one, the user, the time) in the same
+   transaction, or the edit fails, so turning tracking off, typing 0 and turning it on again leaves a trace. The same number again writes
+   none. No other route sets a quantity: the item tools refuse the fields by name and the Sage import ignores `QuantityOnHand`.
 12. A tracked quantity counts receipts only until sales take stock off. Wherever it is shown, or tracking can be switched on, the user reads
    `STOCK_COUNTS_RECEIPTS_ONLY` (`items/stockQuantityNote.ts`, the one copy): the items list, the item, the items API and the MCP tools
    `list_items` and `get_item` (`quantity_note`, there beside `quantity_on_hand`), the goods receipt answer and the `inventory_tracked`
@@ -167,8 +172,9 @@ day, the existence of the source document, and the state of the item and warehou
 
 **After a code-only rollback to a release before 1070.** That release cannot cancel a receipt that moved stock (its user reads "Goods
 received note not found"; nothing is written; cancel it on the new code). A receipt it takes writes NO stock movement and nothing refuses
-it. Once the new code is back, find those receipts with the query in the header of migration 1070, cancel each and receive the goods
-again. A receipt on a live bill needs the bill cancelled first. It also merges a tracked duplicate into an untracked item; the same header
+it. Once the new code is back, find those receipts with the query in the header of migration 1070. On a PO that is not closed, cancel each
+and receive the goods again; a receipt on a live bill needs the bill cancelled first. On a CLOSED PO do not cancel: a closed PO receives
+nothing, so the receipt would be lost. That header has the SQL that writes the missing movements instead. It also merges a tracked duplicate into an untracked item; the same header
 has the query and the repair.
 
 **C1 slices:** (1) migration, ledger service, receipt and cancel; (2) stock documents service and MCP tools; (3) screens and reports.

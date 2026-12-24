@@ -204,7 +204,8 @@ async function mergeItems(companyId: string, primaryId: string, duplicateId: str
   `;
   if ((check as unknown[]).length !== 2) throw mergedItemGone();
   // An item's own stock rows are append-only (migration 1070) and stay with it; only legacy product rows are re-pointed below. It also
-  // locks the document lines updated below, before the items: that order is what keeps this from deadlocking with a receipt or a GL merge.
+  // locks the document lines naming the duplicate, before the items, as a receipt and a GL merge do. A line added after that can still
+  // deadlock with a receipt of it: PostgreSQL ends one side with nothing written, a 503 that can be sent again.
   await assertItemMergeKeepsStock(companyId, primaryId, duplicateId);
 
   let count = 0;

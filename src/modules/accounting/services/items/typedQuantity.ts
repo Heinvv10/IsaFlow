@@ -1,6 +1,6 @@
 /**
  * A quantity entered on an item, mostly its opening quantity (Phase C1, docs/design/items-inventory-po-mcp.md rule 11): what refuses to write over it says, and the
- * rule for clearing it. PURE: no database. The clearing itself is typedQuantityClear.
+ * rule for clearing it; and how a quantity a caller types is read. PURE: no database. The clearing itself is typedQuantityClear.
  */
 
 /** `quantity` (on hand) and `opening` (`opening_qty`) are decimal strings, '0' for none, as `LockedItem`'s. */
@@ -43,6 +43,21 @@ export function quantityText(raw: unknown): string | null {
   const decimals = (m[3] ?? '').replace(/0+$/, '');
   const digits = decimals ? `${m[2]}.${decimals}` : m[2]!;
   return digits === '0' ? '0' : `${m[1]}${digits}`;
+}
+
+/** What the two quantity columns of `items` hold: below this, with 4 decimals. */
+const BELOW = { current_qty: 1e15, opening_qty: 1e8 };
+
+/**
+ * A quantity a caller enters in `field`, as decimal text, or why not: a finite number or its plain decimal text. A blank, null, true or any
+ * other text is refused, never read as 0: that would put 0 over a quantity nobody meant to change. The caller skips a field left out.
+ */
+export function enteredQuantity(raw: unknown, field: keyof typeof BELOW): { ok: true; quantity: string } | { ok: false; reason: string } {
+  const text = typeof raw === 'number' ? String(raw) : typeof raw === 'string' && /^\s*-?\d+(\.\d+)?\s*$/.test(raw) ? raw.trim() : '';
+  if (text === '' || !Number.isFinite(Number(text))) return { ok: false, reason: `${field} must be a number (for example 25 or 2.5), or left out` };
+  // Judged as the column will round it.
+  if (Math.abs(Number(Number(text).toFixed(4))) >= BELOW[field]) return { ok: false, reason: `${field} is too large` };
+  return { ok: true, quantity: text };
 }
 
 /** Why `asked` may not be cleared from the item, or null. `inLedger`: it has item movements, so its quantity is their sum. */

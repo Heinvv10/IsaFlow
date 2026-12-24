@@ -49,8 +49,9 @@ export async function assertItemHasNoStock(companyId: string, itemId: string): P
 
 /**
  * Every document line naming `itemId`, FOR UPDATE, so a merge holds them all BEFORE it locks an item: lines then items, as a receipt and
- * the GL account merge (gl/accountMergeDocumentRows, whose table order this follows) take them. Taking a line after the items deadlocks
- * with either.
+ * the GL account merge (gl/accountMergeDocumentRows, whose table order this follows) take them. This covers the lines that are there when
+ * it runs. One added or re-pointed to the item afterwards is met by the caller's UPDATE, after the items, and can still deadlock with a
+ * receipt of it: PostgreSQL ends one side with nothing written, it answers a retryable 503, and it can be sent again.
  */
 async function lockLinesNaming(companyId: string, itemId: string, deadline: number): Promise<void> {
   await withRowLockBudget(async () => {
@@ -78,8 +79,11 @@ export const mergedItemGone = (): ItemStockRefusal => new ItemStockRefusal('dupl
  * Locks: the lines naming the duplicate, then both items FOR NO KEY UPDATE in id order (`lockStockItems`: two of those exclude each
  * other, and neither blocks a document line's foreign key), then the duplicate alone FOR UPDATE. That last one waits for every document
  * that has written a line naming the duplicate and not committed (the line's foreign key holds the item FOR KEY SHARE), so the caller's
- * UPDATEs, whose snapshots come later, move that line too. (A request that has written such a line and then edits ANOTHER document's line
- * naming the duplicate can deadlock with this: PostgreSQL ends one of them with nothing written, and it is retried.)
+ * UPDATEs, whose snapshots come later, move that line too.
+ *
+ * Deadlocks that remain, accepted: with a request that has written such a line and then edits ANOTHER document's line naming the
+ * duplicate, and with a receipt on a purchase order created after `lockLinesNaming` ran, which holds its line and waits for the item while
+ * the merge wants that line. PostgreSQL ends one side with nothing written (a retryable 503); it can be sent again.
  *
  * NOT covered: a line that first names the duplicate while this holds it waits, and is then written onto the deleted item, because a
  * foreign key does not look at `deleted_at`. Receiving that line is refused (`item_deleted`).
