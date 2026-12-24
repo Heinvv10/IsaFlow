@@ -201,7 +201,7 @@ describe('the customer invoice draft PUT re-derives CC1 (#663 review, LOW 4 and 
 const ctx = (): McpToolContext => ({ companyId: fx.companyId, userId: fx.userId, companyRole: 'owner', tokenJti: 'jti-dims' }) as unknown as McpToolContext;
 let seq = 0;
 const update = (id: string, args: Record<string, unknown>) =>
-  inTx(fx, () => updateSupplierInvoiceTool.handler({ invoice_id: id, ...args, idempotency_key: `dims-${++seq}` }, ctx()));
+  inTx(fx, () => updateSupplierInvoiceTool.handler({ invoice_id: id, change_total: true, ...args, idempotency_key: `dims-${++seq}` }, ctx()));
 const billLines = async (id: string) => (await sql`
   SELECT description, quantity::FLOAT8 AS quantity, cc1_id, cc2_id, bu_id FROM supplier_invoice_items
   WHERE supplier_invoice_id = ${id}::UUID ORDER BY description`) as (Row & { quantity: number })[];

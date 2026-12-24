@@ -168,25 +168,25 @@ describe('draft edits that REPLACE the lines carry item_id like create (update_s
 
     it('a line naming a NEW item takes its purchases account and stores item_id', async () => {
       billId = String((await A.ok('create_supplier_invoice', bill(lines({ description: 'plain', quantity: 1, unit_price: 5 }), 'E1'))).id);
-      await A.ok('update_supplier_invoice', { invoice_id: billId, lines: lines({ ...base, item_id: item }) });
+      await A.ok('update_supplier_invoice', { change_total: true, invoice_id: billId, lines: lines({ ...base, item_id: item }) });
       expect(await line('supplier_invoice_items', 'supplier_invoice_id', billId)).toEqual([{ item_id: item, gl_account_id: w.a.expense }]);
     });
 
     it('a re-sent line WITHOUT item_id keeps the stored link even after the item is deactivated; null clears it', async () => {
       const spare = await A.ok('bulk_upsert_items', { items: [{ code: 'E-SPARE', description: 'x', purchases_account_id: w.a.expense }] });
       const spareId = String((spare.rows as Array<{ id: string }>)[0]!.id);
-      await A.ok('update_supplier_invoice', { invoice_id: billId, lines: lines({ ...base, item_id: spareId }) });
+      await A.ok('update_supplier_invoice', { change_total: true, invoice_id: billId, lines: lines({ ...base, item_id: spareId }) });
       await A.ok('deactivate_item', { item_id: spareId });
-      await A.ok('update_supplier_invoice', { invoice_id: billId, lines: lines({ ...base, gl_account_id: w.a.expense }), notes: 'resave' });
+      await A.ok('update_supplier_invoice', { change_total: true, invoice_id: billId, lines: lines({ ...base, gl_account_id: w.a.expense }), notes: 'resave' });
       expect((await line('supplier_invoice_items', 'supplier_invoice_id', billId))[0]).toMatchObject({ item_id: spareId });
-      await A.ok('update_supplier_invoice', { invoice_id: billId, lines: lines({ ...base, gl_account_id: w.a.expense, item_id: null }) });
+      await A.ok('update_supplier_invoice', { change_total: true, invoice_id: billId, lines: lines({ ...base, gl_account_id: w.a.expense, item_id: null }) });
       expect((await line('supplier_invoice_items', 'supplier_invoice_id', billId))[0]).toMatchObject({ item_id: null });
     });
 
     it('refuses an inactive or another company\'s item and leaves the lines as they were', async () => {
-      await A.ok('update_supplier_invoice', { invoice_id: billId, lines: lines({ ...base, item_id: item }) });
-      expect(text(await A.run('update_supplier_invoice', { invoice_id: billId, lines: lines({ ...base, item_id: inactiveItem }) }))).toMatch(/lines\[0\]\.item_id is an inactive item/);
-      expect(text(await A.run('update_supplier_invoice', { invoice_id: billId, lines: lines({ ...base, item_id: foreignItem }) }))).toMatch(/not an item of your company/);
+      await A.ok('update_supplier_invoice', { change_total: true, invoice_id: billId, lines: lines({ ...base, item_id: item }) });
+      expect(text(await A.run('update_supplier_invoice', { change_total: true, invoice_id: billId, lines: lines({ ...base, item_id: inactiveItem }) }))).toMatch(/lines\[0\]\.item_id is an inactive item/);
+      expect(text(await A.run('update_supplier_invoice', { change_total: true, invoice_id: billId, lines: lines({ ...base, item_id: foreignItem }) }))).toMatch(/not an item of your company/);
       expect(await line('supplier_invoice_items', 'supplier_invoice_id', billId)).toEqual([{ item_id: item, gl_account_id: w.a.expense }]);
     });
   });

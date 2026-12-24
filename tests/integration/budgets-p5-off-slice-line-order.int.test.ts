@@ -158,7 +158,7 @@ describe('round 8: the planned order IS the stored order (ids written), through 
   async function mcpReplace(date: string, items: SupplierInvoiceItemInput[]) {
     const bill = await makeBill(pool, f, [{ acct: f.acc.opex, amount: 1 }], { date });
     return asOwner(async () => {
-      const plan = await lockAndPlanSupplierInvoiceDraftUpdate(f.co, bill, { items });
+      const plan = await lockAndPlanSupplierInvoiceDraftUpdate(f.co, bill, { items, changeTotal: true });
       const lines = plan.lines!;
       const order = await storedLineOrder(lines.items.map((i) => ({
         id: i.id ?? null, description: i.description, glAccountId: i.glAccountId ?? null, quantity: i.quantity, unitPrice: i.unitPrice,

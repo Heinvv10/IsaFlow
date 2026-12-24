@@ -175,7 +175,7 @@ describeIfDb('update_supplier_invoice — drafts over a real ledger', () => {
 
   it('replaces lines with exactly the figures create computes, and approves at the new total', async () => {
     const id = await draft();
-    const r = await update(id, { lines: [...LINES, { description: 'Labour', quantity: 2, unit_price: 50, gl_account_id: expenseAccount }] });
+    const r = await update(id, { change_total: true, lines: [...LINES, { description: 'Labour', quantity: 2, unit_price: 50, gl_account_id: expenseAccount }] });
     expect(r.isError).toBeFalsy();
 
     const twin = await inTx(fx, () => createSupplierInvoice(fx.companyId, {
@@ -197,6 +197,31 @@ describeIfDb('update_supplier_invoice — drafts over a real ledger', () => {
       SELECT SUM(debit)::FLOAT8 AS dr, SUM(credit)::FLOAT8 AS cr FROM gl_journal_lines
       WHERE journal_entry_id = ${approved.glJournalEntryId!}::UUID`) as Row[];
     expect(je).toEqual({ dr: 2081.85, cr: 2081.85 });
+  });
+
+  it('refuses lines that do not add up to the bill, with both totals, unless the total is meant to change', async () => {
+    const id = await draft();
+    const before = await snapshot(id);
+    const refusedUpdate = await update(id, { lines: [{ description: 'Original', quantity: 1, unit_price: 90 }] });
+    expect(refusedUpdate.isError).toBe(true);
+    expect(text(refusedUpdate)).toBe(`These lines add up to ${formatMoney(103.5)} (VAT ${formatMoney(13.5)}), but the bill's total is ${formatMoney(115)} `
+      + `(VAT ${formatMoney(15)}). Send lines that add up to the bill, or send change_total: true if the bill's total should change.`);
+    expect(await snapshot(id)).toEqual(before);
+    // The same total with other VAT is not the same bill either.
+    expect((await update(id, { lines: [{ description: 'Original', quantity: 1, unit_price: 115, tax_rate: 0 }] })).isError).toBe(true);
+    expect((await update(id, { lines: [{ description: 'Split', quantity: 2, unit_price: 50 }] })).isError).toBeFalsy();
+    expect((await update(id, { lines: [{ description: 'Original', quantity: 1, unit_price: 90 }], change_total: true })).isError).toBeFalsy();
+    expect((await snapshot(id)).total_amount).toBe(103.5);
+  });
+
+  it('keeps the stored cents of a line resent as it is, so a bill whose rounding sits on one line can still be recoded', async () => {
+    const id = await draft();
+    // As a scan stores three R10 lines of a R30.01 bill: one line carries the cent.
+    await sql`UPDATE supplier_invoice_items SET quantity = 3, unit_price = 33.33, line_total = 100 WHERE supplier_invoice_id = ${id}::UUID`;
+    const r = await update(id, { lines: [{ description: 'Original', quantity: 3, unit_price: 33.33, gl_account_id: expenseAccount }] });
+    expect(r.isError).toBeFalsy();
+    expect((await snapshot(id)).total_amount).toBe(115);
+    expect((await snapshot(id)).lines).toEqual([expect.objectContaining({ line_total: 100, tax_amount: 15 })]);
   });
 
   it('recomputes the duplicate fingerprint when the number or total changes', async () => {
@@ -412,7 +437,7 @@ describeIfDb('update_supplier_invoice — drafts over a real ledger', () => {
       supplierId: fx.supplierId, invoiceNumber: `NL-${fx.tag}`.slice(0, 50), invoiceDate: '2026-05-01',
       items: [{ description: 'A', quantity: 1, unitPrice: 100 }, { description: 'B', quantity: 1, unitPrice: 200 }],
     }, fx.userId)).then((b) => b.id);
-    const r = await update(id, { lines: [{ description: 'A|1.0000|100.00|15.00|15.00|100.00|\nB', quantity: 1, unit_price: 200 }] });
+    const r = await update(id, { change_total: true, lines: [{ description: 'A|1.0000|100.00|15.00|15.00|100.00|\nB', quantity: 1, unit_price: 200 }] });
     expect(JSON.parse(text(r)).changed).toEqual(['lines']);
     expect((await snapshot(id)).lines).toHaveLength(1);
   });

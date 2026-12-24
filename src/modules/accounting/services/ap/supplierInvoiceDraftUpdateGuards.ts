@@ -21,6 +21,7 @@ import { getSystemAccountId } from '../gl/systemAccountResolver';
 import { MissingSystemAccountError } from '../gl/systemAccountKeys';
 import { inheritSlipDimensions, provisionalDimLines } from './supplierInvoiceProvisionalDims';
 import { standingProvisionalRef } from './supplierInvoiceBudgetProvisional';
+import { keepStoredCents } from './supplierInvoiceDraftBillTotals';
 import {
   assertSupplierInvoiceLines,
   computeSupplierInvoiceTotals,
@@ -109,7 +110,7 @@ export async function planLines(
   let inheritedDimensions: InheritedDimension[] = [];
   let totals: SupplierInvoiceTotals;
   try {
-    const totalled = computeSupplierInvoiceTotals(keepStoredDimensions(items, kept), taxRate, false);
+    const totalled = keepStoredCents(computeSupplierInvoiceTotals(keepStoredDimensions(items, kept), taxRate, false), kept);
     // Row ids chosen here and written by the apply (P5-2b round 8): `storedLineOrder` then knows the stored lines'
     // full posting order, even for lines identical on every other sort column.
     const computed = { ...totalled, items: totalled.items.map((i) => ({ ...i, id: crypto.randomUUID() })) };

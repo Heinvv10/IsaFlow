@@ -23,6 +23,7 @@ import { lockSupplierInvoiceForUpdate } from './supplierInvoiceLock';
 import { withContentEditorStamp } from './supplierInvoiceContentEditor';
 import { defaultVatClassification, type SupplierInvoiceTotals } from './supplierInvoiceTotals';
 import { billEditDueDate } from './draftBillDueDate';
+import { linesMissBill } from './supplierInvoiceDraftBillTotals';
 import { refreshAppBillLinks } from './billPurchaseOrderLinks';
 import { applyDraftGrn, planDraftGrn, type DraftGrnPlan } from './supplierInvoiceDraftGrn';
 import { asBillSupplierDeleted, BillSupplierDeletedError, DraftBillChangedError } from './billSupplierLive';
@@ -59,6 +60,7 @@ export interface SupplierInvoiceDraftPatch {
   /** The bill's goods received note: another live note that agrees with the bill, or null to take it off (gate finding 3). */
   grnId?: string | null;
   items?: SupplierInvoiceItemInput[];
+  changeTotal?: boolean; // the bill's total or VAT is meant to change (linesMissBill)
 }
 
 export interface SupplierInvoiceDraftUpdatePlan extends DraftGrnPlan {
@@ -180,6 +182,8 @@ export async function lockAndPlanSupplierInvoiceDraftUpdate(
   if (totalChanges || supplierChanges || invoiceNumber !== number) {
     await refuseIfRecordsPinBill(companyId, invoiceId, number, supplierChanges);
   }
+  const miss = lines && !patch.changeTotal ? linesMissBill(lines, totalBefore, Number(row.tax_amount ?? 0)) : null;
+  if (miss) throw new SupplierInvoiceDraftUpdateRefusal(miss);
   // The bill's goods received note against the bill as it will stand (supplierInvoiceDraftGrn).
   const grn = await planDraftGrn(companyId, invoiceId, number, row, patch.grnId, supplierId, supplierChanges);
 

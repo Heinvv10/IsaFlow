@@ -41,7 +41,7 @@ async function rewriteLines(bill: string, nets: number[]): Promise<Record<string
   try {
     const ctx = { companyId: f.co, userId: f.manager, companyRole: 'manager', scopes: ['write:invoices'], tokenJti: 'p52b', oauthAppId: null };
     const res = await r.run(() => updateSupplierInvoiceTool.handler({
-      invoice_id: bill, idempotency_key: `p52b-${crypto.randomUUID()}`,
+      invoice_id: bill, change_total: true, idempotency_key: `p52b-${crypto.randomUUID()}`,
       lines: nets.map((n, i) => ({ description: `line ${i + 1}`, quantity: 1, unit_price: n, gl_account_id: f.acc.opex })),
     }, ctx as never));
     if (res.isError) throw new Error(res.content[0]!.text);

@@ -108,12 +108,13 @@ export async function planCaptureBillLines(
     }
     // Lines made to add up to the header (scannedBillLines) are written as they are; others follow the rounding rules
     // every bill's lines follow. The header totals stay the document's own: posting books those, and buildExpenseLines
-    // allocates them over these lines. The event's or the rule's account codes them.
+    // allocates them over these lines.
     const computed = computeSupplierInvoiceTotals(invoice.items, invoice.taxRate, false).items;
     lines = invoice.items.map((i, n) => ({
       description: i.description, quantity: i.quantity, unitPrice: i.unitPrice, taxRate: i.taxRate,
       taxAmount: i.taxAmount ?? computed[n]!.taxAmount, lineTotal: i.lineTotal ?? computed[n]!.lineTotal,
-      ...(i.vatClassification === undefined ? {} : { vatClassification: i.vatClassification }), glAccountId: accountId,
+      ...(i.vatClassification === undefined ? {} : { vatClassification: i.vatClassification }),
+      glAccountId: computed[n]!.glAccountId ?? accountId, // a line's own account wins
     }));
   } else {
     const lineAccountId = accountId ?? await companyDefaultExpense(companyId);
