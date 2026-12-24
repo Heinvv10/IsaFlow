@@ -10,7 +10,8 @@ import { formatDisplayDate } from '@/utils/dateFormat';
 import { getEmployeeComponents } from './payrollComponentService';
 import { publicHolidaysBetween, type HolidayWork } from './payrollHolidayPay';
 import { bceaThresholdAt, exactHourlyRate, PERIODS_A_YEAR, regularAnnualEarnings } from './payrollRunInputUnits';
-import { standInProblem } from './payrollBasicStandIn';
+import { normaliseSarsCode } from './payeAnnualPayment';
+import { isBasicSalary, standInProblem } from './payrollBasicStandIn';
 import { hoursComponentOf } from './payrollRunHoursRead';
 import { monthBounds, type RunPeriod } from './payrollRunPeriodInputsRead';
 import { payrollRunReadDate } from './payrollRunReadDate';
@@ -65,11 +66,13 @@ export async function holidayRows(db: TxSql, companyId: string, period: RunPerio
   `) as DbRow[];
 }
 
-export type HolidayRate = { rate: number } | { problem: string };
+/** `standIn`: the name of the earning priced on as the salary, where it is not called "Basic Salary". */
+export type HolidayRate = { rate: number; standIn?: string } | { problem: string };
 
 /** An earning cannot be renamed: the way out is one called "Basic Salary" with the salary moved to it. */
 const SEVERAL_BASICS = 'this pay period has more than one 3601 earning of this employee and not exactly one called "Basic Salary". '
-  + 'Put the salary under an earning called "Basic Salary" (create it if the company has none): end its present earning and add the amount there.';
+  + 'Put the salary under an earning called "Basic Salary" (create it if the company has none): end its present earning before this pay '
+  + 'period, or use Cancel where it only starts in this period, and add the amount there.';
 
 /**
  * The ordinary hourly rate of a salary on one day: the basic in force that day over the period's hours, unrounded. WHICH
@@ -86,8 +89,9 @@ export async function holidayRateOn(companyId: string, employee: PayrollEmployee
      WHERE pec.employee_id = ${employee.id}::uuid AND pec.is_recurring IS NOT FALSE AND pec.effective_from <= ${to}::date
        AND (pec.effective_to IS NULL OR (pec.effective_to >= ${from}::date AND pec.effective_to >= pec.effective_from))
   `) as Array<{ id: string; name: string; sarsSourceCode: string; componentType: string }>;
-  if (inPeriod.length === 0) return { problem: 'the employee has no Basic Salary (3601) in this pay period.' };
-  const found = hoursComponentOf(inPeriod);
+  const basics = inPeriod.filter((r) => r.componentType === 'earning' && normaliseSarsCode(r.sarsSourceCode) === '3601');
+  if (basics.length === 0) return { problem: 'the employee has no Basic Salary (3601) in this pay period.' };
+  const found = hoursComponentOf(basics);
   if (!('component' in found)) return { problem: SEVERAL_BASICS };
   const standIn = await standInProblem(companyId, employee.id, found.component.name);
   if (standIn) return { problem: standIn };
@@ -97,7 +101,8 @@ export async function holidayRateOn(companyId: string, employee: PayrollEmployee
     return { problem: `${found.component.name} is not in force on ${formatDisplayDate(date)}; enter the salary as Basic Salary, or correct its dates.` };
   }
   const rate = exactHourlyRate(employee, held.reduce((t, c) => t + c.amount, 0));
-  return rate == null ? { problem: 'set the employee\'s hours a week and a Basic Salary amount on the employee page.' } : { rate };
+  if (rate == null) return { problem: 'set the employee\'s hours a week and a Basic Salary amount on the employee page.' };
+  return isBasicSalary(found.component.name) ? { rate } : { rate, standIn: found.component.name };
 }
 
 export async function readRunHoliday(
