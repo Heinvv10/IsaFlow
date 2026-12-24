@@ -1125,7 +1125,7 @@ All API routes follow the pattern `/api/accounting/*` and return standardised re
 **Target:** Velocity server via rsync + systemd
 
 1. Rsync files to `/home/velo/isaflow` (excludes: node_modules, .next, .git, .env.local, tests)
-2. Copy `.env.local` if not present
+2. Stop if the production `.env.local` is missing (it is never copied from the workspace; restore it from its backup)
 3. Install production dependencies
 4. Build with `NODE_OPTIONS=--max-old-space-size=4096`
 5. Install systemd service (`isaflow.service`)
