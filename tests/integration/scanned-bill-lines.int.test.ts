@@ -140,4 +140,19 @@ describe('a scanned supplier bill', () => {
     expect(b.items).toEqual([['As per invoice', 1500, 150, null]]);
     expect([b.header, b.gl, b.notes]).toEqual([[1650, 150], journal(150, 1650), 'Check the VAT per line.']);
   }, 120_000);
+
+  it('a VAT-inclusive bill matches its purchase order price for price, net with net', async () => {
+    const b = await billed('po', [['Widget', 1150, 'standard']], 150, 1150);
+    expect(b.items).toEqual([['Widget', 1000, 150, 'standard']]);
+    const bill = (await pool.query('SELECT id, supplier_id FROM supplier_invoices WHERE company_id = $1', [company])).rows[0]!;
+    const po = (await pool.query(`INSERT INTO purchase_orders (company_id, po_number, supplier_id, status) VALUES ($1, 'PO-1', $2, 'approved') RETURNING id`,
+      [company, bill.supplier_id])).rows[0]!.id;
+    const poItem = (await pool.query(`INSERT INTO po_items (purchase_order_id, description, quantity, unit_price, line_total)
+      VALUES ($1, 'Widget', 1, 1000, 1000) RETURNING id`, [po])).rows[0]!.id;
+    await pool.query('UPDATE supplier_invoice_items SET po_item_id = $2 WHERE supplier_invoice_id = $1', [bill.id, poItem]);
+    const match = await call(billAction, 'POST', {}, { action: 'match', invoiceId: bill.id });
+    expect(match.statusCode).toBe(200);
+    const [line] = (match.body as unknown as { data: { itemResults: Array<{ priceVariancePct: number }> } }).data.itemResults;
+    expect(line!.priceVariancePct).toBe(0);
+  }, 120_000);
 });
