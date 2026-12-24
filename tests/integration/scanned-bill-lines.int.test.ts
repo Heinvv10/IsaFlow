@@ -251,3 +251,42 @@ describe.each([
     expect(variances).toEqual(figures.map(() => 0));
   }, 120_000);
 });
+
+/**
+ * Posts a mixed VAT-inclusive bill as a person who may not approve bills (so it waits as a draft), puts each line on its own
+ * project and cost centre, approves it, and reads what the journal put on each.
+ */
+describe('the project and cost centre split of a mixed VAT-inclusive bill', () => {
+  it('follows each line net of VAT, and the total is unchanged to the cent', async () => {
+    await seedCompany('split');
+    const documentId = await scan(doc('INV-split', 'Vendor split', [['Taxed', 1150, 'standard'], ['Zero', 500, 'zero_rated']], 1500, 150, 1650, 15));
+    const clerk = crypto.randomUUID();
+    await pool.query("INSERT INTO users(id,email,role,is_active) VALUES($1,$2,'viewer',true)", [clerk, `${clerk}@test.local`]);
+    await pool.query("INSERT INTO company_users(company_id,user_id,role) VALUES($1,$2,'manager')", [company, clerk]);
+    await pool.query("INSERT INTO permission_modules (module_key, module_name, display_order) VALUES ('suppliers', 'Suppliers & AP', 30) ON CONFLICT (module_key) DO NOTHING");
+    await pool.query("INSERT INTO company_user_permissions (company_id, user_id, module_key, can_read, can_write, can_approve) VALUES ($1, $2, 'suppliers', true, true, false)", [company, clerk]);
+    const own = token;
+    token = await new SignJWT({ sub: clerk, aal: 'aal2' }).setProtectedHeader({ alg: 'HS256' }).setExpirationTime('1h')
+      .sign(new TextEncoder().encode(process.env.JWT_SECRET));
+    try {
+      expect((await call(pipeline, 'POST', {}, { documentId })).statusCode).toBeLessThan(300);
+    } finally { token = own; }
+    const made = await bill();
+    expect(made.status).toBe('draft');
+    const names = new Map<string, string>();
+    for (const [name, net] of [['A', 'largest'], ['B', 'smallest']] as const) {
+      const project = (await pool.query("INSERT INTO projects (company_id, project_number, name) VALUES ($1, $2, $2) RETURNING id", [company, name])).rows[0]!.id;
+      const centre = (await pool.query("INSERT INTO cost_centres (company_id, code, name) VALUES ($1, $2, $2) RETURNING id", [company, name])).rows[0]!.id;
+      names.set(project, name); names.set(centre, name);
+      await pool.query(`UPDATE supplier_invoice_items SET project_id = $2, cc1_id = $3 WHERE id = (SELECT id FROM supplier_invoice_items
+        WHERE supplier_invoice_id = $1 ORDER BY line_total ${net === 'largest' ? 'DESC' : 'ASC'} LIMIT 1)`, [made.id, project, centre]);
+    }
+    expect((await call(billAction, 'POST', {}, { action: 'approve', invoiceId: made.id })).statusCode).toBe(200);
+    const split = (await pool.query(
+      `SELECT jl.project_id, jl.cc1_id, SUM(jl.debit)::float8 AS dr FROM gl_journal_lines jl JOIN gl_accounts a ON a.id = jl.gl_account_id
+        WHERE jl.company_id = $1 AND a.account_code = '6000' GROUP BY 1, 2`, [company])).rows
+      .map((x) => [names.get(x.project_id), names.get(x.cc1_id), x.dr]).sort();
+    expect(split).toEqual([['A', 'A', 1000], ['B', 'B', 500]]);
+    expect(await gl()).toEqual(journal(150, 1650));
+  }, 120_000);
+});
