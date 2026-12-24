@@ -13,7 +13,8 @@ import { localISODate } from '@/lib/dateUtils';
 import { PageHeader, DateField } from '@/components/ui';
 import { useDateGate } from '@/hooks/useDateGate';
 import { useIdempotencyKey } from '@/hooks/useIdempotencyKey';
-import { KEY_ANSWERS_MS } from '@/components/accounting/customer-invoices/useSentCreates';
+import { KEY_ANSWERS_MS } from '@/lib/idempotency/keyLifetime';
+import { GoodsReceivedNotices, type GoodsReceivedNotice } from '@/components/accounting/goods-received/GoodsReceivedNotices';
 
 interface PurchaseOrder {
   id: string;
@@ -33,8 +34,19 @@ function remainingQuantity(item: POItem): number {
   return Math.max(0, Math.round(Number(item.quantity) * 100) - Math.round(Number(item.quantity_received || 0) * 100)) / 100;
 }
 
-// Also for an error page from in front of the app: either way the app has not said what became of the receipt.
-const UNCONFIRMED = 'It is not confirmed whether the note was saved. Press Create GRN again here: it will not be booked twice. If you leave or reload this page, check the goods received list first.';
+/**
+ * What to say when a send did not save. No answer, or a 5xx, does not say what became of the receipt: a 500 can be a COMMIT of unknown
+ * outcome, and a 503 (nothing saved by this send, try again in a moment) can come while an earlier send of the form is still running.
+ */
+function sendFailure(err: unknown, unconfirmed?: boolean): GoodsReceivedNotice {
+  if (!(err instanceof ApiRequestError)) return { unconfirmed: true };
+  if (err.status >= 500) return { unconfirmed: true, error: err.status === 503 ? 'The server could not do this right now. Wait a moment before you try again.' : undefined };
+  // 422 is the key's refusal only: this form's receipt is booked, and what is on the screen now differs from it.
+  if (err.status === 422) return { error: 'This form was already saved, so the changed version was not. Check the goods received list, and open a new note for anything still to receive.' };
+  // A 400 or 404 is the receipt refused on its key, which was free: no earlier send was booked. A 401, 403 or 429 comes before the key.
+  return { error: err.message, unconfirmed: unconfirmed && err.status !== 400 && err.status !== 404 };
+}
+
 const inp = 'w-full px-3 py-2 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg text-sm text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-amber-500/30 focus:border-amber-500 transition-colors';
 const lbl = 'block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1.5';
 const card = 'bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-sm';
@@ -51,8 +63,7 @@ export default function NewGRNPage() {
   const [loadingPOs, setLoadingPOs] = useState(true);
   const [loadingItems, setLoadingItems] = useState(false);
   const [saving, setSaving] = useState(false);
-  const [error, setError] = useState('');
-  const [saved, setSaved] = useState('');
+  const [notice, setNotice] = useState<GoodsReceivedNotice>({});
   const dates = useDateGate();
   const idempotency = useIdempotencyKey();
   const firstSentAt = useRef<number | null>(null);
@@ -66,7 +77,7 @@ export default function NewGRNPage() {
       return Array.isArray(data) ? data as PurchaseOrder[] : [];
     }))
       .then((orders) => setPos(orders.flat()))
-      .catch((err) => { setPos([]); setError(apiErrorMessage(err, 'Could not load the purchase orders - try again')); })
+      .catch((err) => { setPos([]); setNotice((n) => ({ ...n, error: apiErrorMessage(err, 'Could not load the purchase orders - try again') })); })
       .finally(() => setLoadingPOs(false));
   }, []);
 
@@ -77,7 +88,7 @@ export default function NewGRNPage() {
       return;
     }
     setLoadingItems(true);
-    setError('');
+    setNotice((n) => (n.error ? { ...n, error: undefined } : n));
     apiFetch(`/api/accounting/purchase-orders/${selectedPO}`)
       .then(async (r) => { await assertOk(r, 'Could not load the purchase order - try again'); return r.json(); })
       .then((json) => {
@@ -91,27 +102,27 @@ export default function NewGRNPage() {
         }
         setReceivedQtys(qtys);
       })
-      .catch((err) => { setPoItems([]); setError(apiErrorMessage(err, 'Could not load the purchase order - try again')); })
+      .catch((err) => { setPoItems([]); setNotice((n) => ({ ...n, error: apiErrorMessage(err, 'Could not load the purchase order - try again') })); })
       .finally(() => setLoadingItems(false));
   }, [selectedPO]);
 
   const totalItems = Object.values(receivedQtys).reduce((s, q) => s + q, 0);
 
   const handleSubmit = async () => {
+    const { unconfirmed } = notice;
+    setNotice({ unconfirmed });
     if (dates.blocked) return;
-    if (!selectedPO) { setError('Please select a purchase order'); return; }
+    if (!selectedPO) { setNotice({ unconfirmed, error: 'Please select a purchase order' }); return; }
     const items = poItems
       .filter((item) => (receivedQtys[item.id] ?? 0) > 0)
       .map((item) => ({ poItemId: item.id, quantityReceived: receivedQtys[item.id] ?? 0, quantityRejected: 0 }));
-    if (items.length === 0) { setError('Enter at least one received quantity'); return; }
+    if (items.length === 0) { setNotice({ unconfirmed, error: 'Enter at least one received quantity' }); return; }
     firstSentAt.current ??= Date.now();
     if (Date.now() - firstSentAt.current >= KEY_ANSWERS_MS) { // the server soon forgets the key, and would book it as a new receipt
-      setError('This form was first sent too long ago to be sent again. Check the goods received list, and if the note is not there, reload this page to open a new note.');
+      setNotice({ error: 'This form was first sent too long ago to be sent again. Check the goods received list, and if the note is not there, reload this page to open a new note.' });
       return;
     }
     setSaving(true);
-    setSaved('');
-    setError('');
     try {
       const res = await apiFetch('/api/accounting/goods-received', {
         method: 'POST',
@@ -119,19 +130,16 @@ export default function NewGRNPage() {
         headers: { 'Content-Type': 'application/json', 'Idempotency-Key': idempotency.keyFor('goods-received') },
         body: JSON.stringify({ purchaseOrderId: selectedPO, receivedDate, notes: [deliveryNote && `Delivery note: ${deliveryNote}`, notes].filter(Boolean).join(' — ') || null, items }),
       });
-      await assertOk(res, UNCONFIRMED);
+      await assertOk(res, 'Could not create the goods received note - try again');
       if (res.headers.get('Idempotent-Replayed')) { // the answer to an earlier send: what is on the screen may be another delivery
         const json = await res.json().catch(() => null) as { data?: { grn_number?: string } } | null;
-        setSaved(`This form was already saved as ${json?.data?.grn_number ?? 'a goods received note'}, so nothing was added now. Start a new note for anything still to receive.`);
+        setNotice({ saved: `This form was already saved as ${json?.data?.grn_number ?? 'a goods received note'}, so nothing was added now. Start a new note for anything still to receive.` });
         return;
       }
-      setSaved('The goods received note was saved.');
+      setNotice({ saved: 'The goods received note was saved.' });
       try { await router.push('/accounting/goods-received'); } catch (e) { log.warn('navigation failed', { error: e }, 'goods-received-new'); }
     } catch (err) {
-      // 422 is the key's refusal only: this form's receipt is booked, and what is on the screen now differs from it.
-      setError(err instanceof ApiRequestError && err.status === 422
-        ? 'This form was already saved, so the changed version was not. Check the goods received list, and open a new note for anything still to receive.'
-        : apiErrorMessage(err, UNCONFIRMED));
+      setNotice(sendFailure(err, unconfirmed));
     } finally {
       setSaving(false);
     }
@@ -151,18 +159,8 @@ export default function NewGRNPage() {
           <div className="max-w-6xl mx-auto flex flex-col lg:flex-row gap-6 items-stretch lg:items-start">
             {/* Left column */}
             <div className="flex-1 min-w-0 space-y-5">
-              {error && (
-                <div className="p-3 bg-red-50 dark:bg-red-900/20 rounded-xl border border-red-200 dark:border-red-800 text-red-700 dark:text-red-400 text-sm">
-                  {error}
-                </div>
-              )}
-              {saved && (
-                <div role="status" className="p-3 bg-emerald-50 dark:bg-emerald-900/20 rounded-xl border border-emerald-200 dark:border-emerald-800 text-emerald-700 dark:text-emerald-400 text-sm">
-                  {saved} <Link href="/accounting/goods-received" className="underline">Open the goods received list</Link>
-                  {/* A reload, not a link: a link to this same page keeps the form, and its key. */}
-                  {' · '}<button type="button" onClick={() => router.reload()} className="underline">Start a new note</button>
-                </div>
-              )}
+              {/* A reload, not a link: a link to this same page keeps the form, and its key. */}
+              <GoodsReceivedNotices notice={notice} onNewNote={() => router.reload()} />
 
               {/* Details card */}
               <div className={`${card} p-5`}>

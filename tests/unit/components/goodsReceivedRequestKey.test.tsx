@@ -14,7 +14,7 @@ vi.mock('@/lib/apiFetch', async () => (await import('../helpers/apiJsonOverMock'
 useApiJsonOverMock();
 
 import { apiFetch } from '@/lib/apiFetch';
-import { KEY_ANSWERS_MS } from '@/components/accounting/customer-invoices/useSentCreates';
+import { KEY_ANSWERS_MS } from '@/lib/idempotency/keyLifetime';
 import NewGoodsReceivedPage from '../../../pages/accounting/goods-received/new';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
@@ -63,6 +63,12 @@ afterEach(() => { vi.restoreAllMocks(); });
 async function openForm() {
   render(<NewGoodsReceivedPage />);
   await waitFor(() => expect(screen.getByRole('option', { name: /PO-1/ })).toBeTruthy());
+  fireEvent.change(screen.getByLabelText(/Purchase order/), { target: { value: 'po1' } });
+  await waitFor(() => expect(screen.getByText('Bolts')).toBeTruthy());
+}
+async function pickAgain() {
+  fireEvent.change(screen.getByLabelText(/Purchase order/), { target: { value: '' } });
+  await waitFor(() => expect(screen.queryByText('Bolts')).toBeNull());
   fireEvent.change(screen.getByLabelText(/Purchase order/), { target: { value: 'po1' } });
   await waitFor(() => expect(screen.getByText('Bolts')).toBeTruthy());
 }
@@ -121,9 +127,7 @@ describe('the key of the new goods received note form', () => {
     quantity('5');
     await submit();
     received = 5; // the first 5 were booked: picking the order again offers the other 5, the same body as before
-    fireEvent.change(screen.getByLabelText(/Purchase order/), { target: { value: '' } });
-    await waitFor(() => expect(screen.queryByText('Bolts')).toBeNull());
-    fireEvent.change(screen.getByLabelText(/Purchase order/), { target: { value: 'po1' } });
+    await pickAgain();
     await waitFor(() => expect((screen.getByRole('spinbutton') as HTMLInputElement).value).toBe('5'));
     await submit();
     expect(sent[1]).toEqual(sent[0]);
@@ -139,6 +143,36 @@ describe('the key of the new goods received note form', () => {
     await submit();
     expect(push).toHaveBeenCalledTimes(1);
     expect(push).toHaveBeenCalledWith(LIST);
+  });
+
+  // A 500 can be a COMMIT whose outcome is unknown, and an earlier send may still be running behind a 503.
+  it.each([[500, 'An unexpected error occurred'], [503, 'Another request is changing this record — retry in a moment.']])(
+    'a %i from the app does not say what became of the receipt: not confirmed, and the resend books once', async (status, message) => {
+      after = (n) => (n === 1 ? refusal(status, message) : null);
+      await openForm();
+      await submit();
+      expect(screen.getByText(UNCONFIRMED)).toBeTruthy();
+      expect(screen.queryByText(message)).toBeNull();
+      expect(screen.queryAllByText(/wait a moment/i)).toHaveLength(status === 503 ? 1 : 0); // what a 503 asks for
+      await submit();
+      expect(screen.queryByText(UNCONFIRMED)).toBeNull();
+      expect(screen.queryByText(/wait a moment/i)).toBeNull();
+      expect(bookings).toHaveLength(1);
+    });
+
+  it('"not confirmed" stays through another order and a refusal that never reached the receipt, and goes once a send is answered', async () => {
+    before = (n) => (n === 2 ? refusal(403, 'CSRF token mismatch') : n === 3 ? refusal(400, 'A valid receipt date is required') : null);
+    after = (n) => (n === 1 ? lostAnswer() : null);
+    await openForm();
+    await submit();
+    await pickAgain();
+    expect(screen.getByText(UNCONFIRMED)).toBeTruthy();
+    await submit();
+    expect(screen.getByText('CSRF token mismatch')).toBeTruthy();
+    expect(screen.getByText(UNCONFIRMED)).toBeTruthy();
+    await submit();
+    expect(screen.getByText('A valid receipt date is required')).toBeTruthy();
+    expect(screen.queryByText(UNCONFIRMED)).toBeNull();
   });
 
   it('a form changed after a lost answer does not book a second receipt, and says to check the list', async () => {
@@ -170,7 +204,7 @@ describe('the key of the new goods received note form', () => {
   it('a form still open after it saved (the list did not load) says so with a link to the list, and does not book again', async () => {
     push.mockRejectedValueOnce(new Error('chunk not found'));
     await openForm();
-    expect(screen.queryByRole('status')).toBeNull();
+    expect(screen.getByRole('status').textContent).toBe(''); // there from the start, so that its text is read out
     await submit();
     expect(screen.getByRole('status').textContent).toMatch(/goods received note was saved/i);
     expect(screen.getByRole('link', { name: /open the goods received list/i }).getAttribute('href')).toBe(LIST);
@@ -193,9 +227,44 @@ describe('the key of the new goods received note form', () => {
     at(6 * KEY_ANSWERS_MS);
     fireEvent.click(button());
     expect(await screen.findByText(/check the goods received list.*new note/i)).toBeTruthy();
+    expect(screen.queryByText(UNCONFIRMED)).toBeNull(); // it says to press the button again
     expect(button().disabled).toBe(false);
     expect(sent).toHaveLength(2);
     expect(bookings).toHaveLength(1);
+  });
+
+  it('a saved message does not stand beside the next error', async () => {
+    push.mockRejectedValue(new Error('chunk not found'));
+    await openForm();
+    await submit();
+    expect(screen.getByRole('status').textContent).toMatch(/was saved/);
+    quantity('0');
+    fireEvent.click(button());
+    expect(screen.getByRole('alert').textContent).toBe('Enter at least one received quantity');
+    expect(screen.getByRole('status').textContent).toBe('');
+  });
+
+  it('every message is brought into view, the same one again too', async () => {
+    const scroll = vi.fn();
+    vi.spyOn(HTMLElement.prototype, 'scrollIntoView').mockImplementation(scroll);
+    after = () => lostAnswer();
+    await openForm();
+    expect(scroll).not.toHaveBeenCalled(); // nothing to show yet
+    quantity('0');
+    for (const times of [1, 2]) {
+      fireEvent.click(button());
+      expect(scroll).toHaveBeenCalledTimes(times);
+    }
+    quantity('5');
+    for (let i = 0; i < 2; i += 1) {
+      await submit();
+      const seen = scroll.mock.contexts.at(-1) as HTMLElement;
+      expect(seen.textContent).toMatch(UNCONFIRMED);
+      scroll.mockClear();
+    }
+    after = () => null;
+    await submit();
+    expect((scroll.mock.contexts.at(-1) as HTMLElement).textContent).toMatch(ALREADY_SAVED);
   });
 
   it('a newly opened form has a new key: a second receipt of the same quantity books', async () => {

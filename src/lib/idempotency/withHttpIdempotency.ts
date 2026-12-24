@@ -34,14 +34,14 @@ import type { NextApiRequest, NextApiResponse } from 'next';
 import { apiResponse } from '@/lib/apiResponse';
 import { forgetEnd } from '@/lib/auth/deferredEnd';
 import { log } from '@/lib/logger';
+import { KEY_TTL_HOURS } from './keyLifetime';
 import { sql } from '@/lib/neon';
 import { UUID_RE } from '@/lib/validation';
 import type { CompanyAuthedRequest } from '@/lib/auth';
 
 type Handler<Req extends NextApiRequest> = (req: Req, res: NextApiResponse) => unknown | Promise<unknown>;
 
-/** How long a key replays its first answer. */
-export const KEY_TTL_HOURS = 24;
+export { KEY_TTL_HOURS };
 /** Rows older than this are pruned by the next claim of the same company. */
 const PRUNE_AFTER_DAYS = 7;
 const PRUNE_BATCH = 20;
