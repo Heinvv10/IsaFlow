@@ -25,6 +25,7 @@ const fmt = (n: number) => formatMoney(n);
 export function typeLabel(type: string): string {
   if (type === 'invoice') return 'Invoice';
   if (type === 'payment') return 'Payment';
+  if (type === 'credit_note') return 'Credit note';
   return type.charAt(0).toUpperCase() + type.slice(1);
 }
 

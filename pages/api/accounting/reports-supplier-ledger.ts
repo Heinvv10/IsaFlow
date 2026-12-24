@@ -2,7 +2,8 @@
  * Supplier Transaction Ledger API
  * GET /api/accounting/reports-supplier-ledger?supplierId=&dateFrom=&dateTo=
  *
- * Returns all invoices + payments for a single supplier with a running balance.
+ * Returns a single supplier's invoices, credit notes and payments with a running balance. A date range opens with what
+ * was owed before it, from the same three sources.
  */
 
 import type { NextApiRequest, NextApiResponse } from 'next';
@@ -42,11 +43,6 @@ type DbRow = {
   status: string;
 };
 
-function toDateStr(d: Date | string): string {
-  const raw = d instanceof Date ? d.toISOString() : String(d);
-  return raw.split('T')[0] ?? raw;
-}
-
 async function handler(req: NextApiRequest, res: NextApiResponse) {
   if (req.method !== 'GET') {
     return apiResponse.methodNotAllowed(res, req.method ?? 'UNKNOWN', ['GET']);
@@ -79,7 +75,7 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
 
     const supplierName = (supplierRows[0] as { name: string }).name;
 
-    // Union of invoices + payments
+    // Everything up to dateTo; what falls before dateFrom is the opening balance, so both follow one set of rules.
     const rows = (await sql`
       SELECT
         'invoice'                                         AS type,
@@ -115,7 +111,6 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
         -- contract change to a report outside K-053's scope in any case.
         -- Round 3 added one; it is reverted here.
         AND ${documentInLedgerAsAtFragment('si', dateToVal ?? fmtDate(new Date()), companyId)}
-        AND (${dateFromVal}::date IS NULL OR si.invoice_date >= ${dateFromVal}::date)
         AND (${dateToVal}::date IS NULL OR si.invoice_date <= ${dateToVal}::date)
 
       UNION ALL
@@ -132,32 +127,56 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
       WHERE sp.company_id = ${companyId}
         AND sp.supplier_id = ${supplierId}
         AND sp.status != 'cancelled'
-        AND (${dateFromVal}::date IS NULL OR sp.payment_date >= ${dateFromVal}::date)
         AND (${dateToVal}::date IS NULL OR sp.payment_date <= ${dateToVal}::date)
+
+      UNION ALL
+
+      -- Live credit notes, by the supplier statement's rule.
+      SELECT
+        'credit_note'                                     AS type,
+        cn.id                                             AS transaction_id,
+        cn.credit_note_number                             AS reference,
+        cn.credit_date                                    AS transaction_date,
+        0                                                 AS debit,
+        cn.total_amount                                   AS credit,
+        cn.status
+      FROM credit_notes cn
+      WHERE cn.company_id = ${companyId}
+        AND cn.supplier_id = ${supplierId}
+        AND cn.type = 'supplier'
+        AND cn.status NOT IN ('cancelled', 'draft')
+        AND (${dateToVal}::date IS NULL OR cn.credit_date <= ${dateToVal}::date)
 
       ORDER BY transaction_date ASC, type ASC
     `) as DbRow[];
 
-    // Compute running balance
-    let balance = 0;
-    const transactions: LedgerRow[] = rows.map((row) => {
+    // In cents, so a long ledger does not drift.
+    let cents = 0;
+    let openingCents = 0;
+    const transactions: LedgerRow[] = [];
+    for (const row of rows) {
       const debit = Number(row.debit) || 0;
       const credit = Number(row.credit) || 0;
-      balance = balance + debit - credit;
-      return {
+      cents += Math.round(debit * 100) - Math.round(credit * 100);
+      const date = fmtDate(row.transaction_date);
+      if (dateFromVal !== null && date < dateFromVal) {
+        openingCents = cents;
+        continue;
+      }
+      transactions.push({
         type: row.type,
         transaction_id: row.transaction_id,
         reference: row.reference,
-        transaction_date: toDateStr(row.transaction_date),
+        transaction_date: date,
         debit,
         credit,
         status: row.status,
-        running_balance: balance,
-      };
-    });
+        running_balance: cents / 100,
+      });
+    }
 
-    const openingBalance = 0;
-    const closingBalance = balance;
+    const openingBalance = openingCents / 100;
+    const closingBalance = cents / 100;
 
     const result: LedgerResult = {
       supplier_name: supplierName,

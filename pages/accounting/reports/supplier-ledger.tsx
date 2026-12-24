@@ -1,6 +1,6 @@
 /**
  * Supplier Transaction Ledger Page
- * Shows all invoices + payments for a selected supplier with running balance.
+ * Shows invoices, credit notes and payments for a selected supplier with running balance.
  */
 
 import { useState, useCallback } from 'react';
