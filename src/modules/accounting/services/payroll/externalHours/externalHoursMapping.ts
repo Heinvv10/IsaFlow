@@ -36,6 +36,8 @@ export interface WorkerMapping {
   totals: HourTotals;
   heldLines: HeldLine[];
   contributions: PeriodContributions;
+  /** Overtime hundredths by date, per `${periodKey}|${kind}`: they fill the parts of a period whose basic changes. */
+  dates: Map<string, Record<string, number>>;
   /** Lines written whose pay rests on the company schedule standing in for a shift or flexible worker's own days. */
   onCompanySchedule: number;
   /** Lines written that rest on a permanent worker with no weekly hours being full-time. */
@@ -93,6 +95,7 @@ const KIND_OF: Record<HourType, (terms: MappingTerms) => ContributionKind | null
 export function mapWorker(lines: readonly ExternalHoursLine[], terms: MappingTerms, periodOf: (workDate: string) => string): WorkerMapping {
   const totals = totalsOf(lines);
   const contributions: PeriodContributions = new Map();
+  const dates: WorkerMapping['dates'] = new Map();
   const heldLines: HeldLine[] = [];
   let onCompanySchedule = 0;
   let onAssumedFullTime = 0;
@@ -112,6 +115,11 @@ export function mapWorker(lines: readonly ExternalHoursLine[], terms: MappingTer
     const slot = contributions.get(key) ?? { ordinary: 0, day: 0, overtime_1_5: 0, overtime_2: 0 };
     slot[kind] += kind === 'day' ? 100 : Math.round(l.hours * 100);
     contributions.set(key, slot);
+    if (kind === 'overtime_1_5' || kind === 'overtime_2') {
+      const of = dates.get(`${key}|${kind}`) ?? {};
+      of[l.workDate] = (of[l.workDate] ?? 0) + Math.round(l.hours * 100);
+      dates.set(`${key}|${kind}`, of);
+    }
   }
-  return { totals, heldLines, contributions, onCompanySchedule, onAssumedFullTime };
+  return { totals, heldLines, contributions, dates, onCompanySchedule, onAssumedFullTime };
 }

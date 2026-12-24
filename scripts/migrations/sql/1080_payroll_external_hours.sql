@@ -14,7 +14,9 @@
 --   payroll_external_hours_contributions  per push, what it put on the pay run for each employee and pay period, by
 --     quantity (ordinary hours, days of a day-paid worker, overtime at 1.5x, overtime at 2x). The rows of the latest version of every lock add up
 --     to what FibreFlow has written on the run's cells, so a re-lock writes others + its own and expects others + its
---     previous (`carried`: a held worker whose earlier hours could not be taken back keeps them). Keyed by the run's
+--     previous (`carried`: a held worker whose earlier hours could not be taken back keeps them). `days`: the overtime
+--     hours of each date ({"YYYY-MM-DD": hundredths}), which fill the parts of a period whose basic salary changes (1086).
+--     Keyed by the run's
 --     period, not the run id: a draft run that is deleted and opened again pays the same once-off rows.
 --   payroll_external_hours_seen  every (company, source, lock id, version) that arrived, a version refused as a whole
 --     included: an older version arriving later is refused, whatever became of the newer one.
@@ -123,6 +125,7 @@ CREATE TABLE IF NOT EXISTS public.payroll_external_hours_contributions (
   kind TEXT NOT NULL CHECK (kind IN ('ordinary', 'day', 'overtime_1_5', 'overtime_2')),
   quantity NUMERIC(8,2) NOT NULL CHECK (quantity > 0),
   carried BOOLEAN NOT NULL,
+  days JSONB NOT NULL DEFAULT '{}'::jsonb CHECK (jsonb_typeof(days) = 'object'),
   CONSTRAINT payroll_external_hours_contributions_push_fk FOREIGN KEY (push_id, company_id)
     REFERENCES public.payroll_external_hours_pushes (id, company_id) ON DELETE CASCADE,
   CONSTRAINT payroll_external_hours_contributions_period CHECK (period_end >= period_start),
@@ -195,7 +198,7 @@ GRANT INSERT (push_id, company_id, worker_ref, worker_name, payroll_code, employ
   overtime_hours, sunday_hours, public_holiday_hours, leave_hours, sick_hours, unpaid_hours, held_lines,
   public_holiday_off_hours, removed_hours, removed_days, company_schedule_lines,
   full_time_assumed_lines) ON public.payroll_external_hours_workers TO app_user;
-GRANT INSERT (push_id, company_id, employee_id, pay_frequency, period_start, period_end, run_id, kind, quantity, carried)
+GRANT INSERT (push_id, company_id, employee_id, pay_frequency, period_start, period_end, run_id, kind, quantity, carried, days)
   ON public.payroll_external_hours_contributions TO app_user;
 
 DO $$

@@ -22,7 +22,8 @@ import { setRunUnits } from '../payrollRunUnitsInput';
 import { mapWorker, totalsOf } from './externalHoursMapping';
 import { matchWorkers, storeLinks, type MatchOutcome, type WorkerIdentity } from './externalHoursMatch';
 import { carriedOf, cellKey, planWrites, type CellWrite } from './externalHoursPlan';
-import { assertOpen, notOnRunReason, periodKey, regularRuns, runFor, runOfPeriod, type RunSlot } from './externalHoursRuns';
+import { needsRefill } from './externalHoursOvertime';
+import { assertOpen, notOnRunReason, OPEN_STATUSES, periodKey, regularRuns, runFor, runOfPeriod, type RunSlot } from './externalHoursRuns';
 import {
   insertPush, latestContributions, latestVersion, seeVersion, overlappingLocks, previousWorkers, storedPush,
   type Contribution, type NewContribution, type PreviousWorker, type StoredWorker,
@@ -56,8 +57,11 @@ async function writeCell(companyId: string, w: CellWrite & { runId: string }, ac
     await setRunHours(companyId, w.runId, w.employeeId, quantity, { quantity: expected, amount: null }, actor, w.kind === 'day' ? 'day' : 'hour');
     return;
   }
+  const multiplier = w.kind === 'overtime_1_5' ? 1.5 : 2;
+  // The same total as before is written again only where the run's row no longer fits the salary (externalHoursOvertime).
+  if (w.expected === w.target && !await needsRefill(companyId, w, multiplier)) return;
   await setRunUnits(companyId, w.runId, w.employeeId, {
-    kind: 'overtime', multiplier: w.kind === 'overtime_1_5' ? 1.5 : 2, quantity, ratePerKm: null, expectedQuantity: expected,
+    kind: 'overtime', multiplier, quantity, ratePerKm: null, expectedQuantity: expected, dates: w.days,
   }, actor);
 }
 
@@ -113,7 +117,7 @@ export async function applyExternalHours(push: ExternalHoursPush, companyId: str
       const run = slots.get(key)!;
       for (const kind of CONTRIBUTION_KINDS) {
         if (quantities[kind] <= 0) continue;
-        const c: NewContribution = { employeeId: e.id, payFrequency: run.payFrequency, periodStart: run.periodStart, periodEnd: run.periodEnd, runId: run.runId, kind, quantity: quantities[kind], carried: false };
+        const c: NewContribution = { employeeId: e.id, payFrequency: run.payFrequency, periodStart: run.periodStart, periodEnd: run.periodEnd, runId: run.runId, kind, quantity: quantities[kind], days: mapping.dates.get(`${key}|${kind}`) ?? {}, carried: false };
         next.set(cellKey(c), c);
       }
     }
@@ -122,11 +126,17 @@ export async function applyExternalHours(push: ExternalHoursPush, companyId: str
   const writes = planWrites(push.lockId, prior, next);
   const located = new Map<string, Array<CellWrite & { runId: string }>>();
   for (const [employeeId, list] of writes) {
-    located.set(employeeId, list.map((w) => {
+    const found = list.flatMap((w) => {
+      // An unchanged cell asks for no run: one that is approved or gone is left as it is.
+      if (w.expected === w.target) {
+        const open = runs.filter((r) => r.payFrequency === w.payFrequency && r.periodStart === w.periodStart && OPEN_STATUSES.has(r.status));
+        return open.length === 1 ? [{ ...w, runId: open[0]!.runId }] : [];
+      }
       const run = runOfPeriod(runs, w.payFrequency, w.periodStart);
       assertOpen(run);
-      return { ...w, runId: run.runId };
-    }));
+      return [{ ...w, runId: run.runId }];
+    });
+    if (found.length > 0) located.set(employeeId, found);
   }
 
   // Every whole-push refusal is behind us: from here on, rows are written.

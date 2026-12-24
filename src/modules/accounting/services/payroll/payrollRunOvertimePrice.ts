@@ -3,7 +3,10 @@
  * a total; one whose basic starts, ends or changes takes the hours of every priced stretch, as the salary stands now.
  * Refusals only, before the first write.
  */
-import { overtimeBasisOf, pricedStretches, SET_RATE_FIRST, splitAmountCents, splitFits, splitHundredths, type SplitHours } from './payrollOvertimeBasis';
+import { notInForce } from './payrollBasicSalary';
+import {
+  overtimeBasisOf, pricedStretches, SET_RATE_FIRST, splitAmountCents, splitFits, splitHundredths, type OvertimeBasis, type SplitHours,
+} from './payrollOvertimeBasis';
 import { overtimeAmountCents } from './payrollRunInputUnits';
 import { PayrollRunInputRefusedError } from './payrollRunInputRefused';
 import type { RunPeriod } from './payrollRunPeriodInputsRead';
@@ -12,11 +15,28 @@ import { formatDisplayDate } from '@/utils/dateFormat';
 
 export const SALARY_CHANGED = 'The salary changed, so these parts of the pay period no longer fit: reload the run and enter the hours for each part again.';
 
+/** Hours by date as hours by priced stretch. A date with no basic is refused, never priced on another stretch. */
+export function splitByDates(basis: Extract<OvertimeBasis, { split: true }>, employee: PayrollEmployee, dates: Record<string, number>): SplitHours[] {
+  const priced = pricedStretches(basis.stretches);
+  const stray = Object.keys(dates).sort().find((d) => !priced.some((s) => s.from <= d && d <= s.to));
+  if (stray) {
+    throw new PayrollRunInputRefusedError(400, `Overtime for ${employee.firstName} ${employee.lastName} on ${formatDisplayDate(stray)} cannot be `
+      + `priced: ${notInForce(basis.name, stray)}`);
+  }
+  return priced.map((s) => ({
+    from: s.from, to: s.to, basic: s.basic,
+    hours: Object.entries(dates).reduce((t, [d, h]) => (s.from <= d && d <= s.to ? t + h : t), 0) / 100,
+  }));
+}
+
 export async function priceOvertime(
-  companyId: string, employee: PayrollEmployee, period: RunPeriod, entry: { quantity: number; multiplier: number; split?: SplitHours[] },
+  companyId: string, employee: PayrollEmployee, period: RunPeriod,
+  entry: { quantity: number; multiplier: number; split?: SplitHours[]; dates?: Record<string, number> },
 ): Promise<{ cents: number; split: SplitHours[] | null }> {
-  const { quantity, multiplier, split } = entry;
+  const { quantity, multiplier } = entry;
   const basis = await overtimeBasisOf(companyId, employee, period);
+  // Dated hours (FibreFlow) fill the stretches themselves; with one basic the dates change nothing.
+  const split = basis.split && !entry.split && entry.dates ? splitByDates(basis, employee, entry.dates) : entry.split;
   if (!basis.split) {
     if (split) throw new PayrollRunInputRefusedError(409, SALARY_CHANGED);
     if (basis.rate != null) return { cents: overtimeAmountCents(quantity, basis.rate, multiplier), split: null };

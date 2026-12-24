@@ -13,7 +13,7 @@ import type { PayrollEmployee } from './payrollTypes';
 export interface OvertimeStretch { from: string; to: string; basic: number | null; hourlyRate: number | null }
 export type OvertimeBasis =
   | { split: false; rate: number | null; problem: string | null }
-  | { split: true; stretches: OvertimeStretch[] };
+  | { split: true; name: string; stretches: OvertimeStretch[] };
 
 /** What the row keeps of each priced stretch. */
 export interface SplitHours { from: string; to: string; basic: number; hours: number }
@@ -40,7 +40,7 @@ export async function overtimeBasisOf(companyId: string, employee: PayrollEmploy
     const none = stretches.find((s) => s.basic == null);
     return one(null, none ? notInForce(basic.name, none.from) : null);
   }
-  return stretches.length === 1 ? one(stretches[0]!.hourlyRate) : { split: true, stretches };
+  return stretches.length === 1 ? one(stretches[0]!.hourlyRate) : { split: true, name: basic.name, stretches };
 }
 
 export const pricedStretches = (stretches: OvertimeStretch[]) =>

@@ -50,7 +50,10 @@ export async function withHolidayProposals<W extends { employeeId: string | null
     const wanted = dates.filter((d) => w.lines.some((l) => l.hourType === 'public_holiday' && l.workDate === d));
     if (!e || !isSalaried(e) || !(dayHours > 0) || wanted.length === 0) { out.push(w); continue; }
     const hourlyRates: Record<string, number | null> = {};
-    for (const date of wanted) hourlyRates[date] = await holidayRateOn(companyId, e, period, date);
+    for (const date of wanted) {
+      const priced = await holidayRateOn(companyId, e, period, date);
+      hourlyRates[date] = 'rate' in priced ? priced.rate : null;
+    }
     const terms = { dayHours, hourlyRates, startDate: fmtDate(e.startDate), endDate: e.endDate ? fmtDate(e.endDate) : null };
     out.push({ ...w, lines: w.lines.map((l) => { const proposal = holidayProposal(l, terms, dates); return proposal ? { ...l, proposal } : l; }) });
   }

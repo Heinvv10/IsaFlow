@@ -17,6 +17,8 @@ export interface Contribution {
   runId: string | null;
   kind: ContributionKind;
   quantity: number;
+  /** Overtime: hundredths of an hour by date. Empty for the other kinds. */
+  days: Record<string, number>;
 }
 
 export async function storedPush(companyId: string, lockId: string, version: number): Promise<{ sha256: string; result: PushResult } | null> {
@@ -78,7 +80,7 @@ export async function latestContributions(companyId: string, lockId: string, emp
        ORDER BY external_lock_id, version DESC
     )
     SELECT l.external_lock_id, c.employee_id::text AS employee_id, c.pay_frequency, c.period_start, c.period_end,
-           c.run_id::text AS run_id, c.kind, round(c.quantity * 100)::int AS hundredths
+           c.run_id::text AS run_id, c.kind, round(c.quantity * 100)::int AS hundredths, c.days
       FROM payroll_external_hours_contributions c JOIN latest l ON l.id = c.push_id
      WHERE c.company_id = ${companyId}::uuid
        AND (c.employee_id = ANY(${employeeIds}::uuid[])
@@ -89,6 +91,7 @@ export async function latestContributions(companyId: string, lockId: string, emp
     lockId: String(r.external_lock_id), employeeId: String(r.employee_id), payFrequency: String(r.pay_frequency),
     periodStart: fmtDate(r.period_start as string), periodEnd: fmtDate(r.period_end as string),
     runId: r.run_id == null ? null : String(r.run_id), kind: r.kind as ContributionKind, quantity: Number(r.hundredths),
+    days: r.days as Record<string, number>,
   }));
 }
 
@@ -164,9 +167,9 @@ export async function insertPush(args: {
   }
   for (const c of args.contributions) {
     await sql`
-      INSERT INTO payroll_external_hours_contributions (push_id, company_id, employee_id, pay_frequency, period_start, period_end, run_id, kind, quantity, carried)
+      INSERT INTO payroll_external_hours_contributions (push_id, company_id, employee_id, pay_frequency, period_start, period_end, run_id, kind, quantity, carried, days)
       VALUES (${id}::uuid, ${companyId}::uuid, ${c.employeeId}::uuid, ${c.payFrequency}, ${c.periodStart}::date, ${c.periodEnd}::date,
-              ${c.runId}::uuid, ${c.kind}, ${c.quantity / 100}, ${c.carried})
+              ${c.runId}::uuid, ${c.kind}, ${c.quantity / 100}, ${c.carried}, ${JSON.stringify(c.days)}::jsonb)
     `;
   }
 }

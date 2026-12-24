@@ -38,6 +38,8 @@ export interface UnitEntry {
   kind: UnitKind; multiplier: number | null; quantity: number | null; ratePerKm: number | null; expectedQuantity: number | null;
   /** Overtime by stretch of the period, with what the cell showed for each (null: nothing). `quantity` is its total. */
   split?: Array<SplitHours & { expectedHours: number | null }>;
+  /** Hundredths of an hour by date, from a caller that has them (FibreFlow): they make the split where one is needed. */
+  dates?: Record<string, number>;
 }
 
 /** Set, change or clear (quantity null) one employee's overtime hours at a multiplier, or their travel km at a rate a km. */
@@ -65,7 +67,7 @@ export async function setRunUnits(companyId: string, runId: string, employeeId: 
   }
   if (entry.split && (travel || quantity === null)) throw refuse('Only overtime hours are split by part of the period.');
   const priced = quantity === null ? null : travel ? { cents: hoursAmountCents(quantity, ratePerKm!), split: null }
-    : await priceOvertime(companyId, employee, period, { quantity, multiplier: multiplier!, split: entry.split });
+    : await priceOvertime(companyId, employee, period, { quantity, multiplier: multiplier!, split: entry.split, dates: entry.dates });
 
   const rows = (await withBoundedLockWait(runId, (tx) => unitRows(tx, companyId, period, [employeeId], true)))
     .filter((r) => kindOf(r) === kind && (travel || Number(r.rate_multiplier) === multiplier));

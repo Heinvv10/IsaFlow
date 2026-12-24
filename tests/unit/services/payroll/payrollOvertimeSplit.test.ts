@@ -46,7 +46,7 @@ describe('overtime priced on the basic of the days worked', () => {
     salary([basic('2020-01-01', '2026-12-15'), allowance]);
     await expect(price(10)).rejects.toThrow(/starts, ends or changes in this pay period.*01.*15/);
     const basis = await overtimeBasisOf('c1', person(), december);
-    expect(basis).toEqual({ split: true, stretches: [
+    expect(basis).toEqual({ split: true, name: 'Basic Salary', stretches: [
       { from: '2026-12-01', to: '2026-12-15', basic: 20000, hourlyRate: 102.56 },
       { from: '2026-12-16', to: '2026-12-31', basic: null, hourlyRate: null },
     ] });
@@ -104,5 +104,23 @@ describe('overtime priced on the basic of the days worked', () => {
   it('staff paid by the hour are priced on their own rate, without reading a salary', async () => {
     await expect(overtimeBasisOf('c1', person({ payBasis: 'hourly', hourlyRate: 80 }), december)).resolves.toEqual({ split: false, rate: 80, problem: null });
     expect(sqlMock).not.toHaveBeenCalled();
+  });
+
+  it('dated hours fill the parts themselves; a date with no basic is refused, never moved to another part', async () => {
+    salary([basic('2020-01-01', '2026-12-14'), basic('2026-12-15', null, 25000)]);
+    const dated = (dates: Record<string, number>) => priceOvertime('c1', person(), december, { quantity: 10, multiplier: 1.5, dates });
+    await expect(dated({ '2026-12-02': 250, '2026-12-14': 350, '2026-12-15': 400 })).resolves.toEqual({ cents: 92304 + 76926, split: [
+      { from: '2026-12-01', to: '2026-12-14', basic: 20000, hours: 6 },
+      { from: '2026-12-15', to: '2026-12-31', basic: 25000, hours: 4 },
+    ] });
+    salary([basic('2020-01-01', '2026-12-15'), allowance]);
+    await expect(dated({ '2026-12-02': 600, '2026-12-20': 400 }))
+      .rejects.toThrow(/Overtime for Thandi Mokoena on 20 .*cannot be priced: Basic Salary is not in force on 20 /);
+  });
+
+  it('dates change nothing in a month with one basic', async () => {
+    salary([basic('2020-01-01', null)]);
+    await expect(priceOvertime('c1', person(), december, { quantity: 10, multiplier: 1.5, dates: { '2026-12-02': 1000 } }))
+      .resolves.toEqual({ cents: 153840, split: null });
   });
 });
