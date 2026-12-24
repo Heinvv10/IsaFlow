@@ -14,7 +14,7 @@
  *     or DIRECTOR_STATUS_NOT_SET (employment type director, tax status employee) as an error (validationEngine.validateEmploymentTerms).
  *   - termination_base_missing: a leaver's line carries TERMINATION_BASE_MISSING as an error (a termination reason,
  *     no recurring earnings on the end date, and a pay-out that needs that base). As a warning it does not refuse.
- *   - held_days_changed_after_calculation (#1662): a held FibreFlow day was added or dismissed on the run after calculation.
+ *   - held_day_dismissed_after_calculation (#1662): a held FibreFlow day was dismissed on the run after calculation.
  * Both run on every approval, also a re-approval onto a journal still in force. The changed check covers the run's
  * lines and its population now (listPayrollRunEmployees), so a hire with pay added after calculation counts.
  * IsaFlow has no per-employee hold, so each refuses the whole run, naming the employees.

@@ -153,20 +153,23 @@ describe.each([
     expect(await daysOn(second)).toEqual([[after, 3]]);
   });
 
-  it('asks for a recalculation before a run with a day added or dismissed on it is approved', async () => {
+  it('asks for a recalculation after a dismissal; an added day is already in the figures and can be approved', async () => {
     const { second } = await heldForSecond();
     const asks = async () => ((await h.fx.preview(second)).body.data as unknown as { blockers: Array<{ code: string }> })
-      .blockers.some((b) => b.code === 'held_days_changed_after_calculation');
+      .blockers.some((b) => b.code === 'held_day_dismissed_after_calculation');
+    const gross = async () => Number((await pool.query('SELECT gross_pay FROM payroll_run_lines WHERE run_id = $1 AND employee_id = $2',
+      [second, state.employee])).rows[0]!.gross_pay);
     expect(await asks()).toBe(false);
     expect((await press(second, after, 'dismiss', { reason: 'paid in cash' })).statusCode).toBe(200);
     expect(await asks()).toBe(true);
+    expect((await approve(second)).statusCode).toBe(409);
     await h.fx.recalculate(second);
     expect(await asks()).toBe(false);
     expect((await press(second, after, 'restore')).statusCode).toBe(200);
+    const unpaid = await gross();
     expect((await press(second, after, 'add')).statusCode).toBe(200);
-    expect(await asks()).toBe(true);
-    expect((await approve(second)).statusCode).toBe(409);
-    await h.fx.recalculate(second);
+    expect(await gross()).toBe(unpaid + 150); // 1 hour at R100, at 1.5x
+    expect(await asks()).toBe(false);
     expect((await approve(second)).statusCode).toBe(200);
   });
 

@@ -139,13 +139,8 @@ export async function addHeldDay(companyId: string, runId: string, ref: SeenDay,
   }
 
   await withSavepoint('ext_hours_add_day', async () => {
-    await writeCell(companyId, {
-      runId, employeeId: day.employeeId, payFrequency: 'monthly', periodStart: run.periodStart, periodEnd: run.periodEnd,
-      kind: day.kind, expected, target: expected + quantity, days,
-    }, actor);
-    // The unique index is what makes a day addable once, whatever else is running: a second row undoes its write. Written
-    // after the calculation the write ran, so approval asks for one more (heldDayRecalculateRefusal).
-    const added = (await sql`
+    // Claimed first: the unique index is what makes a day addable once, whatever else is running.
+    const claimed = (await sql`
       INSERT INTO payroll_external_hours_resolutions (company_id, source, external_lock_id, employee_id, work_date, hour_type, hours,
         action, run_id, pay_frequency, period_start, period_end, kind, quantity, created_by)
       VALUES (${companyId}::uuid, ${EXTERNAL_HOURS_SOURCE}, ${ref.lockId}, ${ref.employeeId}::uuid, ${day.workDate}::date, ${day.hourType},
@@ -154,7 +149,11 @@ export async function addHeldDay(companyId: string, runId: string, ref: SeenDay,
       ON CONFLICT (company_id, source, external_lock_id, employee_id, work_date, hour_type) WHERE action = 'added' DO NOTHING
       RETURNING seq
     `) as DbRow[];
-    if (added.length === 0) throw refuse('This day was already added.');
+    if (claimed.length === 0) throw refuse('This day was already added.');
+    await writeCell(companyId, {
+      runId, employeeId: day.employeeId, payFrequency: 'monthly', periodStart: run.periodStart, periodEnd: run.periodEnd,
+      kind: day.kind, expected, target: expected + quantity, days,
+    }, actor);
     await audit(companyId, actor, day, 'added to the run', run, null);
   });
 }
