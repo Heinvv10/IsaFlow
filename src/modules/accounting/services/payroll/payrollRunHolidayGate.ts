@@ -43,11 +43,10 @@ async function problemOf(companyId: string, period: RunPeriod, employee: Payroll
     return `${day} no longer fits: ${why.join('; ')}. Remove it under Public holiday work on the pay run, or correct what changed, then recalculate.`;
   }
   const dayHours = Number(employee.hoursPerDay ?? 0);
-  const rate = await holidayRateOn(companyId, employee, period, date);
-  if (rate == null || !(dayHours > 0)) {
-    return `${day} cannot be priced now: set the employee's hours a day and a week and one earning named "Basic Salary" in force on that date, then recalculate.`;
-  }
-  const now = salariedHolidayPay({ hoursWorked: Number(row.holiday_hours_worked), dayHours, ordinaryDay: row.holiday_ordinary_day === true }, rate).amountCents;
+  if (!(dayHours > 0)) return `${day} cannot be priced now: set the employee's hours a day on the employee page, then recalculate.`;
+  const priced = await holidayRateOn(companyId, employee, period, date);
+  if (!('rate' in priced)) return `${day} cannot be priced now: ${priced.problem} Correct that or remove the entry, then recalculate.`;
+  const now = salariedHolidayPay({ hoursWorked: Number(row.holiday_hours_worked), dayHours, ordinaryDay: row.holiday_ordinary_day === true }, priced.rate).amountCents;
   const held = Math.round(Number(row.amount) * 100);
   if (now === held && dayHours === Number(row.holiday_day_hours)) return null;
   // "Update" rewrites the row in place. Remove-then-record is refused once a weekly run of the month is approved.

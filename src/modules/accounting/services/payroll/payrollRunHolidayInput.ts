@@ -43,7 +43,7 @@ export async function setRunHolidayWork(companyId: string, runId: string, employ
     throw refuse('Enter the hours worked on the holiday: above 0, at most 24, to two decimals.');
   }
   const calendar = new Date(`${date}T00:00:00Z`);
-  if (Number.isNaN(calendar.getTime()) || calendar.toISOString().slice(0, 10) !== date) throw refuse('That is not a date in the calendar.');
+  if (Number.isNaN(calendar.getTime()) || calendar.toISOString().slice(0, 10) !== date || date < '0001') throw refuse('That is not a date in the calendar.');
   await lockCompanyPayrollApprovals(runId, companyId);
   const run = await lockPayrollRunHeader(runId, companyId);
   if (!run) throw new PayrollRunInputRefusedError(404, 'Payroll run not found');
@@ -78,12 +78,9 @@ export async function setRunHolidayWork(companyId: string, runId: string, employ
     componentId = await taxedOvertimeEarning(companyId);
     dayHours = Number(employee.hoursPerDay ?? 0);
     if (!(dayHours > 0)) throw refuse('Set the employee\'s hours a day on the employee page first: it is the length of the day their salary already pays.');
-    const rate = await holidayRateOn(companyId, employee, period, date);
-    if (rate == null) {
-      throw refuse(`Set the employee's hours a week and one earning named "Basic Salary" in force on ${formatDisplayDate(date)} (when there are several `
-        + '3601 earnings, name one "Basic Salary") first.');
-    }
-    pay = salariedHolidayPay({ hoursWorked, dayHours, ordinaryDay }, rate);
+    const priced = await holidayRateOn(companyId, employee, period, date);
+    if (!('rate' in priced)) throw refuse(`Public holiday work on ${formatDisplayDate(date)} cannot be priced: ${priced.problem}`);
+    pay = salariedHolidayPay({ hoursWorked, dayHours, ordinaryDay }, priced.rate);
   }
   const write = { companyId, runId, employeeId, componentType: 'earning' as const, period, actor };
   // One savepoint over both writes: a capture refused after the cancelled row went leaves it where it was.
