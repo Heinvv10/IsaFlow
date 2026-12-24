@@ -10,7 +10,7 @@ import { getEmployeeComponents } from './payrollComponentService';
 import { overtimeHourlyRate } from './payrollRunInputUnits';
 import { monthBounds, type RunPeriod } from './payrollRunPeriodInputsRead';
 import { payrollRunReadDate } from './payrollRunReadDate';
-import type { PayrollEmployee } from './payrollTypes';
+import type { EmployeeComponent, PayrollEmployee } from './payrollTypes';
 
 export type UnitKind = 'overtime' | 'travel';
 export interface RunUnitRow { employeeId: string; kind: UnitKind; multiplier: number | null; quantity: number; amount: number }
@@ -79,15 +79,21 @@ async function kmToDateOf(companyId: string, period: RunPeriod, employeeIds: str
  * The monthly basic overtime is priced on: the recurring amount of the employee's one Basic Salary, picked as the hours are
  * (payrollRunHoursRead.hoursComponentOf: the only 3601, else the one named "Basic Salary"). Other 3601 earnings (allowances,
  * leave pay, corrections) are not the basic (review #1580 M2). 0 when none can be told: the write then refuses overtime.
- * `on` (public holiday work): the basic in force that day, not the one in force at the period's end.
+ * `on` (public holiday work): the amount in force that day of the SAME component, never another 3601 earning; none in force
+ * that day is 0, so the holiday cannot be priced.
  */
-export async function monthlyBasicOf(companyId: string, employee: PayrollEmployee, period: RunPeriod, on?: string): Promise<number> {
-  const recurring = (await getEmployeeComponents(employee.id, companyId, on ?? payrollRunReadDate(period), on ?? period.start))
-    .filter((c) => c.isRecurring !== false);
-  const distinct = [...new Map(recurring.map((c) => [c.component.id, c.component])).values()];
+export async function monthlyBasicOf(
+  companyId: string, employee: PayrollEmployee, period: RunPeriod, on?: string, runRecurring?: EmployeeComponent[],
+): Promise<number> {
+  const recurringAt = async (asOf: string, from: string | undefined) =>
+    (await getEmployeeComponents(employee.id, companyId, asOf, from)).filter((c) => c.isRecurring !== false);
+  const atRun = runRecurring ?? await recurringAt(payrollRunReadDate(period), period.start); // passed in by a caller that has read it
+  const atDay = on ? await recurringAt(on, on) : atRun;
+  // The component is picked over what the run reads AND what that day held (a leaver's salary may end before the run's read date).
+  const distinct = [...new Map([...atRun, ...atDay].map((c) => [c.component.id, c.component])).values()];
   const found = hoursComponentOf(distinct);
   if (!('component' in found)) return 0;
-  return recurring.filter((c) => c.component.id === found.component.id).reduce((t, c) => t + c.amount, 0);
+  return atDay.filter((c) => c.component.id === found.component.id).reduce((t, c) => t + c.amount, 0);
 }
 
 export async function readRunInputUnits(companyId: string, period: RunPeriod, employees: PayrollEmployee[]): Promise<RunInputUnits> {

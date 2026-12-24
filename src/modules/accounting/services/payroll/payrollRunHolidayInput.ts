@@ -42,6 +42,8 @@ export async function setRunHolidayWork(companyId: string, runId: string, employ
   if (hoursWorked !== null && !(hoursWorked > 0 && hoursWorked <= 24 && Math.abs(hoursWorked * 100 - hundredths(hoursWorked)) <= 1e-6)) {
     throw refuse('Enter the hours worked on the holiday: above 0, at most 24, to two decimals.');
   }
+  const calendar = new Date(`${date}T00:00:00Z`);
+  if (Number.isNaN(calendar.getTime()) || calendar.toISOString().slice(0, 10) !== date) throw refuse('That is not a date in the calendar.');
   await lockCompanyPayrollApprovals(runId, companyId);
   const run = await lockPayrollRunHeader(runId, companyId);
   if (!run) throw new PayrollRunInputRefusedError(404, 'Payroll run not found');
@@ -84,12 +86,15 @@ export async function setRunHolidayWork(companyId: string, runId: string, employ
     pay = salariedHolidayPay({ hoursWorked, dayHours, ordinaryDay }, rate);
   }
   const write = { companyId, runId, employeeId, componentType: 'earning' as const, period, actor };
-  // A cancelled row pays nothing and still holds its date: it goes before the date is captured again.
-  if (stored && !row) await writeRunRow({ ...write, componentId, rowId: String(stored.id), amount: 0, clear: true, quantity: null });
-  await writeRunRow({
-    ...write, componentId, rowId: row ? String(row.id) : null, amount: pay.amountCents / 100, clear: hoursWorked === null,
-    quantity: hoursWorked === null ? null : { value: pay.hoursOnTop, unit: 'hour' }, rateMultiplier: HOLIDAY_WORK_MULTIPLIER,
-    holiday: hoursWorked === null ? null : { date, hoursWorked, dayHours, ordinaryDay },
+  // One savepoint over both writes: a capture refused after the cancelled row went leaves it where it was.
+  await withTransaction(async () => {
+    // A cancelled row pays nothing and still holds its date: it goes before the date is captured again.
+    if (stored && !row) await writeRunRow({ ...write, componentId, rowId: String(stored.id), amount: 0, clear: true, quantity: null });
+    await writeRunRow({
+      ...write, componentId, rowId: row ? String(row.id) : null, amount: pay.amountCents / 100, clear: hoursWorked === null,
+      quantity: hoursWorked === null ? null : { value: pay.hoursOnTop, unit: 'hour' }, rateMultiplier: HOLIDAY_WORK_MULTIPLIER,
+      holiday: hoursWorked === null ? null : { date, hoursWorked, dayHours, ordinaryDay },
+    });
   });
   log.info('Payroll run public holiday work set', { companyId, runId, employeeId, date }, 'payrollRunHolidayInput');
   return await stateOf(companyId, runId);

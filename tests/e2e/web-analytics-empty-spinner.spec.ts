@@ -16,6 +16,7 @@
  */
 import { test, expect, type Page } from '@playwright/test';
 import { devBaseUrl, guardDevTarget } from './helpers/devTarget';
+import { fetchRoute } from './golden-paths/helpers/connectionEvidence';
 
 guardDevTarget(test);
 
@@ -47,7 +48,7 @@ async function mockAdminSession(page: Page): Promise<void> {
     const url = new URL(route.request().url());
     const port = url.port;
     url.hostname = '127.0.0.1';
-    const resp = await route.fetch({
+    const resp = await fetchRoute(route, {
       url: url.toString(),
       headers: { ...route.request().headers(), host: `admin.isaflow.co.za:${port}` },
     });

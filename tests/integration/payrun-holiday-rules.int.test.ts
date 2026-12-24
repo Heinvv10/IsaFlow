@@ -10,7 +10,9 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from
 import { Pool } from 'pg';
 import createRun from '../../pages/api/payroll/runs/index';
 import assignments from '../../pages/api/payroll/employees/[id]/components';
+import { holidayRows } from '../../src/modules/accounting/services/payroll/payrollRunHolidayRead';
 import { runLinesRefusal } from '../../src/modules/accounting/services/payroll/payrollRunRecalcGate';
+import type { TxSql } from '../../src/lib/neon';
 import { applyPackageToEmployee, createPayPackage, setPackageComponents } from '../../src/modules/accounting/services/payroll/payPackageService';
 import { assertDisposable } from './mfa-impersonation-postgres.helpers';
 import { inputsFixture } from './payrun-period-inputs.helpers';
@@ -52,7 +54,6 @@ afterEach(async () => {
   await fx.dropCompany();
 });
 afterAll(fx.tearDown);
-
 describe('the rate', () => {
   it('is the basic in force on the holiday itself, unrounded, rounded once at the end', async () => {
     await pool.query(`UPDATE payroll_employee_components SET effective_to = '2026-12-19' WHERE employee_id = $1 AND is_recurring`, [state.employee]);
@@ -144,6 +145,47 @@ describe('the panel holds only the live rows of its own run', () => {
     expect(again.statusCode, said(again.body)).toBe(200);
     expect(await stored()).toMatchObject([{ amount: 923.08, from: '2026-12-01', to: '2026-12-31' }]);
     expect((await line(dec)).gross).toBe(20923.08);
+  });
+});
+
+describe('which rows are the panel\'s', () => {
+  it('a replaced row is not listed, holds nothing, and the date can be captured again', async () => {
+    await holiday('2026-12-25', 8);
+    await pool.query('UPDATE payroll_employee_components SET superseded_at = NOW() WHERE employee_id = $1 AND holiday_date IS NOT NULL', [state.employee]);
+    expect((await holidayState()).rows).toEqual([]);
+    const again = await holiday('2026-12-25', 8);
+    expect(again.statusCode, said(again.body)).toBe(200);
+    expect((await holidayState()).rows).toHaveLength(1);
+  });
+  // Row level security hides the other company from the app, so the query's own filter is asked on a connection that sees all.
+  it('asks for one company\'s rows itself, whatever the connection may see', async () => {
+    const all = (async (strings: TemplateStringsArray, ...values: unknown[]) => (await pool.query(
+      strings.reduce((text, part, i) => `${text}$${i}${part}`), values)).rows) as unknown as TxSql;
+    const coB = (await pool.query('SELECT company_id AS id FROM payroll_employees WHERE id = $1', [state.employeeB])).rows[0]!.id as string;
+    await pool.query(
+      `INSERT INTO payroll_employee_components (employee_id, component_id, amount, quantity, quantity_unit, rate_multiplier, effective_from,
+         effective_to, is_recurring, holiday_date, holiday_hours_worked, holiday_day_hours, holiday_ordinary_day)
+       VALUES ($1, $2, 1, 1, 'hour', 1.0, '2026-12-01', '2026-12-31', FALSE, '2026-12-25', 8, 8, TRUE)`, [state.employeeB, state.comp.foreign]);
+    try {
+      const period = { year: 2026, month: 12 };
+      expect((await holidayRows(all, coB, period, null)).map((r) => r.employee_id)).toEqual([state.employeeB]);
+      expect(await holidayRows(all, state.coA, period, null)).toEqual([]);
+      expect(await holidayRows(all, state.coA, period, [state.employeeB], '2026-12-25')).toEqual([]);
+    } finally {
+      await pool.query('DELETE FROM payroll_employee_components WHERE employee_id = $1 AND holiday_date IS NOT NULL', [state.employeeB]);
+    }
+  });
+});
+
+describe('a holiday outside their employment', () => {
+  it.each([
+    ['before they started', `start_date = '2026-12-18'`, '2026-12-16'],
+    ['after they left', `end_date = '2026-12-18'`, '2026-12-25'],
+  ])('is refused at capture: %s', async (_case, set, date) => {
+    await employee(set);
+    const res = await holiday(date, 8); // and nothing is written
+    expect([res.statusCode, said(res.body).includes('not employed')], said(res.body)).toEqual([400, true]);
+    expect(await stored()).toEqual([]);
   });
 });
 

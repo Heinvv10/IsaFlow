@@ -499,12 +499,12 @@
    {"line":137,"text":"UPDATE payroll_run_headers h","class":"S","owner":"FQb1","why":"write by run id"}
   ],
   "src/modules/accounting/services/payroll/payrollRunHolidayGate.ts": [
-   {"line":16,"text":"JOIN payroll_run_headers h ON h.id = l.run_id","class":"S","owner":"FQb1","why":"by run id"},
-   {"line":22,"text":"FROM payroll_run_headers h","class":"S","owner":"FQb1","why":"by run id"},
-   {"line":24,"text":"JOIN payroll_employee_components pec ON pec.employee_id = e.id AND pec.superseded_at IS NULL","class":"S","owner":"FQc","why":"holiday rows by their holiday date in the run's month, company-joined; a monthly run is held over any it would not pay as captured"}
+   {"line":67,"text":"JOIN payroll_employee_components pec ON pec.employee_id = e.id AND pec.superseded_at IS NULL AND pec.holiday_date IS NOT NULL","class":"S","owner":"FQc","why":"holiday rows by their holiday date in the run's month, or the rows its lines read, company-joined; judged against today's data"},
+   {"line":95,"text":"SELECT period_year, period_month, pay_frequency, run_kind FROM payroll_run_headers WHERE id = ${runId}::uuid AND company_id = ${companyId}::uuid","class":"S","owner":"FQb1","why":"by run id"},
+   {"line":106,"text":"JOIN payroll_run_headers h ON h.id = l.run_id","class":"S","owner":"FQb1","why":"by run id"}
   ],
   "src/modules/accounting/services/payroll/payrollRunHolidayRead.ts": [
-   {"line":45,"text":"FROM payroll_employee_components pec","class":"S","owner":"FQc","why":"holiday rows by their holiday date and employee, company-joined; the run-dates key only says whether a row is this run's"}
+   {"line":57,"text":"JOIN payroll_employee_components pec ON pec.employee_id = e.id","class":"S","owner":"FQc","why":"holiday rows by their holiday date and employee, company-joined; the run-dates key only says whether a row is this run's"}
   ],
   "src/modules/accounting/services/payroll/payrollRunHolidayInput.ts": [
    {"line":56,"text":"if (found.length > 0) await tx`SELECT id FROM payroll_employee_components WHERE id = ANY(${found.map((r) => String(r.id))}::uuid[]) FOR UPDATE`;","class":"S","owner":"FQb1","why":"row lock by id"}

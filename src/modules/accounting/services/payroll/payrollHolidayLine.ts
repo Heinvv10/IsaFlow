@@ -1,40 +1,17 @@
 /**
- * A pay line's public holiday rows (payrollHolidayPay): how they are named on the line and payslip, the two warnings about
- * them (neither refuses anything) and the error that holds the run when the terms they were captured under no longer hold
- * (payrollRunHolidayGate refuses its approval).
+ * A pay line's public holiday rows (payrollHolidayPay): how they are named on the line and payslip and the warnings about
+ * them (none refuses anything). HOLIDAY_TERMS_CHANGED, the blocking error, is raised by payrollRunHolidayGate.
  */
 import { formatMoney } from '@/lib/money/formatMoney';
-import { fmtDate } from '@/lib/fmtDate';
 import { formatDisplayDate } from '@/utils/dateFormat';
 import { isSunday, publicHolidaysBetween, sundayPayNote } from './payrollHolidayPay';
 import { bceaThresholdNoticeAt, regularAnnualEarnings } from './payrollRunInputUnits';
-import type { EmployeeComponent, PayrollEmployee, ValidationResult } from './payrollTypes';
+import type { EmployeeComponent, ValidationResult } from './payrollTypes';
 
 export const HOLIDAY_ABOVE_BCEA_THRESHOLD = 'HOLIDAY_ABOVE_BCEA_THRESHOLD';
 export const DOUBLE_TIME_IN_HOLIDAY_PERIOD = 'DOUBLE_TIME_IN_HOLIDAY_PERIOD';
 export const HOLIDAY_TERMS_CHANGED = 'HOLIDAY_TERMS_CHANGED';
 export const HOLIDAY_ON_SUNDAY = 'HOLIDAY_ON_SUNDAY';
-
-/** Never paid silently, never dropped silently: the amount stays on the line, which cannot be approved. */
-export function holidayTermsErrors(
-  components: EmployeeComponent[], employee: Pick<PayrollEmployee, 'payBasis' | 'payFrequency' | 'startDate' | 'endDate'>,
-): ValidationResult[] {
-  return components.flatMap((c): ValidationResult[] => {
-    if (!c.holiday) return [];
-    const { date } = c.holiday;
-    const flags = [['Taxable', c.component.isTaxable], ['UIF', c.component.isUifApplicable], ['SDL', c.component.isSdlApplicable]];
-    const off = flags.filter(([, on]) => !on).map(([name]) => name);
-    const why = [
-      employee.payBasis !== 'monthly' && 'they are no longer on a fixed salary',
-      (employee.payFrequency ?? 'monthly') !== 'monthly' && 'they are no longer paid monthly',
-      (date < fmtDate(employee.startDate) || (employee.endDate != null && date > fmtDate(employee.endDate))) && 'they were not employed on that day',
-      off.length > 0 && `switch on ${off.join(', ')} on the earning "${c.component.name}" (code 3607) again`,
-    ].filter(Boolean);
-    return why.length === 0 ? [] : [{ code: HOLIDAY_TERMS_CHANGED, severity: 'error',
-      message: `Public holiday work on ${formatDisplayDate(date)} no longer fits: ${why.join('; ')}. Remove it under Public holiday work on the pay run, `
-        + 'or correct what changed, then recalculate.' }];
-  });
-}
 
 export function labelHolidayRows(components: EmployeeComponent[]): EmployeeComponent[] {
   return components.map((c) => (c.holiday

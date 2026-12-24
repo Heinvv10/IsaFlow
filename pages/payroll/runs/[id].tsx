@@ -18,7 +18,7 @@ import { canWrite } from '@/lib/auth/writeRoles';
 import { PayrollRunWarnings } from '@/components/payroll/PayrollRunWarnings';
 import { PayrollRunLinesTable, PayrollRunTotals } from '@/components/payroll/PayrollRunLinesTable';
 import { DocumentApprovalPanel, isApprovalHeld } from '@/components/accounting/approvals/DocumentApprovalPanel';
-import { RunHolidayFinalNote } from '@/components/payroll/RunHolidayPanel';
+import { RunHolidayFinalNote, RunHolidayPanel } from '@/components/payroll/RunHolidayPanel';
 import { PayRunReviewGrid } from '@/components/payroll/PayRunReviewGrid';
 import { SelfApprovedNote } from '@/components/payroll/SelfApprovedNote';
 import { RunHeaderActions } from '@/components/payroll/RunHeaderActions';
@@ -47,7 +47,9 @@ export default function PayrollRunDetailPage() {
     run, setRun, isLoading, error, calculating, reopening, approveOpen, setApproveOpen, approvedNow, load, calculate, onApproved, reopen,
   } = useRunDetail(runId);
   // An off-cycle run pays only what it was created with (wave 6 OC): no input grid.
-  const editable = canWrite(companyRole) && !!run && run.runKind !== 'off_cycle' && (run.status === 'draft' || run.status === 'calculated') && run.lines.length > 0;
+  // A calculated run with no lines still reads its inputs: a public holiday row on it must stay removable.
+  const editable = canWrite(companyRole) && !!run && run.runKind !== 'off_cycle'
+    && (run.status === 'calculated' || (run.status === 'draft' && run.lines.length > 0));
   const grid = useRunInputs(runId, editable, setRun);
   const [approvalHeld, setApprovalHeld] = useState('');
   const [found, setMarks] = useState<RunRowMarks | null>(null);
@@ -178,9 +180,14 @@ export default function PayrollRunDetailPage() {
                 {' '}Nothing was paid, posted or declared.
               </div>
             ) : run.lines.length === 0 ? (
-              <div className="p-8 text-center text-[var(--ff-text-tertiary)] text-sm">
-                {emptyLinesMessage(run, canWrite(companyRole))}
-              </div>
+              <>
+                {editable && !!grid.inputs?.holiday?.rows.length && (
+                  <RunHolidayPanel holiday={grid.inputs.holiday} names={new Map()} saves={grid.saves} resets={grid.resets} onCommit={grid.commitHoliday} />
+                )}
+                <div className="p-8 text-center text-[var(--ff-text-tertiary)] text-sm">
+                  {emptyLinesMessage(run, canWrite(companyRole))}
+                </div>
+              </>
             ) : editable && grid.inputs ? (
               <>
                 {grid.loadError && (
