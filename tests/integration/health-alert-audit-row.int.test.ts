@@ -35,8 +35,8 @@ describeIfDb('health alert: email_log audit row', () => {
     users_signed_in_24h: 0, trials: { expiring_in_7d: 0 }, recent_errors: [],
     scheduled_check: { last_run_at: null, last_delivery_failed: false },
   }) as never;
-  const rows = async () => (await pool.query<{ status: string; sent_by: string | null; error_message: string | null }>(
-    'SELECT status, sent_by, error_message FROM email_log WHERE recipient_email = $1', [TO])).rows;
+  const rows = async () => (await pool.query<{ email_type: string; status: string; sent_by: string | null; error_message: string | null }>(
+    'SELECT email_type, status, sent_by, error_message FROM email_log WHERE recipient_email = $1', [TO])).rows;
 
   beforeAll(async () => {
     assertDisposableDb('it writes email_log and rewrites the platform health-alert settings');
@@ -68,12 +68,12 @@ describeIfDb('health alert: email_log audit row', () => {
     sendMail.mockResolvedValue({ messageId: 'm1' });
     await checkAndAlert(snapshot());
     expect(sendMail).toHaveBeenCalledTimes(1);
-    expect(await rows()).toEqual([{ status: 'sent', sent_by: null, error_message: null }]);
+    expect(await rows()).toEqual([{ email_type: 'health_alert', status: 'sent', sent_by: null, error_message: null }]);
   });
 
   it('a failed alert writes a failed row with no sender', async () => {
     sendMail.mockRejectedValue(new Error('smtp refused'));
     await expect(checkAndAlert(snapshot())).rejects.toThrow('reached no channel');
-    expect(await rows()).toEqual([{ status: 'failed', sent_by: null, error_message: 'smtp refused' }]);
+    expect(await rows()).toEqual([{ email_type: 'health_alert', status: 'failed', sent_by: null, error_message: 'smtp refused' }]);
   });
 });

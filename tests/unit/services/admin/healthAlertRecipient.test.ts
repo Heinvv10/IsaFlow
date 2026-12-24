@@ -51,20 +51,33 @@ beforeEach(() => {
 });
 
 describe('recipient', () => {
-  it('uses the health_alert_email setting, and sends with no email_log sender', async () => {
+  it('uses the health_alert_email setting, and logs the mail as health_alert with no email_log sender', async () => {
     fx.settings = { health_alert_email: 'ops@example.test' };
     process.env.ADMIN_ALERT_EMAIL = 'env@example.test';
     await run();
     expect(sendEmail).toHaveBeenCalledTimes(1);
-    const arg = sendEmail.mock.calls[0]![0] as { to: string; _log: { sentBy: unknown } };
+    const arg = sendEmail.mock.calls[0]![0] as { to: string; _log: { sentBy: unknown; emailType: unknown } };
     expect(arg.to).toBe('ops@example.test');
     expect(arg._log.sentBy).toBeNull();
+    expect(arg._log.emailType).toBe('health_alert');
   });
 
   it('falls back to ADMIN_ALERT_EMAIL when the setting is absent', async () => {
     process.env.ADMIN_ALERT_EMAIL = 'env@example.test';
     await run();
     expect(sendEmail).toHaveBeenCalledWith(expect.objectContaining({ to: 'env@example.test' }));
+  });
+
+  it('trims ADMIN_ALERT_EMAIL', async () => {
+    process.env.ADMIN_ALERT_EMAIL = '  env@example.test \n';
+    await run();
+    expect(sendEmail).toHaveBeenCalledWith(expect.objectContaining({ to: 'env@example.test' }));
+  });
+
+  it('a blank ADMIN_ALERT_EMAIL counts as none', async () => {
+    process.env.ADMIN_ALERT_EMAIL = '   ';
+    await expect(run()).rejects.toThrow('no recipient configured');
+    expect(sendEmail).not.toHaveBeenCalled();
   });
 
   it('none configured: no email attempt, one "no recipient configured" error, claim released, throws', async () => {
@@ -86,14 +99,35 @@ describe('recipient', () => {
     expect(sendEmail).not.toHaveBeenCalled();
   });
 
-  it('webhook only: delivers, counts as a channel, still logs the missing recipient', async () => {
+  it('webhook only: delivers, counts as a channel, notes the missing recipient at info and logs no error', async () => {
     fx.settings = { health_alert_webhook_url: 'https://hooks.example.test/x' };
     await expect(run()).resolves.toBeUndefined();
     expect(sendEmail).not.toHaveBeenCalled();
     expect(safeFetch).toHaveBeenCalledTimes(1);
     expect(state.releaseClaim).not.toHaveBeenCalled();
     expect(state.recordDeliveryOutcome).toHaveBeenCalledWith(true);
-    expect(errorMessages().filter((m) => m.includes('no recipient configured'))).toHaveLength(1);
+    expect(logger.info).toHaveBeenCalledWith(
+      'Health alert: no recipient configured', { status: 'critical' }, 'healthAlertService');
+    expect(errorMessages()).toEqual([]);
+  });
+
+  it('webhook only and the webhook fails: the errors come on every pass', async () => {
+    fx.settings = { health_alert_webhook_url: 'https://hooks.example.test/x' };
+    safeFetch.mockResolvedValue({ ok: false, status: 500 });
+    await expect(run()).rejects.toThrow('no recipient configured');
+    await expect(run()).rejects.toThrow('no recipient configured');
+    safeFetch.mockResolvedValue({ ok: true, status: 200 });
+    expect(errorMessages().filter((m) => m === 'Health alert: no recipient configured')).toHaveLength(2);
+    expect(errorMessages().filter((m) => m.includes('reached no channel'))).toHaveLength(2);
+    expect(logger.info).not.toHaveBeenCalledWith(
+      'Health alert: no recipient configured', expect.anything(), expect.anything());
+  });
+
+  it('a recipient that is configured is never reported as missing', async () => {
+    fx.settings = { health_alert_email: 'ops@example.test' };
+    await run();
+    const all = [...logger.info.mock.calls, ...logger.error.mock.calls].map((c) => String(c[0]));
+    expect(all).not.toContain('Health alert: no recipient configured');
   });
 });
 

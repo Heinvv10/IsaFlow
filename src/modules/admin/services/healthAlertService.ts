@@ -76,7 +76,8 @@ async function sendEmailAlert(
       to: alertEmail,
       subject,
       html,
-      _log: { companyId: null, emailType: 'other', sentBy: null },
+      // Its own type: the health status leaves these rows out of its e-mail counts.
+      _log: { companyId: null, emailType: 'health_alert', sentBy: null },
     });
     if (result.success) {
       log.info('Health alert email sent', { to: alertEmail, status: health.overall_status }, 'healthAlertService');
@@ -172,12 +173,13 @@ export async function checkAndAlert(health: SystemHealthResponse): Promise<void>
 
   const checks = failedChecks(health);
   log.warn('Health alert raised', { status, failedChecks: checks }, 'healthAlertService');
-  if (!alertEmail) log.error('Health alert: no recipient configured', { status }, 'healthAlertService');
 
   const [emailSent, webhookSent] = await Promise.all([
     alertEmail ? sendEmailAlert(health, alertEmail) : Promise.resolve(false),
     webhookUrl ? sendWebhookAlert(health, webhookUrl) : Promise.resolve(false),
   ]);
+  // A webhook that delivered makes this a webhook-only setup, not a fault.
+  if (!alertEmail) log[webhookSent ? 'info' : 'error']('Health alert: no recipient configured', { status }, 'healthAlertService');
   // One channel is enough: the claim stands and the failed one is not retried, by design.
   if (emailSent || webhookSent) {
     await noteOutcome(true);
