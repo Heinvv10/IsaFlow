@@ -13,6 +13,8 @@ import { createAndPostAsPreviewed } from '@/modules/accounting/services/ap/suppl
 import { allocateTransaction } from '@/modules/accounting/services/bank/bankAllocationService';
 import { splitAllocateTransaction } from '@/modules/accounting/services/bank/bankSplitAllocate';
 import { reallocateReconciledTransaction } from '@/modules/accounting/services/bank/bankReallocationService';
+import { reverseLinesJudged } from '@/modules/accounting/services/bank/reverseLinesCreditLast';
+import { reverseReconciledTransaction } from '@/modules/accounting/services/bank/bankReverseReconciled';
 import { completeReconciliation, startReconciliation } from '@/modules/accounting/services/bank/bankReconciliationService';
 import { applyRules } from '@/modules/accounting/services/bank/bankRulesService';
 import { bulkAllocateBankTransactionsTool } from '@/lib/mcp/tools/writeBankBulkAllocate';
@@ -227,19 +229,55 @@ describeIfDisposable('supplier payments from bank lines against supplier credit 
     expect(free).toBe(true);
   }, 60_000);
 
-  it('a bulk batch whose bill stays held posts its other lines and skips that one', async () => {
-    const s = await seedSupplier(fx, 'busy');
-    const b = await bill(s);
-    const batch = await mixedBatch(s);
+  // One bill held past the wait: nothing of the batch is booked, nobody else fails, and the same batch then books once.
+  it('a bulk batch with one bill held past the wait is refused whole, then books once', async () => {
+    const supplier = await seedSupplier(fx, 'busy');
+    const [free, busy] = [await bill(supplier), await bill(supplier)];
+    const txs = [await lineInTx(), await lineInTx(), await lineInTx()];
+    const run = () => asUser(() => bulkAllocateBankTransactionsTool.handler({ idempotency_key: `busy-${fx.tag}`, allocations: [
+      { transaction_id: txs[0], alloc_type: 'account', contra_account_id: expenseId },
+      { transaction_id: txs[1], alloc_type: 'supplier', entity_id: supplier, invoice_id: free },
+      { transaction_id: txs[2], alloc_type: 'supplier', entity_id: supplier, invoice_id: busy }] }, mcp()));
+    const books = async () => (await fx.pool.query(`SELECT (SELECT count(*) FROM gl_journal_entries WHERE company_id = $1) AS journals,
+      (SELECT count(*) FROM bank_transactions WHERE company_id = $1 AND status <> 'imported') AS booked`, [fx.companyId])).rows[0];
+    const before = await books();
     const holder = await fx.pool.connect();
     try {
       await holder.query('BEGIN');
-      await holder.query('SELECT 1 FROM supplier_invoices WHERE id = $1 FOR UPDATE', [b]);
-      expect(await batch()).toBe(1);
+      await holder.query('SELECT 1 FROM supplier_invoices WHERE id = $1 FOR UPDATE', [busy]);
+      const refused = run();
+      refused.catch(() => undefined);
+      await new Promise((r) => setTimeout(r, 1000));
+      const other = draft(supplier, free);
+      await expect(refused).rejects.toThrow(/busy.*nothing was booked/i);
+      await other;
+      expect(await books()).toEqual(before);
     } finally {
       await holder.query('ROLLBACK').catch(() => undefined);
       holder.release();
     }
+    await run();
+    expect(await books()).toEqual({ journals: String(Number(before.journals) + 3), booked: String(Number(before.booked) + 3) });
+  }, 40_000);
+
+  it('undoing several lines takes all their bills before the first reversal takes a number', async () => {
+    const [a, z, other] = [await seedSupplier(fx, 'undo one'), await seedSupplier(fx, 'undo two'), await seedSupplier(fx, 'undo other')];
+    const [, held, elsewhere] = [await bill(a), await bill(z), await bill(other)];
+    const lines: { id: string; journalEntryId: string }[] = [];
+    for (const supplier of [a, z]) {
+      const id = await lineInTx();
+      const out = await asUser(() => allocateTransaction(fx.companyId, id, '', fx.userId, undefined, 'supplier', supplier));
+      lines.push({ id, journalEntryId: out.journalEntryId });
+    }
+    let probe: Promise<unknown> = Promise.resolve();
+    const number = await whileHeld((q) => q('SELECT 1 FROM supplier_invoices WHERE id = $1 FOR UPDATE', [held]),
+      () => asUser(() => reverseLinesJudged(fx.companyId, lines, (id) => reverseReconciledTransaction(fx.companyId, id, fx.userId))),
+      async () => {
+        probe = draft(other, elsewhere);
+        return Promise.race([probe.then(() => 'free'), new Promise((r) => setTimeout(() => r('held'), 2000))]);
+      });
+    await probe;
+    expect(number).toBe('free');
   }, 40_000);
 
   it('a new note takes the bill journal accounts before the bill', async () => {

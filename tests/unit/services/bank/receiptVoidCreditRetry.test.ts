@@ -6,6 +6,7 @@
  * ar-receipt-void-after-refund-bulk integration suite.
  */
 import { describe, expect, it, vi } from 'vitest';
+vi.mock('@/modules/accounting/services/bank/supplierPaymentPrelock', () => ({ holdBillsOfReversals: vi.fn() }));
 vi.mock('@/lib/logger', () => ({ log: { info: vi.fn(), warn: vi.fn(), error: vi.fn() } }));
 vi.mock('@/lib/neon', () => ({
   // the receipts on the roots: one per root, named after it

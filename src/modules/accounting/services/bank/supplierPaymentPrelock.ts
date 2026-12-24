@@ -2,9 +2,9 @@
  * The bills a bank line's supplier payment may settle are held BEFORE its journal takes a number: a new supplier credit
  * note holds its bill and then takes the number (holdSupplierBill), so the other order deadlocks. A request that posts
  * many lines (the rule sweep, the bulk allocate tool) holds the bills of all of them before its first journal: the lines
- * first (id order), then the bills, as a single allocation does.
+ * first (id order), then the bills, as a single allocation does. A batch that cannot hold them all is refused whole.
  */
-import { sql, withSavepoint } from '@/lib/neon';
+import { sql } from '@/lib/neon';
 import { fetchOpenSupplierBills } from '../ap/openSupplierBills';
 import { SupplierPaymentRefusal } from '../ap/supplierPaymentRefusal';
 import { requireRequestTransaction } from '../core/requestTransaction';
@@ -12,6 +12,24 @@ import { isLockContention } from '../core/lockContention';
 import type { AutoApplyMode } from '../shared/autoAllocateStrategy';
 
 export interface SupplierBillClaim { supplierId?: string; billId?: string; autoApply?: AutoApplyMode }
+
+/** Run `take` with each lock wait bounded; a wait that fails refuses the request before it has written anything. */
+async function orRefuseBusy<T>(take: () => Promise<T>): Promise<T> {
+  const client = requireRequestTransaction('supplierPaymentPrelock');
+  await client.query("SET LOCAL lock_timeout = '5s'");
+  try {
+    const taken = await take();
+    await client.query('SET LOCAL lock_timeout = DEFAULT');
+    return taken;
+  } catch (err) {
+    // Not in a `finally`: a timeout aborts the transaction, and the reset would replace the refusal (openSupplierBills).
+    if (isLockContention(err)) {
+      throw new SupplierPaymentRefusal('Busy: another request holds one of these bills — nothing was booked or changed; try again in a moment.',
+        { retryable: true, held: true });
+    }
+    throw err;
+  }
+}
 
 /**
  * A bill the payment names, else every open bill of the supplier it may be applied to. All of the request's bills are taken
@@ -26,18 +44,24 @@ export async function holdBillsForSupplierPayments(
     for (const bill of await fetchOpenSupplierBills(companyId, supplierId, true, { forUpdate: false })) ids.add(bill.invoiceId.toLowerCase());
   }
   if (ids.size === 0) return;
-  const client = requireRequestTransaction('holdBillsForSupplierPayments');
-  await client.query("SET LOCAL lock_timeout = '5s'");
-  try {
-    await sql`SELECT id FROM supplier_invoices WHERE company_id = ${companyId}::UUID AND id = ANY(${[...ids]}::UUID[]) ORDER BY id FOR UPDATE`;
-    await client.query('SET LOCAL lock_timeout = DEFAULT');
-  } catch (err) {
-    // Not in a `finally`: a timeout aborts the transaction, and the reset would replace the refusal (openSupplierBills).
-    if (isLockContention(err)) {
-      throw new SupplierPaymentRefusal('Another request is paying one of these bills — retry in a moment.', { retryable: true, held: true });
-    }
-    throw err;
-  }
+  await orRefuseBusy(() => sql`SELECT id FROM supplier_invoices WHERE company_id = ${companyId}::UUID AND id = ANY(${[...ids]}::UUID[]) ORDER BY id FOR UPDATE`);
+}
+
+/**
+ * Undoing several lines: each reversal holds its bill and then numbers a journal, so the bills of all of them are held
+ * before the first. Lines, then payments, then bills, each in id order, as an allocation of one payment takes them.
+ */
+export async function holdBillsOfReversals(companyId: string, lineIds: readonly string[], journalIds: readonly string[]): Promise<void> {
+  if (lineIds.length < 2 || journalIds.length === 0) return;
+  const paid = await orRefuseBusy(async () => {
+    await sql`SELECT id FROM bank_transactions WHERE company_id = ${companyId}::UUID AND id = ANY(${[...lineIds]}::UUID[]) ORDER BY id FOR UPDATE`;
+    const payments = (await sql`
+      SELECT id::TEXT AS id FROM supplier_payments
+      WHERE company_id = ${companyId}::UUID AND gl_journal_entry_id = ANY(${[...journalIds]}::UUID[]) AND status <> 'cancelled'
+      ORDER BY id FOR UPDATE`) as { id: string }[];
+    return (await sql`SELECT invoice_id::TEXT AS id FROM payment_allocations WHERE payment_id = ANY(${payments.map((p) => p.id)}::UUID[])`) as { id: string }[];
+  });
+  await holdBillsForSupplierPayments(companyId, paid.map((b) => ({ billId: b.id })));
 }
 
 export async function preLockSupplierPayments(
@@ -51,11 +75,5 @@ export async function preLockSupplierPayments(
       AND status = 'imported' AND amount < 0 AND reconciliation_id IS NULL AND feed_state = 'posted'
     ORDER BY id FOR UPDATE SKIP LOCKED`) as { id: string }[];
   const held = new Set(rows.map((r) => r.id.toLowerCase()));
-  try {
-    await withSavepoint('supplier_bill_prelock', () =>
-      holdBillsForSupplierPayments(companyId, lines.filter((l) => held.has(l.id.toLowerCase()))));
-  } catch (err) {
-    // A bill held past the wait: each line then meets it itself and is skipped as busy, the rest still post.
-    if (!(err instanceof SupplierPaymentRefusal)) throw err;
-  }
+  await holdBillsForSupplierPayments(companyId, lines.filter((l) => held.has(l.id.toLowerCase())));
 }
