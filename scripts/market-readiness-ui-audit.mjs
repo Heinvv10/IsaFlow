@@ -1,12 +1,14 @@
+// Dev and CI servers only (#1942). Run with bun, or Node 22.18 or later: it imports the TypeScript dev-target guard.
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { spawnSync } from 'node:child_process';
 import { chromium } from '@playwright/test';
+import { assertDevOrCiBaseUrl, assertDevServer, assertDevStorageState, devOnlyBrowserArgs } from '../tests/e2e/helpers/devTarget.ts';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(HERE, '..');
-const BASE_URL = process.env.QA_BASE_URL ?? 'http://localhost:3200';
+const BASE_URL = assertDevOrCiBaseUrl(process.env.QA_BASE_URL ?? 'http://localhost:3200', 'QA_BASE_URL');
 const COMPANY_ID = process.env.COMPANY_ID_ISADEMO2 ?? '00000000-0000-0000-0000-0000000d4e02';
 const ADMIN_EMAIL = process.env.QA_ADMIN_EMAIL ?? process.env.E2E_ADMIN_EMAIL ?? 'admin@isaflow.co.za';
 const ADMIN_PASSWORD = process.env.QA_ADMIN_PASSWORD ?? process.env.E2E_ADMIN_PASSWORD ?? process.env.ADMIN_PASSWORD;
@@ -14,7 +16,7 @@ if (!ADMIN_PASSWORD) { console.error('Set ADMIN_PASSWORD (or QA_ADMIN_PASSWORD/E
 
 async function login(page) {
   const res = await page.request.post(`${BASE_URL}/api/auth/login`, {
-    data: { email: ADMIN_EMAIL, password: ADMIN_PASSWORD },
+    data: { email: ADMIN_EMAIL, password: ADMIN_PASSWORD }, maxRedirects: 0, // a 307 or 308 would send the password on
   });
   const body = await res.json().catch(async () => ({ raw: await res.text().catch(() => '') }));
   if (res.status() !== 200 || body?.success !== true) {
@@ -85,7 +87,7 @@ function isNavigationFetchNoise(message) {
 }
 
 async function inspectPage(page, route, outDir) {
-  const url = `${BASE_URL}${route}`;
+  const url = `${BASE_URL}/${route.replace(/^\//, '')}`;
   const result = {
     route,
     finalUrl: null,
@@ -171,7 +173,7 @@ async function inspectPage(page, route, outDir) {
 
 async function inspectWorkflow(page, spec) {
   const result = { name: spec.name, path: spec.path, problems: [], evidence: {} };
-  await page.goto(`${BASE_URL}${spec.path}`, { waitUntil: 'domcontentloaded', timeout: 30000 });
+  await page.goto(`${BASE_URL}/${spec.path.replace(/^\//, '')}`, { waitUntil: 'domcontentloaded', timeout: 30000 });
   await page.waitForLoadState('networkidle', { timeout: 10000 }).catch(() => null);
   const text = await page.locator('body').innerText().catch(() => '');
   const lowerText = text.toLowerCase();
@@ -199,6 +201,7 @@ async function inspectWorkflow(page, spec) {
 }
 
 async function main() {
+  await assertDevServer(BASE_URL);
   fs.mkdirSync(path.join(ROOT, 'qa-reports'), { recursive: true });
   const stamp = new Date().toISOString().replace(/[:.]/g, '-');
   const outDir = path.join(ROOT, 'qa-reports', `market-ui-${stamp}`);
@@ -219,8 +222,9 @@ async function main() {
       console.error(`AUDIT_STORAGE_STATE ${storageState} is not git-ignored; keep it under tests/e2e/.auth/`);
       process.exit(1);
     }
+    assertDevStorageState(storageState);
   }
-  const browser = await chromium.launch({ headless: true });
+  const browser = await chromium.launch({ headless: true, args: devOnlyBrowserArgs(BASE_URL) });
   const context = await browser.newContext({
     viewport: { width: 1440, height: 1000 },
     ...(storageState ? { storageState } : {}),
@@ -237,7 +241,7 @@ async function main() {
     { name: 'ff_onboarding_done', value: '1', url: BASE_URL, sameSite: 'Lax' },
   ];
   await context.addCookies(cookies);
-  const authProbe = await page.request.get(`${BASE_URL}/api/auth/me`);
+  const authProbe = await page.request.get(`${BASE_URL}/api/auth/me`, { maxRedirects: 0 });
   if (authProbe.status() !== 200) {
     const body = await authProbe.text().catch(() => '');
     console.log(`Auth probe failed: HTTP ${authProbe.status()} ${body.slice(0, 300)}`);
