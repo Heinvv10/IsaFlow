@@ -82,7 +82,7 @@ export const AP_AR_SITES: Readonly<Record<string, Readonly<Record<number, string
     32: "public.approval_company_member_name(cn.company_id, cn.approved_by::TEXT) AS approved_by_name",
   },
   "src/modules/accounting/services/ar/creditNoteService.ts": {
-    178: "project_id, created_by, actor_type, actor_token_jti, cc1_id, cc2_id, bu_id, gl_account_id, vat_basis, vat_ack_matches",
+    179: "project_id, created_by, actor_type, actor_token_jti, cc1_id, cc2_id, bu_id, gl_account_id, vat_basis, vat_ack_matches",
   },
   "src/modules/accounting/services/ar/customerBankReceipt.ts": {
     21: "gl_journal_entry_id, created_by, confirmed_by, confirmed_at",

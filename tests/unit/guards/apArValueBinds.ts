@@ -47,7 +47,7 @@ export const AP_AR_VALUE_BINDS: Readonly<Record<string, Readonly<Record<number, 
     237: "${createdBy}, ${createdBy}, NOW(), NOW()",
   },
   "src/modules/accounting/services/ar/creditNoteService.ts": {
-    186: "${projectId}, ${userId},",
+    187: "${projectId}, ${userId},",
   },
   "src/modules/accounting/services/ar/customerBankReceipt.ts": {
     25: "${r.journalEntryId}::UUID, ${r.createdBy}, ${r.createdBy}, NOW()",
