@@ -84,14 +84,14 @@ describeIfDb('bank line linked invoices', () => {
 
   // A scanned bill keeps the printed, VAT-inclusive price on its line: "excl. VAT" is said only where the header proves it.
   it.each([
-    ['the printed price was kept on the lines', 869.57, 130.43, false],
-    ['the header does not add up', 1000, 130.43, false],
-    ['no VAT is recorded', 1000, 0, false],
-    ['the lines add to the subtotal and the VAT on top makes the total', 500, null, true],
-  ])('lines are called exclusive of VAT only when certain: %s', async (_case, subtotal, tax, says) => {
-    const bill = says ? f.bills.b2! : f.bills.b1!;
-    await pool.query('UPDATE supplier_invoices SET subtotal = $2, tax_amount = COALESCE($3::numeric, total_amount - $2::numeric) WHERE id = $1',
-      [bill, subtotal, tax]);
+    ['the printed price was kept on the lines', 'b1', 869.57, 130.43, false],
+    ['the header does not add up', 'b1', 1000, 130.43, false],
+    ['no VAT is recorded', 'b1', 1000, 0, false],
+    ['the lines add to the subtotal and the VAT on top makes the total', 'b2', 434.78, 65.22, true],
+  ] as const)('lines are called exclusive of VAT only when certain: %s', async (_case, key, subtotal, tax, says) => {
+    const bill = f.bills[key];
+    if (says) await pool.query('UPDATE supplier_invoice_items SET unit_price = $2, line_total = $2 WHERE supplier_invoice_id = $1', [bill, subtotal]);
+    await pool.query('UPDATE supplier_invoices SET subtotal = $2, tax_amount = $3 WHERE id = $1', [bill, subtotal, tax]);
     const found = (await invoicesOf(f.lines.full)).find((i) => i.id === bill)!;
     expect(found.linesExclVat).toBe(says);
   });
