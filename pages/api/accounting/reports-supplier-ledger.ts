@@ -60,7 +60,7 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
   const dateFromVal = typeof dateFrom === 'string' && dateFrom ? dateFrom : null;
   const dateToVal = typeof dateTo === 'string' && dateTo ? dateTo : null;
   if (dateFromVal !== null && dateToVal !== null && dateFromVal > dateToVal) {
-    return apiResponse.badRequest(res, 'dateFrom must not be after dateTo');
+    return apiResponse.badRequest(res, 'The start date must be on or before the end date.');
   }
 
   try {

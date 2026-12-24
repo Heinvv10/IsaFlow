@@ -24,7 +24,7 @@ beforeEach(() => {
 it('refuses an end date before the start date, saying so, before reading anything', async () => {
   const res = await get({ dateFrom: '2026-03-02', dateTo: '2026-03-01' });
   expect(res.status).toHaveBeenCalledWith(400);
-  expect(JSON.stringify(res.json.mock.calls)).toContain('dateFrom must not be after dateTo');
+  expect(JSON.stringify(res.json.mock.calls)).toContain('The start date must be on or before the end date.');
   expect(sql).not.toHaveBeenCalled();
 });
 
