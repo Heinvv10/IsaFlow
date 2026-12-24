@@ -12,6 +12,7 @@ import { softDelete } from '@/modules/accounting/services/core/softDeleteService
 import { reverseJournalEntry } from '@/modules/accounting/services/gl/journalEntryPostingService';
 import { reverseBatch } from '@/modules/accounting/services/ap/batchPaymentReversal';
 import { getUnappliedCreditNotes } from '@/modules/accounting/services/shared/agedNetting';
+import { partyLedgerCheck } from '@/modules/accounting/services/reconciliation/partyLedgerCheckService';
 import { fetchSupplierStatementData } from '@/modules/accounting/services/ap/supplierStatementService';
 import statementRoute from '../../pages/api/accounting/supplier-statement-detail';
 import { assertDisposable } from './mfa-impersonation-postgres.helpers';
@@ -52,14 +53,20 @@ async function lines(first = 'B') {
   return page.filter((t) => t.reference !== first).map((t) => [t.type, t.date]);
 }
 
+/** What the ledger check says of a document's status or difference on a date, as class, bridge and amount. */
+async function named(asAt: string) {
+  const c = (await partyLedgerCheck(COMPANY, 'supplier', supplier, asAt))!;
+  return c.documents.flatMap((d) => d.flags.filter((f) => f.bridge !== 'subledger_trail').map((f) => [f.class, f.bridge, f.amount]));
+}
+
 const KINDS = [
-  { kind: 'a payment on account', type: 'payment', on: '2026-01-20', counted: 650, allFive: true,
+  { kind: 'a payment on account', named: -500, type: 'payment', on: '2026-01-20', counted: 650, allFive: true,
     make: async () => { const p = await payment('2026-01-20', 500, null, 'processed'); return { journal: () => journalOf('supplier_payments', p), undo: () => inTx(() => voidSupplierPayment(COMPANY, p, USER)) }; } },
-  { kind: 'a payment batch', type: 'payment', on: '2026-01-25', counted: 750, allFive: false,
+  { kind: 'a payment batch', named: -400, type: 'payment', on: '2026-01-25', counted: 750, allFive: false,
     make: async (b: string) => { const batch = await batchPayment('2026-01-25', 400, b); return { journal: () => journalOf('supplier_payment_batches', batch), undo: () => inTx(() => reverseBatch(COMPANY, batch, USER)) }; } },
-  { kind: 'a credit note', type: 'credit_note', on: '2026-01-21', counted: 1035, allFive: false,
+  { kind: 'a credit note', named: -115, type: 'credit_note', on: '2026-01-21', counted: 1035, allFive: false,
     make: async () => { const c = await credit('2026-01-21', 100, undefined, true); return { journal: () => journalOf('credit_notes', c), undo: () => inTx(() => cancelCreditNote(COMPANY, c, USER, 'entered twice')) }; } },
-  { kind: 'a bill', type: 'invoice', on: '2026-01-15', counted: 1265, allFive: false,
+  { kind: 'a bill', named: 115, type: 'invoice', on: '2026-01-15', counted: 1265, allFive: false,
     make: async () => { const g = await bill('G', '2026-01-15', 100); return { journal: () => journalOf('supplier_invoices', g), undo: () => inTx(() => softDelete(COMPANY, 'supplier_invoice', g, USER, { allowReversal: true })) }; } },
 ];
 
@@ -69,7 +76,7 @@ describe('a document counts on the days its journal stands, and on no others', (
     for (const u of [USER, OTHER]) await sql`INSERT INTO users (id, email, role, is_active) VALUES (${u}, ${u + '@test.local'}, 'admin', true)`;
   }, 120_000);
 
-  it.each(KINDS)('$kind reversed, re-instated on a later day and undone later still', async ({ type, on, counted, allFive, make }) => {
+  it.each(KINDS)('$kind reversed, re-instated on a later day and undone later still', async ({ type, on, counted, allFive, named: amount, make }) => {
     await fresh();
     const b = await bill('B', '2026-01-10', 1000);
     const doc = await make(b);
@@ -77,10 +84,13 @@ describe('a document counts on the days its journal stands, and on no others', (
     const live = [counted, 1150, 1150, counted, counted];
     expect(await (allFive ? ties : screens)(DAYS)).toEqual(live);
     expect(await lines()).toEqual([[type, on], ['reversal', '2026-02-10'], [type, '2026-03-10']]);
+    expect([await named('2026-02-28'), await named('2026-03-31')])
+      .toEqual([[['reversed_journal_live_document', 'document_status', amount]], []]);
     await close('2026-03-31');
     await doc.undo(); // the month of the last reversal is closed: dated today
     expect(await ties(DAYS)).toEqual([counted, 1150, 1150, counted, 1150]);
     expect(await lines()).toEqual([[type, on], ['reversal', '2026-02-10'], [type, '2026-03-10'], ['reversal', fmtDate(new Date())]]);
+    expect(await named('2026-02-28')).toEqual([]); // no longer active
   }, 600_000);
 
   /** Each voided while its month is open, so the void is dated back to the payment; returns the voided journal. */
@@ -124,6 +134,26 @@ describe('a document counts on the days its journal stands, and on no others', (
     await reverse(await journalOf('supplier_invoices', b), '2026-02-10');
     const owed = cents(await gl('2026-02-28'));
     expect({ owed, ...(await five('2026-02-28')) }).toEqual({ owed: 0, page: 0, list: 0, assistant: 0, ledger: 0, aged: 1150 });
+  }, 300_000);
+
+  // A cancel that posted no reversal (the product's own cancels always post one) leaves the money on the account.
+  const skipReversal = async (table: 'supplier_payments' | 'credit_notes', id: string) => {
+    await sql.unsafe(`UPDATE ${table} SET status = 'cancelled'${table === 'credit_notes' ? ', applied_amount = 0' : ''}
+      WHERE id = $1::UUID AND company_id = $2::UUID`, [id, COMPANY]);
+    await sql`DELETE FROM credit_note_allocations WHERE company_id = ${COMPANY}::UUID`;
+    await sql`UPDATE supplier_invoices SET amount_paid = 0 WHERE company_id = ${COMPANY}::UUID`;
+  };
+  it.each([
+    { kind: 'payment', owed: 650, flag: ['cancelled_payment_journal_stands', 'statement_vs_gl', 500],
+      make: async (b: string) => skipReversal('supplier_payments', await payment('2026-01-20', 500, b, 'processed')) },
+    { kind: 'credit note', owed: 1035, flag: ['excluded_document_has_live_journal', 'statement_vs_gl', 115],
+      make: async () => skipReversal('credit_notes', await credit('2026-01-20', 100, undefined, true)) },
+  ])('the ONE deliberate difference from the account: a cancelled $kind whose journal was never reversed', async ({ owed, flag, make }) => {
+    await fresh();
+    await make(await bill('B', '2026-01-10', 1000));
+    expect({ owed: cents(await gl('2026-02-28')), ...(await five('2026-02-28')) })
+      .toEqual({ owed, page: 1150, list: 1150, assistant: 1150, ledger: 1150, aged: 1150 });
+    expect(await named('2026-02-28')).toEqual([flag]);
   }, 300_000);
 
   it('the aged creditors footer counts a credit note cancelled later, as at a date before the cancel', async () => {
