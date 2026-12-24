@@ -64,11 +64,16 @@ The minimum is at least double the day's wage, or the day's wage plus the time w
 
 ## Answers
 
-`200` returns `{ pushId, lockId, version, replayed, sent, held, workers: [{ workerRef, workerName, payrollCode, employeeId, employeeNumber, status: "sent" | "held", reason, heldLines: [{ workDate, hourType, hours, reason }] }] }`.
+`200` returns `{ pushId, lockId, version, replayed, sent, held, workers: [{ workerRef, workerName, payrollCode, employeeId, employeeNumber, status: "sent" | "held", reason, heldLines: [{ workDate, hourType, hours, reason, monthEnd? }] }] }`.
 
 - `held`: nothing of this worker's is on the run from this push; `reason` says why. When every line was held on its own, `heldLines` lists them; otherwise it is empty. A worker is held whole when they cannot be matched, two workers reach one employee, the pay run no longer includes them or their final pay is out, or the run refused the change (a hand edit).
 - When a held worker had hours on the draft run from an earlier version, they come off and `reason` ends with the number (hours, days or both): `8.00 hours from the previous push were removed; enter them by hand or fix the link.` A run past draft refuses the whole push instead.
 - `sent`: the worker's hours were written, except the lines in `heldLines`, which are entered by hand. `sent` and `held` count workers, not lines.
+- A caller treats a week with any held worker or held line as partly taken over, not done.
+
+### A week over two months (monthly-paid staff)
+
+Where one of the two months has an open monthly run and the other has none (not opened yet, or approved), the open month's days are written and the other month's are held with `monthEnd: true`. With neither open the whole push is refused as usual. A date held this way is never written by a later version of the same lock, whatever runs are open by then. It stays on the banner of that month's and every later monthly run (worker, date, hours) until someone with payroll write access marks it entered or dismisses it (`POST /api/payroll/runs/{id}/external-hours` with `{ resolve: { lockId, employeeId, workDate, hourType, action: "entered" | "dismissed" } }`). Neither writes pay. A later version that sends other hours for the date brings it back.
 
 The draft run shows held workers and held lines in a banner, and how many written lines rest on the company schedule for shift or flexible staff, and names the permanent staff taken as full-time for want of weekly hours.
 

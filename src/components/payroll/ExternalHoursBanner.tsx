@@ -18,7 +18,8 @@ interface HeldWorker {
   workerName: string;
   payrollCode: string | null;
   reason: string | null;
-  lines: { workDate: string; hourType: string; hours: number; reason: string; proposal?: { amount: number; basis: string } }[];
+  lines: { workDate: string; hourType: string; hours: number; reason: string; monthEnd?: true; proposal?: { amount: number; basis: string } }[];
+  employeeId: string | null;
   lockId: string;
   version: number;
   periodStart: string;
@@ -64,6 +65,18 @@ export function ExternalHoursBanner({ runId, onMarks }: { runId: string; onMarks
     }
   }, [runId, onMarks]);
   useEffect(() => { void load(); }, [load]);
+
+  const resolve = async (w: HeldWorker, line: HeldWorker['lines'][number], action: 'entered' | 'dismissed') => {
+    try {
+      await apiJson(`/api/payroll/runs/${runId}/external-hours`, {
+        method: 'POST',
+        body: JSON.stringify({ resolve: { lockId: w.lockId, employeeId: w.employeeId, workDate: line.workDate, hourType: line.hourType, action } }),
+      }, 'Could not record that');
+      await load();
+    } catch (err) {
+      setError(apiErrorMessage(err, 'Could not record that'));
+    }
+  };
 
   const schedule = assumed.lines > 0 && (
     <p className="text-sm text-[var(--ff-text-secondary)]">
@@ -116,6 +129,17 @@ export function ExternalHoursBanner({ runId, onMarks }: { runId: string; onMarks
             {w.lines.map((l) => (
               <p key={`${l.workDate}|${l.hourType}`} className="text-[var(--ff-text-secondary)]">
                 {formatDisplayDate(l.workDate)}: {l.hours.toFixed(2)} hours of {TYPE_LABEL[l.hourType] ?? l.hourType}. {l.reason}
+                {l.monthEnd && (
+                  <span className="ml-2 inline-flex gap-3">
+                    {(['entered', 'dismissed'] as const).map((action) => (
+                      <button key={action} type="button" onClick={() => void resolve(w, l, action)}
+                        aria-label={`${action === 'entered' ? 'Mark entered' : 'Dismiss'}: ${w.workerName}, ${formatDisplayDate(l.workDate)}`}
+                        className="text-xs text-teal-700 underline dark:text-teal-300">
+                        {action === 'entered' ? 'Mark entered' : 'Dismiss'}
+                      </button>
+                    ))}
+                  </span>
+                )}
                 {l.proposal && (
                   <span className="block text-[var(--ff-text-primary)] tabular-nums">
                     Proposed: {formatCurrency(l.proposal.amount)} on top of salary. {l.proposal.basis}. Not on the run until you record it under Public holiday work.

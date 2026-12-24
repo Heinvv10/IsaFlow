@@ -22,6 +22,7 @@ import { setRunUnits } from '../payrollRunUnitsInput';
 import { mapWorker, totalsOf } from './externalHoursMapping';
 import { matchWorkers, storeLinks, type MatchOutcome, type WorkerIdentity } from './externalHoursMatch';
 import { carriedOf, cellKey, planWrites, type CellWrite } from './externalHoursPlan';
+import { heldAtMonthEnd, monthEndHold } from './externalHoursMonthEnd';
 import { needsRefill } from './externalHoursOvertime';
 import { assertOpen, notOnRunReason, OPEN_STATUSES, periodKey, regularRuns, runFor, runOfPeriod, type RunSlot } from './externalHoursRuns';
 import {
@@ -91,6 +92,9 @@ export async function applyExternalHours(push: ExternalHoursPush, companyId: str
   const matches = await matchWorkers(companyId, [...groups.values()].map((g) => g.identity));
   const prior = await latestContributions(companyId, push.lockId, matches.flatMap((m) => (m.employee ? [m.employee.id] : [])));
   const runs = await regularRuns(companyId, push.periodStart, push.periodEnd, [...new Set(prior.map((c) => c.periodStart))]);
+  const monthEnd = {
+    lockId: push.lockId, periodStart: push.periodStart, periodEnd: push.periodEnd, runs, prior, before: await heldAtMonthEnd(companyId, push.lockId),
+  };
 
   const next = new Map<string, NewContribution>();
   const ruleHeld = new Map<string, string>(); // workerRef -> reason
@@ -101,7 +105,8 @@ export async function applyExternalHours(push: ExternalHoursPush, companyId: str
     if (m.held || !m.employee) continue;
     const e = m.employee;
     const lines = groups.get(m.worker.workerRef)!.lines;
-    const employed = lines.filter((l) => e.endDate === null || l.workDate <= e.endDate).map((l) => l.workDate);
+    const monthEndOf = e.payFrequency === 'monthly' ? monthEndHold(monthEnd, e.id) : () => null;
+    const employed = lines.filter((l) => (e.endDate === null || l.workDate <= e.endDate) && !monthEndOf(l.workDate)).map((l) => l.workDate);
     const off = await notOnRunReason(companyId, e, runs, employed, onRun);
     if (off) { ruleHeld.set(m.worker.workerRef, off); continue; }
     const slots = new Map<string, RunSlot>();
@@ -110,7 +115,7 @@ export async function applyExternalHours(push: ExternalHoursPush, companyId: str
       const key = periodKey(run.payFrequency, run.periodStart);
       slots.set(key, run);
       return key;
-    });
+    }, monthEndOf);
     linesHeld.set(m.worker.workerRef, mapping.heldLines);
     assumed.set(m.worker.workerRef, { onCompanySchedule: mapping.onCompanySchedule, onAssumedFullTime: mapping.onAssumedFullTime });
     for (const [key, quantities] of mapping.contributions) {

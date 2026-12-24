@@ -5,6 +5,9 @@
  *
  * POST { workerRef, employeeNumber, confirmed?, reason? } — link again a held FibreFlow worker whose stored link is gone
  * (externalHoursRelink). `linked: false` asks for the confirmation and reason: no ID or passport number could be compared.
+ *
+ * POST { resolve: { lockId, employeeId, workDate, hourType, action } } — mark a day held at a month end entered or dismissed
+ * (externalHoursMonthEnd). Writes no pay.
  */
 import type { NextApiResponse } from 'next';
 import { withErrorHandler } from '@/lib/api-error-handler';
@@ -15,9 +18,19 @@ import { respondIfLockTimeout } from '@/lib/apiDocumentLock';
 import { withPayrollModule } from '@/lib/auth/withPayrollModule';
 import { withPayrollDetailAccess } from '@/lib/auth/withPayrollDetailAccess';
 import { heldWorkersForRun } from '@/modules/accounting/services/payroll/externalHours/externalHoursHeld';
+import { resolveHeldDay, type Resolution } from '@/modules/accounting/services/payroll/externalHours/externalHoursMonthEnd';
 import { ExternalLinkRefused, linkAgain } from '@/modules/accounting/services/payroll/externalHours/externalHoursRelink';
+import { PayrollRunInputRefusedError } from '@/modules/accounting/services/payroll/payrollRunInputRefused';
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+function isResolution(v: unknown): v is Resolution {
+  if (typeof v !== 'object' || v === null) return false;
+  const r = v as Record<string, unknown>;
+  return typeof r.lockId === 'string' && /^[A-Za-z0-9:._-]{1,100}$/.test(r.lockId) && typeof r.employeeId === 'string' && UUID_RE.test(r.employeeId)
+    && typeof r.workDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(r.workDate) && typeof r.hourType === 'string' && /^[a-z_]{1,30}$/.test(r.hourType)
+    && (r.action === 'entered' || r.action === 'dismissed');
+}
 
 async function handler(req: AuthenticatedNextApiRequest, res: NextApiResponse): Promise<void> {
   if (req.method !== 'GET' && req.method !== 'POST') return apiResponse.methodNotAllowed(res, req.method ?? 'UNKNOWN', ['GET', 'POST']);
@@ -27,6 +40,19 @@ async function handler(req: AuthenticatedNextApiRequest, res: NextApiResponse): 
   const hours = await heldWorkersForRun(companyId, id);
   if (!hours) return apiResponse.notFound(res, 'PayrollRun', id);
   if (req.method === 'GET') return apiResponse.success(res, hours);
+
+  const { resolve } = (req.body ?? {}) as Record<string, unknown>;
+  if (resolve !== undefined) {
+    if (!isResolution(resolve)) return apiResponse.badRequest(res, 'resolve needs lockId, employeeId, workDate, hourType and action (entered or dismissed)');
+    try {
+      await resolveHeldDay(companyId, id, resolve, req.user.id);
+      return apiResponse.success(res, { resolved: true });
+    } catch (err) {
+      if (!(err instanceof PayrollRunInputRefusedError)) throw err;
+      if (err.status === 404) return apiResponse.notFound(res, 'PayrollRun', id);
+      return err.status === 409 ? apiResponse.conflict(res, err.message) : apiResponse.badRequest(res, err.message);
+    }
+  }
 
   const { workerRef, employeeNumber, confirmed, reason } = (req.body ?? {}) as Record<string, unknown>;
   if (typeof workerRef !== 'string' || !/^[A-Za-z0-9:._-]{1,64}$/.test(workerRef)) return apiResponse.badRequest(res, 'workerRef is required');

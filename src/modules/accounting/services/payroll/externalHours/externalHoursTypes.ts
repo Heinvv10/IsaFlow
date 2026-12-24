@@ -78,6 +78,8 @@ export interface HeldLine {
   reason: string;
   /** Kept for a holiday worked on a fixed salary, to work out the proposal (externalHoursProposal). */
   ordinaryDay?: OrdinaryDay;
+  /** Held because its month has no open run while the week's other month has (externalHoursMonthEnd): kept until resolved. */
+  monthEnd?: true;
 }
 
 export interface WorkerResult {

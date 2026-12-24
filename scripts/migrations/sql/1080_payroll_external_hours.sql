@@ -20,10 +20,11 @@
 --     period, not the run id: a draft run that is deleted and opened again pays the same once-off rows.
 --   payroll_external_hours_seen  every (company, source, lock id, version) that arrived, a version refused as a whole
 --     included: an older version arriving later is refused, whatever became of the newer one.
---   All five tables are append-only for app_user (SELECT, INSERT on named columns). The writes on the run itself go
+--   payroll_external_hours_resolutions  a day held at a month end that payroll marked entered or dismissed.
+--   All six tables are append-only for app_user (SELECT, INSERT on named columns). The writes on the run itself go
 --   through the pay-run grid's services (payrollRunHoursInput / payrollRunUnitsInput), never this migration's tables.
 --
--- RLS. 944's forced tenant policy, verbatim, on all four; app_service reaches them through 915's mirrors. No SECURITY
+-- RLS. 944's forced tenant policy, verbatim, on all six; app_service reaches them through 915's mirrors. No SECURITY
 -- DEFINER, so no app_definer_reviews (930) row.
 --
 -- OLD COLOUR (the release before this one, running against this schema while the deploy switches colours):
@@ -39,6 +40,7 @@
 --   DROP TABLE IF EXISTS public.payroll_external_hours_workers;
 --   DROP TABLE IF EXISTS public.payroll_external_hours_pushes;
 --   DROP TABLE IF EXISTS public.payroll_external_hours_seen;
+--   DROP TABLE IF EXISTS public.payroll_external_hours_resolutions;
 --   DROP TABLE IF EXISTS public.payroll_external_employee_links;
 --   ALTER TABLE public.payroll_employees DROP COLUMN IF EXISTS ordinarily_works_sundays;
 --   SELECT public.app_service_sync_policies();
@@ -208,10 +210,40 @@ BEGIN
      OR pg_catalog.has_table_privilege('app_user', 'public.payroll_external_hours_pushes', 'UPDATE')
      OR pg_catalog.has_table_privilege('app_user', 'public.payroll_external_hours_seen', 'UPDATE')
      OR pg_catalog.has_table_privilege('app_user', 'public.payroll_external_hours_seen', 'DELETE')
-     OR pg_catalog.has_table_privilege('app_user', 'public.payroll_external_employee_links', 'UPDATE') THEN
+     OR pg_catalog.has_table_privilege('app_user', 'public.payroll_external_employee_links', 'UPDATE')
+     OR pg_catalog.has_table_privilege('app_user', 'public.payroll_external_hours_resolutions', 'UPDATE')
+     OR pg_catalog.has_table_privilege('app_user', 'public.payroll_external_hours_resolutions', 'DELETE') THEN
     RAISE EXCEPTION '1080: app_user can rewrite an append-only FibreFlow hours table';
   END IF;
 END $$;
+
+CREATE TABLE IF NOT EXISTS public.payroll_external_hours_resolutions (
+  company_id UUID NOT NULL REFERENCES public.companies(id) ON DELETE CASCADE,
+  source TEXT NOT NULL CHECK (source = 'fibreflow'),
+  external_lock_id TEXT NOT NULL CHECK (external_lock_id ~ '^[A-Za-z0-9:._-]{1,100}$'),
+  employee_id UUID NOT NULL,
+  work_date DATE NOT NULL,
+  hour_type TEXT NOT NULL CHECK (hour_type ~ '^[a-z_]{1,30}$'),
+  hours NUMERIC(8,2) NOT NULL CHECK (hours > 0),
+  action TEXT NOT NULL CHECK (action IN ('entered', 'dismissed')),
+  run_id UUID NOT NULL,
+  created_by TEXT,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp(),
+  CONSTRAINT payroll_external_hours_resolutions_employee_fk FOREIGN KEY (employee_id, company_id)
+    REFERENCES public.payroll_employees (id, company_id) ON DELETE CASCADE,
+  CONSTRAINT payroll_external_hours_resolutions_pk PRIMARY KEY (company_id, source, external_lock_id, employee_id, work_date, hour_type, hours)
+);
+
+ALTER TABLE public.payroll_external_hours_resolutions ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.payroll_external_hours_resolutions FORCE ROW LEVEL SECURITY;
+DROP POLICY IF EXISTS tenant_isolation ON public.payroll_external_hours_resolutions;
+CREATE POLICY tenant_isolation ON public.payroll_external_hours_resolutions FOR ALL TO app_user
+  USING (company_id = app.current_company_id() AND company_id IN (SELECT auth.user_companies()))
+  WITH CHECK (company_id = app.current_company_id() AND company_id IN (SELECT auth.user_companies()));
+REVOKE ALL ON public.payroll_external_hours_resolutions FROM app_user;
+GRANT SELECT ON public.payroll_external_hours_resolutions TO app_user;
+GRANT INSERT (company_id, source, external_lock_id, employee_id, work_date, hour_type, hours, action, run_id, created_by)
+  ON public.payroll_external_hours_resolutions TO app_user;
 
 -- The service pool reaches the tables through the mirrors 915 creates from the app_user policies.
 SELECT public.app_service_sync_policies();

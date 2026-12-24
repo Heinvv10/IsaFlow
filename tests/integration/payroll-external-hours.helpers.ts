@@ -81,6 +81,7 @@ export function externalHoursFixture(pool: Pool) {
       await pool.query('DELETE FROM personal_access_tokens WHERE company_id = ANY($1)', [[state.coA, fx.coB]]);
       await pool.query('DELETE FROM payroll_external_hours_pushes WHERE company_id = $1', [state.coA]);
       await pool.query('DELETE FROM payroll_external_hours_seen WHERE company_id = $1', [state.coA]);
+      await pool.query('DELETE FROM payroll_external_hours_resolutions WHERE company_id = $1', [state.coA]);
       await pool.query('DELETE FROM payroll_external_employee_links WHERE company_id = $1', [state.coA]);
       await fx.dropCompany();
     },

@@ -92,7 +92,11 @@ const KIND_OF: Record<HourType, (terms: MappingTerms) => ContributionKind | null
 };
 
 /** The worker's totals and what each pay period receives, and which lines are held. */
-export function mapWorker(lines: readonly ExternalHoursLine[], terms: MappingTerms, periodOf: (workDate: string) => string): WorkerMapping {
+export function mapWorker(
+  lines: readonly ExternalHoursLine[], terms: MappingTerms, periodOf: (workDate: string) => string,
+  /** Why a day that would be written is held for the month end (externalHoursMonthEnd). */
+  monthEndOf: (workDate: string) => string | null = () => null,
+): WorkerMapping {
   const totals = totalsOf(lines);
   const contributions: PeriodContributions = new Map();
   const dates: WorkerMapping['dates'] = new Map();
@@ -109,6 +113,11 @@ export function mapWorker(lines: readonly ExternalHoursLine[], terms: MappingTer
       continue;
     }
     if (!kind) continue;
+    const monthEnd = monthEndOf(l.workDate);
+    if (monthEnd) {
+      heldLines.push({ workDate: l.workDate, hourType: l.hourType, hours: l.hours, reason: monthEnd, monthEnd: true });
+      continue;
+    }
     if (l.assumedSchedule && restsOnSchedule(l, terms)) onCompanySchedule += 1;
     if (l.assumedFullTime && restsOnSchedule(l, terms)) onAssumedFullTime += 1;
     const key = periodOf(l.workDate);

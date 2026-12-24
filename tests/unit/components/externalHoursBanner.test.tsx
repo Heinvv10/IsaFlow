@@ -146,3 +146,37 @@ describe('ExternalHoursBanner', () => {
     expect((await screen.findByRole('alert')).textContent).toMatch(/No payroll access|Could not load/);
   });
 });
+
+/** A day held at a month end stays until payroll marks it (B4). */
+describe('a day held at a month end', () => {
+  const day = { workDate: '2027-01-02', hourType: 'overtime', hours: 2, reason: 'No monthly pay run for January 2027 is open yet.', monthEnd: true };
+  const held = { ...worker('ff-3', 'Lerato N', 'E020', ''), employeeId: 'e-9', reason: null, lines: [day] };
+
+  it.each([['Mark entered', 'entered'], ['Dismiss', 'dismissed']])('"%s" records it and reads the banner again', async (label, action) => {
+    fetchMock.mockResolvedValueOnce(json({ held: [held] })).mockResolvedValueOnce(json({ resolved: true })).mockResolvedValue(json({ held: [] }));
+    render(<ExternalHoursBanner runId="r1" />);
+    fireEvent.click(await screen.findByRole('button', { name: `${label}: Lerato N, 02 Jan 2027` }));
+    await waitFor(() => expect(screen.queryByText(/Lerato N/)).toBeNull());
+    const [url, init] = fetchMock.mock.calls[1]!;
+    expect([url, init.method]).toEqual(['/api/payroll/runs/r1/external-hours', 'POST']);
+    expect(JSON.parse(init.body as string)).toEqual({ resolve: {
+      lockId: held.lockId, employeeId: 'e-9', workDate: '2027-01-02', hourType: 'overtime', action,
+    } });
+  });
+
+  it('keeps the day and says why when recording it is refused', async () => {
+    fetchMock.mockResolvedValueOnce(json({ held: [held] })).mockResolvedValue(json('This run is approved.', 409));
+    render(<ExternalHoursBanner runId="r1" />);
+    fireEvent.click(await screen.findByRole('button', { name: /^Mark entered/ }));
+    expect(await screen.findByRole('alert')).toBeTruthy();
+    expect(screen.getByText(/Lerato N/)).toBeTruthy();
+  });
+
+  it('gives no buttons to a line held for any other reason', async () => {
+    fetchMock.mockResolvedValue(json({ held: [{ ...held, lines: [{ ...day, monthEnd: undefined }] }] }));
+    render(<ExternalHoursBanner runId="r1" />);
+    await screen.findByText(/Lerato N/);
+    expect(screen.queryByRole('button', { name: /Dismiss/ })).toBeNull();
+  });
+});
+
