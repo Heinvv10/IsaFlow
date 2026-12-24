@@ -267,6 +267,19 @@ describe('the basic salary of a public holiday', () => {
     expect(await rates()).toEqual([BASIC, BASIC]);
   });
 
+  it('a salary moved past the month after capture: the changed figure says to check the salary first, and names the earning', async () => {
+    await earning('Shift allowance', 1950);
+    expect((await capture('2026-12-16')).statusCode).toBe(200);
+    await pool.query(
+      `UPDATE payroll_employee_components pec SET effective_from = '2027-01-01' FROM payroll_components c
+        WHERE c.id = pec.component_id AND c.name = 'Basic Salary' AND pec.employee_id = $1`, [state.employee]);
+    expect(await warned()).toEqual([expect.objectContaining({ message: expect.stringContaining('is priced on "Shift allowance"') })]);
+    const said = (await fx.line(dec)).validation_results as Array<{ code: string; message: string }>;
+    const error = said.find((v) => v.code === 'HOLIDAY_TERMS_CHANGED')!.message;
+    expect(error).toMatch(/priced on "Shift allowance", which is not called "Basic Salary"\. Check the salary on the employee page before anything else/);
+    expect(error.indexOf('Check the salary')).toBeLessThan(error.indexOf('Update holiday work'));
+  });
+
   it('a year 0000 date is refused, not a fault', async () => {
     // A removal reads the date from the database before any rule on the date.
     const res = await put(dec, { employeeId: state.employee, holiday: { date: '0000-01-01', hoursWorked: null, ordinaryDay: true, expected: null } });
