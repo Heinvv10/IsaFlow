@@ -178,4 +178,69 @@ describe('supplier ledger report against the supplier statement and the creditor
     await inTx(() => cancelCreditNote(COMPANY, note, USER, 'entered twice'));
     expect([await owed(), await owed('2027-12-31')]).toEqual([1036.5, 1036.5]);
   }, 120_000);
+
+  it('keeps a bill deleted today in a period that had closed, as the statement does, and leaves it out from today', async () => {
+    const gone = await bill('B7', '2026-04-10', 40);
+    await setPeriodsEndingBy(COMPANY, '2026-04-30', 'closed');
+    await inTx(() => softDelete(COMPANY, 'supplier_invoice', gone, USER, { allowReversal: true }));
+    expect([await owed('2026-04-30'), await owed('2027-12-31')]).toEqual([1082.5, 1036.5]);
+  }, 120_000);
+
+  it('includes a payment and a credit note dated on the last day of the period', async () => {
+    const paid = await payment('2026-06-10', 7, null, 'processed');
+    const note = await credit('2026-06-11', 10, undefined, true);
+    const [onPayment, onNote] = [await report({ dateFrom: '2026-06-10', dateTo: '2026-06-10' }), await report({ dateFrom: '2026-06-11', dateTo: '2026-06-11' })];
+    expect([onPayment.transactions.map((t) => t.transaction_id), onNote.transactions.map((t) => t.transaction_id)]).toEqual([[paid], [note]]);
+    expect([await owed('2026-06-10'), await owed('2026-06-11')]).toEqual([1075.5, 1064]);
+  }, 120_000);
+
+  it('agrees with the statement row for row, a day\'s documents in the statement\'s order', async () => {
+    // Two bills, a credit note and a payment on one day: bills, then credit notes, then payments, each by id.
+    await bill('D1', '2026-07-01', 100);
+    await bill('D2', '2026-07-01', 200);
+    await credit('2026-07-01', 30, undefined, true);
+    await payment('2026-07-01', 50, null, 'processed');
+    await payment('2026-07-01', 60, null, 'draft');
+    const rows = async (route: unknown, query: Record<string, string>) => (await get(route, query)).transactions as unknown as Array<Record<string, unknown>>;
+    const ledger = await rows(reportRoute, { supplierId: supplier, dateTo: '2027-12-31' });
+    const statement = await rows(statementRoute, { supplier_id: supplier, as_at_date: '2027-12-31' });
+    expect(ledger.map((t) => [t.transaction_id, t.debit, t.credit, t.running_balance]))
+      .toEqual(statement.map((t) => [t.id, t.debit, t.credit, Math.round(Number(t.balance) * 100) / 100]));
+  }, 120_000);
+
+  it('adds in cents, takes a refund as money owed again, and reads only this supplier and company', async () => {
+    const other = ((await sql`INSERT INTO suppliers (company_id, name) VALUES (${COMPANY}::UUID, 'Cents supplier') RETURNING id`) as { id: string }[])[0]!.id;
+    const elsewhere = randomUUID();
+    await sql`INSERT INTO companies (id, name) VALUES (${elsewhere}::UUID, ${'LEDGERTIE other ' + elsewhere})`;
+    const pay = (company: string, number: string, date: string, amount: number) => sql`
+      INSERT INTO supplier_payments (company_id, supplier_id, payment_number, payment_date, total_amount, payment_method, status, created_by)
+      VALUES (${company}::UUID, ${other}::UUID, ${number}, ${date}::date, ${amount}, ${amount < 0 ? 'refund' : 'eft'}, 'processed', ${USER}::UUID)`;
+    const before = (await report({ dateTo: '2027-12-31' })).closing_balance;
+    await pay(COMPANY, 'C1', '2026-02-01', 0.07);
+    await pay(COMPANY, 'C2', '2026-03-01', 0.57);
+    await pay(COMPANY, 'C3', '2026-03-02', 1.13);
+    await pay(COMPANY, 'REFUND', '2026-03-03', -50);
+    // Rows carrying this supplier's id in another company: nothing writes them, and neither report may read them.
+    await pay(elsewhere, 'F1', '2026-03-04', 999);
+    await sql`INSERT INTO credit_notes (company_id, supplier_id, type, credit_note_number, credit_date, subtotal, tax_amount, total_amount, status, created_by)
+      VALUES (${elsewhere}::UUID, ${other}::UUID, 'supplier', 'F2', '2026-03-04', 888, 0, 888, 'approved', ${USER}::UUID)`;
+    await sql`INSERT INTO supplier_invoices (company_id, supplier_id, invoice_number, invoice_date, due_date, status, subtotal, tax_amount, total_amount, amount_paid, created_by)
+      VALUES (${elsewhere}::UUID, ${other}::UUID, 'F3', '2026-03-04', '2026-03-04', 'approved', 777, 0, 777, 0, ${USER}::UUID)`;
+    const mine = await get(reportRoute, { supplierId: other, dateFrom: '2026-03-01', dateTo: '2026-03-31' });
+    expect([mine.opening_balance, mine.closing_balance, mine.transactions.map((t) => [t.debit, t.credit])])
+      .toEqual([-0.07, 48.23, [[0, 0.57], [0, 1.13], [0, -50]]]);
+    const statement = await get(statementRoute, { supplier_id: other, as_at_date: '2026-03-31' });
+    expect([Math.round(statement.summary.balance * 100) / 100, statement.transactions.length]).toEqual([48.23, 4]);
+    expect((await report({ dateTo: '2027-12-31' })).closing_balance).toBe(before);
+  }, 120_000);
+
+  it.each(['abc', '2026-02-31', '2026-3-1', '2026-03-01T00:30:00+02:00'])('refuses %s as a date with a 400', async (value) => {
+    for (const name of ['dateFrom', 'dateTo']) {
+      const req = request({ 'sb-access-token': token, active_company_id: COMPANY }, 'GET');
+      (req as unknown as { query: unknown }).query = { supplierId: supplier, [name]: value };
+      const res = response();
+      await (reportRoute as unknown as (a: unknown, b: unknown) => Promise<unknown>)(req, res.res);
+      expect([res.state.statusCode, JSON.stringify(res.state.body)]).toEqual([400, expect.stringContaining(`${name} must be a real date`)]);
+    }
+  }, 120_000);
 });

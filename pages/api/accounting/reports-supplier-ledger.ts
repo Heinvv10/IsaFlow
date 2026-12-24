@@ -13,6 +13,7 @@ import { apiResponse } from '@/lib/apiResponse';
 import { withAuth, type CompanyAuthedRequest } from '@/lib/auth';
 import { log } from '@/lib/logger';
 import { fmtDate } from '@/lib/fmtDate';
+import { isRealCalendarDate } from '@/lib/validation';
 import { SUPPLIER_BILL_COUNTS, SUPPLIER_CREDIT_NOTE_COUNTS, SUPPLIER_PAYMENT_COUNTS } from '@/modules/accounting/services/ap/supplierLedgerRule';
 import { documentInLedgerAsAtFragment } from '@/modules/accounting/services/shared/softDeleteLedgerPresence';
 
@@ -56,6 +57,13 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
     return apiResponse.badRequest(res, 'supplierId is required');
   }
 
+  // The opening balance is split off by comparing these as text, so only a real YYYY-MM-DD may pass.
+  for (const [name, value] of [['dateFrom', dateFrom], ['dateTo', dateTo]] as const) {
+    if (value !== undefined && value !== '' && (typeof value !== 'string' || !isRealCalendarDate(value))) {
+      return apiResponse.badRequest(res, `${name} must be a real date (YYYY-MM-DD)`);
+    }
+  }
+
   const dateFromVal = typeof dateFrom === 'string' && dateFrom ? dateFrom : null;
   const dateToVal = typeof dateTo === 'string' && dateTo ? dateTo : null;
 
@@ -85,7 +93,8 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
         si.invoice_date                                   AS transaction_date,
         si.total_amount                                   AS debit,
         0                                                 AS credit,
-        si.status
+        si.status,
+        0                                                 AS day_order
       FROM supplier_invoices si
       WHERE si.company_id = ${companyId}
         AND si.supplier_id = ${supplierId}
@@ -105,7 +114,8 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
         sp.payment_date                                   AS transaction_date,
         0                                                 AS debit,
         sp.total_amount                                   AS credit,
-        'paid'                                            AS status
+        'paid'                                            AS status,
+        2                                                 AS day_order
       FROM supplier_payments sp
       WHERE sp.company_id = ${companyId}
         AND sp.supplier_id = ${supplierId}
@@ -121,14 +131,16 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
         cn.credit_date                                    AS transaction_date,
         0                                                 AS debit,
         cn.total_amount                                   AS credit,
-        cn.status
+        cn.status,
+        1                                                 AS day_order
       FROM credit_notes cn
       WHERE cn.company_id = ${companyId}
         AND cn.supplier_id = ${supplierId}
         AND ${sql.unsafe(SUPPLIER_CREDIT_NOTE_COUNTS)}
         AND (${dateToVal}::date IS NULL OR cn.credit_date <= ${dateToVal}::date)
 
-      ORDER BY transaction_date ASC, type ASC
+      -- Within a day, the statement's order: bills, credit notes, payments, each by id.
+      ORDER BY transaction_date ASC, day_order ASC, transaction_id ASC
     `) as DbRow[];
 
     // In cents, so a long ledger does not drift.
