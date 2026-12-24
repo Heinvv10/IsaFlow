@@ -154,9 +154,11 @@ behaves exactly as before.
    `bulk_upsert_items` takes no quantity, and the database refuses such an INSERT. A bare `current_qty: 0` for a tracked item is refused like any other quantity; an
    untracked item's quantity is typed as before. A cancel is never refused for this. No screen clears it yet.
 12. A tracked quantity counts receipts only until sales take stock off. Wherever it is shown, or tracking can be switched on, the user reads
-   `STOCK_COUNTS_RECEIPTS_ONLY` (`items/stockQuantityNote.ts`, the one copy): the items list, the item, the items API (`quantity_note`), the
-   goods receipt answer and the `inventory_tracked` field of the item tools. The Item Movement report shows it for every row, because its
-   balance sums receipts. An untracked item does not show it. Drop it in the slice that takes sales off.
+   `STOCK_COUNTS_RECEIPTS_ONLY` (`items/stockQuantityNote.ts`, the one copy): the items list, the item, the items API and the MCP tools
+   `list_items` and `get_item` (`quantity_note`, there beside `quantity_on_hand`), the goods receipt answer and the `inventory_tracked`
+   field of the item tools. `stock_valuation` reports legacy product stock only; no tool text sends a reader there for an item. The Item
+   Movement report shows it for every row, because its balance sums receipts. An untracked item does not show it. Drop it in the slice that
+   takes sales off.
 
 **What the database holds and what only the service does.** The database (migration 1070) holds: one company per row, append-only rows,
 one reversal per movement with the same item, warehouse and quantity and the opposite type, no future date, no negative

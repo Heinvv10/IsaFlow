@@ -16,6 +16,7 @@ import { dropStock, move, movementsOf, onHand, seedItemPo, seedStockItem, seedWa
 import { STOCK_COUNTS_RECEIPTS_ONLY } from '@/modules/accounting/services/items/stockQuantityNote';
 import { createGoodsReceivedTool as create } from '@/lib/mcp/tools/writeCreateGoodsReceived';
 import { cancelGoodsReceivedTool as cancel } from '@/lib/mcp/tools/writeCancelGoodsReceived';
+import { getItemTool, listItemsTool } from '@/lib/mcp/tools/itemReadTools';
 // eslint-disable-next-line @typescript-eslint/ban-ts-comment
 // @ts-ignore -- pages/ is outside the src alias
 import goodsReceived from '../../pages/api/accounting/goods-received';
@@ -206,5 +207,42 @@ describe('a cancel', () => {
     expect(r.body.stock_movements_reversed).toBeUndefined();
     expect(await movementsOf(pool, item)).toMatchObject([{ type: 'grn', qty: '3' }]);
     expect(await onHand(pool, item)).toBe('3');
+  });
+});
+
+describe('what list_items and get_item answer', () => {
+  const quantities = async (id: string, code: string) => {
+    const call = (tool: typeof getItemTool, args: Record<string, unknown>) => callTool(pool, f, tool, args, { scopes: ['read:items'] });
+    const ref = { external_system: 'sage', external_ref: code };
+    const [list, ...one] = [await call(listItemsTool, { q: code }), await call(getItemTool, { item_id: id }), await call(getItemTool, { code }), await call(getItemTool, ref)];
+    const rows = [...(list!.body.rows as Array<Record<string, unknown>>), ...one.map((r) => r.body.item as Record<string, unknown>)];
+    expect(rows.map((r) => r.id)).toEqual([id, id, id, id]);
+    return rows.map((r) => Object.fromEntries(Object.entries(r).filter(([k]) => k.startsWith('quantity'))));
+  };
+  const seed = async (tracked: boolean, code: string) => {
+    const id = await seedStockItem(pool, f, tracked, code);
+    await pool.query("UPDATE items SET external_system = 'sage', external_ref = code WHERE id = $1", [id]);
+    return id;
+  };
+  const four = (quantity_on_hand: string) => Array(4).fill({ quantity_on_hand, quantity_note: STOCK_COUNTS_RECEIPTS_ONLY });
+
+  it('is the stock of a tracked item: 0, then what was received, then what is left after a cancel', async () => {
+    const id = await seed(true, 'READ-TRACKED');
+    const po = await seedItemPo(pool, f, [id]);
+    expect(await quantities(id, 'READ-TRACKED')).toEqual(four('0'));
+    const first = await receive(grnArgs(po, [[0, 12.5]]));
+    const second = await receive(grnArgs(po, [[0, 3]]));
+    expect(await quantities(id, 'READ-TRACKED')).toEqual(four('15.5'));
+    expect((await cancelNote(first.grn_id)).isError).toBe(false);
+    expect(await quantities(id, 'READ-TRACKED')).toEqual(four('3'));
+    expect((await cancelNote(second.grn_id)).isError).toBe(false);
+    expect(await quantities(id, 'READ-TRACKED')).toEqual(four('0'));
+  });
+
+  it('is no quantity for an untracked item, received or typed', async () => {
+    const id = await seed(false, 'READ-PLAIN');
+    await receive(grnArgs(await seedItemPo(pool, f, [id]), [[0, 4]]));
+    await pool.query('UPDATE items SET current_qty = 9 WHERE id = $1', [id]);
+    expect(await quantities(id, 'READ-PLAIN')).toEqual([{}, {}, {}, {}]);
   });
 });

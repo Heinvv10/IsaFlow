@@ -3,12 +3,14 @@
  *
  * Scope `read:items`. `list_items` is keyset-paged (contracts/cursor.ts) on (code, id), filterable by the fields a
  * migration needs (type, category, active, tracked, external reference) and returns the canonical item shape:
- * `purchase_price` is `items.cost_price`, `sales_price` is `items.selling_price_excl`.
+ * `purchase_price` is `items.cost_price`, `sales_price` is `items.selling_price_excl`. A tracked item also has its stock
+ * (`quantity_on_hand`) and what that counts (`quantity_note`); an untracked one has neither.
  */
 import type { McpTool } from '../types';
 import { listCatalogItems, getCatalogItem } from '@/modules/accounting/services/items/itemCatalogRead';
 import { listItemCategories } from '@/modules/accounting/services/items/itemCategoryService';
 import { ITEM_TYPES, type CatalogItem } from '@/modules/accounting/services/items/itemCatalogTypes';
+import { STOCK_COUNTS_RECEIPTS_ONLY } from '@/modules/accounting/services/items/stockQuantityNote';
 import { buildEnvelope, decodeCursor, encodeCursor, isDetailLevel } from '../contracts';
 import type { DetailLevel } from '../contracts';
 import { fmtDate } from '@/lib/fmtDate';
@@ -38,6 +40,7 @@ export function itemOut(i: CatalogItem, whole = false): Record<string, unknown> 
     sales_account_id: i.salesAccountId,
     purchases_account_id: i.purchasesAccountId,
     inventory_tracked: i.inventoryTracked,
+    ...(i.quantityOnHand === null ? {} : { quantity_on_hand: i.quantityOnHand, quantity_note: STOCK_COUNTS_RECEIPTS_ONLY }),
     is_active: i.isActive,
     external_system: i.externalSystem,
     external_ref: i.externalRef,
@@ -52,6 +55,9 @@ function flagArg(args: Record<string, unknown>, key: string): boolean | undefine
   return boolArg(args, key) ?? null;
 }
 
+const QUANTITY_TEXT = 'An item with inventory_tracked true also has quantity_on_hand (its stock over all warehouses, an exact decimal as text) and quantity_note: tell the user the note with the quantity: "'
+  + STOCK_COUNTS_RECEIPTS_ONLY + '" An untracked item has neither, because no stock is counted for it: do not report that as zero. ';
+
 export const listItemsTool: McpTool = {
   name: 'list_items',
   description:
@@ -60,7 +66,8 @@ export const listItemsTool: McpTool = {
     + '(source system) reference. Sorted by code, paged with next_cursor (at most ' + ITEMS_MAX_LIMIT + ' per page; pass it back as cursor until it is null). '
     + 'Filters: q (code or description contains), type, category_id, is_active, inventory_tracked, external_system + external_ref. '
     + 'rowsTotal is the count of the WHOLE filter, not the page. Soft-deleted items never appear; inactive ones do unless is_active is given. '
-    + 'This is the `items` catalogue. The older `products` table is legacy (still written by the products screens and stock adjustments) and is NOT read by these tools; use stock_valuation for stock on hand. '
+    + 'This is the `items` catalogue. The older `products` table is legacy (still written by the products screens and stock adjustments) and is NOT read by these tools; stock_valuation reports the stock of those legacy products only. '
+    + QUANTITY_TEXT
     + 'Needs read:items, or read:reports for one more release (this tool used to sit on read:reports). The old active argument ("true" / "false") still works and means is_active.',
   // Either scope (read:items, or the old read:reports for one release): the registry refuses a token with neither (anyOfScopes);
   // the handler keeps its own check, so a direct call is held to the same rule.
@@ -129,6 +136,7 @@ export const getItemTool: McpTool = {
   name: 'get_item',
   description:
     'One catalogue item, by item_id, by code, or by external_system + external_ref (give exactly one way). Returns every field list_items does plus notes and updated_at. '
+    + QUANTITY_TEXT
     + 'A miss, and an item of another company, both answer "Not found".',
   scope: 'read:items',
   write: false,

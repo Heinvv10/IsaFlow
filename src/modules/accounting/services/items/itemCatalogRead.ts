@@ -60,7 +60,7 @@ export async function listCatalogItems(
   const afterCode = after?.code ?? null;
   const afterId = after?.id ?? null;
   const rows = (await sql`
-    SELECT i.*, ic.code AS category_code, ic.name AS category_name
+    SELECT i.*, trim_scale(COALESCE(i.current_qty, 0))::text AS quantity_text, ic.code AS category_code, ic.name AS category_name
     FROM items i
     LEFT JOIN item_categories ic ON ic.id = i.category_id AND ic.company_id = i.company_id
     WHERE i.company_id = ${companyId}::UUID AND i.deleted_at IS NULL
@@ -97,17 +97,17 @@ export async function getCatalogItem(companyId: string, by: ItemLookup): Promise
   let rows: DbRow[];
   if (by.id) {
     rows = (await sql`
-      SELECT i.*, ic.code AS category_code, ic.name AS category_name
+      SELECT i.*, trim_scale(COALESCE(i.current_qty, 0))::text AS quantity_text, ic.code AS category_code, ic.name AS category_name
       FROM items i LEFT JOIN item_categories ic ON ic.id = i.category_id AND ic.company_id = i.company_id
       WHERE i.company_id = ${companyId}::UUID AND i.id = ${by.id}::UUID AND i.deleted_at IS NULL`) as DbRow[];
   } else if (by.code) {
     rows = (await sql`
-      SELECT i.*, ic.code AS category_code, ic.name AS category_name
+      SELECT i.*, trim_scale(COALESCE(i.current_qty, 0))::text AS quantity_text, ic.code AS category_code, ic.name AS category_name
       FROM items i LEFT JOIN item_categories ic ON ic.id = i.category_id AND ic.company_id = i.company_id
       WHERE i.company_id = ${companyId}::UUID AND i.code = ${by.code} AND i.deleted_at IS NULL`) as DbRow[];
   } else if (by.externalSystem && by.externalRef) {
     rows = (await sql`
-      SELECT i.*, ic.code AS category_code, ic.name AS category_name
+      SELECT i.*, trim_scale(COALESCE(i.current_qty, 0))::text AS quantity_text, ic.code AS category_code, ic.name AS category_name
       FROM items i LEFT JOIN item_categories ic ON ic.id = i.category_id AND ic.company_id = i.company_id
       WHERE i.company_id = ${companyId}::UUID AND i.external_system = ${by.externalSystem}
         AND i.external_ref = ${by.externalRef} AND i.deleted_at IS NULL`) as DbRow[];

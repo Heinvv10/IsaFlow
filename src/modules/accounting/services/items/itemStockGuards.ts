@@ -44,7 +44,7 @@ export async function assertItemHasNoStock(companyId: string, itemId: string): P
   const [item] = await lockStockItems(companyId, [itemId], { trackedOnly: false });
   if (!item?.tracked) return;
   const onHand = await stockOnHand(companyId, item.id);
-  if (onHand !== '0') throw new ItemStockRefusal('id', `Item ${item.code} has ${onHand} in stock, so it cannot be deleted. Make it inactive instead, or first cancel the goods receipts its stock came from`);
+  if (onHand !== '0') throw new ItemStockRefusal('id', `Item ${item.code} has ${onHand} in stock, so it cannot be deleted. Make it inactive instead (update_item with is_active false), or first cancel the goods receipts its stock came from (cancel_goods_received)`);
 }
 
 /**

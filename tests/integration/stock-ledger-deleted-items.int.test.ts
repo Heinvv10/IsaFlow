@@ -14,6 +14,7 @@ import { dropStock, move, movementsOf, moves, onHand, seedItemPo, seedStockItem,
 import { withUserTriggersOff } from './helpers/triggerModes';
 import { createGoodsReceivedTool as create } from '@/lib/mcp/tools/writeCreateGoodsReceived';
 import { cancelGoodsReceivedTool as cancel } from '@/lib/mcp/tools/writeCancelGoodsReceived';
+import { updateItemTool } from '@/lib/mcp/tools/itemWriteTools';
 import { ensureDefaultWarehouse, lockStockItems, prepareStock } from '@/modules/accounting/services/items/stockLedgerService';
 import { assertItemHasNoStock } from '@/modules/accounting/services/items/itemStockGuards';
 import { mergeEntities } from '@/modules/accounting/services/core/duplicateMergeService';
@@ -83,6 +84,21 @@ describe('a deleted item', () => {
 describe('deleting an item with stock', () => {
   const viaItems = (id: string) => callRoute(itemsRoute, f, f.owner, '/api/accounting/items', { id }, { method: 'DELETE' });
   const viaSoftDelete = (entityId: string) => callRoute(softDeleteRoute, f, f.owner, '/api/accounting/soft-delete', { entityType: 'item', entityId });
+
+  it('the two ways out the refusal names both work: update_item with is_active false, and cancel_goods_received, after which it is deleted', async () => {
+    const item = await seedStockItem(pool, f);
+    const r = await callTool(pool, f, create, grnArgs(await seedItemPo(pool, f, [item]), [[0, 5]]));
+    const said = JSON.stringify((await viaSoftDelete(item)).body);
+    expect(said).toMatch(/has 5 in stock.*Make it inactive instead \(update_item with is_active false\), or first cancel the goods receipts its stock came from \(cancel_goods_received\)/);
+    const off = await callTool(pool, f, updateItemTool, { item_id: item, is_active: false }, { scopes: ['write:items'] });
+    expect(off.isError, off.text).toBe(false);
+    expect(off.body).toMatchObject({ outcome: 'updated', changed: ['is_active'] });
+    expect([await row(item), await onHand(pool, item)]).toEqual([{ is_active: false, deleted: false }, '5']);
+    const undone = await callTool(pool, f, cancel, { grn_id: r.body.grn_id, reason: 'to delete the item' });
+    expect(undone.isError, undone.text).toBe(false);
+    expect((await viaSoftDelete(item)).statusCode).toBe(200);
+    expect((await row(item)).deleted).toBe(true);
+  });
 
   it('POST /soft-delete refuses it, naming what can be done, and takes it at zero stock or untracked', async () => {
     const item = await seedStockItem(pool, f);

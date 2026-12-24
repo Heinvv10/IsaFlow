@@ -116,7 +116,8 @@
 --
 -- Rollback (down SQL; roll the code back first, and only while there is no item row: they are the stock record):
 --   Run 1021's DROP / CREATE FUNCTION goods_received_note_cancel with its OWNER, REVOKE, GRANT and app_definer_reviews statements, then
---   REVOKE SELECT ON public.stock_movements FROM migration_admin;
+--   (migration_admin keeps SELECT on stock_movements: it had ALL on the table before this migration, from 348, so the GRANT below added
+--   nothing, and a REVOKE here would leave it with less than it had.)
 --   DROP TRIGGER IF EXISTS stock_movements_typed_quantity_kept ON public.stock_movements;
 --   DROP FUNCTION IF EXISTS public.stock_movements_typed_quantity_kept();
 --   DROP TRIGGER IF EXISTS items_current_qty_is_stock ON public.items; DROP FUNCTION IF EXISTS public.items_current_qty_is_stock();
@@ -535,6 +536,6 @@ END $$;
 
 INSERT INTO public.app_definer_reviews (signature, writes, body_md5)
 VALUES ('goods_received_note_cancel(uuid,text)',
-        'goods_received_notes (status cancelled, cancelled_at / cancelled_by = auth.uid() / cancel_reason of one note of the session company), po_items.quantity_received of that note''s PO (less the note''s items), purchase_orders.status / updated_at of that PO (recomputed; a closed PO keeps its status and has closed_from_status recomputed), purchase_order_bill_links.closed_po_from_status of that PO''s links (a closed PO''s closing record, recomputed); only for an owner, admin or manager of the session company, and only when the note is not cancelled, its PO is approved / partially_received / received / closed, every item names a line of that PO, no live bill carries it its PO lines keep at least what the PO''s other live notes account for and every item stock movement it wrote is reversed; reads company_users, grn_items, supplier_invoices, stock_movements',
+        'goods_received_notes (status cancelled, cancelled_at / cancelled_by = auth.uid() / cancel_reason of one note of the session company), po_items.quantity_received of that note''s PO (less the note''s items), purchase_orders.status / updated_at of that PO (recomputed; a closed PO keeps its status and has closed_from_status recomputed when it holds one), purchase_order_bill_links.closed_po_from_status of that PO''s links (a closed PO''s closing record, recomputed); only for an owner, admin or manager of the session company, and only when the note is not cancelled, its PO is approved / partially_received / received / closed, every item names a line of that PO, no live bill carries it, its PO lines keep at least what the PO''s other live notes account for, and every item stock movement it wrote is reversed; reads company_users, grn_items, supplier_invoices, stock_movements',
         public.app_definer_hash('public.goods_received_note_cancel(uuid, text)'::regprocedure))
 ON CONFLICT (signature) DO UPDATE SET writes = EXCLUDED.writes, body_md5 = EXCLUDED.body_md5;
