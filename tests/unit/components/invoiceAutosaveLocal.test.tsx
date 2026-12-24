@@ -79,6 +79,20 @@ describe('new invoice: the draft on this device', () => {
     expect(stored()?.data).toEqual({ ...changed, formId: expect.any(String) });
   });
 
+  it('after drop the form on screen has nothing unsaved, and leaving writes nothing back', async () => {
+    const { result, rerender, unmount } = renderHook(({ snapshot }: { snapshot: LocalDraftData }) => useLocalInvoiceDraft({
+      mode: 'local', companyId: 'co-1', userId: 'u-1', snapshot, onRestore: vi.fn(),
+    }), { initialProps: { snapshot: structuredClone(blankDraft) } });
+    await advance(0);
+    const changed = structuredClone(blankDraft);
+    changed.form.notes = 'typed, not yet written';
+    rerender({ snapshot: changed });
+    act(() => { result.current.drop(); });
+    expect(result.current.unsaved()).toBe(false);
+    unmount();
+    expect(stored()).toBeNull();
+  });
+
   it('writes form, lines and VAT mode 800 ms after the last edit, and says so', async () => {
     await open();
     type(description(), 'Kept');
