@@ -43,7 +43,9 @@ function InvoiceCard({ invoice }: { invoice: BankLineInvoice }) {
           <li key={l.id} className="py-1">
             <div className="flex items-baseline justify-between gap-3 text-xs text-[var(--ff-text-primary)]">
               <span className="min-w-0 break-words">{l.description}</span>
-              <span className="shrink-0 tabular-nums">{money(l.amount)}</span>
+              <span className="shrink-0 tabular-nums">
+                {money(l.amount)}{invoice.linesExclVat && <> <span className={SMALL}>excl. VAT</span></>}
+              </span>
             </div>
             <p className={`${SMALL} break-words`}>{lineDimensionText(l.dimensions)}</p>
           </li>
