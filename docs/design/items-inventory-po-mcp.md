@@ -116,7 +116,7 @@ behaves exactly as before.
 **C1 rules**
 
 1. A tracked item's stock is the signed sum of its `stock_movements` rows. `items.current_qty` is a cache of that sum, written only by
-   the stock ledger service in the same transaction. The items API no longer writes `current_qty` for a tracked item.
+   the stock ledger service in the same transaction. The items API no longer writes `current_qty` for a tracked item (0 aside, rule 11).
 2. `stock_movements` accepts a row with `item_id` and no `product_id`. An item row must have `company_id`, `movement_date` and
    `warehouse_id`. Legacy product rows are untouched. Item rows are append-only: a correction is a reversing row, of the opposite type.
 3. C1 records no cost on item rows (NULL, never 0). Perpetual mode starts from an opening stock import at its cutover date, so it
@@ -141,10 +141,15 @@ behaves exactly as before.
    one receives nothing: refused.
 10. Stock is never put on a deleted item, and a tracked item with stock is not deleted (`deleted_at`; the database refuses it too). An
    inactive item is not deleted: it keeps its stock and still receives goods on order, because goods that arrive must be recorded. A tracked item is not merged into an untracked one. A merge that leaves a row naming the duplicate is refused and takes back what it moved. A Sage re-import does not change whether an item is tracked.
+11. A quantity typed by hand is never replaced silently, and no opening quantity or value is ever written for the user. Over a typed
+   quantity other than 0, tracking is not turned on, and an item tracked before migration 1070 does not get its first movement: both are
+   refused (`typed_quantity`), naming the item and the quantity. The way out is explicit and loses the figure: `clear_typed_quantity: true`
+   (`update_item`, `bulk_upsert_items`; it may come with `inventory_tracked: true`) or `current_qty: 0` in `PUT /api/accounting/items`. It
+   sets 0, writes no movement, and is refused for an item with item movements. A cancel is never refused for this. No screen clears it yet.
 
 **What the database holds and what only the service does.** The database (migration 1070) holds: one company per row, append-only rows,
 one reversal per movement with the same item, warehouse and quantity and the opposite type, no future date, no negative
-`items.current_qty`, no deleted item with stock, and no cancelled receipt with stock still on hand. Only the ledger service holds: the balance per warehouse and per
+`items.current_qty`, no typed quantity replaced (rule 11), no deleted item with stock, and no cancelled receipt with stock still on hand. Only the ledger service holds: the balance per warehouse and per
 day, the existence of the source document, and the state of the item and warehouse.
 
 **After a code-only rollback to a release before 1070.** That release cannot cancel a receipt that moved stock (its user reads "Goods
@@ -154,6 +159,9 @@ again. A receipt on a live bill needs the bill cancelled first. It also merges a
 has the query and the repair.
 
 **C1 slices:** (1) migration, ledger service, receipt and cancel; (2) stock documents service and MCP tools; (3) screens and reports.
+
+**Slice 2 starts with the opening-stock document.** Until it exists, a company with stock on the shelf cannot turn tracking on without
+clearing the figure it typed (rule 11), and its first counts start at 0. It comes before issues, transfers, adjustments and stocktakes.
 
 ## Phase D — Sage migration
 

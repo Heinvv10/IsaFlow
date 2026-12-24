@@ -11,11 +11,12 @@
  * Two rows that address the same item, the same code or the same reference are refused after the first.
  *
  * UNCHANGED. A field the row names is compared with the stored value (money in whole cents); a field it omits is kept
- * on an existing item, so a re-run of identical input is `unchanged` for every row and writes nothing.
+ * on an existing item (`clearTypedQuantity` is not a value but a request: it changes a quantity other than 0), so a re-run of identical input is `unchanged` for every row and writes nothing.
  */
 import type { ItemRefusal } from './itemCatalogTypes';
 import type { ItemFields } from './itemFieldValidation';
 import { refKey, type ExistingItem, type UpsertContext } from './itemUpsertContext';
+import { typedQuantityMessage } from './stockLedgerErrors';
 
 export type ItemOutcome = 'created' | 'updated' | 'unchanged';
 
@@ -38,6 +39,8 @@ export interface ItemColumnValues {
   external_system?: string;
   external_ref?: string;
   external_document_number?: string;
+  /** Only ever 0: `clear_typed_quantity`. */
+  current_qty?: 0;
 }
 
 export interface PlannedItemRow {
@@ -105,6 +108,7 @@ function fieldsOf(f: ItemFields, categoryId: string | null): Field[] {
     { wire: 'external_system', column: 'external_system', next: f.externalSystem, old: (m) => m.externalSystem },
     { wire: 'external_ref', column: 'external_ref', next: f.externalRef, old: (m) => m.externalRef },
     { wire: 'external_document_number', column: 'external_document_number', next: f.externalDocumentNumber, old: (m) => m.externalDocumentNumber },
+    { wire: 'quantity_on_hand', column: 'current_qty', next: f.clearTypedQuantity ? 0 : undefined, old: (m) => Number(m.quantity) },
   ];
 }
 
@@ -227,6 +231,9 @@ export function planItemRows(rows: PlanInputRow[], ctx: UpsertContext): ItemPlan
       continue;
     }
 
+    if (f.clearTypedQuantity && ctx.itemsInLedger.has(match.id)) {
+      refuse('has_stock_movements', 'the quantity of this item is the sum of its stock movements, so there is no typed quantity to clear'); continue;
+    }
     const diff = named.filter((fl) => !same(fl, match));
     const values: ItemColumnValues = {};
     for (const fl of diff) (values as Record<string, unknown>)[fl.column] = fl.next;
@@ -247,6 +254,10 @@ export function planItemRows(rows: PlanInputRow[], ctx: UpsertContext): ItemPlan
     const bad = accountRefusal(values, ctx)
       ?? (typeOrTrackedChanged ? trackedRefusal(values.item_type ?? match.itemType, values.inventory_tracked ?? match.inventoryTracked) : null);
     if (bad) { refuse(bad.code, bad.reason); continue; }
+    // Tracked from here on, the item's quantity is the ledger's: one typed by hand is never replaced without being cleared by name.
+    if (values.inventory_tracked && Number(match.quantity) !== 0 && values.current_qty === undefined) {
+      refuse('typed_quantity', typedQuantityMessage([match])); continue;
+    }
     if (!match.externalRef && !values.external_ref && values.external_document_number !== undefined) {
       refuse('invalid_field', 'external_document_number needs an external_ref (send external_system and external_ref)'); continue;
     }

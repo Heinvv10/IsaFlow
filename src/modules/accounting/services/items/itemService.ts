@@ -244,10 +244,10 @@ export async function createItem(companyId: string, input: CreateItemInput): Pro
   return inserted[0]!;
 }
 
-/** Throws `ItemStockRefusal` before any write: a tracked item's quantity is the stock ledger's, and one with movements stays tracked. */
+/** Throws `ItemStockRefusal` before any write: a tracked item's quantity is the stock ledger's (only 0 is taken, while it has no movements), and one with movements stays tracked. */
 export async function updateItem(companyId: string, input: UpdateItemInput): Promise<Row> {
   const { id } = input;
-  await assertItemStockEdit(companyId, id, { currentQty: input.current_qty !== undefined, toService: input.item_type === 'service' });
+  await assertItemStockEdit(companyId, id, { currentQty: input.current_qty, toService: input.item_type === 'service' });
 
   const updated = await sql`
     UPDATE items SET

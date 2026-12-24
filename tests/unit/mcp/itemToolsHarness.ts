@@ -22,7 +22,7 @@ export const ctxOf = (scopes: string[] = ['read:items', 'write:items']): McpTool
 export const stored = (over: Partial<ExistingItem> & Pick<ExistingItem, 'id' | 'code'>): ExistingItem => ({
   deleted: false, description: 'Item', itemType: 'physical', unit: 'each', categoryId: null, purchasePrice: 0, salesPrice: 0,
   vatOnSales: 'standard', vatOnPurchases: 'standard', salesAccountId: null, purchasesAccountId: null, inventoryTracked: false,
-  isActive: true, notes: null, externalSystem: null, externalRef: null, externalDocumentNumber: null, ...over,
+  isActive: true, notes: null, externalSystem: null, externalRef: null, externalDocumentNumber: null, quantity: '0', ...over,
 });
 
 export function upsertCtx(items: ExistingItem[] = [], movements: string[] = []): UpsertContext {
@@ -34,6 +34,7 @@ export function upsertCtx(items: ExistingItem[] = [], movements: string[] = []):
     categories: [{ id: CAT, code: 'optics', name: 'Optics', isActive: true }],
     accounts: new Map([[ACC, true]]),
     itemsWithMovements: new Set(movements),
+    itemsInLedger: new Set(movements),
     accountProblems: new Map(),
   };
 }
@@ -79,7 +80,7 @@ export function installFakeSql(): FakeDb {
     // stockLedgerService.lockStockItems: each id asked for is there, undeleted; `places` are its 1-based positions in the list.
     if (text.includes('array_positions(') && text.includes('FROM items')) {
       const ids = values[0] as string[];
-      return [...new Set(ids)].map((itemId) => ({ id: itemId, code: itemId, inventory_tracked: false, deleted: false, places: ids.flatMap((x, i) => (x === itemId ? [i + 1] : [])) }));
+      return [...new Set(ids)].map((itemId) => ({ id: itemId, code: itemId, inventory_tracked: false, deleted: false, quantity: '0', places: ids.flatMap((x, i) => (x === itemId ? [i + 1] : [])) }));
     }
     if (text.includes('COUNT(*)::INT AS n FROM items')) return db.reads.count ?? [{ n: 0 }];
     if (text.includes('FROM item_categories')) return db.reads.categories ?? [];

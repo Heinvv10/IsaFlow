@@ -286,8 +286,8 @@ export const REFUSAL_CODES: ReadonlySet<string> = new Set([
   // Step 6 (gl/shareUndoReversalGuard): reversing a share journal that live undo-share journals point at. Names the
   // caller's own journal numbers; raised read-only before the reversal writes anything.
   'SHARE_HAS_LIVE_UNDOS',
-  // items/stockLedgerErrors (migration 1070): a stock movement refused (not enough stock, a future date, a deleted item, no usable
-  // warehouse). Names only the caller's own item codes, dates and balances; raised before any write. Goods receipts answer it as
+  // items/stockLedgerErrors (migration 1070): a stock movement refused (not enough stock, a future date, a deleted item, a quantity
+  // typed by hand, no usable warehouse). Names only the caller's own item codes, dates, quantities and balances; raised before any write. Goods receipts answer it as
   // GOODS_RECEIVED_REFUSED.
   'STOCK_LEDGER_REFUSED',
   // Supplier bank verification (forensic-controls step 1): a bank file or

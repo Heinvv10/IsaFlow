@@ -61,6 +61,18 @@ describe('items PUT code', () => {
     await expect(put({ id: ID, current_qty: 5 })).rejects.toThrow('boom');
   });
 
+  it('takes a quantity that is a number, as a number or text, and does not read null, an empty text or false as 0', async () => {
+    for (const current_qty of [0, 7.5, '0', '7.5']) expect((await put({ id: ID, current_qty })).statusCode, String(current_qty)).toBe(200);
+    expect(vi.mocked(updateItem).mock.calls.map((c) => c[1].current_qty)).toEqual([0, 7.5, 0, 7.5]);
+    vi.mocked(updateItem).mockClear();
+    for (const current_qty of [null, '', '  ', false, [], [0], 'abc', 'Infinity']) {
+      const res = await put({ id: ID, current_qty });
+      expect(res.statusCode, JSON.stringify(current_qty)).toBe(422);
+      expect(JSON.stringify(res.body)).toContain('must be a number');
+    }
+    expect(updateItem).not.toHaveBeenCalled();
+  });
+
   it('refuses an id that is not a canonical uuid on PUT and DELETE, before any query', async () => {
     for (const id of [`{${ID}}`, ID.replace(/-/g, ''), [ID], 'x']) {
       for (const method of ['PUT', 'DELETE']) {

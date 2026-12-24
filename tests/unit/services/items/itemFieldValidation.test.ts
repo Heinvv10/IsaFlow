@@ -48,6 +48,7 @@ describe('validateItemFields', () => {
     expect(refused({ code: 'X', vat_on_sales: 'reduced' })).toMatchObject({ code: 'invalid_field' });
     expect(refused({ code: 'X', inventory_tracked: 'yes' })).toMatchObject({ code: 'invalid_field' });
     expect(refused({ code: 'X', is_active: 1 })).toMatchObject({ code: 'invalid_field' });
+    for (const bad of [0, 1, 'true', null]) expect(refused({ code: 'X', clear_typed_quantity: bad }), String(bad)).toMatchObject({ code: 'invalid_field' });
   });
 
   it('refuses malformed ids, over-long text and empty text', () => {

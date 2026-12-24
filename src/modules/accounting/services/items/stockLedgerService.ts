@@ -18,7 +18,7 @@ import { sql } from '@/lib/neon';
 import type { DbRow } from '@/lib/neon';
 import { todayInSast } from '@/lib/saDateParser';
 import { RowLockTimeoutError, withRowLockBudget } from '../core/rowLockBudget';
-import { StockLedgerError, type StockShortfall } from './stockLedgerErrors';
+import { StockLedgerError, typedQuantityMessage, type StockShortfall } from './stockLedgerErrors';
 import { INBOUND_MOVEMENT_TYPES, OUTBOUND_MOVEMENT_TYPES } from './stockValuationService';
 
 export { StockLedgerError } from './stockLedgerErrors';
@@ -59,8 +59,8 @@ export class PreparedStock {
   static checked(companyId: string, movements: readonly StockMovement[]): PreparedStock { return new PreparedStock(companyId, movements); }
 }
 
-/** An item as its locked row says it is; `id` is the database's spelling. */
-export interface LockedItem { id: string; code: string; tracked: boolean; deleted: boolean }
+/** An item as its locked row says it is; `id` is the database's spelling, `quantity` its `current_qty` as a decimal string ('0' for none). */
+export interface LockedItem { id: string; code: string; tracked: boolean; deleted: boolean; quantity: string }
 
 /**
  * Lock the company's items among `itemIds` in id order. Answers position by position: the item `itemIds[i]` names, or null when it is
@@ -78,14 +78,15 @@ export async function lockStockItems(
 ): Promise<Array<LockedItem | null>> {
   if (itemIds.length === 0) return [];
   const rows = await withRowLockBudget(async () => (await sql`
-    SELECT id::text AS id, code, inventory_tracked, deleted_at IS NOT NULL AS deleted, array_positions(${[...itemIds]}::uuid[], id) AS places FROM items
+    SELECT id::text AS id, code, inventory_tracked, deleted_at IS NOT NULL AS deleted, trim_scale(COALESCE(current_qty, 0))::text AS quantity,
+           array_positions(${[...itemIds]}::uuid[], id) AS places FROM items
      WHERE company_id = ${companyId}::uuid AND id = ANY(${[...itemIds]}::uuid[]) AND (inventory_tracked OR NOT ${opts.trackedOnly}::boolean)
      ORDER BY id FOR NO KEY UPDATE
   `) as DbRow[], () => new RowLockTimeoutError('A stock item'), { deadline: opts.deadline });
   const locked: Array<LockedItem | null> = itemIds.map(() => null);
   for (const r of rows) {
     for (const place of r.places as number[]) {
-      locked[place - 1] = { id: String(r.id), code: String(r.code), tracked: r.inventory_tracked === true, deleted: r.deleted === true };
+      locked[place - 1] = { id: String(r.id), code: String(r.code), tracked: r.inventory_tracked === true, deleted: r.deleted === true, quantity: String(r.quantity) };
     }
   }
   return locked;
@@ -182,9 +183,23 @@ async function judged(companyId: string, movements: readonly StockMovement[]): P
 }
 
 /**
+ * An item tracked before migration 1070 may hold a quantity typed by hand, which its first movement would write over: refused, never
+ * replaced. An item that has movements is not judged: its quantity is the ledger's. Read after the lock, in a statement of its own.
+ */
+async function assertNoTypedQuantity(companyId: string, locked: ReadonlyArray<LockedItem | null>): Promise<void> {
+  const some = new Map(locked.flatMap((i) => (i && i.quantity !== '0' ? [[i.id, i] as const] : [])));
+  if (some.size === 0) return;
+  const moved = (await sql`
+    SELECT DISTINCT item_id::text AS id FROM stock_movements WHERE company_id = ${companyId}::uuid AND product_id IS NULL AND item_id = ANY(${[...some.keys()]}::uuid[])
+  `) as DbRow[];
+  for (const r of moved) some.delete(String(r.id));
+  if (some.size > 0) throw new StockLedgerError(typedQuantityMessage([...some.values()]), 'typed_quantity');
+}
+
+/**
  * Lock the tracked items among `movements` and judge them. Movements of an untracked item are dropped (C1 is opt-in per item): null
  * when none is left. A tracked item that has been deleted is refused: its stock would be on an item no screen shows. An inactive one
- * is not: goods that arrive are recorded. Every named warehouse must already be the company's (`assertCompanyWarehouse`).
+ * is not: goods that arrive are recorded. One whose quantity was typed by hand is refused (`assertNoTypedQuantity`). Every named warehouse must already be the company's (`assertCompanyWarehouse`).
  */
 export async function prepareStock(companyId: string, movements: readonly StockMovement[], opts: { deadline?: number } = {}): Promise<PreparedStock | null> {
   const locked = await lockStockItems(companyId, movements.map((m) => m.itemId), { trackedOnly: true, deadline: opts.deadline });
@@ -194,6 +209,7 @@ export async function prepareStock(companyId: string, movements: readonly StockM
   if (gone.length > 0) {
     throw new StockLedgerError(`${gone.length === 1 ? `Item ${gone[0]} has` : `Items ${gone.join(', ')} have`} been deleted, so stock cannot be moved on ${gone.length === 1 ? 'it' : 'them'}. Leave ${gone.length === 1 ? 'its line' : 'their lines'} out, or contact support to have ${gone.length === 1 ? 'the item' : 'the items'} restored first`, 'item_deleted');
   }
+  await assertNoTypedQuantity(companyId, locked);
   const main = mine.some((m) => m.warehouseId === null) ? await defaultWarehouseId(companyId) : null;
   return judged(companyId, mine.map((m) => (m.warehouseId === null ? { ...m, warehouseId: main } : m)));
 }

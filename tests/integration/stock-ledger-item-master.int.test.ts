@@ -83,14 +83,6 @@ describe('the item master', () => {
     expect(await isTracked()).toBe(false);
   });
 
-  it('turning tracking on makes current_qty the ledger\'s sum, not what the items API last wrote', async () => {
-    item = await seedStockItem(pool, f, false);
-    await pool.query('UPDATE items SET current_qty = 12 WHERE id = $1', [item]);
-    const r = await callTool(pool, f, updateItemTool, { item_id: item, inventory_tracked: true }, { scopes: ['write:items'] });
-    expect(r.isError, r.text).toBe(false);
-    expect(await onHand(pool, item)).toBe('0');
-  });
-
   it('a merge is refused when the duplicate has stock rows, before anything moves; the other way round it goes through', async () => {
     const dup = await seedStockItem(pool, f);
     const po = await seedItemPo(pool, f, [dup]);
@@ -204,15 +196,12 @@ describe('the database keeps a tracked item\'s current_qty at the sum of its mov
     }
   });
 
-  it('turning tracking on sets the sum; naming another quantity in the same update is refused', async () => {
+  it('turning tracking on and naming another quantity in the same update is refused', async () => {
     item = await seedStockItem(pool, f, false);
-    await pool.query('UPDATE items SET current_qty = 12 WHERE id = $1', [item]);
     expect(await asApp(f, (c) => c.query('UPDATE items SET inventory_tracked = true, current_qty = 13 WHERE id = $1', [item]))).toBe(REFUSED);
-    await pool.query('UPDATE items SET inventory_tracked = true WHERE id = $1', [item]);
-    expect(await onHand(pool, item)).toBe('0');
   });
 
-  it('the previous release: an item tracked before 1070 with a typed quantity can still be edited; the first movement corrects it', async () => {
+  it('the previous release: an item tracked before 1070 with a typed quantity can still be edited; the first movement is refused, not written over it', async () => {
     // As it stood before the migration: the row is written with the trigger off, its mode put back exactly.
     await withUserTriggersOff(pool, 'items', () => pool.query('UPDATE items SET current_qty = 40 WHERE id = $1', [item]));
     // The previous release's PUT names every column, current_qty included, unchanged.
@@ -222,7 +211,7 @@ describe('the database keeps a tracked item\'s current_qty at the sum of its mov
     expect(await asApp(f, edit(null))).toBe('ok');
     expect(await asApp(f, edit(40))).toBe('ok');
     expect(await asApp(f, edit(41))).toBe(REFUSED);
-    await move(pool, f, [inn(5, '2026-06-01')]);
-    expect(await onHand(pool, item)).toBe('5');
+    await expect(move(pool, f, [inn(5, '2026-06-01')])).rejects.toMatchObject({ refusal: 'typed_quantity' });
+    expect(await onHand(pool, item)).toBe('40');
   });
 });

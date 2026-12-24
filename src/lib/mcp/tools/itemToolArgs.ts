@@ -25,12 +25,13 @@ export const ITEM_FIELD_PROPERTIES = {
   vat_on_purchases: { type: 'string', enum: ['standard', 'zero', 'exempt'] },
   sales_account_id: { type: 'string', description: 'Default GL account of a sales line naming this item (an active account of this company).' },
   purchases_account_id: { type: 'string', description: 'Default GL account of a purchase-order or bill line naming this item (an active account of this company).' },
-  inventory_tracked: { type: 'boolean', description: 'Default false. When true, goods receipts add to the item\'s stock (quantities only). A service cannot be tracked, and an item with stock movements stays tracked.' },
+  inventory_tracked: { type: 'boolean', description: 'Default false. When true, goods receipts add to the item\'s stock (quantities only). Refused (typed_quantity) while the item holds a quantity typed by hand; see clear_typed_quantity. A service cannot be tracked, and an item with stock movements stays tracked.' },
   is_active: { type: 'boolean' },
   notes: { type: 'string', maxLength: 2000 },
   external_system: { type: 'string', maxLength: 32, description: 'e.g. "sage". Required with external_ref.' },
   external_ref: { type: 'string', maxLength: 128, description: 'The source system\'s own id for the item.' },
   external_document_number: { type: 'string', maxLength: 64 },
+  clear_typed_quantity: { type: 'boolean', description: 'true sets a quantity on hand that was typed by hand to 0. Only when the user has agreed to lose that figure: it is not kept anywhere else and no stock movement is written. Refused (has_stock_movements) for an item with stock movements. May be sent together with inventory_tracked true.' },
 } as const;
 
 export const ITEM_ROW_SCHEMA = {

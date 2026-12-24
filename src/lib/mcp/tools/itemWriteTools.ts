@@ -10,7 +10,7 @@
  *   - every refusal happens before the first write and is returned as a result, never thrown after a write;
  *   - the audit row is the registry's own (mcp_tool_calls).
  * The tools cannot clear a field: a field left out keeps its value, so a call that forgot `purchases_account_id` does not
- * wipe it.
+ * wipe it. A quantity typed by hand is the exception, and only by name: `clear_typed_quantity`.
  */
 import type { McpTool, McpToolResult } from '../types';
 import { ItemWriteConflict, applyItemPlan, deactivateCatalogItem, planItemBatch } from '@/modules/accounting/services/items/itemUpsertService';
@@ -38,9 +38,9 @@ export const bulkUpsertItemsTool: McpTool = {
   description:
     `Create or update up to ${MAX_UPSERT_ROWS} catalogue items in ONE call, ALL OR NOTHING: if any row is refused, nothing is written and every refusal is returned with its row index and a reason code. `
     + 'A row matches an existing item by (external_system, external_ref) first, then by code. A row whose reference and code belong to two DIFFERENT items is refused (ref_code_conflict); so is a code that already carries another reference, '
-    + 'a code or reference repeated in the batch, a service marked inventory_tracked, a tracked item made a service or untracked once it has stock movements (has_stock_movements), an unknown or inactive category, and a GL account that is not an active account of this company. '
+    + 'a code or reference repeated in the batch, a service marked inventory_tracked, a tracked item made a service or untracked once it has stock movements (has_stock_movements), turning inventory_tracked on for an item whose quantity on hand was typed by hand (typed_quantity; clear_typed_quantity: true on that row clears it), an unknown or inactive category, and a GL account that is not an active account of this company. '
     + 'Each row comes back created, updated or unchanged (with the fields that changed): a re-run of identical input reports every row unchanged and writes nothing. '
-    + 'A field a row leaves out keeps its stored value (a new item takes defaults: type physical, unit each, VAT standard, prices 0, inventory_tracked false), so no row can clear a field. '
+    + 'A field a row leaves out keeps its stored value (a new item takes defaults: type physical, unit each, VAT standard, prices 0, inventory_tracked false), so no row can clear a field except by clear_typed_quantity. '
     + 'Category by category_id, category_code or category_name (never created implicitly: use upsert_item_category first). This tool records no stock: quantities on hand are not imported here. '
     + 'Posts nothing to the ledger. Run with dry_run: true first: it returns the same outcomes and refusals and writes nothing.',
   scope: SCOPE,
@@ -95,9 +95,9 @@ export const bulkUpsertItemsTool: McpTool = {
 export const updateItemTool: McpTool = {
   name: 'update_item',
   description:
-    'Change one catalogue item (item_id from list_items / get_item). Send only the fields that change; anything left out KEEPS its value, so this tool cannot clear a field. '
+    'Change one catalogue item (item_id from list_items / get_item). Send only the fields that change; anything left out KEEPS its value, so this tool cannot clear a field, except a typed quantity (clear_typed_quantity). '
     + 'code renames the item (document lines follow it by id). Same fields and the same refusals as a bulk_upsert_items row, plus: an item with stock movements cannot become a service or stop being tracked (has_stock_movements; a goods receipt of a tracked item writes one). '
-    + 'Turning inventory_tracked on starts its quantity on hand at the sum of its stock movements (0 for a new one); the quantity itself cannot be set here. '
+    + 'Turning inventory_tracked on starts its quantity on hand at 0. If a quantity was typed by hand, that is refused (typed_quantity, naming it): opening stock cannot be recorded yet, so either leave tracking off or, if the user agrees to lose the figure, send clear_typed_quantity: true in the same call. No other quantity can be set here. '
     + 'A change that changes nothing succeeds as unchanged. Posts nothing to the ledger. dry_run previews the same result without writing.',
   scope: SCOPE,
   write: true,

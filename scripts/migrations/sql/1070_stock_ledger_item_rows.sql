@@ -42,18 +42,23 @@
 --   items_current_qty_is_stock (AFTER INSERT OR UPDATE OF current_qty, inventory_tracked, deleted_at, on a tracked item): current_qty is the signed
 --                           sum of the item's own rows, whoever writes it; any other value is refused. An update that leaves the value
 --                           as it was passes, so an item tracked before this migration with a quantity typed in by hand can still be
---                           edited (its first stock movement corrects it). Turning tracking on sets the sum, replacing what was typed.
+--                           edited. Turning tracking on sets the sum when the quantity is 0 or NULL; over any other, which somebody typed,
+--                           it is refused (items_typed_quantity_kept), unless the same statement sets it to the sum.
 --                           A sum below zero is refused too (items_current_qty_not_negative), and so is deleting (deleted_at) a tracked
 --                           item whose sum is not zero (items_deleted_has_no_stock). Deactivating it (is_active) is allowed.
 --                           It guards items only: a movement inserted by raw SQL without refreshing the item is not caught.
+--   stock_movements_typed_quantity_kept (AFTER INSERT, once per statement): the first movement of a tracked item is refused while the item
+--                           holds a quantity other than 0: it was typed before this migration, and the refresh that follows the movement
+--                           would write over it. Clear it to 0 first; no opening quantity is ever written for anybody. An item that had a
+--                           movement before the statement passes, so a cancel is never refused. Not "enable always", for the restore below.
 --                           NOT "enable always", unlike the two triggers above: a data-only restore loads items before their movements
 --                           under session_replication_role = replica, and would be refused. No app role can set that parameter
---                           (superuser only). The other two fire on UPDATE alone, which a restore does not do.
---   Both first require that the session can see the item (42501): they read stock_movements through row security, and a statement can
+--                           (superuser only). The two that are fire on UPDATE alone, which a restore does not do.
+--   All three first require that the session can see the item (42501): they read stock_movements through row security, and a statement can
 --                           clear its own claims in RETURNING, which runs before them. No other trigger, CHECK or function here reads a
 --                           table through row security: the CHECKs read their own row, foreign keys are checked as the table owner, the
 --                           append-only trigger reads nothing, and goods_received_note_cancel runs as migration_admin (BYPASSRLS).
---   Both are AFTER triggers on purpose. With a BEFORE UPDATE row trigger on the table PostgreSQL picks the row lock from the columns
+--   The two on items are AFTER triggers on purpose. With a BEFORE UPDATE row trigger on the table PostgreSQL picks the row lock from the columns
 --                           an UPDATE names, not from the values that change, so every item edit (they all name `code`) would lock
 --                           FOR UPDATE and wait on, or deadlock with, document lines that hold the item FOR KEY SHARE.
 --   warehouses        location_type (warehouse / site / vehicle, default warehouse); one default per company
@@ -104,11 +109,15 @@
 --     SELECT company_id, id, code, deleted_at FROM items
 --      WHERE inventory_tracked AND deleted_at BETWEEN <rolled back> AND <rolled forward> AND notes LIKE '%Merged into another item.%';
 --   Its item edit names current_qty in every UPDATE and passes while the value is unchanged; a PUT that sends another quantity for a
---   tracked item is refused with 23514 (a 500 there, nothing written). Its bulk upsert may turn tracking on.
+--   tracked item is refused with 23514 (a 500 there, nothing written), except 0 for an item with no movements, which clears a typed
+--   quantity. Its bulk upsert and update_item may turn tracking on, but not over a typed quantity: 23514, a 500 there, nothing written.
+--   It has no clear_typed_quantity: clear it first with its items API (current_qty 0 while the item is untracked), or wait for the new code.
 --
 -- Rollback (down SQL; roll the code back first, and only while there is no item row: they are the stock record):
 --   Run 1021's DROP / CREATE FUNCTION goods_received_note_cancel with its OWNER, REVOKE, GRANT and app_definer_reviews statements, then
 --   REVOKE SELECT ON public.stock_movements FROM migration_admin;
+--   DROP TRIGGER IF EXISTS stock_movements_typed_quantity_kept ON public.stock_movements;
+--   DROP FUNCTION IF EXISTS public.stock_movements_typed_quantity_kept();
 --   DROP TRIGGER IF EXISTS items_current_qty_is_stock ON public.items; DROP FUNCTION IF EXISTS public.items_current_qty_is_stock();
 --   DROP TRIGGER IF EXISTS items_keep_tracking_with_stock ON public.items; DROP FUNCTION IF EXISTS public.items_keep_tracking_with_stock();
 --   DROP TRIGGER IF EXISTS stock_movements_item_rows_append_only ON public.stock_movements;
@@ -353,7 +362,11 @@ BEGIN
   END IF;
   IF unchanged AND OLD.inventory_tracked THEN RETURN NULL; END IF;
   IF NEW.current_qty IS NOT DISTINCT FROM on_hand THEN RETURN NULL; END IF;
-  IF unchanged THEN -- tracking was turned on: from here on the quantity is the ledger's
+  IF unchanged AND COALESCE(NEW.current_qty, 0) <> 0 THEN -- tracking was turned on over a quantity typed by hand: never replaced silently
+    RAISE EXCEPTION 'item % has a quantity of % that was typed in by hand, with no stock movements behind it: clear it to 0 before tracking is turned on',
+      NEW.code, trim_scale(NEW.current_qty) USING ERRCODE = '23514', CONSTRAINT = 'items_typed_quantity_kept';
+  END IF;
+  IF unchanged THEN -- tracking was turned on at 0 or with no quantity: from here on it is the ledger's
     UPDATE public.items SET current_qty = on_hand WHERE id = NEW.id;
     IF NOT FOUND THEN
       RAISE EXCEPTION 'the quantity of the item now tracked could not be set from its stock movements' USING ERRCODE = '42501';
@@ -366,6 +379,34 @@ END $$;
 REVOKE ALL ON FUNCTION public.items_current_qty_is_stock() FROM PUBLIC;
 CREATE TRIGGER items_current_qty_is_stock AFTER INSERT OR UPDATE OF current_qty, inventory_tracked, deleted_at ON public.items
   FOR EACH ROW WHEN (NEW.inventory_tracked) EXECUTE FUNCTION public.items_current_qty_is_stock();
+
+-- ── The first movement of an item does not write over a quantity typed by hand ───────────────────────────────────
+-- Here and not in items_current_qty_is_stock: that one sees the refresh AFTER the movement, when a typed 25 and a quantity the ledger wrote
+-- look alike. Judged once per statement, over the rows it wrote; an item that had a movement before it is the ledger's already, so a
+-- reversal is never refused. Not ENABLE ALWAYS: a data-only restore loads the items, quantities included, before their movements.
+CREATE OR REPLACE FUNCTION public.stock_movements_typed_quantity_kept() RETURNS trigger
+LANGUAGE plpgsql SECURITY INVOKER SET search_path = pg_catalog, public, pg_temp AS $$
+DECLARE
+  bad record;
+BEGIN
+  -- An item this session cannot see is refused too, for the reason given in items_keep_tracking_with_stock.
+  SELECT i.id, i.code, i.current_qty INTO bad
+    FROM (SELECT DISTINCT item_id FROM written WHERE product_id IS NULL) w LEFT JOIN public.items i ON i.id = w.item_id
+   WHERE i.id IS NULL OR (i.inventory_tracked AND COALESCE(i.current_qty, 0) <> 0 AND NOT EXISTS (
+           SELECT 1 FROM public.stock_movements sm WHERE sm.company_id = i.company_id AND sm.item_id = i.id AND sm.product_id IS NULL
+              AND NOT EXISTS (SELECT 1 FROM written n WHERE n.id = sm.id)))
+   ORDER BY i.id NULLS FIRST LIMIT 1;
+  IF NOT FOUND THEN RETURN NULL; END IF;
+  IF bad.id IS NULL THEN
+    RAISE EXCEPTION 'the item moved is not visible to this session, so its quantity cannot be checked' USING ERRCODE = '42501';
+  END IF;
+  RAISE EXCEPTION 'item % has a quantity of % that was typed in by hand, with no stock movements behind it: clear it to 0 before stock is moved on it',
+    bad.code, trim_scale(bad.current_qty) USING ERRCODE = '23514', CONSTRAINT = 'stock_movements_typed_quantity_kept';
+END $$;
+REVOKE ALL ON FUNCTION public.stock_movements_typed_quantity_kept() FROM PUBLIC;
+DROP TRIGGER IF EXISTS stock_movements_typed_quantity_kept ON public.stock_movements;
+CREATE TRIGGER stock_movements_typed_quantity_kept AFTER INSERT ON public.stock_movements
+  REFERENCING NEW TABLE AS written FOR EACH STATEMENT EXECUTE FUNCTION public.stock_movements_typed_quantity_kept();
 
 -- ── Cancelling a note: not while its stock is still on hand ──────────────────────────────────────────────────────
 -- 1021's function, verbatim but for the 'stock_not_reversed' refusal. The rules and locks are described there.

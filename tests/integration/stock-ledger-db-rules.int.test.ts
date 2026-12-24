@@ -235,6 +235,8 @@ describe('a data-only restore', () => {
       await c.query('BEGIN');
       await c.query('SET LOCAL session_replication_role = replica');
       expect(await outcome(c.query(insert, [f.co]))).toBe('ok');
+      const { id } = (await c.query("SELECT id FROM items WHERE company_id = $1 AND code = 'RESTORE-1'", [f.co])).rows[0];
+      expect(await outcome(insertRow(c, { item_id: id, quantity: '10' }))).toBe('ok');
     } finally { await c.query('ROLLBACK'); c.release(); }
     expect(await outcome(pool.query(insert, [f.co]))).toBe('23514:items_current_qty_is_stock');
   });
@@ -246,7 +248,7 @@ describe('a data-only restore', () => {
     expect(roles).toEqual([]);
     const modes = [...await userTriggerModes(pool, 'items'), ...await userTriggerModes(pool, 'stock_movements')];
     const mode = (name: string) => modes.find((m) => m.name === name)?.mode;
-    expect(['items_current_qty_is_stock', 'items_keep_tracking_with_stock', 'stock_movements_item_rows_append_only'].map(mode)).toEqual(['O', 'A', 'A']);
+    expect(['items_current_qty_is_stock', 'stock_movements_typed_quantity_kept', 'items_keep_tracking_with_stock', 'stock_movements_item_rows_append_only'].map(mode)).toEqual(['O', 'O', 'A', 'A']);
   });
 });
 
@@ -257,9 +259,9 @@ describe('turning tracking on', () => {
     try {
       await c.query('BEGIN'); // everything here, the trigger too, is rolled back
       const [free, held] = [await seedStockItem(pool, f, false), await seedStockItem(pool, f, false)];
-      await c.query('UPDATE items SET current_qty = 25 WHERE id = ANY($1)', [[free, held]]);
+      for (const id of [free, held]) await insertRow(c, { item_id: id }); // 5 on an untracked item: only raw SQL writes it
       await turnOn(free);
-      expect(Number((await c.query('SELECT current_qty FROM items WHERE id = $1', [free])).rows[0].current_qty)).toBe(0);
+      expect(Number((await c.query('SELECT current_qty FROM items WHERE id = $1', [free])).rows[0].current_qty)).toBe(5);
       await c.query(`CREATE FUNCTION pg_temp.keep_qty() RETURNS trigger LANGUAGE plpgsql AS 'BEGIN IF NEW.current_qty IS DISTINCT FROM OLD.current_qty THEN RETURN NULL; END IF; RETURN NEW; END'`);
       await c.query('CREATE TRIGGER zz_keep_qty BEFORE UPDATE ON items FOR EACH ROW EXECUTE FUNCTION pg_temp.keep_qty()');
       await expect(turnOn(held)).rejects.toMatchObject({ code: '42501', message: expect.stringContaining('could not be set from its stock movements') });

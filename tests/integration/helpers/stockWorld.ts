@@ -6,6 +6,7 @@ import type { Pool } from 'pg';
 import { prepareStock, writeStock, type StockMovement } from '@/modules/accounting/services/items/stockLedgerService';
 import { openRequest, type BillFixture } from './budgetBillFixture';
 import { seedQtyPo, type QtyPo } from './grnHarness';
+import { withUserTriggersOff } from './triggerModes';
 
 let seq = 0;
 
@@ -13,6 +14,21 @@ export async function seedStockItem(pool: Pool, f: BillFixture, tracked = true, 
   return String((await pool.query(
     `INSERT INTO items (company_id, code, description, inventory_tracked) VALUES ($1, $2::text, $2::text, $3) RETURNING id`, [f.co, code, tracked])).rows[0].id);
 }
+
+/** An item tracked before 1070 whose quantity was typed: the state the migration leaves as it is. */
+export async function trackedTyped(pool: Pool, f: BillFixture, qty = '25'): Promise<string> {
+  const id = await seedStockItem(pool, f);
+  await withUserTriggersOff(pool, 'items', () => pool.query('UPDATE items SET current_qty = $2 WHERE id = $1', [id, qty]));
+  return id;
+}
+/** A row of the old kind, for a product, that also names the item: no movement of the item. */
+export async function productRowNaming(pool: Pool, f: BillFixture, itemId: string, warehouseId: string): Promise<void> {
+  const product = (await pool.query("INSERT INTO products (company_id, code, name) VALUES ($1, $2, 'p') RETURNING id", [f.co, `P-${itemId.slice(0, 8)}`])).rows[0].id;
+  await pool.query("INSERT INTO stock_movements (company_id, product_id, item_id, warehouse_id, movement_type, quantity) VALUES ($1, $2, $3, $4, 'purchase', 2)", [f.co, product, itemId, warehouseId]);
+}
+export const itemState = async (pool: Pool, id: string) =>
+  (await pool.query('SELECT trim_scale(current_qty)::text AS q, inventory_tracked AS t FROM items WHERE id = $1', [id])).rows[0] as { q: string | null; t: boolean };
+export const itemCode = async (pool: Pool, id: string): Promise<string> => String((await pool.query('SELECT code FROM items WHERE id = $1', [id])).rows[0].code);
 
 /** An approved PO with one line per item (null: a line that names no item), `qty` ordered on each. */
 export async function seedItemPo(pool: Pool, f: BillFixture, itemIds: Array<string | null>, qty = 100): Promise<QtyPo> {

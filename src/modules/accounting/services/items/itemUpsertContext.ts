@@ -32,6 +32,8 @@ export interface ExistingItem {
   externalSystem: string | null;
   externalRef: string | null;
   externalDocumentNumber: string | null;
+  /** `current_qty` as a decimal string, '0' for none. On an untracked item it was typed by hand. */
+  quantity: string;
 }
 
 export interface CategoryRef {
@@ -52,6 +54,8 @@ export interface UpsertContext {
   accounts: Map<string, boolean>;
   /** Items with at least one stock movement, which may not become a service or stop being tracked. */
   itemsWithMovements: Set<string>;
+  /** Those with movements of the stock ledger itself (no product): their quantity is the sum of them, never typed. */
+  itemsInLedger: Set<string>;
   /**
    * `purchases:<id>` / `sales:<id>` -> why that account may not be an item's default on that side: the refusal the line
    * guards give (a bill line may not name AP / VAT / bank / header accounts; an invoice or quote line must name an active
@@ -72,7 +76,7 @@ function mapExisting(r: DbRow): ExistingItem {
     vatOnSales: s(r.vat_on_sales), vatOnPurchases: s(r.vat_on_purchases), salesAccountId: s(r.sales_account_id),
     purchasesAccountId: s(r.purchases_account_id), inventoryTracked: r.inventory_tracked === true, isActive: r.is_active !== false,
     notes: s(r.notes), externalSystem: s(r.external_system), externalRef: s(r.external_ref),
-    externalDocumentNumber: s(r.external_document_number),
+    externalDocumentNumber: s(r.external_document_number), quantity: s(r.quantity_text) ?? '0',
   };
 }
 
@@ -97,7 +101,7 @@ export async function loadUpsertContext(
   const refValues = refs.map((r) => r.externalRef as string);
 
   const existing = (await sql`
-    SELECT i.* FROM items i
+    SELECT i.*, trim_scale(COALESCE(i.current_qty, 0))::text AS quantity_text FROM items i
     WHERE i.company_id = ${companyId}::UUID
       AND (i.code = ANY(${codes}::TEXT[]) OR btrim(i.code, ${ITEM_CODE_WHITESPACE}::TEXT) = ANY(${codes}::TEXT[]) OR i.id = ANY(${extraItemIds}::UUID[])
            OR (i.external_system, i.external_ref) IN (SELECT * FROM unnest(${refSystems}::TEXT[], ${refValues}::TEXT[])))
@@ -131,12 +135,16 @@ export async function loadUpsertContext(
 
   const matchedIds = [...byId.keys()];
   const itemsWithMovements = new Set<string>();
+  const itemsInLedger = new Set<string>();
   if (matchedIds.length > 0) {
     const moved = (await sql`
-      SELECT DISTINCT item_id FROM stock_movements
-      WHERE company_id = ${companyId}::UUID AND item_id = ANY(${matchedIds}::UUID[])
+      SELECT item_id, bool_or(product_id IS NULL) AS in_ledger FROM stock_movements
+      WHERE company_id = ${companyId}::UUID AND item_id = ANY(${matchedIds}::UUID[]) GROUP BY item_id
     `) as DbRow[];
-    for (const m of moved) itemsWithMovements.add(String(m.item_id));
+    for (const m of moved) {
+      itemsWithMovements.add(String(m.item_id));
+      if (m.in_ledger === true) itemsInLedger.add(String(m.item_id));
+    }
   }
   // The line guards' own account rules, per default account and side (a purchases default is used on bills and POs, a sales
   // default on invoices and quotes). Only accounts that exist and are active: the plan refuses the rest by its own codes.
@@ -150,5 +158,5 @@ export async function loadUpsertContext(
     const problem = await invoiceLineCodingRefusal(companyId, [{ glAccountId: id, projectId: null }], { lock: false });
     if (problem) accountProblems.set(`sales:${id}`, problem);
   }
-  return { byId, byCode, paddedByCode, byRef, categories, accounts, itemsWithMovements, accountProblems };
+  return { byId, byCode, paddedByCode, byRef, categories, accounts, itemsWithMovements, itemsInLedger, accountProblems };
 }

@@ -11,7 +11,8 @@ import { sql, withSavepoint } from '@/lib/neon';
 import type { DbRow } from '@/lib/neon';
 import { log } from '@/lib/logger';
 import { loadUpsertContext } from './itemUpsertContext';
-import { lockStockItems } from './stockLedgerService';
+import { typedQuantityMessage } from './stockLedgerErrors';
+import { lockStockItems, type LockedItem } from './stockLedgerService';
 import { planItemRows, type ItemPlan, type PlanInputRow, type PlannedItemRow } from './itemUpsertPlan';
 
 /** `dryRun` plans without row locks on the accounts it inspects (a preview must not queue behind, or block, an account merge). */
@@ -62,6 +63,7 @@ async function updateItemRow(companyId: string, p: PlannedItemRow): Promise<void
       external_system = COALESCE(${v.external_system ?? null}, external_system),
       external_ref = COALESCE(${v.external_ref ?? null}, external_ref),
       external_document_number = COALESCE(${v.external_document_number ?? null}, external_document_number),
+      current_qty = COALESCE(${v.current_qty ?? null}::NUMERIC, current_qty),
       updated_at = NOW()
     WHERE id = ${p.itemId}::UUID AND company_id = ${companyId}::UUID
     RETURNING id
@@ -82,10 +84,15 @@ export class ItemWriteConflict extends Error {
   }
 }
 
-function conflictOf(err: unknown, index: number): ItemWriteConflict | null {
+/** `item` is the item as locked: null on a create. The two quantity rules are migration 1070's triggers, met when the item changed since the plan read it. */
+function conflictOf(err: unknown, index: number, item: LockedItem | null): ItemWriteConflict | null {
   const e = err as { code?: string; constraint?: string };
   if (e?.constraint === 'items_keep_tracking_with_stock') {
     return new ItemWriteConflict(index, 'has_stock_movements', 'an item with stock movements stays tracked');
+  }
+  if (e?.constraint === 'items_typed_quantity_kept' && item) return new ItemWriteConflict(index, 'typed_quantity', typedQuantityMessage([item]));
+  if (e?.constraint === 'items_current_qty_is_stock') {
+    return new ItemWriteConflict(index, 'has_stock_movements', 'stock was received while this was running, so there is no typed quantity to clear');
   }
   if (e?.code !== '23505') return null;
   if (e.constraint === 'items_company_external_ref_key') {
@@ -120,7 +127,7 @@ export async function applyItemPlan(companyId: string, planned: PlannedItemRow[]
           ids.set(p.index, p.itemId as string);
         }
       } catch (err) {
-        throw conflictOf(err, p.index) ?? err;
+        throw conflictOf(err, p.index, locked[updates.indexOf(p)] ?? null) ?? err;
       }
     }
   });

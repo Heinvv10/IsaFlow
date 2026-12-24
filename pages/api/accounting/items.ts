@@ -174,7 +174,12 @@ async function handler(req: CompanyAuthedRequest, res: NextApiResponse) {
     if (body.opening_qty !== undefined) input.opening_qty = Number(body.opening_qty);
     if (body.opening_cost !== undefined) input.opening_cost = Number(body.opening_cost);
     if (body.opening_date !== undefined) input.opening_date = String(body.opening_date);
-    if (body.current_qty !== undefined) input.current_qty = Number(body.current_qty);
+    if (body.current_qty !== undefined) {
+      // Number() reads null, '', false and [] as 0, which would clear the quantity without anyone asking.
+      const qty = typeof body.current_qty === 'number' || (typeof body.current_qty === 'string' && body.current_qty.trim()) ? Number(body.current_qty) : NaN;
+      if (!Number.isFinite(qty)) return apiResponse.validationError(res, { current_qty: 'The quantity must be a number; omit current_qty to keep it' });
+      input.current_qty = qty;
+    }
     if (body.notes !== undefined) input.notes = String(body.notes);
     if (body.image_url !== undefined) input.image_url = String(body.image_url);
 
