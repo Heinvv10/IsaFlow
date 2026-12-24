@@ -141,7 +141,6 @@ describeIfDb('party_ledger_check', () => {
       ['B2', 'document_not_linked_to_journal', 500],
       ['B3', 'posted_to_non_control_account', 300],
       ['B4', 'journal_amount_differs', 200],
-      ['B5', 'reversed_journal_live_document', 700],
       ['B6', 'excluded_document_has_live_journal', -400],
       ['B7', 'journal_dated_after_as_at', 250],
       ['B8', 'journal_not_posted', 200],
@@ -154,6 +153,13 @@ describeIfDb('party_ledger_check', () => {
       expect({ n, cls: f?.class, amount: f?.amount }).toEqual({ n, cls, amount });
     }
     for (const n of ['B1', 'P0', 'C1', 'B9']) expect(statementFlag(doc(sup, n))).toBeUndefined();
+    // B5 is active and its journal was reversed: off the balance, and still named with its amount.
+    expect(statementFlag(doc(sup, 'B5'))).toBeUndefined();
+    expect(doc(sup, 'B5').statement).toMatchObject({ onStatement: false, excludedReason: 'journal_reversed' });
+    expect(doc(sup, 'B5').flags).toContainEqual(expect.objectContaining({
+      class: 'reversed_journal_live_document', bridge: 'document_status', amount: 700,
+      detail: `Bill ${TAG}B5 is active but its journal was reversed.`,
+    }));
     expect(statementFlag(doc(sup, 'B3'))?.postedTo?.map((a) => a.code)).toEqual(['2999']);
     expect(doc(sup, 'B6').statement).toMatchObject({ onStatement: false, excludedReason: 'invoice_cancelled' });
   });
@@ -166,16 +172,18 @@ describeIfDb('party_ledger_check', () => {
   });
 
   it('supplier: statement, aged and GL tie through the named classes', () => {
-    // statement = bills 4770 - payments 700 - credits 250 = 3820; GL = 1000-400+600+400+900-150 = 2350
+    // statement = bills 4070 (B5 is out: its journal was reversed) - payments 700 - credits 250 = 3120;
+    // GL = 1000-400+600+400+900-150 = 2350
     expect(sup.totals).toMatchObject({
-      statementBalance: 3820, glControlNet: 2350, statementMinusGl: 1470,
-      classifiedDifference: 1350, unexplainedResidual: 120,
+      statementBalance: 3120, glControlNet: 2350, statementMinusGl: 770,
+      classifiedDifference: 650, unexplainedResidual: 120,
     });
-    // aged = 600+500+300+800+700+250+200+120 = 3470; bridge: cash 300 + credit 250 - 900 unallocated = -350
+    // aged = 600+500+300+800+700+250+200+120 = 3470; bridge: cash 300 + credit 250 - 900 unallocated = -350,
+    // and 700 for B5, which the aged report still reads from the bill's own record.
     expect(sup.totals.agedNet).toBe(3470);
-    expect(sup.totals.agedMinusStatement).toBe(-350);
+    expect(sup.totals.agedMinusStatement).toBe(350);
     expect(sup.totals.agedBridge).toEqual({
-      unappliedCash: 300, unappliedCredit: 250, writeOffs: 0, amountPaidWithoutAllocation: -900, unexplained: 0,
+      unappliedCash: 300, unappliedCredit: 250, writeOffs: 0, amountPaidWithoutAllocation: -900, unexplained: 700,
     });
     expect(sup.invariants.filter((i) => !i.holds)).toEqual([]);
     expect(sup.controlAccounts.map((a) => a.accountCode)).toEqual(['2110']);
@@ -236,7 +244,7 @@ describeIfDb('party_ledger_check', () => {
     const base = { party_type: 'supplier', party_id: supplier, as_at: AS_AT };
     const summary = await call({ ...base, detail: 'summary' });
     expect(summary.rows).toEqual([]);
-    expect(summary.totals.statementBalance).toBe(3820);
+    expect(summary.totals.statementBalance).toBe(3120);
     expect(JSON.stringify(summary).length).toBeLessThan(6000);
 
     const flagged = sup.documents.filter((d) => d.flags.length > 0).map((d) => d.id);

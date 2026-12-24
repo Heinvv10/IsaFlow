@@ -64,7 +64,7 @@ const KINDS = [
     make: async () => { const p = await payment('2026-01-20', 500, null, 'processed'); return { journal: () => journalOf('supplier_payments', p), undo: () => inTx(() => voidSupplierPayment(COMPANY, p, USER)) }; } },
   { kind: 'a payment batch', named: -400, type: 'payment', on: '2026-01-25', counted: 750, allFive: false,
     make: async (b: string) => { const batch = await batchPayment('2026-01-25', 400, b); return { journal: () => journalOf('supplier_payment_batches', batch), undo: () => inTx(() => reverseBatch(COMPANY, batch, USER)) }; } },
-  { kind: 'a credit note', named: -115, type: 'credit_note', on: '2026-01-21', counted: 1035, allFive: false,
+  { kind: 'a credit note', named: -115, type: 'debit_note', on: '2026-01-21', counted: 1035, allFive: false,
     make: async () => { const c = await credit('2026-01-21', 100, undefined, true); return { journal: () => journalOf('credit_notes', c), undo: () => inTx(() => cancelCreditNote(COMPANY, c, USER, 'entered twice')) }; } },
   { kind: 'a bill', named: 115, type: 'invoice', on: '2026-01-15', counted: 1265, allFive: false,
     make: async () => { const g = await bill('G', '2026-01-15', 100); return { journal: () => journalOf('supplier_invoices', g), undo: () => inTx(() => softDelete(COMPANY, 'supplier_invoice', g, USER, { allowReversal: true })) }; } },
