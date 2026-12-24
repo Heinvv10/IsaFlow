@@ -7,6 +7,7 @@ import { sql } from '@/lib/neon';
 import type { DbRow, TxSql } from '@/lib/neon';
 import { fmtDate } from '@/lib/fmtDate';
 import { notInForce, periodBasicOf, type PeriodBasic } from './payrollBasicSalary';
+import { isBasicSalary } from './payrollBasicStandIn';
 import { getEmployeeComponents } from './payrollComponentService';
 import { publicHolidaysBetween, type HolidayWork } from './payrollHolidayPay';
 import { bceaThresholdAt, exactHourlyRate, PERIODS_A_YEAR, regularAnnualEarnings } from './payrollRunInputUnits';
@@ -63,7 +64,8 @@ export async function holidayRows(db: TxSql, companyId: string, period: RunPerio
   `) as DbRow[];
 }
 
-export type HolidayRate = { rate: number } | { problem: string };
+/** `standIn`: the name of the earning priced on as the salary, where it is not called "Basic Salary". */
+export type HolidayRate = { rate: number; standIn?: string } | { problem: string };
 
 /** The ordinary hourly rate of a salary on one day of the period (payrollBasicSalary), unrounded. */
 function holidayRateFrom(employee: PayrollEmployee, basic: PeriodBasic, date: string): HolidayRate {
@@ -71,7 +73,8 @@ function holidayRateFrom(employee: PayrollEmployee, basic: PeriodBasic, date: st
   const held = basic.stretches.find((s) => s.from <= date && date <= s.to);
   if (!held || held.cents == null) return { problem: notInForce(basic.name, date) };
   const rate = exactHourlyRate(employee, held.cents / 100);
-  return rate == null ? { problem: 'set the employee\'s hours a week and a Basic Salary amount on the employee page.' } : { rate };
+  if (rate == null) return { problem: 'set the employee\'s hours a week and a Basic Salary amount on the employee page.' };
+  return isBasicSalary(basic.name) ? { rate } : { rate, standIn: basic.name };
 }
 
 /** `problem` says why no rate can be told for that day. */

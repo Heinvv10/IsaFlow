@@ -48,6 +48,8 @@ const recalculate = async () => expect((await fx.recalculate(dec)).statusCode).t
 const lineErrors = async () => ((await fx.line(dec)).validation_results as Array<{ code: string; message: string }>)
   .filter((v) => v.code === 'OVERTIME_SPLIT_NEEDED').map((v) => v.message).join(' ');
 const approval = () => runLinesRefusal(state.coA, dec);
+const earningWarnings = async () => ((await fx.line(dec)).validation_results as Array<{ code: string; severity: string; message: string }>)
+  .filter((v) => v.code === 'OVERTIME_SALARY_EARNING').map((v) => `${v.severity}: ${v.message}`);
 
 beforeAll(fx.setUp);
 beforeEach(async () => {
@@ -64,6 +66,7 @@ describe('the basic salary of overtime', () => {
     expect(await stored()).toEqual([{ amount: 1538.4, quantity: 10, overtime_split: null }]);
     await recalculate();
     expect(await lineErrors()).toBe('');
+    expect(await earningWarnings()).toEqual([]);
     expect(await approval()).toBeNull();
   });
 
@@ -153,6 +156,7 @@ describe('the basic salary of overtime', () => {
     expect((await overtime(10)).statusCode).toBe(200);
     await recalculate();
     expect(await stored()).toMatchObject([{ amount: 1538.4, overtime_split: null }]);
+    expect(await earningWarnings()).toEqual([expect.stringContaining(`warning: Overtime is priced on "${name}" as the basic salary`)]);
     expect(await approval()).toBeNull();
   });
 
@@ -166,16 +170,30 @@ describe('the basic salary of overtime', () => {
     expect(await approval()).toBeNull();
   });
 
-  it('two salary earnings with no "Basic Salary", one ending inside the month: blocked until one is named, then split', async () => {
+  it('a salary that ended before the month is not replaced by the allowance left in it: refused, and a stored total blocks', async () => {
+    expect((await overtime(10)).statusCode).toBe(200);
+    await basic(`effective_to = '2026-11-30'`);
+    await earning('Shift allowance', 1950);
+    await recalculate();
+    expect(await lineErrors()).toMatch(/Shift allowance is not taken as the salary/);
+    expect((await approval())?.code).toBe('overtime_split_needed');
+    refusedWith(await overtime(12, undefined, 10), 400, /Shift allowance is not taken as the salary/);
+    expect(await stored()).toMatchObject([{ amount: 1538.4, quantity: 10 }]);
+  });
+
+  it('two salary earnings with no "Basic Salary", one ending inside the month: blocked until the salary is under it, then split', async () => {
     expect((await overtime(10)).statusCode).toBe(200);
     const name = (to: string) => pool.query(`UPDATE payroll_components SET name = $3 WHERE company_id = $1 AND name = $2`, [state.coA, 'Basic Salary', to]);
     await name('Salary');
     await basic(`effective_to = '2026-12-15'`);
     await earning('Shift allowance', 1950);
     await recalculate();
-    expect(await lineErrors()).toMatch(/Call one of them "Basic Salary"/);
+    expect(await lineErrors()).toMatch(/Put the salary under an earning called "Basic Salary"/);
     expect((await approval())?.code).toBe('overtime_split_needed');
-    await pool.query(`UPDATE payroll_components SET name = 'Basic Salary' WHERE company_id = $1 AND name = 'Salary'`, [state.coA]);
+    // An earning cannot be renamed: the present one ends before the period, and the salary is added under "Basic Salary".
+    await pool.query(`UPDATE payroll_employee_components pec SET effective_to = '2026-11-30' FROM payroll_components c
+      WHERE c.id = pec.component_id AND c.name = 'Salary' AND pec.employee_id = $1`, [state.employee]);
+    await earning('Basic Salary', 20000, '2026-12-01', '2026-12-15');
     expect((await overtime(10, [part('01', '15', 20000, 10)], 10)).statusCode).toBe(200);
     expect(await lineErrors()).toBe('');
     expect(await approval()).toBeNull();

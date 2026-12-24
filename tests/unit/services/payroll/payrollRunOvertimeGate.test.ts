@@ -9,6 +9,7 @@ const db = vi.hoisted(() => ({
   salary: [] as Array<{ id: string; name: string; from: string; to: string | null; amount: number; code?: string }>,
   rows: [] as Array<Record<string, unknown>>,
   paid: [] as string[],
+  flagged: false,
 }));
 
 vi.mock('@/lib/neon', () => ({
@@ -16,7 +17,7 @@ vi.mock('@/lib/neon', () => ({
   sql: vi.fn(async (strings: TemplateStringsArray) => {
     const text = strings.join('?');
     if (text.includes('FROM payroll_run_headers')) return [{ period_year: 2026, period_month: 12, pay_frequency: 'monthly', run_kind: 'regular' }];
-    if (text.includes('FROM payroll_run_lines')) return [{ employee_id: 'e1' }];
+    if (text.includes('FROM payroll_run_lines')) return [{ employee_id: 'e1', employee_number: 'E1', flagged: db.flagged }];
     if (text.includes('pc.sars_source_code')) {
       return db.salary.map((r) => ({ id: r.id, name: r.name, sarsSourceCode: r.code ?? '3601', componentType: 'earning', effectiveFrom: r.from, effectiveTo: r.to }));
     }
@@ -53,6 +54,7 @@ beforeEach(() => {
   db.salary = [salary('Basic Salary')];
   db.rows = [row()];
   db.paid = ['ot1'];
+  db.flagged = false;
 });
 
 describe('overtime rows off the run\'s own dates', () => {
@@ -79,6 +81,13 @@ describe('overtime rows off the run\'s own dates', () => {
   });
 });
 
+describe('a line calculated with the error', () => {
+  it('is refused until it is calculated again, also once the row itself is in order', async () => {
+    db.flagged = true;
+    expect(await refusal()).toMatch(/^E1: the pay line was calculated while their overtime could not be paid: recalculate this run\.$/);
+  });
+});
+
 describe('blocks only where there is no basic to price on', () => {
   it.each(['Salary', 'Monthly pay'])('the only salary earning, named "%s", is paid as before', async (name) => {
     db.salary = [salary(name)];
@@ -101,10 +110,10 @@ describe('blocks only where there is no basic to price on', () => {
 
   it('two salary earnings, neither named, one of them ending inside the month: refused, naming the way out', async () => {
     db.salary = unnamed();
-    expect(await refusal()).toMatch(/name exactly one of this employee's 3601 earnings.*Call one of them "Basic Salary".*split the hours/);
+    expect(await refusal()).toMatch(/more than one 3601 earning.*Put the salary under an earning called "Basic Salary".*split the hours/);
   });
 
-  it('that way out works: naming the salary asks for its parts, and the split clears the block', async () => {
+  it('that way out works: the salary under "Basic Salary" asks for its parts, and the split clears the block', async () => {
     db.salary = unnamed();
     db.salary = name('Salary');
     expect(await refusal()).toMatch(/is one total, but the basic salary starts, ends or changes/);
@@ -112,9 +121,9 @@ describe('blocks only where there is no basic to price on', () => {
     expect(await refusal()).toBeNull();
   });
 
-  it('that way out works: where the salary ran the whole month, naming it is all it takes', async () => {
+  it('that way out works: where the salary ran the whole month, "Basic Salary" is all it takes', async () => {
     db.salary = [salary('Salary'), salary('Allowance', 1950, '2020-01-01', '2026-12-15')];
-    expect(await refusal()).toMatch(/Call one of them "Basic Salary"/);
+    expect(await refusal()).toMatch(/Put the salary under an earning called "Basic Salary"/);
     db.salary = name('Salary');
     expect(await refusal()).toBeNull();
   });

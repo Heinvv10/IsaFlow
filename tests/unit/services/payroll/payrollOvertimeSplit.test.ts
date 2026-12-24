@@ -178,6 +178,16 @@ describe('a day of an earlier month paid on this run', () => {
       .rejects.toThrow(/Overtime for Thandi Mokoena on 02 .*cannot be priced: Basic Salary is not in force on 02 /);
   });
 
+  it('names the earning an earlier day was priced on where it is not "Basic Salary"', async () => {
+    const wage: Row = { id: 'wage', name: 'Wage', from: '2020-01-01', to: '2026-12-31', amount: 20000 };
+    salary([wage, basic('2027-01-01', null)]);
+    const read = (r: Row) => async () => [{ id: r.id, name: r.name, sarsSourceCode: '3601', componentType: 'earning', effectiveFrom: r.from, effectiveTo: r.to }];
+    // The reads in order: January's rows, December's rows, then what December's stand-in check finds.
+    sqlMock.mockImplementationOnce(read(basic('2027-01-01', null))).mockImplementationOnce(read(wage)).mockImplementationOnce(read(wage));
+    const basis = await overtimeBasisOf('c1', person(), january, ['2026-12-30']);
+    expect(basis).toMatchObject({ split: true, standIn: 'Wage', stretches: [{ basic: 20000, earlier: true }, { basic: 20000 }] });
+  });
+
   it('no basic on the day itself is refused with the usual text', async () => {
     salary([basic('2027-01-01', null)]);
     await expect(pay(2, { '2026-12-30': 200 })).rejects.toThrow(/on 30 .*cannot be priced: Basic Salary is not in force on 30 /);

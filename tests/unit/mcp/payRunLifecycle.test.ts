@@ -44,6 +44,11 @@ vi.mock('@/modules/accounting/services/payroll/payrollRunService', () => ({
   calculatePayrollRun: vi.fn(),
   getPayrollRun: vi.fn(),
 }));
+const lines = vi.hoisted(() => ({ value: [] as Array<Record<string, unknown>> }));
+vi.mock('@/modules/accounting/services/payroll/payrollRunLineRows', async (orig) => ({
+  ...(await orig<typeof import('@/modules/accounting/services/payroll/payrollRunLineRows')>()),
+  getPayrollRunLines: vi.fn(async () => lines.value),
+}));
 // Round 5: "journal in force" is read from the ledger; here it simply says yes unless a test says otherwise.
 vi.mock('@/modules/accounting/services/payroll/payrollJournalChain', () => ({ payrollJournalInForce: vi.fn(async () => true) }));
 vi.mock('@/modules/accounting/services/payroll/payrollApprovalService', () => ({
@@ -150,6 +155,22 @@ describe('calculate_pay_run', () => {
     expect(out.total_gross).toBe(250000);
     expect(out.total_paye).toBe(45000);
     expect(calculatePayrollRun).toHaveBeenCalledWith(RUN, COMPANY, ctx().userId);
+  });
+
+  it('returns every line\'s errors and warnings, naming the employee: over MCP nobody sees the run page', async () => {
+    lines.value = [
+      { employeeNumber: 'E1', employeeName: 'Thandi Mokoena', validationResults: [
+        { code: 'HOLIDAY_SALARY_EARNING', severity: 'warning', message: 'priced on "Monthly pay"' },
+        { code: 'OVERTIME_SPLIT_NEEDED', severity: 'error', message: 'enter the hours again' },
+      ] },
+      { employeeNumber: 'E2', employeeName: 'Sam Dube', validationResults: [] },
+    ];
+    const out = parseOk(await calculatePayRunTool.handler({ run_id: RUN, ...KEY }, ctx()));
+    lines.value = [];
+    expect(out.line_warnings).toEqual([
+      { employee_number: 'E1', employee_name: 'Thandi Mokoena', severity: 'warning', code: 'HOLIDAY_SALARY_EARNING', message: 'priced on "Monthly pay"' },
+      { employee_number: 'E1', employee_name: 'Thandi Mokoena', severity: 'error', code: 'OVERTIME_SPLIT_NEEDED', message: 'enter the hours again' },
+    ]);
   });
 
   it('gives no ETI table warning: the April 2025 table is law (Act 3 of 2026 s7, GG 54446; ET)', async () => {
