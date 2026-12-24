@@ -2,7 +2,7 @@
  * An item merge against a receipt on a purchase order that came to name the duplicate AFTER the merge took its first lock (Phase C1;
  * itemStockGuards.assertItemMergeKeepsStock), real PostgreSQL, through the two routes. The two can deadlock: PostgreSQL ends one of them.
  * That is accepted, so what is held here is the outcome: exactly one side fails, with a retryable 503, it has written nothing, and the
- * other is whole; sent again, the loser gets a plain answer. The control has the PO there before the merge: no deadlock, both succeed.
+ * other is whole; sent again, the loser gets a plain answer. Each side is made to lose in turn. The control has the PO there before the merge: no deadlock, both succeed.
  * Fixture route: isaflow_schema_fixture (assertDisposable). Never skips.
  */
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -35,7 +35,11 @@ async function bothWaiting(pid: number) {
   throw new Error('the merge and the receipt never waited at the same time');
 }
 
-async function race(late: boolean) {
+/**
+ * `late`: the PO is created once the merge waits. `mergeLoses`: PostgreSQL looks for a deadlock once a wait, `deadlock_timeout` after it
+ * began, and ends the backend that finds one. So the receipt's look is let pass before the deadlock exists, and the merge's finds it.
+ */
+async function race(late: boolean, mergeLoses = false) {
   const [keep, dup] = [await seedStockItem(pool, f), await seedStockItem(pool, f)];
   const blank = await seedItemPo(pool, f, [null]);
   let po = late ? null : await seedItemPo(pool, f, [dup], 10);
@@ -50,6 +54,7 @@ async function race(late: boolean) {
     po ??= await seedItemPo(pool, f, [dup], 10); // after the merge locked the lines it could see
     const receiving = receive();
     await bothWaiting(doc.pid);
+    if (mergeLoses) await pool.query("SELECT pg_sleep(extract(epoch FROM current_setting('deadlock_timeout')::interval) + 0.5)");
     await doc.commit();
     const [m, r] = await Promise.all([merging, receiving]);
     return { keep, dup, po, m, r, merge, receive };
@@ -73,13 +78,14 @@ describe('an item merge and a receipt of the duplicate', () => {
     expect(await books(x)).toEqual({ names: 'keep', deleted: true, notes: 1, received: [2], keep: TWO, dup: NONE });
   }, 40_000);
 
-  it('the PO came after the merge\'s first lock: one side answers a retryable 503 and has written nothing; the other is whole', async () => {
-    const x = await race(true);
+  it.each(['receipt', 'merge'] as const)('the PO came after the merge\'s first lock, and the %s loses: a retryable 503 with nothing written; the other is whole', async (loser) => {
+    const x = await race(true, loser === 'merge');
     const failed = [x.m, x.r].filter((a) => a.statusCode >= 300);
     expect(failed.map((a) => a.statusCode), JSON.stringify([x.m, x.r])).toEqual([503]);
     expect(JSON.stringify(failed[0]!.body)).toMatch(/ROW_LOCK_TIMEOUT.*|retry in a moment/);
     expect(JSON.stringify(failed[0]!.body)).not.toMatch(/deadlock/i);
-    if (x.m.statusCode === 200) {
+    expect(failed[0] === x.m ? 'merge' : 'receipt').toBe(loser);
+    if (loser === 'receipt') {
       expect(await books(x)).toEqual({ names: 'keep', deleted: true, notes: 0, received: [0], keep: NONE, dup: NONE });
       expect((await x.receive()).statusCode).toBe(201);
       expect(await books(x)).toEqual({ names: 'keep', deleted: true, notes: 1, received: [2], keep: TWO, dup: NONE });

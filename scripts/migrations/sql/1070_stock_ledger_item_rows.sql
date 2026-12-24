@@ -107,9 +107,10 @@
 --   not 'closed': cancel the note and receive the goods again (a note on a live bill needs the bill cancelled first).
 --   'closed': do NOT cancel the note. The cancel works, but a closed PO receives nothing and nothing reopens one closed by hand, so the
 --   receipt would be lost. No tool or screen repairs it. Write the movements the old release left out, as postgres, one note at a time;
---   the note, its bill and the PO stay as they are, and a later cancel of the note reverses the movements. It writes to live stock, so it
---   needs the approval any production write needs. It stops with nothing written on a note that needs no repair, a PO that is not closed, a
---   company with no active default warehouse, or an item with a typed quantity (clear that first):
+--   the note, its bill and the PO stay as they are, and a later cancel of the note reverses the movements. It stops with nothing written on
+--   a note that needs no repair, a PO that is not closed, a company with no active default warehouse, or an item with a typed quantity
+--   (clear that first).
+--   THIS WRITES LIVE STOCK: get approval first, take a backup, and run the find query above before and after it.
 --     DO $$ DECLARE note uuid := '<note_id>'; written int; BEGIN
 --       PERFORM 1 FROM purchase_orders WHERE id = (SELECT purchase_order_id FROM goods_received_notes WHERE id = note) FOR UPDATE;
 --       PERFORM 1 FROM items WHERE id IN (SELECT pi.item_id FROM grn_items gi JOIN po_items pi ON pi.id = gi.po_item_id WHERE gi.grn_id = note)
