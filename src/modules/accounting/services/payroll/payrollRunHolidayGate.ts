@@ -11,7 +11,7 @@ import { fmtDate } from '@/lib/fmtDate';
 import { formatMoney } from '@/lib/money/formatMoney';
 import { formatDisplayDate } from '@/utils/dateFormat';
 import { getPayrollEmployee } from './payrollEmployeeService';
-import { HOLIDAY_TERMS_CHANGED } from './payrollHolidayLine';
+import { HOLIDAY_TERMS_CHANGED, salaryEarningWarning } from './payrollHolidayLine';
 import { salariedHolidayPay } from './payrollHolidayPay';
 import type { PayrollJournalNote } from './payrollJournalBuilder';
 import { holidayRateOn } from './payrollRunHolidayRead';
@@ -25,9 +25,14 @@ export interface HolidayRowCheck {
   cents: number;
   /** Why the row cannot be paid as stored; null when today's data gives exactly its amount. */
   message: string | null;
+  /** The earning the day is priced on as the salary, where it is not called "Basic Salary". */
+  standIn: string | null;
 }
 
-async function problemOf(companyId: string, period: RunPeriod, employee: PayrollEmployee, row: DbRow): Promise<string | null> {
+async function judge(
+  companyId: string, period: RunPeriod, employee: PayrollEmployee, row: DbRow,
+): Promise<{ message: string | null; standIn: string | null }> {
+  const said = (message: string | null, standIn: string | null = null) => ({ message, standIn });
   const date = fmtDate(row.holiday_date as Date | string);
   const flags = [['Taxable', row.is_taxable], ['UIF', row.is_uif_applicable], ['SDL', row.is_sdl_applicable]];
   const off = flags.filter(([, on]) => on !== true).map(([name]) => name);
@@ -40,19 +45,20 @@ async function problemOf(companyId: string, period: RunPeriod, employee: Payroll
   ].filter(Boolean);
   const day = `Public holiday work on ${formatDisplayDate(date)}`;
   if (why.length > 0) {
-    return `${day} no longer fits: ${why.join('; ')}. Remove it under Public holiday work on the pay run, or correct what changed, then recalculate.`;
+    return said(`${day} no longer fits: ${why.join('; ')}. Remove it under Public holiday work on the pay run, or correct what changed, then recalculate.`);
   }
   const dayHours = Number(employee.hoursPerDay ?? 0);
   const unpriced = `Public holiday work for ${employee.firstName} ${employee.lastName} on ${formatDisplayDate(date)} cannot be priced now:`;
-  if (!(dayHours > 0)) return `${unpriced} set the employee's hours a day on the employee page, then recalculate.`;
+  if (!(dayHours > 0)) return said(`${unpriced} set the employee's hours a day on the employee page, then recalculate.`);
   const priced = await holidayRateOn(companyId, employee, period, date);
-  if (!('rate' in priced)) return `${unpriced} ${priced.problem} Then recalculate, or remove the entry.`;
+  if (!('rate' in priced)) return said(`${unpriced} ${priced.problem} Then recalculate, or remove the entry.`);
+  const standIn = priced.standIn ?? null;
   const now = salariedHolidayPay({ hoursWorked: Number(row.holiday_hours_worked), dayHours, ordinaryDay: row.holiday_ordinary_day === true }, priced.rate).amountCents;
   const held = Math.round(Number(row.amount) * 100);
-  if (now === held && dayHours === Number(row.holiday_day_hours)) return null;
+  if (now === held && dayHours === Number(row.holiday_day_hours)) return said(null, standIn);
   // "Update" rewrites the row in place. Remove-then-record is refused once a weekly run of the month is approved.
-  return `${day} was captured at ${formatMoney(held / 100)} and today's figures give ${formatMoney(now / 100)}: under Public holiday work on `
-    + 'the pay run, choose this employee and date and press "Update holiday work", then recalculate.';
+  return said(`${day} was captured at ${formatMoney(held / 100)} and today's figures give ${formatMoney(now / 100)}: under Public holiday work on `
+    + 'the pay run, choose this employee and date and press "Update holiday work", then recalculate.', standIn);
 }
 
 /**
@@ -79,16 +85,21 @@ export async function holidayRowChecks(companyId: string, period: RunPeriod, mon
     const employee = (await getPayrollEmployee(employeeId, companyId))!;
     out.push({
       employeeId, employeeNumber: String(row.employee_number), date: fmtDate(row.holiday_date as Date | string),
-      cents: Math.round(Number(row.amount) * 100), message: await problemOf(companyId, period, employee, row),
+      cents: Math.round(Number(row.amount) * 100), ...await judge(companyId, period, employee, row),
     });
   }
   return out;
 }
 
-/** One employee's blocking line errors. Never paid silently, never dropped silently: the line cannot be approved. */
+/**
+ * One employee's line results: the blocking errors (never paid silently, never dropped silently: the line cannot be approved)
+ * and a warning for each earning priced on as the salary that is not called "Basic Salary".
+ */
 export function holidayResults(checks: HolidayRowCheck[], employeeId: string): ValidationResult[] {
-  return checks.flatMap((c): ValidationResult[] => (c.employeeId === employeeId && c.message
-    ? [{ code: HOLIDAY_TERMS_CHANGED, severity: 'error', message: c.message }] : []));
+  const own = checks.filter((c) => c.employeeId === employeeId);
+  const errors = own.flatMap((c): ValidationResult[] => (c.message ? [{ code: HOLIDAY_TERMS_CHANGED, severity: 'error', message: c.message }] : []));
+  const earnings = [...new Set(own.flatMap((c) => (c.standIn ? [c.standIn] : [])))];
+  return [...errors, ...earnings.map((name) => salaryEarningWarning(own.filter((c) => c.standIn === name).map((c) => c.date), name))];
 }
 
 export async function holidayRefusal(companyId: string, runId: string): Promise<PayrollJournalNote | null> {

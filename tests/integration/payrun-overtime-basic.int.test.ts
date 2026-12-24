@@ -48,6 +48,8 @@ const recalculate = async () => expect((await fx.recalculate(dec)).statusCode).t
 const lineErrors = async () => ((await fx.line(dec)).validation_results as Array<{ code: string; message: string }>)
   .filter((v) => v.code === 'OVERTIME_SPLIT_NEEDED').map((v) => v.message).join(' ');
 const approval = () => runLinesRefusal(state.coA, dec);
+const earningWarnings = async () => ((await fx.line(dec)).validation_results as Array<{ code: string; severity: string; message: string }>)
+  .filter((v) => v.code === 'OVERTIME_SALARY_EARNING').map((v) => `${v.severity}: ${v.message}`);
 
 beforeAll(fx.setUp);
 beforeEach(async () => {
@@ -64,6 +66,7 @@ describe('the basic salary of overtime', () => {
     expect(await stored()).toEqual([{ amount: 1538.4, quantity: 10, overtime_split: null }]);
     await recalculate();
     expect(await lineErrors()).toBe('');
+    expect(await earningWarnings()).toEqual([]);
     expect(await approval()).toBeNull();
   });
 
@@ -153,6 +156,7 @@ describe('the basic salary of overtime', () => {
     expect((await overtime(10)).statusCode).toBe(200);
     await recalculate();
     expect(await stored()).toMatchObject([{ amount: 1538.4, overtime_split: null }]);
+    expect(await earningWarnings()).toEqual([expect.stringContaining(`warning: Overtime is priced on "${name}" as the basic salary`)]);
     expect(await approval()).toBeNull();
   });
 

@@ -1,6 +1,7 @@
 /**
  * A pay line's public holiday rows (payrollHolidayPay): how they are named on the line and payslip and the warnings about
- * them (none refuses anything). HOLIDAY_TERMS_CHANGED, the blocking error, is raised by payrollRunHolidayGate.
+ * them (none refuses anything). HOLIDAY_TERMS_CHANGED, the blocking error, and HOLIDAY_SALARY_EARNING are raised by
+ * payrollRunHolidayGate.
  */
 import { formatMoney } from '@/lib/money/formatMoney';
 import { formatDisplayDate } from '@/utils/dateFormat';
@@ -13,7 +14,22 @@ export const DOUBLE_TIME_IN_HOLIDAY_PERIOD = 'DOUBLE_TIME_IN_HOLIDAY_PERIOD';
 export const HOLIDAY_TERMS_CHANGED = 'HOLIDAY_TERMS_CHANGED';
 /** The blocking error of payrollRunOvertimeGate. */
 export const OVERTIME_SPLIT_NEEDED = 'OVERTIME_SPLIT_NEEDED';
+export const OVERTIME_SALARY_EARNING = 'OVERTIME_SALARY_EARNING';
 export const HOLIDAY_ON_SUNDAY = 'HOLIDAY_ON_SUNDAY';
+export const HOLIDAY_SALARY_EARNING = 'HOLIDAY_SALARY_EARNING';
+
+/** Names alone cannot tell a salary from another 3601 earning, so the one priced on is said where it is not "Basic Salary". */
+export function salaryEarningWarning(dates: string[], earning: string): ValidationResult {
+  return { code: HOLIDAY_SALARY_EARNING, severity: 'warning',
+    message: `Public holiday work on ${dates.map((d) => formatDisplayDate(d)).join(', ')} is priced on "${earning}" as the basic salary, which is `
+      + 'not called "Basic Salary". Check that it is the salary; if it is not, put the salary under "Basic Salary" and update the holiday work.' };
+}
+
+export function overtimeEarningWarning(earning: string): ValidationResult {
+  return { code: OVERTIME_SALARY_EARNING, severity: 'warning',
+    message: `Overtime is priced on "${earning}" as the basic salary, which is not called "Basic Salary". Check that it is the salary; `
+      + 'if it is not, put the salary under "Basic Salary" and enter the hours again.' };
+}
 
 export function labelHolidayRows(components: EmployeeComponent[]): EmployeeComponent[] {
   return components.map((c) => (c.holiday

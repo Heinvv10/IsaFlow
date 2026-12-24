@@ -5,16 +5,20 @@
  */
 import { fmtDate } from '@/lib/fmtDate';
 import { notInForce, periodBasicOf } from './payrollBasicSalary';
+import { isBasicSalary } from './payrollBasicStandIn';
 import { overtimeAmountCents, overtimeHourlyRate } from './payrollRunInputUnits';
 import { monthBounds, type RunPeriod } from './payrollRunPeriodInputsRead';
 import type { PayrollEmployee } from './payrollTypes';
 
 /** One stretch of the period: `basic` (rands) null when the salary is not in force, so nothing worked in it can be priced. */
 export interface OvertimeStretch { from: string; to: string; basic: number | null; hourlyRate: number | null }
-/** `blocks`: a stored figure cannot be trusted either. `wayOut`: what payroll does when it is not just a missing basic. */
+/**
+ * `blocks`: a stored figure cannot be trusted either. `wayOut`: what payroll does when it is not just a missing basic.
+ * `standIn`: the name of the earning priced on as the salary, where it is not called "Basic Salary".
+ */
 export type OvertimeBasis =
-  | { split: false; rate: number | null; problem: string | null; blocks: boolean; wayOut?: string }
-  | { split: true; stretches: OvertimeStretch[] };
+  | { split: false; rate: number | null; problem: string | null; blocks: boolean; wayOut?: string; standIn?: string }
+  | { split: true; stretches: OvertimeStretch[]; standIn?: string };
 
 /** What the row keeps of each priced stretch. */
 export interface SplitHours { from: string; to: string; basic: number; hours: number }
@@ -50,7 +54,8 @@ export async function overtimeBasisOf(companyId: string, employee: PayrollEmploy
     const none = stretches.find((s) => s.basic == null);
     return one(null, none ? notInForce(basic.name, none.from) : null);
   }
-  return stretches.length === 1 ? one(stretches[0]!.hourlyRate) : { split: true, stretches };
+  const named = isBasicSalary(basic.name) ? {} : { standIn: basic.name };
+  return stretches.length === 1 ? { ...one(stretches[0]!.hourlyRate), ...named } : { split: true, stretches, ...named };
 }
 
 export const pricedStretches = (stretches: OvertimeStretch[]) =>

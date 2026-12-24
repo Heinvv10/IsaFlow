@@ -31,6 +31,8 @@ export const GROUP_LABEL: Record<string, string> = {
   HOLIDAY_ON_SUNDAY: 'A public holiday on a Sunday not ordinarily worked: Sunday pay (BCEA s16) may be higher than the public holiday pay',
   HOLIDAY_TERMS_CHANGED: 'Public holiday work no longer fits how the employee is employed or how the earning is taxed',
   OVERTIME_SPLIT_NEEDED: 'Overtime hours do not fit a basic salary that starts, ends or changes in the pay period: enter them again on the pay run',
+  HOLIDAY_SALARY_EARNING: 'Public holiday work priced on an earning not called "Basic Salary": check that it is the salary',
+  OVERTIME_SALARY_EARNING: 'Overtime priced on an earning not called "Basic Salary": check that it is the salary',
   // W22 (wave 7 FW1): Seventh Schedule para 7(4) values the vehicle per month; SARS G02 Rev 16 states no weekly figure. Not blocking.
   // A 53rd weekly / 27th fortnightly pay day carries nil (twelve monthly values a year, #1973 rulings); its line message says so.
   FRINGE_PERIOD_VALUE_UNVERIFIED: 'A company vehicle on a weekly or fortnightly line: its twelve monthly values are spread over the year\'s 52 (or 26) pay days, so a 53rd (or 27th) pay day, or a pay day another run already carries, carries none. SARS states no per-period figure, so the conversion is unverified',
@@ -50,6 +52,8 @@ export const OWN_FIGURES: ReadonlySet<string> = new Set([
   'HOLIDAY_ON_SUNDAY', // the date
   'HOLIDAY_TERMS_CHANGED', // the date and what to switch on or correct
   'OVERTIME_SPLIT_NEEDED', // the employee, the rate and what to enter
+  'HOLIDAY_SALARY_EARNING', // the dates and the earning
+  'OVERTIME_SALARY_EARNING', // the earning
   'FRINGE_PERIOD_VALUE_UNVERIFIED', // the vehicle's monthly and period values
 ]);
 

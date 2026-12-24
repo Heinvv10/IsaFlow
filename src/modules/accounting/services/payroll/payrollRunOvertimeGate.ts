@@ -7,8 +7,8 @@
  */
 import { sql } from '@/lib/neon';
 import type { DbRow } from '@/lib/neon';
-import { OVERTIME_SPLIT_NEEDED } from './payrollHolidayLine';
-import { overtimeBasisOf, splitFits, splitHundredths, type SplitHours } from './payrollOvertimeBasis';
+import { OVERTIME_SPLIT_NEEDED, overtimeEarningWarning } from './payrollHolidayLine';
+import { overtimeBasisOf, splitFits, splitHundredths, type OvertimeBasis, type SplitHours } from './payrollOvertimeBasis';
 import { getPayrollEmployee } from './payrollEmployeeService';
 import { runPeriodOf } from './payrollFrequency';
 import type { PayrollJournalNote } from './payrollJournalBuilder';
@@ -17,10 +17,10 @@ import { monthBounds, type RunPeriod } from './payrollRunPeriodInputsRead';
 import { payrollRunReadDate } from './payrollRunReadDate';
 import type { PayrollEmployee, ValidationResult } from './payrollTypes';
 
-export interface OvertimeRowCheck { employeeId: string; employeeNumber: string; message: string }
+/** `message`: why the row cannot be paid as stored. `standIn`: the earning it is priced on, where not called "Basic Salary". */
+export interface OvertimeRowCheck { employeeId: string; employeeNumber: string; message: string | null; standIn?: string }
 
-async function problemOf(companyId: string, period: RunPeriod, employee: PayrollEmployee, row: DbRow): Promise<string | null> {
-  const basis = await overtimeBasisOf(companyId, employee, period);
+function problemOf(basis: OvertimeBasis, employee: PayrollEmployee, row: DbRow): string | null {
   const split = (row.overtime_split ?? null) as SplitHours[] | null;
   const what = `Overtime at ${Number(row.rate_multiplier)}x for ${employee.firstName} ${employee.lastName}`;
   if (row.on_key !== true && (basis.split || split)) {
@@ -68,14 +68,17 @@ export async function overtimeRowChecks(
       paid.set(id, of);
     }
     if (!of.ids.has(String(row.id))) continue;
-    const message = await problemOf(companyId, period, of.employee, row);
-    if (message) out.push({ employeeId: id, employeeNumber: of.employee.employeeNumber, message });
+    const basis = await overtimeBasisOf(companyId, of.employee, period);
+    const message = problemOf(basis, of.employee, row);
+    if (message || basis.standIn) out.push({ employeeId: id, employeeNumber: of.employee.employeeNumber, message, standIn: basis.standIn });
   }
   return out;
 }
 
 export function overtimeResults(checks: OvertimeRowCheck[], employeeId: string): ValidationResult[] {
-  return checks.filter((c) => c.employeeId === employeeId).map((c) => ({ code: OVERTIME_SPLIT_NEEDED, severity: 'error', message: c.message }));
+  const own = checks.filter((c) => c.employeeId === employeeId);
+  const errors = own.flatMap((c): ValidationResult[] => (c.message ? [{ code: OVERTIME_SPLIT_NEEDED, severity: 'error', message: c.message }] : []));
+  return [...errors, ...[...new Set(own.flatMap((c) => (c.standIn ? [c.standIn] : [])))].map(overtimeEarningWarning)];
 }
 
 export async function overtimeRefusal(companyId: string, runId: string): Promise<PayrollJournalNote | null> {
@@ -93,8 +96,8 @@ export async function overtimeRefusal(companyId: string, runId: string): Promise
      WHERE h.id = ${runId}::uuid AND h.company_id = ${companyId}::uuid
      ORDER BY e.employee_number
   `) as DbRow[];
-  const checks = await overtimeRowChecks(companyId, runPeriodOf(run), lines.map((l) => String(l.employee_id)),
-    async (id) => (await getPayrollEmployee(id, companyId))!);
+  const checks = (await overtimeRowChecks(companyId, runPeriodOf(run), lines.map((l) => String(l.employee_id)),
+    async (id) => (await getPayrollEmployee(id, companyId))!)).filter((c) => c.message);
   const said = checks.map((c) => `${c.employeeNumber}: ${c.message}`);
   // A line that was calculated with the error stays refused until it is calculated again, as for holiday work.
   const named = new Set(checks.map((c) => c.employeeId));

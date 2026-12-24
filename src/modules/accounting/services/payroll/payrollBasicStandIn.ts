@@ -6,7 +6,7 @@
 import { sql } from '@/lib/neon';
 import { normaliseSarsCode } from './payeAnnualPayment';
 
-const isBasicSalary = (name: string) => name.trim().toLowerCase() === 'basic salary';
+export const isBasicSalary = (name: string) => name.trim().toLowerCase() === 'basic salary';
 
 /** Why `name`, the one 3601 earning of the period, is not taken as this employee's salary; null: it is. */
 export async function standInProblem(companyId: string, employeeId: string, name: string): Promise<string | null> {
@@ -21,5 +21,6 @@ export async function standInProblem(companyId: string, employeeId: string, name
   `) as Array<{ name: string; sarsSourceCode: string }>;
   if (!earnings.some((r) => isBasicSalary(r.name) && normaliseSarsCode(r.sarsSourceCode) === '3601')) return null;
   return `${name} is not taken as the salary, because the employee has a "Basic Salary" at another time. On the employee page, put `
-    + `this period's salary under "Basic Salary"; if ${name} is that salary, end it and add its amount there.`;
+    + `this period's salary under "Basic Salary". If ${name} is that salary, end it before this pay period, or use Cancel where it only `
+    + 'starts in this period, and add its amount there.';
 }
