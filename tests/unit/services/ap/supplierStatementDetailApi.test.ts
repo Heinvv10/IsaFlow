@@ -22,8 +22,7 @@ it('loads UUID supplier history with company scoping on every query', async () =
     expect(strings.join('')).toContain('company_id');
     const query = strings.join('');
     if (query.includes('SELECT id, name')) return [{ id: supplierId, name: 'Supplier', email: null, phone: null }];
-    if (query.includes('AS total_invoiced')) return [{ total_invoiced: 100, total_paid: 0, total_returns: 0 }];
-    if (query.includes('FROM supplier_invoices')) return [{ id: supplierId, reference: 'INV-1', date: new Date('2026-09-01'), amount: 100, description: '' }];
+    if (query.includes('FROM supplier_invoices')) return [{ id: supplierId, number: 'INV-1', date: '2026-09-01', total_amount: 100, status: 'approved', present: true }];
     return [];
   });
   const res = response();
@@ -37,12 +36,11 @@ it.each([undefined, '123', 'invalid', [supplierId, supplierId]])('rejects malfor
   expect(res.status).toHaveBeenCalledWith(400);
   expect(sql).not.toHaveBeenCalled();
 });
-it('applies the selected cutoff to all detail and aggregate sources', async () => {
+it('applies the selected cutoff to every source', async () => {
  vi.mocked(sql).mockImplementation(async (strings,...values) => {
   const query=strings.join('');
   if(query.includes('SELECT id, name')) return [{id:supplierId,name:'Supplier'}];
   expect(values).toContain('2026-08-31');
-  if(query.includes('AS total_invoiced')) return [{total_invoiced:0,total_paid:0,total_returns:0}];
   return [];
  });
  const res=response();

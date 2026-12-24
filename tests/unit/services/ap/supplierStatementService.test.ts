@@ -45,17 +45,17 @@ const SUPPLIER = 'bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb';
 
 const SUPP = [{ id: SUPPLIER, name: 'Fibre Supplies CC', email: 'ar@fibre.example' }];
 const INVOICES = [
-  { id: 'i1', invoice_number: 'SI0001', invoice_date: '2026-01-10', total_amount: 20000, status: 'approved', created_at: '2026-01-10T08:00:00Z' },
+  { id: 'i1', number: 'SI0001', date: '2026-01-10', total_amount: 20000, status: 'approved', present: true, created_at: '2026-01-10T08:00:00Z' },
 ];
 const PAYMENTS = [
-  { id: 'p1', payment_number: 'SP0001', payment_date: '2026-02-05', amount_allocated: 8000, status: 'processed', created_at: '2026-02-05T08:00:00Z' },
+  { id: 'p1', number: 'SP0001', date: '2026-02-05', total_amount: 8000, status: 'processed', created_at: '2026-02-05T08:00:00Z' },
 ];
 // applied_amount DIFFERS from total_amount on purpose: approving a note applies
 // MIN(total, outstanding) and strands the excess. A fixture where the two agree
 // cannot tell a statement that reads the applied figure from one that reads the
 // face value — and the face value OVERSTATES what we still owe the supplier.
 const CREDITS = [
-  { id: 'c1', credit_note_number: 'SCN0001', credit_date: '2026-02-20', total_amount: 2000, applied_amount: 1200, status: 'applied', created_at: '2026-02-20T08:00:00Z' },
+  { id: 'c1', number: 'SCN0001', date: '2026-02-20', total_amount: 2000, applied_amount: 1200, status: 'applied', created_at: '2026-02-20T08:00:00Z' },
 ];
 
 function routeMock(over: Record<string, unknown[]> = {}) {
@@ -99,7 +99,7 @@ describe('fetchSupplierStatementData — a payable runs the other way', () => {
     expect(p.transactions.some((t) => t.type === 'credit_note')).toBe(true);
     // And the query must not have removed it before the classifier saw it.
     const q = sqlCalls.find((c) => c.sql.includes('FROM credit_notes'))!;
-    expect(q.sql).not.toMatch(/status\s*=/);
+    expect(q.sql).not.toMatch(/cn\.status\s*=/);
   });
 });
 
@@ -108,7 +108,7 @@ describe('fetchSupplierStatementData — what it drops, it names', () => {
     routeMock({
       payments: [
         ...PAYMENTS,
-        { id: 'p2', payment_number: 'SP0002', payment_date: '2026-03-01', amount_allocated: 5000, status: 'draft', created_at: '2026-03-01T08:00:00Z' },
+        { id: 'p2', number: 'SP0002', date: '2026-03-01', total_amount: 5000, status: 'draft', created_at: '2026-03-01T08:00:00Z' },
       ],
     });
     const p = (await fetchSupplierStatementData(COMPANY, SUPPLIER, '2026-03-31'))!;
@@ -124,7 +124,7 @@ describe('fetchSupplierStatementData — what it drops, it names', () => {
     routeMock({
       payments: [
         ...PAYMENTS,
-        { id: 'p2', payment_number: 'SP0002', payment_date: '2026-03-01', amount_allocated: 5000, status: 'cancelled', created_at: '2026-03-01T08:00:00Z' },
+        { id: 'p2', number: 'SP0002', date: '2026-03-01', total_amount: 5000, status: 'cancelled', created_at: '2026-03-01T08:00:00Z' },
       ],
     });
     const p = (await fetchSupplierStatementData(COMPANY, SUPPLIER, '2026-03-31'))!;
@@ -188,7 +188,7 @@ describe('supplier statement — a partly-applied credit note debits what was ap
   it('debits the face value of an approved note, which has nothing applied yet', async () => {
     routeMock({
       credits: [
-        { id: 'c2', credit_note_number: 'SCN0002', credit_date: '2026-02-20', total_amount: 2000, applied_amount: 0, status: 'approved', created_at: '2026-02-20T08:00:00Z' },
+        { id: 'c2', number: 'SCN0002', date: '2026-02-20', total_amount: 2000, applied_amount: 0, status: 'approved', created_at: '2026-02-20T08:00:00Z' },
       ],
     });
     const p = (await fetchSupplierStatementData(COMPANY, SUPPLIER, '2026-03-31'))!;
@@ -204,47 +204,49 @@ describe('supplier statement — a partly-applied credit note debits what was ap
   });
 });
 
-describe('supplier statement — a payment cancelled AFTER the as-at date stood on it', () => {
-  const CANCELLED = (live: boolean) => ({
-    id: 'p3', payment_number: 'SP0003', payment_date: '2026-03-01', amount_allocated: 400,
-    status: 'cancelled', live_at_as_at: live, created_at: '2026-03-01T08:00:00Z',
+describe('supplier statement — a payment cancelled later counts until its reversal', () => {
+  const CANCELLED = (reversed_on: string | null) => ({
+    id: 'p3', number: 'SP0003', date: '2026-03-01', total_amount: 400,
+    status: 'cancelled', reversed_on, created_at: '2026-03-01T08:00:00Z',
   });
+  const statement = async (reversedOn: string | null) => {
+    routeMock({ payments: [...PAYMENTS, CANCELLED(reversedOn)] });
+    return (await fetchSupplierStatementData(COMPANY, SUPPLIER, '2026-03-31'))!;
+  };
 
-  it('counts it, and reduces what we owe, when its journal reversal is not yet in force', async () => {
-    routeMock({ payments: [...PAYMENTS, CANCELLED(true)] });
-    const p = (await fetchSupplierStatementData(COMPANY, SUPPLIER, '2026-03-31'))!;
-    expect(p.transactions.some((t) => t.reference === 'SP0003' && t.type === 'payment')).toBe(true);
+  it('counts it while its reversal is dated after the as-at date', async () => {
+    const p = await statement('2026-04-15');
+    expect(p.transactions.filter((t) => t.documentId === 'p3').map((t) => [t.type, t.date])).toEqual([['payment', '2026-03-01']]);
     expect(p.summary.balance).toBe(10800 - 400);
     expect(p.excluded.find((e) => e.id === 'p3')).toBeUndefined();
   });
 
-  it('leaves it off, named, when the cancellation is already in force', async () => {
-    routeMock({ payments: [...PAYMENTS, CANCELLED(false)] });
-    const p = (await fetchSupplierStatementData(COMPANY, SUPPLIER, '2026-03-31'))!;
+  it('shows the reversal as its own line once dated, and every row is accounted for', async () => {
+    const p = await statement('2026-03-10');
+    expect(p.transactions.filter((t) => t.documentId === 'p3').map((t) => [t.type, t.date, t.debit, t.credit, t.reference]))
+      .toEqual([['payment', '2026-03-01', 400, 0, 'SP0003'], ['reversal', '2026-03-10', 0, 400, 'Payment reversed: SP0003']]);
+    expect([p.summary.balance, p.summary.totalPaid]).toEqual([10800, 8000]);
+    expect(p.transactions.length + p.excluded.length).toBe(p.universeTotal);
+  });
+
+  it.each(['2026-03-01', null])('leaves it off, named, when reversed on its own date or never (%s)', async (reversedOn) => {
+    const p = await statement(reversedOn);
     expect(p.summary.balance).toBe(10800);
     expect(p.excluded.find((e) => e.id === 'p3')).toMatchObject({ reason: 'payment_not_processed', amount: 400 });
   });
 
-  it('asks the question of the payment\'s journal chain, bound to the as-at date and the company', async () => {
+  it('takes the reversal date from the payment journal\'s posted reversal, in this company', async () => {
     routeMock();
     await fetchSupplierStatementData(COMPANY, SUPPLIER, '2026-03-31');
     const q = sqlCalls.find((c) => c.sql.includes('FROM supplier_payments'))!;
-    expect(q.sql).toContain("sp.status = 'cancelled'");
-    // Live only when a posted REVERSAL of the journal is dated AFTER the as-at date: a cancelled
-    // payment whose journal was never reversed (a data defect) stays off, as it always did.
-    expect(q.sql).toMatch(/rev\.reversal_of_id = pje\.id/);
-    expect(q.sql).toMatch(/rev\.entry_date > /);
-    expect(q.values).toContain('2026-03-31');
+    expect(q.sql).toMatch(/rev\.reversal_of_id = je\.id/);
+    expect(q.sql).toContain('sp.gl_journal_entry_id');
     expect(q.values).toContain(COMPANY);
   });
 
-  it('for today (or later) the column is constant FALSE: today\'s statement cannot change', async () => {
-    routeMock();
-    const today = new Date();
-    const iso = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}-${String(today.getDate()).padStart(2, '0')}`;
-    await fetchSupplierStatementData(COMPANY, SUPPLIER, iso);
-    const q = sqlCalls.find((c) => c.sql.includes('FROM supplier_payments'))!;
-    expect(q.sql).not.toMatch(/rev\.reversal_of_id/);
-    expect(q.sql).toMatch(/FALSE AS live_at_as_at/);
+  it('names an approved payment apart and leaves it off the balance', async () => {
+    routeMock({ payments: [...PAYMENTS, { id: 'p4', number: 'SP0004', date: '2026-03-02', total_amount: 300, status: 'approved' }] });
+    const p = (await fetchSupplierStatementData(COMPANY, SUPPLIER, '2026-03-31'))!;
+    expect([p.summary.approvedNotPaid, p.summary.balance]).toEqual([300, 10800]);
   });
 });

@@ -92,17 +92,17 @@ describe('supplier_statement (fetchSupplierStatementData) — payload guard', ()
       if (q.includes('FROM suppliers')) return Promise.resolve([{ id: 's1', name: 'Supp', email: 'x@y.com' }]);
       if (q.includes('FROM supplier_invoices')) {
         return Promise.resolve([
-          { id: 'i1', invoice_number: 'SI1', invoice_date: '2026-01-01', total_amount: '126629.95', status: 'approved', created_at: '2026-01-01T00:00:00Z' },
+          { id: 'i1', number: 'SI1', date: '2026-01-01', total_amount: '126629.95', status: 'approved', present: true, created_at: '2026-01-01T00:00:00Z' },
         ]);
       }
       if (q.includes('FROM supplier_payments')) {
         return Promise.resolve([
-          { id: 'p1', payment_number: 'SP1', payment_date: '2026-01-05', status: 'processed', amount_allocated: '100000', created_at: '2026-01-05T00:00:00Z' },
+          { id: 'p1', number: 'SP1', date: '2026-01-05', status: 'processed', total_amount: '100000', created_at: '2026-01-05T00:00:00Z' },
         ]);
       }
       if (q.includes('FROM credit_notes')) {
         return Promise.resolve([
-          { id: 'c1', credit_note_number: 'SCN1', credit_date: '2026-01-06', total_amount: '0.05', applied_amount: '0.05', status: 'applied', created_at: '2026-01-06T00:00:00Z' },
+          { id: 'c1', number: 'SCN1', date: '2026-01-06', total_amount: '0.05', applied_amount: '0.05', status: 'applied', created_at: '2026-01-06T00:00:00Z' },
         ]);
       }
       return Promise.resolve([]);
