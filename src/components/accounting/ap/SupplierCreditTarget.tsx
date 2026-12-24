@@ -13,10 +13,6 @@ interface Props {
   billId: string;
   accountId: string;
   openingBalance: boolean;
-  /** The note is for more than is left of the chosen bill, so the rest needs an account. */
-  overBill: boolean;
-  /** The note's amount excluding VAT. */
-  net: number;
   /** The VAT the note's lines come to. */
   vat?: number;
   onBillId: (id: string) => void;
@@ -27,7 +23,7 @@ interface Props {
 
 const field = 'w-full px-3 py-2 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg text-sm text-slate-900 dark:text-slate-100';
 
-export function SupplierCreditTarget({ bills, preview, error, billId, accountId, openingBalance, overBill, net, vat, onBillId, onAccountId, keep, onKeep }: Props) {
+export function SupplierCreditTarget({ bills, preview, error, billId, accountId, openingBalance, vat, onBillId, onAccountId, keep, onKeep }: Props) {
   return (
     <div className="space-y-3">
       <div>
@@ -56,15 +52,14 @@ export function SupplierCreditTarget({ bills, preview, error, billId, accountId,
           {preview.inactiveAccount}, which this bill was booked to, is inactive now. Choose the account to credit, or reactivate it.
         </p>
       )}
-      {billId && !openingBalance && !overBill && !preview?.inactiveAccount
+      {billId && !openingBalance && !preview?.inactiveAccount
         ? <p className="text-xs text-ink-muted">The account and cost centre come from the bill&apos;s lines.</p>
         : <AccountPicker label="Account to credit" value={accountId || null} onChange={(v) => onAccountId(v ?? '')} />}
       {!billId && <SupplierCreditKeepChoice keep={keep} onKeep={onKeep} />}
       {!billId && keep && (
         <p className="text-xs text-ink-muted">A draft cannot hold this choice, so it can only be posted now.</p>
       )}
-      <SupplierCreditPosting posting={preview?.posting} fromBill={!!billId && !openingBalance}
-        rest={overBill ? Math.max(0, net - (preview?.billLeft?.net ?? net)) : 0} />
+      <SupplierCreditPosting posting={preview?.posting} fromBill={!!billId && !openingBalance} />
       <SupplierCreditApplication preview={preview} error={error} />
     </div>
   );

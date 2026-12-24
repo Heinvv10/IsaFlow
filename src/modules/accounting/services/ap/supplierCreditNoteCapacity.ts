@@ -8,7 +8,7 @@ import { assertApprovalCleared, ApprovalRequiredError, describeApprovalGate } fr
 import { round2 } from '../shared/autoAllocateStrategy';
 import { SupplierCreditNoteRefusal } from './supplierCreditNoteRefusal';
 import { supplierBillKind } from './supplierOpeningBill';
-import { noteVatOnBill, vatOn } from './supplierCreditVatCents';
+import { noteVatOnBill } from './supplierCreditVatCents';
 
 export interface BillLeft {
   net: number; vat: number;
@@ -16,50 +16,49 @@ export interface BillLeft {
   gross: number; headerVat: boolean; billDate: Date | string;
   /** The bill's own lines of some value: each was rounded on its own. */
   lines?: number;
+  /** For the refusal: the bill's own number, and the posted notes that already name it. */
+  billNumber?: string;
+  credited?: { total: number; numbers: string[] };
 }
 
 /**
- * What of the bill is still to credit: its own figures less what the posted supplier notes took FROM IT. A note's excess went to
- * the note's own account, so it takes no net from the bill, and only the VAT on that excess (excess x rate) is left out: the rest
- * of its VAT is the bill's, the same split `overBillProblem` allows. On an opening balance every note counts whole.
+ * What of the bill is still to credit: its own figures less every posted supplier note that names it, each counted whole. The
+ * notes naming a bill never together exceed its total, paid or not; what a supplier credits beyond that names no bill.
  */
-export async function billLeftToCredit(
-  companyId: string, billId: string, exceptNoteId: string | null = null, openingBalance = false,
-): Promise<BillLeft> {
+export async function billLeftToCredit(companyId: string, billId: string, exceptNoteId: string | null = null): Promise<BillLeft> {
   const rows = (await sql`
     -- A bill brought in with a total only (no subtotal) is taken as its total less its VAT.
     SELECT COALESCE(NULLIF(si.subtotal, 0), si.total_amount - COALESCE(si.tax_amount, 0)) AS bill_net, si.tax_amount AS bill_vat,
-           si.total_amount AS bill_total, si.invoice_date,
-           (SELECT COUNT(*) FROM supplier_invoice_items i WHERE i.supplier_invoice_id = si.id AND i.line_total <> 0) AS bill_lines, cn.subtotal, cn.tax_amount, cn.credit_date, x.excess
+           si.total_amount AS bill_total, si.invoice_date, si.invoice_number AS bill_number,
+           (SELECT COUNT(*) FROM supplier_invoice_items i WHERE i.supplier_invoice_id = si.id AND i.line_total <> 0) AS bill_lines,
+           cn.credit_note_number, cn.subtotal, cn.tax_amount, cn.total_amount, cn.credit_date
     FROM supplier_invoices si
     LEFT JOIN credit_notes cn ON cn.supplier_invoice_id = si.id AND cn.company_id = si.company_id AND cn.type = 'supplier'
       AND cn.status NOT IN ('draft', 'cancelled') AND cn.id IS DISTINCT FROM ${exceptNoteId}::UUID
-    LEFT JOIN LATERAL (
-      SELECT COALESCE(SUM(a.amount), 0) AS excess FROM credit_note_expense_allocations a
-      WHERE a.company_id = cn.company_id AND a.credit_note_id = cn.id AND a.is_excess
-    ) x ON TRUE
     WHERE si.id = ${billId}::UUID AND si.company_id = ${companyId}::UUID
+    ORDER BY cn.credit_note_number
   `) as Record<string, unknown>[];
   const bill = rows[0];
   let net = Number(bill?.bill_net ?? 0);
   let vat = Number(bill?.bill_vat ?? 0);
   let gross = Number(bill?.bill_total ?? 0);
+  const credited = { total: 0, numbers: [] as string[] };
   for (const note of rows) {
     if (!note.credit_date) continue; // no posted note against the bill
-    const excess = openingBalance ? 0 : Number(note.excess ?? 0);
-    const onExcess = vatOn(excess, standardVatRatePctOn(note.credit_date as Date | string));
-    net -= Number(note.subtotal) - excess;
-    vat -= Math.max(0, Number(note.tax_amount ?? 0) - onExcess);
-    gross -= Number(note.subtotal) + Number(note.tax_amount ?? 0);
+    net -= Number(note.subtotal);
+    vat -= Number(note.tax_amount ?? 0);
+    gross -= Number(note.total_amount);
+    credited.total = round2(credited.total + Number(note.total_amount));
+    credited.numbers.push(String(note.credit_note_number));
   }
   return {
     net: Math.max(0, round2(net)), vat: Math.max(0, round2(vat)), gross: Math.max(0, round2(gross)),
     headerVat: Number(bill?.bill_vat ?? 0) > 0, billDate: (bill?.invoice_date ?? new Date()) as Date | string,
-    lines: Number(bill?.bill_lines ?? 0),
+    lines: Number(bill?.bill_lines ?? 0), billNumber: bill?.bill_number ? String(bill.bill_number) : undefined, credited,
   };
 }
 
-export interface NoteFigures { net: number; vat: number; hasAccount: boolean; creditDate: string }
+export interface NoteFigures { net: number; vat: number; creditDate: string }
 
 /** An opening balance's VAT share of a gross figure, in rands, at the bill's date's rate. */
 function openingShare(left: BillLeft, gross: number): number {
@@ -67,19 +66,30 @@ function openingShare(left: BillLeft, gross: number): number {
   return Math.round(Math.round(gross * 100) * vatPct / (100 + vatPct)) / 100;
 }
 
+const WAY_OUT = 'If the supplier really credited more, record the rest as a note without a bill.';
+
+/** What the bill has had and can still take, for a refusal. */
+function stillTakes(left: BillLeft, figures: string): string {
+  const bill = left.billNumber ? `Bill ${left.billNumber}` : 'This bill';
+  return left.credited?.numbers.length
+    ? `${bill} already has ${formatMoney(left.credited.total)} credited (${left.credited.numbers.join(', ')}). It can still take ${figures}.`
+    : `${bill} can still take ${figures}.`;
+}
+
 /**
- * An opening balance's note goes wholly to the chosen account, so an account would never stop a second full credit: the notes
- * together take no more than the bill's total, ever. A header with VAT is the cap for the VAT; a header without says nothing, and
- * the VAT may be at most the standard-rate share of the note.
+ * An opening balance's bill says nothing about VAT when its header carries none: the VAT may then be at most the standard-rate
+ * share of the note. Its total is the cap all the same.
  */
 function openingProblemWithFigures(left: BillLeft, note: NoteFigures): string | null {
-  if (round2(note.net + note.vat) > left.gross) {
-    return `This opening balance bill can still take ${formatMoney(left.gross)}. Lower the amount, or credit the rest without naming the bill.`;
+  const gross = round2(note.net + note.vat);
+  if (gross > left.gross || (left.headerVat && note.net > left.net)) {
+    const figures = left.headerVat ? `${formatMoney(left.net)} excluding VAT and ${formatMoney(left.vat)} VAT` : formatMoney(left.gross);
+    return `${stillTakes(left, figures)} Lower the amount. ${WAY_OUT}`;
   }
   // One cent: a note priced line by line can round above the share of its total.
-  const most = left.headerVat ? left.vat : round2(openingShare(left, note.net + note.vat) + 0.01);
+  const most = left.headerVat ? left.vat : round2(openingShare(left, gross) + 0.01);
   if (round2(note.vat) <= most) return null;
-  return `This credit can carry at most ${formatMoney(left.headerVat ? most : openingShare(left, note.net + note.vat))} VAT on this bill. Lower the VAT on this credit note.`;
+  return `This credit can carry at most ${formatMoney(left.headerVat ? most : openingShare(left, gross))} VAT on this bill. Lower the VAT on this credit note.`;
 }
 
 /** The VAT the note takes on this bill: what its lines come to, or the bill's last cents where rounding is the only difference. */
@@ -103,12 +113,11 @@ export function billNoteVat(left: BillLeft, note: NoteFigures, openingBalance: b
  */
 export function overBillProblem(left: BillLeft, note: NoteFigures, openingBalance = false): string | null {
   if (openingBalance) return openingProblemWithFigures(left, note);
-  const can = `This bill can still take ${formatMoney(left.net)} excluding VAT and ${formatMoney(left.vat)} VAT.`;
-  const excess = Math.max(0, round2(note.net - left.net));
-  if (excess > 0 && !note.hasAccount) return `${can} Choose an account for the rest (glAccountId, MCP gl_account_id), or lower the amount.`;
-  const onExcess = vatOn(excess, standardVatRatePctOn(note.creditDate));
-  if (round2(note.vat) > round2(left.vat + onExcess)) return `${can} Lower the VAT on this credit note.`;
-  return null;
+  const can = stillTakes(left, `${formatMoney(left.net)} excluding VAT and ${formatMoney(left.vat)} VAT`);
+  const tooMuch = `${can} Lower the amount. ${WAY_OUT}`;
+  if (round2(note.net) > left.net) return tooMuch;
+  if (round2(note.vat) > left.vat) return `${can} Lower the VAT on this credit note. ${WAY_OUT}`;
+  return round2(note.net + note.vat) > left.gross ? tooMuch : null;
 }
 
 /** What the note takes of the bill as it stands now. */
@@ -116,7 +125,7 @@ export async function settledNoteVat(
   companyId: string, billId: string, note: NoteFigures, noteId: string | null, lines: number,
 ): Promise<{ vat: number; opening: boolean; left: BillLeft }> {
   const opening = await supplierBillKind(companyId, billId) === 'opening';
-  const left = await billLeftToCredit(companyId, billId, noteId, opening);
+  const left = await billLeftToCredit(companyId, billId, noteId);
   return { vat: billNoteVat(left, note, opening, lines), opening, left };
 }
 
@@ -132,15 +141,15 @@ export async function assertWithinBill(
 
 /** A draft as stored; null when it is not a supplier draft linked to a bill. `lines` is 0 for a mirrored VAT. */
 async function draftOnBill(companyId: string, noteId: string) {
-  const [n] = (await sql`SELECT supplier_invoice_id, subtotal, tax_amount, gl_account_id, credit_date, vat_basis FROM credit_notes
+  const [n] = (await sql`SELECT supplier_invoice_id, credit_note_number, subtotal, tax_amount, credit_date, vat_basis FROM credit_notes
     WHERE id = ${noteId}::UUID AND company_id = ${companyId}::UUID AND type = 'supplier' AND status = 'draft'`) as Record<string, unknown>[];
   if (!n?.supplier_invoice_id) return null;
   const creditDate = n.credit_date as Date | string;
   return {
     billId: String(n.supplier_invoice_id),
+    number: String(n.credit_note_number),
     lines: (n.vat_basis ?? 'rate') === 'rate' ? 1 : 0,
-    note: { net: Number(n.subtotal), vat: Number(n.tax_amount ?? 0), hasAccount: !!n.gl_account_id,
-      creditDate: creditDate instanceof Date ? fmtDate(creditDate)! : String(creditDate).slice(0, 10) } satisfies NoteFigures,
+    note: { net: Number(n.subtotal), vat: Number(n.tax_amount ?? 0), creditDate: creditDate instanceof Date ? fmtDate(creditDate)! : String(creditDate).slice(0, 10) } satisfies NoteFigures,
   };
 }
 
@@ -204,7 +213,7 @@ export async function billCapacityRefusals(companyId: string, noteIds: readonly 
     let held = lefts.get(draft.billId);
     if (!held) {
       const opening = await supplierBillKind(companyId, draft.billId) === 'opening';
-      held = { opening, left: await billLeftToCredit(companyId, draft.billId, null, opening) };
+      held = { opening, left: await billLeftToCredit(companyId, draft.billId) };
       lefts.set(draft.billId, held);
     }
     const note = { ...draft.note, vat: billNoteVat(held.left, draft.note, held.opening, draft.lines) };
@@ -212,12 +221,13 @@ export async function billCapacityRefusals(companyId: string, noteIds: readonly 
     if (!problem && note.vat !== draft.note.vat
       && (await describeApprovalGate(companyId, 'supplier_credit_note', noteId)).state === 'approved') problem = approveAgain(note.vat);
     if (problem) { refused.set(noteId, problem); continue; }
-    const onExcess = held.opening ? 0 : vatOn(Math.max(0, round2(note.net - held.left.net)), standardVatRatePctOn(note.creditDate));
+    const taken = round2(note.net + note.vat);
     held.left = {
       ...held.left,
       net: Math.max(0, round2(held.left.net - note.net)),
-      vat: Math.max(0, round2(held.left.vat - Math.max(0, note.vat - onExcess))),
-      gross: Math.max(0, round2(held.left.gross - note.net - note.vat)),
+      vat: Math.max(0, round2(held.left.vat - note.vat)),
+      gross: Math.max(0, round2(held.left.gross - taken)),
+      credited: { total: round2((held.left.credited?.total ?? 0) + taken), numbers: [...(held.left.credited?.numbers ?? []), draft.number] },
     };
   }
   return refused;

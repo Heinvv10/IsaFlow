@@ -81,16 +81,16 @@ describeIfDisposable('supplier credit note: the chosen bill, or what was shown',
   it('lowers the named bill only, on its own account; an older open bill keeps its amount and the rest stays on account', async () => {
     const s = await seedSupplier(fx, 'part');
     const older = await bill(s, 100, '2026-05-01');
-    const named = await bill(s, 60);
+    const named = await bill(s, 100);
+    await sql`UPDATE supplier_invoices SET amount_paid = 40, status = 'partially_paid' WHERE id = ${named}::UUID AND company_id = ${fx.companyId}::UUID`;
     const shown = await inTx(fx, () => previewSupplierCredit(fx.companyId, s, named, 90));
     expect(shown.application.map((a) => [a.invoiceId, a.amount])).toEqual([[named, 60]]);
     expect(shown.remainder).toBe(30);
-    await expect(post(s, named, 90, shown.application)).rejects.toThrow(/can still take/);
-    const result = await post(s, named, 90, shown.application, expenseId);
+    const result = await post(s, named, 90, shown.application);
     expect('posted' in result).toBe(true);
-    expect(await paid(named)).toBe(60);
+    expect(await paid(named)).toBe(100);
     expect(await paid(older)).toBe(0);
-    // Every expense leg, the excess included: all on the account the note names.
+    // Every expense leg is on the bill's own account.
     const credits = (await sql`
       SELECT jl.gl_account_id, SUM(jl.credit)::FLOAT8 AS credit FROM credit_notes cn
       JOIN gl_journal_lines jl ON jl.journal_entry_id = cn.gl_journal_entry_id
@@ -266,29 +266,6 @@ describeIfDisposable('supplier credit note: the chosen bill, or what was shown',
     await expect(credit(carrying, 20, 2)).resolves.toBeDefined();
   });
 
-  it('notes that are all excess cannot each take the VAT the bill has left', async () => {
-    const s = await seedSupplier(fx, 'leftover-vat');
-    const named = await seedBill(fx, { number: 'LEFTVAT', date: '2026-06-01', total: 115, supplierId: s });
-    await sql`UPDATE supplier_invoices SET subtotal = 100, tax_amount = 15 WHERE id = ${named}::UUID AND company_id = ${fx.companyId}::UUID`;
-    await inTx(fx, async () => {
-      const lines = (await sql`SELECT id, account_code FROM gl_accounts WHERE company_id = ${fx.companyId}::UUID AND account_code IN ('2100', '1140', '5999')`) as Row[];
-      const id = (c: string) => String(lines.find((l) => l.account_code === c)!.id);
-      const je = await createJournalEntry(fx.companyId, { entryDate: '2026-06-01', description: 'Bill', source: 'manual',
-        lines: [{ glAccountId: id('5999'), debit: 100, credit: 0 }, { glAccountId: id('1140'), debit: 15, credit: 0 },
-          { glAccountId: id('2100'), debit: 0, credit: 115 }] }, fx.userId);
-      await postJournalEntry(fx.companyId, je.id, fx.userId);
-      await sql`UPDATE supplier_invoices SET gl_journal_entry_id = ${je.id}::UUID WHERE id = ${named}::UUID AND company_id = ${fx.companyId}::UUID`;
-    });
-    const credit = async (subtotal: number, taxAmount: number) => {
-      const note = await inTx(fx, () => createCreditNote(fx.companyId, { type: 'supplier', supplierId: s, supplierInvoiceId: named,
-        creditDate: '2026-06-10', glAccountId: expenseId, subtotal, taxRate: 15, taxAmount }, fx.userId));
-      await inTx(fx, () => approveCreditNote(fx.companyId, note.id, fx.userId));
-    };
-    await credit(100, 0); // takes the whole net, none of the VAT
-    await credit(10, 16.5); // all excess: its own 1.50 and the 15.00 the bill has left
-    await expect(credit(10, 16.5)).rejects.toThrow(/Lower the VAT/);
-  });
-
   it('a create-and-post an approval rule holds, sent again under the same key, keeps one draft', async () => {
     const s = await seedSupplier(fx, 'held');
     const held = await bill(s, 100);
@@ -341,12 +318,12 @@ describeIfDisposable('supplier credit note: the chosen bill, or what was shown',
     return { status, text };
   }
 
-  it('the preview shows the journal posting then writes, account for account, with an excess', async () => {
+  it('the preview shows the journal posting then writes, account for account', async () => {
     const s = await seedSupplier(fx, 'shown');
     const named = await bill(s, 60);
-    const figures = { net: 90, vat: 0, glAccountId: expenseId, creditDate: '2026-06-10' };
-    const shown = await inTx(fx, () => previewSupplierCredit(fx.companyId, s, named, 90, 'fifo', figures));
-    await post(s, named, 90, shown.application, expenseId);
+    const figures = { net: 40, vat: 0, glAccountId: expenseId, creditDate: '2026-06-10' };
+    const shown = await inTx(fx, () => previewSupplierCredit(fx.companyId, s, named, 40, 'fifo', figures));
+    await post(s, named, 40, shown.application, expenseId);
     const written = (await sql`
       SELECT a.account_code, jl.debit::FLOAT8 AS debit, jl.credit::FLOAT8 AS credit FROM credit_notes cn
       JOIN gl_journal_lines jl ON jl.journal_entry_id = cn.gl_journal_entry_id
@@ -413,19 +390,21 @@ describeIfDisposable('supplier credit note: the chosen bill, or what was shown',
 
   it('a journal that is no longer the one shown is refused, and the shown one posts', async () => {
     const s = await seedSupplier(fx, 'fingerprint');
-    const named = await bill(s, 100);
+    const gone = String(((await sql`
+      INSERT INTO gl_accounts (company_id, account_code, account_name, account_type, normal_balance, is_active)
+      VALUES (${fx.companyId}::UUID, '5997', ${`Moved ${fx.tag}`}, 'expense', 'debit', true) RETURNING id`) as Row[])[0]!.id);
+    const own = expenseId;
+    expenseId = gone;
+    const named = await bill(s, 100).finally(() => { expenseId = own; });
     await sql`UPDATE supplier_invoices SET amount_paid = total_amount, status = 'paid' WHERE id = ${named}::UUID AND company_id = ${fx.companyId}::UUID`;
-    const other = await accountId('6000').catch(() => expenseId);
-    const figures = { net: 120, vat: 0, glAccountId: other, creditDate: '2026-06-10' };
-    const shown = await inTx(fx, () => previewSupplierCredit(fx.companyId, s, named, 120, 'fifo', figures));
-    await approve((await draftOn(s, named, 80)).id);
-    const stale = inTx(fx, () => createAndPostAsPreviewed(fx.companyId, fx.userId, { ...input(s, named, 120), glAccountId: other },
-      shown.application, 'fifo', shown.journalFingerprint!));
-    await expect(stale).rejects.toThrow(/The bill changed, look again/);
-    const again = await inTx(fx, () => previewSupplierCredit(fx.companyId, s, named, 120, 'fifo', figures));
-    const result = await inTx(fx, () => createAndPostAsPreviewed(fx.companyId, fx.userId, { ...input(s, named, 120), glAccountId: other },
-      again.application, 'fifo', again.journalFingerprint!));
-    expect('posted' in result).toBe(true);
+    const figures = { net: 20, vat: 0, glAccountId: own, creditDate: '2026-06-10' };
+    const shown = await inTx(fx, () => previewSupplierCredit(fx.companyId, s, named, 20, 'fifo', figures));
+    await sql`UPDATE gl_accounts SET is_active = false WHERE id = ${gone}::UUID AND company_id = ${fx.companyId}::UUID`;
+    const send = (application: typeof shown.application, fingerprint: string) => inTx(fx, () => createAndPostAsPreviewed(fx.companyId, fx.userId,
+      { ...input(s, named, 20), glAccountId: own }, application, 'fifo', fingerprint));
+    await expect(send(shown.application, shown.journalFingerprint!)).rejects.toThrow(/The bill changed, look again/);
+    const again = await inTx(fx, () => previewSupplierCredit(fx.companyId, s, named, 20, 'fifo', figures));
+    expect('posted' in await send(again.application, again.journalFingerprint!)).toBe(true);
   });
 
   it('an inactive account of the bill is never replaced by the default expense account', async () => {

@@ -160,7 +160,7 @@ export async function createCreditNote(companyId: string,
     if (input.type === 'supplier' && input.supplierInvoiceId) {
       // A cent of rounding on the lines' VAT: the note takes exactly what the bill has left (a mirrored VAT stays as it is).
       taxAmount = await assertWithinBill(companyId, input.supplierInvoiceId,
-        { net: input.subtotal, vat: taxAmount, hasAccount: !!glAccountId, creditDate: input.creditDate }, null, vatBasis === 'rate' ? vatLines : 0);
+        { net: input.subtotal, vat: taxAmount, creditDate: input.creditDate }, null, vatBasis === 'rate' ? vatLines : 0);
       totalAmount = Math.round((input.subtotal + taxAmount) * 100) / 100;
     }
 

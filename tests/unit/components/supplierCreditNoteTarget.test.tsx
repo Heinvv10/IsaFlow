@@ -173,20 +173,16 @@ describe('new supplier credit note: what it is for', () => {
     await waitFor(() => expect(router.push).toHaveBeenCalledWith('/accounting/supplier-credit-notes/cn-9?keepNotSaved=1'));
   });
 
-  it('more than is left of the bill: says so, asks for the account of the rest and sends it', async () => {
+  it('more than is left of the bill: says so, offers no account for the rest and sends nothing', async () => {
     billLeft = { net: 60, vat: 9 };
     router.query = { supplierId: 'sup-1', billId: 'bill-1' };
     render(<NewSupplierCreditNotePage />);
     fill();
     expect(await screen.findByText(/This bill can still take R 60.00/)).toBeDefined();
     press(/post credit note/i);
-    expect(await screen.findByText('Choose the account for the rest, or lower the amounts')).toBeDefined();
+    expect(await screen.findByText(/record the rest without a bill/)).toBeDefined();
+    expect(screen.queryByText('pick-account')).toBeNull();
     expect(posted).toHaveLength(0);
-    fireEvent.click(screen.getByText('pick-account'));
-    expect(await screen.findByText(/stay as a credit on the supplier/)).toBeDefined(); // read again for the chosen account
-    press(/post credit note/i);
-    await waitFor(() => expect(posted).toHaveLength(1));
-    expect(posted[0]).toMatchObject({ supplierInvoiceId: 'bill-1', glAccountId: 'acc-1' });
   });
 
   it('No VAT is offered for an opening balance bill only', async () => {
@@ -251,14 +247,16 @@ describe('new supplier credit note: what it is for', () => {
     expect([keys[1] === keys[0], keys[2] === keys[0]]).toEqual([true, false]);
   });
 
-  it('the preview and the save carry the same account: none once the amount fits the bill again, and the shown journal', async () => {
-    billLeft = { net: 60, vat: 0 };
+  it('the preview and the save carry no account once the bill no longer needs one, and the shown journal', async () => {
+    billLeft = { net: 200, vat: 30 };
+    inactiveAccount = '5010 Cost of sales';
     posting = [{ accountCode: '5010', accountName: 'Cost of sales', debit: 0, credit: 50 }];
     router.query = { supplierId: 'sup-1', billId: 'bill-1' };
     render(<NewSupplierCreditNotePage />);
     fill();
     fireEvent.click(await screen.findByText('pick-account'));
     await waitFor(() => expect(previews.at(-1)).toContain('glAccountId=acc-1'));
+    inactiveAccount = null;
     fireEvent.change(screen.getByLabelText('Line 1 unit price'), { target: { value: '50' } });
     await waitFor(() => expect(previews.at(-1)).toContain('net=50.00'));
     await waitFor(() => expect(previews.at(-1)).toContain('glAccountId=&'));

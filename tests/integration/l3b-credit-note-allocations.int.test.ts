@@ -144,7 +144,12 @@ describeIfDb('L3b — a credit note relieves the documents its allocation rows n
     splitLinked = await bill('-SPLIT-A', supplierSplit, DOC_DATE);
     splitWalked = await bill('-SPLIT-B', supplierSplit, LATER_DATE);
     splitNote = await note('-SPLIT-CN', supplierSplit, splitLinked, GROSS * 2);
+    // A note worth twice the bill it names, as older code allowed: the bill is doubled while it posts, with the same amount open.
+    await sql`UPDATE supplier_invoices SET total_amount = total_amount * 2, subtotal = subtotal * 2, tax_amount = tax_amount * 2,
+      amount_paid = amount_paid + total_amount WHERE id = ${splitLinked}::UUID`;
     await inTx(() => approveCreditNote(COMPANY, splitNote, USER));
+    await sql`UPDATE supplier_invoices SET total_amount = total_amount / 2, subtotal = subtotal / 2, tax_amount = tax_amount / 2,
+      amount_paid = amount_paid - total_amount / 2 WHERE id = ${splitLinked}::UUID`;
     await inTx(() => applyCreditNoteToDocument(COMPANY, { creditNoteId: splitNote, invoiceId: splitWalked }, USER));
 
     // ── NO LINK AT ALL, settled by the walk alone. This is the shape that

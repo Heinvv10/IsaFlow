@@ -70,10 +70,10 @@ export async function previewSupplierCredit(
   }));
   const billRefusal = billId ? await billCreditRefusal(companyId, billId) : null;
   const openingBalance = billId ? await supplierBillKind(companyId, billId) === 'opening' : false;
-  const billLeft = billId && !billRefusal ? await billLeftToCredit(companyId, billId, null, openingBalance) : null;
+  const billLeft = billId && !billRefusal ? await billLeftToCredit(companyId, billId) : null;
   let figures = note;
   if (note && billLeft) {
-    const vat = billNoteVat(billLeft, { ...note, hasAccount: !!note.glAccountId }, openingBalance, note.lines ?? 1);
+    const vat = billNoteVat(billLeft, note, openingBalance, note.lines ?? 1);
     total = round2(total - note.vat + vat);
     figures = { ...note, vat };
   }
@@ -97,7 +97,7 @@ export async function previewSupplierCredit(
   const rest = round2(total - applied);
   const remainder = billRefusal || (applied > 0 && rest <= floor) ? 0 : Math.max(0, rest);
   const billVat = billId && !billRefusal && !openingBalance ? await billVatType(companyId, billId) : null;
-  const overBill = figures && billLeft ? overBillProblem(billLeft, { ...figures, hasAccount: !!figures.glAccountId }, openingBalance) : null;
+  const overBill = figures && billLeft ? overBillProblem(billLeft, figures, openingBalance) : null;
   const shown = figures && figures.net > 0 && !billRefusal && !overBill && (billId || figures.glAccountId)
     ? await postingPreview(companyId, billId, figures, supplierNoteJournalLines, NO_TAGS) : null;
   const inactiveAccount = billId && !billRefusal ? await billInactiveAccounts(companyId, billId) : null;

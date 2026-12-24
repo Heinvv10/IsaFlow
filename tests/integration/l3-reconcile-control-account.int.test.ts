@@ -287,7 +287,12 @@ describeIfDb('L3 — control account by subtype, and one definition of unapplied
     const noteA = await linkedNote('-CNA', doubleNotedBill);
     await inTx(() => approveCreditNote(COMPANY, noteA, USER, { autoApply: 'linked' }));
     const noteB = await linkedNote('-CNB', doubleNotedBill);
-    await inTx(() => approveCreditNote(COMPANY, noteB, USER, { autoApply: 'linked' }));
+    // Over-credited as older code left it: the second note posts with no bill on it, and is put on the bill afterwards.
+    await sql`UPDATE credit_notes SET supplier_invoice_id = NULL,
+      gl_account_id = (SELECT id FROM gl_accounts WHERE company_id = ${COMPANY}::UUID AND account_code = '5000')
+      WHERE id = ${noteB}::UUID AND company_id = ${COMPANY}::UUID`;
+    await inTx(() => approveCreditNote(COMPANY, noteB, USER, { autoApply: 'none' }));
+    await sql`UPDATE credit_notes SET supplier_invoice_id = ${doubleNotedBill}::UUID WHERE id = ${noteB}::UUID AND company_id = ${COMPANY}::UUID`;
     // approveCreditNote marks a linked note 'applied' and sets applied_amount,
     // but applyCreditNoteToInvoice refuses supplier notes, so on AP it never
     // moves the bill's amount_paid. The production rows carry the relief on the

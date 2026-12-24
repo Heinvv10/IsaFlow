@@ -75,9 +75,7 @@ export default function NewSupplierCreditNotePage() {
     setBillId(fromBill);
   }, [fromSupplier, fromBill]);
 
-  // More than the bill can still take, excluding VAT: the rest needs an account. VAT alone over the bill's is for lowering.
-  const overBill = !!billId && !target.openingBalance && !!target.billLeft && subtotal > target.billLeft.net;
-  const needsAccount = !billId || target.openingBalance || overBill || !!target.inactiveAccount;
+  const needsAccount = !billId || target.openingBalance || !!target.inactiveAccount;
   useEffect(() => { setAccountNeeded(needsAccount); }, [needsAccount]);
 
   // The bill's own VAT type, not the standard one, once it is chosen ('' when its lines differ: the person chooses).
@@ -110,7 +108,8 @@ export default function NewSupplierCreditNotePage() {
     if (!form.supplierId) { setError('Please select a supplier'); return; }
     if (submitAction === 'draft' && keepOnAccount) { setError('A draft cannot keep the credit on account. Post it now, or choose to lower open bills.'); return; }
     if (!billId && !accountId) { setError('Choose the bill being credited, or the account to credit'); return; }
-    if (needsAccount && !accountId) { setError(overBill ? 'Choose the account for the rest, or lower the amounts' : 'Choose the account to credit'); return; }
+    if (needsAccount && !accountId) { setError('Choose the account to credit'); return; }
+    if (billId && target.preview?.overBill) { setError('Lower the amounts to what the bill can still take, or record the rest without a bill'); return; }
     if (lineItems.some(li => !li.vatType)) { setError('Choose the VAT type on every line'); return; }
     if (submitAction === 'post' && !target.preview) { setError('Wait for the list of bills this will lower, then post'); return; }
     if (lineItems.some(li => !li.description.trim())) { setError('All line items need a description'); return; }
@@ -209,7 +208,7 @@ export default function NewSupplierCreditNotePage() {
               </div>
 
               <div className={`${card} p-5`}>
-                <SupplierCreditTarget overBill={overBill} net={subtotal} vat={vatAmount} bills={target.bills} preview={target.preview} error={target.error}
+                <SupplierCreditTarget vat={vatAmount} bills={target.bills} preview={target.preview} error={target.error}
                   billId={billId} accountId={accountId} openingBalance={target.openingBalance} keep={keep} onKeep={setKeep} onBillId={setBillId} onAccountId={setAccountId} />
               </div>
 

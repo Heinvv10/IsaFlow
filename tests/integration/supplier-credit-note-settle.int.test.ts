@@ -9,6 +9,7 @@ import { approveSupplierInvoice } from '@/modules/accounting/services/ap/supplie
 import { createCreditNote } from '@/modules/accounting/services/ar/creditNoteService';
 import { approveCreditNote } from '@/modules/accounting/services/ar/creditNoteApproveService';
 import { cancelCreditNote } from '@/modules/accounting/services/ar/creditNoteCancelService';
+import { cancelDraftCreditNote } from '@/modules/accounting/services/ar/creditNoteDraftCancelService';
 import { requestApproval } from '@/modules/accounting/services/gl/approvalDocuments';
 import { decideRequest } from '@/modules/accounting/services/gl/approvalService';
 import { createCreditNoteTool } from '@/lib/mcp/tools/writeCreditNotes';
@@ -166,7 +167,7 @@ describeIfDisposable('supplier credit note: the last cents of VAT', () => {
     await sql`INSERT INTO gl_journal_lines (company_id, journal_entry_id, gl_account_id, debit, credit)
       VALUES (${fx.companyId}::UUID, ${je}::UUID, ${share}::UUID, 114.89, 0), (${fx.companyId}::UUID, ${je}::UUID, ${String(ap!.id)}::UUID, 0, 114.89)`;
     await sql`UPDATE gl_journal_entries SET status = 'posted' WHERE id = ${je}::UUID`;
-    await sql`UPDATE supplier_invoices SET gl_journal_entry_id = ${je}::UUID, tax_amount = ${vat} WHERE id = ${named}::UUID`;
+    await sql`UPDATE supplier_invoices SET gl_journal_entry_id = ${je}::UUID, tax_amount = ${vat}, subtotal = ${Math.round((114.89 - vat) * 100) / 100} WHERE id = ${named}::UUID`;
     const untyped = await rest('POST', { supplierId: s, supplierInvoiceId: named, creditDate: '2026-06-10', glAccountId: expenseId,
       submitAction: 'draft', lineItems: [{ description: 'Part', quantity: 1, unitPrice: 10 }] });
     expect([untyped.status, untyped.text.includes('choose the VAT type')]).toEqual([400, true]);
@@ -251,14 +252,53 @@ describeIfDisposable('supplier credit note: the last cents of VAT', () => {
     const named = await bill(s, 100);
     const first = await draft(s, named, 100);
     await post(first.id);
-    // Over-credited as older code left it: the second note's amount went to an expense account.
+    // Over-credited as older code left it: the first note is out of the count while the second posts on an account.
+    await sql`UPDATE credit_notes SET supplier_invoice_id = NULL WHERE id = ${first.id}::UUID`;
     const second = await draft(s, named, 100, { glAccountId: expenseId });
+    await sql`UPDATE credit_notes SET supplier_invoice_id = NULL WHERE id = ${second.id}::UUID`;
     await post(second.id);
+    await sql`UPDATE credit_notes SET supplier_invoice_id = ${named}::UUID WHERE id IN (${first.id}::UUID, ${second.id}::UUID)`;
     for (const id of [second.id, first.id]) {
       await asUser(() => cancelCreditNote(fx.companyId, id, fx.userId));
       const [r] = (await sql`SELECT status FROM credit_notes WHERE id = ${id}::UUID`) as Row[];
       expect(r!.status).toBe('cancelled');
     }
+  });
+
+  it.each([['paid', 1150], ['partly paid', 500]] as const)('a %s bill is credited up to its total, never beyond, with or without an account', async (_how, paid) => {
+    const s = await seedSupplier(fx, `paid-${paid}`);
+    const named = await bill(s, 1000);
+    await sql`UPDATE supplier_invoices SET amount_paid = ${paid}, status = ${paid === 1150 ? 'paid' : 'partially_paid'} WHERE id = ${named}::UUID`;
+    const first = await draft(s, named, 600);
+    await post(first.id);
+    await post((await draft(s, named, 400)).id);
+    const [n] = (await sql`SELECT credit_note_number FROM credit_notes WHERE id = ${first.id}::UUID`) as Row[];
+    for (const extra of [{}, { glAccountId: expenseId }]) {
+      const refused = await draft(s, named, 1, extra).then(() => '', (e: Error) => e.message);
+      expect(refused).toContain('record the rest as a note without a bill');
+      expect(refused).toContain(String(n!.credit_note_number));
+      expect(refused).toMatch(/Bill SET\d+.* already has R\s1.150[.,]00 credited/);
+    }
+    // The way out: the same money as a note naming no bill, its input VAT reversed.
+    const rest = await asUser(() => createCreditNote(fx.companyId,
+      { type: 'supplier', supplierId: s, creditDate: '2026-06-10', subtotal: 100, taxRate: 15, glAccountId: expenseId }, fx.userId));
+    await post(rest.id);
+    const legs = (await sql`
+      SELECT l.credit::float8 AS credit, l.vat_type FROM gl_journal_lines l JOIN credit_notes c ON c.gl_journal_entry_id = l.journal_entry_id
+      WHERE c.id = ${rest.id}::UUID AND l.credit > 0`) as Row[];
+    expect(legs.map((l) => [Number(l.credit), l.vat_type]).sort()).toEqual([[100, null], [15, 'standard']].sort());
+    await asUser(() => cancelCreditNote(fx.companyId, first.id, fx.userId));
+    await expect(draft(s, named, 600)).resolves.toBeDefined(); // a cancelled note's amount is free again
+  });
+
+  it('an older draft for more than the bill is refused at posting with the same words, and can be cancelled', async () => {
+    const s = await seedSupplier(fx, 'old-draft');
+    const named = await bill(s, 100);
+    const old = await draft(s, named, 100, { glAccountId: expenseId });
+    await sql`UPDATE credit_notes SET subtotal = 200, tax_amount = 30, total_amount = 230 WHERE id = ${old.id}::UUID`;
+    await expect(post(old.id)).rejects.toThrow(/record the rest as a note without a bill\. Cancel this draft/);
+    await asUser(() => cancelDraftCreditNote(fx.companyId, old.id, fx.userId));
+    expect((await sql`SELECT status FROM credit_notes WHERE id = ${old.id}::UUID` as Row[])[0]!.status).toBe('cancelled');
   });
 
   it('a mirrored or opening VAT figure and a stored total move together or not at all', async () => {

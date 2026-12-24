@@ -6,16 +6,13 @@ interface Props {
   posting: PostingPreviewLine[] | null | undefined;
   /** The note names an ordinary bill: its expense accounts take the credit. */
   fromBill: boolean;
-  /** Net above what the bill can still take, which goes to the chosen account; 0 when none. */
-  rest: number;
 }
 
-export function SupplierCreditPosting({ posting, fromBill, rest }: Props) {
+export function SupplierCreditPosting({ posting, fromBill }: Props) {
   if (!posting?.length) return null;
   return (
     <div className="space-y-1 text-xs text-ink-muted">
       {fromBill && <p>A part of the bill is divided over the bill&apos;s accounts in proportion.</p>}
-      {rest > 0 && <p>{formatCurrency(rest)} excluding VAT goes to the account you choose; the rest goes to the bill&apos;s accounts.</p>}
       <table className="w-full">
         <caption className="text-left font-semibold">Posting will write</caption>
         <tbody>

@@ -2,13 +2,15 @@
 import { describe, expect, it, vi } from 'vitest';
 
 vi.mock('@/lib/neon', () => ({ sql: vi.fn() }));
-import { noteVatOnBill, vatOn } from '@/modules/accounting/services/ap/supplierCreditVatCents';
+import { noteVatOnBill } from '@/modules/accounting/services/ap/supplierCreditVatCents';
 import { overBillProblem, type BillLeft } from '@/modules/accounting/services/ap/supplierCreditNoteRules';
 import { journalFingerprint } from '@/modules/accounting/services/ap/supplierCreditNoteJournal';
 
 const creditDate = '2026-06-10';
 const c = (rand: number) => Math.round(rand * 100);
-const leftOf = (net: number, vat: number): BillLeft => ({ net, vat, gross: net + vat, headerVat: vat > 0, billDate: creditDate });
+/** A line's VAT as documents price it: on whole cents. */
+const vatOn = (net: number, pct: number) => Math.round(c(net) * pct / 100) / 100;
+const leftOf = (net: number, vat: number): BillLeft => ({ net, vat, gross: Math.round((net + vat) * 100) / 100, headerVat: vat > 0, billDate: creditDate });
 
 /** Credits a whole bill in notes, each a list of line amounts in cents; the VAT and net left at the end, in cents. */
 function creditAll(netCents: number, notes: number[][]): { refused: string | null; net: number; vat: number } {
@@ -18,7 +20,7 @@ function creditAll(netCents: number, notes: number[][]): { refused: string | nul
     const note = { net: lines.reduce((s, l) => s + l, 0) / 100, vat: lines.reduce((s, l) => s + c(vatOn(l / 100, 15)), 0) / 100, creditDate };
     const left = leftOf(net / 100, vat / 100);
     const taken = noteVatOnBill(left, note, lines.length);
-    const refused = overBillProblem(left, { ...note, vat: taken, hasAccount: false });
+    const refused = overBillProblem(left, { ...note, vat: taken });
     if (refused) return { refused, net, vat };
     net -= c(note.net);
     vat -= c(taken);
@@ -59,10 +61,6 @@ describe('noteVatOnBill', () => {
     expect(noteVatOnBill(left, { net: 50, vat: 14.98, creditDate }, 1)).toBe(14.98);
     // A note given no VAT stays at none, however few cents of the bill's VAT are left.
     expect(noteVatOnBill({ net: 10, vat: 0.02, lines: 3 }, { net: 10, vat: 0, creditDate }, 1)).toBe(0);
-  });
-
-  it('a note above what is left of the bill keeps the VAT on what is above it', () => {
-    expect(noteVatOnBill(leftOf(100, 15), { net: 200, vat: 30, creditDate }, 1)).toBe(30);
   });
 
   it('a full credit allows a cent for each line of the bill as well as of the note, and no more', () => {

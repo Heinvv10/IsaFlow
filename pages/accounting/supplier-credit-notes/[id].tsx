@@ -246,7 +246,7 @@ export default function SupplierCreditNoteDetailPage() {
           {draft && !draft.supplierInvoiceId && <SupplierCreditKeepChoice keep={keep} onKeep={setKeep} />}
           {draft && <SupplierCreditApplication preview={target.preview} error={target.error} />}
           {draft && target.preview?.overBill && <p className="text-sm text-red-400">{target.preview.overBill}</p>}
-          {draft && <SupplierCreditPosting posting={target.preview?.posting} fromBill={!!draft.supplierInvoiceId && !target.openingBalance} rest={0} />}
+          {draft && <SupplierCreditPosting posting={target.preview?.posting} fromBill={!!draft.supplierInvoiceId && !target.openingBalance} />}
           {/* Info cards */}
           <div className="grid grid-cols-2 md:grid-cols-3 gap-4">
             {infoCards.map((c, i) => (

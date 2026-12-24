@@ -62,19 +62,12 @@ describe('billCreditRefusal', () => {
     expect(await billCreditRefusal(C, B, newNote)).toContain('reversed or not posted');
   });
 
-  it('a note without its own account is held to what is left of the bill, net and VAT separately', async () => {
-    const note = (net: number, vat: number) => ({ net, vat, hasAccount: false, creditDate: '2026-06-10' });
+  it('a note is held to what is left of the bill, net and VAT separately, whatever account it names', async () => {
+    const note = (net: number, vat: number) => ({ net, vat, creditDate: '2026-06-10' });
     await expect(assertWithinBill(C, B, note(60, 9))).resolves.toBe(9);
     await expect(assertWithinBill(C, B, note(60, 9.01))).resolves.toBe(9); // a cent of rounding: what is left
-    await expect(assertWithinBill(C, B, note(60.01, 0))).rejects.toThrow(/Choose an account for the rest/);
+    await expect(assertWithinBill(C, B, note(60.01, 0))).rejects.toThrow(/record the rest as a note without a bill/);
     await expect(assertWithinBill(C, B, note(10, 9.02))).rejects.toThrow(/Lower the VAT/);
-  });
-
-  it('with an account the excess is allowed, and VAT beyond the bill\'s only as the VAT on that excess', async () => {
-    const note = (net: number, vat: number) => ({ net, vat, hasAccount: true, creditDate: '2026-06-10' });
-    await expect(assertWithinBill(C, B, note(160, 24))).resolves.toBe(24);
-    await expect(assertWithinBill(C, B, note(160, 24.02))).rejects.toThrow(/Lower the VAT/);
-    await expect(assertWithinBill(C, B, note(60, 9.02))).rejects.toThrow(/Lower the VAT/);
   });
 
   it('tells the person posting a draft to cancel it', async () => {
@@ -84,18 +77,15 @@ describe('billCreditRefusal', () => {
   });
 
   it('an opening balance: header VAT is the cap; without it, the standard-rate share of the note at the bill\'s date', () => {
-    const note = (net: number, vat: number) => ({ net, vat, hasAccount: true, creditDate: '2026-06-10' });
+    const note = (net: number, vat: number) => ({ net, vat, creditDate: '2026-06-10' });
     const bare = { net: 115, vat: 0, gross: 115, headerVat: false, billDate: '2026-06-01' };
     expect(overBillProblem(bare, note(20, 3), true)).toBeNull();
     expect(overBillProblem(bare, note(19, 4), true)).toMatch(/at most .*3.00 VAT/);
+    expect(overBillProblem(bare, note(100, 15.01), true)).toMatch(/can still take/);
     const carrying = { ...bare, net: 113, vat: 2, headerVat: true };
+    expect(overBillProblem(carrying, note(113.01, 0), true)).toMatch(/can still take/);
     expect(overBillProblem(carrying, note(21, 2), true)).toBeNull();
     expect(overBillProblem(carrying, note(20, 3), true)).toMatch(/Lower the VAT/);
   });
 
-  it('caps the VAT on an excess on whole cents: R33.30 at 15% is R5.00', () => {
-    const left = { net: 0, vat: 0, gross: 0, headerVat: false, billDate: '2026-06-01' };
-    expect(overBillProblem(left, { net: 33.3, vat: 5, hasAccount: true, creditDate: '2026-06-10' })).toBeNull();
-    expect(overBillProblem(left, { net: 33.3, vat: 5.01, hasAccount: true, creditDate: '2026-06-10' })).toMatch(/Lower the VAT/);
-  });
 });

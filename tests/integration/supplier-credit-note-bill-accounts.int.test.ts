@@ -111,9 +111,10 @@ describeIfDisposable('supplier credit notes reverse the bill\'s own accounts (89
     await approve(n1);
     // Only 400 of the bill is left: without an account of its own the note is refused, never sent to default expense.
     await expect(draft(s, b, 600)).rejects.toThrow(/can still take/);
-    const n2 = await draft(s, b, 600, { glAccountId: acct.other! });
+    await expect(draft(s, b, 600, { glAccountId: acct.other! })).rejects.toThrow(/record the rest as a note without a bill/);
+    const n2 = await draft(s, b, 400);
     await approve(n2);
-    expect(await noteJournal(n2)).toMatchObject({ '5010': 400, '6000': 200 });
+    expect(await noteJournal(n2)).toMatchObject({ '5010': 400 });
     await inTx(fx, () => cancelCreditNote(fx.companyId, n1, fx.userId, 'issued in error'));
     const n3 = await draft(s, b, 600);
     await approve(n3);
@@ -136,13 +137,13 @@ describeIfDisposable('supplier credit notes reverse the bill\'s own accounts (89
     expect(String((done.find((d) => d.status === 'rejected') as PromiseRejectedResult).reason)).toMatch(/can still take/);
   });
 
-  it('VAT above the bill\'s is refused; VAT on an excess goes only with an account for that excess', async () => {
+  it('VAT or net above the bill\'s is refused, with or without an account on the note', async () => {
     const s = await seedSupplier(fx, 'vat-cap');
     const b = await bill([{ amount: 100, glAccountId: acct.cos! }], s);
-    await expect(draft(s, b, 100, { taxAmount: 30 })).rejects.toThrow(/Lower the VAT/);
-    await expect(draft(s, b, 100, { taxAmount: 30, glAccountId: acct.other! })).rejects.toThrow(/Lower the VAT/);
-    await expect(draft(s, b, 200)).rejects.toThrow(/Choose an account for the rest/);
-    await expect(draft(s, b, 200, { glAccountId: acct.other! })).resolves.toBeTruthy();
+    for (const extra of [{}, { glAccountId: acct.other! }]) {
+      await expect(draft(s, b, 100, { ...extra, taxAmount: 30 })).rejects.toThrow(/Lower the VAT/);
+      await expect(draft(s, b, 200, extra)).rejects.toThrow(/record the rest as a note without a bill/);
+    }
   });
 
   it('an unlinked note posts on its own account with its header CC1', async () => {
@@ -162,15 +163,11 @@ describeIfDisposable('supplier credit notes reverse the bill\'s own accounts (89
     expect(notes).toHaveLength(0);
   });
 
-  it('concurrent approvals of two notes on one bill are serialised: the leg is never over-credited', async () => {
+  it('concurrent approvals of two notes on one bill are serialised, also when they name an account', async () => {
     const s = await seedSupplier(fx, 'concurrent');
     const b = await bill([{ amount: 1000, glAccountId: acct.cos! }], s);
-    // 700 + 700 on 1000: the one posted second takes the 300 left, and the 400 over it goes to the account it names.
     const [n1, n2] = [await draft(s, b, 700, { glAccountId: acct.other! }), await draft(s, b, 700, { glAccountId: acct.other! })];
-    await Promise.all([approve(n1!), approve(n2!)]);
-    const j1 = await noteJournal(n1!);
-    const j2 = await noteJournal(n2!);
-    expect((j1['5010'] ?? 0) + (j2['5010'] ?? 0)).toBe(1000);
-    expect((j1['6000'] ?? 0) + (j2['6000'] ?? 0)).toBe(400);
+    const done = await Promise.allSettled([approve(n1!), approve(n2!)]);
+    expect(done.map((d) => d.status).sort()).toEqual(['fulfilled', 'rejected']);
   });
 });

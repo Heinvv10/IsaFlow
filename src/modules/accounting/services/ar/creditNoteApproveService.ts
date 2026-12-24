@@ -96,7 +96,7 @@ export async function approveCreditNote(
     // Before any write: a draft raised before the rule is refused here, with what to do.
     if (String(cn.type) === 'supplier' && cn.supplier_invoice_id) {
       Object.assign(cn, await holdBillForSupplierNote(companyId, String(cn.supplier_invoice_id), { id, net: Number(cn.subtotal),
-        vat: Number(cn.tax_amount ?? 0), hasAccount: !!cn.gl_account_id, creditDate: fmtDate(cn.credit_date)!,
+        vat: Number(cn.tax_amount ?? 0), creditDate: fmtDate(cn.credit_date)!,
         lines: (cn.vat_basis ?? 'rate') === 'rate' ? 1 : 0 }));
     }
     // One lock order for linked and unlinked notes: the bills before the journal number, so two approvals cannot deadlock.

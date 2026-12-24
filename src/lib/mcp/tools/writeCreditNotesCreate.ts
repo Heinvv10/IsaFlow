@@ -31,7 +31,7 @@ export const createCreditNoteTool: McpTool = {
     'Create a DRAFT credit note. Posts nothing to the ledger — use approve_credit_note (needs write:post) to post it. ' +
     'type "customer" credits a customer and needs client_id (from list_customers); type "supplier" credits a supplier bill and needs supplier_id (from list_suppliers). ' +
     'subtotal is NET of VAT and must be positive — tax_rate (default: the linked invoice\'s or bill\'s rate, else the standard rate on credit_date) is applied on top, and total = subtotal + VAT. ' +
-    'Optionally link the note to the invoice it corrects with customer_invoice_id / supplier_invoice_id; a LINKED note is AUTO-APPLIED at approve, reducing that invoice\'s outstanding balance by up to its outstanding amount. Leave the link out to raise standalone credit. A supplier note needs supplier_invoice_id or gl_account_id (both refused if absent); a bill that is reverse-charge, in a foreign currency or without a posted journal is refused; a supplier note that names a bill is applied to that bill only, and the rest stays on the supplier\'s account. ' +
+    'Optionally link the note to the invoice it corrects with customer_invoice_id / supplier_invoice_id; a LINKED note is AUTO-APPLIED at approve, reducing that invoice\'s outstanding balance by up to its outstanding amount. Leave the link out to raise standalone credit. A supplier note needs supplier_invoice_id or gl_account_id (both refused if absent); a bill that is reverse-charge, in a foreign currency or without a posted journal is refused; a supplier note that names a bill is applied to that bill only, and the rest stays on the supplier\'s account. All notes naming a bill together never exceed its total: record what the supplier credits beyond that as a note without a bill. ' +
     'An identical open draft (same counterparty, linked invoice, date and amount) is REFUSED and its id returned — retrying with a new idempotency_key will not create a second one. ' +
     'When it is genuinely a SECOND credit (two returns on one day for one amount), call again with duplicate_of set to the id the refusal named. ' +
     'A customer note linked to an invoice with a VAT type per line must carry that invoice\'s remaining VAT in proportion to the net it credits (not the rate on its subtotal): leave tax_rate and tax_amount out and it defaults to that figure; a tax_rate that misses it is refused, naming it, and approve_credit_note refuses any other tax_amount. ' +
@@ -49,8 +49,8 @@ export const createCreditNoteTool: McpTool = {
       supplier_invoice_id: { type: 'string', description: 'Supplier invoice this note credits; auto-applied at approve. A bill taken on as an opening balance also needs gl_account_id and tax_amount or tax_rate (the VAT on the supplier\'s credit note; 0 if it was never claimed)' },
       gl_account_id: {
         type: 'string',
-        description: 'Supplier notes only: the GL account credited when the note is not linked to a bill, or for what the '
-          + 'expense lines of the linked bill can no longer take (a linked note reverses the accounts and CC1/CC2/BU of that bill first). '
+        description: 'Supplier notes only: the GL account credited when the note is not linked to a bill, or for a part of a linked note '
+          + 'that the bill\'s own expense lines cannot take (a linked note reverses the accounts and CC1/CC2/BU of that bill first). '
           + 'Omitted: the default expense account.',
       },
       credit_date: { type: 'string', format: 'date', description: 'YYYY-MM-DD' },
@@ -218,7 +218,7 @@ export const createCreditNoteTool: McpTool = {
     let duplicate = await sameDraft(total);
     if (!duplicate && onBill) {
       const { vat } = await settledNoteVat(ctx.companyId, supplierInvoiceId!,
-        { net: subtotal, vat: Math.round((total - subtotal) * 100) / 100, hasAccount: !!glAccountId, creditDate }, null, 1);
+        { net: subtotal, vat: Math.round((total - subtotal) * 100) / 100, creditDate }, null, 1);
       const settled = Math.round((subtotal + vat) * 100) / 100;
       if (settled !== total) duplicate = await sameDraft(settled);
     }

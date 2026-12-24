@@ -7,6 +7,7 @@
  * EXACTLY as it was. A mocked `sql` can only prove the service issued the
  * statements it was written to issue.
  */
+import { sql } from '@/lib/neon';
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import {
   setupFixture, makeBill, postBillJournal, makeInvoice, makeDraftNote, makeApprovedNote,
@@ -31,8 +32,10 @@ describeIfDb('L2 credit-note FIFO application', () => {
   afterAll(async () => { await f.cleanup(); }, 60000);
 
   it('8a — applies a LINKED note to its own bill, capped at that bill\'s balance', async () => {
-    const bill = await makeBill(f, 'L2-8A-1', 400, '2026-03-01');
-    await postBillJournal(f, bill, 400);
+    // 400 of a bill of 1000 is still open: a credit may take the whole bill, but lowers only what is open.
+    const bill = await makeBill(f, 'L2-8A-1', 1000, '2026-03-01');
+    await postBillJournal(f, bill, 1000);
+    await sql`UPDATE supplier_invoices SET amount_paid = 600, status = 'partially_paid' WHERE id = ${bill}::UUID`;
     const note = await makeDraftNote(f, {
       type: 'supplier', number: 'L2-8A-CN', total: 1000, creditDate: '2026-03-05',
       linkedInvoiceId: bill,
@@ -41,7 +44,7 @@ describeIfDb('L2 credit-note FIFO application', () => {
     await f.inTx(() => approveCreditNote(f.company, note, f.user, { autoApply: 'linked' }));
 
     // Capped at 400: the bill cannot absorb more than it owes.
-    expect(await billState(f, bill)).toEqual({ paid: 400, status: 'paid' });
+    expect(await billState(f, bill)).toEqual({ paid: 1000, status: 'paid' });
     const state = await noteState(f, note);
     expect(state.applied).toBe(400);
     // The remaining 600 is on account, and the status says so.
