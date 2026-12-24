@@ -14,8 +14,16 @@ const helper = join(process.cwd(), 'scripts', 'deploy', 'requireProdEnv.sh');
 const dirs: string[] = [];
 afterEach(() => { for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true }); });
 
-function run(dir: string) {
-  return spawnSync('bash', ['-c', `source "${helper}"; require_prod_env_file "$1"; echo REACHED`, 'x', dir], { encoding: 'utf8' });
+function run(dir: string, env: NodeJS.ProcessEnv = process.env) {
+  return spawnSync('bash', ['-c', `source "${helper}"; require_prod_env_file "$1"; echo REACHED`, 'x', dir], { encoding: 'utf8', env });
+}
+
+/** A PATH whose first entry holds a `sudo` that always fails, as when the deploy user has lost sudo. */
+function brokenSudoEnv(): NodeJS.ProcessEnv {
+  const bin = mkdtempSync(join(tmpdir(), 'deploy-sudo-'));
+  dirs.push(bin);
+  writeFileSync(join(bin, 'sudo'), '#!/bin/sh\nexit 1\n', { mode: 0o755 });
+  return { ...process.env, PATH: `${bin}:${process.env.PATH ?? ''}` };
 }
 
 describe('require_prod_env_file', () => {
@@ -27,6 +35,17 @@ describe('require_prod_env_file', () => {
     expect(r.stdout).not.toContain('REACHED');
     expect(r.stderr).toContain(`${dir}/.env.local is missing`);
     expect(r.stderr).toContain('never copied from the workspace');
+  });
+
+  it('stops with "cannot check", not "missing", when sudo itself fails', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'deploy-env-'));
+    dirs.push(dir);
+    writeFileSync(join(dir, '.env.local'), 'X=1\n', { mode: 0o600 });
+    const r = run(dir, brokenSudoEnv());
+    expect(r.status).not.toBe(0);
+    expect(r.stdout).not.toContain('REACHED');
+    expect(r.stderr).toContain(`cannot check ${dir}/.env.local`);
+    expect(r.stderr).not.toContain('is missing');
   });
 
   it('lets the release continue when the file exists', () => {
