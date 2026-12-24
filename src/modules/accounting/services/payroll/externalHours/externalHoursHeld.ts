@@ -10,6 +10,9 @@
 import { sql } from '@/lib/neon';
 import type { DbRow } from '@/lib/neon';
 import { fmtDate } from '@/lib/fmtDate';
+import { getPayrollEmployee } from '../payrollEmployeeService';
+import { rateOf } from '../payrollRunHours';
+import { overtimeHourlyRate } from '../payrollRunInputUnits';
 import { dayKey, dayStates, isOpenDay, monthEndDays, type DayState, type HeldDayRef } from './externalHoursHeldDays';
 import { withHolidayProposals, type ProposedLine } from './externalHoursProposal';
 import { uncheckedWorkersOf, type UncheckedWorker } from './externalHoursUnchecked';
@@ -58,6 +61,27 @@ function openMonthEnd(lines: readonly HeldLine[], lockId: string, employeeId: st
     if (!isOpenDay(state, Math.round(l.hours * 100))) return [];
     return [state?.added == null ? l : { ...l, addedHours: state.added / 100 }];
   });
+}
+
+/**
+ * An hourly or daily rate has no dated history, so an earlier day is paid at the rate on the record now: said on the button,
+ * so payroll sees it if there was a raise in between. A salaried worker's day is priced on that day's salary.
+ */
+async function withCurrentRates(companyId: string, workers: HeldWorker[]): Promise<HeldWorker[]> {
+  const out: HeldWorker[] = [];
+  // One after another: under withAuth these share the request's one connection.
+  for (const w of workers) {
+    const employee = w.employeeId && w.lines.some((l) => l.monthEnd) ? await getPayrollEmployee(w.employeeId, companyId) : null;
+    if (!employee || employee.payBasis === 'monthly') { out.push(w); continue; }
+    out.push({ ...w, lines: w.lines.map((l) => {
+      if (!l.monthEnd) return l;
+      // Overtime is priced on the hourly rate (a day-paid worker's day rate over their hours a day); ordinary time on theirs.
+      const overtime = l.kind === 'overtime_1_5' || l.kind === 'overtime_2';
+      const amount = overtime ? overtimeHourlyRate(employee, 0) : rateOf(employee);
+      return amount == null ? l : { ...l, currentRate: { amount, unit: l.kind === 'day' ? 'day' : 'hour' } };
+    }) });
+  }
+  return out;
 }
 
 async function dismissedOn(companyId: string, runId: string, states: ReadonlyMap<string, DayState>): Promise<DismissedDay[]> {
@@ -140,7 +164,7 @@ export async function heldWorkersForRun(companyId: string, runId: string): Promi
     }];
   });
   return {
-    held: await withHolidayProposals(companyId, run, held),
+    held: await withCurrentRates(companyId, await withHolidayProposals(companyId, run, held)),
     dismissed: await dismissedOn(companyId, runId, states),
     onCompanySchedule: {
       workers: new Set(onSchedule.map((r) => String(r.worker_ref))).size,

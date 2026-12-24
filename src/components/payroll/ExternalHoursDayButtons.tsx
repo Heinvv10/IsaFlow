@@ -3,6 +3,7 @@
  * A day already added at other hours can only be dismissed: it is never added twice.
  */
 import { useState } from 'react';
+import { formatCurrency } from '@/utils/formatters';
 
 export type DayAction = 'add' | 'dismiss' | 'restore';
 
@@ -10,13 +11,16 @@ interface Props {
   /** Who and which day, for the buttons' accessible names. */
   label: string;
   addedHours?: number;
+  /** Hourly and daily staff: the day, and the rate it is added at, both said on the button. */
+  rate?: { day: string; amount: number; unit: 'hour' | 'day' };
   busy: boolean;
   onAct: (action: DayAction, reason?: string) => void;
 }
 
 const LINK = 'text-xs text-teal-700 underline disabled:opacity-50 dark:text-teal-300';
 
-export function ExternalHoursDayButtons({ label, addedHours, busy, onAct }: Props) {
+export function ExternalHoursDayButtons({ label, addedHours, rate, busy, onAct }: Props) {
+  const at = rate ? ` at the current rate of ${formatCurrency(rate.amount)} ${rate.unit === 'day' ? 'a day' : 'an hour'}` : '';
   const [asking, setAsking] = useState(false);
   const [reason, setReason] = useState('');
   return (
@@ -27,8 +31,8 @@ export function ExternalHoursDayButtons({ label, addedHours, busy, onAct }: Prop
         </span>
       )}
       {addedHours === undefined && (
-        <button type="button" disabled={busy} onClick={() => onAct('add')} aria-label={`Add to this run: ${label}`} className={LINK}>
-          Add to this run
+        <button type="button" disabled={busy} onClick={() => onAct('add')} aria-label={`Add to this run: ${label}${at}`} className={LINK}>
+          Add to this run{rate && `: ${rate.day}`}{at}
         </button>
       )}
       {!asking ? (

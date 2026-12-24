@@ -77,8 +77,8 @@ Where one of the two months has an open monthly run and the other has none (not 
 
 - `add` writes exactly that day on the run through the same writer a push uses, so the cell keeps its FibreFlow origin and later weeks add on top. A day can be added once, enforced by a unique index. It is refused where the cell was changed by hand (the message gives both figures), where the day's own month still has an open run (add it there), and where that month's approved run pays more of that kind than FibreFlow wrote (someone may have entered it there).
 - `dismiss` needs a reason. `restore` undoes it, on the same run while it is open. A later version that sends other hours for a dismissed date brings it back; for an added date it shows again for correction by hand only.
-- A day is priced on the salary in force on that day, also on a later run: a salaried worker's earlier day is a part of its own on the overtime row (`overtime_split`), shown in the grid. An hourly or daily rate has no dated history, so the employee record's rate applies. Tax and contributions fall in the month of the run that pays it.
-- `add` recalculates the run as it writes. After `dismiss`, approval refuses (`held_day_dismissed_after_calculation`) until the run is recalculated.
+- A day is priced on the salary in force on that day, also on a later run: a salaried worker's earlier day is a part of its own on the overtime row (`overtime_split`), shown in the grid. An hourly or daily rate has no dated history, so the employee record's rate applies, and the "Add to this run" button names it. Tax and contributions fall in the month of the run that pays it.
+- Neither button asks for a recalculation: `add` recalculates the run as it writes, and `dismiss` changes no pay.
 - Approving a run with days still held is allowed; the approval preview names them (`fibreflow_days_held`).
 
 The draft run shows held workers and held lines in a banner, and how many written lines rest on the company schedule for shift or flexible staff, and names the permanent staff taken as full-time for want of weekly hours.

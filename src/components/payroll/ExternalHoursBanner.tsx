@@ -21,7 +21,7 @@ interface HeldWorker {
   workerName: string;
   payrollCode: string | null;
   reason: string | null;
-  lines: { workDate: string; hourType: string; hours: number; reason: string; monthEnd?: true; addedHours?: number; proposal?: { amount: number; basis: string } }[];
+  lines: { workDate: string; hourType: string; hours: number; reason: string; monthEnd?: true; addedHours?: number; currentRate?: { amount: number; unit: 'hour' | 'day' }; proposal?: { amount: number; basis: string } }[];
   employeeId: string | null;
   lockId: string;
   version: number;
@@ -163,7 +163,7 @@ export function ExternalHoursBanner({ runId, onMarks, onAdded }: { runId: string
               <p key={`${l.workDate}|${l.hourType}`} className="text-[var(--ff-text-secondary)]">
                 {formatDisplayDate(l.workDate)}: {l.hours.toFixed(2)} hours of {TYPE_LABEL[l.hourType] ?? l.hourType}. {l.reason}
                 {l.monthEnd && (
-                  <ExternalHoursDayButtons label={`${w.workerName}, ${formatDisplayDate(l.workDate)}`} addedHours={l.addedHours} busy={busy}
+                  <ExternalHoursDayButtons label={`${w.workerName}, ${formatDisplayDate(l.workDate)}`} addedHours={l.addedHours} rate={l.currentRate && { ...l.currentRate, day: formatDisplayDate(l.workDate) }} busy={busy}
                     onAct={(action, reason) => void act({ ...w, workDate: l.workDate, hourType: l.hourType, hours: l.hours }, action, reason)} />
                 )}
                 {l.proposal && (

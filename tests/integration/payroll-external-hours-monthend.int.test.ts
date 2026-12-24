@@ -19,7 +19,7 @@ const { state, line, body, post, held } = h;
 
 const ok = (res: Awaited<ReturnType<typeof post>>) => { expect(res.statusCode, JSON.stringify(res.body)).toBe(200); return res.body.data!; };
 type Banner = {
-  held: Array<{ lines: Array<{ workDate: string; hours: number; monthEnd?: boolean; addedHours?: number }> }>;
+  held: Array<{ lines: Array<{ workDate: string; hours: number; monthEnd?: boolean; addedHours?: number; currentRate?: { amount: number; unit: string } }> }>;
   dismissed: Array<{ workDate: string; hours: number; reason: string }>;
 };
 const bannerOf = async (run: string) => (await held(run)).body.data as unknown as Banner;
@@ -85,6 +85,7 @@ describe.each([
     const { first, second } = await heldForSecond();
     expect(await overtimeOn(firstMonth)).toEqual([2]);
     expect(await daysOn(second)).toEqual([[after, 1]]);
+    expect((await bannerOf(second)).held[0]!.lines[0]).toMatchObject({ currentRate: { amount: 100, unit: 'hour' } });
 
     expect((await press(second, after, 'add')).statusCode).toBe(200);
     expect(await overtimeOn(secondMonth)).toEqual([1]);
@@ -153,23 +154,18 @@ describe.each([
     expect(await daysOn(second)).toEqual([[after, 3]]);
   });
 
-  it('asks for a recalculation after a dismissal; an added day is already in the figures and can be approved', async () => {
+  it('needs no recalculation after either button: a dismissal changes no pay, an added day is already in the figures', async () => {
     const { second } = await heldForSecond();
-    const asks = async () => ((await h.fx.preview(second)).body.data as unknown as { blockers: Array<{ code: string }> })
-      .blockers.some((b) => b.code === 'held_day_dismissed_after_calculation');
     const gross = async () => Number((await pool.query('SELECT gross_pay FROM payroll_run_lines WHERE run_id = $1 AND employee_id = $2',
       [second, state.employee])).rows[0]!.gross_pay);
-    expect(await asks()).toBe(false);
+    const blockers = async () => ((await h.fx.preview(second)).body.data as unknown as { blockers: Array<{ code: string }> }).blockers;
     expect((await press(second, after, 'dismiss', { reason: 'paid in cash' })).statusCode).toBe(200);
-    expect(await asks()).toBe(true);
-    expect((await approve(second)).statusCode).toBe(409);
-    await h.fx.recalculate(second);
-    expect(await asks()).toBe(false);
+    expect(await blockers()).toEqual([]);
     expect((await press(second, after, 'restore')).statusCode).toBe(200);
     const unpaid = await gross();
     expect((await press(second, after, 'add')).statusCode).toBe(200);
     expect(await gross()).toBe(unpaid + 150); // 1 hour at R100, at 1.5x
-    expect(await asks()).toBe(false);
+    expect(await blockers()).toEqual([]);
     expect((await approve(second)).statusCode).toBe(200);
   });
 

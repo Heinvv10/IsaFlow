@@ -82,6 +82,8 @@ export interface HeldLine {
   monthEnd?: true;
   /** What adding a month-end day writes, as the push would have. */
   kind?: ContributionKind;
+  /** Banner only, a month-end day of an hourly or daily worker: the rate on the employee record, which adding it uses. */
+  currentRate?: { amount: number; unit: 'hour' | 'day' };
   /** Banner only: hours of this day already added to a run, where FibreFlow now sends other hours for it. */
   addedHours?: number;
 }

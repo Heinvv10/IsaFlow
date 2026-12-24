@@ -206,6 +206,13 @@ describe('a day held at a month end', () => {
     expect(screen.getByRole('button', { name: `Dismiss: ${who}` })).toBeTruthy();
   });
 
+  it('names the current rate on the button for an hourly or daily worker', async () => {
+    fetchMock.mockResolvedValue(json({ held: [{ ...held, lines: [{ ...day, currentRate: { amount: 100, unit: 'hour' } }] }] }));
+    render(<ExternalHoursBanner runId="r1" />);
+    const add = await screen.findByRole('button', { name: /^Add to this run: Lerato N, 02 Jan 2027 at the current rate of R.*100.* an hour$/ });
+    expect(add.textContent).toMatch(/^Add to this run: 02 Jan 2027 at the current rate of R.*100.* an hour$/);
+  });
+
   it('gives no buttons to a line held for any other reason', async () => {
     fetchMock.mockResolvedValue(json({ held: [{ ...held, lines: [{ ...day, monthEnd: undefined }] }] }));
     render(<ExternalHoursBanner runId="r1" />);
