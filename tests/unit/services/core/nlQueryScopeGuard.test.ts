@@ -166,3 +166,50 @@ describe('R-009 global reference tables do not propagate scope', () => {
     expect(enforceTenantScope(sql, own).ok).toBe(true);
   });
 });
+
+// A child table with no company_id has no RLS either, so this guard is the only thing scoping it.
+describe('a company_id predicate that does not bind to the child table', () => {
+  const rejected: Array<[string, string]> = [
+    ['resolves to the OUTER query in a correlated subquery',
+      `SELECT (SELECT COUNT(*) FROM customer_invoice_items WHERE company_id = '${CID}') AS n FROM customer_invoices ci WHERE ci.company_id = '${CID}' LIMIT 1`],
+    ['resolves to a CTE in the same FROM',
+      `WITH c AS (SELECT company_id FROM customers WHERE company_id = '${CID}' LIMIT 1) SELECT COUNT(*) FROM customer_invoice_items, c WHERE company_id = '${CID}'`],
+    ['resolves to a derived table in the same FROM',
+      `SELECT COUNT(*) FROM customer_invoice_items, (SELECT company_id FROM customers WHERE company_id = '${CID}' LIMIT 1) d WHERE company_id = '${CID}'`],
+    ['names an alias that differs from the child\'s only by quoted case',
+      `SELECT COUNT(*) FROM customer_invoice_items "C", customers c WHERE c.company_id = '${CID}'`],
+    ['names a CTE alias that differs from a tenant table\'s only by quoted case',
+      `WITH t AS (SELECT company_id FROM customers WHERE company_id = '${CID}') SELECT "C".name FROM t c, suppliers "C" WHERE c.company_id = '${CID}'`],
+  ];
+  it.each(rejected)('rejects one that %s', (_why, sql) => {
+    expect(enforceTenantScope(sql, CID).ok).toBe(false);
+  });
+
+  it.each([
+    ['a quoted "COMPANY_ID" that a derived table supplies',
+      `SELECT name FROM customers, (SELECT '${CID}' AS "COMPANY_ID") d WHERE "COMPANY_ID" = '${CID}'`],
+    ['a quoted "COMPANY_ID" that a CTE supplies',
+      `WITH d AS (SELECT '${CID}' AS "COMPANY_ID") SELECT name FROM customers, d WHERE "COMPANY_ID" = '${CID}'`],
+    ['a table column list that renames another column to company_id',
+      `SELECT x.name FROM customers x(a, company_id) WHERE x.company_id = '${CID}'`],
+    ['table column lists that rename shared values to the join keys',
+      `SELECT it.description FROM customer_invoices ci JOIN customer_invoice_items it(a, b, description, invoice_id) ON it.invoice_id = ci.id WHERE ci.company_id = '${CID}'`],
+  ])('rejects %s', (_why, sql) => {
+    expect(enforceTenantScope(sql, CID).ok).toBe(false);
+  });
+
+  it('still allows upper-case unquoted column names, which PostgreSQL folds', () => {
+    const sql = `SELECT ci.TOTAL_AMOUNT FROM customer_invoices ci JOIN customer_invoice_items it ON it.INVOICE_ID = ci.ID WHERE ci.COMPANY_ID = '${CID}'`;
+    expect(enforceTenantScope(sql, CID).ok).toBe(true);
+  });
+
+  it('still allows a correlated subquery that seeds a table having its own company_id', () => {
+    const sql = `SELECT c.name, (SELECT COUNT(*) FROM customer_invoices WHERE company_id = '${CID}') AS n FROM customers c WHERE c.company_id = '${CID}'`;
+    expect(enforceTenantScope(sql, CID).ok).toBe(true);
+  });
+
+  it('still allows mixed-case unquoted aliases, which PostgreSQL folds', () => {
+    const sql = `SELECT CI.total_amount FROM customer_invoices CI JOIN customer_invoice_items Cii ON cii.invoice_id = ci.id WHERE Ci.company_id = '${CID}'`;
+    expect(enforceTenantScope(sql, CID).ok).toBe(true);
+  });
+});

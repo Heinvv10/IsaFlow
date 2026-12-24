@@ -50,3 +50,47 @@ it('still returns own assets with their category name', async () => {
   const result = await ask(`SELECT a.name, ac.name AS category FROM assets a JOIN asset_categories ac ON a.category_id = ac.id WHERE a.company_id = '${own}'`);
   expect(result.state.body).toMatchObject({ data: { rows: [{ name: 'R009 own asset', category: 'R009 shared' }] } });
 });
+
+/** customer_invoice_items has no company_id and no RLS: the scope guard is what keeps another company's lines out. */
+it.each([
+  ['a correlated subquery', `SELECT (SELECT string_agg(description, ',') FROM customer_invoice_items WHERE company_id = '${own}') AS d FROM assets a WHERE a.company_id = '${own}'`],
+  ['a CTE beside the child table', `WITH c AS (SELECT company_id FROM assets WHERE company_id = '${own}') SELECT description FROM customer_invoice_items, c WHERE company_id = '${own}'`],
+  ['an alias differing only by quoted case', `SELECT "A".description FROM customer_invoice_items "A", assets a WHERE a.company_id = '${own}'`],
+])('blocks another company\'s invoice lines through %s', async (_shape, sql) => {
+  const customer = crypto.randomUUID(), invoice = crypto.randomUUID(), line = `foreign-line-${crypto.randomUUID()}`;
+  await pool.query('INSERT INTO customers(id,company_id,name) VALUES($1,$2,$3)', [customer, foreign, 'R009 foreign customer']);
+  await pool.query("INSERT INTO customer_invoices(id,company_id,customer_id,invoice_number,invoice_date,due_date,total_amount,status,created_by) VALUES($1,$2,$3,'R009-INV','2026-01-01','2026-01-31',100,'draft',$4)", [invoice, foreign, customer, user]);
+  await pool.query('INSERT INTO customer_invoice_items(invoice_id,description,quantity,unit_price,amount) VALUES($1,$2,1,100,100)', [invoice, line]);
+  try {
+    const result = await ask(sql);
+    expect(JSON.stringify(result.state.body)).not.toContain(line);
+    expect(result.state.body).toMatchObject({ data: { summary: 'Scope error', rows: [] } });
+  } finally {
+    await pool.query('DELETE FROM customer_invoices WHERE id=$1', [invoice]);
+    await pool.query('DELETE FROM customers WHERE id=$1', [customer]);
+  }
+});
+
+it('blocks another company\'s invoice lines through column aliases that turn an amount into the join key', async () => {
+  const [customer, foreignCustomer, invoice, foreignInvoice] = Array.from({ length: 4 }, () => crypto.randomUUID());
+  const line = `foreign-line-${crypto.randomUUID()}`;
+  await pool.query("INSERT INTO customers(id,company_id,name) VALUES($1,$2,'R009 own customer'),($3,$4,'R009 foreign customer')", [customer, own, foreignCustomer, foreign]);
+  await pool.query("INSERT INTO customer_invoices(id,company_id,customer_id,invoice_number,invoice_date,due_date,total_amount,status,created_by) VALUES($1,$2,$3,'R009-OWN','2026-01-01','2026-01-31',100,'draft',$7),($4,$5,$6,'R009-FOR','2026-01-01','2026-01-31',100,'draft',$7)", [invoice, own, customer, foreignInvoice, foreign, foreignCustomer, user]);
+  await pool.query('INSERT INTO customer_invoice_items(invoice_id,description,quantity,unit_price,amount) VALUES($1,$2,1,100,100)', [foreignInvoice, line]);
+  /** The table's columns in order, with `from` renamed to `to` and the real `to` moved aside. */
+  const renamed = async (table: string, from: string, to: string) => {
+    const { rows } = await pool.query<{ c: string }>("SELECT column_name AS c FROM information_schema.columns WHERE table_schema='public' AND table_name=$1 ORDER BY ordinal_position", [table]);
+    return rows.map(({ c }) => (c === from ? to : c === to ? `real_${to}` : c)).join(', ');
+  };
+  try {
+    const sql = `SELECT it.description FROM customer_invoices ci(${await renamed('customer_invoices', 'total_amount', 'id')}) JOIN customer_invoice_items it(${await renamed('customer_invoice_items', 'amount', 'invoice_id')}) ON it.invoice_id = ci.id WHERE ci.company_id = '${own}'`;
+    // The query itself does reach the other company's line, so only the guard stops it.
+    expect((await pool.query<{ description: string }>(sql)).rows.map((r) => r.description)).toContain(line);
+    const result = await ask(sql);
+    expect(JSON.stringify(result.state.body)).not.toContain(line);
+    expect(result.state.body).toMatchObject({ data: { summary: 'Scope error', rows: [] } });
+  } finally {
+    await pool.query('DELETE FROM customer_invoices WHERE id=ANY($1::uuid[])', [[invoice, foreignInvoice]]);
+    await pool.query('DELETE FROM customers WHERE id=ANY($1::uuid[])', [[customer, foreignCustomer]]);
+  }
+});

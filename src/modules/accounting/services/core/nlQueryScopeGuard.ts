@@ -14,8 +14,8 @@
  *      tree is a pure conjunction we can flatten.
  *   2. A "seed" exists: some alias carries an AND-ed equality
  *      `alias.company_id = '<callerCompanyId>'` matching the caller's own id
- *      exactly. (A predicate on a non-existent column errors at execution, so
- *      seed detection by predicate presence is safe.)
+ *      exactly. A NO_COMPANY_TABLES alias is never a seed: it has no such column, so an
+ *      unqualified one binds to an OUTER query, CTE or derived table and scopes nothing.
  *   3. Every base table referenced by that select is reachable from a seed via
  *      the join graph — where an edge is added ONLY for a predicate `A.x = B.y`
  *      that matches a real foreign-key→primary-key relationship (see FK_PAIRS).
@@ -60,10 +60,10 @@ function stringLiteralValue(expr: Node): string | null {
   return null;
 }
 
-/** A column reference like `alias.col`, or unqualified `col`. */
+/** A column reference like `alias.col`, or unqualified `col`. Case is kept: the parser folds unquoted names as PostgreSQL does, and "C" is not c. */
 function columnRef(expr: Node): { table: string | null; column: string } | null {
   if (expr && expr.type === 'ref' && typeof expr.name === 'string') {
-    return { table: expr.table?.name ? String(expr.table.name).toLowerCase() : null, column: expr.name.toLowerCase() };
+    return { table: expr.table?.name ? String(expr.table.name) : null, column: expr.name };
   }
   return null;
 }
@@ -115,9 +115,11 @@ function validateSelect(sel: Node, companyId: string, cteNames: Set<string>): Sc
     if (entry.type === 'statement') continue;
     if (entry.type !== 'table') return fail(`unsupported FROM entry type '${entry.type}'`);
     const tableName = String(entry.name?.name ?? '').toLowerCase();
-    const alias = String(entry.name?.alias ?? tableName).toLowerCase();
+    const alias = String(entry.name?.alias ?? entry.name?.name ?? '');
     if (cteNames.has(tableName)) continue; // CTE ref — validated in its body
     if (!tableName) return fail('unnamed table');
+    // `customers c(id, company_id)` renames columns by position, so no predicate on them can be trusted.
+    if (entry.name.columnNames?.length) return fail('column aliases on a table are not permitted');
     aliasTable.set(alias, tableName);
   }
   if (aliasTable.size === 0) return { ok: true };
@@ -155,6 +157,7 @@ function validateSelect(sel: Node, companyId: string, cteNames: Set<string>): Sc
 
   const onlyAlias = aliasTable.size === 1 ? [...aliasTable.keys()][0]! : null;
   const seeds = new Set<string>();
+  const seed = (a: string | null) => { if (a && aliasTable.has(a) && !NO_COMPANY_TABLES.has(aliasTable.get(a)!)) seeds.add(a); };
   const edges = new Map<string, Set<string>>();
   // Edges over an id-only FK (edgeNeedsBothSeeds): kept only if BOTH aliases are seeded, decided after the seeds are known.
   const seedBothEdges: Array<[string, string]> = [];
@@ -171,14 +174,8 @@ function validateSelect(sel: Node, companyId: string, cteNames: Set<string>): Sc
     const right = columnRef(c.right);
 
     // Seed: company_id = '<callerId>'
-    if (left && left.column === 'company_id' && stringLiteralValue(c.right) === companyId) {
-      const a = left.table ?? onlyAlias;
-      if (a && aliasTable.has(a)) seeds.add(a);
-    }
-    if (right && right.column === 'company_id' && stringLiteralValue(c.left) === companyId) {
-      const a = right.table ?? onlyAlias;
-      if (a && aliasTable.has(a)) seeds.add(a);
-    }
+    if (left && left.column === 'company_id' && stringLiteralValue(c.right) === companyId) seed(left.table ?? onlyAlias);
+    if (right && right.column === 'company_id' && stringLiteralValue(c.left) === companyId) seed(right.table ?? onlyAlias);
 
     // FK edge: both sides qualified, and the (table,col) pair is a real FK→PK.
     if (left && right && left.table && right.table) {
