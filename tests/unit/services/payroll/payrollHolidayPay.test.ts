@@ -88,6 +88,10 @@ describe('the public holidays of a period', () => {
     expect(publicHolidaysBetween('2027-12-01', '2027-12-31')).toEqual(['2027-12-16', '2027-12-25', '2027-12-26', '2027-12-27']);
     expect(publicHolidaysBetween('2026-08-01', '2026-08-31')).toEqual(['2026-08-09', '2026-08-10']);
   });
+  it('counts a holiday on the first and on the last day of the period', () => {
+    expect(publicHolidaysBetween('2026-12-16', '2026-12-25')).toEqual(['2026-12-16', '2026-12-25']);
+  });
+
   it('keeps to the period, across a year end', () => {
     expect(publicHolidaysBetween('2026-12-28', '2027-01-03')).toEqual(['2027-01-01']);
     expect(publicHolidaysBetween('2026-06-17', '2026-06-30')).toEqual([]);

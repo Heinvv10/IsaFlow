@@ -77,6 +77,18 @@ describe('the stored amount against today\'s data', () => {
     expect((await stored()).map((r) => r.amount)).toEqual([1200]);
   });
 
+  it('R20 000 raised to R26 000 after capture: R923.08 is held where R1 200.00 is due, and the recalculation says so', async () => {
+    await capture();
+    await basic('amount = 26000');
+    await recalculate();
+    expect((await line(dec)).gross).toBe(26923.08);
+    expect((await onLine()).replace(/\s/g, '')).toMatch(/capturedatR923[.,]08andtoday'sfiguresgiveR1200[.,]00/);
+    expect((await refusal())?.code).toBe('holiday_terms_changed');
+    await captureAgain();
+    expect((await line(dec)).gross).toBe(27200);
+    expect(await refusal()).toBeNull();
+  });
+
   it('an earning switched off for a calculation and on again: recalculate before approving', async () => {
     await capture();
     await overtime(false);

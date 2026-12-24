@@ -20,6 +20,8 @@ vi.mock('@/modules/accounting/services/payroll/payrollRunKindGuard', async (orig
 vi.mock('@/modules/accounting/services/payroll/payrollFrequencyGuard', async (orig) => ({
   ...await orig<typeof import('@/modules/accounting/services/payroll/payrollFrequencyGuard')>(), assertFrequencyCostable: vi.fn(async () => undefined),
 }));
+// The holiday check reads the database; its own tests are payrun-holiday-approval.int.test.ts.
+vi.mock('@/modules/accounting/services/payroll/payrollRunHolidayGate', () => ({ holidayRowChecks: vi.fn(async () => []), holidayResults: () => [] }));
 vi.mock('@/modules/accounting/services/payroll/payrollRunCadence', () => ({ loadLineCadences: vi.fn(async () => new Map()) }));
 vi.mock('@/modules/accounting/services/payroll/etiPriorEmployment', () => ({ withEtiPriorMonths: async (_c: string, e: unknown[]) => e }));
 vi.mock('@/modules/accounting/services/payroll/etiPeriodGuard', async (orig) => ({

@@ -109,6 +109,31 @@ describe('public holiday work of a salaried employee', () => {
     expect(Number((await pool.query('SELECT eti FROM payroll_run_lines WHERE run_id = $1 AND employee_id = $2', [dec, state.employee])).rows[0]!.eti)).toBe(1237.5);
   });
 
+  // R21 000 basic and R3 000 more: R288 000 a year where the R3 000 is pay (above R269 600.90), R252 000 where it is an
+  // employer's contribution, which the earnings threshold leaves out.
+  const withExtra = async (code: string) => {
+    const extra = await fx.addComponent(state.coA, `Extra ${code}`, code, 'earning', true);
+    await pool.query(`UPDATE payroll_employee_components SET amount = 21000 WHERE employee_id = $1 AND is_recurring`, [state.employee]);
+    await fx.addRow(extra, 3000, '2026-01-01', null, true);
+  };
+  const codesOnLine = async () => (await line(dec)).validation_results.map((v: { code: string }) => v.code);
+  const EXTRAS: Array<[string, boolean]> = [['3810', false], ['3817', false], ['3825', false], ['3828', false], ['3606', true]];
+
+  it.each(EXTRAS)('with R3 000 of %s, the panel and the holiday line say above the threshold: %s', async (code, above) => {
+    await withExtra(code);
+    const res = await holiday('2026-12-26', 6, false);
+    expect(res.statusCode, JSON.stringify(res.body)).toBe(200);
+    const inputs = (res.body.data as unknown as { inputs: { holiday: { employees: Array<{ aboveThreshold: boolean }> } } }).inputs;
+    expect([inputs.holiday.employees[0]!.aboveThreshold, (await codesOnLine()).includes('HOLIDAY_ABOVE_BCEA_THRESHOLD')]).toEqual([above, above]);
+  });
+
+  it.each(EXTRAS)('with R3 000 of %s, the overtime warning says above the threshold: %s', async (code, above) => {
+    await withExtra(code);
+    const res = await put(dec, { employeeId: state.employee, units: { kind: 'overtime', multiplier: 1.5, quantity: 8, ratePerKm: null, expectedQuantity: null } });
+    expect(res.statusCode, JSON.stringify(res.body)).toBe(200);
+    expect((await codesOnLine()).includes('OVERTIME_ABOVE_BCEA_THRESHOLD')).toBe(above);
+  });
+
   it('2x hours in a period with a public holiday warn on the line', async () => {
     const res = await put(dec, { employeeId: state.employee, units: { kind: 'overtime', multiplier: 2, quantity: 8, ratePerKm: null, expectedQuantity: null } });
     expect(res.statusCode).toBe(200);
