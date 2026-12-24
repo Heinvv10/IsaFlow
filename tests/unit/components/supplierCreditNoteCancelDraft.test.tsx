@@ -49,6 +49,14 @@ describe('supplier credit note page — Cancel draft', () => {
     expect(screen.queryByRole('button', { name: /^Delete$/ })).toBeNull();
   });
 
+  // Nothing loads a saved draft into the new-note page, so an Edit link there opened a blank note beside the draft (#2068).
+  it('offers no Edit on a draft: it cannot be changed, only posted or cancelled', async () => {
+    render(<SupplierCreditNoteDetailPage />);
+    await screen.findByRole('button', { name: /^Cancel draft$/ });
+    expect(screen.queryByRole('link', { name: /Edit/ })).toBeNull();
+    expect(screen.queryByRole('button', { name: /Edit/ })).toBeNull();
+  });
+
   it('clicking it posts cancel_draft (not cancel) for this note, then leaves for the list', async () => {
     render(<SupplierCreditNoteDetailPage />);
     const button = await screen.findByRole('button', { name: /^Cancel draft$/ });
