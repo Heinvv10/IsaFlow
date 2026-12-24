@@ -106,7 +106,7 @@ export async function createRecurringInvoice(companyId: string,
       ${dates.endDate}, ${input.description || null},
       ${JSON.stringify(input.lineItems)}::JSONB, ${subtotal}, ${taxRate},
       ${taxAmount}, ${totalAmount}, ${input.paymentTerms || null}, ${userId},
-      ARRAY[${userId}::UUID]
+      ARRAY[lower(${userId})]
     ) RETURNING *
   `) as Row[];
 

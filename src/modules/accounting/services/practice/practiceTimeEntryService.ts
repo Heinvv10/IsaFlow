@@ -19,6 +19,7 @@ import { roundHours, lineTotalFor, PracticeEntryRefusal } from './practiceTimeEn
 import { assertJobForPracticeClient, rethrowJobFkAsRefusal } from './practiceClientFence';
 import { mapEntry } from './practiceTimeEntryMap';
 import { isRealCalendarDate } from '@/lib/validation';
+import { timeEntryAuthor } from '../gl/approvalAuthors';
 
 export { listPracticeEntries } from './practiceTimeEntryList';
 
@@ -190,8 +191,8 @@ export async function updatePracticeEntry(
       content_authors    = CASE WHEN applied_rate IS DISTINCT FROM ${appliedRate}::NUMERIC
                                   OR billable IS DISTINCT FROM COALESCE(${input.billable ?? null}::BOOLEAN, billable)
                                   OR (hours IS DISTINCT FROM COALESCE(${input.hours !== undefined ? effectiveHours : null}::NUMERIC, hours)
-                                      AND user_id IS DISTINCT FROM ${editedBy}::UUID)
-                             THEN approval_add_author(content_authors, ${editedBy}::UUID) ELSE content_authors END,
+                                      AND lower(user_id::TEXT) IS DISTINCT FROM lower(${editedBy}::TEXT))
+                             THEN approval_add_author(content_authors, ${timeEntryAuthor(editedBy)}) ELSE content_authors END,
       entry_date         = COALESCE(${input.entryDate ?? null}::DATE, entry_date),
       hours              = COALESCE(${input.hours !== undefined ? effectiveHours : null}, hours),
       practice_client_id = COALESCE(${input.practiceClientId ?? null}::UUID, practice_client_id),

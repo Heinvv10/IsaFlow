@@ -33,7 +33,7 @@ export async function withContentEditorStamp<T>(
     const result = await edit();
     await sql`
       UPDATE supplier_invoices
-      SET content_authors = approval_add_author(content_authors, ${editedBy}::UUID), content_edited_at = NOW()
+      SET content_authors = approval_add_author(content_authors, ${editedBy}), content_edited_at = NOW()
       WHERE id = ${invoiceId}::UUID AND company_id = ${companyId}::UUID
         AND approval_document_digest(company_id, 'supplier_invoice', id) IS DISTINCT FROM ${before?.digest ?? null}::TEXT
     `;
