@@ -18,8 +18,11 @@ const OFFICIAL_RATES: ReadonlyArray<readonly [from: string, rate: number]> = [
   ['2026-10', 0.0825],
 ];
 
-/** After this many months without a new row, the run says so. */
-const STALE_AFTER_MONTHS = 6;
+/**
+ * After this many months without a new row, the run says so. The rate is set every two months, and the warning has to be able
+ * to appear on a run the tax tables can calculate: a longer wait first fired after their last month.
+ */
+const STALE_AFTER_MONTHS = 3;
 
 const monthOf = (periodYear: number, periodMonth: number) => `${periodYear}-${String(periodMonth).padStart(2, '0')}`;
 
@@ -39,7 +42,7 @@ export function officialRateFor(periodYear: number, periodMonth: number): number
   return OFFICIAL_RATES.filter(([from]) => from <= month).at(-1)?.[1] ?? null;
 }
 
-/** Whether the newest row is more than six months older than the pay period. */
+/** Whether the newest row is more than STALE_AFTER_MONTHS older than the pay period. */
 export function officialRateIsStale(periodYear: number, periodMonth: number): boolean {
   const [year, month] = OFFICIAL_RATES.at(-1)![0].split('-').map(Number) as [number, number];
   return (periodYear - year) * 12 + (periodMonth - month) > STALE_AFTER_MONTHS;
@@ -49,6 +52,6 @@ export function officialRateIsStale(periodYear: number, periodMonth: number): bo
 export const STALE_OFFICIAL_RATE_WARNING = {
   code: 'LOAN_OFFICIAL_RATE_STALE',
   severity: 'warning' as const,
-  message: 'The official interest rate used for the loan benefit has had no update for more than six months. '
+  message: 'The official interest rate used for the loan benefit has had no update for more than three months. '
     + 'Check the SARS rate for this period before approving.',
 };

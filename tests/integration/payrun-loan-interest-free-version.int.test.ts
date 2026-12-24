@@ -1,5 +1,5 @@
 /**
- * An interest_free loan's fringe benefit is at a rate of 0 (calculation version 24). A version-23 run computed it at
+ * An interest_free loan's fringe benefit is at a rate of 0 (calculation version 25). A version-23 run computed it at
  * the rate stored on the row, so it must be calculated again before approval; an approved run is left as it was.
  * Disposable fixture DB only.
  */
@@ -58,7 +58,7 @@ describe('a run calculated by version 23 with an interest_free loan that holds a
 
   it('keeps its amounts once approved: viewing it recalculates nothing', async () => {
     await versionTwentyThreeRun();
-    await pool.query('UPDATE payroll_run_headers SET calculation_version = 24 WHERE id = $1', [fx.state.nov]);
+    await pool.query('UPDATE payroll_run_headers SET calculation_version = 25 WHERE id = $1', [fx.state.nov]);
     await approve(fx, fx.state.nov, 'approved before the change');
     await pool.query('UPDATE payroll_run_headers SET calculation_version = 23 WHERE id = $1', [fx.state.nov]);
     const stored = { line: await fx.line(fx.state.nov), header: await fx.header(fx.state.nov) };

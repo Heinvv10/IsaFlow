@@ -16,7 +16,7 @@
 import { sql } from '@/lib/neon';
 import type { DbRow, TxSql } from '@/lib/neon';
 import { formatMoney } from '@/lib/money/formatMoney';
-import { fringeBenefitOf, type ApplyLoanResult } from './payrollLoanService';
+import { loanBenefit, type ApplyLoanResult } from './payrollLoanService';
 import { chargedLoanRate } from './payrollLoanSchedule';
 import { officialRateFor } from './payrollLoanOfficialRate';
 import { listPayrollRunEmployees } from './payrollEmployeeService';
@@ -57,7 +57,7 @@ async function loanNeeds(loan: LoanInRun, present: LoanComponentsPresent, db: Tx
          AND (p.run_id = ${loan.runId}::uuid
            OR (p.run_id IS NULL AND p.period_year = ${loan.periodYear} AND p.period_month = ${loan.periodMonth}))
     )
-    SELECT l.id, l.loan_number, l.employee_id, pe.employee_number, l.method, l.annual_interest_rate,
+    SELECT l.id, l.loan_number, l.employee_id, pe.employee_number, l.method, l.annual_interest_rate, l.fringe_exemption,
            s.interest, s.principal, s.opening_balance
       FROM payroll_loans l
       JOIN payroll_employees pe ON pe.id = l.employee_id
@@ -76,7 +76,7 @@ async function loanNeeds(loan: LoanInRun, present: LoanComponentsPresent, db: Tx
   const r = rows[0];
   if (!r) return null;
   const instalment = round2(Number(r.interest) + Number(r.principal));
-  const fringeBenefit = fringeBenefitOf(loan.officialRate, chargedLoanRate(r.method, r.annual_interest_rate), Number(r.opening_balance), loan);
+  const fringeBenefit = loanBenefit(r.fringe_exemption, loan.officialRate, chargedLoanRate(r.method, r.annual_interest_rate), Number(r.opening_balance), loan);
   const missing = [
     ...(instalment > 0 && !present.deduction ? ['deduction' as const] : []),
     ...(fringeBenefit > 0 && !present.fringe ? ['fringe' as const] : []),

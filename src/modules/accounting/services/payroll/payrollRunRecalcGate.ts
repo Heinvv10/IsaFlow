@@ -28,6 +28,7 @@ import { payrollTermsChangedSinceCalculation } from '@/modules/accounting/servic
 import type { PayrollJournalNote } from './payrollJournalBuilder';
 import { sdlRecalculateRefusal } from './payrollSdlMonthGate';
 import { straddleRefusal } from './payrollFrequencyStraddle';
+import { casualLimitRefusal } from './payrollCasualLimit';
 
 export const TERMINATION_BASE_MISSING = 'TERMINATION_BASE_MISSING';
 export const FRINGE_BENEFIT_NOT_APPLIED = 'FRINGE_BENEFIT_NOT_APPLIED';
@@ -90,6 +91,18 @@ export async function runLinesRefusal(companyId: string, runId: string): Promise
       AND a.created_at > h.calculated_at
     ORDER BY 1
   `) as DbRow[]));
+  // A loan marked, or unmarked, as carrying no fringe benefit after calculation (audit entity payroll_loan).
+  changed.push(...((await sql`
+    SELECT DISTINCT e.employee_number
+    FROM payroll_run_headers h
+    JOIN audit_log a ON a.company_id = h.company_id AND a.entity_type = 'payroll_loan' AND a.action = 'update'
+    JOIN payroll_loans ln ON ln.id = a.entity_id AND ln.company_id = h.company_id
+    JOIN payroll_employees e ON e.id = ln.employee_id AND e.company_id = h.company_id
+    WHERE h.id = ${runId}::uuid AND h.company_id = ${companyId}::uuid
+      AND e.id = ANY(${ids}::uuid[])
+      AND a.created_at > h.calculated_at
+    ORDER BY 1
+  `) as DbRow[]));
   // A counts_as_rfi switch, after calculation, of a component ON the line (RF): that line's percent rows (and DBF's defined-benefit
   // rows, valued on the same RFI) may now be costed wrong.
   changed.push(...((await sql`
@@ -123,7 +136,7 @@ export async function runLinesRefusal(companyId: string, runId: string): Promise
   if (changed.length > 0) {
     return {
       code: 'components_changed_after_calculation',
-      detail: `Pay component dates, a fringe benefit, a component's retirement-funding income switch, an end date, termination details, an s18A receipt tick or the work terms (tax status, pay basis, hours, rates) changed after this run was calculated for ${[...new Set(changed.map((r) => String(r.employee_number)))].sort().join(', ')}: `
+      detail: `Pay component dates, a fringe benefit, a loan's fringe-benefit exemption, a component's retirement-funding income switch, an end date, termination details, an s18A receipt tick or the work terms (tax status, pay basis, hours, rates) changed after this run was calculated for ${[...new Set(changed.map((r) => String(r.employee_number)))].sort().join(', ')}: `
         + 'the run still holds the old figures. Recalculate this run, then approve it.',
     };
   }
@@ -199,6 +212,8 @@ export async function runLinesRefusal(companyId: string, runId: string): Promise
   // An employee's first run at a new frequency that pays days twice or leaves days unpaid, not acknowledged (wave 6 FQd).
   const straddle = await straddleRefusal(companyId, runId, lineIds);
   if (straddle) return straddle;
+  const casual = await casualLimitRefusal(companyId, runId);
+  if (casual) return casual;
   // A run of the month costed on an SDL decision the month, judged now, no longer gives (payrollSdlMonthGate, wave 6 FQb1).
   return sdlRecalculateRefusal(companyId, runId);
 }

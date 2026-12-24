@@ -27,7 +27,7 @@ describe('the SARS official rate of a pay period', () => {
 
 describe('a table nobody has added a row to', () => {
   // The newest row is from 1 October 2026.
-  it.each([[2026, 10, false], [2027, 4, false], [2027, 5, true], [2028, 1, true]])('%i-%i stale: %s', (year, month, stale) => {
+  it.each([[2026, 10, false], [2027, 1, false], [2027, 2, true], [2028, 1, true]])('%i-%i stale: %s', (year, month, stale) => {
     expect(officialRateIsStale(year, month)).toBe(stale);
   });
 });

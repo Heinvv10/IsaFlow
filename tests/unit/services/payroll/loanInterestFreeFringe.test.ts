@@ -51,6 +51,12 @@ describe.each(Object.entries(readers))('a period with no official rate (%s)', (_
     await expect(read(db('declining_balance', 0.03), unrated)).rejects.toThrow('No official rate on file for 2023-05');
   });
 
+  it('does not refuse an exempt loan, which has no benefit and so needs no rate', async () => {
+    const exempt = (async (strings: TemplateStringsArray) => (await db('declining_balance', 0.03)(strings))
+      .map((row) => ({ ...(row as object), fringe_exemption: 'own_studies' }))) as unknown as TxSql;
+    expect(await read(exempt, unrated)).toBe(0);
+  });
+
   it('does not refuse a loan with nothing outstanding, which has no benefit', async () => {
     expect(await read(db('declining_balance', 0.03, '0'), unrated)).toBe(0);
   });

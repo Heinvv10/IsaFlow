@@ -7,6 +7,7 @@ import type { NextApiResponse } from 'next';
 import { z } from 'zod';
 import { withErrorHandler } from '@/lib/api-error-handler';
 import { apiResponse } from '@/lib/apiResponse';
+import { respondIfLockTimeout } from '@/lib/apiDocumentLock';
 import {
   withAuth,
   withCsrf,
@@ -16,6 +17,8 @@ import {
 import {
   createLoan,
   listLoans,
+  LOAN_EXEMPTIONS,
+  LoanExemptionRefusedError,
   LoanFirstPeriodError,
   type LoanMethod,
   type LoanStatus,
@@ -37,6 +40,7 @@ const CreateBody = z
     firstPeriodYear: z.number().int().min(2000).max(2100),
     firstPeriodMonth: z.number().int().min(1).max(12),
     notes: z.string().max(1000).optional(),
+    fringeExemption: z.enum(LOAN_EXEMPTIONS).nullable().optional(),
   })
   .strict();
 
@@ -70,10 +74,13 @@ async function handler(req: AuthenticatedNextApiRequest, res: NextApiResponse): 
         firstPeriodYear: parsed.data.firstPeriodYear,
         firstPeriodMonth: parsed.data.firstPeriodMonth,
         notes: parsed.data.notes,
+        fringeExemption: parsed.data.fringeExemption,
       });
       return apiResponse.created(res, loan);
     } catch (err) {
       if (respondIfRunKindUnsupported(res, err)) return; // wave 6 FQc: refused for a weekly or fortnightly employee (400)
+      if (respondIfLockTimeout(res, err)) return;
+      if (err instanceof LoanExemptionRefusedError) return apiResponse.badRequest(res, err.message);
       if (err instanceof LoanFirstPeriodError) return apiResponse.badRequest(res, err.message);
       return apiResponse.badRequestFromError(res, err, 'Create failed');
     }
