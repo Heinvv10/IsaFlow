@@ -1,6 +1,6 @@
 /** The lines stored for a scanned bill add up to its header: net, and VAT per line only where the scan and the header agree. */
 import { describe, expect, it } from 'vitest';
-import { scannedBillLines } from '@/modules/accounting/services/core/scannedBillLines';
+import { readNote, scannedBillLines } from '@/modules/accounting/services/core/scannedBillLines';
 import type { ExtractedLineItem } from '@/modules/accounting/types/documentCapture.types';
 
 type Class = ExtractedLineItem['vatClassification'];
@@ -63,7 +63,8 @@ describe('scannedBillLines', () => {
   ])('makes one line "As per invoice" with no class where %s', (_why, items) => {
     const out = built(items, 1650, 150);
     expect(out.lines.map((l) => [l.description, l.quantity, l.unitPrice])).toEqual([['As per invoice', 1, 1500]]);
-    expect(figures(out)).toEqual([[1500, 150, 15, null]]);
+    // 150 on 1500 is 10%: the line is known not to be all 15%, so it is not given 15.
+    expect(figures(out)).toEqual([[1500, 150, 10, null]]);
     expect(out.checkVat).toBe(true);
   });
 
@@ -75,12 +76,35 @@ describe('scannedBillLines', () => {
 
   it('makes one line where the header VAT is more than the rate allows', () => {
     const out = built([item(100, 'standard')], 140, 40);
-    expect(figures(out)).toEqual([[100, 40, 15, null]]);
+    expect(figures(out)).toEqual([[100, 40, 40, null]]);
     expect(out.checkVat).toBe(true);
   });
 
   it('gives no line VAT where the header has none', () => {
     const out = built([item(100), item(50, 'exempt')], 150, 0);
     expect(figures(out)).toEqual([[100, 0, 0, 'zero_rated'], [50, 0, 0, 'exempt']]);
+  });
+
+  it('does not let a small zero-rated line disappear into the rounding of a full-rate total', () => {
+    const out = built([item(100, 'standard'), item(0.05, 'zero_rated')], 115.05, 15);
+    expect(figures(out)).toEqual([[100, 15, 15, 'standard'], [0.05, 0, 0, 'zero_rated']]);
+  });
+
+  it.each([['zero_rated'], ['exempt']] as const)('gives no 15 to the one line where the scan read a %s line in it', (cls) => {
+    const out = built([item(900, 'standard'), item(100, cls)], 1725, 225);
+    expect(figures(out)).toEqual([[1500, 225, 15, null]]);
+  });
+
+  it('allows half a cent of rounding a line, at least one, and no more', () => {
+    const lines = [item(100), item(100), item(100), item(100)];
+    expect(built(lines, 460.02, 60.02).checkVat).toBe(false);
+    expect(built(lines, 460.03, 60.03).checkVat).toBe(true);
+  });
+});
+
+describe('readNote', () => {
+  it('keeps what was read, marked as not adding up', () => {
+    const note = readNote([item(900, null, { description: 'Pump', quantity: 2, unitPrice: 450 }), item(5, null, { description: 'Fee', unitPrice: null })]);
+    expect(note.replace(/\u00a0/g, ' ')).toMatch(/^Read from the scan, does not add up to the bill total:\nPump: 2 x R\s?450[.,]00 = R\s?900[.,]00\nFee: 1 x not read = R\s?5[.,]00$/);
   });
 });

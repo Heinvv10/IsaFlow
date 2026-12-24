@@ -97,6 +97,8 @@ export async function planCaptureBillLines(
   if (!(invoice.totalAmount > 0)) {
     return { refusal: 'The document has no total to bill. Correct the extracted total, then post it again.' };
   }
+  // Amounts that do not add up make no line: the draft waits for a person to enter them.
+  if (invoice.withoutLines) return { lines: [] };
   const accountId = captureAccountId ?? rule?.defaultGlAccountId ?? null;
 
   let lines: CaptureBillLine[];

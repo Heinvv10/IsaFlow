@@ -81,26 +81,34 @@ const gl = async () => (await pool.query(
      FROM gl_journal_lines jl JOIN gl_journal_entries je ON je.id = jl.journal_entry_id JOIN gl_accounts a ON a.id = jl.gl_account_id
     WHERE jl.company_id = $1 AND je.status = 'posted' GROUP BY 1 ORDER BY 1`, [company])).rows.map((r) => [r.acc, r.dr, r.cr]);
 
-async function billed(tag: string, lines: Line[], vat: number, total: number, via: 'pipeline' | 'capturePost' = 'pipeline') {
-  await seedCompany(tag);
-  const documentId = await scan(doc(`INV-${tag}`, `Vendor ${tag}`, lines, total - vat, vat, total, 15));
-  let posted;
-  if (via === 'pipeline') posted = await call(pipeline, 'POST', {}, { documentId });
+/** Posts a scanned bill through one of the two routes, with the supplier's rule set to publish by itself. Not approved here. */
+async function posted(tag: string, lines: Line[], vat: number, total: number, via: 'pipeline' | 'capturePost', subtotal = total - vat) {
+  const supplierId = await seedCompany(tag);
+  await pool.query('INSERT INTO supplier_coding_rules (company_id, supplier_id, auto_publish, auto_publish_min_confidence) VALUES ($1, $2, true, 0)', [company, supplierId]);
+  const documentId = await scan(doc(`INV-${tag}`, `Vendor ${tag}`, lines, subtotal, vat, total, 15));
+  let answer;
+  if (via === 'pipeline') answer = await call(pipeline, 'POST', {}, { documentId });
   else {
     const eventId = crypto.randomUUID();
     await pool.query(`INSERT INTO capture_events(id,company_id,channel,status,captured_document_id) VALUES($1,$2,'api','extracted',$3)`, [eventId, company, documentId]);
-    posted = await call(capturePost, 'POST', { id: eventId }, {});
+    answer = await call(capturePost, 'POST', { id: eventId }, {});
   }
-  expect(posted.statusCode).toBeLessThan(300);
-  const bill = async () => (await pool.query(
-    'SELECT id, status, tax_amount::float8 AS tax, total_amount::float8 AS total, notes FROM supplier_invoices WHERE company_id = $1', [company])).rows[0]!;
+  expect(answer.statusCode).toBeLessThan(300);
+}
+
+const bill = async () => (await pool.query(
+  'SELECT id, status, tax_amount::float8 AS tax, total_amount::float8 AS total, notes FROM supplier_invoices WHERE company_id = $1', [company])).rows[0]!;
+const lineRows = async () => (await pool.query(
+  `SELECT i.description AS d, i.line_total::float8 AS line, i.tax_amount::float8 AS tax, i.vat_classification AS cls, i.tax_rate::float8 AS rate
+     FROM supplier_invoice_items i JOIN supplier_invoices s ON s.id = i.supplier_invoice_id WHERE s.company_id = $1 ORDER BY i.line_total DESC`,
+  [company])).rows;
+
+async function billed(tag: string, lines: Line[], vat: number, total: number, via: 'pipeline' | 'capturePost' = 'pipeline') {
+  await posted(tag, lines, vat, total, via);
   if ((await bill()).status !== 'approved') {
     expect((await call(billAction, 'POST', {}, { action: 'approve', invoiceId: (await bill()).id })).statusCode).toBe(200);
   }
-  const items = (await pool.query(
-    `SELECT i.description AS d, i.line_total::float8 AS line, i.tax_amount::float8 AS tax, i.vat_classification AS cls
-       FROM supplier_invoice_items i JOIN supplier_invoices s ON s.id = i.supplier_invoice_id WHERE s.company_id = $1 ORDER BY i.line_total DESC`,
-    [company])).rows.map((x) => [x.d, x.line, x.tax, x.cls]);
+  const items = (await lineRows()).map((x) => [x.d, x.line, x.tax, x.cls]);
   const header = await bill();
   return { header: [header.total, header.tax], notes: header.notes, items, gl: await gl() };
 }
@@ -138,7 +146,10 @@ describe('a scanned supplier bill', () => {
   it.each(['pipeline', 'capturePost'] as const)('a mixed bill the scan cannot split is one line with no class, and says so (%s)', async (via) => {
     const b = await billed(`unsplit-${via}`, [['Taxed', 1000, 'standard'], ['Other', 500, null]], 150, 1650, via);
     expect(b.items).toEqual([['As per invoice', 1500, 150, null]]);
-    expect([b.header, b.gl, b.notes]).toEqual([[1650, 150], journal(150, 1650), 'Check the VAT per line.']);
+    expect([b.header, b.gl]).toEqual([[1650, 150], journal(150, 1650)]);
+    // What was read is kept on the bill, and the line carries the rate the header figures make, never 15.
+    expect(String(b.notes).replace(/\u00a0/g, ' ')).toMatch(/^Check the VAT per line\.\nRead from the scan, does not add up to the bill total:\nTaxed: 1 x R\s?1\s?000[.,]00 = R\s?1\s?000[.,]00\nOther: 1 x R\s?500[.,]00 = R\s?500[.,]00$/);
+    expect((await lineRows()).map((x) => x.rate)).toEqual([10]);
   }, 120_000);
 
   it('a VAT-inclusive bill matches its purchase order price for price, net with net', async () => {
@@ -154,5 +165,27 @@ describe('a scanned supplier bill', () => {
     expect(match.statusCode).toBe(200);
     const [line] = (match.body as unknown as { data: { itemResults: Array<{ priceVariancePct: number }> } }).data.itemResults;
     expect(line!.priceVariancePct).toBe(0);
+  }, 120_000);
+});
+
+describe.each(['pipeline', 'capturePost'] as const)('a scanned bill that needs checking (%s)', (via) => {
+  it('is published by itself only when it does not: the control', async () => {
+    await posted(`auto-ok-${via}`, [['Widget', 1150, 'standard']], 150, 1150, via);
+    expect((await bill()).status).toBe('approved');
+  }, 120_000);
+
+  it('stays a draft when its lines could not be made out, auto-publish and low value notwithstanding', async () => {
+    await posted(`auto-unsplit-${via}`, [['Taxed', 1000, 'standard'], ['Other', 500, null]], 150, 1650, via);
+    expect([(await bill()).status, await gl()]).toEqual(['draft', []]);
+  }, 120_000);
+
+  it('gets no line at all when its net and VAT do not make its total, and stays a draft that cannot be approved', async () => {
+    await posted(`header-${via}`, [['Widget', 1150, 'standard']], 150, 1150, via, 900);
+    const made = await bill();
+    expect([made.status, made.total, made.tax, await lineRows(), await gl()]).toEqual(['draft', 1150, 150, [], []]);
+    expect(String(made.notes)).toContain('do not add up to the total');
+    expect(String(made.notes)).toContain('Read from the scan, does not add up to the bill total:');
+    const approve = await call(billAction, 'POST', {}, { action: 'approve', invoiceId: made.id });
+    expect([approve.statusCode >= 400, (await bill()).status, await gl()]).toEqual([true, 'draft', []]);
   }, 120_000);
 });

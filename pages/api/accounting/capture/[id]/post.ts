@@ -184,7 +184,8 @@ async function handler(req: CompanyAuthedRequest, res: NextApiResponse) {
   // nor may figures the regex/OCR fallback recovered (K-072 round 14 policy),
   // and all three override `auto_publish`, whose rules judge the supplier and
   // the duplicate history rather than whether the amount is legible.
-  const unattendedRefused = refusesUnattendedApproval(extracted);
+  // Nor a bill whose lines or amounts need checking (needsVatReview), whatever the supplier's rule says.
+  const unattendedRefused = refusesUnattendedApproval(extracted) || invoiceInput.needsVatReview === true;
   const pipelineRoute = determineApprovalRoute(pipelineConfidence, invoiceInput.totalAmount, DEFAULT_THRESHOLDS);
   // #1656: a bill this would approve, posted by a person without Suppliers & AP Approve: draft + manual review, said and audited.
   const approveWithheld = !unattendedRefused && (gateDecision.outcome === 'auto_publish' || pipelineRoute === 'auto_approve')

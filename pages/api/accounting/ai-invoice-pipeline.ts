@@ -129,7 +129,7 @@ async function handler(req: CompanyAuthedRequest, res: NextApiResponse) {
   // branch replaced produced. Neither may be approved with nobody looking, and
   // nor may figures the regex/OCR fallback recovered (K-072 round 14 policy).
   // #1656 (breaker R2-D, the twin of capture/[id]/post): nor a bill this person may not approve: manual review, said, audited.
-  const unattendedRefused = refusesUnattendedApproval(extracted);
+  const unattendedRefused = refusesUnattendedApproval(extracted) || invoiceInput.needsVatReview === true; // nor lines or amounts to check
   const pipelineRoute = determineApprovalRoute(pipelineConfidence, invoiceInput.totalAmount, DEFAULT_THRESHOLDS);
   const approveWithheld = !unattendedRefused && pipelineRoute === 'auto_approve' && !(await mayApproveSupplierInvoices(companyId, userId));
   const approvalRoute = unattendedRefused || approveWithheld ? 'manual_review' : pipelineRoute;

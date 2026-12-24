@@ -315,6 +315,18 @@ describe('Invoice Building — line items (PRD-05 Phase 2)', () => {
     const inv = buildInvoiceFromExtraction(makeExtracted({ subtotal: 2000, vatAmount: 300, totalAmount: 2300 }), 'sup-001');
 
     expect(inv.items).toEqual([expect.objectContaining({ description: 'As per invoice', lineTotal: 2000, taxAmount: 300 })]);
-    expect(inv.notes).toBe('Check the VAT per line.');
+    expect(inv.notes).toMatch(/^Check the VAT per line\.\nRead from the scan, does not add up to the bill total:\n/);
+    expect(inv.needsVatReview).toBe(true);
+  });
+
+  it('a header whose net and VAT do not make its total gets no line, and says so', () => {
+    const inv = buildInvoiceFromExtraction(makeExtracted({ subtotal: 2000, vatAmount: 300, totalAmount: 2500 }), 'sup-001');
+
+    expect([inv.items, inv.withoutLines, inv.needsVatReview]).toEqual([[], true, true]);
+    expect(inv.notes).toContain('do not add up to the total');
+  });
+
+  it('one cent between them is rounding, not a header to re-enter', () => {
+    expect(buildInvoiceFromExtraction(makeExtracted({ subtotal: 2000, vatAmount: 300, totalAmount: 2300.01 }), 'sup-001').withoutLines).toBe(false);
   });
 });

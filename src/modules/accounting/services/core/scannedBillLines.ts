@@ -2,8 +2,10 @@
  * The lines stored for a scanned bill that the scan read lines for. They add up to the header: net of VAT, with the VAT
  * per line adding up to the header VAT. A line's class is taken only where the scan gives one for every line and they
  * reproduce the header VAT; otherwise the bill is one line "As per invoice" at the header figures. Nothing is guessed.
- * Pure. The header is never changed here.
+ * Rounding allowed between the header and the rate: half a cent a line, at least one cent. Line amounts may miss the
+ * header by one cent a line, at least two. Pure. The header is never changed here.
  */
+import { formatMoney } from '@/lib/money/formatMoney';
 import type { ExtractedLineItem } from '../../types/documentCapture.types';
 
 export type ScannedClass = NonNullable<ExtractedLineItem['vatClassification']>;
@@ -25,10 +27,19 @@ export interface ScannedHeader { total: number; vat: number; rate: number }
 export interface ScannedBillLines { lines: ScannedLine[]; checkVat: boolean }
 
 export const CHECK_LINE_VAT_NOTE = 'Check the VAT per line.';
+export const NOT_ADDING_MARK = 'Read from the scan, does not add up to the bill total';
+
+/** What the scan read, kept in the bill's note where its lines are not used. */
+export function readNote(items: ExtractedLineItem[]): string {
+  const shown = (v: number | null | undefined) => (v == null ? 'not read' : formatMoney(v));
+  return `${NOT_ADDING_MARK}:\n${items.map((i) => `${i.description}: ${i.quantity ?? 1} x ${shown(i.unitPrice)} = ${shown(i.total)}`).join('\n')}`;
+}
 
 const cents = (rand: number): number => Math.round(rand * 100);
 const sum = (values: number[]): number => values.reduce((total, v) => total + v, 0);
 const taxed = (c: ScannedClass | null): boolean => c === 'standard' || c === 'capital';
+const rounding = (lines: number): number => Math.max(1, Math.ceil(lines / 2));
+const untaxedRead = (items: ExtractedLineItem[]): boolean => items.some((i) => i.vatClassification === 'zero_rated' || i.vatClassification === 'exempt');
 
 /** The largest of the chosen positions takes what rounding left over. */
 function settle(values: number[], target: number, among: number[]): void {
@@ -59,23 +70,29 @@ function readAmounts(items: ExtractedLineItem[], total: number, net: number): Re
 function classesOf(items: ExtractedLineItem[], read: Read, vat: number, net: number, rate: number): ScannedClass[] | null {
   const own = items.map((i) => i.vatClassification);
   if (vat === 0) return own.map((c) => (c === 'exempt' ? 'exempt' : 'zero_rated'));
-  // The header VAT is the rate on the whole net: every line carries it, whatever the scan said of one.
-  if (Math.abs(vat - Math.round(net * rate / 100)) <= Math.max(1, items.length)) return own.map((c) => (c === 'capital' ? 'capital' : 'standard'));
+  // The header VAT is the rate on the whole net, and the scan read no line as untaxed: every line carries it.
+  if (!untaxedRead(items) && Math.abs(vat - Math.round(net * rate / 100)) <= rounding(items.length)) {
+    return own.map((c) => (c === 'capital' ? 'capital' : 'standard'));
+  }
   if (own.some((c) => c === null)) return null;
   const rated = read.amounts.filter((_, i) => taxed(own[i]!));
   const vatOn = (amount: number) => Math.round(read.inclusive ? amount * rate / (100 + rate) : amount * rate / 100);
-  const agrees = [vatOn(sum(rated)), sum(rated.map(vatOn))].some((expected) => Math.abs(expected - vat) <= 1);
+  const agrees = [vatOn(sum(rated)), sum(rated.map(vatOn))].some((expected) => Math.abs(expected - vat) <= rounding(items.length));
   return agrees ? (own as ScannedClass[]) : null;
 }
 
-/** The one line a bill is stored as when its lines cannot be made out. */
-function asPerInvoice(net: number, vat: number, rate: number): ScannedBillLines {
-  const whole = Math.abs(vat - Math.round(net * rate / 100)) <= 1;
+/**
+ * The one line a bill is stored as when its lines cannot be made out. It is given the full rate only where the header VAT
+ * is that rate and the scan read no untaxed line; else it has no class and carries the rate the header figures make.
+ */
+function asPerInvoice(items: ExtractedLineItem[], net: number, vat: number, rate: number): ScannedBillLines {
+  const whole = vat !== 0 && !untaxedRead(items) && Math.abs(vat - Math.round(net * rate / 100)) <= 1;
+  const effective = net > 0 ? Math.min(999.99, Math.round(vat * 10000 / net) / 100) : 0;
   return {
     checkVat: true,
     lines: [{
       description: 'As per invoice', quantity: 1, unitPrice: net / 100, lineTotal: net / 100, taxAmount: vat / 100,
-      taxRate: vat === 0 ? 0 : rate, vatClassification: vat === 0 ? 'zero_rated' : whole ? 'standard' : null,
+      taxRate: vat === 0 ? 0 : whole ? rate : effective, vatClassification: vat === 0 ? 'zero_rated' : whole ? 'standard' : null,
     }],
   };
 }
@@ -88,7 +105,7 @@ export function scannedBillLines(items: ExtractedLineItem[], header: ScannedHead
   const net = total - vat;
   const read = readAmounts(items, total, net);
   const classes = read && classesOf(items, read, vat, net, header.rate);
-  if (!read || !classes) return asPerInvoice(net, vat, header.rate);
+  if (!read || !classes) return asPerInvoice(items, net, vat, header.rate);
 
   const rates = classes.map((c) => (vat !== 0 && taxed(c) ? header.rate : 0));
   const nets = read.amounts.map((amount, i) => (read.inclusive ? Math.round(amount * 100 / (100 + rates[i]!)) : amount));
