@@ -38,8 +38,8 @@ export async function bankCompany(pool: Pool, members: [string, string][], compa
 export function bankRoutes(pool: Pool, tokens: Tokens) {
   const as = (user: string) => tokens[user]!;
   const r = {
-    toggle: (user: string, c: string, enabled: boolean, token = as(user)) => callRoute(approvalEnforcement, token, c, 'POST',
-      { documentType: 'supplier_bank_details', enabled }, '/api/accounting/approval-enforcement'),
+    toggle: (user: string, c: string, enabled: boolean, token = as(user), documentType = 'supplier_bank_details') => callRoute(
+      approvalEnforcement, token, c, 'POST', { documentType, enabled }, '/api/accounting/approval-enforcement'),
     get: (user: string, c: string, supplierId: string) => callRoute(supplierBankVerification, as(user), c, 'GET', undefined,
       '/api/accounting/supplier-bank-verification', { supplierId }),
     state: async (user: string, c: string, supplierId: string) => {

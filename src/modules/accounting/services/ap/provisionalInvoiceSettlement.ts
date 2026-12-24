@@ -41,7 +41,6 @@ import { sql } from '@/lib/neon';
 import type { DbRow } from '@/lib/neon';
 import { log } from '@/lib/logger';
 import { createJournalEntry, postJournalEntry } from '../gl/journalEntryService';
-import { resolveUserUuid } from '../gl/journalEntryCrudService';
 import { buildReversalLines } from '../gl/reversalLines';
 import { actorMeta, type PostingActorOpts } from '../gl/journalEntryMeta';
 import type { SupplierInvoice } from '../../types/ap.types';
@@ -101,7 +100,6 @@ export async function settleInvoiceFromProvisional(
   });
   await postJournalEntry(companyId, journal.id, userId);
 
-  const createdBy = await resolveUserUuid(userId);
   const description = `Bank-first payment of ${invoice.invoiceNumber} (provisional ${claim.entryNumber})`;
   // R-035 PR5 (Q4, D2): exempt from the payment backstop only when the line is bank evidence — the wrapper checks.
   const [payment] = (await withApprovalGateExemptBankFeed(companyId, claim.bankTxId, () => sql`
@@ -112,7 +110,7 @@ export async function settleInvoiceFromProvisional(
     ) VALUES (
       ${companyId}::UUID, ${invoice.supplierId}::UUID, ${claim.reclassDate}, ${claim.bankAmount}, 'eft',
       ${claim.bankAccountId}::UUID, ${claim.bankTxId}, ${description}, 'processed', ${journal.id}::UUID,
-      ${claim.journalEntryId}::UUID, ${createdBy}, ${createdBy}, NOW(), NOW()
+      ${claim.journalEntryId}::UUID, ${userId}, ${userId}, NOW(), NOW()
     )
     RETURNING id
   `)) as DbRow[];

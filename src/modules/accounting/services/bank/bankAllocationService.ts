@@ -203,23 +203,6 @@ export async function allocateTransaction(
       AND jl.company_id = ${companyId}::UUID LIMIT 1`) as Row[];
   const journalLineId = jeLines.length > 0 ? String(jeLines[0]!.id) : null;
 
-  // `!isSpent` here and on the INSERT below: a customer refund is cash going
-  // OUT, and a `customer_payments` row for it is a RECEIPT the company never
-  // received. It would surface in list_unapplied_receipts and on the customer
-  // statement as real cash — the same orphan shape that put R1.84m of phantom
-  // receipts on one statement — and the fallback lookup this guard also skips
-  // is a query with no reason to run.
-  let paymentUserId: string | null = null;
-  if (allocType === 'customer' && entityId && !isSpent) {
-    const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-    if (uuidPattern.test(userId)) {
-      paymentUserId = userId;
-    } else {
-      const fallback = (await sql`SELECT id FROM users WHERE id::TEXT ~ '^[0-9a-f]{8}-' LIMIT 1`) as Row[];
-      paymentUserId = fallback.length > 0 ? String(fallback[0]!.id) : null;
-    }
-  }
-
   // Resolved once: both arms read it, and the response echoes it back so the
   // caller can show the user which mode produced the applications below.
   const autoApplyMode: AutoApplyMode = opts?.autoApply ?? DEFAULT_AUTO_APPLY;
@@ -250,14 +233,16 @@ export async function allocateTransaction(
             auto_post_run_id = NULL, auto_post_journal_id = NULL
         WHERE id = ${bankTxId}::UUID AND company_id = ${companyId}::UUID`;
     }
-    if (allocType === 'customer' && entityId && paymentUserId && !isSpent) {
+    // `!isSpent`: a customer refund is cash going OUT, and a `customer_payments` row for it is a RECEIPT the company
+    // never received (the orphan shape that put R1.84m of phantom receipts on one statement).
+    if (allocType === 'customer' && entityId && !isSpent) {
       // Captured so the receipt can be APPLIED below. Before this the row was
       // inserted and its id thrown away, which is why every one of them landed
       // in list_unapplied_receipts.
       customerPaymentId = await insertCustomerBankReceipt(wTx, {
         companyId, customerId: entityId, paymentDate: txDate, amount: totalAmount,
         bankReference: (tx.reference || tx.bank_reference || tx.description || null) as string | null,
-        bankAccountId, description: entryDesc, journalEntryId: je.id, createdBy: paymentUserId,
+        bankAccountId, description: entryDesc, journalEntryId: je.id, createdBy: userId,
       });
     }
   });

@@ -23,6 +23,7 @@
 
 import { sql } from '@/lib/neon';
 import { isActiveUserAccount } from '@/lib/auth/userAccountStatus';
+import { idMayDecide } from './approvalRank';
 
 export interface ContentAuthorFacts {
   requester: string;
@@ -107,14 +108,16 @@ type MemberRow = { user_id: string; role: string; is_active: boolean | null; sta
  */
 async function approversLeft(companyId: string, decidedBy: string, requester: string, authors: Set<string>,
   qualifies: (role: string) => boolean): Promise<{ eligible: number; requesterCould: boolean; anyOtherOfRank: boolean }> {
-  const members = (await sql`
+  const members = ((await sql`
     SELECT m.user_id, m.role, m.is_active, m.status, m.suspended_at
     FROM approval_company_other_members(${companyId}::UUID, ${decidedBy}::TEXT) m
-  `) as MemberRow[];
-  const able = members.filter((m) => isActiveUserAccount(m) && qualifies(String(m.role)) && !authors.has(String(m.user_id)));
+  `) as MemberRow[]).filter((m) => idMayDecide(String(m.user_id)));
+  // Lower case on both sides (AAb, 1065): the authors are lowered below, the requester by approvalAuthority's SQL.
+  const id = (m: MemberRow) => String(m.user_id).toLowerCase();
+  const able = members.filter((m) => isActiveUserAccount(m) && qualifies(String(m.role)) && !authors.has(id(m)));
   return {
-    eligible: able.filter((m) => String(m.user_id) !== requester).length,
-    requesterCould: able.some((m) => String(m.user_id) === requester),
+    eligible: able.filter((m) => id(m) !== requester).length,
+    requesterCould: able.some((m) => id(m) === requester),
     // assertMayDecide's sole-approver test: any OTHER active member of the rank, author or not.
     anyOtherOfRank: members.some((m) => isActiveUserAccount(m) && qualifies(String(m.role))),
   };
@@ -128,8 +131,8 @@ export async function contentAuthorRefusal(companyId: string, decidedBy: string,
       ? 'You cannot approve an approval request you raised for an earlier version of this document'
       : null;
   }
-  const authors = new Set([...facts.liveAuthors, ...facts.snapshotAuthors]);
-  if (!authors.has(decidedBy)) return null;
+  const authors = new Set([...facts.liveAuthors, ...facts.snapshotAuthors].map((a) => a.toLowerCase()));
+  if (!authors.has(decidedBy.toLowerCase())) return null;
 
   const { eligible: n, requesterCould, anyOtherOfRank } =
     await approversLeft(companyId, decidedBy, facts.requester, authors, qualifies);
@@ -153,3 +156,10 @@ export async function contentAuthorRefusal(companyId: string, decidedBy: string,
     + `authored the content or raised the request. ${words.deadEnd} with the `
     + `${demandedRole} role or above who did not author it approve it.`;
 }
+
+/**
+ * The id to add to a time entry's content_authors, or null for a user who may approve nothing (idMayDecide). The list only
+ * says who may not approve, so they need not be on it, and the previous release casts it to uuid[] on a copy: one such
+ * id would fail every later copy of the entry there.
+ */
+export const timeEntryAuthor = (userId: string): string | null => (idMayDecide(userId) ? userId : null);
