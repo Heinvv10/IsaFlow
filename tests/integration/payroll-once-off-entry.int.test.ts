@@ -73,7 +73,7 @@ describe.each(['weekly', 'fortnightly'] as Frequency[])('entering a once-off for
     const audit = (await w.r.pool.query(
       "SELECT user_id, changes->'metadata'->>'kind' AS kind FROM audit_log WHERE company_id = $1 AND entity_id = $2 ORDER BY created_at DESC LIMIT 1",
       [w.r.company, row])).rows[0]!;
-    expect([String(audit.user_id), audit.kind]).toEqual([w.r.admin, 'component_end']);
+    expect([String(audit.user_id), audit.kind]).toEqual([w.r.admin, 'cancel']);
   }, 180_000);
 
   it('the grid of a later run does not list units an earlier run holds', async () => {
