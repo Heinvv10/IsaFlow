@@ -104,7 +104,7 @@ export async function createRecurringTemplate(
       ${companyId}, ${input.name}, ${input.entityType},
       ${JSON.stringify(input.templateData)}::JSONB,
       ${input.frequency}, ${input.nextRunDate ?? null},
-      ${input.isActive ?? true}, ${input.autoPost ?? false}, ${userId}, ARRAY[${userId}::UUID]
+      ${input.isActive ?? true}, ${input.autoPost ?? false}, ${userId}, ARRAY[lower(${userId})]::TEXT[]
     )
     RETURNING *
   `) as DbRow[];
@@ -129,7 +129,7 @@ export async function updateRecurringTemplate(
       content_authors = CASE WHEN (${data}::JSONB IS NOT NULL AND template_data IS DISTINCT FROM ${data}::JSONB)
           OR (entity_type = 'journal_entry' AND ${updates.name ?? null}::TEXT IS NOT NULL
               AND name IS DISTINCT FROM ${updates.name ?? null}::TEXT)
-        THEN approval_add_author(content_authors, ${editedBy}::UUID) ELSE content_authors END,
+        THEN approval_add_author(content_authors, ${editedBy}) ELSE content_authors END,
       name          = COALESCE(${updates.name ?? null}, name),
       frequency     = COALESCE(${updates.frequency ?? null}, frequency),
       next_run_date = COALESCE(${updates.nextRunDate ?? null}::DATE, next_run_date),
