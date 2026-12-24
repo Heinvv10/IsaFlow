@@ -257,7 +257,7 @@ export async function calculatePayrollRun(
     await sdlCatchUp(companyId, runId, !isSdlExempt(annualRemuneration, taxYear)));
 
   // A weekly or fortnightly run lists the once-offs no run pays (payrollOnceOffUnpaid).
-  if (frequencyRun) await warnUnpaidOnceOffs(companyId, payFrequency as PeriodFrequency, { start: period.start!, end: period.end! }, lineInserts);
+  if (!offCycle && period.start) await warnUnpaidOnceOffs(companyId, payFrequency as PeriodFrequency, { start: period.start, end: period.end! }, lineInserts);
   // IL-10: a stored SDL that moves is refused under a filed EMP201, else shown on the lines (payrollSdlRecalcGate).
   await judgeSdlRecalc(companyId, run, await readStoredRunSdl(companyId, runId), lineInserts, r(totalSdl));
   await replaceRunLines(runId, companyId, lineInserts);

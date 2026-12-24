@@ -29,7 +29,7 @@ export interface OnceOffHolder extends RunDays {
 export const holdsAsPaid = (h: OnceOffHolder): boolean => h.final || h.posted;
 
 interface Line { holder: OnceOffHolder; version: number; calculatedAt: number | null; items: ComponentBreakdownItem[] }
-interface Row { id: string; componentId: string; amount: number; from: string; to: string | null; createdAt: number }
+interface Row { id: string; componentId: string; amount: number; from: string; to: string | null; createdAt: number; supersededAt: number | null }
 
 /**
  * The employee's lines on regular runs that carry a once-off item, other than the run of the days `self` reads for.
@@ -72,7 +72,7 @@ async function onceOffLines(db: TxSql, companyId: string, employeeId: string, se
 
 export async function onceOffRows(db: TxSql, companyId: string, employeeId: string): Promise<Row[]> {
   const rows = (await db`
-    SELECT pec.id, pec.component_id, pec.amount, pec.effective_from, pec.effective_to, pec.created_at
+    SELECT pec.id, pec.component_id, pec.amount, pec.effective_from, pec.effective_to, pec.created_at, pec.superseded_at
       FROM payroll_employee_components pec
       JOIN payroll_employees e ON e.id = pec.employee_id AND e.company_id = ${companyId}::uuid
      WHERE pec.employee_id = ${employeeId}::uuid AND pec.is_recurring = FALSE
@@ -81,6 +81,7 @@ export async function onceOffRows(db: TxSql, companyId: string, employeeId: stri
   return rows.map((r) => ({
     id: String(r.id), componentId: String(r.component_id), amount: Number(r.amount), from: fmtDate(r.effective_from),
     to: r.effective_to ? fmtDate(r.effective_to) : null, createdAt: new Date(r.created_at as string | Date).getTime(),
+    supersededAt: r.superseded_at == null ? null : new Date(r.superseded_at as string | Date).getTime(),
   }));
 }
 
@@ -108,12 +109,14 @@ function rowsOfUnmarkedLine(line: Line, rows: Row[]): string[] {
   const { start, end } = line.holder;
   const monthStart = `${start.slice(0, 7)}-01`;
   const monthEnd = `${end.slice(0, 7)}-31`;
-  // What that calculation read first: the rows covering the run's last day or starting in its days.
+  // A row a package had replaced by then comes last: that calculation read it only beside a recurring successor.
+  const replaced = (r: Row) => Number(r.supersededAt !== null && (line.calculatedAt === null || r.supersededAt <= line.calculatedAt));
+  // Then what it read first: the rows covering the run's last day or starting in its days.
   const reaches = (r: Row) => (windowReachesRun(r, start, end) ? 1 + Number(r.to === null || r.to >= end || r.from >= start) : 0);
   const open = rows
     .filter((r) => (line.calculatedAt === null || r.createdAt <= line.calculatedAt)
       && (r.to === null || (r.to >= r.from && r.to >= monthStart)) && r.from <= monthEnd)
-    .sort((a, b) => reaches(b) - reaches(a));
+    .sort((a, b) => replaced(a) - replaced(b) || reaches(b) - reaches(a));
   const taken = new Set<string>();
   for (const item of unmarkedItems(line).sort((a, b) => Number(a.cents === null) - Number(b.cents === null))) {
     const row = open.find((r) => !taken.has(r.id) && r.componentId === item.componentId

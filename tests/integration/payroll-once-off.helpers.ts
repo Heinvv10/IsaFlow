@@ -118,13 +118,21 @@ export async function world(label: string, frequency: Frequency | 'monthly' = 'w
   };
   /** Acknowledges the days a change of pay frequency pays twice or leaves out on this run. */
   const acknowledge = async (runId: string) => r.call(straddle as Route, 'POST', `/api/payroll/runs/${runId}/frequency-change`, runId, { body: { employeeId: employee } });
+  /** Calculates, first acknowledging those days when a change of pay frequency makes the run ask for it. */
+  const calculateAcross = async (id: string) => {
+    if ((await r.api.calculate(id)).statusCode === 200) return;
+    expect((await acknowledge(id)).statusCode).toBe(200);
+    await calculate(id);
+  };
   const applyTwice = async () => {
     const extra = await component('Allowance', '3713');
     const pkg = String((await r.pool.query("INSERT INTO pay_packages (company_id, code, name) VALUES ($1, 'P1', 'Package') RETURNING id", [r.company])).rows[0]!.id);
     await r.pool.query('INSERT INTO pay_package_components (package_id, component_id, amount, is_recurring) VALUES ($1, $2, 120, false)', [pkg, extra]);
-    return { extra, apply: (from: string) => applyPackageToEmployee(r.company, pkg, employee, from, r.admin) };
+    /** The package's one line from the next apply on. */
+    const reline = (amount: number, isRecurring = false) => r.pool.query('UPDATE pay_package_components SET amount = $2, is_recurring = $3 WHERE package_id = $1', [pkg, amount, isRecurring]);
+    return { extra, reline, apply: (from: string) => applyPackageToEmployee(r.company, pkg, employee, from, r.admin) };
   };
   const rowCount = async () => Number((await r.pool.query(
     'SELECT count(*) FROM payroll_employee_components WHERE employee_id = $1 AND is_recurring = FALSE', [employee])).rows[0]!.count);
-  return { r, setFortnight, colleague, warned, acknowledge, packaged: applyTwice, employee, bonus, component, add, change, create, calculate, approve, draft, paidRun, onLine, paidBy, journalOf, reopen, reverse, asVersion23, setEmployee, setFrequency, rowCount };
+  return { r, setFortnight, colleague, warned, acknowledge, calculateAcross, packaged: applyTwice, employee, bonus, component, add, change, create, calculate, approve, draft, paidRun, onLine, paidBy, journalOf, reopen, reverse, asVersion23, setEmployee, setFrequency, rowCount };
 }

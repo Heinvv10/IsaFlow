@@ -2,13 +2,15 @@
  * The first open run whose days overlap a once-off's window pays it; what no run pays is listed on the run; a pay
  * package, a frequency change and a draft of an earlier month never pay one twice. Disposable DB only (rig).
  */
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
+import { log } from '@/lib/logger';
 import { onceOffHeldElsewhereRefusal } from '@/modules/accounting/services/payroll/payrollOnceOffGate';
 import { added, CALENDAR, cleanUpWorlds, refused, world, type Frequency } from './payroll-once-off.helpers';
 
 cleanUpWorlds();
 
 const NOT_PAID = 'Not paid by any run: give it a date in an open pay period.';
+const LEFT = 'Not paid by any run: pay it in the final run, or cancel it.';
 
 describe.each(['weekly', 'fortnightly'] as Frequency[])('once-off rules of a %s employee', (frequency) => {
   const { p, d0, d1, d2 } = CALENDAR[frequency];
@@ -35,7 +37,27 @@ describe.each(['weekly', 'fortnightly'] as Frequency[])('once-off rules of a %s 
     expect(said.lines).toEqual([expect.stringMatching(/Bonus, R.500.00, dated 24 Mar 2026\. Not paid by any run/)]);
     expect(said.approval.startsWith(NOT_PAID)).toBe(true);
     expect([skipped < next, await w.onLine(run)]).toEqual([true, []]);
+    const logged = vi.spyOn(log, 'warn');
     await w.approve(run);
+    const advisories = logged.mock.calls.filter(([message]) => message === 'Payroll journal advisory');
+    logged.mockRestore();
+    // Who and how much are for the approval response only, never the log.
+    expect(advisories.map(([, data]) => data)).toContainEqual({ runId: run, code: 'once_off_not_paid' });
+    expect(advisories.every(([, data]) => Object.keys(data as object).sort().join() === 'code,runId')).toBe(true);
+  }, 180_000);
+
+  it('held by a reopened run whose journal is posted, is not listed by the next, and is paid once', async () => {
+    const w = await world(`${frequency}-reopened-held`, frequency);
+    added(await w.add(d1));
+    const first = await w.paidRun(P1);
+    await w.reopen(first);
+    const later = await w.draft(P2);
+    expect([await w.onLine(later), await w.warned(later)]).toEqual([[], { lines: [], approval: '' }]);
+    await w.calculate(first);
+    await w.approve(first);
+    await w.calculate(later);
+    await w.approve(later);
+    expect(await w.paidBy()).toEqual([[P1, 500]]);
   }, 180_000);
 
   it('with a short end date in a period that is never run, is listed', async () => {
@@ -52,9 +74,10 @@ describe.each(['weekly', 'fortnightly'] as Frequency[])('once-off rules of a %s 
     added(await w.add('2026-03-17'));
     await w.setEmployee('end_date', '2026-03-06');
     const last = await w.paidRun(P1);
-    expect((await w.warned(last)).approval).toContain('dated 17 Mar 2026');
+    const said = await w.warned(last);
+    expect([said.approval.startsWith(LEFT), said.approval.includes('dated 17 Mar 2026'), said.approval.includes(NOT_PAID)]).toEqual([true, true, false]);
     const later = await w.paidRun(P3);
-    expect((await w.warned(later)).lines).toEqual([expect.stringContaining('dated 17 Mar 2026')]);
+    expect((await w.warned(later)).lines).toEqual([expect.stringMatching(/dated 17 Mar 2026\. Not paid by any run: pay it in the final run, or cancel it\.$/)]);
     expect(await w.paidBy()).toEqual([]);
   }, 180_000);
 
@@ -109,11 +132,7 @@ describe.each(['weekly', 'fortnightly'] as Frequency[])('once-off rules of a %s 
 
   const march = async (w: Awaited<ReturnType<typeof world>>) => {
     const id = String((await w.r.api.createRun(3)).body.data!.id);
-    const first = await w.r.api.calculate(id);
-    if (first.statusCode !== 200) {
-      expect((await w.acknowledge(id)).statusCode).toBe(200);
-      await w.calculate(id);
-    }
+    await w.calculateAcross(id);
     return id;
   };
 
@@ -127,7 +146,7 @@ describe.each(['weekly', 'fortnightly'] as Frequency[])('once-off rules of a %s 
     expect(await w.paidBy()).toEqual([[P0, 500]]);
   }, 180_000);
 
-  it('approval refuses a monthly line carrying what a weekly or fortnightly run has paid', async () => {
+  it('approval backstop, in a state no route reaches: refuses a monthly line carrying what a weekly or fortnightly run paid', async () => {
     const w = await world(`${frequency}-monthly-stale`, frequency);
     added(await w.add(d0));
     const february = await w.paidRun(P0);

@@ -14,8 +14,10 @@ import type { ValidationResult } from './payrollTypes';
 
 export const ONCE_OFF_NOT_PAID = 'ONCE_OFF_NOT_PAID';
 const ADVICE = 'Not paid by any run: give it a date in an open pay period.';
+/** An employee whose last day is on or before the run's end has no later pay period to date it in. */
+const LEAVER_ADVICE = 'Not paid by any run: pay it in the final run, or cancel it.';
 
-export interface UnpaidOnceOff { employeeId: string; employee: string; item: string; from: string; amount: number }
+export interface UnpaidOnceOff { employeeId: string; employee: string; item: string; from: string; amount: number; advice: string }
 
 const describe = (u: UnpaidOnceOff): string => `${u.employee}: ${u.item}, ${formatMoney(u.amount)}, dated ${formatDay(u.from)}`;
 
@@ -24,7 +26,8 @@ export async function unpaidOnceOffs(
   companyId: string, frequency: PeriodFrequency, run: RunDays, paidHere: Set<string>, db: TxSql = sql,
 ): Promise<UnpaidOnceOff[]> {
   const rows = (await db`
-    SELECT pec.id, pec.employee_id, pec.amount, pec.effective_from, e.employee_number, e.first_name, e.last_name, pc.name
+    SELECT pec.id, pec.employee_id, pec.amount, pec.effective_from, e.employee_number, e.first_name, e.last_name, pc.name,
+           COALESCE(e.end_date <= ${run.end}::date, FALSE) AS left_by_then
       FROM payroll_employee_components pec
       JOIN payroll_employees e ON e.id = pec.employee_id AND e.company_id = ${companyId}::uuid
       JOIN payroll_components pc ON pc.id = pec.component_id
@@ -45,7 +48,7 @@ export async function unpaidOnceOffs(
   }
   return open.filter((r) => !onARun.has(String(r.id))).map((r) => ({
     employeeId: String(r.employee_id), employee: `${String(r.first_name)} ${String(r.last_name)} (${String(r.employee_number)})`,
-    item: String(r.name), from: fmtDate(r.effective_from), amount: Number(r.amount),
+    item: String(r.name), from: fmtDate(r.effective_from), amount: Number(r.amount), advice: r.left_by_then === true ? LEAVER_ADVICE : ADVICE,
   }));
 }
 
@@ -60,7 +63,7 @@ export async function warnUnpaidOnceOffs(
   for (const u of await unpaidOnceOffs(companyId, frequency, run, paidHere)) {
     const line = lines.find((l) => l.employeeId === u.employeeId) ?? lines[0]!;
     const warning: ValidationResult = {
-      code: ONCE_OFF_NOT_PAID, severity: 'warning', message: `${describe(u)}. ${ADVICE}`,
+      code: ONCE_OFF_NOT_PAID, severity: 'warning', message: `${describe(u)}. ${u.advice}`,
       subject: { id: u.employeeId, name: u.employee }, deepLink: `/payroll/employees/${u.employeeId}`,
     };
     line.validationResults = JSON.stringify([...(JSON.parse(line.validationResults) as ValidationResult[]), warning]);
@@ -81,5 +84,9 @@ export async function unpaidOnceOffAdvisories(companyId: string, runId: string):
   const unpaid = await unpaidOnceOffs(companyId, head.pay_frequency as PeriodFrequency,
     { start: String(head.start), end: String(head.stop) }, paidHere);
   if (unpaid.length === 0) return [];
-  return [{ code: 'once_off_not_paid', detail: `${ADVICE} ${unpaid.map(describe).join('; ')}.` }];
+  const listed = [ADVICE, LEAVER_ADVICE].flatMap((advice) => {
+    const of = unpaid.filter((u) => u.advice === advice);
+    return of.length === 0 ? [] : [`${advice} ${of.map(describe).join('; ')}.`];
+  });
+  return [{ code: 'once_off_not_paid', detail: listed.join(' ') }];
 }
