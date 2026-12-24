@@ -16,11 +16,15 @@ describe.each(['weekly', 'fortnightly'] as Frequency[])('entering a once-off for
   it('is refused when every run that could pay it is paid, writing nothing', async () => {
     const w = await world(`${frequency}-full`, frequency);
     // Every period that ends inside March.
-    for (const start of frequency === 'weekly' ? [P1, P2, P3, P4] : [P1, P2]) await w.paidRun(start);
+    let last = '';
+    for (const start of frequency === 'weekly' ? [P1, P2, P3, P4] : [P1, P2]) last = await w.paidRun(start);
     expect(refused(await w.add(d1))).toEqual([400,
       `Every ${frequency} run that could pay this once-off is already paid (paid up to 29 Mar 2026). Date it after that, or reopen the paid run first.`]);
     expect(await w.rowCount()).toBe(0);
     added(await w.add('2026-03-30'));
+    // A reopened run is open again.
+    await w.reopen(last);
+    added(await w.add(d1));
   }, 180_000);
 
   it('is accepted while a later run can still pay it, and after its own period when that was skipped', async () => {

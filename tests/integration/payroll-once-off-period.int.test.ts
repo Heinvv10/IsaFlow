@@ -100,6 +100,18 @@ describe.each(['weekly', 'fortnightly'] as Frequency[])('a once-off on a %s empl
         [earlier, travel])).rows).toEqual([]);
     }, 180_000);
 
+  it('is not held by an approved run whose journal is reversed', async () => {
+    const w = await world(`${frequency}-journal`, frequency);
+    added(await w.add(d0));
+    const first = await w.paidRun(P0);
+    const journal = await w.journalOf(first);
+    await w.reopen(first);
+    await w.reverse(journal);
+    // The app refuses to reverse an approved run's journal; a row left in that state still holds nothing.
+    await w.r.pool.query("UPDATE payroll_run_headers SET status = 'approved' WHERE id = $1", [first]);
+    expect(await w.onLine(await w.paidRun(P1))).toEqual([500]);
+  }, 180_000);
+
   it('of a leaver is paid by the last run', async () => {
     const w = await world(`${frequency}-leaver`, frequency);
     await w.setEmployee('end_date', d2);
