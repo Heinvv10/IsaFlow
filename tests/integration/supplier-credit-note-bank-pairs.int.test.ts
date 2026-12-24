@@ -1,0 +1,178 @@
+/**
+ * A supplier payment from a bank line against supplier credit notes: every route holds the supplier's bills before its
+ * journal takes a number, as raising a note does, so neither can deadlock the other.
+ */
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { sql } from '@/lib/neon';
+import { createSupplierInvoice } from '@/modules/accounting/services/ap/supplierInvoiceService';
+import { approveSupplierInvoice } from '@/modules/accounting/services/ap/supplierInvoiceWorkflowService';
+import { createCreditNote } from '@/modules/accounting/services/ar/creditNoteService';
+import { approveCreditNote } from '@/modules/accounting/services/ar/creditNoteApproveService';
+import { cancelCreditNote } from '@/modules/accounting/services/ar/creditNoteCancelService';
+import { createAndPostAsPreviewed } from '@/modules/accounting/services/ap/supplierCreditNotePreview';
+import { allocateTransaction } from '@/modules/accounting/services/bank/bankAllocationService';
+import { splitAllocateTransaction } from '@/modules/accounting/services/bank/bankSplitAllocate';
+import { reallocateReconciledTransaction } from '@/modules/accounting/services/bank/bankReallocationService';
+import { applyRules } from '@/modules/accounting/services/bank/bankRulesService';
+import { bulkAllocateBankTransactionsTool } from '@/lib/mcp/tools/writeBankBulkAllocate';
+import type { McpToolContext } from '@/lib/mcp/types';
+import { isDisposableDb } from '../helpers/assertDisposableDb';
+import { dropFixtureMember, inTx, seedBankTx, seedFixture, seedFixtureMember, seedSupplier, type Fixture } from './helpers/l1FifoFixture';
+
+const describeIfDisposable = describe.skipIf(!isDisposableDb());
+
+type Row = Record<string, unknown>;
+let fx: Fixture;
+let seq = 0;
+let expenseId = '';
+
+const asUser = <T,>(run: () => Promise<T>): Promise<T> => inTx(fx, async () => {
+  await sql`SELECT set_config('request.jwt.claims', ${JSON.stringify({ sub: fx.userId, role: 'authenticated', session_id: crypto.randomUUID() })}, true),
+    set_config('app.current_company_id', ${fx.companyId}, true)`;
+  return run();
+});
+const mcp = () => ({ companyId: fx.companyId, userId: fx.userId, tokenJti: 'jti', companyRole: 'owner', scopes: ['write:banking'] }) as unknown as McpToolContext;
+
+async function bill(supplierId: string, amount = 1000): Promise<string> {
+  const created = await asUser(() => createSupplierInvoice(fx.companyId, { supplierId, invoiceNumber: `PAIR${++seq}-${fx.tag}`.slice(0, 50),
+    invoiceDate: '2026-06-01', taxRate: 15, items: [{ description: 'Line', quantity: 1, unitPrice: amount, taxRate: 15, glAccountId: expenseId }] }, fx.userId));
+  await asUser(() => approveSupplierInvoice(fx.companyId, created.id, fx.userId));
+  return created.id;
+}
+const note = (supplierId: string, billId: string) => ({ type: 'supplier' as const, supplierId, supplierInvoiceId: billId,
+  creditDate: '2026-06-10', subtotal: 1, taxRate: 15 });
+const draft = (s: string, b: string) => asUser(() => createCreditNote(fx.companyId, note(s, b), fx.userId));
+const post = (id: string) => asUser(() => approveCreditNote(fx.companyId, id, fx.userId));
+const line = () => seedBankTx(fx, { date: '2026-06-15', amount: -10, description: `PAY${++seq}X` });
+const lineInTx = () => asUser(line);
+const description = async (tx: string) => String(((await sql`SELECT description FROM bank_transactions WHERE id = ${tx}::UUID`) as Row[])[0]!.description);
+
+/** Every route from a bank line to a supplier payment; `prepare` seeds it, the result posts it. */
+const ROUTES: Record<string, (supplierId: string) => Promise<() => Promise<unknown>>> = {
+  'allocate one line': async (s) => {
+    const tx = await lineInTx();
+    return () => asUser(() => allocateTransaction(fx.companyId, tx, '', fx.userId, undefined, 'supplier', s));
+  },
+  'split a line': async (s) => {
+    const tx = await lineInTx();
+    return () => asUser(() => splitAllocateTransaction(fx.companyId, tx, [{ contactType: 'supplier', contactId: s, amount: 10 }], fx.userId));
+  },
+  'reallocate a line': async (s) => {
+    const tx = await lineInTx();
+    await asUser(() => allocateTransaction(fx.companyId, tx, expenseId, fx.userId, undefined, 'account'));
+    return () => asUser(() => reallocateReconciledTransaction(fx.companyId, tx, fx.userId, { kind: 'supplier', supplierId: s }, {} as never));
+  },
+  'a bank rule': async (s) => {
+    const tx = await lineInTx();
+    const pattern = (await asUser(() => description(tx))).split(' ')[0]!;
+    await asUser(() => sql`INSERT INTO bank_categorisation_rules (company_id, rule_name, match_field, match_type, match_pattern, supplier_id, auto_create_entry, created_by)
+      VALUES (${fx.companyId}::UUID, ${`rule ${pattern}`}, 'description', 'contains', ${pattern}, ${s}::UUID, true, ${fx.userId}::UUID)`);
+    return async () => {
+      const out = await asUser(() => applyRules(fx.companyId, fx.bankAccountId, fx.userId));
+      await asUser(() => sql`DELETE FROM bank_categorisation_rules WHERE company_id = ${fx.companyId}::UUID AND rule_name = ${`rule ${pattern}`}`);
+      expect(out.applied).toBe(1);
+    };
+  },
+  'bulk allocate (MCP)': async (s) => {
+    const txs = [await lineInTx(), await lineInTx()];
+    return () => asUser(async () => {
+      const res = await bulkAllocateBankTransactionsTool.handler(
+        { allocations: txs.map((id) => ({ transaction_id: id, alloc_type: 'supplier', entity_id: s })), idempotency_key: `pair-${++seq}` }, mcp());
+      const text = (res as { content: { text: string }[] }).content[0]!.text;
+      expect(text).toContain('"posted": 2');
+    });
+  },
+};
+
+/** Lock something on another connection, start `run`, wait until it is stuck, look, then let it through. */
+async function whileHeld<T>(lock: (q: (text: string, values?: unknown[]) => Promise<unknown>) => Promise<unknown>,
+  run: () => Promise<unknown>, look: () => Promise<T>): Promise<T> {
+  const holder = await fx.pool.connect();
+  try {
+    await holder.query('BEGIN');
+    await lock((text, values) => holder.query(text, values));
+    const running = run();
+    running.catch(() => undefined);
+    const pid = (await holder.query('SELECT pg_backend_pid() AS pid')).rows[0].pid as number;
+    await vi.waitFor(async () => expect((await fx.pool.query(
+      'SELECT 1 FROM pg_stat_activity WHERE $1::INT = ANY(pg_blocking_pids(pid))', [pid])).rowCount).toBeGreaterThan(0), { timeout: 4000 });
+    const seen = await look();
+    await holder.query('COMMIT');
+    await running;
+    return seen;
+  } finally {
+    await holder.query('ROLLBACK').catch(() => undefined);
+    holder.release();
+  }
+}
+async function billIsFree(billId: string): Promise<boolean> {
+  const client = await fx.pool.connect();
+  try {
+    await client.query('BEGIN');
+    await client.query('SELECT 1 FROM supplier_invoices WHERE id = $1 FOR UPDATE NOWAIT', [billId]);
+    return true;
+  } catch (err) {
+    if ((err as { code?: string }).code === '55P03') return false;
+    throw err;
+  } finally {
+    await client.query('ROLLBACK').catch(() => undefined);
+    client.release();
+  }
+}
+
+describeIfDisposable('supplier payments from bank lines against supplier credit notes', () => {
+  beforeAll(async () => {
+    fx = await seedFixture('cnpairs', process.env.DATABASE_URL!);
+    await seedFixtureMember(fx);
+    expenseId = String(((await sql`
+      INSERT INTO gl_accounts (company_id, account_code, account_name, account_type, normal_balance, is_active)
+      VALUES (${fx.companyId}::UUID, '5999', ${`Own ${fx.tag}`}, 'expense', 'debit', true) RETURNING id`) as Row[])[0]!.id);
+  });
+  // The posted documents stay in the throwaway cluster.
+  afterAll(async () => { if (fx) { await dropFixtureMember(fx).catch(() => undefined); await fx.pool.end(); } });
+
+  it.each(Object.keys(ROUTES))('%s waits for a held bill without holding the number key', async (name) => {
+    const [s, other] = [await seedSupplier(fx, `held ${name}`), await seedSupplier(fx, `other ${name}`)];
+    const [b, b2] = [await bill(s), await bill(other)];
+    const run = await ROUTES[name]!(s);
+    let probe: Promise<unknown> = Promise.resolve();
+    const number = await whileHeld((q) => q('SELECT 1 FROM supplier_invoices WHERE id = $1 FOR UPDATE', [b]), run, async () => {
+      probe = draft(other, b2);
+      return Promise.race([probe.then(() => 'free'), new Promise((r) => setTimeout(() => r('held'), 2000))]);
+    });
+    await probe;
+    expect(number).toBe('free');
+  }, 30_000);
+
+  it.each(Object.keys(ROUTES))('%s while notes on the same bill are drafted, posted and cancelled: all succeed', async (name) => {
+    const failures: string[] = [];
+    for (let round = 0; round < 6; round += 1) {
+      const s = await seedSupplier(fx, `round ${name} ${round}`);
+      const b = await bill(s);
+      const [saved, posted] = [await draft(s, b), await draft(s, b)];
+      await post(posted.id);
+      const run = await ROUTES[name]!(s);
+      const out = await Promise.allSettled([run(), draft(s, b), draft(s, b), post(saved.id),
+        asUser(() => cancelCreditNote(fx.companyId, posted.id, fx.userId))]);
+      for (const o of out) if (o.status === 'rejected') failures.push((o.reason as Error).message);
+    }
+    expect(failures).toEqual([]);
+  }, 90_000);
+
+  it('a new note takes the bill journal accounts before the bill', async () => {
+    const s = await seedSupplier(fx, 'accounts');
+    const b = await bill(s);
+    const free = await whileHeld((q) => q(`SELECT 1 FROM gl_accounts WHERE id IN (SELECT l.gl_account_id FROM gl_journal_lines l
+      JOIN supplier_invoices si ON si.gl_journal_entry_id = l.journal_entry_id WHERE si.id = $1) FOR UPDATE`, [b]),
+      () => draft(s, b), () => billIsFree(b));
+    expect(free).toBe(true);
+  }, 30_000);
+
+  it('create and post asks for the bill\'s note key before it holds the bill, as posting a draft does', async () => {
+    const s = await seedSupplier(fx, 'key');
+    const b = await bill(s);
+    const free = await whileHeld((q) => q('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', [`isaflow.credit_note_approve.invoice:${b}`]),
+      () => asUser(() => createAndPostAsPreviewed(fx.companyId, fx.userId, note(s, b), undefined)), () => billIsFree(b));
+    expect(free).toBe(true);
+  }, 30_000);
+});

@@ -26,6 +26,7 @@
  * the two posts. The unwind, the FIFO fetch and the payment plans re-take rows already held. The number lock after
  * the bills is a recorded, retryable cycle with a multi-line poster (bankReallocationLocks header).
  */
+import { holdBillsForSupplierPayments } from '../ap/supplierAutoAllocate';
 import { withSavepoint } from '@/lib/neon';
 import { fmtDate } from '@/lib/fmtDate';
 import type { PostingActorOpts } from '../gl/journalEntryMeta';
@@ -148,6 +149,10 @@ async function reallocateInner(
   // The unwind's own receipt checks verify the judgment above (the same customer deferred to the post-write check).
   const done = await withReceiptCancellationsJudged(companyId, old.customerPaymentIds, () => withSavepoint('bank_reallocate', async () => {
     const unwound = await unwindBankAllocationApplication(companyId, plan.journalId);
+    // The bills the new payment may settle, before anything takes a journal number (holdBillsForSupplierPayments).
+    if (target.kind === 'supplier' && amount < 0) {
+      await holdBillsForSupplierPayments(companyId, [{ supplierId: target.supplierId, autoApply: opts.autoApply }]);
+    }
     // The old journal head, after every document: the new journal's number lock and the reversal's claim come next.
     await lockPeekedReversalTarget(companyId, plan.journalId, plan.journalId);
     await refuseStaleUndo(companyId, bankTxId, chain, opts.expectedJournalEntryId);

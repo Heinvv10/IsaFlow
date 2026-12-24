@@ -20,6 +20,7 @@ import { assertBankLineMayPostToAccounts } from './bankLineJournalGate';
 import { assertImporterMayAllocate } from './bankLineImporterGate';
 import { assertAllocationInputUsable } from './bankAllocationInputGuard';
 import { planSplitDimensions } from './bankSplitDimensions';
+import { holdBillsForSupplierPayments } from '../ap/supplierAutoAllocate';
 import { planSplitContacts, recordSplitContactDocuments, type SplitContactDocument } from './bankSplitContacts';
 import { buildSplitJournalLines, splitParts } from './bankSplitJournal';
 import { SPLIT_ALLOCATION_NAME } from './splitJournalDocuments';
@@ -114,6 +115,9 @@ export async function splitAllocateTransaction(
     ...(opts?.actorTokenJti === undefined ? {} : { actorTokenJti: opts.actorTokenJti }),
   };
   const fiscalPeriodId = await allocationPeriodFor(companyId, txDate); // WP2 row 12, as allocateTransaction
+  // The bills the supplier parts may settle, before the journal takes its number (holdBillsForSupplierPayments).
+  if (isSpent) await holdBillsForSupplierPayments(companyId,
+    contactPlan.filter((c) => c.kind === 'supplier').map((c) => ({ supplierId: c.contactId, autoApply: c.autoApply })));
   const je = await createJournalEntry(companyId, {
     entryDate: txDate, description: entryDesc, source: 'auto_bank_recon', lines: journalLines, fiscalPeriodId,
   }, userId, splitMeta, { allowLateInputClaim: opts?.allowLateInputClaim });

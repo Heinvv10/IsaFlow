@@ -6,6 +6,7 @@
  * here must reach the registry's savepoint (the only thing that unwinds the
  * journals already posted), so it is RETHROWN rather than returned.
  */
+import { preLockSupplierPayments } from '@/modules/accounting/services/bank/supplierPaymentPrelock';
 import { withSavepoint } from '@/lib/neon';
 import { BulkAllocationLineError } from '../bulkAllocationLineError';
 import type { ResolvedLine } from './bulkAllocationPrepare';
@@ -186,6 +187,10 @@ export async function postPreparedLines(
   // line -> pair -> number order (transferSweepPrelock); a line whose line or pair another request holds is skipped.
   const { transfers, contended } = await preLockSweepTransfers(ctx.companyId, ordered
     .filter(({ line }) => line.allocType === 'account').map(({ txId, line }) => ({ id: txId, contra: line.contraAccountId })));
+  // The supplier lines' bills, before the batch's first journal (supplierPaymentPrelock).
+  await preLockSupplierPayments(ctx.companyId, ordered
+    .filter(({ line }) => line.allocType === 'supplier' && line.entityId && !line.invoiceId)
+    .map(({ txId, line }) => ({ id: txId, supplierId: line.entityId, autoApply: line.autoApply })));
   // The VAT prefetch's bank-subtype read, keyed case-insensitively (an agent's UUID may arrive upper-case — rev 5).
   const bankContras = new Set([...vatFacts.isBank].filter(([, bank]) => bank).map(([id]) => id.toLowerCase()));
 

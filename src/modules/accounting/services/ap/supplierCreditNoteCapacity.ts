@@ -5,6 +5,7 @@ import { fmtDate } from '@/lib/fmtDate';
 import { standardVatRatePctOn } from '@/lib/vat/standardRate';
 import { lockCreditNoteForUpdate } from '../ar/creditNoteLock';
 import { assertApprovalCleared, ApprovalRequiredError, describeApprovalGate } from '../gl/approvalGate';
+import { findJournalChainHead } from '../shared/journalChainHead';
 import { round2 } from '../shared/autoAllocateStrategy';
 import { SupplierCreditNoteRefusal } from './supplierCreditNoteRefusal';
 import { supplierBillKind } from './supplierOpeningBill';
@@ -33,7 +34,7 @@ export async function billLeftToCredit(companyId: string, billId: string, except
     SELECT COALESCE(NULLIF(si.subtotal, 0), si.total_amount - COALESCE(si.tax_amount, 0)) AS bill_net, si.tax_amount AS bill_vat,
            si.total_amount AS bill_total, si.invoice_date, si.invoice_number AS bill_number,
            (SELECT COUNT(*) FROM supplier_invoice_items i WHERE i.supplier_invoice_id = si.id AND i.line_total <> 0) AS bill_lines,
-           cn.credit_note_number, cn.subtotal, cn.tax_amount, cn.total_amount, cn.credit_date, je.reversed_at
+           cn.credit_note_number, cn.subtotal, cn.tax_amount, cn.total_amount, cn.credit_date, cn.gl_journal_entry_id AS journal, je.reversed_at
     FROM supplier_invoices si
     LEFT JOIN credit_notes cn ON cn.supplier_invoice_id = si.id AND cn.company_id = si.company_id AND cn.type = 'supplier'
       AND cn.status NOT IN ('draft', 'cancelled') AND cn.id IS DISTINCT FROM ${exceptNoteId}::UUID
@@ -54,7 +55,11 @@ export async function billLeftToCredit(companyId: string, billId: string, except
     gross -= Number(note.total_amount);
     credited.total = round2(credited.total + Number(note.total_amount));
     credited.numbers.push(String(note.credit_note_number));
-    if (note.reversed_at) reversed.push(String(note.credit_note_number));
+    // A reversal that was itself reversed put the journal back: nothing to cancel then.
+    if (note.reversed_at) {
+      const head = await findJournalChainHead(companyId, String(note.journal));
+      if (!(head?.kind === 'head' && head.standing)) reversed.push(String(note.credit_note_number));
+    }
   }
   return {
     net: Math.max(0, round2(net)), vat: Math.max(0, round2(vat)), gross: Math.max(0, round2(gross)),

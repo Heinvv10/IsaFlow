@@ -11,6 +11,7 @@ import { invoiceFloor, planGreedyAllocations, round2 } from '../shared/autoAlloc
 import { UNAPPLICABLE_STATUSES } from '../shared/creditNoteApplicationWrites';
 import { listCreditNoteAllocations, type CreditNoteApplicationLine, type CreditNoteAutoApply } from '../shared/creditNoteFifo';
 import { fetchOpenSupplierBills } from './supplierAutoAllocate';
+import { lockInvoiceCreditNotes } from '../ar/creditNotePostingChecks';
 import { NO_TAGS } from '../ar/invoiceRevenueLines';
 import { billCreditRefusal, billJournalStands, billLeftToCredit, billNoteVat, overBillProblem } from './supplierCreditNoteRules';
 import { BillChangedError, OpenBillsChangedError, supplierNoteJournalLines } from './supplierCreditNoteJournal';
@@ -150,6 +151,8 @@ export async function createAndPostAsPreviewed(
     if (input.type === 'supplier' && !input.supplierInvoiceId && input.supplierId && autoApply === 'fifo') {
       await holdOpenSupplierBills(companyId, input.supplierId);
     }
+    // Its approval asks for the bill's note key while holding the bill; posting a saved draft holds the key first.
+    if (input.type === 'supplier' && input.supplierInvoiceId) await lockInvoiceCreditNotes(input.supplierInvoiceId);
     const note = await createCreditNote(companyId, input, userId, undefined, vatLines);
     try {
       return { posted: await approveAsPreviewed(companyId, note.id, userId, { autoApply }, expected, fingerprint) };

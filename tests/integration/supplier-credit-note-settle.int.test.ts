@@ -350,5 +350,9 @@ describeIfDisposable('supplier credit note: the last cents of VAT', () => {
     await expect(draft(s, b, 1)).rejects.not.toThrow(/cancel/i);
     await asUser(() => reverseJournalEntry(fx.companyId, String(j!.id), fx.userId));
     await expect(draft(s, b, 1)).rejects.toThrow(`The journal of ${String(j!.n)} was reversed: cancel that note to free its amount.`);
+    // The reversal reversed: the note's journal stands again, so there is nothing to cancel.
+    const [r] = (await sql`SELECT id FROM gl_journal_entries WHERE reversal_of_id = ${String(j!.id)}::UUID`) as Row[];
+    await asUser(() => reverseJournalEntry(fx.companyId, String(r!.id), fx.userId));
+    await expect(draft(s, b, 1)).rejects.not.toThrow(/cancel/i);
   });
 });

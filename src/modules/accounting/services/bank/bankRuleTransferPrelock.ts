@@ -1,5 +1,5 @@
 /**
- * The rule sweep's transfer pre-lock (WP2 row 5 round 2): before the sweep's first journal, the lines its TRANSFER rules
+ * The rule sweep's pre-locks: the supplier rules' bills (at the end), and the transfer pre-lock (WP2 row 5 round 2): before the sweep's first journal, the lines its TRANSFER rules
  * will post (an account rule onto ANOTHER bank account that is not AP/AR control) and their pairs, in the single
  * path's line -> pair order (transferSweepPrelock). Only a rule that survives those checks AND matches at least one
  * candidate takes anything, so a sweep whose transfer rule matches nothing never blocks a person's transfer on that
@@ -9,12 +9,29 @@ import { fmtDate } from '@/lib/fmtDate';
 import { findMatchingTxs, getPeriodStatusForDate, MAX_RULE_CANDIDATES, type BatchScope } from './bankRulesMatchingHelpers';
 import { rulePattern } from './bankRulesSuggestionPass';
 import { preLockSweepTransfers } from './transferSweepPrelock';
+import { preLockSupplierPayments } from './supplierPaymentPrelock';
+import { parseAutoApplyMode, type AutoApplyMode } from '../shared/autoAllocateStrategy';
 
 export interface RuleTransferPrelock {
   /** rule id -> its candidate rows (findMatchingTxs, one past the cap), for every transfer rule. */
   matches: Map<string, Record<string, unknown>[]>;
   /** Candidate lines whose line or pair another request holds: skipped as locked. */
   contended: Set<string>;
+}
+
+/** The SUPPLIER rules' candidate lines and the bills they may settle (supplierPaymentPrelock). */
+async function preLockRuleSupplierPayments(
+  companyId: string, bankAccountId: string, rules: readonly Record<string, unknown>[], onlyBatch: BatchScope | null,
+): Promise<void> {
+  const lines: { id: string; supplierId: string; autoApply?: AutoApplyMode }[] = [];
+  for (const rule of rules) {
+    if (!rule.supplier_id) continue;
+    const found = await findMatchingTxs(companyId, bankAccountId, String(rule.match_field), rulePattern(rule), onlyBatch);
+    for (const tx of found.slice(0, MAX_RULE_CANDIDATES)) {
+      lines.push({ id: String(tx.id), supplierId: String(rule.supplier_id), autoApply: parseAutoApplyMode(rule.auto_apply) ?? undefined });
+    }
+  }
+  await preLockSupplierPayments(companyId, lines);
 }
 
 export async function preLockRuleTransfers(
@@ -39,5 +56,6 @@ export async function preLockRuleTransfers(
     }
   }
   const { contended } = await preLockSweepTransfers(companyId, lines);
+  await preLockRuleSupplierPayments(companyId, bankAccountId, rules, onlyBatch);
   return { matches, contended };
 }
