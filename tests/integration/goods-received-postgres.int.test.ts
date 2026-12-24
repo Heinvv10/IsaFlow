@@ -31,6 +31,7 @@ afterAll(async()=>{
 });
 async function post(order=po,line=item,quantity:unknown=3,extra:Record<string,unknown>={}){
   const req=request({'sb-access-token':token,active_company_id:first},'POST');req.url='/api/accounting/goods-received';
+  req.headers['idempotency-key']=crypto.randomUUID();
   req.body={purchaseOrderId:order,receivedDate:'2026-09-08',receivedBy:'Fixture receiver',items:[{poItemId:line,quantityReceived:quantity,quantityRejected:0}],...extra};
   const result=response();await goodsReceived(req,result.res);return result;
 }

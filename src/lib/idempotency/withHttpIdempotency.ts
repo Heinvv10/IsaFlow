@@ -21,8 +21,9 @@
  * Two requests racing on one key: the second INSERT waits on the unique index until the first commits (then replays
  * it) or rolls back (then it claims and runs). The wait is bounded at 5 s (503 + Retry-After), and the bound is put
  * back to the caller's own setting once the claim is decided, so the handler's waits are not changed by it.
- * No header: the handler runs as it always did. Keys are scoped per route, on purpose: one key on two routes is two
- * requests.
+ * No header: the handler runs as it always did, unless the route passes `{ required: true }` (one whose repeat looks just
+ * like a second genuine request, as a goods receipt does): then the request is refused 422 before anything runs. Keys
+ * are scoped per route, on purpose: one key on two routes is two requests.
  *
  * Retention: a key is good for 24 h. The claim path first deletes an expired row for ITS OWN key (so an old key is a
  * new request, never a stale replay), then prunes up to PRUNE_BATCH of the company's rows older than 7 days, skipping
@@ -63,10 +64,18 @@ export const payloadHashOf = (body: unknown): string => createHash('sha256').upd
 
 type Stored = { id: string; payload_hash: string; created_by: string | null; status_code: number | null; response_body: unknown };
 
-export function withHttpIdempotency<Req extends NextApiRequest>(route: string, handler: Handler<Req>): Handler<Req> {
+/** A page opened before its route required a key sends none: reloading it is what the person can do. */
+const KEY_REQUIRED_MESSAGE = 'Nothing was saved: this page is out of date. Reload the page, then enter it again.';
+
+export function withHttpIdempotency<Req extends NextApiRequest>(
+  route: string, handler: Handler<Req>, options: { required?: boolean } = {},
+): Handler<Req> {
   return async (req, res) => {
     const header = req.headers?.['idempotency-key']; // unit tests drive the handler with a bare request
-    if (header === undefined) return handler(req, res);
+    if (header === undefined) {
+      if (options.required) return apiResponse.validationError(res, { 'Idempotency-Key': ['is required'] }, KEY_REQUIRED_MESSAGE);
+      return handler(req, res);
+    }
     const raw = Array.isArray(header) ? header[0] : header;
     if (!raw || !UUID_RE.test(raw)) return apiResponse.validationError(res, { 'Idempotency-Key': ['must be a UUID'] });
     const key = raw.toLowerCase();

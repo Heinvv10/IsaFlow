@@ -7,11 +7,12 @@ import { useRouter } from 'next/router';
 import { AppLayout } from '@/components/layout/AppLayout';
 import Link from 'next/link';
 import { PackageCheck, Loader2, Receipt } from 'lucide-react';
-import { apiErrorMessage, apiFetch, assertOk } from '@/lib/apiFetch';
+import { ApiRequestError, apiErrorMessage, apiFetch, assertOk } from '@/lib/apiFetch';
 import { log } from '@/lib/logger';
 import { localISODate } from '@/lib/dateUtils';
 import { PageHeader, DateField } from '@/components/ui';
 import { useDateGate } from '@/hooks/useDateGate';
+import { useIdempotencyKey } from '@/hooks/useIdempotencyKey';
 
 interface PurchaseOrder {
   id: string;
@@ -49,6 +50,7 @@ export default function NewGRNPage() {
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
   const dates = useDateGate();
+  const idempotency = useIdempotencyKey();
 
   useEffect(() => {
     Promise.all(['approved', 'partially_received'].map(async (status) => {
@@ -102,13 +104,17 @@ export default function NewGRNPage() {
     try {
       const res = await apiFetch('/api/accounting/goods-received', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        // One key for the form, not one per body: a form changed after a lost answer must not book a second receipt.
+        headers: { 'Content-Type': 'application/json', 'Idempotency-Key': idempotency.keyFor('goods-received') },
         body: JSON.stringify({ purchaseOrderId: selectedPO, receivedDate, notes: [deliveryNote && `Delivery note: ${deliveryNote}`, notes].filter(Boolean).join(' — ') || null, items }),
       });
       await assertOk(res, 'Could not create the goods received note - try again');
       try { await router.push('/accounting/goods-received'); } catch (e) { log.warn('navigation failed', { error: e }, 'goods-received-new'); }
     } catch (err) {
-      setError(apiErrorMessage(err, 'Could not create the goods received note - try again'));
+      // 422 is the key's refusal only: this form's receipt is booked, and what is on the screen now differs from it.
+      setError(err instanceof ApiRequestError && err.status === 422
+        ? 'This form was already saved, so the changed version was not. Check the goods received list, and open a new note for anything still to receive.'
+        : apiErrorMessage(err, 'Could not create the goods received note - try again'));
     } finally {
       setSaving(false);
     }

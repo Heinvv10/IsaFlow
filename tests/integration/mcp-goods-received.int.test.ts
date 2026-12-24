@@ -154,13 +154,15 @@ describe('the app POST', () => {
   it('still receives through the same service, and refuses an over-receipt with its message', async () => {
     const po = await seedQtyPo(pool, f, { lines: [{ qty: 2, price: 5 }] });
     const body = (q: number) => ({ purchaseOrderId: po.po, receivedDate: '2026-06-21', items: [{ poItemId: po.items[0], quantityReceived: q }] });
-    const r = await callRoute(grnRoute as never, f, f.owner, '/api/accounting/goods-received', body(2));
+    const post = (q: number) => callRoute(grnRoute as never, f, f.owner, '/api/accounting/goods-received', body(q),
+      { headers: { 'idempotency-key': crypto.randomUUID() } });
+    const r = await post(2);
     expect(r.statusCode, JSON.stringify(r.body)).toBe(201);
     expect(await poState(pool, po)).toEqual({ status: 'received', received: [2] });
     const audit = await grnAudit(pool, f, String((r.body.data as { id: string }).id));
     expect(audit[0]!.changes.metadata).toMatchObject({ source: 'app' });
     await pool.query("UPDATE purchase_orders SET status = 'partially_received' WHERE id = $1", [po.po]);
-    const over = await callRoute(grnRoute as never, f, f.owner, '/api/accounting/goods-received', body(1));
+    const over = await post(1);
     expect(over.statusCode).toBe(400);
     expect(JSON.stringify(over.body)).toContain('Received quantity exceeds the outstanding order quantity');
   });

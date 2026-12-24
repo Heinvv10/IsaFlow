@@ -10,6 +10,9 @@ import { guardDevTarget } from './helpers/devTarget';
 
 guardDevTarget(test);
 
+/** The POST refuses a request without a key before it looks at the body. */
+const requestKey = () => ({ 'Idempotency-Key': crypto.randomUUID() });
+
 // ─────────────────────────────────────────────────────────────────────────────
 // API SMOKE TESTS
 // ─────────────────────────────────────────────────────────────────────────────
@@ -22,12 +25,13 @@ test.describe('Goods Received — API routes', () => {
   });
 
   test('POST /api/accounting/goods-received with empty body returns 400 or 401', async ({ request }) => {
-    const res = await request.post('/api/accounting/goods-received', { data: {} });
+    const res = await request.post('/api/accounting/goods-received', { headers: requestKey(), data: {} });
     expect([400, 401, 422]).toContain(res.status());
   });
 
   test('POST /api/accounting/goods-received missing purchaseOrderId returns 400 or 401', async ({ request }) => {
     const res = await request.post('/api/accounting/goods-received', {
+      headers: requestKey(),
       data: {
         receivedDate: '2024-01-01',
         items: [{ poItemId: '00000000-0000-0000-0000-000000000001', quantityReceived: 1 }],
