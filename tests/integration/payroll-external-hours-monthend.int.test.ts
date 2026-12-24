@@ -36,14 +36,17 @@ const audits = async () => (await pool.query(
   `SELECT action, user_id IS NOT NULL AS who, created_at IS NOT NULL AS at, changes::text AS changes FROM audit_log
     WHERE company_id = $1 AND entity_type = 'payroll_external_held_day' ORDER BY created_at`, [state.coA])).rows;
 const approve = async (run: string) => h.fx.doApprove(run, (await h.fx.preview(run)).body.data!.planHash);
-const advisories = async (run: string) => ((await h.fx.preview(run)).body.data as unknown as { advisories: Array<{ code: string; detail: string }> })
-  .advisories.filter((a) => a.code === 'fibreflow_days_held');
+type Plan = { plan: { advisories: Array<{ code: string; detail: string }> }; blocker: { code: string; detail: string } | null };
+const planOf = async (run: string) => (await h.fx.preview(run)).body.data as unknown as Plan;
+const advisories = async (run: string) => (await planOf(run)).plan.advisories.filter((a) => a.code === 'fibreflow_days_held');
 
 async function calculatedRun(year: number, month: number): Promise<string> {
   const made = await h.fx.call(createRun as Route, 'POST', '/api/payroll/runs', undefined, { body: { month, year } });
   expect(made.statusCode, JSON.stringify(made.body)).toBe(201);
   const id = String(made.body.data!.id);
   expect((await h.fx.call(calculate as Route, 'POST', `/api/payroll/runs/${id}/calculate`, id)).statusCode).toBe(200);
+  // The worker is paid by the hour: without hours approval refuses, and a run with no pay has nothing to post.
+  ok(await h.fx.put(id, { employeeId: state.employee, quantity: 8, expectedQuantity: null }));
   return id;
 }
 
@@ -75,7 +78,7 @@ describe.each([
   /** The first month is approved at the first push: its day is held for the second month's run. */
   async function heldFromApproved() {
     const first = await calculatedRun(y1!, m1!);
-    expect((await approve(first)).statusCode).toBe(200);
+    ok(await approve(first));
     const second = await calculatedRun(y2!, m2!);
     expect(ok(await push(1)).workers![0]!.heldLines).toEqual([expect.objectContaining({ workDate: before, monthEnd: true })]);
     return { first, second };
@@ -158,15 +161,15 @@ describe.each([
     const { second } = await heldForSecond();
     const gross = async () => Number((await pool.query('SELECT gross_pay FROM payroll_run_lines WHERE run_id = $1 AND employee_id = $2',
       [second, state.employee])).rows[0]!.gross_pay);
-    const blockers = async () => ((await h.fx.preview(second)).body.data as unknown as { blockers: Array<{ code: string }> }).blockers;
+    const blocker = async () => (await planOf(second)).blocker;
     expect((await press(second, after, 'dismiss', { reason: 'paid in cash' })).statusCode).toBe(200);
-    expect(await blockers()).toEqual([]);
+    expect(await blocker()).toBeNull();
     expect((await press(second, after, 'restore')).statusCode).toBe(200);
     const unpaid = await gross();
     expect((await press(second, after, 'add')).statusCode).toBe(200);
     expect(await gross()).toBe(unpaid + 150); // 1 hour at R100, at 1.5x
-    expect(await blockers()).toEqual([]);
-    expect((await approve(second)).statusCode).toBe(200);
+    expect(await blocker()).toBeNull();
+    ok(await approve(second));
   });
 
   it('refuses both buttons on an approved run, and only warns when approving with a day still held', async () => {
@@ -174,7 +177,7 @@ describe.each([
     const warned = await advisories(second);
     expect(warned).toHaveLength(1);
     expect(warned[0]!.detail).toContain('Wanda Test');
-    expect((await approve(second)).statusCode).toBe(200);
+    ok(await approve(second));
     expect(said(await press(second, after, 'add'))[0]).toBe(409);
     expect(said(await press(second, after, 'dismiss', { reason: 'late' }))[0]).toBe(409);
     expect(await overtimeOn(secondMonth)).toEqual([]);
@@ -192,7 +195,7 @@ describe.each([
   it('never adds a day the approved month may already have paid', async () => {
     const first = await calculatedRun(y1!, m1!);
     expect((await hand(first, 2, null)).statusCode).toBe(200);
-    expect((await approve(first)).statusCode).toBe(200);
+    ok(await approve(first));
     const second = await calculatedRun(y2!, m2!);
     ok(await push(1));
     expect(said(await press(second, before, 'add'))).toEqual([409, expect.stringContaining('already pays 2.00 of overtime at 1.5x')]);
