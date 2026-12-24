@@ -7,9 +7,23 @@
  * to change it), which is reused after a long UI step. `Connection: close` makes every call open its own socket, so
  * there is nothing pooled to reuse. A dropped call still fails the test, loudly, with what is needed to tell this
  * theory from another (the call's idle gap, the call count, a fresh probe of the server); it is never re-sent.
+ *
+ * `route.fetch` shares that pool: go through `fetchRoute`. The header stops a call leaving its socket behind; it does
+ * not stop it taking one that a call without the header (`page.request`) left.
  */
 
+import type { Route } from '@playwright/test';
+
 export const CLOSE_HEADERS = { Connection: 'close' } as const;
+
+/**
+ * `route.fetch` with CLOSE_HEADERS added to the headers it would send (the caller's, else the request's own). A reused
+ * socket fails with `route.fetch: read ECONNRESET` when the server was too busy to answer before its keep-alive timer
+ * fired. A dropped call still fails the test; it is never re-sent.
+ */
+export function fetchRoute(route: Route, options: NonNullable<Parameters<Route['fetch']>[0]> = {}): ReturnType<Route['fetch']> {
+  return route.fetch({ ...options, headers: { ...(options.headers ?? route.request().headers()), ...CLOSE_HEADERS } });
+}
 
 const DROPPED = /\b(ECONNRESET|ECONNREFUSED|EPIPE)\b|socket hang up/;
 /** A gap this long on a context is logged even when the call succeeds: the Node keep-alive default is 5 s. */

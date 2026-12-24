@@ -20,6 +20,7 @@ import { Api } from './_api';
 import { findOrCreateSandbox, switchApiCompany, switchBrowserCompany } from './_migrationSandbox';
 import { seedTheme, settle, THEMES } from '../helpers/themeSpec';
 import { guardDevTarget } from '../helpers/devTarget';
+import { fetchRoute } from './helpers/connectionEvidence';
 
 guardDevTarget(test);
 
@@ -65,7 +66,7 @@ async function shoot(page: Page, name: string, theme: string): Promise<void> {
 async function staffCard(page: Page, employeeId: string, theme: string): Promise<unknown[]> {
   const caught: unknown[] = [];
   await page.route('**/api/payroll/settings/employee-portal', async (route: Route) => {
-    const real = await route.fetch();
+    const real = await fetchRoute(route);
     const body = await real.json() as { data?: Record<string, unknown> };
     await route.fulfill({ response: real, json: { ...body, data: { ...body.data, platformEnabled: true } } });
   });
