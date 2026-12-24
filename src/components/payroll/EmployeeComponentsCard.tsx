@@ -46,7 +46,8 @@ interface Props {
   onNewFrom: (v: string) => void;
   onNewIsRecurring: (v: boolean) => void;
   onAssign: () => void;
-  onEnd: (assignmentId: string) => void;
+  /** `cancel`: a once-off is taken off altogether (refused once a run has paid it); a recurring row is ended today. */
+  onEnd: (assignmentId: string, cancel?: boolean) => void;
   /** Edit an assignment's dates, open or ended (PATCH …/components?aid=). Without it the card offers no Edit dates. */
   onEditDates?: (assignmentId: string, effectiveFrom: string, effectiveTo: string | null) => Promise<void> | void;
   adding: boolean;
@@ -192,8 +193,11 @@ export function EmployeeComponentsCard({
                       <CalendarRange className="h-4 w-4" />
                     </button>
                   )}
-                  {!a.effectiveTo && (
-                    <button onClick={() => onEnd(a.id)} aria-label={`End ${a.componentName}`}
+                  {/* A once-off has an end date from the day it is entered; one ending before it starts is cancelled already. */}
+                  {(!a.effectiveTo || (!a.isRecurring && a.effectiveTo >= a.effectiveFrom)) && (
+                    <button onClick={() => onEnd(a.id, !a.isRecurring)}
+                      aria-label={a.isRecurring ? `End ${a.componentName}` : `Cancel once-off ${a.componentName}`}
+                      title={a.isRecurring ? 'End' : 'Cancel once-off'}
                       className="p-1 rounded hover:bg-[var(--ff-bg-tertiary)] text-[var(--ff-text-tertiary)] hover:text-red-400">
                       <X className="h-4 w-4" />
                     </button>

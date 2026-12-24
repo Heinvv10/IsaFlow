@@ -32,6 +32,26 @@ function typeDate(label: RegExp, text: string) {
   fireEvent.blur(input);
 }
 
+describe('Cancel once-off', () => {
+  const once: Assignment = { ...ended, id: 'a-once', componentName: 'Allowance', isRecurring: false };
+  const gone: Assignment = { ...once, id: 'a-gone', componentName: 'Bonus', effectiveTo: '2026-03-29' };
+
+  it('is offered on a once-off with an end date, not on one cancelled already, and asks for a cancel', () => {
+    const onEnd = vi.fn();
+    render(
+      <EmployeeComponentsCard
+        components={[]} assignments={[once, gone, open]} newComponentId="" newAmount="" newFrom="" newIsRecurring
+        onNewComponentId={vi.fn()} onNewAmount={vi.fn()} onNewFrom={vi.fn()} onNewIsRecurring={vi.fn()}
+        onAssign={vi.fn()} onEnd={onEnd} adding={false}
+      />,
+    );
+    expect(screen.queryByRole('button', { name: 'Cancel once-off Bonus' })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel once-off Allowance' }));
+    fireEvent.click(screen.getByRole('button', { name: 'End Travel allowance' }));
+    expect(onEnd.mock.calls).toEqual([['a-once', true], ['a-open', false]]);
+  });
+});
+
 describe('Edit dates', () => {
   it('is offered on an ended row as well as an open one; End only on the open one', () => {
     renderCard();

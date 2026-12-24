@@ -110,13 +110,13 @@ export function useEmployeeDetail(employeeId: string) {
     }
   };
 
-  const endAssignment = async (assignmentId: string) => {
+  const endAssignment = async (assignmentId: string, cancel = false) => {
     const today = localISODate();
     setError('');
     try {
       const res = await apiFetch(
         `/api/payroll/employees/${employeeId}/components?aid=${assignmentId}`,
-        { method: 'DELETE', body: JSON.stringify({ effectiveTo: today }) },
+        { method: 'DELETE', body: JSON.stringify({ effectiveTo: today, ...(cancel ? { cancel: true } : {}) }) },
       );
       await assertOk(res, 'Could not end this component - try again');
     } catch (err) {
