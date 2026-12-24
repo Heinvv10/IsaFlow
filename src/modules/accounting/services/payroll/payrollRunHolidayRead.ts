@@ -93,7 +93,7 @@ export async function holidayRateOn(companyId: string, employee: PayrollEmployee
   if (basics.length === 0) return { problem: 'the employee has no Basic Salary (3601) in this pay period.' };
   const found = hoursComponentOf(basics);
   if (!('component' in found)) return { problem: SEVERAL_BASICS };
-  const standIn = await standInProblem(companyId, employee.id, found.component.name);
+  const standIn = await standInProblem(companyId, employee.id, found.component.name, to);
   if (standIn) return { problem: standIn };
   const held = (await getEmployeeComponents(employee.id, companyId, date, date))
     .filter((c) => c.isRecurring !== false && c.component.id === found.component.id);
