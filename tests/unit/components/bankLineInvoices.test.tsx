@@ -29,7 +29,7 @@ const RECEIPT: BankTx = { id: 'tx-in', transactionDate: '2026-11-02', descriptio
 
 const invoice = (over: Record<string, unknown>) => ({
   type: 'supplier_invoice', id: 'b1', number: 'SIV-1', partyName: 'Supplier A', invoiceDate: '2026-10-20', currency: 'ZAR',
-  total: 1000, applied: 1000, outstanding: 0, paymentNumbers: ['SP-1'],
+  total: 1000, applied: 1000, outstanding: 0, paymentNumbers: ['SP-1'], linesExclVat: true,
   lines: [{ id: 'l1', description: 'Trenching', amount: 900, dimensions: { cc1: 'C1 North', cc2: 'P7 Rollout', bu: 'BU1 Region', costCentre: null } }],
   ...over,
 });
@@ -89,6 +89,14 @@ describe('bank line quick view', () => {
     expect(within(view).getByText(rand(900), { exact: false }).textContent?.replace(/\s/g, ' ')).toBe(`${rand(900)} excl. VAT`);
     // The line is fully applied: nothing is left over.
     expect(within(view).queryByText(/not matched to an invoice/)).toBeNull();
+  });
+
+  it('says nothing about VAT on a line where the bill does not prove it', async () => {
+    answer = () => ok({ lineAmount: -1000, truncated: false, invoices: [invoice({ linesExclVat: false })] });
+    render(<BankLineDrawerBody tx={PAID} />);
+    const view = await screen.findByRole('region', { name: 'Linked invoices' });
+    expect((await within(view).findByText('Trenching')).parentElement!.textContent?.replace(/\s/g, ' ')).toBe(`Trenching${rand(900)}`);
+    expect(within(view).queryByText(/excl\. VAT/)).toBeNull();
   });
 
   it('a received payment lists the invoices it was matched to, and what is left over', async () => {

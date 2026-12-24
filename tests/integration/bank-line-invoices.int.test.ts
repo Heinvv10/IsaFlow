@@ -30,7 +30,7 @@ async function call(companyId: string, id: string) {
   return out;
 }
 interface Line { description: string; amount: number; dimensions: Record<string, string | null> }
-interface Invoice { type: string; id: string; number: string; partyName: string; applied: number; outstanding: number; total: number; paymentNumbers: string[]; lines: Line[] }
+interface Invoice { linesExclVat: boolean; type: string; id: string; number: string; partyName: string; applied: number; outstanding: number; total: number; paymentNumbers: string[]; lines: Line[] }
 const invoicesOf = async (line: string) => {
   const out = await call(f.company, line);
   expect(out.status).toBe(200);
@@ -80,6 +80,20 @@ describeIfDb('bank line linked invoices', () => {
     ]);
     // Another company's centre is never named.
     expect(b2!.lines[0]!.dimensions.cc1).toBe('unknown');
+  });
+
+  // A scanned bill keeps the printed, VAT-inclusive price on its line: "excl. VAT" is said only where the header proves it.
+  it.each([
+    ['the printed price was kept on the lines', 869.57, 130.43, false],
+    ['the header does not add up', 1000, 130.43, false],
+    ['no VAT is recorded', 1000, 0, false],
+    ['the lines add to the subtotal and the VAT on top makes the total', 500, null, true],
+  ])('lines are called exclusive of VAT only when certain: %s', async (_case, subtotal, tax, says) => {
+    const bill = says ? f.bills.b2! : f.bills.b1!;
+    await pool.query('UPDATE supplier_invoices SET subtotal = $2, tax_amount = COALESCE($3::numeric, total_amount - $2::numeric) WHERE id = $1',
+      [bill, subtotal, tax]);
+    const found = (await invoicesOf(f.lines.full)).find((i) => i.id === bill)!;
+    expect(found.linesExclVat).toBe(says);
   });
 
   it('a received payment: the customer invoice it paid, with its dimensions', async () => {
