@@ -10,7 +10,7 @@ import { added, CALENDAR, cleanUpWorlds, refused, world, type Frequency } from '
 cleanUpWorlds();
 
 const NOT_PAID = 'Not paid by any run: give it a date in an open pay period.';
-const LEFT = 'Not paid by any run: pay it in the final run, or cancel it.';
+const LEFT = 'Not paid by any run: Brk BRK-1 has left, so a later run leaves them out. Contact support before you pay them outside a pay run.';
 
 describe.each(['weekly', 'fortnightly'] as Frequency[])('once-off rules of a %s employee', (frequency) => {
   const { p, d0, d1, d2 } = CALENDAR[frequency];
@@ -77,7 +77,7 @@ describe.each(['weekly', 'fortnightly'] as Frequency[])('once-off rules of a %s 
     const said = await w.warned(last);
     expect([said.approval.startsWith(LEFT), said.approval.includes('dated 17 Mar 2026'), said.approval.includes(NOT_PAID)]).toEqual([true, true, false]);
     const later = await w.paidRun(P3);
-    expect((await w.warned(later)).lines).toEqual([expect.stringMatching(/dated 17 Mar 2026\. Not paid by any run: pay it in the final run, or cancel it\.$/)]);
+    expect((await w.warned(later)).lines).toEqual([expect.stringContaining(`dated 17 Mar 2026. ${LEFT}`)]);
     expect(await w.paidBy()).toEqual([]);
   }, 180_000);
 

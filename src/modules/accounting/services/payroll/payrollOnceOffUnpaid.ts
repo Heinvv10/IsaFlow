@@ -15,7 +15,8 @@ import type { ValidationResult } from './payrollTypes';
 export const ONCE_OFF_NOT_PAID = 'ONCE_OFF_NOT_PAID';
 const ADVICE = 'Not paid by any run: give it a date in an open pay period.';
 /** An employee whose last day is on or before the run's end has no later pay period to date it in. */
-const LEAVER_ADVICE = 'Not paid by any run: pay it in the final run, or cancel it.';
+const leaverAdvice = (name: string): string =>
+  `Not paid by any run: ${name} has left, so a later run leaves them out. Contact support before you pay them outside a pay run.`;
 
 export interface UnpaidOnceOff { employeeId: string; employee: string; item: string; from: string; amount: number; advice: string }
 
@@ -48,7 +49,8 @@ export async function unpaidOnceOffs(
   }
   return open.filter((r) => !onARun.has(String(r.id))).map((r) => ({
     employeeId: String(r.employee_id), employee: `${String(r.first_name)} ${String(r.last_name)} (${String(r.employee_number)})`,
-    item: String(r.name), from: fmtDate(r.effective_from), amount: Number(r.amount), advice: r.left_by_then === true ? LEAVER_ADVICE : ADVICE,
+    item: String(r.name), from: fmtDate(r.effective_from), amount: Number(r.amount),
+    advice: r.left_by_then === true ? leaverAdvice(`${String(r.first_name)} ${String(r.last_name)}`) : ADVICE,
   }));
 }
 
@@ -84,9 +86,7 @@ export async function unpaidOnceOffAdvisories(companyId: string, runId: string):
   const unpaid = await unpaidOnceOffs(companyId, head.pay_frequency as PeriodFrequency,
     { start: String(head.start), end: String(head.stop) }, paidHere);
   if (unpaid.length === 0) return [];
-  const listed = [ADVICE, LEAVER_ADVICE].flatMap((advice) => {
-    const of = unpaid.filter((u) => u.advice === advice);
-    return of.length === 0 ? [] : [`${advice} ${of.map(describe).join('; ')}.`];
-  });
+  const listed = [...new Set(unpaid.map((u) => u.advice))]
+    .map((advice) => `${advice} ${unpaid.filter((u) => u.advice === advice).map(describe).join('; ')}.`);
   return [{ code: 'once_off_not_paid', detail: listed.join(' ') }];
 }

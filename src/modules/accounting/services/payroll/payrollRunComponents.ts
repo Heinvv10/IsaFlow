@@ -47,8 +47,8 @@ export async function prepareRunComponents(args: {
     const terminationWarnings: ValidationResult[] = [];
     // W29: a recurring earning starting or ending inside employment is paid its share of the period (payrollRecurringShareRead).
     const fromReader = onlySeverance ? [] : await readRunComponents(employee, companyId, period, readDate);
-    // A run with its own dates records on its line which once-off assignments it pays (payrollOnceOffHold).
-    const read = period.start ? fromReader.map((c) => (c.isRecurring ? c : { ...c, storeAssignmentId: true as const })) : fromReader;
+    // The line records which once-off assignments it pays (payrollOnceOffHold).
+    const read = fromReader.map((c) => (c.isRecurring ? c : { ...c, storeAssignmentId: true as const }));
     // W29 (review #1901 M2): a share beside a once-off earning is recorded on the line; approval needs an acknowledgement.
     terminationWarnings.push(...shareBesideOnceOffResults(read));
     const components = onlySeverance

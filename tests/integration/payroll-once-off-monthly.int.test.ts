@@ -3,26 +3,9 @@
  * stands, also when the employee turns weekly afterwards. Disposable DB only (rig).
  */
 import { describe, expect, it } from 'vitest';
-import payWeek from '../../pages/api/payroll/settings/pay-week';
-import share from '../../pages/api/payroll/runs/[id]/recurring-share';
-import type { Route } from './brkr.helpers';
-import { cleanUpWorlds, ok, world } from './payroll-once-off.helpers';
+import { approveShared, cleanUpWorlds, month, wednesdayWeeks, world } from './payroll-once-off.helpers';
 
 cleanUpWorlds();
-
-const month = async (w: Awaited<ReturnType<typeof world>>, m: number) => {
-  const id = String((await w.r.api.createRun(m)).body.data!.id);
-  await w.calculate(id);
-  return id;
-};
-
-/** Acknowledges each share paid beside a once-off on the run, then approves it. */
-const approveShared = async (w: Awaited<ReturnType<typeof world>>, id: string) => {
-  const url = `/api/payroll/runs/${id}/recurring-share`;
-  const pairs = ok(await w.r.call(share as Route, 'GET', url, id)).body.data!.pairs as Array<{ employeeId: string; pairKey: string }>;
-  for (const { employeeId, pairKey } of pairs) ok(await w.r.call(share as Route, 'POST', url, id, { body: { employeeId, pairKey } }));
-  await w.approve(id);
-};
 
 describe('a package once-off of a monthly employee', () => {
   it('applied again before the month is run is paid once, at the new amount', async () => {
@@ -51,15 +34,12 @@ describe('a package once-off of a monthly employee', () => {
     expect(await w.paidBy('Allowance')).toEqual([['2026-03-01', 120]]);
   }, 180_000);
 
-  /** Weeks of Wednesday to Tuesday, paid on the Tuesday: the week from 25 February is paid in March. */
   const weekFromFebruary = async (w: Awaited<ReturnType<typeof world>>) => {
     expect((await w.setFrequency('weekly')).statusCode).toBe(200);
     const id = await w.create('2026-02-25', 'weekly');
     await w.calculateAcross(id);
     await approveShared(w, id);
   };
-  const wednesdayWeeks = async (w: Awaited<ReturnType<typeof world>>) => ok(await w.r.call(payWeek as Route, 'PUT', '/api/payroll/settings/pay-week',
-    undefined, { body: { payWeekStartDow: 3, payWeekday: 2, fortnightAnchor: '2026-02-25' } }));
 
   it('paid by February is not paid again by a week of the same days', async () => {
     const w = await world('monthly-then-weekly', 'monthly');

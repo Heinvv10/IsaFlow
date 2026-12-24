@@ -12,6 +12,7 @@ import payWeek from '../../pages/api/payroll/settings/pay-week';
 import payFrequency from '../../pages/api/payroll/employees/[id]/pay-frequency';
 import components from '../../pages/api/payroll/employees/[id]/components';
 import straddle from '../../pages/api/payroll/runs/[id]/frequency-change';
+import share from '../../pages/api/payroll/runs/[id]/recurring-share';
 
 export type Frequency = 'weekly' | 'fortnightly';
 
@@ -136,3 +137,27 @@ export async function world(label: string, frequency: Frequency | 'monthly' = 'w
     'SELECT count(*) FROM payroll_employee_components WHERE employee_id = $1 AND is_recurring = FALSE', [employee])).rows[0]!.count);
   return { r, setFortnight, colleague, warned, acknowledge, calculateAcross, packaged: applyTwice, employee, bonus, component, add, change, create, calculate, approve, draft, paidRun, onLine, paidBy, journalOf, reopen, reverse, asVersion23, setEmployee, setFrequency, rowCount };
 }
+
+type World = Awaited<ReturnType<typeof world>>;
+
+/** Creates and calculates the monthly run of month `m`. */
+export const month = async (w: World, m: number): Promise<string> => {
+  const id = String((await w.r.api.createRun(m)).body.data!.id);
+  await w.calculate(id);
+  return id;
+};
+
+/** Acknowledges each share paid beside a once-off on the run. */
+export const acknowledgeShares = async (w: World, id: string): Promise<void> => {
+  const url = `/api/payroll/runs/${id}/recurring-share`;
+  const pairs = ok(await w.r.call(share as Route, 'GET', url, id)).body.data!.pairs as Array<{ employeeId: string; pairKey: string }>;
+  for (const { employeeId, pairKey } of pairs) ok(await w.r.call(share as Route, 'POST', url, id, { body: { employeeId, pairKey } }));
+};
+export const approveShared = async (w: World, id: string): Promise<void> => {
+  await acknowledgeShares(w, id);
+  await w.approve(id);
+};
+
+/** Weeks and fortnights of Wednesday to Tuesday, paid on the Tuesday: the one from 25 February is paid in March. */
+export const wednesdayWeeks = async (w: World) => ok(await w.r.call(payWeek as Route, 'PUT', '/api/payroll/settings/pay-week',
+  undefined, { body: { payWeekStartDow: 3, payWeekday: 2, fortnightAnchor: '2026-02-25' } }));

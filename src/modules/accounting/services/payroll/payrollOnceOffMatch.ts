@@ -1,0 +1,97 @@
+/**
+ * Which once-offs a line without ids (a monthly run of an earlier calculation, or a weekly or fortnightly one before
+ * version 24) paid. Pure. It never ranks rows: where more once-offs could have been paid than the line carries, it says
+ * they are not clear, and approval asks the user (payrollOnceOffGate).
+ */
+import { ONCE_OFF_MARKER_VERSION } from './payrollCalculationVersion';
+import type { ComponentBreakdownItem } from './payrollTypesBreakdown';
+
+export interface OnceOffRow {
+  id: string; componentId: string; amount: number; from: string; to: string | null;
+  createdAt: number; supersededAt: number | null;
+  /** Written before supersedes were recorded: a neighbour may have replaced it without a mark. */
+  inferred: boolean;
+}
+
+export interface UnmarkedLine { start: string; end: string; version: number; calculatedAt: number | null; items: ComponentBreakdownItem[] }
+
+export interface LineMatch {
+  /** Paid by the line. */
+  paid: string[];
+  /** One of these may have been paid: the dates of all that could be it travel with each. */
+  unclear: Array<{ id: string; dates: string[] }>;
+}
+
+const cents = (amount: number): number => Math.round(amount * 100);
+
+/** What the line says it paid as once-offs, counted by component and amount; `cents` null where the run costed it. */
+function paidAmounts(line: UnmarkedLine): Array<{ componentId: string; cents: number | null; count: number }> {
+  const entries: Array<{ componentId: string; cents: number | null; km: boolean }> = [];
+  for (const i of line.items) {
+    // Before ONCE_OFF_MARKER_VERSION no item says it is a once-off: the matching row decides.
+    if (i.assignmentId || (i.onceOff !== true && line.version >= ONCE_OFF_MARKER_VERSION)) continue;
+    const km = i.reimbursiveTravel === true;
+    const before = entries[entries.length - 1];
+    // One km row makes two items (splitTravelRows): the part above the prescribed rate, with no km, follows the rest.
+    if (km && i.quantity == null && before?.km && before.componentId === i.componentId) {
+      before.cents = before.cents! + cents(Number(i.amount));
+      continue;
+    }
+    const costed = i.percentOfRfi !== undefined || i.dbMemberCategoryFactor !== undefined;
+    entries.push({ componentId: i.componentId, cents: costed ? null : cents(Number(i.amount)), km });
+  }
+  const counted = new Map<string, { componentId: string; cents: number | null; count: number }>();
+  for (const { componentId, cents: value } of entries) {
+    const key = `${componentId}|${value ?? ''}`;
+    counted.set(key, { componentId, cents: value, count: (counted.get(key)?.count ?? 0) + 1 });
+  }
+  // Exact amounts first: a costed item matches any row of its component.
+  return [...counted.values()].sort((a, b) => Number(a.cents === null) - Number(b.cents === null));
+}
+
+/** Whether the line's calculation could have read the row. */
+function couldHaveRead(r: OnceOffRow, line: UnmarkedLine): boolean {
+  const { start, end, calculatedAt } = line;
+  if (r.from > end || (calculatedAt !== null && r.createdAt > calculatedAt)) return false;
+  // Cancelled: no run paid it, unless a package had replaced it, as it may have been cancelled since this run.
+  if (r.to !== null && r.to < r.from) return r.supersededAt !== null && r.from >= start;
+  // Replaced after the calculation: the run read a longer window.
+  if (r.supersededAt !== null && calculatedAt !== null && r.supersededAt > calculatedAt) return true;
+  return r.to === null || r.to >= end || r.from >= start;
+}
+
+/** A row no package had replaced by then: a calculation that could read it did. */
+const surelyRead = (r: OnceOffRow, line: UnmarkedLine): boolean => !r.inferred
+  && (r.supersededAt === null || (line.calculatedAt !== null && r.supersededAt > line.calculatedAt));
+
+/** `elsewhere`: rows a paid line names by id, which no other line can have paid. */
+export function matchUnmarkedLine(line: UnmarkedLine, rows: OnceOffRow[], elsewhere: ReadonlySet<string>): LineMatch {
+  const open = rows.filter((r) => !elsewhere.has(r.id) && couldHaveRead(r, line));
+  const paid = new Set<string>();
+  const unclear: LineMatch['unclear'] = [];
+  for (const item of paidAmounts(line)) {
+    const could = open.filter((r) => !paid.has(r.id) && r.componentId === item.componentId
+      && (item.cents === null || cents(r.amount) === item.cents));
+    if (could.length <= item.count) {
+      for (const r of could) paid.add(r.id);
+      continue;
+    }
+    const sure = could.filter((r) => surelyRead(r, line));
+    // More sure rows than items: not even those can be told apart.
+    const settled = sure.length <= item.count ? sure : [];
+    for (const r of settled) paid.add(r.id);
+    if (settled.length === item.count) continue;
+    const rest = could.filter((r) => !settled.includes(r));
+    const dates = [...new Set(rest.map((r) => r.from))].sort();
+    unclear.push(...rest.map((r) => ({ id: r.id, dates })));
+  }
+  return { paid: [...paid], unclear };
+}
+
+/** Whether the user has entered an unclear once-off again: a later one of the same component and amount, after that run. */
+export function enteredAgain(id: string, line: UnmarkedLine, rows: OnceOffRow[]): boolean {
+  const old = rows.find((r) => r.id === id);
+  return old !== undefined && rows.some((r) => r.id !== id && r.componentId === old.componentId && cents(r.amount) === cents(old.amount)
+    && r.supersededAt === null && (r.to === null || r.to >= r.from) && r.from > line.end
+    && (line.calculatedAt === null || r.createdAt > line.calculatedAt));
+}

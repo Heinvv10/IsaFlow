@@ -452,7 +452,8 @@
    {"line":26,"text":"SELECT 1 FROM payroll_employee_components nxt","class":"S","owner":"PRA","why":"W29 review #1901 R6-M2: a once-off replaced the next day by an apportioned recurring row of its component is still read (by date, no month)"}
   ],
   "src/modules/accounting/services/payroll/payrollOnceOffGate.ts": [
-   {"line":63,"text":"JOIN payroll_run_headers h ON h.id = l.run_id","class":"S","owner":"FQc","why":"the lines of the run being approved, by run id"}
+   {"line":88,"text":"EXISTS (SELECT 1 FROM payroll_employee_components pec WHERE pec.employee_id = e.id AND pec.is_recurring = FALSE) AS has_once_offs,","class":"S","owner":"FQc","why":"whether an employee on the approved run has any once-off, of any date"},
+   {"line":91,"text":"JOIN payroll_run_headers h ON h.id = l.run_id","class":"S","owner":"FQc","why":"the lines of the run being approved, by run id"}
   ],
   "src/modules/accounting/services/payroll/payrollOnceOffPackage.ts": [
    {"line":16,"text":"FROM payroll_employee_components pec","class":"S","owner":"FQc","why":"a package's standing once-off, by the month of its start date"}

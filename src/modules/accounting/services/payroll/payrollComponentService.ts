@@ -57,6 +57,18 @@ export async function getEmployeeComponents(
   /** A weekly or fortnightly run's first day (wave 6 FQc). Absent: a monthly run, whose once-offs are read by its month. */
   periodStart?: string,
 ): Promise<EmployeeComponent[]> {
+  const read = await componentsBeforeHolds(employeeId, companyId, asOf, periodStart);
+  // A once-off another run holds is that run's (payrollOnceOffHold); a monthly run yields to weekly and fortnightly ones.
+  const onceOffs = read.filter((c) => !c.isRecurring).map((c) => c.assignmentId!);
+  const self = periodStart === undefined ? null : { start: periodStart, end: asOf };
+  const held = await onceOffsHeldFromRun(companyId, employeeId, self, onceOffs);
+  return read.filter((c) => !held.has(c.assignmentId!));
+}
+
+/** The same rows by their windows alone, the once-offs other runs hold included: what a run could read. */
+export async function componentsBeforeHolds(
+  employeeId: string, companyId: string, asOf: string, periodStart?: string,
+): Promise<EmployeeComponent[]> {
   // The run's first day and read date: a replaced once-off is read only when its successor is apportioned in this run (R8).
   const replacedApportioned = onceOffSuccessorApportionedSql(periodStart ?? `${asOf.slice(0, 8)}01`, asOf);
   const rows = (await sql`
@@ -110,12 +122,7 @@ export async function getEmployeeComponents(
     ORDER BY pc.component_type, pc.name
   `) as Row[];
 
-  const read = rows.map(mapEmployeeComponent);
-  // A once-off another run holds is that run's (payrollOnceOffHold); a monthly run yields to weekly and fortnightly ones.
-  const onceOffs = read.filter((c) => !c.isRecurring).map((c) => c.assignmentId!);
-  const self = periodStart === undefined ? null : { start: periodStart, end: asOf };
-  const held = await onceOffsHeldFromRun(companyId, employeeId, self, onceOffs);
-  return read.filter((c) => !held.has(c.assignmentId!));
+  return rows.map(mapEmployeeComponent);
 }
 
 /**
