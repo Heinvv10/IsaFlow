@@ -11,9 +11,9 @@ import type { PayrollEmployee } from './payrollTypes';
 
 /** One stretch of the period: `basic` (rands) null when the salary is not in force, so nothing worked in it can be priced. */
 export interface OvertimeStretch { from: string; to: string; basic: number | null; hourlyRate: number | null }
-/** `blocks`: a stored figure cannot be trusted either, because there is no basic to price the hours on. */
+/** `blocks`: a stored figure cannot be trusted either. `wayOut`: what payroll does when it is not just a missing basic. */
 export type OvertimeBasis =
-  | { split: false; rate: number | null; problem: string | null; blocks: boolean }
+  | { split: false; rate: number | null; problem: string | null; blocks: boolean; wayOut?: string }
   | { split: true; stretches: OvertimeStretch[] };
 
 /** What the row keeps of each priced stretch. */
@@ -21,6 +21,9 @@ export interface SplitHours { from: string; to: string; basic: number; hours: nu
 
 export const SET_RATE_FIRST = 'Set the employee\'s hourly rate, or their hours a week and one earning named "Basic Salary" '
   + '(when there are several 3601 earnings, name one "Basic Salary"), before entering overtime.';
+
+const NAME_ONE = 'Call one of them "Basic Salary" (the one that is the salary), then recalculate. If it starts or ends inside this pay '
+  + 'period, split the hours over its parts on the pay run.';
 
 const one = (rate: number | null, problem: string | null = null, blocks = problem != null): OvertimeBasis =>
   ({ split: false, rate, problem, blocks });
@@ -36,7 +39,7 @@ export async function overtimeBasisOf(companyId: string, employee: PayrollEmploy
     // Two earnings, neither named the salary, that both ran all the days worked: nothing changed in the period, so hours
     // already stored stay as entered (a new entry is still refused). One starting or ending inside them blocks.
     const unchanged = basic.candidates?.every((c) => c.from <= start && (c.to === null || c.to >= end));
-    return one(null, basic.problem, !unchanged);
+    return { ...one(null, basic.problem, !unchanged), ...(basic.candidates ? { wayOut: NAME_ONE } : {}) };
   }
   if (!employee.hoursPerWeek) return one(null);
   const stretches = basic.stretches.filter((s) => s.from <= end && s.to >= start).map((s): OvertimeStretch => ({

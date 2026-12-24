@@ -33,7 +33,7 @@ async function problemOf(companyId: string, period: RunPeriod, employee: Payroll
     }
     if (splitFits(basis, split) && splitHundredths(split) === Math.round(Number(row.quantity) * 100)) return null;
   } else {
-    if (basis.blocks) return `${what} cannot be priced now: ${basis.problem} Then recalculate, or clear the hours.`;
+    if (basis.blocks) return `${what} cannot be priced now: ${basis.problem} ${basis.wayOut ?? 'Then recalculate, or clear the hours.'}`;
     if (!split) return null;
   }
   return `${what} no longer fits: the salary changed after the hours were split. On the pay run, enter the hours again, then recalculate.`;

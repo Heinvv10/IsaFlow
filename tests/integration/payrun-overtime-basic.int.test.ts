@@ -165,5 +165,20 @@ describe('the basic salary of overtime', () => {
     expect(await lineErrors()).toBe('');
     expect(await approval()).toBeNull();
   });
+
+  it('two salary earnings with no "Basic Salary", one ending inside the month: blocked until one is named, then split', async () => {
+    expect((await overtime(10)).statusCode).toBe(200);
+    const name = (to: string) => pool.query(`UPDATE payroll_components SET name = $3 WHERE company_id = $1 AND name = $2`, [state.coA, 'Basic Salary', to]);
+    await name('Salary');
+    await basic(`effective_to = '2026-12-15'`);
+    await earning('Shift allowance', 1950);
+    await recalculate();
+    expect(await lineErrors()).toMatch(/Call one of them "Basic Salary"/);
+    expect((await approval())?.code).toBe('overtime_split_needed');
+    await pool.query(`UPDATE payroll_components SET name = 'Basic Salary' WHERE company_id = $1 AND name = 'Salary'`, [state.coA]);
+    expect((await overtime(10, [part('01', '15', 20000, 10)], 10)).statusCode).toBe(200);
+    expect(await lineErrors()).toBe('');
+    expect(await approval()).toBeNull();
+  });
 });
 
