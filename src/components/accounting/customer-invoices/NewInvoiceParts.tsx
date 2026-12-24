@@ -21,16 +21,33 @@ export function KeptDraftOffer({ savedAt, disabled, onRestore, onDiscard }: { sa
   );
 }
 
-/** Dismiss moves the focus to the action bar, so it does not fall to the body with the notice. */
-export function UnansweredCreateNotice({ sent, onDismiss }: { sent: readonly { sentAt: number }[]; onDismiss: () => void }) {
-  const times = sent.map((s) => formatDisplayDateTime(new Date(s.sentAt))).join('; ');
+const NOTICE_BOX = 'p-3 bg-amber-50 dark:bg-amber-900/20 rounded-xl border border-amber-200 dark:border-amber-800 text-amber-800 dark:text-amber-300 text-sm flex flex-wrap items-center gap-2';
+/** A button that takes its notice away moves the focus to the action bar, so it does not fall to the body. */
+const keepFocus = (el: HTMLElement) => el.closest<HTMLElement>('[role="group"]')?.focus();
+
+export function UnansweredCreateNotice({ sent, onDismiss }: { sent: readonly { sentAt: number; what?: string }[]; onDismiss: () => void }) {
+  const times = sent.map((s) => [s.what, formatDisplayDateTime(new Date(s.sentAt))].filter(Boolean).join(', ')).join('; ');
   const many = sent.length > 1;
   return (
-    <div role="alert" className="p-3 bg-amber-50 dark:bg-amber-900/20 rounded-xl border border-amber-200 dark:border-amber-800 text-amber-800 dark:text-amber-300 text-sm flex flex-wrap items-center gap-2">
+    <div role="alert" className={NOTICE_BOX}>
       <AlertCircle className="h-4 w-4 flex-shrink-0" />No confirmation received for {many ? `${sent.length} invoices` : 'the invoice'} sent to be created: {times}. {many ? 'The invoices' : 'The invoice'} may already exist: check the invoice list before creating {many ? 'them' : 'it'} again.
       <span className="ml-auto flex gap-3 text-xs font-semibold">
         <Link href="/accounting/customer-invoices" className="underline">Invoice list</Link>
-        <button type="button" onClick={(e) => { e.currentTarget.closest<HTMLElement>('[role="group"]')?.focus(); onDismiss(); }}>Dismiss</button>
+        <button type="button" onClick={(e) => { keepFocus(e.currentTarget); onDismiss(); }}>Dismiss</button>
+      </span>
+    </div>
+  );
+}
+
+/** The server answered with the invoice an earlier send of this form made: which one, and how to make another. */
+export function SavedBeforeNotice({ invoice, onNewInvoice }: { invoice: { id: string; invoiceNumber: string }; onNewInvoice: () => void }) {
+  const number = invoice.invoiceNumber;
+  return (
+    <div role="alert" className={NOTICE_BOX}>
+      <Info className="h-4 w-4 flex-shrink-0" />Nothing new was created: this form was already saved as {number || 'an invoice'}. Open it to check its status: it may have been changed or cancelled since.
+      <span className="ml-auto flex gap-3 text-xs font-semibold">
+        <Link href={`/accounting/customer-invoices/${invoice.id}`} className="underline">Open {number || 'the invoice'}</Link>
+        <button type="button" onClick={(e) => { keepFocus(e.currentTarget); onNewInvoice(); }}>Use these details for a new invoice</button>
       </span>
     </div>
   );
