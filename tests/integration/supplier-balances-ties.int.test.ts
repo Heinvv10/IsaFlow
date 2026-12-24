@@ -23,6 +23,7 @@ import statementRoute from '../../pages/api/accounting/supplier-statement-detail
 import reportRoute from '../../pages/api/accounting/reports-supplier-ledger';
 import { getUnappliedByEntity, netAgingRows } from '@/modules/accounting/services/shared/agedNetting';
 import { getAPAging } from '@/modules/accounting/services/ap/apAgingService';
+import { getUnappliedDocuments } from '@/modules/accounting/services/shared/unappliedDocuments';
 import { getSupplierStatementBalances } from '@/modules/accounting/services/ap/supplierStatementBalancesService';
 import { supplierStatementTool } from '@/lib/mcp/tools/inventoryAndAp';
 import { assertDisposable, request, response } from './mfa-impersonation-postgres.helpers';
@@ -217,5 +218,21 @@ describe('what is owed to a supplier equals the creditors account everywhere', (
     // An older note marked 'applied' with a rest on it: its journal took all of it off, so all of it still counts.
     await sql`UPDATE credit_notes SET status = 'applied' WHERE company_id = ${COMPANY}::UUID`;
     expect(await ties()).toEqual([-55, -55, -55, -55, -55, -55]);
+  }, 300_000);
+
+  it.each(['partially_applied', 'applied'])('the unused part of a %s credit note shows as credit beside the bill still open', async (status) => {
+    await fresh();
+    const b = await bill('B', '2026-01-10', 200);
+    await payment('2026-01-12', 170, b, 'processed');
+    await credit('2026-01-20', 100, b, true);
+    await bill('B2', '2026-01-21', 1000);
+    await sql`UPDATE credit_notes SET status = ${status} WHERE company_id = ${COMPANY}::UUID`;
+    expect(await ties()).toEqual([1095, 1095, 1095, 1095, 1095, 1095]);
+    // Never only netted away: the open bill, and what stands against it, are each there to see.
+    const [row] = await getSupplierStatementBalances(COMPANY, '2026-02-28');
+    expect({ openBills: cents(row!.total), onAccount: cents(row!.onAccount), net: cents(row!.netBalance) }).toEqual({ openBills: 1150, onAccount: 55, net: 1095 });
+    expect((await getUnappliedDocuments(COMPANY, 'ap', '2026-02-28')).map((d) => [d.kind, cents(d.amount)])).toEqual([['credit_note', 55]]);
+    const page = await get(statementRoute, { supplier_id: supplier, as_at_date: '2026-02-28' });
+    expect(page.transactions.map((t) => [t.debit, t.credit])).toContainEqual([0, 115]);
   }, 300_000);
 });
