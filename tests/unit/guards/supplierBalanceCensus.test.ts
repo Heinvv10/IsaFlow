@@ -17,6 +17,7 @@ const reads = (source: string) => TABLES.every((t) => new RegExp(String.raw`\b(f
 const DIR = 'src/modules/accounting/services/';
 const LISTED: Record<string, string> = Object.fromEntries(Object.entries({
   'ap/supplierLedgerRule': 'THE rule',
+  'ap/supplierStatementUniverse': 'counts the lines a statement must account for; no amounts',
   'ap/doubleSettlementService': 'finds bills settled twice; no supplier balance',
   'ap/supplierInvoiceDraftUpdateGuards': 'refusals on one draft bill',
   'core/costCentreUsageGuard': 'counts cost-centre references',

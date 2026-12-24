@@ -28,10 +28,8 @@ interface Transaction {
   balance: number;
 }
 
-// P3.4: this endpoint has no offset-pagination UI (single full-history view with a running balance), and offset paging
-// would break the running-balance math. The returned list is capped as a safety valve; balances and totals are worked
-// out over every document.
-const STATEMENT_ROW_CEILING = 2000;
+// No row ceiling and no paging: the page and the PDF made from it carry a running balance, so a list cut short would end
+// on a figure that is not the balance.
 
 export default withAuth(withErrorHandler(async (req: NextApiRequest, res: NextApiResponse) => {
   if (req.method !== 'GET') return apiResponse.methodNotAllowed(res, req.method || '', ['GET']);
@@ -76,17 +74,10 @@ export default withAuth(withErrorHandler(async (req: NextApiRequest, res: NextAp
         balance: running / 100,
       };
     });
-    const truncated = all.length > STATEMENT_ROW_CEILING;
-    if (truncated) {
-      log.warn('Supplier statement detail hit the per-entity row ceiling', {
-        supplier_id, ceiling: STATEMENT_ROW_CEILING,
-      }, 'accounting-api');
-    }
-
     return apiResponse.success(res, {
       supplier,
       asAtDate,
-      transactions: all.slice(0, STATEMENT_ROW_CEILING),
+      transactions: all,
       summary: {
         totalInvoiced: totals.invoice / 100,
         totalPaid: totals.payment / 100,
@@ -94,7 +85,7 @@ export default withAuth(withErrorHandler(async (req: NextApiRequest, res: NextAp
         balance: running / 100,
         approvedNotPaid: approvedNotPaidCents(documents) / 100,
       },
-    }, undefined, 200, { truncated });
+    });
   } catch (err) {
     log.error('Supplier statement detail failed', { error: err }, 'accounting-api');
     return apiResponse.internalError(res, err, 'Failed to load supplier statement');

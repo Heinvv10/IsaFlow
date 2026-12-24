@@ -22,6 +22,7 @@ import { RunningBalance, toMoney } from '@/lib/money/decimalSum';
 import {
   approvedNotPaidCents, fetchSupplierDocuments, movementColumns, reversalLabel, supplierMovements, type SupplierDocument,
 } from './supplierLedgerRule';
+import { countSupplierStatementLines } from './supplierStatementUniverse';
 
 type Row = DbRow;
 
@@ -110,7 +111,10 @@ export async function fetchSupplierStatementData(
   if (supplierRows.length === 0) return null;
   const supplier = supplierRows[0]!;
 
-  const documents = await fetchSupplierDocuments(companyId, asAtDate, supplierId);
+  const [documents, universeTotal] = await Promise.all([
+    fetchSupplierDocuments(companyId, asAtDate, supplierId),
+    countSupplierStatementLines(companyId, supplierId, asAtDate),
+  ]);
   const movements = supplierMovements(documents, asAtDate);
 
   const running = new RunningBalance(0);
@@ -148,8 +152,8 @@ export async function fetchSupplierStatementData(
     toDate: asAtDate,
     transactions,
     excluded,
-    // Every candidate document fetched, plus the reversal lines: what `transactions` and `excluded` must add up to.
-    universeTotal: documents.length + movements.filter((m) => m.reversal).length,
+    // What `transactions` and `excluded` must add up to, counted by its own query rather than from either of them.
+    universeTotal,
     summary: {
       totalInvoiced: totalInvoiced.value(),
       totalPaid: totalPaid.value(),

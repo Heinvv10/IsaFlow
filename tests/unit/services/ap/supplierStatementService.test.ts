@@ -57,10 +57,12 @@ const CREDITS = [
   { id: 'c1', number: 'SCN0001', date: '2026-02-20', total_amount: 2000, applied_amount: 1200, status: 'applied', created_at: '2026-02-20T08:00:00Z' },
 ];
 
-function routeMock(over: Record<string, unknown[]> = {}) {
+function routeMock(over: { supplier?: unknown[]; invoices?: unknown[]; payments?: unknown[]; credits?: unknown[]; lines?: number } = {}) {
   mockImpl = (strings) => {
     const q = strings.join('?');
     if (q.includes('FROM suppliers')) return Promise.resolve(over.supplier ?? SUPP);
+    // The line count is its own query over the same tables; a case that asserts on it says what the database would.
+    if (q.includes('AS lines')) return Promise.resolve([{ lines: over.lines ?? 3 }]);
     if (q.includes('FROM supplier_invoices')) return Promise.resolve(over.invoices ?? INVOICES);
     if (q.includes('FROM supplier_payments')) return Promise.resolve(over.payments ?? PAYMENTS);
     if (q.includes('FROM credit_notes')) return Promise.resolve(over.credits ?? CREDITS);
@@ -118,6 +120,11 @@ describe('fetchSupplierStatementData — what it drops, it names', () => {
     expect(p.summary.balance).toBe(10000);
   });
 
+  it('takes the number of lines to account for from its own query, not from the rows it built', async () => {
+    routeMock({ lines: 7 });
+    expect((await fetchSupplierStatementData(COMPANY, SUPPLIER, '2026-03-31'))!.universeTotal).toBe(7);
+  });
+
   it('accounts for every candidate row', async () => {
     routeMock({
       payments: [
@@ -126,7 +133,7 @@ describe('fetchSupplierStatementData — what it drops, it names', () => {
       ],
     });
     const p = (await fetchSupplierStatementData(COMPANY, SUPPLIER, '2026-03-31'))!;
-    expect(p.transactions.length + p.excluded.length).toBe(p.universeTotal);
+    expect(p.transactions.length + p.excluded.length).toBe(4);
   });
 
   it('reports the window it actually covers', async () => {
@@ -202,7 +209,8 @@ describe('supplier statement — a payment cancelled later counts until its reve
     expect(p.transactions.filter((t) => t.documentId === 'p3').map((t) => [t.type, t.date, t.debit, t.credit, t.reference]))
       .toEqual([['payment', '2026-03-01', 400, 0, 'SP0003'], ['reversal', '2026-03-10', 0, 400, 'Payment reversed: SP0003']]);
     expect([p.summary.balance, p.summary.totalPaid]).toEqual([10000, 8000]);
-    expect(p.transactions.length + p.excluded.length).toBe(p.universeTotal);
+    // Invoice, two payments and a note, plus the reversal's own line. That the count query agrees is an integration case.
+    expect(p.transactions.length + p.excluded.length).toBe(5);
   });
 
   it.each(['2026-03-01', null])('leaves it off, named, when reversed on its own date or never (%s)', async (reversedOn) => {

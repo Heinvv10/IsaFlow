@@ -51,12 +51,20 @@ const LIVE_NOTE = ['approved', 'partially_applied', 'applied'];
 const ORDER: Record<SupplierDocumentKind, number> = { invoice: 0, credit_note: 1, payment: 2 };
 const cents = (amount: unknown): number => Math.round(Number(amount) * 100);
 
+type RuleAlias = 'si' | 'sp' | 'cn';
+
+/** The journal that carries a document. A payment made in a batch has none of its own: the batch's journal pays it. */
+const journalOf = (alias: RuleAlias): string => (alias === 'sp'
+  ? `COALESCE(sp.gl_journal_entry_id, (SELECT b.gl_journal_entry_id FROM supplier_payment_batches b
+        WHERE b.id = sp.batch_id AND b.company_id = $1::UUID))`
+  : `${alias}.gl_journal_entry_id`);
+
 /** The date the alias's journal was reversed, or NULL. `alias` is one of this module's own literals, never input. */
-function reversedOnExpr(alias: 'si' | 'sp' | 'cn', companyId: string, asAt: string) {
+export function reversedOnExpr(alias: RuleAlias, companyId: string, asAt: string) {
   return sql.unsafe(
     `(SELECT to_char(MIN(rev.entry_date), 'YYYY-MM-DD') FROM gl_journal_entries je
         JOIN gl_journal_entries rev ON rev.reversal_of_id = je.id AND rev.company_id = je.company_id AND rev.status = 'posted'
-       WHERE je.id = ${alias}.gl_journal_entry_id AND je.company_id = $1::UUID AND je.status = 'posted'
+       WHERE je.id = ${journalOf(alias)} AND je.company_id = $1::UUID AND je.status = 'posted'
          AND je.entry_date <= $2::DATE)`,
     [companyId, asAt],
   );
@@ -70,7 +78,7 @@ export function stoodCancelledExpr(alias: 'sp' | 'cn', companyId: string, asAt: 
   return sql.unsafe(
     `(${alias}.status = 'cancelled' AND EXISTS (SELECT 1 FROM gl_journal_entries je
         JOIN gl_journal_entries rev ON rev.reversal_of_id = je.id AND rev.company_id = je.company_id AND rev.status = 'posted'
-       WHERE je.id = ${alias}.gl_journal_entry_id AND je.company_id = $1::UUID AND je.status = 'posted'
+       WHERE je.id = ${journalOf(alias)} AND je.company_id = $1::UUID AND je.status = 'posted'
          AND je.entry_date <= $2::DATE AND rev.entry_date > $2::DATE))`,
     [companyId, asAt],
   );
@@ -120,9 +128,10 @@ export async function fetchSupplierDocuments(companyId: string, asAt: string, su
   const documents: SupplierDocument[] = [];
   for (const r of bills!) {
     const inPopulation = documentInPopulation(r.status as string | null);
-    // A deleted bill the ledger no longer carries: it stood until its reversal. One never posted never stood.
+    // A deleted bill the ledger no longer carries: it stood until its reversal. One never posted, or reversed on or
+    // before its own date, never stood: it is not on the statement at all.
     const gone = r.present !== true;
-    if (gone && !(r.deleted === true && inPopulation && r.reversed_on != null)) continue;
+    if (gone && !(r.deleted === true && inPopulation && r.reversed_on != null && String(r.reversed_on) > String(r.date))) continue;
     const total = cents(r.total_amount);
     documents.push(document('invoice', r, total, total,
       standingOf(!gone && inPopulation, gone, String(r.date), (r.reversed_on as string | null) ?? null)));

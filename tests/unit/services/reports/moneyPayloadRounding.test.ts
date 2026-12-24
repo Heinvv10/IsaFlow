@@ -90,6 +90,7 @@ describe('supplier_statement (fetchSupplierStatementData) — payload guard', ()
     routedImpl = (strings) => {
       const q = strings.join('?');
       if (q.includes('FROM suppliers')) return Promise.resolve([{ id: 's1', name: 'Supp', email: 'x@y.com' }]);
+      if (q.includes('AS lines')) return Promise.resolve([{ lines: 3 }]);
       if (q.includes('FROM supplier_invoices')) {
         return Promise.resolve([
           { id: 'i1', number: 'SI1', date: '2026-01-01', total_amount: '126629.95', status: 'approved', present: true, created_at: '2026-01-01T00:00:00Z' },
