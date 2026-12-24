@@ -22,6 +22,7 @@
  */
 import { expect, test, type Page } from '@playwright/test';
 import { guardDevTarget } from '../helpers/devTarget';
+import { fetchRoute } from './helpers/connectionEvidence';
 
 guardDevTarget(test);
 
@@ -92,7 +93,7 @@ test('bank transactions: with cost centre and business unit columns on, the desc
 /** Serves the account list with this account in a group, so the page opens it as a grouped account. */
 async function fileUnderGroup(page: Page, accountId: string): Promise<void> {
   await page.route('**/api/accounting/bank-account-summaries*', async (route) => {
-    const response = await route.fetch();
+    const response = await fetchRoute(route);
     const json = await response.json();
     json.data.accounts = json.data.accounts.map((a: { id: string }) => (a.id === accountId ? { ...a, groupId: 'z32-group', groupName: 'Paycards' } : a));
     await route.fulfill({ response, json });
