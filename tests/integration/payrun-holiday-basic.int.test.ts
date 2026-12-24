@@ -5,9 +5,10 @@
  */
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { Pool } from 'pg';
+import assignments from '../../pages/api/payroll/employees/[id]/components';
 import { assertDisposable } from './mfa-impersonation-postgres.helpers';
 import { inputsFixture } from './payrun-period-inputs.helpers';
-import { calculatedRun } from './w3-01-payroll.helpers';
+import { calculatedRun, type Route } from './w3-01-payroll.helpers';
 
 assertDisposable();
 const pool = new Pool({ connectionString: process.env.DATABASE_URL, max: 4 });
@@ -36,7 +37,7 @@ const refused = async (date: string, says: RegExp) => {
 };
 /** 45 hours a week is 195 a month. */
 const BASIC = Number((20000 / 195).toFixed(4));
-const NOT_IN_FORCE = /"Basic Salary" is not in force on .*no other earning is taken as the salary/;
+const NOT_IN_FORCE = /Public holiday work for \S+ \S+ on \d+ \S+ 2026 cannot be priced: Basic Salary is not in force on \d+ \S+ 2026; enter the salary as Basic Salary, or correct its dates\./;
 const UNNAMED = /name exactly one of this employee's 3601 earnings of this period "Basic Salary"/;
 
 beforeAll(fx.setUp);
@@ -93,7 +94,42 @@ describe('the basic salary of a public holiday', () => {
       `UPDATE payroll_employee_components pec SET effective_to = '2026-12-15' FROM payroll_components c
         WHERE c.id = pec.component_id AND c.name = 'Basic Salary' AND pec.employee_id = $1`, [state.employee]);
     await fx.recalculate(dec);
-    expect(JSON.stringify((await fx.line(dec)).validation_results)).toMatch(/cannot be priced now: .{0,6}Basic Salary.{0,6} is not in force on/);
+    expect(JSON.stringify((await fx.line(dec)).validation_results)).toMatch(/Public holiday work for [^"]+ on 16 [^"]+ cannot be priced now: Basic Salary is not in force on 16 [^"]+; enter the salary as Basic Salary, or correct its dates\./);
+  });
+
+  // The refusal's two ways out, followed through the employee page's own route.
+  const onPage = (method: string, body: unknown, aid?: string) => fx.call(assignments as Route, method,
+    `/api/payroll/employees/${state.employee}/components`, state.employee, { body, query: aid ? { aid } : {} });
+  const assignment = async (name: string) => (await pool.query(
+    `SELECT pec.id, pec.component_id, pec.effective_from::text AS "from" FROM payroll_employee_components pec
+       JOIN payroll_components c ON c.id = pec.component_id WHERE pec.employee_id = $1 AND c.name = $2 AND pec.is_recurring`,
+    [state.employee, name])).rows[0]!;
+
+  it('"correct its dates": opening the ended salary again clears the refusal and the blocked run', async () => {
+    await earning('Shift allowance', 1950);
+    expect((await capture('2026-12-16')).statusCode).toBe(200);
+    const basic = await assignment('Basic Salary');
+    const end = (to: string | null) => onPage('PATCH', { effectiveFrom: basic.from, effectiveTo: to }, basic.id);
+    expect((await end('2026-12-15')).statusCode).toBe(200);
+    await fx.recalculate(dec);
+    expect(JSON.stringify((await fx.line(dec)).validation_results)).toContain('Basic Salary is not in force on');
+    expect((await end(null)).statusCode).toBe(200);
+    await fx.recalculate(dec);
+    expect(JSON.stringify((await fx.line(dec)).validation_results)).not.toContain('cannot be priced');
+    expect(await rates()).toEqual([BASIC, BASIC]);
+  });
+
+  it('"enter the salary as Basic Salary": the moved amount entered as Basic Salary prices the refused day', async () => {
+    const basic = await assignment('Basic Salary');
+    expect((await onPage('PATCH', { effectiveFrom: basic.from, effectiveTo: '2026-12-19' }, basic.id)).statusCode).toBe(200);
+    await earning('Salary from the 20th', 30000, '2026-12-20');
+    await refused('2026-12-25', NOT_IN_FORCE);
+    const moved = await assignment('Salary from the 20th');
+    expect((await onPage('DELETE', { effectiveTo: '2026-12-20', cancel: true }, moved.id)).statusCode).toBe(200);
+    const entered = await onPage('POST', { componentId: basic.component_id, amount: 30000, effectiveFrom: '2026-12-20', isRecurring: true });
+    expect(entered.statusCode, JSON.stringify(entered.body)).toBeLessThan(300);
+    expect(await rates()).toEqual([BASIC, Number((30000 / 195).toFixed(4))]);
+    expect((await capture('2026-12-25')).statusCode).toBe(200);
   });
 
   it('a year 0000 date is refused, not a fault', async () => {

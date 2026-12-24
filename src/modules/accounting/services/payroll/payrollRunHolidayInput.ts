@@ -79,7 +79,9 @@ export async function setRunHolidayWork(companyId: string, runId: string, employ
     dayHours = Number(employee.hoursPerDay ?? 0);
     if (!(dayHours > 0)) throw refuse('Set the employee\'s hours a day on the employee page first: it is the length of the day their salary already pays.');
     const priced = await holidayRateOn(companyId, employee, period, date);
-    if (!('rate' in priced)) throw refuse(`Public holiday work on ${formatDisplayDate(date)} cannot be priced: ${priced.problem}`);
+    if (!('rate' in priced)) {
+      throw refuse(`Public holiday work for ${employee.firstName} ${employee.lastName} on ${formatDisplayDate(date)} cannot be priced: ${priced.problem}`);
+    }
     pay = salariedHolidayPay({ hoursWorked, dayHours, ordinaryDay }, priced.rate);
   }
   const write = { companyId, runId, employeeId, componentType: 'earning' as const, period, actor };

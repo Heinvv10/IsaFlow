@@ -87,7 +87,7 @@ export async function holidayRateOn(companyId: string, employee: PayrollEmployee
   const held = (await getEmployeeComponents(employee.id, companyId, date, date))
     .filter((c) => c.isRecurring !== false && c.component.id === found.component.id);
   if (held.length === 0) {
-    return { problem: `"${found.component.name}" is not in force on ${formatDisplayDate(date)}, and no other earning is taken as the salary.` };
+    return { problem: `${found.component.name} is not in force on ${formatDisplayDate(date)}; enter the salary as Basic Salary, or correct its dates.` };
   }
   const rate = exactHourlyRate(employee, held.reduce((t, c) => t + c.amount, 0));
   return rate == null ? { problem: 'set the employee\'s hours a week and a Basic Salary amount on the employee page.' } : { rate };
