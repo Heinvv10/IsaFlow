@@ -11,7 +11,7 @@ export const AP_AR_SITES: Readonly<Record<string, Readonly<Record<number, string
     203: "reference, status, created_by, notes,",
   },
   "pages/api/accounting/capture/[id]/post.ts": {
-    235: "reference, status, created_by, notes,",
+    236: "reference, status, created_by, notes,",
   },
   "pages/api/accounting/supplier-returns.ts": {
     97: "status, credit_date, created_by, created_at",

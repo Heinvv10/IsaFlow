@@ -270,7 +270,7 @@ describe('create_supplier_invoice', () => {
 
 describe('approve_supplier_invoice', () => {
   beforeEach(() => {
-    vi.mocked(getSupplierInvoiceById).mockResolvedValue({ id: INVOICE, status: 'draft' } as never);
+    vi.mocked(getSupplierInvoiceById).mockResolvedValue({ id: INVOICE, status: 'draft', subtotal: 1000, taxAmount: 150, totalAmount: 1150 } as never);
     vi.mocked(approveSupplierInvoice).mockResolvedValue({
       id: INVOICE, invoiceNumber: 'INV-9001', status: 'approved',
       totalAmount: 1150, glJournalEntryId: '88888888-8888-4888-8888-888888888888',

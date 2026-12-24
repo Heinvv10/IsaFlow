@@ -31,6 +31,7 @@ import type { ExtractedDocument } from '@/modules/accounting/types/documentCaptu
 import { mealsVatNeedsAPerson } from '@/modules/accounting/services/bank/receiptToJournalService';
 import { printedFigures } from '@/modules/accounting/services/core/ocrPrintedFigures';
 import { buildInvoiceFromExtraction } from '@/modules/accounting/services/core/aiInvoicePipelineService';
+import { headerMiss } from '@/modules/accounting/services/ap/billHeaderAdds';
 
 const VAT = String.raw`(?:V\.?\s?A\.?\s?T\.?|B\.?\s?T\.?\s?W\.?)`;
 /** The supplier's own registration status, as a whole line: a statement about an item or a customer is not one. */
@@ -152,13 +153,13 @@ export const CAPTURED_LINES_NEED_CHECK_REASON = 'the lines or amounts read off i
   + 'so a person must approve it';
 
 /**
- * Lines read that need checking. Worked out again from the stored reading, so it holds whenever the draft was raised.
- * A header that does not add up is left to approval itself, which refuses it for everyone and names the figures.
+ * Does the reading need a person? Worked out again from the stored reading, so it holds whenever the draft was raised and
+ * whatever it holds now: an assistant can edit a draft, so a draft that has been made to add up proves nothing.
  */
-function linesNeedAPerson(extracted: Partial<ExtractedDocument> | null): boolean {
+function readingNeedsAPerson(extracted: Partial<ExtractedDocument> | null): boolean {
   if (!extracted) return false;
   const built = buildInvoiceFromExtraction({ ...extracted, lineItems: extracted.lineItems ?? [] } as ExtractedDocument, '');
-  return built.needsVatReview === true && built.withoutLines !== true;
+  return built.needsVatReview === true;
 }
 
 export const MEALS_VAT_HELD_REASON = 'it claims a meals merchant\'s input VAT on an account that does not deny it '
@@ -173,7 +174,7 @@ export const MEALS_VAT_HELD_REASON = 'it claims a meals merchant\'s input VAT on
 export async function invoiceVatRefusals(companyId: string, invoiceIds: readonly string[]): Promise<Map<string, string>> {
   if (invoiceIds.length === 0) return new Map();
   const rows = (await sql`
-    SELECT si.id, si.tax_amount, cd.extracted_data, cd.vendor_name, s.name AS supplier_name
+    SELECT si.id, si.subtotal, si.tax_amount, si.total_amount, cd.extracted_data, cd.vendor_name, s.name AS supplier_name
     FROM supplier_invoices si
     JOIN captured_documents cd ON cd.id = si.source_document_id AND cd.company_id = si.company_id
     LEFT JOIN suppliers s ON s.id = si.supplier_id AND s.company_id = si.company_id
@@ -188,8 +189,9 @@ export async function invoiceVatRefusals(companyId: string, invoiceIds: readonly
     else if (mealsVatNeedsAPerson({ confirmed: row.vendor_name as string | null, extracted: extracted?.vendorName }, tax)
       || mealsVatNeedsAPerson({ confirmed: row.supplier_name as string | null }, tax)) {
       refusals.set(String(row.id), MEALS_VAT_HELD_REASON);
-    } else if (linesNeedAPerson(row.extracted_data as Partial<ExtractedDocument> | null)) {
-      refusals.set(String(row.id), CAPTURED_LINES_NEED_CHECK_REASON);
+    } else if (readingNeedsAPerson(row.extracted_data as Partial<ExtractedDocument> | null)) {
+      // While the draft itself misses its total, say that: approval would refuse it for anyone, naming the figures.
+      refusals.set(String(row.id), headerMiss(Number(row.subtotal), tax, Number(row.total_amount)) ?? CAPTURED_LINES_NEED_CHECK_REASON);
     }
   }
   return refusals;

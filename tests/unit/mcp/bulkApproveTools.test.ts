@@ -27,6 +27,10 @@ vi.mock('@/lib/mcp/tools/bulkApprovePeriods', () => ({
 vi.mock('@/modules/accounting/services/ap/billLineAccountGuard', () => ({
   supplierInvoiceLineAccountRefusals: vi.fn(async () => new Map<string, string>()),
 }));
+// The header check (net plus VAT makes the total) is pinned on real bills by tests/integration/scanned-bill-lines.int.test.ts.
+vi.mock('@/modules/accounting/services/ap/billHeaderAdds', () => ({
+  billHeaderRefusals: vi.fn(async () => new Map<string, string>()),
+}));
 // R-035: the approval gate has its own integration suite (r035-pr2-unattended);
 // here no enforced rule governs any bill.
 vi.mock('@/modules/accounting/services/gl/approvalUnattended', () => ({ agentApprovalRefusals: vi.fn(async () => new Map()) }));
