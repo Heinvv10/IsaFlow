@@ -20,8 +20,8 @@ import type { PayrollEmployee, ValidationResult } from './payrollTypes';
 export interface OvertimeRowCheck { employeeId: string; employeeNumber: string; message: string }
 
 async function problemOf(companyId: string, period: RunPeriod, employee: PayrollEmployee, row: DbRow): Promise<string | null> {
-  const basis = await overtimeBasisOf(companyId, employee, period);
   const split = (row.overtime_split ?? null) as SplitHours[] | null;
+  const basis = await overtimeBasisOf(companyId, employee, period, split?.map((s) => s.from));
   const what = `Overtime at ${Number(row.rate_multiplier)}x for ${employee.firstName} ${employee.lastName}`;
   if (row.on_key !== true && (basis.split || split)) {
     return `${what}: its dates are not the pay period's; clear it on the employee page, enter the hours on the pay run, then recalculate.`;

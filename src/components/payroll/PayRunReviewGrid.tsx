@@ -164,7 +164,7 @@ export function PayRunReviewGrid({ runId, lines, inputs, saves, resets, commit, 
     const held = runUnits.rows.find((r) => r.employeeId === l.employeeId && r.kind === kind && r.multiplier === m);
     const priced = runUnits.rates.find((r) => r.employeeId === l.employeeId);
     const hourlyRate = priced?.hourlyRate ?? null;
-    const stretches = kind === 'overtime' ? priced?.stretches : undefined;
+    const stretches = kind === 'overtime' ? held?.stretches ?? priced?.stretches : undefined;
     if (stretches) {
       return (
         <RunOvertimeSplitCell key={`split${m}`} id={`run-${runId}-${kind}-${row}`} employeeName={l.employeeName} multiplier={multiplier} stretches={stretches}

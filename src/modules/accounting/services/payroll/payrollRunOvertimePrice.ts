@@ -1,7 +1,7 @@
 /**
  * Price the overtime hours of one write (payrollRunUnitsInput), and say what it keeps of them. A period with one basic takes
- * a total; one whose basic starts, ends or changes takes the hours of every priced stretch, as the salary stands now.
- * Refusals only, before the first write.
+ * a total; one whose basic starts, ends or changes, or a row that also pays a day of an earlier period, takes the hours of
+ * every priced stretch, as the salary stands now. Refusals only, before the first write.
  */
 import { notInForce } from './payrollBasicSalary';
 import {
@@ -19,11 +19,6 @@ export const SALARY_CHANGED = 'The salary changed, so these parts of the pay per
 export function splitByDates(basis: Extract<OvertimeBasis, { split: true }>, employee: PayrollEmployee, dates: Record<string, number>): SplitHours[] {
   const priced = pricedStretches(basis.stretches);
   const stray = Object.keys(dates).sort().find((d) => !priced.some((s) => s.from <= d && d <= s.to));
-  if (stray && basis.stretches[0] && stray < basis.stretches[0].from) {
-    // An earlier month's day (FibreFlow's month end): no part of this period holds it, and none is picked for payroll.
-    throw new PayrollRunInputRefusedError(400, `Overtime for ${employee.firstName} ${employee.lastName} on ${formatDisplayDate(stray)} is before this pay `
-      + 'period, in which the basic salary changes, so IsaFlow cannot tell which part to price it in: enter it on the pay run yourself, part by part.');
-  }
   if (stray) {
     throw new PayrollRunInputRefusedError(400, `Overtime for ${employee.firstName} ${employee.lastName} on ${formatDisplayDate(stray)} cannot be `
       + `priced: ${notInForce(basis.name, stray)}`);
@@ -39,7 +34,7 @@ export async function priceOvertime(
   entry: { quantity: number; multiplier: number; split?: SplitHours[]; dates?: Record<string, number> },
 ): Promise<{ cents: number; split: SplitHours[] | null }> {
   const { quantity, multiplier } = entry;
-  const basis = await overtimeBasisOf(companyId, employee, period);
+  const basis = await overtimeBasisOf(companyId, employee, period, [...Object.keys(entry.dates ?? {}), ...(entry.split ?? []).map((s) => s.from)]);
   // Dated hours (FibreFlow) fill the stretches themselves; with one basic the dates change nothing.
   const split = basis.split && !entry.split && entry.dates ? splitByDates(basis, employee, entry.dates) : entry.split;
   if (!basis.split) {

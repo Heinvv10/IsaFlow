@@ -14,6 +14,8 @@ export interface RunUnitRow {
   employeeId: string; kind: UnitKind; multiplier: number | null; quantity: number; amount: number;
   /** Overtime by stretch, only while it still fits today's salary. */
   split?: SplitHours[];
+  /** This row's own parts, where it also pays a day of an earlier period: they stand in for the employee's (`rates`). */
+  stretches?: OvertimeStretch[];
 }
 export interface RunInputUnits {
   overtimeComponentId: string | null;
@@ -90,10 +92,23 @@ export async function readRunInputUnits(companyId: string, period: RunPeriod, em
     bases.set(e.id, basis);
     rates.push(basis.split ? { employeeId: e.id, hourlyRate: null, stretches: basis.stretches } : { employeeId: e.id, hourlyRate: basis.rate });
   }
-  const fitting = (r: DbRow): { split?: SplitHours[] } => {
+  // A row that pays a day of an earlier period has parts of its own, one for that day. One after another, as above.
+  const { from } = monthBounds(period);
+  const ownBases = new Map<unknown, OvertimeBasis>();
+  for (const r of rows) {
     const split = (r.overtime_split ?? null) as SplitHours[] | null;
-    const basis = bases.get(String(r.employee_id));
-    return split && basis && splitFits(basis, split) && splitHundredths(split) === Math.round(Number(r.quantity) * 100) ? { split } : {};
+    const employee = employees.find((e) => e.id === String(r.employee_id));
+    if (!employee || !split?.some((s) => s.from < from)) continue;
+    ownBases.set(r.id, await overtimeBasisOf(companyId, employee, period, split.map((s) => s.from)));
+  }
+  const fitting = (r: DbRow): { split?: SplitHours[]; stretches?: OvertimeStretch[] } => {
+    const split = (r.overtime_split ?? null) as SplitHours[] | null;
+    const own = ownBases.get(r.id);
+    const basis = own ?? bases.get(String(r.employee_id));
+    return {
+      ...(own?.split ? { stretches: own.stretches } : {}),
+      ...(split && basis && splitFits(basis, split) && splitHundredths(split) === Math.round(Number(r.quantity) * 100) ? { split } : {}),
+    };
   };
   const key = (r: DbRow) => `${String(r.employee_id)}|${kindOf(r)}|${r.rate_multiplier ?? ''}`;
   const counts = new Map<string, number>();

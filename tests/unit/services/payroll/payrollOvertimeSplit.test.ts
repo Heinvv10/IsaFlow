@@ -132,15 +132,63 @@ describe('overtime priced on the basic of the days worked', () => {
       .rejects.toThrow(/Overtime for Thandi Mokoena on 20 .*cannot be priced: Basic Salary is not in force on 20 /);
   });
 
-  it('an earlier month\'s day in a month whose basic changes is refused: no part is picked for payroll', async () => {
-    salary([basic('2020-01-01', '2026-12-14'), basic('2026-12-15', null, 25000)]);
-    await expect(priceOvertime('c1', person(), december, { quantity: 2, multiplier: 1.5, dates: { '2026-11-30': 200 } }))
-      .rejects.toThrow(/on 30 .*is before this pay period, in which the basic salary changes/);
-  });
-
   it('dates change nothing in a month with one basic', async () => {
     salary([basic('2020-01-01', null)]);
     await expect(priceOvertime('c1', person(), december, { quantity: 10, multiplier: 1.5, dates: { '2026-12-02': 1000 } }))
       .resolves.toEqual({ cents: 153840, split: null });
   });
 });
+
+/** A held day paid on a later run (#1662) is priced on the salary in force on that day, as a part of its own. */
+describe('a day of an earlier month paid on this run', () => {
+  const january = { year: 2027, month: 1 };
+  const pay = (quantity: number, dates: Record<string, number>) => priceOvertime('c1', person(), january, { quantity, multiplier: 1.5, dates });
+  const dec30 = { from: '2026-12-30', to: '2026-12-30', basic: 20000 };
+
+  it('a raise on 1 January: the December day at December\'s salary, January\'s hours at the new one, in one row', async () => {
+    salary([basic('2020-01-01', '2026-12-31'), basic('2027-01-01', null, 25000)]);
+    // 2 x 102.56 x 1.5 = 307.68; 4 x 128.21 x 1.5 = 769.26
+    await expect(pay(6, { '2026-12-30': 200, '2027-01-02': 400 })).resolves.toEqual({ cents: 30768 + 76926, split: [
+      { ...dec30, hours: 2 }, { from: '2027-01-01', to: '2027-01-31', basic: 25000, hours: 4 },
+    ] });
+  });
+
+  it('is a part of its own even where the salary did not change', async () => {
+    salary([basic('2020-01-01', null)]);
+    await expect(overtimeBasisOf('c1', person(), january, ['2026-12-30', '2027-01-02'])).resolves.toEqual({
+      split: true, name: 'Basic Salary', stretches: [
+        { ...dec30, hourlyRate: 102.56, earlier: true }, { from: '2027-01-01', to: '2027-01-31', basic: 20000, hourlyRate: 102.56 },
+      ],
+    });
+  });
+
+  it('a raise mid-January: three parts, each at its own salary', async () => {
+    salary([basic('2020-01-01', '2027-01-14'), basic('2027-01-15', null, 25000)]);
+    await expect(pay(8, { '2026-12-30': 200, '2027-01-02': 200, '2027-01-20': 400 })).resolves.toEqual({ cents: 30768 + 30768 + 76926, split: [
+      { ...dec30, hours: 2 }, { from: '2027-01-01', to: '2027-01-14', basic: 20000, hours: 2 },
+      { from: '2027-01-15', to: '2027-01-31', basic: 25000, hours: 4 },
+    ] });
+  });
+
+  it('a basic that ended on 31 December still prices the December day; a January day is refused', async () => {
+    salary([basic('2020-01-01', '2026-12-31')]);
+    sqlMock.mockImplementationOnce(async () => []); // January's read finds no 3601 earning
+    await expect(pay(2, { '2026-12-30': 200 })).resolves.toEqual({ cents: 30768, split: [{ ...dec30, hours: 2 }] });
+    await expect(pay(4, { '2026-12-30': 200, '2027-01-02': 200 }))
+      .rejects.toThrow(/Overtime for Thandi Mokoena on 02 .*cannot be priced: Basic Salary is not in force on 02 /);
+  });
+
+  it('no basic on the day itself is refused with the usual text', async () => {
+    salary([basic('2027-01-01', null)]);
+    await expect(pay(2, { '2026-12-30': 200 })).rejects.toThrow(/on 30 .*cannot be priced: Basic Salary is not in force on 30 /);
+  });
+
+  it('a stored split with the earlier part fits only while that day\'s salary is unchanged', async () => {
+    salary([basic('2020-01-01', null)]);
+    const split = [{ ...dec30, hours: 2 }, { from: '2027-01-01', to: '2027-01-31', basic: 20000, hours: 0 }];
+    expect(splitFits(await overtimeBasisOf('c1', person(), january, split.map((s) => s.from)), split)).toBe(true);
+    salary([basic('2020-01-01', '2026-12-31', 21000), basic('2027-01-01', null)]);
+    expect(splitFits(await overtimeBasisOf('c1', person(), january, split.map((s) => s.from)), split)).toBe(false);
+  });
+});
+

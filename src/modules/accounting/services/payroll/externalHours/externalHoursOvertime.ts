@@ -16,7 +16,7 @@ export async function needsRefill(companyId: string, w: CellWrite, multiplier: n
   // Changed or removed by hand since: theirs, not rewritten.
   if (!row || Math.round(Number(row.quantity) * 100) !== w.target) return false;
   const employee = (await getPayrollEmployee(w.employeeId, companyId))!;
-  const basis = await overtimeBasisOf(companyId, employee, period);
+  const basis = await overtimeBasisOf(companyId, employee, period, Object.keys(w.days));
   const stored = (row.overtime_split ?? null) as SplitHours[] | null;
   if (!basis.split) return stored != null;
   if (!stored || !splitFits(basis, stored)) return true;

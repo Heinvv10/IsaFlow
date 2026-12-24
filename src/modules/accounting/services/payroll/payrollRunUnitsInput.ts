@@ -21,6 +21,7 @@ import { OVERTIME_MULTIPLIERS } from './payrollRunInputUnits';
 import { priceOvertime } from './payrollRunOvertimePrice';
 import { PayrollRunInputRefusedError } from './payrollRunInputRefused';
 import { lockCompanyPayrollApprovals, lockPayrollRunHeader, withBoundedLockWait } from './payrollRunLock';
+import { monthBounds } from './payrollRunPeriodInputsRead';
 import { assertRunEditable, CHANGED, CONFLICTING_ROWS, getRunInputs, type RunInputsState } from './payrollRunPeriodInputs';
 import { writeRunRow } from './payrollRunRowWrite';
 import { kindOf, unitComponents, unitRows, type UnitKind } from './payrollRunUnitsRead';
@@ -78,6 +79,10 @@ export async function setRunUnits(companyId: string, runId: string, employeeId: 
   }
   // A stored split is compared stretch by stretch only while it is the one the cell showed: a stale one shows blank.
   const held = (row?.overtime_split ?? null) as SplitHours[] | null;
+  // A day of an earlier period comes onto a row from its dates (FibreFlow) or stays on it: the grid cannot invent one.
+  if (!entry.dates && entry.split?.some((s) => s.from < monthBounds(period).from && !held?.some((h) => h.from === s.from))) {
+    throw new PayrollRunInputRefusedError(409, CHANGED);
+  }
   if (held && entry.split?.some((s) => s.expectedHours !== null && held.find((h) => h.from === s.from)?.hours !== s.expectedHours)) {
     throw new PayrollRunInputRefusedError(409, CHANGED);
   }

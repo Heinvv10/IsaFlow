@@ -75,6 +75,24 @@ export async function monthEndDays(companyId: string): Promise<MonthEndDay[]> {
   }));
 }
 
+/** A day added or dismissed on this run after it was last calculated: approval waits for a recalculation. */
+export async function heldDayRecalculateRefusal(companyId: string, runId: string): Promise<PayrollJournalNote | null> {
+  const rows = (await sql`
+    SELECT DISTINCT e.employee_number FROM payroll_external_hours_resolutions r
+      JOIN payroll_run_headers h ON h.id = r.run_id AND h.company_id = r.company_id
+      JOIN payroll_employees e ON e.id = r.employee_id AND e.company_id = r.company_id
+     WHERE r.company_id = ${companyId}::uuid AND r.run_id = ${runId}::uuid AND r.action IN ('added', 'dismissed')
+       AND r.created_at > h.calculated_at
+     ORDER BY 1
+  `) as DbRow[];
+  if (rows.length === 0) return null;
+  return {
+    code: 'held_days_changed_after_calculation',
+    detail: `A held FibreFlow day was added or dismissed for ${rows.map((r) => String(r.employee_number)).join(', ')} after this run was calculated. `
+      + 'Recalculate this run, then approve it.',
+  };
+}
+
 /** Approving with held days still open is allowed; the approver is told who and which days are not on the run. */
 export async function openHeldDayAdvisories(companyId: string, runId: string): Promise<PayrollJournalNote[]> {
   const run = ((await sql`

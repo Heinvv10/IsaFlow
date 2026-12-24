@@ -139,7 +139,8 @@
    {"line":44,"text":"JOIN payroll_run_headers h ON h.id = prl.run_id","class":"S","owner":"FQb1","why":"SS: a list of the signed-in employee's own final slips, one row per run (every final kind and frequency, wave 7 PP), in pay order (runOrderKeySql)"}
   ],
   "src/modules/accounting/services/payroll/externalHours/externalHoursHeldDays.ts": [
-    {"line":78,"text":"SELECT status, pay_frequency, run_kind, period_end FROM payroll_run_headers","class":"S","owner":"FQb1","why":"by run id: the run whose held days the approval warning names"}
+    {"line":82,"text":"JOIN payroll_run_headers h ON h.id = r.run_id AND h.company_id = r.company_id","class":"S","owner":"FQb1","why":"by run id: a held day added or dismissed on the run after its calculation"},
+    {"line":99,"text":"SELECT status, pay_frequency, run_kind, period_end FROM payroll_run_headers","class":"S","owner":"FQb1","why":"by run id: the run whose held days the approval warning names"}
   ],
   "src/modules/accounting/services/payroll/externalHours/externalHoursHeld.ts": [
    {"line":77,"text":"SELECT period_month, period_year, period_start, period_end, pay_frequency, run_kind FROM payroll_run_headers","class":"S","owner":"FQb1","why":"by run id: the run whose held banner is read"}

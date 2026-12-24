@@ -1,6 +1,6 @@
 /**
- * RunOvertimeSplitCell — overtime hours of an employee whose basic salary starts, ends or changes in the pay period: one field
- * for each part of the period, with its dates and basic, and the total beside them. Nothing is saved until every part has a
+ * RunOvertimeSplitCell — overtime hours of an employee whose basic salary starts, ends or changes in the pay period, or whose
+ * row also pays a day of an earlier one: one field for each part, with its dates and basic, and the total beside them. Nothing is saved until every part has a
  * figure (0 for none): a blank is never read as nil. Until then the cell is held, so the run is not approved without it.
  * Emptying every field removes the row. The server prices each part at its own rate.
  */
@@ -68,7 +68,7 @@ export function RunOvertimeSplitCell({ id, employeeName, multiplier, stretches, 
     <fieldset className="w-48 min-w-48 space-y-2 [&_label]:sr-only">
       <legend className="sr-only">{`Overtime hours at ${multiplier}x by part of the pay period, ${employeeName}`}</legend>
       {stretches.map((s, i) => {
-        const dates = `${formatDisplayDate(s.from)} to ${formatDisplayDate(s.to)}`;
+        const dates = s.earlier ? `${formatDisplayDate(s.from)} (earlier period)` : `${formatDisplayDate(s.from)} to ${formatDisplayDate(s.to)}`;
         return (
           <div key={s.from} className="space-y-1">
             <p className="text-xs text-[var(--ff-text-secondary)] tabular-nums">

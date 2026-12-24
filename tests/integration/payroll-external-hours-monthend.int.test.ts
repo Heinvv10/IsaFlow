@@ -153,6 +153,23 @@ describe.each([
     expect(await daysOn(second)).toEqual([[after, 3]]);
   });
 
+  it('asks for a recalculation before a run with a day added or dismissed on it is approved', async () => {
+    const { second } = await heldForSecond();
+    const asks = async () => ((await h.fx.preview(second)).body.data as unknown as { blockers: Array<{ code: string }> })
+      .blockers.some((b) => b.code === 'held_days_changed_after_calculation');
+    expect(await asks()).toBe(false);
+    expect((await press(second, after, 'dismiss', { reason: 'paid in cash' })).statusCode).toBe(200);
+    expect(await asks()).toBe(true);
+    await h.fx.recalculate(second);
+    expect(await asks()).toBe(false);
+    expect((await press(second, after, 'restore')).statusCode).toBe(200);
+    expect((await press(second, after, 'add')).statusCode).toBe(200);
+    expect(await asks()).toBe(true);
+    expect((await approve(second)).statusCode).toBe(409);
+    await h.fx.recalculate(second);
+    expect((await approve(second)).statusCode).toBe(200);
+  });
+
   it('refuses both buttons on an approved run, and only warns when approving with a day still held', async () => {
     const { second } = await heldForSecond();
     const warned = await advisories(second);
