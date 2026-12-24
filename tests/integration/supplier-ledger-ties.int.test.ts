@@ -217,10 +217,12 @@ describe('supplier ledger report against the supplier statement and the creditor
       VALUES (${company}::UUID, ${other}::UUID, ${number}, ${date}::date, ${amount}, ${amount < 0 ? 'refund' : 'eft'}, 'processed', ${USER}::UUID)`;
     const before = (await report({ dateTo: '2027-12-31' })).closing_balance;
     await pay(COMPANY, 'C1', '2026-02-01', 0.07);
-    await pay(COMPANY, 'C2', '2026-03-01', 0.57);
-    await pay(COMPANY, 'C3', '2026-03-02', 1.13);
+    // These three and the refund do not add up exactly as floating point numbers (17.089999999999996).
+    await pay(COMPANY, 'C2', '2026-03-01', 0.07);
+    await pay(COMPANY, 'C3', '2026-03-02', 32.77);
     await pay(COMPANY, 'REFUND', '2026-03-03', -50);
-    // Rows carrying this supplier's id in another company: nothing writes them, and neither report may read them.
+    // Rows carrying this supplier's id in another company: nothing writes them, and neither report may read them (the
+    // company filter and row security both keep them out).
     await pay(elsewhere, 'F1', '2026-03-04', 999);
     await sql`INSERT INTO credit_notes (company_id, supplier_id, type, credit_note_number, credit_date, subtotal, tax_amount, total_amount, status, created_by)
       VALUES (${elsewhere}::UUID, ${other}::UUID, 'supplier', 'F2', '2026-03-04', 888, 0, 888, 'approved', ${USER}::UUID)`;
@@ -228,9 +230,9 @@ describe('supplier ledger report against the supplier statement and the creditor
       VALUES (${elsewhere}::UUID, ${other}::UUID, 'F3', '2026-03-04', '2026-03-04', 'approved', 777, 0, 777, 0, ${USER}::UUID)`;
     const mine = await get(reportRoute, { supplierId: other, dateFrom: '2026-03-01', dateTo: '2026-03-31' });
     expect([mine.opening_balance, mine.closing_balance, mine.transactions.map((t) => [t.debit, t.credit])])
-      .toEqual([-0.07, 48.23, [[0, 0.57], [0, 1.13], [0, -50]]]);
+      .toEqual([-0.07, 17.09, [[0, 0.07], [0, 32.77], [0, -50]]]);
     const statement = await get(statementRoute, { supplier_id: other, as_at_date: '2026-03-31' });
-    expect([Math.round(statement.summary.balance * 100) / 100, statement.transactions.length]).toEqual([48.23, 4]);
+    expect([Math.round(statement.summary.balance * 100) / 100, statement.transactions.length]).toEqual([17.09, 4]);
     expect((await report({ dateTo: '2027-12-31' })).closing_balance).toBe(before);
   }, 120_000);
 
