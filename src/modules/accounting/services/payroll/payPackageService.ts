@@ -21,6 +21,8 @@ import { lockCompanyPayrollForComponentChange, paidPeriodsOf } from './payrollCo
 import { auditComponentChange, type ComponentChangeActor } from './payrollComponentAudit';
 import { foreignOnceOffsOf, supersedeForPackage } from './payPackageSupersede';
 import { refuseAssignmentWrite } from './payrollAssignmentWriteGuard';
+import { secondPackageOnceOffRefusal } from './payrollOnceOffPackage';
+import { EmployeeComponentRefused } from './payrollEmployeeComponentRefused';
 import type { DbRow } from '@/lib/neon';
 import { log } from '@/lib/logger';
 import { endOfMonthIso } from './leaveAccrualService';
@@ -260,28 +262,23 @@ export async function applyPackageToEmployee(
 
   const startYear = Number(effectiveFrom.slice(0, 4));
   const startMonth = Number(effectiveFrom.slice(5, 7));
-  // withTransaction, NEVER raw BEGIN/COMMIT. A raw `sql`COMMIT`` routes onto
-  // the ALS request client (`neon/query.ts` LazyQuery.run), which is the transaction
-  // `withAuth` opens for every request — so it commits the WHOLE request, makes
-  // every earlier write durable and destroys any enclosing savepoint.
-  // `withTransaction` nests a SAVEPOINT when a request transaction is in flight
-  // and opens a real one only when there is none.
+  // withTransaction, NEVER raw BEGIN/COMMIT: a raw COMMIT would commit the whole request `withAuth` opened (the ALS client,
+  // `neon/query.ts` LazyQuery.run). `withTransaction` nests a SAVEPOINT in a request transaction, else opens a real one.
   return withTransaction(async (tx) => {
     // The company's payroll-approval lock first, as approval, assign, End and Edit dates take it.
     await lockCompanyPayrollForComponentChange(tx, companyId);
     const actor: ComponentChangeActor = { userId, channel: 'rest' };
     const paid = await paidPeriodsOf(tx, companyId, employeeId);
     const foreignAll = await foreignOnceOffsOf(tx, { companyId, packageId, employeeId, effectiveFrom }, compRows);
+    // Judged before the cuts (a cut once-off no longer stands); thrown after them, so a paid run's refusal speaks first.
+    const second = await secondPackageOnceOffRefusal(tx, companyId, packageId, employeeId, effectiveFrom);
     let ended = 0;
     for (const r of compRows) {
       const componentId = String(r.component_id);
       ended += await supersedeForPackage(tx, { companyId, packageId, employeeId, componentId, effectiveFrom, paid, actor, foreignAll });
 
-      // A once-off package row must be paid once. Without an explicit
-      // effective_to the row is open-ended, and the payroll reader
-      // (getEmployeeComponents) filters on the date window only — it ignores
-      // is_recurring — so the amount would be paid in every later run. Same
-      // close rule as payrollBatchService and assignComponentToEmployee.
+      // A once-off package row must be paid once: without an effective_to it is open-ended and every later run would
+      // pay it. Same close rule as payrollBatchService and assignComponentToEmployee.
       const isRecurring = r.is_recurring === true;
       const effectiveTo = isRecurring ? null : endOfMonthIso(startYear, startMonth);
       await refuseAssignmentWrite(tx, companyId, { employeeId, componentId, from: effectiveFrom, to: effectiveTo, recurring: isRecurring }, { overlap: false });
@@ -295,6 +292,7 @@ export async function applyPackageToEmployee(
       await auditComponentChange(tx, companyId, String(inserted[0]!.id), null,
         { from: effectiveFrom, to: effectiveTo, recurring: isRecurring }, 'package_assign', actor, { packageId });
     }
+    if (second) throw new EmployeeComponentRefused(second); // the transaction undoes the writes above
     return { inserted: compRows.length, ended };
   });
 }

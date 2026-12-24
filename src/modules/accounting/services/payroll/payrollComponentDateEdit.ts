@@ -38,11 +38,10 @@ import type { PayrollPeriod } from './payrollTypes';
 import { legacyFlips, live, shiftDay, type Sibling } from './payrollComponentLegacySupersede';
 import { refuseComponentAtFrequency } from './payrollFrequencyGuard';
 import {
-  assignmentReadInPeriod, lockCompanyPayrollForComponentChange, paidNote, paidPeriodChanged, paidPeriodsOf, paidRemedy, periodLabel, windowOf,
+  assignmentReadInPeriod, lockCompanyPayrollForComponentChange, paidNote, paidPeriodsOf, paidRemedy, periodLabel, windowOf,
   type AssignmentWindow,
 } from './payrollComponentPaidMonths';
-import { onceOffHolders } from './payrollOnceOffHold';
-import { windowReachesRun } from './payrollOnceOffOwner';
+import { heldWindow, paidChange, periodRunsHolding } from './payrollOnceOffChange';
 
 export type { ComponentChangeActor } from './payrollComponentAudit';
 export type DateChange = { kind: 'edit'; from: string; to: string | null } | { kind: 'end'; to: string; cancel?: boolean };
@@ -127,12 +126,10 @@ export async function changeAssignmentDates(
     `) as DbRow[];
     const siblings: Sibling[] = rows.map((r) => ({ ...windowOf(r), id: String(r.id) }));
     const self = siblings.find((r) => r.id === assignmentId)!;
-    // A once-off's weekly and fortnightly runs are read from what they stored, not from its dates (payrollOnceOffHold).
-    const holding = self.recurring ? [] : ((await onceOffHolders(companyId, String(target.employee_id), null, [assignmentId], tx)).get(assignmentId) ?? [])
-      .filter((h) => !h.monthly && (h.final || h.posted));
-    if (!self.recurring) self.heldIn = holding.map((h) => `${h.start}|${h.end}`);
+    // A once-off's weekly and fortnightly runs are read from what they stored, not from its dates (payrollOnceOffChange).
+    const holding = self.recurring ? [] : (await periodRunsHolding(companyId, String(target.employee_id), [assignmentId], tx)).get(assignmentId) ?? [];
     const paid = await paidPeriodsOf(tx, companyId, String(target.employee_id));
-    const { after, kind } = nextWindow(self, change, paid.find((p) => assignmentReadInPeriod(self, p)) ?? null);
+    const { after, kind } = nextWindow(self, change, paid.find((p) => assignmentReadInPeriod(heldWindow(self, holding), p)) ?? null);
 
     if (kind !== 'cancel') {
       // Recurring against recurring only: a once-off is additive, the reader pays it on top of the recurring row.
@@ -144,8 +141,7 @@ export async function changeAssignmentDates(
           + 'both would be paid. Change or end that one first.');
       }
     }
-    const changed = paidPeriodChanged(paid, self, { ...after, heldIn: self.heldIn })
-      ?? (holding.some((h) => !windowReachesRun(after, h.start, h.end)) ? paid.find((p) => assignmentReadInPeriod(self, p)) ?? null : null);
+    const changed = paidChange(paid, self, after, holding);
     if (changed) {
       refuse(`${periodLabel(changed)} is already paid ${paidNote(changed)} and this changes what it paid. `
         + `${paidRemedy(changed)}, or capture the correction in an open period.`);

@@ -21,7 +21,7 @@
 import { sql } from '@/lib/neon';
 import type { DbRow } from '@/lib/neon';
 import { PAYROLL_CALCULATION_VERSION } from './payrollCalculationVersion';
-import { onceOffHeldElsewhereRefusal } from './payrollOnceOffHold';
+import { onceOffHeldElsewhereRefusal } from './payrollOnceOffGate';
 import { listPayrollRunEmployees } from './payrollEmployeeService';
 import { payFrequencyOf, runPeriodOf } from './payrollFrequency';
 import { EMPLOYMENT_TERMS_BLOCKING_CODES } from './validationEngine';

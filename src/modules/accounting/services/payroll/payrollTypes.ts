@@ -148,6 +148,8 @@ export interface ValidationResult {
   message: string;
   field?: string;
   deepLink?: string;
+  /** ONCE_OFF_NOT_PAID only: the employee it is about, who may have no line on the run that carries it. */
+  subject?: { id: string; name: string };
   /** PAYE_LATER_PERIODS_APPROVED only: the later periods it names, for people (YYYY-MM; a weekly run's YYYY-MM-DD start). */
   periods?: string[];
   /** PAYE_LATER_PERIODS_APPROVED only (wave 6 FQc): the later runs' ids. The approval gate matches on these. */

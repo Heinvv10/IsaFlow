@@ -59,17 +59,17 @@ describe.each(['weekly', 'fortnightly'] as Frequency[])('a once-off on a %s empl
     expect(await w.paidBy()).toEqual([[P1, 500]]);
   }, 180_000);
 
-  it('is picked up by the run in between when the run that held it is reopened', async () => {
+  it('stays with a reopened run while its journal is posted, and is free once that is reversed', async () => {
     const w = await world(`${frequency}-reopen`, frequency);
     added(await w.add(d1));
-    const later = await w.paidRun(P2);
-    const journal = await w.journalOf(later);
-    await w.reopen(later);
-    await w.paidRun(P1);
-    await w.calculate(later);
+    const first = await w.paidRun(P1);
+    const journal = await w.journalOf(first);
+    await w.reopen(first);
+    const next = await w.draft(P2);
+    expect(await w.onLine(next)).toEqual([]);
     await w.reverse(journal);
-    await w.approve(later);
-    expect(await w.paidBy()).toEqual([[P1, 500]]);
+    await w.calculate(next);
+    expect(await w.onLine(next)).toEqual([500]);
   }, 180_000);
 
   it('moves to the next run when its run is reopened and reversed', async () => {
@@ -129,7 +129,7 @@ describe.each(['weekly', 'fortnightly'] as Frequency[])('a once-off on a %s empl
     const earlier = await w.draft(P0);
     expect([await w.onLine(later), await w.onLine(earlier)]).toEqual([[500], [500]]);
     await w.approve(later);
-    expect(refused(await w.r.api.approve(earlier))).toEqual([400, expect.stringContaining('already on the approved run')]);
+    expect(refused(await w.r.api.approve(earlier))).toEqual([400, expect.stringContaining('already paid by the run for')]);
     await w.calculate(earlier);
     await w.approve(earlier);
     expect(await w.paidBy()).toEqual([[P1, 500]]);

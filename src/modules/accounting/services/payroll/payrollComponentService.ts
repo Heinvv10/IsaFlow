@@ -47,17 +47,14 @@ export async function listComponents(companyId: string): Promise<PayrollComponen
  * month pays in full, Hein), unless a live row of the same component follows it the next day that is recurring, or
  * any such row when a package cut the leaver row (superseded_at) or both rows are pre-953 (supersede_inferred: the old
  * neighbour rule; a package apply that later removes that successor records superseded_at on the leaver row). A
- * voided row (ends before it starts) is never read.
+ * voided row (ends before it starts) is never read. On a weekly or fortnightly run (`periodStart`) a once-off is read
+ * when its window overlaps the run's days and no other run holds it (payrollOnceOffOwner, payrollOnceOffHold).
  */
 export async function getEmployeeComponents(
   employeeId: string,
   companyId: string,
   asOf: string,
-  /**
-   * The run's first day (wave 6 FQc): a once-off dated from it to `asOf` is the run's. Absent = the first of `asOf`'s
-   * month, which is a monthly run's first day, so a monthly run reads as it always did. A weekly or fortnightly run
-   * passes its own start: a once-off another run holds is then left to that run.
-   */
+  /** A weekly or fortnightly run's first day (wave 6 FQc). Absent: a monthly run, whose once-offs are read by its month. */
   periodStart?: string,
 ): Promise<EmployeeComponent[]> {
   // The run's first day and read date: a replaced once-off is read only when its successor is apportioned in this run (R8).
@@ -92,7 +89,9 @@ export async function getEmployeeComponents(
         )
         OR (
           pec.is_recurring = FALSE
-          AND pec.effective_from >= COALESCE(${periodStart ?? null}::date, date_trunc('month', ${asOf}::date)::date)
+          -- Monthly (no run start): dated in the month. Weekly and fortnightly: the window overlaps the run's days.
+          AND ((${periodStart ?? null}::date IS NULL AND pec.effective_from >= date_trunc('month', ${asOf}::date)::date)
+               OR pec.effective_to >= ${periodStart ?? null}::date)
           -- A once-off a recurring successor replaces is still read when that successor is apportioned (it pays only its share
           -- of the month; review #1901 R6-M2).
           AND (pec.superseded_at IS NULL OR ${sql.unsafe(replacedApportioned)})
@@ -112,10 +111,10 @@ export async function getEmployeeComponents(
   `) as Row[];
 
   const read = rows.map(mapEmployeeComponent);
-  if (periodStart === undefined) return read;
-  // Weekly and fortnightly: a once-off another run holds is that run's (payrollOnceOffHold).
+  // A once-off another run holds is that run's (payrollOnceOffHold); a monthly run yields to weekly and fortnightly ones.
   const onceOffs = read.filter((c) => !c.isRecurring).map((c) => c.assignmentId!);
-  const held = await onceOffsHeldFromRun(companyId, employeeId, { start: periodStart, end: asOf }, onceOffs);
+  const self = periodStart === undefined ? null : { start: periodStart, end: asOf };
+  const held = await onceOffsHeldFromRun(companyId, employeeId, self, onceOffs);
   return read.filter((c) => !held.has(c.assignmentId!));
 }
 

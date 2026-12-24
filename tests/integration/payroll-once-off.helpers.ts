@@ -4,21 +4,23 @@
  * journal reversal. `paidBy` answers over ALL approved runs, so a case can assert exactly one payment.
  */
 import { afterAll, expect } from 'vitest';
+import { applyPackageToEmployee } from '@/modules/accounting/services/payroll/payPackageService';
 import { rig, type Res, type Route } from './brkr.helpers';
 import { cleanup, type R } from './pe-payslip-email.helpers';
 import runs from '../../pages/api/payroll/runs';
 import payWeek from '../../pages/api/payroll/settings/pay-week';
 import payFrequency from '../../pages/api/payroll/employees/[id]/pay-frequency';
 import components from '../../pages/api/payroll/employees/[id]/components';
+import straddle from '../../pages/api/payroll/runs/[id]/frequency-change';
 
 export type Frequency = 'weekly' | 'fortnightly';
 
 /**
- * Period starts, P0 to P4, and a date inside P0 (a Sunday), P1 and P2. Weekly: Monday to Sunday from 23 February.
+ * Period starts from P0, and a date inside P0 (a Sunday), P1 and P2. Weekly: Monday to Sunday from 23 February.
  * Fortnightly: from 16 February, the first fortnight 2 March. P0 is paid in February in both.
  */
 export const CALENDAR = {
-  weekly: { p: ['2026-02-23', '2026-03-02', '2026-03-09', '2026-03-16', '2026-03-23'], d0: '2026-03-01', d1: '2026-03-03', d2: '2026-03-10' },
+  weekly: { p: ['2026-02-23', '2026-03-02', '2026-03-09', '2026-03-16', '2026-03-23', '2026-03-30', '2026-04-06'], d0: '2026-03-01', d1: '2026-03-03', d2: '2026-03-10' },
   fortnightly: { p: ['2026-02-16', '2026-03-02', '2026-03-16', '2026-03-30', '2026-04-13'], d0: '2026-03-01', d1: '2026-03-03', d2: '2026-03-17' },
 } as const;
 
@@ -100,7 +102,29 @@ export async function world(label: string, frequency: Frequency | 'monthly' = 'w
     await r.pool.query('UPDATE payroll_run_headers SET calculation_version = 23 WHERE id = $1', [runId]);
   };
   const setEmployee = (column: 'start_date' | 'end_date', value: string) => r.pool.query(`UPDATE payroll_employees SET ${column} = $2 WHERE id = $1`, [employee, value]);
+  /** A second employee on the same frequency, so a run has someone on it once the first has left. */
+  const colleague = async () => {
+    const other = (await r.employee(900)).employee;
+    ok(await r.call(payFrequency as Route, 'PUT', `/api/payroll/employees/${other}/pay-frequency`, other, { body: { payFrequency: frequency } }));
+    return other;
+  };
+  /** The once-offs the run says no run pays: on its lines, and in the approval preview. */
+  const warned = async (runId: string): Promise<{ lines: string[]; approval: string }> => {
+    const lines = (await r.pool.query('SELECT validation_results FROM payroll_run_lines WHERE run_id = $1', [runId])).rows
+      .flatMap((x) => x.validation_results as Array<{ code: string; message: string }>)
+      .filter((v) => v.code === 'ONCE_OFF_NOT_PAID').map((v) => v.message);
+    const plan = (await r.api.preview(runId)).body.data!.plan as { advisories: Array<{ code: string; detail: string }> };
+    return { lines, approval: plan.advisories.find((a) => a.code === 'once_off_not_paid')?.detail ?? '' };
+  };
+  /** Acknowledges the days a change of pay frequency pays twice or leaves out on this run. */
+  const acknowledge = async (runId: string) => r.call(straddle as Route, 'POST', `/api/payroll/runs/${runId}/frequency-change`, runId, { body: { employeeId: employee } });
+  const applyTwice = async () => {
+    const extra = await component('Allowance', '3713');
+    const pkg = String((await r.pool.query("INSERT INTO pay_packages (company_id, code, name) VALUES ($1, 'P1', 'Package') RETURNING id", [r.company])).rows[0]!.id);
+    await r.pool.query('INSERT INTO pay_package_components (package_id, component_id, amount, is_recurring) VALUES ($1, $2, 120, false)', [pkg, extra]);
+    return { extra, apply: (from: string) => applyPackageToEmployee(r.company, pkg, employee, from, r.admin) };
+  };
   const rowCount = async () => Number((await r.pool.query(
     'SELECT count(*) FROM payroll_employee_components WHERE employee_id = $1 AND is_recurring = FALSE', [employee])).rows[0]!.count);
-  return { r, setFortnight, employee, bonus, component, add, change, create, calculate, approve, draft, paidRun, onLine, paidBy, journalOf, reopen, reverse, asVersion23, setEmployee, setFrequency, rowCount };
+  return { r, setFortnight, colleague, warned, acknowledge, packaged: applyTwice, employee, bonus, component, add, change, create, calculate, approve, draft, paidRun, onLine, paidBy, journalOf, reopen, reverse, asVersion23, setEmployee, setFrequency, rowCount };
 }

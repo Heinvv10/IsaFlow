@@ -55,15 +55,15 @@ export async function unitRows(db: TxSql, companyId: string, period: RunPeriod, 
        AND pec.effective_from <= ${to}::date AND (pec.effective_to IS NULL OR pec.effective_to >= ${from}::date)
      ORDER BY pec.employee_id, pec.quantity_unit, pec.rate_multiplier, pec.id
   `) as DbRow[];
-  // A weekly or fortnightly grid lists what its run pays: not a row another run holds.
-  const shown = period.start && period.end ? await notHeld(db, companyId, { start: period.start, end: period.end }, rows) : rows;
+  // The grid lists what its run pays: not a row another run holds.
+  const shown = await notHeld(db, companyId, period.start && period.end ? { start: period.start, end: period.end } : null, rows);
   if (lock && shown.length > 0) {
     await db`SELECT id FROM payroll_employee_components WHERE id = ANY(${shown.map((r) => String(r.id))}::uuid[]) ORDER BY id FOR UPDATE`;
   }
   return shown;
 }
 
-async function notHeld(db: TxSql, companyId: string, self: { start: string; end: string }, rows: DbRow[]): Promise<DbRow[]> {
+async function notHeld(db: TxSql, companyId: string, self: { start: string; end: string } | null, rows: DbRow[]): Promise<DbRow[]> {
   const held = new Set<string>();
   for (const employeeId of new Set(rows.map((r) => String(r.employee_id)))) {
     const ids = rows.filter((r) => String(r.employee_id) === employeeId).map((r) => String(r.id));

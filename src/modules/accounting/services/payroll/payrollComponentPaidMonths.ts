@@ -6,6 +6,7 @@ import type { DbRow, TxSql } from '@/lib/neon';
 import { fmtDate } from '@/lib/fmtDate';
 import { payrollRunReadDate } from './payrollRunReadDate';
 import { payrollJournalInForce } from './payrollJournalChain';
+import { windowReachesRun } from './payrollOnceOffOwner';
 import type { PayrollPeriod } from './payrollTypes';
 import { paidShareOf } from './payrollRecurringShare';
 
@@ -23,7 +24,7 @@ export interface AssignmentWindow {
   employeeStart?: string | null;
   /**
    * A once-off's weekly and fortnightly runs that hold it, as `start|end` (payrollOnceOffHold). Given, they alone say
-   * whether such a run paid it; absent, the calendar month decides.
+   * whether such a run paid it; absent, the run's own days decide.
    */
   heldIn?: string[];
 }
@@ -58,7 +59,12 @@ export function assignmentReadInPeriod(w: AssignmentWindow, period: PaidPeriod):
   const last = payrollRunReadDate(period);
   const first = `${last.slice(0, 8)}01`;
   if (w.to !== null && w.to < w.from) return false;
-  if (!w.recurring && w.heldIn && period.runStart) return w.heldIn.includes(`${period.runStart}|${period.runEnd}`);
+  // A weekly or fortnightly run and a once-off: what the run holds; without that, the run's own days.
+  if (!w.recurring && period.runStart && period.runEnd) {
+    if (w.heldIn) return w.heldIn.includes(`${period.runStart}|${period.runEnd}`);
+    const cut = w.supersededAt != null && period.calculatedAt != null && w.supersededAt <= period.calculatedAt;
+    return windowReachesRun(w, period.runStart, period.runEnd) && (w.to === null || w.to >= period.runEnd || !cut);
+  }
   // A run calculated before migration 953 read every row on the 27th (the old day 28 through toISOString in SAST).
   if (period.calculatedAt === null) {
     const day27 = `${last.slice(0, 8)}27`;

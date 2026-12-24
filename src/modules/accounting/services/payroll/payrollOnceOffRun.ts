@@ -1,6 +1,6 @@
 /**
  * The writers' refusal for a weekly or fortnightly employee: a once-off is refused only when no run can still pay it
- * (payrollOnceOffOwner), so it is never accepted and then dropped.
+ * (payrollOnceOffOwner).
  */
 import type { DbRow, TxSql } from '@/lib/neon';
 import { EmployeeComponentRefused } from './payrollEmployeeComponentRefused';
@@ -33,18 +33,18 @@ export async function refuseOnceOffNoRunPays(
   const payWeek = await readPayWeekSettings(companyId, db);
   // No first fortnight set: there are no fortnightly periods, so no run has been paid and none can be named.
   if (frequency === 'fortnightly' && !payWeek.fortnightAnchor) return;
-  const paidThrough = paid.filter((p) => p.frequency === frequency && !p.reopened)
-    .reduce<string | null>((last, p) => (last === null || p.runEnd! > last ? p.runEnd! : last), null);
-  const terms: OnceOffTerms = { paidThrough, startDate, endDate };
+  const terms: OnceOffTerms = {
+    paid: new Set(paid.filter((p) => p.frequency === frequency && !p.reopened).map((p) => p.runStart!)), startDate, endDate,
+  };
   const pays = (w: OnceOffWindow, t: OnceOffTerms) => onceOffPayingPeriod(w, frequency, payWeek, t) !== null;
   if (pays(after, terms) || (before !== null && !pays(before, terms))) return;
-  if (!pays(after, { paidThrough: null, startDate, endDate: null })) {
+  if (!pays(after, { paid: new Set(), startDate, endDate: null })) {
     throw new EmployeeComponentRefused(`The employee starts on ${formatDay(startDate!)}, after the last run that could pay `
       + 'this once-off. Date it from the start date.');
   }
-  if (!pays(after, { paidThrough: null, startDate, endDate })) {
+  if (!pays(after, { paid: new Set(), startDate, endDate })) {
     throw new EmployeeComponentRefused(`The employee left on ${formatDay(endDate!)}: no run pays a once-off dated after that.`);
   }
-  throw new EmployeeComponentRefused(`Every ${frequency} run that could pay this once-off is already paid (paid up to `
-    + `${formatDay(paidThrough!)}). Date it after that, or reopen the paid run first.`);
+  throw new EmployeeComponentRefused(`Every ${frequency} run whose days overlap this once-off is already paid. `
+    + 'Date it in an open pay period, or reopen the paid run first.');
 }
