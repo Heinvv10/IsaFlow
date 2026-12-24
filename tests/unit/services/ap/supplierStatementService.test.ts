@@ -154,16 +154,14 @@ describe('fetchSupplierStatementData — what it drops, it names', () => {
     expect(await fetchSupplierStatementData(COMPANY, SUPPLIER, '2026-03-31')).toBeNull();
   });
 
-  // MEDIUM-1, round 6: only worth asserting because the `unsafe` mock now
-  // splices the fragment the way the real client does. Under the old
-  // `(t) => t` stub the predicate was recorded as a VALUE and this assertion
-  // would have been scored against a fiction.
-  it('asks the DATED soft-delete question, bound to the as-at date', async () => {
+  // Only worth asserting because the `unsafe` mock splices the fragment the way the real client does.
+  it('asks for a bill\'s reversals up to the as-at date, deleted or not', async () => {
     routeMock();
     await fetchSupplierStatementData(COMPANY, SUPPLIER, '2026-03-31');
     const q = sqlCalls.find((c) => c.sql.includes('FROM supplier_invoices'))!;
-    expect(q.sql).toContain('si.deleted_at IS NULL');
-    expect(q.sql).toContain('reversal_of_id');
+    expect(q.sql).toContain('si.deleted_at IS NOT NULL AS deleted');
+    expect(q.sql).toContain('s.id = si.gl_journal_entry_id');
+    expect(q.sql).toMatch(/rule_chain\.entry_date <= \S+::date/);
     expect(q.values).toContain('2026-03-31');
   });
 
@@ -187,45 +185,76 @@ describe('supplier statement — a credit note debits what its journal took off 
   });
 });
 
-describe('supplier statement — a payment cancelled later counts until its reversal', () => {
-  const CANCELLED = (reversed_on: string | null) => ({
+describe('supplier statement — a payment counts on the days its journal stands', () => {
+  // `reversals`: the dates, up to the as-at date, of the entries reversing its journal in turn; null = no journal.
+  const PAYMENT = (status: string, reversals: string[] | null) => ({
     id: 'p3', number: 'SP0003', date: '2026-03-01', total_amount: 400,
-    status: 'cancelled', reversed_on, created_at: '2026-03-01T08:00:00Z',
+    status, reversals, created_at: '2026-03-01T08:00:00Z',
   });
-  const statement = async (reversedOn: string | null) => {
-    routeMock({ payments: [...PAYMENTS, CANCELLED(reversedOn)] });
+  const statement = async (reversals: string[] | null, status = 'cancelled') => {
+    routeMock({ payments: [...PAYMENTS, PAYMENT(status, reversals)] });
     return (await fetchSupplierStatementData(COMPANY, SUPPLIER, '2026-03-31'))!;
   };
+  const lines = (p: Awaited<ReturnType<typeof statement>>) =>
+    p.transactions.filter((t) => t.documentId === 'p3').map((t) => [t.type, t.date, t.debit, t.credit, t.reference]);
 
-  it('counts it while its reversal is dated after the as-at date', async () => {
-    const p = await statement('2026-04-15');
-    expect(p.transactions.filter((t) => t.documentId === 'p3').map((t) => [t.type, t.date])).toEqual([['payment', '2026-03-01']]);
+  it('counts a cancelled one while no reversal is dated by the as-at date', async () => {
+    const p = await statement([]);
+    expect(lines(p)).toEqual([['payment', '2026-03-01', 400, 0, 'SP0003']]);
     expect(p.summary.balance).toBe(10000 - 400);
     expect(p.excluded.find((e) => e.id === 'p3')).toBeUndefined();
   });
 
   it('shows the reversal as its own line once dated, and every row is accounted for', async () => {
-    const p = await statement('2026-03-10');
-    expect(p.transactions.filter((t) => t.documentId === 'p3').map((t) => [t.type, t.date, t.debit, t.credit, t.reference]))
-      .toEqual([['payment', '2026-03-01', 400, 0, 'SP0003'], ['reversal', '2026-03-10', 0, 400, 'Payment reversed: SP0003']]);
+    const p = await statement(['2026-03-10']);
+    expect(lines(p)).toEqual([['payment', '2026-03-01', 400, 0, 'SP0003'], ['reversal', '2026-03-10', 0, 400, 'Payment reversed: SP0003']]);
     expect([p.summary.balance, p.summary.totalPaid]).toEqual([10000, 8000]);
     // Invoice, two payments and a note, plus the reversal's own line. That the count query agrees is an integration case.
     expect(p.transactions.length + p.excluded.length).toBe(5);
   });
 
-  it.each(['2026-03-01', null])('leaves it off, named, when reversed on its own date or never (%s)', async (reversedOn) => {
-    const p = await statement(reversedOn);
+  it.each(['processed', 'cancelled'])('has a line at every change of a %s payment\'s standing', async (status) => {
+    const p = await statement(['2026-03-05', '2026-03-12', '2026-03-20'], status);
+    expect(lines(p)).toEqual([
+      ['payment', '2026-03-01', 400, 0, 'SP0003'], ['reversal', '2026-03-05', 0, 400, 'Payment reversed: SP0003'],
+      ['payment', '2026-03-12', 400, 0, 'Payment re-instated: SP0003'], ['reversal', '2026-03-20', 0, 400, 'Payment reversed: SP0003'],
+    ]);
+    expect([p.summary.balance, p.summary.totalPaid]).toEqual([10000, 8000]);
+  });
+
+  it('starts counting on the day a void is itself reversed', async () => {
+    const p = await statement(['2026-03-01', '2026-03-10']);
+    expect(lines(p)).toEqual([['payment', '2026-03-10', 400, 0, 'Payment re-instated: SP0003']]);
+    expect(p.summary.balance).toBe(10000 - 400);
+  });
+
+  it('shows nothing for two changes on one day', async () => {
+    expect(lines(await statement(['2026-03-05', '2026-03-05'], 'processed'))).toHaveLength(1);
+  });
+
+  it.each([[['2026-03-01']], [null]])('leaves a cancelled one off, named, when reversed on its own date or never posted (%j)', async (reversals) => {
+    const p = await statement(reversals);
     expect(p.summary.balance).toBe(10000);
     expect(p.excluded.find((e) => e.id === 'p3')).toMatchObject({ reason: 'payment_not_processed', amount: 400 });
   });
 
-  it('takes the reversal date from the payment journal\'s posted reversal, in this company', async () => {
+  it('counts a processed one with no journal, by its status', async () => {
+    expect((await statement(null, 'processed')).summary.balance).toBe(10000 - 400);
+  });
+
+  it('names a processed one whose journal was reversed on its own date', async () => {
+    const p = await statement(['2026-03-01'], 'processed');
+    expect(p.summary.balance).toBe(10000);
+    expect(p.excluded.find((e) => e.id === 'p3')).toMatchObject({ reason: 'journal_reversed', amount: 400 });
+  });
+
+  it('reads the chain of the payment journal\'s posted reversals, in this company', async () => {
     routeMock();
     await fetchSupplierStatementData(COMPANY, SUPPLIER, '2026-03-31');
     const q = sqlCalls.find((c) => c.sql.includes('FROM supplier_payments'))!;
-    // The journal's whole chain, so a re-instated journal counts until its last reversal; a batch member's is the batch's.
-    expect(q.sql).toMatch(/r\.reversal_of_id = c\.id AND r\.company_id = \S+::UUID AND r\.status = 'posted'/);
-    expect(q.sql).toContain('je.id = COALESCE(sp.gl_journal_entry_id');
+    // A batch member's journal is the batch's.
+    expect(q.sql).toContain('s.id = COALESCE(sp.gl_journal_entry_id');
+    expect(q.sql).toMatch(/j\.reversal_of_id = rule_chain\.id[\s\S]*j\.company_id = \S+::UUID AND j\.status = 'posted'/);
     expect(q.values).toContain(COMPANY);
   });
 
