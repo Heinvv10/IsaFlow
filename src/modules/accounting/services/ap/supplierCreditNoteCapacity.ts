@@ -3,6 +3,7 @@ import { sql, withSavepoint } from '@/lib/neon';
 import { formatMoney } from '@/lib/money/formatMoney';
 import { fmtDate } from '@/lib/fmtDate';
 import { standardVatRatePctOn } from '@/lib/vat/standardRate';
+import { lockCreditNoteForUpdate } from '../ar/creditNoteLock';
 import { assertApprovalCleared, ApprovalRequiredError, describeApprovalGate } from '../gl/approvalGate';
 import { round2 } from '../shared/autoAllocateStrategy';
 import { SupplierCreditNoteRefusal } from './supplierCreditNoteRefusal';
@@ -130,12 +131,9 @@ export async function assertWithinBill(
 }
 
 /** A draft as stored; null when it is not a supplier draft linked to a bill. `lines` is 0 for a mirrored VAT. */
-async function draftOnBill(companyId: string, noteId: string, lock: boolean) {
-  const [n] = (lock
-    ? await sql`SELECT supplier_invoice_id, subtotal, tax_amount, gl_account_id, credit_date, vat_basis FROM credit_notes
-        WHERE id = ${noteId}::UUID AND company_id = ${companyId}::UUID AND type = 'supplier' AND status = 'draft' FOR UPDATE`
-    : await sql`SELECT supplier_invoice_id, subtotal, tax_amount, gl_account_id, credit_date, vat_basis FROM credit_notes
-        WHERE id = ${noteId}::UUID AND company_id = ${companyId}::UUID AND type = 'supplier' AND status = 'draft'`) as Record<string, unknown>[];
+async function draftOnBill(companyId: string, noteId: string) {
+  const [n] = (await sql`SELECT supplier_invoice_id, subtotal, tax_amount, gl_account_id, credit_date, vat_basis FROM credit_notes
+    WHERE id = ${noteId}::UUID AND company_id = ${companyId}::UUID AND type = 'supplier' AND status = 'draft'`) as Record<string, unknown>[];
   if (!n?.supplier_invoice_id) return null;
   const creditDate = n.credit_date as Date | string;
   return {
@@ -154,7 +152,9 @@ async function storeNoteVat(companyId: string, noteId: string, net: number, vat:
 
 /** Before approval is requested: the draft takes the bill's last cents NOW, so what is approved is what will be posted. */
 export async function settleSupplierNoteVat(companyId: string, noteId: string): Promise<void> {
-  const draft = await draftOnBill(companyId, noteId, true);
+  // The row is held first, under the note lock's own wait budget; the figures are then read under it.
+  await lockCreditNoteForUpdate(companyId, noteId);
+  const draft = await draftOnBill(companyId, noteId);
   if (!draft) return;
   const { vat, opening, left } = await settledNoteVat(companyId, draft.billId, draft.note, noteId, draft.lines);
   // A note the bill cannot take at all is left as it is: posting refuses it with its own sentence.
@@ -165,7 +165,7 @@ export async function settleSupplierNoteVat(companyId: string, noteId: string): 
 /** Whether posting would have to move an approved draft's VAT, which it may not. */
 export async function approvedNoteVatMoved(companyId: string, noteId: string): Promise<number | null> {
   if ((await describeApprovalGate(companyId, 'supplier_credit_note', noteId)).state !== 'approved') return null;
-  const draft = await draftOnBill(companyId, noteId, false);
+  const draft = await draftOnBill(companyId, noteId);
   if (!draft) return null;
   const { vat } = await settledNoteVat(companyId, draft.billId, draft.note, noteId, draft.lines);
   return vat === draft.note.vat ? null : vat;
@@ -199,7 +199,7 @@ export async function billCapacityRefusals(companyId: string, noteIds: readonly 
   const refused = new Map<string, string>();
   const lefts = new Map<string, { left: BillLeft; opening: boolean }>();
   for (const noteId of noteIds) {
-    const draft = await draftOnBill(companyId, noteId, false);
+    const draft = await draftOnBill(companyId, noteId);
     if (!draft) continue;
     let held = lefts.get(draft.billId);
     if (!held) {

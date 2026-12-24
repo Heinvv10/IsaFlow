@@ -220,6 +220,20 @@ describeIfDisposable('supplier credit note: the last cents of VAT', () => {
     expect(again.content[0]!.text).toContain('identical draft credit note already exists');
   });
 
+  it('submitting a draft somebody else holds gives up with the named refusal', async () => {
+    const s = await seedSupplier(fx, 'locked');
+    const note = await draft(s, await bill(s, 100), 10);
+    const holder = await fx.pool.connect();
+    try {
+      await holder.query('BEGIN');
+      await holder.query('SELECT 1 FROM credit_notes WHERE id = $1 FOR UPDATE', [note.id]);
+      await expect(submit(note.id)).rejects.toMatchObject({ name: 'CreditNoteLockTimeoutError' });
+    } finally {
+      await holder.query('ROLLBACK');
+      holder.release();
+    }
+  }, 20_000);
+
   it('a mirrored or opening VAT figure and a stored total move together or not at all', async () => {
     const s = await seedSupplier(fx, 'stored');
     const named = await bill(s, 99.9);
