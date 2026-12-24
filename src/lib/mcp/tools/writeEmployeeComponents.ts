@@ -5,6 +5,7 @@ import type { McpTool } from '../types';
 import { getPayrollEmployee } from '@/modules/accounting/services/payroll/payrollEmployeeService';
 import {
   assignComponentToEmployee,
+  cancelledOnceOff,
   endEmployeeComponent,
 } from '@/modules/accounting/services/payroll/payrollEmployeeComponentService';
 import { EmployeeComponentRefused } from '@/modules/accounting/services/payroll/payrollEmployeeComponentRefused';
@@ -157,6 +158,10 @@ export const endEmployeeComponentTool: McpTool = {
       throw err;
     }
     if (!ended) return toolError(NOT_FOUND);
-    return ok({ assignment_id: assignmentId, effective_to: effectiveTo, ended: true });
+    const cancelled = await cancelledOnceOff(ctx.companyId, assignmentId);
+    return ok({
+      assignment_id: assignmentId, effective_to: effectiveTo, ended: true,
+      ...(cancelled ? { cancelled: true, component_name: cancelled.componentName, amount: cancelled.amount } : {}),
+    });
   },
 };

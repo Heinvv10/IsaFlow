@@ -18,6 +18,7 @@ import {
 import { withCsrf } from '@/lib/auth/withCsrf';
 import {
   assignComponentToEmployee,
+  cancelledOnceOff,
   EmployeeComponentRefused,
   endEmployeeComponent,
   listEmployeeComponentAssignments,
@@ -153,7 +154,8 @@ async function handler(
       if (respondIfLockTimeout(res, err)) return;
       throw err;
     }
-    return apiResponse.success(res, { ended: aid });
+    const cancelled = await cancelledOnceOff(companyId, aid);
+    return apiResponse.success(res, { ended: aid, ...(cancelled ? { cancelled } : {}) });
   }
 
   return apiResponse.methodNotAllowed(res, req.method ?? 'UNKNOWN', ['GET', 'POST', 'PATCH', 'DELETE']);

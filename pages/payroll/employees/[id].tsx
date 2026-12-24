@@ -137,6 +137,7 @@ export default function EmployeeDetailPage() {
               onEnd={d.endAssignment}
               onEditDates={d.editAssignmentDates}
               adding={addingAssignment}
+              notice={d.notice}
             />
             </div>
 

@@ -51,6 +51,8 @@ interface Props {
   /** Edit an assignment's dates, open or ended (PATCH …/components?aid=). Without it the card offers no Edit dates. */
   onEditDates?: (assignmentId: string, effectiveFrom: string, effectiveTo: string | null) => Promise<void> | void;
   adding: boolean;
+  /** What the last Cancel did. */
+  notice?: string;
 }
 
 const field = 'w-full px-3 py-2 rounded-lg bg-[var(--ff-bg-tertiary)] border border-[var(--ff-border-primary)] text-[var(--ff-text-primary)] text-sm focus:outline-none focus:ring-1 focus:ring-teal-500';
@@ -85,6 +87,7 @@ export function EmployeeComponentsCard({
   onEnd,
   onEditDates,
   adding,
+  notice,
 }: Props) {
   const [editingId, setEditingId] = useState<string | null>(null);
   // A refused date is reported as null: hold Assign until it is fixed rather than post an empty effective date.
@@ -92,6 +95,7 @@ export function EmployeeComponentsCard({
   return (
     <section id="pay-components" className="rounded-lg border border-[var(--ff-border-primary)] bg-[var(--ff-surface-primary)] p-4">
       <h2 className="text-sm font-semibold text-[var(--ff-text-primary)] mb-4">Pay Components</h2>
+      <p role="status" className={notice ? 'mb-3 text-sm text-[var(--ff-text-primary)]' : 'sr-only'}>{notice}</p>
 
       <div className="mb-4 pb-4 border-b border-[var(--ff-border-primary)] space-y-3">
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:flex lg:items-end">

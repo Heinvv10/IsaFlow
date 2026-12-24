@@ -207,6 +207,18 @@ export async function endEmployeeComponent(
   );
 }
 
+/** The once-off `assignmentId` names, when it is cancelled (voided, never paid): what the writer is told. Else null. */
+export async function cancelledOnceOff(companyId: string, assignmentId: string): Promise<{ componentName: string; amount: number } | null> {
+  const row = ((await sql`
+    SELECT pc.name, pec.amount
+      FROM payroll_employee_components pec
+      JOIN payroll_employees e ON e.id = pec.employee_id AND e.company_id = ${companyId}::uuid
+      JOIN payroll_components pc ON pc.id = pec.component_id
+     WHERE pec.id = ${assignmentId}::uuid AND pec.is_recurring = FALSE AND pec.effective_to < pec.effective_from
+  `) as DbRow[])[0];
+  return row ? { componentName: String(row.name), amount: Number(row.amount) } : null;
+}
+
 export async function listEmployeeComponentAssignments(
   companyId: string,
   employeeId: string,

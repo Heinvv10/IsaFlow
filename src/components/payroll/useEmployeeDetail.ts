@@ -7,6 +7,7 @@ import { apiErrorMessage, apiFetch, assertOk, ApiEnvelopeError } from '@/lib/api
 import type { Employee } from '@/components/payroll/EmployeeProfileCard';
 import type { Component, Assignment } from '@/components/payroll/EmployeeComponentsCard';
 import { localISODate } from '@/lib/dateUtils';
+import { formatCurrency } from '@/utils/formatters';
 import { payrollLoadMessage } from '@/lib/payrollDetailAccess';
 
 export function useEmployeeDetail(employeeId: string) {
@@ -15,6 +16,8 @@ export function useEmployeeDetail(employeeId: string) {
   const [assignments, setAssignments] = useState<Assignment[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState('');
+  /** What the last End cancelled, said on the card. */
+  const [notice, setNotice] = useState('');
   const [savingProfile, setSavingProfile] = useState(false);
   /** The tax number as stored: the readiness card must not turn green on an edit that is not saved yet. */
   const [savedTaxNumber, setSavedTaxNumber] = useState<string | undefined>(undefined);
@@ -113,12 +116,15 @@ export function useEmployeeDetail(employeeId: string) {
   const endAssignment = async (assignmentId: string, cancel = false) => {
     const today = localISODate();
     setError('');
+    setNotice('');
     try {
       const res = await apiFetch(
         `/api/payroll/employees/${employeeId}/components?aid=${assignmentId}`,
         { method: 'DELETE', body: JSON.stringify({ effectiveTo: today, ...(cancel ? { cancel: true } : {}) }) },
       );
       await assertOk(res, 'Could not end this component - try again');
+      const done = ((await res.json()) as { data?: { cancelled?: { componentName: string; amount: number } } }).data?.cancelled;
+      if (done) setNotice(`Cancelled: ${done.componentName}, ${formatCurrency(done.amount)}. It will not be paid.`);
     } catch (err) {
       setError(apiErrorMessage(err, 'Could not end this component - try again'));
       return;
@@ -142,7 +148,7 @@ export function useEmployeeDetail(employeeId: string) {
   };
 
   return {
-    employee, setEmployee, savedTaxNumber, components, assignments, isLoading, error, savingProfile,
+    employee, setEmployee, savedTaxNumber, components, assignments, isLoading, error, notice, savingProfile,
     newComponentId, setNewComponentId, newAmount, setNewAmount, newFrom, setNewFrom, newIsRecurring, setNewIsRecurring,
     addingAssignment, saveProfile, assignComponent, endAssignment, editAssignmentDates,
     /** Re-read the employee, catalogue and assignments (the RF % of RFI card adds rows the Pay Components card lists). */

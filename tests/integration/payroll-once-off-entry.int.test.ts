@@ -68,7 +68,12 @@ describe.each(['weekly', 'fortnightly'] as Frequency[])('entering a once-off for
     await w.paidRun(P1);
     const row = added(await w.add(d1));
     ok(await w.change('PATCH', row, { effectiveFrom: '2026-03-04', effectiveTo: '2026-03-31' }));
-    ok(await w.change('DELETE', row, { effectiveTo: '2026-03-31', cancel: true }));
+    const cancelled = ok(await w.change('DELETE', row, { effectiveTo: '2026-03-31', cancel: true }));
+    expect(cancelled.body.data!.cancelled).toEqual({ componentName: 'Bonus', amount: 500 });
+    const audit = (await w.r.pool.query(
+      "SELECT user_id, changes->'metadata'->>'kind' AS kind FROM audit_log WHERE company_id = $1 AND entity_id = $2 ORDER BY created_at DESC LIMIT 1",
+      [w.r.company, row])).rows[0]!;
+    expect([String(audit.user_id), audit.kind]).toEqual([w.r.admin, 'component_end']);
   }, 180_000);
 
   it('the grid of a later run does not list units an earlier run holds', async () => {
