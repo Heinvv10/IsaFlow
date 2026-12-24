@@ -85,12 +85,23 @@ export async function overtimeRefusal(companyId: string, runId: string): Promise
   `) as DbRow[])[0];
   if (!run || run.run_kind === 'off_cycle') return null;
   const lines = (await sql`
-    SELECT l.employee_id FROM payroll_run_lines l
+    SELECT l.employee_id, e.employee_number,
+           jsonb_path_exists(l.validation_results, ${`$[*] ? (@.code == "${OVERTIME_SPLIT_NEEDED}")`}::jsonpath) AS flagged
+      FROM payroll_run_lines l
       JOIN payroll_run_headers h ON h.id = l.run_id
+      JOIN payroll_employees e ON e.id = l.employee_id AND e.company_id = h.company_id
      WHERE h.id = ${runId}::uuid AND h.company_id = ${companyId}::uuid
+     ORDER BY e.employee_number
   `) as DbRow[];
   const checks = await overtimeRowChecks(companyId, runPeriodOf(run), lines.map((l) => String(l.employee_id)),
     async (id) => (await getPayrollEmployee(id, companyId))!);
-  return checks.length === 0 ? null
-    : { code: 'overtime_split_needed', detail: checks.map((c) => `${c.employeeNumber}: ${c.message}`).join(' ') };
+  const said = checks.map((c) => `${c.employeeNumber}: ${c.message}`);
+  // A line that was calculated with the error stays refused until it is calculated again, as for holiday work.
+  const named = new Set(checks.map((c) => c.employeeId));
+  for (const l of lines) {
+    if (l.flagged === true && !named.has(String(l.employee_id))) {
+      said.push(`${String(l.employee_number)}: the pay line was calculated while their overtime could not be paid: recalculate this run.`);
+    }
+  }
+  return said.length === 0 ? null : { code: 'overtime_split_needed', detail: said.join(' ') };
 }
