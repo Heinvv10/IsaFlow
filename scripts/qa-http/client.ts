@@ -1,4 +1,5 @@
 import { CookieJar } from '../_qa';
+import { safeFetch } from './safeFetch';
 
 export type HttpResponse = { status: number; body: unknown; setCookies: string[] };
 
@@ -20,11 +21,10 @@ export class HttpClient {
       headers['X-CSRF-Token'] = csrf;
     }
 
-    const res = await fetch(`${this.baseUrl}${url}`, {
+    const res = await safeFetch(`${this.baseUrl}${url}`, {
       method,
       headers,
       body: body !== undefined ? JSON.stringify(body) : undefined,
-      redirect: 'manual',
     });
 
     const setCookies: string[] = [];
@@ -38,6 +38,8 @@ export class HttpClient {
     this.jar.ingest(setCookies);
 
     const text = await res.text();
+    // A redirect's body repeats its destination, query included, and bodies are printed and written to the report.
+    if (res.status >= 300 && res.status < 400) return { status: res.status, body: '(redirect body omitted)', setCookies };
     let parsed: unknown = text;
     try {
       parsed = JSON.parse(text);
@@ -61,11 +63,11 @@ export class HttpClient {
 export async function authAndSwitchCompany(
   client: HttpClient, email: string, password: string, companyId: string,
 ): Promise<void> {
-  console.log(`[auth] base=${client.baseUrl} as=${email}`);
+  console.log(`[auth] base=${client.baseUrl}`);
 
   const login = await client.request('POST', '/api/auth/login', { email, password });
   if (login.status !== 200) {
-    console.error(`[auth] login failed: HTTP ${login.status}`, login.body);
+    console.error(`[auth] login failed: HTTP ${login.status}`);
     process.exit(1);
   }
   console.log('[auth] login OK');
@@ -80,7 +82,7 @@ export async function authAndSwitchCompany(
 
   const switchRes = await client.request('POST', '/api/auth/switch-company', { companyId });
   if (switchRes.status !== 200) {
-    console.error(`[auth] switch-company failed: HTTP ${switchRes.status}`, switchRes.body);
+    console.error(`[auth] switch-company failed: HTTP ${switchRes.status}`);
     process.exit(1);
   }
   console.log(`[auth] switched to ${companyId}`);
