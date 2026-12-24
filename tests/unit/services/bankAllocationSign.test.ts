@@ -67,6 +67,7 @@ vi.mock('@/modules/accounting/services/capture/fourWayMatchService', () => ({
 // cash afterwards. The document/apply routing has its own file
 // (bank/supplierBankLineDocument.test.ts); mocked here so a supplier line does
 // not reach the real payment writer through a mocked `sql`.
+vi.mock('@/modules/accounting/services/bank/supplierPaymentPrelock', () => ({ holdBillsForSupplierPayments: vi.fn() })); // bill locks: proven in supplier-credit-note-bank-pairs.int
 vi.mock('@/modules/accounting/services/ap/supplierAutoAllocate', () => ({
   recordSupplierBankPayment: vi.fn(async () => ({
     paymentId: 'payment-1', appliedLines: [], unappliedRemainder: 0, strategy: 'off',

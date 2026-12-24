@@ -7,7 +7,7 @@
  * Split (bankSplitAllocate) and reverse (bankReverseReconciled) are re-exported for every import site.
  */
 
-import { holdBillsForSupplierPayments } from '../ap/supplierAutoAllocate';
+import { holdBillsForSupplierPayments } from './supplierPaymentPrelock';
 import { refuseLineOfCompletedReconciliation } from './reconciledCash';
 import { sql, withTransaction } from '@/lib/neon';
 import { fmtDate } from '@/lib/fmtDate';

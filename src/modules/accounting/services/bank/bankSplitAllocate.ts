@@ -20,7 +20,7 @@ import { assertBankLineMayPostToAccounts } from './bankLineJournalGate';
 import { assertImporterMayAllocate } from './bankLineImporterGate';
 import { assertAllocationInputUsable } from './bankAllocationInputGuard';
 import { planSplitDimensions } from './bankSplitDimensions';
-import { holdBillsForSupplierPayments } from '../ap/supplierAutoAllocate';
+import { holdBillsForSupplierPayments } from './supplierPaymentPrelock';
 import { planSplitContacts, recordSplitContactDocuments, type SplitContactDocument } from './bankSplitContacts';
 import { buildSplitJournalLines, splitParts } from './bankSplitJournal';
 import { SPLIT_ALLOCATION_NAME } from './splitJournalDocuments';

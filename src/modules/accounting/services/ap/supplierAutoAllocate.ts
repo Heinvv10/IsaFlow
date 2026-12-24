@@ -99,19 +99,6 @@ export async function resolveSupplierAutoAllocateStrategy(
 }
 
 /**
- * Hold the bills this request's supplier payments may settle BEFORE its journal takes a number: a new supplier credit note
- * holds its bill and then takes the number (holdSupplierBill), so the other order deadlocks. In supplier id order.
- */
-export async function holdBillsForSupplierPayments(
-  companyId: string, payments: readonly { supplierId: string; autoApply?: AutoApplyMode }[],
-): Promise<void> {
-  const applying = payments.filter((p) => p.autoApply !== 'none').map((p) => p.supplierId.toLowerCase());
-  for (const supplierId of [...new Set(applying)].sort()) {
-    await fetchOpenSupplierBills(companyId, supplierId, true, { forUpdate: true });
-  }
-}
-
-/**
  * Create the payment document for a supplier bank line, and apply it when the
  * supplier says to.
  *
