@@ -164,7 +164,7 @@ export function PayRunReviewGrid({ runId, lines, inputs, saves, resets, commit, 
     return (
       <RunUnitCell key={`${kind}${m ?? ''}`} id={`run-${runId}-${kind}-${row}`} kind={kind} label={label} quantity={held?.quantity ?? null} amount={held?.amount ?? null}
         hourlyRate={hourlyRate} multiplier={multiplier}
-        resetKey={resets[unitsKey(l.employeeId, kind, m)] ?? 0}
+        resetKey={resets[unitsKey(l.employeeId, kind, m)] ?? 0} saving={saves[unitsKey(l.employeeId, kind, m)]?.state === 'saving'}
         kmThisTaxYear={kind === 'travel' ? runUnits.kmToDate.find((k) => k.employeeId === l.employeeId)?.km ?? null : null}
         onCommit={(h, rate) => commitUnits(l.employeeId, kind, m, h, rate)} onRefuse={() => refuse(l.employeeId, `${kind}${m ?? ''}`)} />
     );

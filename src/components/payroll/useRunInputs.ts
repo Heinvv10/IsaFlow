@@ -57,6 +57,8 @@ export function useRunInputs(runId: string, active: boolean, onRun: (run: RunDet
   const stale = useRef(false);
   // Per cell: bumped when a commit fails, so what was queued behind it can tell.
   const lapsed = useRef(new Map<string, { turn: number; message: string }>());
+  // The commits not yet finished, by the cell each writes.
+  const unanswered = useRef(new Set<{ key: string }>());
 
   const adopt = useCallback((next: RunInputs | null) => {
     // MoneyField drops refused text for a different amount from the server, and a conflict has no field at all.
@@ -93,12 +95,15 @@ export function useRunInputs(runId: string, active: boolean, onRun: (run: RunDet
     refused.current.clear();
     failed.current.clear();
     lapsed.current.clear();
+    unanswered.current.clear();
     stale.current = false;
     if (active && runId) void reload(false);
   }, [active, runId, reload, adopt]);
 
   /** One cell's commit, queued behind the others: `body` is read when it is sent, so it carries what the cell then held. */
   const send = useCallback((key: string, body: () => Record<string, unknown>) => {
+    const mine = { key };
+    unanswered.current.add(mine);
     refused.current.delete(key);
     setSaves((s) => ({ ...s, [key]: { state: 'saving' } }));
     const turn = lapsed.current.get(key)?.turn ?? 0;
@@ -117,7 +122,9 @@ export function useRunInputs(runId: string, active: boolean, onRun: (run: RunDet
         failed.current.delete(key);
         stale.current = false;
         setLoadError(false);
-        setSaves((s) => ({ ...s, [key]: { state: 'saved', savedAt: Date.now() } }));
+        // A later save of this cell still queued: the cell is not saved yet.
+        const later = [...unanswered.current].some((o) => o !== mine && o.key === key);
+        setSaves((s) => ({ ...s, [key]: { state: later ? 'saving' : 'saved', savedAt: Date.now() } }));
       } catch (err) {
         if (currentRun.current !== runId) return;
         const message = apiErrorMessage(err, SAVE_FAILED);
@@ -128,7 +135,7 @@ export function useRunInputs(runId: string, active: boolean, onRun: (run: RunDet
         refused.current.delete(key);
         setResets((r) => ({ ...r, [key]: (r[key] ?? 0) + 1 }));
       }
-    });
+    }).finally(() => { unanswered.current.delete(mine); });
   }, [runId, onRun, reload, adopt]);
 
   const commit = useCallback((employeeId: string, componentId: string, cents: number) => {
