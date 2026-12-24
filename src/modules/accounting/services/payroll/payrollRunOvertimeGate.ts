@@ -1,8 +1,9 @@
 /**
- * The ONE check on stored overtime, for the calculation and the approval alike: each of the run's overtime rows against
- * today's salary. A row whose hours are one total in a period whose basic starts, ends or changes, or whose split no longer
- * fits, is a blocking error on its line (overtimeResults) and refuses approval (overtimeRefusal). Nothing is repriced or
- * guessed. A row of a period with one basic and no split is not judged: it is paid as entered.
+ * The ONE check on stored overtime, for the calculation and the approval alike: every overtime row the run pays, wherever its
+ * dates sit, against today's salary. Blocking errors on the line (overtimeResults) and at approval (overtimeRefusal): a total
+ * in a period whose basic starts, ends or changes, a split that no longer fits, either of those on dates that are not the
+ * pay period's, and a salaried row with no basic to price it on. Nothing is repriced or guessed. A total in a period with one
+ * basic is paid as entered.
  */
 import { sql } from '@/lib/neon';
 import type { DbRow } from '@/lib/neon';
@@ -11,8 +12,9 @@ import { overtimeBasisOf, splitFits, splitHundredths, type SplitHours } from './
 import { getPayrollEmployee } from './payrollEmployeeService';
 import { runPeriodOf } from './payrollFrequency';
 import type { PayrollJournalNote } from './payrollJournalBuilder';
-import type { RunPeriod } from './payrollRunPeriodInputsRead';
-import { unitRows } from './payrollRunUnitsRead';
+import { readRunComponents } from './payrollRecurringShareRead';
+import { monthBounds, type RunPeriod } from './payrollRunPeriodInputsRead';
+import { payrollRunReadDate } from './payrollRunReadDate';
 import type { PayrollEmployee, ValidationResult } from './payrollTypes';
 
 export interface OvertimeRowCheck { employeeId: string; employeeNumber: string; message: string }
@@ -21,6 +23,9 @@ async function problemOf(companyId: string, period: RunPeriod, employee: Payroll
   const basis = await overtimeBasisOf(companyId, employee, period);
   const split = (row.overtime_split ?? null) as SplitHours[] | null;
   const what = `Overtime at ${Number(row.rate_multiplier)}x for ${employee.firstName} ${employee.lastName}`;
+  if (row.on_key !== true && (basis.split || split)) {
+    return `${what}: its dates are not the pay period's; clear it on the employee page, enter the hours on the pay run, then recalculate.`;
+  }
   if (basis.split) {
     if (!split) {
       return `${what} is one total, but the basic salary starts, ends or changes in this pay period: on the pay run, enter the `
@@ -28,24 +33,43 @@ async function problemOf(companyId: string, period: RunPeriod, employee: Payroll
     }
     if (splitFits(basis, split) && splitHundredths(split) === Math.round(Number(row.quantity) * 100)) return null;
   } else {
-    if (basis.problem) return `${what} cannot be priced now: ${basis.problem} Then recalculate, or clear the hours.`;
+    if (basis.blocks) return `${what} cannot be priced now: ${basis.problem} Then recalculate, or clear the hours.`;
     if (!split) return null;
   }
   return `${what} no longer fits: the salary changed after the hours were split. On the pay run, enter the hours again, then recalculate.`;
 }
 
-/** The run's overtime rows that cannot be paid as stored. */
+/** The overtime rows the run pays that cannot be paid as stored. */
 export async function overtimeRowChecks(
   companyId: string, period: RunPeriod, employeeIds: string[], employeeOf: (id: string) => PayrollEmployee | Promise<PayrollEmployee>,
 ): Promise<OvertimeRowCheck[]> {
-  const rows = (await unitRows(sql, companyId, period, employeeIds, false))
-    .filter((r) => r.rate_multiplier != null && r.on_key === true);
+  const { from, to } = monthBounds(period);
+  // Every overtime row whose dates touch the period, on the run's key or not; the run's own reader says which it pays.
+  const rows = (await sql`
+    SELECT pec.id, pec.employee_id, pec.quantity, pec.rate_multiplier, pec.overtime_split,
+           (pec.effective_from = ${from}::date AND pec.effective_to = ${to}::date AND pec.is_recurring = FALSE) AS on_key
+      FROM payroll_employee_components pec
+      JOIN payroll_employees e ON e.id = pec.employee_id AND e.company_id = ${companyId}::uuid
+     WHERE pec.employee_id = ANY(${employeeIds}::uuid[]) AND pec.rate_multiplier IS NOT NULL AND pec.holiday_date IS NULL
+       AND pec.effective_from <= ${to}::date
+       AND (pec.effective_to IS NULL OR (pec.effective_to >= ${from}::date AND pec.effective_to >= pec.effective_from))
+     ORDER BY pec.employee_id, pec.rate_multiplier, pec.id
+  `) as DbRow[];
   const out: OvertimeRowCheck[] = [];
+  const paid = new Map<string, { employee: PayrollEmployee; ids: Set<string | undefined> }>();
   // One after another: under withAuth these share the request's one connection.
   for (const row of rows) {
-    const employee = await employeeOf(String(row.employee_id));
-    const message = await problemOf(companyId, period, employee, row);
-    if (message) out.push({ employeeId: employee.id, employeeNumber: employee.employeeNumber, message });
+    const id = String(row.employee_id);
+    let of = paid.get(id);
+    if (!of) {
+      const employee = await employeeOf(id);
+      const read = await readRunComponents(employee, companyId, period, payrollRunReadDate(period));
+      of = { employee, ids: new Set(read.map((c) => c.assignmentId)) };
+      paid.set(id, of);
+    }
+    if (!of.ids.has(String(row.id))) continue;
+    const message = await problemOf(companyId, period, of.employee, row);
+    if (message) out.push({ employeeId: id, employeeNumber: of.employee.employeeNumber, message });
   }
   return out;
 }

@@ -87,12 +87,26 @@ describe('overtime priced on the basic of the days worked', () => {
 
   it('days they were not employed cut nothing: a joiner whose basic starts with them is not asked', async () => {
     salary([basic('2026-12-10', null)]);
-    await expect(overtimeBasisOf('c1', person({ startDate: '2026-12-10' }), december)).resolves.toEqual({ split: false, rate: 102.56, problem: null });
+    await expect(overtimeBasisOf('c1', person({ startDate: '2026-12-10' }), december)).resolves.toEqual({ split: false, rate: 102.56, problem: null, blocks: false });
+  });
+
+  it('a joiner whose basic starts later than the employment does is asked for a split', async () => {
+    salary([basic('2026-12-10', null)]);
+    const joiner = person({ startDate: '2026-12-05' });
+    await expect(overtimeBasisOf('c1', joiner, december)).resolves.toMatchObject({ split: true, stretches: [
+      { from: '2026-12-05', to: '2026-12-09', basic: null }, { from: '2026-12-10', to: '2026-12-31', basic: 20000 },
+    ] });
+    await expect(priceOvertime('c1', joiner, december, { quantity: 1, multiplier: 1.5 })).rejects.toThrow(/starts, ends or changes/);
+  });
+
+  it.each(['Salary', 'Monthly pay'])('the only salary earning, named "%s", is priced as before', async (name) => {
+    salary([{ id: 'only', name, from: '2020-01-01', to: null, amount: 20000 }]);
+    await expect(price(10)).resolves.toEqual({ cents: 153840, split: null });
   });
 
   it('two rows of one amount back to back are one basic', async () => {
     salary([basic('2020-01-01', '2026-12-14'), basic('2026-12-15', null)]);
-    await expect(overtimeBasisOf('c1', person(), december)).resolves.toEqual({ split: false, rate: 102.56, problem: null });
+    await expect(overtimeBasisOf('c1', person(), december)).resolves.toEqual({ split: false, rate: 102.56, problem: null, blocks: false });
   });
 
   it('no basic on any day worked is refused with the reason, not priced on the allowance', async () => {
@@ -102,7 +116,7 @@ describe('overtime priced on the basic of the days worked', () => {
   });
 
   it('staff paid by the hour are priced on their own rate, without reading a salary', async () => {
-    await expect(overtimeBasisOf('c1', person({ payBasis: 'hourly', hourlyRate: 80 }), december)).resolves.toEqual({ split: false, rate: 80, problem: null });
+    await expect(overtimeBasisOf('c1', person({ payBasis: 'hourly', hourlyRate: 80 }), december)).resolves.toEqual({ split: false, rate: 80, problem: null, blocks: false });
     expect(sqlMock).not.toHaveBeenCalled();
   });
 });
