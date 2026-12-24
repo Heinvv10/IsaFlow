@@ -285,7 +285,7 @@ export async function editDraftCustomerInvoice(
     // when — the edit moved the approval digest.
     await tx`
       UPDATE customer_invoices
-         SET content_authors = approval_add_author(content_authors, ${editedBy}::UUID), content_edited_at = NOW()
+         SET content_authors = approval_add_author(content_authors, ${editedBy}), content_edited_at = NOW()
        WHERE id = ${id}::UUID AND company_id = ${companyId}
          AND approval_document_digest(company_id, 'customer_invoice', id)
              IS DISTINCT FROM ${ownedRows[0]!.digest ?? null}::TEXT

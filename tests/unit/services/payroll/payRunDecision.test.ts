@@ -49,4 +49,10 @@ describe('describePayRunDecision', () => {
     approved.mockResolvedValue([req('x', 'H', 'a', 'b')]);
     await expect(describePayRunDecision('c', 'r', 'approved')).resolves.toEqual({ selfApprovedSoleApprover: false, preparedByDecider: true });
   });
+
+  it('names the preparer as the decider whatever the case of the stored id (the decider is stored lower-case)', async () => {
+    sqlMock.mockResolvedValue([{ approved_plan_hash: 'H', prepared_by: 'Mixed-Bot', approval_grandfathered_at: null }]);
+    approved.mockResolvedValue([req('x', 'H', 'a', 'mixed-bot')]);
+    await expect(describePayRunDecision('c', 'r', 'approved')).resolves.toMatchObject({ preparedByDecider: true });
+  });
 });

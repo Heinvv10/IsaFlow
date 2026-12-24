@@ -18,14 +18,20 @@ import { getDbPool } from '@/lib/neon';
 import { migrationAdminPool } from '@/lib/auth/migrationAdminPool';
 import { callRoute, userRow } from './s07-users-privilege-columns.helpers';
 import { CRON, attempt, callCron, fixture, newIds, setup, teardown } from './s07b-app-pool-login-role.helpers';
+import { allowCapitalUserIds, suspendCaseTwinIndex } from './caseTwinIndex.helpers';
+
+allowCapitalUserIds();
 
 const ids = newIds();
 const prefix = crypto.randomUUID().slice(0, 8);
 // Two ids that share their first 8 characters, as the old placeholder used.
 const twins = [`${prefix}-1111-4111-8111-${crypto.randomUUID().slice(-12)}`, `${prefix}-2222-4222-8222-${crypto.randomUUID().slice(-12)}`];
 
+let restoreIndex: () => Promise<void>;
+// 1065's unique lower index makes a case-twin membership impossible; this suite plants one to test the defence behind it.
 beforeAll(async () => {
   await setup(ids);
+  restoreIndex = await suspendCaseTwinIndex(fixture);
   for (const id of twins) {
     await fixture.query(`INSERT INTO users (id, email, first_name, last_name, is_active, status)
       VALUES ($1, $2, 'Twin', 'Twin', true, 'active')`, [id, `${id}@test.local`]);
@@ -33,8 +39,12 @@ beforeAll(async () => {
   }
 }, 60000);
 afterAll(async () => {
-  await fixture.query('DELETE FROM company_users WHERE user_id = ANY($1)', [twins]);
-  await fixture.query('DELETE FROM users WHERE id = ANY($1)', [twins]);
+  try {
+    await fixture.query('DELETE FROM company_users WHERE user_id = ANY($1)', [twins]);
+    await fixture.query('DELETE FROM users WHERE id = ANY($1)', [twins]);
+  } finally {
+    await restoreIndex();
+  }
   await teardown(ids, [getAuthPool(), getDbPool(), migrationAdminPool()]);
 });
 

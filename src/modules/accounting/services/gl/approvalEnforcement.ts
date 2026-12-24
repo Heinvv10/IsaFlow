@@ -32,7 +32,7 @@ import type { DocumentType } from './approvalService';
 import { requiredRank } from './approvalAuthority';
 import { mayWeakenAtLevel, type RuleActor } from './approvalRuleGuards';
 import { BANK_RULE, ENFORCEABLE_TYPES, SUPPLIER_BANK_DETAILS, type EnforcementType } from './approvalRuleOptions';
-import { actorRank } from './approvalRank';
+import { actorRank, idMayDecide } from './approvalRank';
 import { assertVerifyingSession, ownCompanyRole, SupplierBankVerificationError } from '../ap/supplierBankBaseline';
 import { setEnforcementRows, sqlRefusal } from './approvalRuleWrites';
 import { assertHumanSession, BANK_CONTROL_FLOOR, BankControlError } from '../bank/bankControlRefusal';
@@ -219,7 +219,7 @@ export async function enableEnforcement(companyId: string, documentType: Enforce
     await assertHumanSession('switch bank-rule approval on');
     const role = await bankRuleApproverRole(companyId);
     const own = await ownCompanyRole(companyId, actor.userId);
-    if (own === null || actorRank(own) < requiredRank(role)) {
+    if (own === null || !idMayDecide(actor.userId) || actorRank(own) < requiredRank(role)) {
       throw new BankControlError('APPROVER_ROLE_REQUIRED', `Switching bank-rule approval on needs the ${role} role or above — `
         + 'the role that approves bank-rule changes.');
     }
@@ -228,7 +228,7 @@ export async function enableEnforcement(companyId: string, documentType: Enforce
     await assertVerifyingSession();
     const role = await supplierBankVerifierRole(companyId);
     const own = await ownCompanyRole(companyId, actor.userId); // the role 876's guard checks, not the caller's word
-    if (own === null || actorRank(own) < requiredRank(role)) {
+    if (own === null || !idMayDecide(actor.userId) || actorRank(own) < requiredRank(role)) {
       throw new SupplierBankVerificationError('VERIFIER_ROLE_REQUIRED', 'Switching supplier bank verification on accepts '
         + `every supplier's current bank details as verified, so it needs the ${role} role or above — the role that verifies them.`);
     }
