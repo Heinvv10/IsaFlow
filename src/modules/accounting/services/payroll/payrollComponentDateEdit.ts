@@ -106,13 +106,18 @@ export async function changeAssignmentDates(
   return withTransaction(async (tx) => {
     await lockCompanyPayrollForComponentChange(tx, companyId);
     const target = ((await tx`
-      SELECT pec.id, pec.employee_id, pec.component_id, pec.holiday_date
+      SELECT pec.id, pec.employee_id, pec.component_id, pec.holiday_date, pec.rate_multiplier, pec.overtime_split
       FROM payroll_employee_components pec
       JOIN payroll_employees e ON e.id = pec.employee_id AND e.company_id = ${companyId}::uuid
       WHERE pec.id = ${assignmentId}::uuid
     `) as DbRow[])[0];
     if (!target) return false;
     if (target.holiday_date != null) refuse(holidayRowIsThePanels(fmtDate(target.holiday_date as Date | string)));
+    // Overtime hours are priced for their pay period (1086); moved off it they could not be checked against the salary.
+    // Cancelling is not refused: that is how such a row is cleared.
+    if (change.kind === 'edit' && (target.rate_multiplier != null || target.overtime_split != null)) {
+      refuse('These are overtime hours, priced for their pay period: their dates cannot be changed. Cancel them here and enter the hours on the pay run.');
+    }
     // Wave 6 FQc (review #1575 M5): new dates on a row a weekly or fortnightly run cannot cost (since FW1, a 3801) are refused too. Ending or
     // cancelling one is not: that is how such a row is taken off the employee.
     if (change.kind === 'edit') {

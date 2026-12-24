@@ -5,10 +5,11 @@
  */
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { Pool } from 'pg';
+import assignments from '../../pages/api/payroll/employees/[id]/components';
 import { runLinesRefusal } from '../../src/modules/accounting/services/payroll/payrollRunRecalcGate';
 import { assertDisposable } from './mfa-impersonation-postgres.helpers';
 import { inputsFixture } from './payrun-period-inputs.helpers';
-import { calculatedRun } from './w3-01-payroll.helpers';
+import { calculatedRun, type Route } from './w3-01-payroll.helpers';
 
 assertDisposable();
 const pool = new Pool({ connectionString: process.env.DATABASE_URL, max: 4 });
@@ -123,4 +124,46 @@ describe('the basic salary of overtime', () => {
     await earning('Shift allowance', 1950);
     refusedWith(await overtime(1), 400, /Overtime for \S+ \S+ cannot be priced: Basic Salary is not in force on/);
   });
+
+  it('a row whose dates were moved off the period is still judged, cannot be re-dated on the page, and is cleared by cancelling', async () => {
+    expect((await overtime(10)).statusCode).toBe(200);
+    await raise();
+    await pool.query(`UPDATE payroll_employee_components SET effective_from = '2026-12-02' WHERE employee_id = $1 AND rate_multiplier IS NOT NULL`, [state.employee]);
+    await recalculate();
+    expect(await lineErrors()).toMatch(/its dates are not the pay period's/);
+    expect((await approval())?.code).toBe('overtime_split_needed');
+    const id = (await pool.query('SELECT id FROM payroll_employee_components WHERE employee_id = $1 AND rate_multiplier IS NOT NULL', [state.employee])).rows[0]!.id;
+    const onPage = (method: string, body: unknown) => fx.call(assignments as Route, method,
+      `/api/payroll/employees/${state.employee}/components`, state.employee, { body, query: { aid: id } });
+    refusedWith(await onPage('PATCH', { effectiveFrom: '2026-12-01', effectiveTo: '2026-12-31' }), 400, /dates cannot be changed/);
+    expect((await onPage('DELETE', { effectiveTo: '2026-12-02', cancel: true })).statusCode).toBe(200);
+    // The cancelled row holds no cell: the hours go in again.
+    expect((await overtime(10, [part('01', '14', 20000, 6), part('15', '31', 25000, 4)])).statusCode).toBe(200);
+  });
+
+  it('a joiner whose basic starts later than the employment does is asked for a split', async () => {
+    await pool.query(`UPDATE payroll_employees SET start_date = '2026-12-05' WHERE id = $1`, [state.employee]);
+    await basic(`effective_from = '2026-12-10'`);
+    refusedWith(await overtime(1), 400, /starts, ends or changes/);
+    expect((await overtime(1, [part('10', '31', 20000, 1)])).statusCode).toBe(200);
+  });
+
+  it.each(['Salary', 'Monthly pay'])('the only salary earning, named "%s", is paid as before', async (name) => {
+    await pool.query(`UPDATE payroll_components SET name = $2 WHERE company_id = $1 AND name = 'Basic Salary'`, [state.coA, name]);
+    expect((await overtime(10)).statusCode).toBe(200);
+    await recalculate();
+    expect(await stored()).toMatchObject([{ amount: 1538.4, overtime_split: null }]);
+    expect(await approval()).toBeNull();
+  });
+
+  it('staff paid by the hour from the employee record are paid as before, with no salary earning', async () => {
+    await pool.query(`UPDATE payroll_employees SET pay_basis = 'hourly', hourly_rate = 80 WHERE id = $1`, [state.employee]);
+    await pool.query('DELETE FROM payroll_employee_components WHERE employee_id = $1 AND is_recurring', [state.employee]);
+    await recalculate();
+    expect((await overtime(10)).statusCode).toBe(200);
+    expect(await stored()).toMatchObject([{ amount: 1200, overtime_split: null }]);
+    expect(await lineErrors()).toBe('');
+    expect(await approval()).toBeNull();
+  });
 });
+

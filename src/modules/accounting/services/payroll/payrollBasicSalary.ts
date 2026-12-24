@@ -8,13 +8,15 @@ import { sql } from '@/lib/neon';
 import { fmtDate } from '@/lib/fmtDate';
 import { addDaysIso } from '@/lib/saPublicHolidays';
 import { formatDisplayDate } from '@/utils/dateFormat';
+import { normaliseSarsCode } from './payeAnnualPayment';
 import { getEmployeeComponents } from './payrollComponentService';
 import { hoursComponentOf } from './payrollRunHoursRead';
 import { monthBounds, type RunPeriod } from './payrollRunPeriodInputsRead';
 
 /** Consecutive days of one basic. `cents` null: the basic earning is not in force on them. */
 export interface BasicStretch { from: string; to: string; cents: number | null }
-export type PeriodBasic = { name: string; stretches: BasicStretch[] } | { problem: string };
+/** `candidates`: set when a basic exists but cannot be told apart: the days each of those earnings' rows covers. */
+export type PeriodBasic = { name: string; stretches: BasicStretch[] } | { problem: string; candidates?: Array<{ from: string; to: string | null }> };
 
 export const notInForce = (name: string, date: string) =>
   `${name} is not in force on ${formatDisplayDate(date)}; enter the salary as Basic Salary, or correct its dates.`;
@@ -33,9 +35,15 @@ export async function periodBasicOf(companyId: string, employeeId: string, perio
      WHERE pec.employee_id = ${employeeId}::uuid AND pec.is_recurring IS NOT FALSE AND pec.effective_from <= ${to}::date
        AND (pec.effective_to IS NULL OR (pec.effective_to >= ${from}::date AND pec.effective_to >= pec.effective_from))
   `) as Held[];
-  if (rows.length === 0) return { problem: 'the employee has no Basic Salary (3601) in this pay period.' };
-  const found = hoursComponentOf([...new Map(rows.map((r) => [r.id, r])).values()]);
-  if (!('component' in found)) return { problem: 'name exactly one of this employee\'s 3601 earnings of this period "Basic Salary".' };
+  const basics = rows.filter((r) => r.componentType === 'earning' && normaliseSarsCode(r.sarsSourceCode) === '3601');
+  if (basics.length === 0) return { problem: 'the employee has no Basic Salary (3601) in this pay period.' };
+  const found = hoursComponentOf([...new Map(basics.map((r) => [r.id, r])).values()]);
+  if (!('component' in found)) {
+    return {
+      problem: 'name exactly one of this employee\'s 3601 earnings of this period "Basic Salary".',
+      candidates: basics.map((r) => ({ from: fmtDate(r.effectiveFrom), to: r.effectiveTo ? fmtDate(r.effectiveTo) : null })),
+    };
+  }
   // Only a day a row starts, or the day after one ends, can change the amount.
   const starts = new Set([from]);
   for (const r of rows) {
