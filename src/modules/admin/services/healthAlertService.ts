@@ -14,6 +14,7 @@ import { sendEmail } from '@/modules/accounting/services/core/emailService';
 import { BRAND, emailLayout } from '@/lib/email-templates';
 import { safeFetch } from '@/lib/safeFetch';
 import type { SystemHealthResponse } from './systemHealthService';
+import { failedChecks } from './healthAlertChecks';
 import {
   claimAlert, markHealthy, recordDeliveryOutcome, releaseClaim, settingText, type AlertableStatus,
 } from './healthAlertState';
@@ -75,7 +76,7 @@ async function sendEmailAlert(
       to: alertEmail,
       subject,
       html,
-      _log: { companyId: null, emailType: 'other', sentBy: 'system:health-alert' },
+      _log: { companyId: null, emailType: 'other', sentBy: null },
     });
     if (result.success) {
       log.info('Health alert email sent', { to: alertEmail, status: health.overall_status }, 'healthAlertService');
@@ -159,9 +160,8 @@ export async function checkAndAlert(health: SystemHealthResponse): Promise<void>
     getAdminSetting('health_alert_email'),
     getAdminSetting('health_alert_webhook_url'),
   ]);
-  const alertEmail = dbEmail
-    ?? process.env.ADMIN_ALERT_EMAIL
-    ?? 'admin@isaflow.co.za';
+  // No built-in fallback address: an unconfigured recipient is an error, not a guess.
+  const alertEmail = dbEmail?.trim() || process.env.ADMIN_ALERT_EMAIL?.trim() || null;
   const webhookUrl = dbWebhook ?? process.env.ADMIN_ALERT_WEBHOOK_URL ?? null;
 
   const claim = await claimAlert(status as AlertableStatus);
@@ -170,8 +170,12 @@ export async function checkAndAlert(health: SystemHealthResponse): Promise<void>
     return;
   }
 
+  const checks = failedChecks(health);
+  log.warn('Health alert raised', { status, failedChecks: checks }, 'healthAlertService');
+  if (!alertEmail) log.error('Health alert: no recipient configured', { status }, 'healthAlertService');
+
   const [emailSent, webhookSent] = await Promise.all([
-    sendEmailAlert(health, alertEmail),
+    alertEmail ? sendEmailAlert(health, alertEmail) : Promise.resolve(false),
     webhookUrl ? sendWebhookAlert(health, webhookUrl) : Promise.resolve(false),
   ]);
   // One channel is enough: the claim stands and the failed one is not retried, by design.
@@ -183,6 +187,9 @@ export async function checkAndAlert(health: SystemHealthResponse): Promise<void>
   const released = await releaseClaim(claim);
   await noteOutcome(false);
   log.error('Health alert reached no channel; the next pass retries',
-    { status, webhook: Boolean(webhookUrl), claimReleased: released }, 'healthAlertService');
-  throw new Error(`Health alert (${status}) reached no channel`);
+    {
+      status, failedChecks: checks, webhook: Boolean(webhookUrl), claimReleased: released,
+      ...(alertEmail ? {} : { reason: 'no recipient configured' }),
+    }, 'healthAlertService');
+  throw new Error(`Health alert (${status}) reached no channel${alertEmail ? '' : ' (no recipient configured)'}`);
 }
