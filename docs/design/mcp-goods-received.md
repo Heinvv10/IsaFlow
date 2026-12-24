@@ -67,7 +67,7 @@ are in `items-inventory-po-mcp.md`, "Phase C ruling and split".
   has been deleted (`item_deleted`: leave that line out, or restore the item with `PUT /api/accounting/soft-delete`, which has no time limit and no
   screen for items; while the PO has no receipt, `update_purchase_order` can name another item, over MCP only. An inactive item is still received), and an inactive default warehouse when none is named (`default_warehouse_inactive`: name an active one, over MCP or
   the API; no screen or tool makes a warehouse active again). A tracked item that holds a quantity typed by hand and has no movements is
-  refused (`typed_quantity`, rule 11 there: clear it, then receive again). A received date before 1900 is refused for every receipt (`invalid`).
+  refused (`typed_quantity`, rule 11 there: `update_item` clears it when given the number, then receive again). A received date before 1900 is refused for every receipt (`invalid`).
 - Cancel writes one reversing movement for each movement the note wrote, on the original's date. It refuses (`insufficient_stock`, with the
   items, days and balances) when that would take an item below zero in that warehouse on that day or a later one. Stock received
   later does not help: what was issued before it came out of this receipt. A note taken before its items were tracked reverses none.

@@ -3,14 +3,13 @@
  * All queries are scoped to company_id for multi-tenant safety.
  */
 
-import { sql } from '@/lib/neon';
-import type { DbRow } from '@/lib/neon';
+import { sql, type DbRow } from '@/lib/neon';
 import { log } from '@/lib/logger';
 import { ITEM_CODE_SEED, takeCompanyNumberLock } from '@/modules/accounting/services/core/numberLock';
 import { ITEM_CODE_WHITESPACE } from './itemCodeWhitespace';
 import { assertItemStockEdit } from './itemStockGuards';
+import { clearFromItemsApi } from './typedQuantityClear';
 type Row = DbRow;
-
 
 export interface ItemFilters {
   q?: string;
@@ -63,6 +62,7 @@ export interface UpdateItemInput {
   opening_cost?: number;
   opening_date?: string;
   current_qty?: number;
+  clear_typed_quantity?: { quantity: string; userId: string }; // the quantity typed by hand to clear, and who asks
   notes?: string;
   image_url?: string;
 }
@@ -244,10 +244,11 @@ export async function createItem(companyId: string, input: CreateItemInput): Pro
   return inserted[0]!;
 }
 
-/** Throws `ItemStockRefusal` before any write: a tracked item's quantity is the stock ledger's (only 0 is taken, while it has no movements), and one with movements stays tracked. */
+/** Throws `ItemStockRefusal` before any write: a tracked item's quantity is the stock ledger's, and one with movements stays tracked. */
 export async function updateItem(companyId: string, input: UpdateItemInput): Promise<Row> {
   const { id } = input;
-  await assertItemStockEdit(companyId, id, { currentQty: input.current_qty, toService: input.item_type === 'service' });
+  await assertItemStockEdit(companyId, id, { currentQty: input.current_qty !== undefined, toService: input.item_type === 'service' });
+  if (input.clear_typed_quantity) await clearFromItemsApi(companyId, id, input.clear_typed_quantity);
 
   const updated = await sql`
     UPDATE items SET

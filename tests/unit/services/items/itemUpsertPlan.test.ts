@@ -167,19 +167,27 @@ describe('planItemRows — refusals (each with the row index and a code)', () =>
     for (const quantity of ['-3', '0.0001', 'NaN']) expect(codes([row(0, on)], ctxOf([{ ...typed, quantity }])), quantity).toEqual(['0:typed_quantity']);
     expect(codes([row(0, on)], ctxOf([{ ...typed, quantity: '0' }]))).toEqual([]);
     expect(codes([row(0, on)], ctxOf([{ ...typed, inventoryTracked: true }]))).toEqual([]);
-    expect(codes([row(0, { ...on, clear_typed_quantity: false })], ctxOf([typed]))).toEqual(['0:typed_quantity']);
-    expect(planItemRows([row(0, { ...on, clear_typed_quantity: true })], ctxOf([typed])).planned[0])
-      .toMatchObject({ outcome: 'updated', changed: ['inventory_tracked', 'quantity_on_hand'], values: { inventory_tracked: true, current_qty: 0 } });
+    expect(planItemRows([{ ...row(0, { inventory_tracked: true }, 'a'), clearTypedQuantity: '25' }], ctxOf([typed])).planned[0])
+      .toMatchObject({ outcome: 'updated', changed: ['inventory_tracked', 'quantity_on_hand'], values: { inventory_tracked: true }, clears: '25' });
   });
 
-  it('clears a typed quantity only when asked: nothing to clear is unchanged, stock movements of the ledger refuse it, an old product movement does not', () => {
+  it('clears a typed quantity only when its number is named: nothing to clear is unchanged; ledger movements refuse it, an old product movement does not', () => {
     const typed = stored({ id: 'a', code: 'A', quantity: '25', inventoryTracked: true });
-    const clear = row(0, { code: 'A', clear_typed_quantity: true });
-    expect(planItemRows([clear], ctxOf([typed])).planned[0]).toMatchObject({ outcome: 'updated', changed: ['quantity_on_hand'], values: { current_qty: 0 } });
-    expect(planItemRows([clear], ctxOf([{ ...typed, quantity: '0' }])).planned[0]).toMatchObject({ outcome: 'unchanged', values: {} });
-    expect(planItemRows([row(0, { code: 'A', description: 'New' })], ctxOf([typed])).planned[0]!.values).toEqual({ description: 'New' });
-    for (const quantity of ['25', '0']) expect(codes([clear], ctxOf([{ ...typed, quantity }], ['a']))).toEqual(['0:has_stock_movements']);
-    expect(codes([clear], { ...ctxOf([typed], ['a']), itemsInLedger: new Set() })).toEqual([]);
+    const clear = (asked: string) => ({ ...row(0, {}, 'a'), clearTypedQuantity: asked });
+    expect(planItemRows([clear('25')], ctxOf([typed])).planned[0]).toMatchObject({ outcome: 'updated', changed: ['quantity_on_hand'], values: {}, clears: '25' });
+    expect(planItemRows([clear('0')], ctxOf([{ ...typed, quantity: '0' }])).planned[0]).toMatchObject({ outcome: 'unchanged', changed: [] });
+    expect(planItemRows([row(0, { code: 'A', description: 'New' })], ctxOf([typed])).planned[0]!.clears).toBeUndefined();
+    for (const asked of ['24', '0', '-25']) {
+      expect(planItemRows([clear(asked)], ctxOf([typed]))).toEqual({ planned: [], refusals: [{ index: 0, code: 'typed_quantity_mismatch', reason: expect.stringContaining(`has a quantity of 25, not ${asked}`) }] });
+    }
+    for (const quantity of ['25', '0']) expect(codes([clear(quantity)], ctxOf([{ ...typed, quantity }], ['a']))).toEqual(['0:has_stock_movements']);
+    expect(codes([clear('25')], { ...ctxOf([typed], ['a']), itemsInLedger: new Set() })).toEqual([]);
+  });
+
+  it('never clears in a batch: a row matched by code, or one of several rows', () => {
+    const typed = [stored({ id: 'a', code: 'A', quantity: '25' }), stored({ id: 'b', code: 'B' })];
+    expect(codes([{ ...row(0, { code: 'A' }), clearTypedQuantity: '25' }], ctxOf(typed))).toEqual(['0:clear_one_item_only']);
+    expect(codes([{ ...row(0, {}, 'a'), clearTypedQuantity: '25' }, row(1, { description: 'x' }, 'b')], ctxOf(typed))).toEqual(['0:clear_one_item_only']);
   });
 
   it('refuses a deleted item', () => {

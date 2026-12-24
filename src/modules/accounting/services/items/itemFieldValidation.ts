@@ -3,7 +3,7 @@
  * refusal here happens before the first read, let alone the first write.
  *
  * An absent field is absent (kept on an existing item, defaulted on a new one). The tools cannot clear a field: a call
- * that forgot to mention `purchases_account_id` must not wipe it. The one exception is asked for by name: `clear_typed_quantity`. A field present with a value that cannot be stored is
+ * that forgot to mention `purchases_account_id` must not wipe it. A field present with a value that cannot be stored is
  * refused with a code the agent can branch on; an unknown key is refused too, because a typo such as `sales_price_excl`
  * would otherwise be ignored and the row reported as done.
  */
@@ -33,8 +33,6 @@ export interface ItemFields {
   externalSystem?: string;
   externalRef?: string;
   externalDocumentNumber?: string;
-  /** Not a column: true sets a quantity typed by hand to 0 (`items.current_qty`), on an item without stock movements. */
-  clearTypedQuantity?: boolean;
 }
 
 export type FieldCheck = { ok: true; fields: ItemFields } | { ok: false; code: string; reason: string };
@@ -43,7 +41,7 @@ export type FieldCheck = { ok: true; fields: ItemFields } | { ok: false; code: s
 export const ITEM_ROW_KEYS = [
   'code', 'description', 'item_type', 'unit', 'category_id', 'category_code', 'category_name', 'purchase_price',
   'sales_price', 'vat_on_sales', 'vat_on_purchases', 'sales_account_id', 'purchases_account_id', 'inventory_tracked',
-  'is_active', 'notes', 'external_system', 'external_ref', 'external_document_number', 'clear_typed_quantity',
+  'is_active', 'notes', 'external_system', 'external_ref', 'external_document_number',
 ] as const;
 
 const MAX_EXTERNAL_REF = 128;
@@ -75,6 +73,7 @@ function text(raw: unknown, key: string, max: number): string | FieldCheck {
 
 export function validateItemFields(row: Record<string, unknown>): FieldCheck {
   for (const key of Object.keys(row)) {
+    if (key === 'clear_typed_quantity') return bad('clear_one_item_only', 'a quantity typed by hand is cleared one item at a time, with update_item');
     if (!(ITEM_ROW_KEYS as readonly string[]).includes(key)) return bad('unknown_field', `${key} is not an item field`);
   }
   const f: ItemFields = {};
@@ -126,7 +125,7 @@ export function validateItemFields(row: Record<string, unknown>): FieldCheck {
     if (typeof row[wire] !== 'string' || !UUID_RE.test(row[wire] as string)) return bad('invalid_field', `invalid ${wire}`);
     set(key, (row[wire] as string).toLowerCase()); // ids compare as text downstream: a PG uuid is lower-case
   }
-  for (const [wire, key] of [['inventory_tracked', 'inventoryTracked'], ['is_active', 'isActive'], ['clear_typed_quantity', 'clearTypedQuantity']] as const) {
+  for (const [wire, key] of [['inventory_tracked', 'inventoryTracked'], ['is_active', 'isActive']] as const) {
     if (row[wire] === undefined) continue;
     if (typeof row[wire] !== 'boolean') return bad('invalid_field', `${wire} must be true or false`);
     set(key, row[wire]);

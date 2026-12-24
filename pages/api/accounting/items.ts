@@ -26,6 +26,7 @@ import {
 } from '@/modules/accounting/services/items/itemService';
 import { isUuidParam } from '@/lib/validation';
 import { ItemStockRefusal } from '@/modules/accounting/services/items/itemStockGuards';
+import { quantityText } from '@/modules/accounting/services/items/typedQuantity';
 import { expandBundle } from '@/modules/accounting/services/items/itemBundleService';
 
 async function handler(req: CompanyAuthedRequest, res: NextApiResponse) {
@@ -174,11 +175,12 @@ async function handler(req: CompanyAuthedRequest, res: NextApiResponse) {
     if (body.opening_qty !== undefined) input.opening_qty = Number(body.opening_qty);
     if (body.opening_cost !== undefined) input.opening_cost = Number(body.opening_cost);
     if (body.opening_date !== undefined) input.opening_date = String(body.opening_date);
-    if (body.current_qty !== undefined) {
-      // Number() reads null, '', false and [] as 0, which would clear the quantity without anyone asking.
-      const qty = typeof body.current_qty === 'number' || (typeof body.current_qty === 'string' && body.current_qty.trim()) ? Number(body.current_qty) : NaN;
-      if (!Number.isFinite(qty)) return apiResponse.validationError(res, { current_qty: 'The quantity must be a number; omit current_qty to keep it' });
-      input.current_qty = qty;
+    if (body.current_qty !== undefined) input.current_qty = Number(body.current_qty);
+    if (body.clear_typed_quantity !== undefined) {
+      const quantity = quantityText(body.clear_typed_quantity);
+      if (quantity === null) return apiResponse.validationError(res, { clear_typed_quantity: 'Send the number to clear, as the item has it (for example 25)' });
+      if (body.current_qty !== undefined) return apiResponse.validationError(res, { clear_typed_quantity: 'Send clear_typed_quantity or current_qty, not both' });
+      input.clear_typed_quantity = { quantity, userId: req.user.id };
     }
     if (body.notes !== undefined) input.notes = String(body.notes);
     if (body.image_url !== undefined) input.image_url = String(body.image_url);

@@ -75,7 +75,8 @@
 -- SERVICE RULES THE DATABASE DOES NOT HOLD (stockLedgerService; raw SQL as an app role can break them): the balance per warehouse and per
 --   day never below zero (the database refuses only a negative total, when current_qty is refreshed); the document a movement names
 --   (reference_type, reference_id, source_line_id) exists; a reversal is dated as its original and reverses an item row, not a product
---   row; the item is tracked and not deleted; the warehouse is active.
+--   row; the item is tracked and not deleted; the warehouse is active; a typed quantity is cleared to 0 only by naming it, with an audit row
+--   (raw SQL that sets 0 on an item with no movements passes here: 0 is the sum of none).
 --
 -- stock_row_fill_company (1005) is unchanged: with product_id NULL its lookup finds nothing and company_id stays NULL, which
 -- stock_movements_item_row then refuses.
@@ -109,9 +110,9 @@
 --     SELECT company_id, id, code, deleted_at FROM items
 --      WHERE inventory_tracked AND deleted_at BETWEEN <rolled back> AND <rolled forward> AND notes LIKE '%Merged into another item.%';
 --   Its item edit names current_qty in every UPDATE and passes while the value is unchanged; a PUT that sends another quantity for a
---   tracked item is refused with 23514 (a 500 there, nothing written), except 0 for an item with no movements, which clears a typed
---   quantity. Its bulk upsert and update_item may turn tracking on, but not over a typed quantity: 23514, a 500 there, nothing written.
---   It has no clear_typed_quantity: clear it first with its items API (current_qty 0 while the item is untracked), or wait for the new code.
+--   tracked item is refused with 23514 (a 500 there, nothing written), except 0 for an item with no movements: that
+--   clears a typed quantity with no audit row and without asking for the number. Its bulk upsert and update_item may turn tracking on, but not over a typed quantity: 23514, a 500 there, nothing written.
+--   It has no clear_typed_quantity: wait for the new code.
 --
 -- Rollback (down SQL; roll the code back first, and only while there is no item row: they are the stock record):
 --   Run 1021's DROP / CREATE FUNCTION goods_received_note_cancel with its OWNER, REVOKE, GRANT and app_definer_reviews statements, then

@@ -55,12 +55,12 @@ describe('the types an item row may have (stock_movements_item_row)', () => {
 });
 
 describe('items.current_qty', () => {
-  it('is written by the stock ledger, the items API service and the item tools only (rule 1; for a tracked item the last two write nothing but 0)', () => {
+  it('is written by the stock ledger, the items API service (which refuses it for a tracked item) and the clearing of a typed quantity only (rules 1 and 11)', () => {
     const writes = sourceFiles().filter((f) => !f.file.startsWith('scripts/migrations/')
       && (/\bcurrent_qty\s*=\s*(?!=)/.test(f.text) || /INSERT\s+INTO\s+items\s*\([^)]*\bcurrent_qty\b/i.test(f.text)));
     expect(writes.map((f) => f.file).filter((f) => !f.startsWith('pages/accounting/') && f !== 'pages/api/accounting/items.ts').sort()).toEqual([
-      'src/modules/accounting/services/items/itemService.ts', 'src/modules/accounting/services/items/itemUpsertService.ts',
-      'src/modules/accounting/services/items/stockLedgerService.ts',
+      'src/modules/accounting/services/items/itemService.ts', 'src/modules/accounting/services/items/stockLedgerService.ts',
+      'src/modules/accounting/services/items/typedQuantityClear.ts',
     ]);
   });
 });

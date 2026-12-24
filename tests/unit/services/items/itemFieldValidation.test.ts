@@ -48,7 +48,10 @@ describe('validateItemFields', () => {
     expect(refused({ code: 'X', vat_on_sales: 'reduced' })).toMatchObject({ code: 'invalid_field' });
     expect(refused({ code: 'X', inventory_tracked: 'yes' })).toMatchObject({ code: 'invalid_field' });
     expect(refused({ code: 'X', is_active: 1 })).toMatchObject({ code: 'invalid_field' });
-    for (const bad of [0, 1, 'true', null]) expect(refused({ code: 'X', clear_typed_quantity: bad }), String(bad)).toMatchObject({ code: 'invalid_field' });
+  });
+
+  it('refuses to clear a typed quantity in a row, whatever the value: only update_item does, one item a call', () => {
+    for (const v of [25, true, null]) expect(refused({ code: 'X', clear_typed_quantity: v })).toMatchObject({ code: 'clear_one_item_only' });
   });
 
   it('refuses malformed ids, over-long text and empty text', () => {

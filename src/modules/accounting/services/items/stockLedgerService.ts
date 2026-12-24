@@ -18,8 +18,9 @@ import { sql } from '@/lib/neon';
 import type { DbRow } from '@/lib/neon';
 import { todayInSast } from '@/lib/saDateParser';
 import { RowLockTimeoutError, withRowLockBudget } from '../core/rowLockBudget';
-import { StockLedgerError, typedQuantityMessage, type StockShortfall } from './stockLedgerErrors';
+import { StockLedgerError, type StockShortfall } from './stockLedgerErrors';
 import { INBOUND_MOVEMENT_TYPES, OUTBOUND_MOVEMENT_TYPES } from './stockValuationService';
+import { typedQuantityMessage } from './typedQuantity';
 
 export { StockLedgerError } from './stockLedgerErrors';
 

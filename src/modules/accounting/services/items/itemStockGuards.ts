@@ -12,7 +12,7 @@ import { lockStockItems, stockOnHand } from './stockLedgerService';
 /** The refused field and why; the routes answer a 4xx with it. */
 export class ItemStockRefusal extends Error {
   readonly code = 'ITEM_STOCK_REFUSED';
-  constructor(readonly field: 'id' | 'current_qty' | 'item_type' | 'duplicateId', message: string) {
+  constructor(readonly field: 'id' | 'current_qty' | 'clear_typed_quantity' | 'item_type' | 'duplicateId', message: string) {
     super(message);
     this.name = 'ItemStockRefusal';
   }
@@ -20,21 +20,18 @@ export class ItemStockRefusal extends Error {
 
 /**
  * An edit from the items API that names `current_qty` or turns the item into a service (which untracks it). Refused, not ignored: a
- * caller that sends a quantity believes it set one, and answering 200 with another figure would hide that it did not. The one quantity a
- * tracked item takes is 0 while it has no movements: that clears a quantity typed by hand, which the ledger refuses to write over.
+ * caller that sends a quantity believes it set one, and answering 200 with another figure would hide that it did not. 0 is refused like any
+ * other: a quantity typed before the item was tracked is cleared by naming it (`clearTypedQuantity`).
  */
-export async function assertItemStockEdit(companyId: string, itemId: string, edit: { currentQty: number | undefined; toService: boolean }): Promise<void> {
-  if (edit.currentQty === undefined && !edit.toService) return;
+export async function assertItemStockEdit(companyId: string, itemId: string, edit: { currentQty: boolean; toService: boolean }): Promise<void> {
+  if (!edit.currentQty && !edit.toService) return;
   const [item] = await lockStockItems(companyId, [itemId], { trackedOnly: false });
   if (!item?.tracked) return;
-  const has = ((await sql`
-    SELECT count(*) > 0 AS any_rows, count(*) FILTER (WHERE product_id IS NULL) > 0 AS ledger_rows
-      FROM stock_movements WHERE company_id = ${companyId}::uuid AND item_id = ${itemId}::uuid
-  `) as DbRow[])[0]!;
-  if (edit.currentQty !== undefined && (edit.currentQty !== 0 || has.ledger_rows)) {
+  if (edit.currentQty) {
     throw new ItemStockRefusal('current_qty', 'This item is tracked: its quantity on hand comes from its stock movements and cannot be set here');
   }
-  if (edit.toService && has.any_rows) throw new ItemStockRefusal('item_type', 'An item with stock movements cannot become a service');
+  const moved = (await sql`SELECT 1 FROM stock_movements WHERE company_id = ${companyId}::uuid AND item_id = ${itemId}::uuid LIMIT 1`) as DbRow[];
+  if (moved.length > 0) throw new ItemStockRefusal('item_type', 'An item with stock movements cannot become a service');
 }
 
 /**
