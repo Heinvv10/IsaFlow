@@ -224,3 +224,17 @@ describe('cancelling a once-off a run may have paid', () => {
     expect((await stored(id)).after).toBe('2026-02-28');
   }, 180_000);
 });
+
+describe('a cancelled row (migration 1084), whatever it was', () => {
+  it('is read by no later run: not paid, and not listed as an amount no run pays', async () => {
+    const w = await world('cancelled-reads', 'weekly');
+    const id = added(await w.add('2026-02-10'));
+    const run = await w.draft('2026-03-02');
+    expect((await w.warned(run)).lines).toHaveLength(1);
+    await w.r.pool.query(
+      "UPDATE payroll_employee_components SET cancelled_after = '2026-02-28', cancelled_by = $2, cancelled_at = now() WHERE id = $1", [id, w.r.admin]);
+    await w.calculate(run);
+    expect((await w.warned(run)).lines).toEqual([]);
+    expect(await w.onLine(run)).toEqual([]);
+  }, 180_000);
+});
