@@ -14,16 +14,12 @@ const helper = join(process.cwd(), 'scripts', 'deploy', 'requireProdEnv.sh');
 const dirs: string[] = [];
 afterEach(() => { for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true }); });
 
-function run(dir: string, env: NodeJS.ProcessEnv = process.env) {
-  return spawnSync('bash', ['-c', `source "${helper}"; require_prod_env_file "$1"; echo REACHED`, 'x', dir], { encoding: 'utf8', env });
-}
+/** sudo is stubbed in the shell, as the other deploy tests do: the default drops `-n` and runs the command. */
+const WORKING_SUDO = 'sudo() { [ "$1" = "-n" ] || return 1; shift; "$@"; }';
+const BROKEN_SUDO = 'sudo() { return 1; }';
 
-/** A PATH whose first entry holds a `sudo` that always fails, as when the deploy user has lost sudo. */
-function brokenSudoEnv(): NodeJS.ProcessEnv {
-  const bin = mkdtempSync(join(tmpdir(), 'deploy-sudo-'));
-  dirs.push(bin);
-  writeFileSync(join(bin, 'sudo'), '#!/bin/sh\nexit 1\n', { mode: 0o755 });
-  return { ...process.env, PATH: `${bin}:${process.env.PATH ?? ''}` };
+function run(dir: string, sudo: string = WORKING_SUDO) {
+  return spawnSync('bash', ['-c', `${sudo}; source "${helper}"; require_prod_env_file "$1"; echo REACHED`, 'x', dir], { encoding: 'utf8' });
 }
 
 describe('require_prod_env_file', () => {
@@ -41,7 +37,7 @@ describe('require_prod_env_file', () => {
     const dir = mkdtempSync(join(tmpdir(), 'deploy-env-'));
     dirs.push(dir);
     writeFileSync(join(dir, '.env.local'), 'X=1\n', { mode: 0o600 });
-    const r = run(dir, brokenSudoEnv());
+    const r = run(dir, BROKEN_SUDO);
     expect(r.status).not.toBe(0);
     expect(r.stdout).not.toContain('REACHED');
     expect(r.stderr).toContain(`cannot check ${dir}/.env.local`);
