@@ -189,8 +189,8 @@ export async function postPreparedLines(
     .filter(({ line }) => line.allocType === 'account').map(({ txId, line }) => ({ id: txId, contra: line.contraAccountId })));
   // The supplier lines' bills, before the batch's first journal (supplierPaymentPrelock).
   await preLockSupplierPayments(ctx.companyId, ordered
-    .filter(({ line }) => line.allocType === 'supplier' && line.entityId && !line.invoiceId)
-    .map(({ txId, line }) => ({ id: txId, supplierId: line.entityId, autoApply: line.autoApply })));
+    .filter(({ line }) => line.allocType === 'supplier')
+    .map(({ txId, line }) => ({ id: txId, supplierId: line.entityId, billId: line.invoiceId, autoApply: line.autoApply })));
   // The VAT prefetch's bank-subtype read, keyed case-insensitively (an agent's UUID may arrive upper-case — rev 5).
   const bankContras = new Set([...vatFacts.isBank].filter(([, bank]) => bank).map(([id]) => id.toLowerCase()));
 

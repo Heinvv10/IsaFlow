@@ -49,7 +49,16 @@ const lineInTx = () => asUser(line);
 const description = async (tx: string) => String(((await sql`SELECT description FROM bank_transactions WHERE id = ${tx}::UUID`) as Row[])[0]!.description);
 
 /** Every route from a bank line to a supplier payment; `prepare` seeds it, the result posts it. */
-const ROUTES: Record<string, (supplierId: string) => Promise<() => Promise<unknown>>> = {
+const ROUTES: Record<string, (supplierId: string, billId: string) => Promise<() => Promise<unknown>>> = {
+  'allocate one line naming the bill': async (s, b) => {
+    const tx = await lineInTx();
+    return () => asUser(() => allocateTransaction(fx.companyId, tx, '', fx.userId, undefined, 'supplier', s,
+      undefined, undefined, undefined, undefined, b));
+  },
+  'bulk allocate (MCP) naming the bill': async (s, b) => {
+    const batch = await mixedBatch(s, b);
+    return async () => expect(await batch()).toBe(2);
+  },
   'allocate one line': async (s) => {
     const tx = await lineInTx();
     return () => asUser(() => allocateTransaction(fx.companyId, tx, '', fx.userId, undefined, 'supplier', s));
@@ -91,18 +100,45 @@ const ROUTES: Record<string, (supplierId: string) => Promise<() => Promise<unkno
 };
 
 /** An account line, then a supplier line, through the bulk tool; the result is how many posted. */
-async function mixedBatch(supplierId: string): Promise<() => Promise<number>> {
+async function mixedBatch(supplierId: string, billId?: string): Promise<() => Promise<number>> {
   const id = (first: string) => `${first}${crypto.randomUUID().slice(1)}`;
   const [first, second] = [id('0'), id('f')];
   for (const tx of [first, second]) await asUser(() => seedBankTx(fx, { id: tx, date: '2026-06-15', amount: -10, description: `BULK${++seq}` }));
   return () => asUser(async () => {
     const res = await bulkAllocateBankTransactionsTool.handler({ idempotency_key: `pair-${++seq}`, allocations: [
       { transaction_id: first, alloc_type: 'account', contra_account_id: expenseId },
-      { transaction_id: second, alloc_type: 'supplier', entity_id: supplierId }] }, mcp());
+      { transaction_id: second, alloc_type: 'supplier', entity_id: supplierId, ...(billId ? { invoice_id: billId } : {}) }] }, mcp());
     const text = (res as { content: { text: string }[] }).content[0]!.text;
     return JSON.parse(text).posted as number;
   });
 }
+
+/** One request paying two suppliers. */
+const MANY: Record<string, (supplierIds: string[]) => Promise<() => Promise<unknown>>> = {
+  split: async (ids) => {
+    const tx = await lineInTx();
+    return () => asUser(() => splitAllocateTransaction(fx.companyId, tx,
+      ids.map((contactId) => ({ contactType: 'supplier' as const, contactId, amount: 5 })), fx.userId));
+  },
+  rule: async (ids) => {
+    const patterns: string[] = [];
+    for (const id of ids) {
+      const pattern = (await asUser(async () => description(await line()))).split(' ')[0]!;
+      patterns.push(pattern);
+      await asUser(() => sql`INSERT INTO bank_categorisation_rules (company_id, rule_name, match_field, match_type, match_pattern, supplier_id, auto_create_entry, created_by)
+        VALUES (${fx.companyId}::UUID, ${`rule ${pattern}`}, 'description', 'contains', ${pattern}, ${id}::UUID, true, ${fx.userId}::UUID)`);
+    }
+    return async () => {
+      await asUser(() => applyRules(fx.companyId, fx.bankAccountId, fx.userId));
+      for (const p of patterns) await asUser(() => sql`DELETE FROM bank_categorisation_rules WHERE company_id = ${fx.companyId}::UUID AND rule_name = ${`rule ${p}`}`);
+    };
+  },
+  bulk: async (ids) => {
+    const txs = [await lineInTx(), await lineInTx()];
+    return () => asUser(() => bulkAllocateBankTransactionsTool.handler({ idempotency_key: `many-${++seq}`,
+      allocations: ids.map((entity_id, i) => ({ transaction_id: txs[i], alloc_type: 'supplier', entity_id })) }, mcp()));
+  },
+};
 
 /** Lock something on another connection, start `run`, wait until it is stuck, look, then let it through. */
 async function whileHeld<T>(lock: (q: (text: string, values?: unknown[]) => Promise<unknown>) => Promise<unknown>,
@@ -154,7 +190,7 @@ describeIfDisposable('supplier payments from bank lines against supplier credit 
   it.each(Object.keys(ROUTES))('%s waits for a held bill without holding the number key', async (name) => {
     const [s, other] = [await seedSupplier(fx, `held ${name}`), await seedSupplier(fx, `other ${name}`)];
     const [b, b2] = [await bill(s), await bill(other)];
-    const run = await ROUTES[name]!(s);
+    const run = await ROUTES[name]!(s, b);
     let probe: Promise<unknown> = Promise.resolve();
     const number = await whileHeld((q) => q('SELECT 1 FROM supplier_invoices WHERE id = $1 FOR UPDATE', [b]), run, async () => {
       probe = draft(other, b2);
@@ -171,13 +207,25 @@ describeIfDisposable('supplier payments from bank lines against supplier credit 
       const b = await bill(s);
       const [saved, posted] = [await draft(s, b), await draft(s, b)];
       await post(posted.id);
-      const run = await ROUTES[name]!(s);
+      const run = await ROUTES[name]!(s, b);
       const out = await Promise.allSettled([run(), draft(s, b), draft(s, b), post(saved.id),
         asUser(() => cancelCreditNote(fx.companyId, posted.id, fx.userId))]);
       for (const o of out) if (o.status === 'rejected') failures.push((o.reason as Error).message);
     }
     expect(failures).toEqual([]);
   }, 90_000);
+
+  // Two suppliers, the lowest bill id belonging to the higher supplier id: taken bill by bill in supplier order, another
+  // bill is already held while the request waits for the lowest one.
+  it.each(['split', 'rule', 'bulk'])('a %s over two suppliers takes all their bills in one id order', async (kind) => {
+    const [a, z] = [await seedSupplier(fx, `${kind} one`), await seedSupplier(fx, `${kind} two`)].sort();
+    const first = await bill(a!);
+    let lowest = await bill(z!);
+    while (lowest > first) lowest = await bill(z!);
+    const run = await MANY[kind]!([a!, z!]);
+    const free = await whileHeld((q) => q('SELECT 1 FROM supplier_invoices WHERE id = $1 FOR UPDATE', [lowest]), run, () => billIsFree(first));
+    expect(free).toBe(true);
+  }, 60_000);
 
   it('a bulk batch whose bill stays held posts its other lines and skips that one', async () => {
     const s = await seedSupplier(fx, 'busy');

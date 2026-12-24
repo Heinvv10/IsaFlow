@@ -7,20 +7,41 @@
 import { sql, withSavepoint } from '@/lib/neon';
 import { fetchOpenSupplierBills } from '../ap/openSupplierBills';
 import { SupplierPaymentRefusal } from '../ap/supplierPaymentRefusal';
+import { requireRequestTransaction } from '../core/requestTransaction';
+import { isLockContention } from '../core/lockContention';
 import type { AutoApplyMode } from '../shared/autoAllocateStrategy';
 
-/** In supplier id order. */
+export interface SupplierBillClaim { supplierId?: string; billId?: string; autoApply?: AutoApplyMode }
+
+/**
+ * A bill the payment names, else every open bill of the supplier it may be applied to. All of the request's bills are taken
+ * in ONE statement, in id order (the order bulk note approval and a named allocation use), never supplier by supplier.
+ */
 export async function holdBillsForSupplierPayments(
-  companyId: string, payments: readonly { supplierId: string; autoApply?: AutoApplyMode }[],
+  companyId: string, payments: readonly SupplierBillClaim[],
 ): Promise<void> {
-  const applying = payments.filter((p) => p.autoApply !== 'none').map((p) => p.supplierId.toLowerCase());
-  for (const supplierId of [...new Set(applying)].sort()) {
-    await fetchOpenSupplierBills(companyId, supplierId, true, { forUpdate: true });
+  const ids = new Set(payments.flatMap((p) => (p.billId ? [p.billId.toLowerCase()] : [])));
+  const applying = payments.filter((p) => !p.billId && p.supplierId && p.autoApply !== 'none');
+  for (const supplierId of new Set(applying.map((p) => p.supplierId!.toLowerCase()))) {
+    for (const bill of await fetchOpenSupplierBills(companyId, supplierId, true, { forUpdate: false })) ids.add(bill.invoiceId.toLowerCase());
+  }
+  if (ids.size === 0) return;
+  const client = requireRequestTransaction('holdBillsForSupplierPayments');
+  await client.query("SET LOCAL lock_timeout = '5s'");
+  try {
+    await sql`SELECT id FROM supplier_invoices WHERE company_id = ${companyId}::UUID AND id = ANY(${[...ids]}::UUID[]) ORDER BY id FOR UPDATE`;
+    await client.query('SET LOCAL lock_timeout = DEFAULT');
+  } catch (err) {
+    // Not in a `finally`: a timeout aborts the transaction, and the reset would replace the refusal (openSupplierBills).
+    if (isLockContention(err)) {
+      throw new SupplierPaymentRefusal('Another request is paying one of these bills — retry in a moment.', { retryable: true, held: true });
+    }
+    throw err;
   }
 }
 
 export async function preLockSupplierPayments(
-  companyId: string, lines: readonly { id: string; supplierId: string; autoApply?: AutoApplyMode }[],
+  companyId: string, lines: readonly (SupplierBillClaim & { id: string })[],
 ): Promise<void> {
   if (lines.length === 0) return;
   // Money out and still to be posted; a line a peer holds is left to the line's own lock, which skips it.

@@ -192,7 +192,7 @@ export async function allocateTransaction(
   // WP2 row 12: the open period this journal posts on, resolved last before the journal (bankAllocationPeriod) — a
   // date no period covers or can cover posted with fiscal_period_id NULL, past the closed-period check.
   const fiscalPeriodId = await allocationPeriodFor(companyId, txDate);
-  if (allocType === 'supplier' && entityId && isSpent && !invoiceId) await holdBillsForSupplierPayments(companyId, [{ supplierId: entityId, autoApply: opts?.autoApply }]);
+  if (allocType === 'supplier' && entityId && isSpent) await holdBillsForSupplierPayments(companyId, [{ supplierId: entityId, billId: invoiceId, autoApply: opts?.autoApply }]);
   const je = await createJournalEntry(companyId, {
     entryDate: txDate, description: entryDesc, source, lines: linesWithDims, reference, fiscalPeriodId,
   }, userId, allocationMeta, { allowLateInputClaim: opts?.allowLateInputClaim });

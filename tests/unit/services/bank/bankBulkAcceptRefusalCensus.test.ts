@@ -48,7 +48,7 @@ const NOT_ON_PATH = [
   'ReclassLineLockTimeoutError', 'ReclassifyError', 'ReconciliationNotBalancedError', 'ReconciliationNotCancellableError',
   'ReconciliationNotReopenableError', 'ReconciliationReviewRequiredError', 'RecurringJournalLockTimeoutError', 'RecurringJournalNotFoundError',
   'RecurringJournalRequestError', 'ReversalBeforeOriginalError', 'ReversalPeriodError', 'RunAlreadyUndoneError', 'ShareHasLiveUndosError',
-  'StartMonthAssumedError', 'StatementNotImportableError', 'StatementReadError', 'SupplierBankVerificationError', 'SystemRoleInvariantError',
+  'StartMonthAssumedError', 'StatementNotImportableError', 'StatementReadError', 'SupplierBankVerificationError', 'SupplierPaymentRefusal' /* holding a supplier line's bills: a bulk accept posts to accounts only */, 'SystemRoleInvariantError',
   'SystemRoleLockTimeoutError', 'TooManyRecloses', 'TransferLinkUndoError', 'YearCloseBlockedError', 'YearEndChangeRefusedError',
   'YearEndPeriodsNotClosedError'
 ];
