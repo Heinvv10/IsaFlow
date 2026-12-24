@@ -186,7 +186,7 @@ describe('supplier statement — a credit note debits what its journal took off 
 });
 
 describe('supplier statement — a payment counts on the days its journal stands', () => {
-  // `reversals`: the dates, up to the as-at date, of the entries reversing its journal in turn; null = no journal.
+  // `reversals`: the dates of every entry reversing its journal in turn, later ones included; null = no journal.
   const PAYMENT = (status: string, reversals: string[] | null) => ({
     id: 'p3', number: 'SP0003', date: '2026-03-01', total_amount: 400,
     status, reversals, created_at: '2026-03-01T08:00:00Z',
@@ -198,8 +198,8 @@ describe('supplier statement — a payment counts on the days its journal stands
   const lines = (p: Awaited<ReturnType<typeof statement>>) =>
     p.transactions.filter((t) => t.documentId === 'p3').map((t) => [t.type, t.date, t.debit, t.credit, t.reference]);
 
-  it('counts a cancelled one while no reversal is dated by the as-at date', async () => {
-    const p = await statement([]);
+  it('counts a cancelled one while its reversal is dated after the as-at date', async () => {
+    const p = await statement(['2026-04-15']);
     expect(lines(p)).toEqual([['payment', '2026-03-01', 400, 0, 'SP0003']]);
     expect(p.summary.balance).toBe(10000 - 400);
     expect(p.excluded.find((e) => e.id === 'p3')).toBeUndefined();
@@ -232,7 +232,7 @@ describe('supplier statement — a payment counts on the days its journal stands
     expect(lines(await statement(['2026-03-05', '2026-03-05'], 'processed'))).toHaveLength(1);
   });
 
-  it.each([[['2026-03-01']], [null]])('leaves a cancelled one off, named, when reversed on its own date or never posted (%j)', async (reversals) => {
+  it.each([[['2026-03-01']], [[]], [null]])('leaves a cancelled one off, named: reversed on its own date, never reversed, never posted (%j)', async (reversals) => {
     const p = await statement(reversals);
     expect(p.summary.balance).toBe(10000);
     expect(p.excluded.find((e) => e.id === 'p3')).toMatchObject({ reason: 'payment_not_processed', amount: 400 });

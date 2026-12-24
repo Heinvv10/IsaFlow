@@ -57,7 +57,7 @@ const KINDS = [
     make: async () => { const p = await payment('2026-01-20', 500, null, 'processed'); return { journal: () => journalOf('supplier_payments', p), undo: () => inTx(() => voidSupplierPayment(COMPANY, p, USER)) }; } },
   { kind: 'a payment batch', type: 'payment', on: '2026-01-25', counted: 750, allFive: false,
     make: async (b: string) => { const batch = await batchPayment('2026-01-25', 400, b); return { journal: () => journalOf('supplier_payment_batches', batch), undo: () => inTx(() => reverseBatch(COMPANY, batch, USER)) }; } },
-  { kind: 'a credit note', type: 'credit_note', on: '2026-01-21', counted: 1035, allFive: true,
+  { kind: 'a credit note', type: 'credit_note', on: '2026-01-21', counted: 1035, allFive: false,
     make: async () => { const c = await credit('2026-01-21', 100, undefined, true); return { journal: () => journalOf('credit_notes', c), undo: () => inTx(() => cancelCreditNote(COMPANY, c, USER, 'entered twice')) }; } },
   { kind: 'a bill', type: 'invoice', on: '2026-01-15', counted: 1265, allFive: false,
     make: async () => { const g = await bill('G', '2026-01-15', 100); return { journal: () => journalOf('supplier_invoices', g), undo: () => inTx(() => softDelete(COMPANY, 'supplier_invoice', g, USER, { allowReversal: true })) }; } },
@@ -77,8 +77,8 @@ describe('a document counts on the days its journal stands, and on no others', (
     const live = [counted, 1150, 1150, counted, counted];
     expect(await (allFive ? ties : screens)(DAYS)).toEqual(live);
     expect(await lines()).toEqual([[type, on], ['reversal', '2026-02-10'], [type, '2026-03-10']]);
-    await close('2026-02-28');
-    await doc.undo(); // its month is closed: dated today
+    await close('2026-03-31');
+    await doc.undo(); // the month of the last reversal is closed: dated today
     expect(await ties(DAYS)).toEqual([counted, 1150, 1150, counted, 1150]);
     expect(await lines()).toEqual([[type, on], ['reversal', '2026-02-10'], [type, '2026-03-10'], ['reversal', fmtDate(new Date())]]);
   }, 600_000);
@@ -140,7 +140,7 @@ describe('a document counts on the days its journal stands, and on no others', (
   // and the count cannot see it. Each fault below is put into that lookup's SQL; the creditors account does.
   const today = () => fmtDate(new Date());
   it.each([
-    ['finds no reversal', false, today, (q: string) => q.replace('FILTER (WHERE rule_chain.depth > 0)', 'FILTER (WHERE FALSE)')],
+    ['finds no reversal', false, () => '2026-02-28', (q: string) => q.replace('FILTER (WHERE rule_chain.depth > 0)', 'FILTER (WHERE FALSE)')],
     ['dates the reversal wrongly', false, () => '2026-02-28', (q: string) => q.replace('to_char(rule_chain.entry_date', 'to_char(rule_chain.entry_date - 500')],
     ['stops at the first of several reversals', true, () => '2026-02-28', (q: string) => q.replace('rule_chain.depth > 0)', 'rule_chain.depth = 1)')],
   ])('a lookup that %s breaks the tie to the creditors account, while the line count still agrees', async (_, reinstated, asAt, fault) => {
