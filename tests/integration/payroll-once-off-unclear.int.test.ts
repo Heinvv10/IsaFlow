@@ -4,46 +4,10 @@
  */
 import { describe, expect, it } from 'vitest';
 import { endEmployeeComponentTool } from '@/lib/mcp/tools/writeEmployees';
-import { acknowledgeShares, added, approveShared, cleanUpWorlds, month, ok, refused, wednesdayWeeks, world, type Frequency } from './payroll-once-off.helpers';
+import { acknowledgeShares, added, cleanUpWorlds, month, ok, refused, wednesdayWeeks, world } from './payroll-once-off.helpers';
+import { CANCEL, CONFIRMED, FEBRUARY, februaryPaid, FROM, ONE_LEFT, PAIR, plain } from './payroll-once-off-unclear.helpers';
 
 cleanUpWorlds();
-
-const plain = (text: string) => text.replace(/\u00a0/g, ' ').replace(/R\s?120[.,]00/g, 'R120');
-/** The question about the pair, word for word. */
-const PAIR = 'Brk BRK-1 has two once-offs of R120 (3 Feb 2026 and 10 Feb 2026), but only one was paid. '
-  + 'If the other is no longer owed, cancel one of them. If it is still owed, cancel one of them and enter it again with a new date.';
-const ONE_LEFT = 'After this, one payment of R120 counts for the remaining once-off. Nothing more is paid unless you enter it again.';
-const CANCEL = { effectiveTo: '2026-02-28', cancel: true };
-const CONFIRMED = { ...CANCEL, confirmUnclear: true };
-const FEBRUARY: [string, number] = ['2026-02-01', 120];
-const FROM = '2026-02-25';
-
-/** A package once-off applied twice, then the line turned recurring: February pays one of the two, beside the new amount. */
-async function februaryPaid(label: string, frequency: Frequency, recordsId = false) {
-  const w = await world(`${label}-${frequency}`, 'monthly');
-  await wednesdayWeeks(w);
-  const { apply, reline, extra } = await w.packaged();
-  await apply('2026-02-03');
-  await apply('2026-02-10');
-  await reline(700, true);
-  await apply('2026-02-26');
-  const february = await month(w, 2);
-  await approveShared(w, february);
-  if (!recordsId) await w.asVersion23(february);
-  expect((await w.setFrequency(frequency)).statusCode).toBe(200);
-  const run = await w.create(FROM, frequency);
-  await w.calculateAcross(run);
-  await acknowledgeShares(w, run);
-  const onceOffs = async () => (await w.paidBy('Allowance')).filter(([, amount]) => amount === 120);
-  /** The once-off row dated `from`. */
-  const rowOf = async (from: string) => String((await w.r.pool.query(
-    'SELECT id FROM payroll_employee_components WHERE employee_id = $1 AND effective_from = $2 AND is_recurring = FALSE', [w.employee, from])).rows[0]!.id);
-  const stored = async (id: string) => (await w.r.pool.query(
-    `SELECT effective_to::text AS "to", cancelled_after::text AS after, cancelled_by AS by, cancelled_at IS NOT NULL AS at
-       FROM payroll_employee_components WHERE id = $1`, [id])).rows[0]!;
-  const again = async (id: string) => { await w.calculate(id); await acknowledgeShares(w, id); };
-  return { w, extra, run, february, onceOffs, rowOf, stored, again };
-}
 
 describe.each(['weekly', 'fortnightly'] as const)('once-offs a monthly run may have paid, then %s', (frequency) => {
   it('are not paid, and approval is refused by name, amount and date', async () => {
@@ -145,17 +109,14 @@ describe('cancelling a once-off a run may have paid', () => {
   }, 180_000);
 
   it('takes Approve on pay runs', async () => {
-    const { w, rowOf, stored } = await februaryPaid('rights', 'weekly');
-    await w.r.pool.query("INSERT INTO permission_modules (module_key, module_name, display_order) VALUES ('payroll', 'Payroll', 40) ON CONFLICT (module_key) DO NOTHING");
-    const writer = await w.r.addUser('manager');
-    await w.r.pool.query(`INSERT INTO company_user_permissions (company_id, user_id, module_key, can_read, can_write, can_approve)
-      VALUES ($1, $2, 'payroll', true, true, false)`, [w.r.company, writer]);
+    const { w, rowOf, stored, writerWithoutApprove, dropPermissions } = await februaryPaid('rights', 'weekly');
+    const writer = await writerWithoutApprove();
     const id = await rowOf('2026-02-10');
     for (const body of [CANCEL, CONFIRMED]) {
       expect((await w.change('DELETE', id, body, { user: writer })).statusCode).toBe(403);
     }
     expect((await stored(id)).after).toBeNull();
-    await w.r.pool.query('DELETE FROM company_user_permissions WHERE company_id = $1', [w.r.company]);
+    await dropPermissions();
   }, 180_000);
 
   it('keeps the dates, records who and why, and refuses a later change to the row', async () => {
