@@ -20,11 +20,15 @@
  *    qualifies. Recorded `self_verified` with the roster snapshot.
  *  - The verifier's own role and standing are read from the database
  *    (company_users and users, own rows), not taken from the caller.
+ *  - The verifier also holds Suppliers Approve (#1661; checkPermission, the
+ *    User Access permission every supplier approval asks): a super_admin or
+ *    system member reaches the rank but holds no Approve, so may not verify.
  * The roster comes through approval_company_other_members (SECURITY DEFINER;
  * it answers only for the request's own user and company).
  */
 import { sql } from '@/lib/neon';
 import { isActiveUserAccount } from '@/lib/auth/userAccountStatus';
+import { mayApprove } from '../core/approvePermission';
 import { SUPPLIER_BANK_VERIFIER_FLOOR } from '../gl/approvalEnforcement';
 import { actorRank, requiredRank } from '../gl/approvalRank';
 import { isVerifyingSession, ownCompanyRole, SupplierBankVerificationError } from './supplierBankBaseline';
@@ -76,6 +80,12 @@ async function judge(companyId: string, userId: string, ownRole: string, f: Fact
   if (actorRank(ownRole) < requiredRank(f.required)) {
     throw new SupplierBankVerificationError('VERIFIER_ROLE_REQUIRED',
       `Verifying these bank details needs the ${f.required} role or above — the role that approves supplier payments.`);
+  }
+  if (!(await mayApprove(companyId, userId, 'suppliers'))) {
+    // Owners and admins always hold Approve: whoever has the rank and lacks it is in a role that cannot be granted it.
+    throw new SupplierBankVerificationError('APPROVE_PERMISSION_REQUIRED',
+      'You cannot verify these bank details: your role in this company does not carry "Approve" on Suppliers & AP, and it '
+      + 'cannot be granted to it. An owner or admin who did not set them must verify them.');
   }
   if (!f.setter) return null;
   if (f.othersAtFloor > 0) {
