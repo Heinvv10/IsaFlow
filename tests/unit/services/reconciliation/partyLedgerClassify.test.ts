@@ -65,6 +65,21 @@ describe('buildDocument', () => {
     expect([t.classifiedDifference, t.unexplainedResidual, t.documents.flagged]).toEqual([0, 0, 1]);
   });
 
+  it('the aged bridge counts the documents on the status line under their own item, by what the aging reads of them', () => {
+    // Bill A 1000 has 600 settled by the payment (500) and the note (100), both reversed; bill R 700 is itself reversed.
+    const docs = [
+      buildDocument(input({ total: 1000, statementEffect: 1000, settled: 600, outstanding: 400, checkTrail: false }, { controlNet: 1000 })),
+      buildDocument(activeReversed('invoice', { total: 700 })),
+      buildDocument(activeReversed('payment', { total: 500, allocated: 500 })),
+      buildDocument(activeReversed('credit_note', { total: 100, allocated: 100 })),
+    ];
+    const t = buildTotals({ documents: docs, statementBalance: 1000, agedNet: 1100, glAvailable: true });
+    expect(t.agedBridge).toEqual({
+      unappliedCash: 0, unappliedCredit: 0, writeOffs: 0, amountPaidWithoutAllocation: 0,
+      reversedJournal: 100, unexplained: 0, // 700 still open, less the 600 still taken off
+    });
+  });
+
   it.each([
     ['re-instated since', activeReversed('payment', {}, 2)],
     ['not active', activeReversed('payment', { active: false, status: 'cancelled' })],

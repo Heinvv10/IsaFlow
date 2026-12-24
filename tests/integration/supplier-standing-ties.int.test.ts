@@ -53,6 +53,9 @@ async function lines(first = 'B') {
   return page.filter((t) => t.reference !== first).map((t) => [t.type, t.date]);
 }
 
+/** The part of aged minus statement the ledger check cannot account for, on a date. */
+const unexplained = async (asAt: string) => (await partyLedgerCheck(COMPANY, 'supplier', supplier, asAt))!.totals.agedBridge.unexplained;
+
 /** What the ledger check says of a document's status or difference on a date, as class, bridge and amount. */
 async function named(asAt: string) {
   const c = (await partyLedgerCheck(COMPANY, 'supplier', supplier, asAt))!;
@@ -86,6 +89,7 @@ describe('a document counts on the days its journal stands, and on no others', (
     expect(await lines()).toEqual([[type, on], ['reversal', '2026-02-10'], [type, '2026-03-10']]);
     expect([await named('2026-02-28'), await named('2026-03-31')])
       .toEqual([[['reversed_journal_live_document', 'document_status', amount]], []]);
+    expect([await unexplained('2026-02-28'), await unexplained('2026-03-31')]).toEqual([0, 0]);
     await close('2026-03-31');
     await doc.undo(); // the month of the last reversal is closed: dated today
     expect(await ties(DAYS)).toEqual([counted, 1150, 1150, counted, 1150]);

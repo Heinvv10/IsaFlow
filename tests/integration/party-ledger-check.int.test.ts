@@ -179,11 +179,12 @@ describeIfDb('party_ledger_check', () => {
       classifiedDifference: 650, unexplainedResidual: 120,
     });
     // aged = 600+500+300+800+700+250+200+120 = 3470; bridge: cash 300 + credit 250 - 900 unallocated = -350,
-    // and 700 for B5, which the aged report still reads from the bill's own record.
+    // and 700 for B5, on the status line, which the aged report still reads from the bill's own record.
     expect(sup.totals.agedNet).toBe(3470);
     expect(sup.totals.agedMinusStatement).toBe(350);
     expect(sup.totals.agedBridge).toEqual({
-      unappliedCash: 300, unappliedCredit: 250, writeOffs: 0, amountPaidWithoutAllocation: -900, unexplained: 700,
+      unappliedCash: 300, unappliedCredit: 250, writeOffs: 0, amountPaidWithoutAllocation: -900,
+      reversedJournal: 700, unexplained: 0,
     });
     expect(sup.invariants.filter((i) => !i.holds)).toEqual([]);
     expect(sup.controlAccounts.map((a) => a.accountCode)).toEqual(['2110']);
@@ -211,7 +212,8 @@ describeIfDb('party_ledger_check', () => {
       classifiedDifference: 900, unexplainedResidual: 0, agedNet: 1100, agedMinusStatement: -600,
     });
     expect(cus.totals.agedBridge).toEqual({
-      unappliedCash: 200, unappliedCredit: 100, writeOffs: -900, amountPaidWithoutAllocation: 0, unexplained: 0,
+      unappliedCash: 200, unappliedCredit: 100, writeOffs: -900, amountPaidWithoutAllocation: 0,
+      reversedJournal: 0, unexplained: 0,
     });
     expect(cus.invariants.filter((i) => !i.holds)).toEqual([]);
     expect(cus.unattributed.count).toBe(0);

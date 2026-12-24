@@ -38,18 +38,25 @@ export function buildTotals({ documents, statementBalance, agedNet, glAvailable 
         .map((f) => f.amount))
     : null;
 
+  // A document named by the status line (bridge document_status) is no part of the statement
+  // balance, while the aging still reads it from its own record: the invoice stays open, and
+  // what a payment or credit note had allocated stays taken off. That is one item of its own,
+  // and such a document is left out of the unapplied items.
+  const offJournal = (d: PartyDocument) => d.flags.some((f) => f.bridge === 'document_status');
+  const reversedJournal = sum(documents.filter(offJournal)
+    .map((d) => (d.kind === 'invoice' ? d.subledger.total : -(d.subledger.allocated ?? 0))));
   // Each item is signed as its contribution to agedNet - statementBalance:
   //   aged - statement = receipts + credits - settled   (invoice totals cancel)
   // and settled = allocations (payments + credits + write-offs) + whatever
-  // amount_paid carries with no allocation behind it. So the four items below are
+  // amount_paid carries with no allocation behind it. So these items are
   // that identity read term by term: cash and credit the statement counts in full
   // but the aging only counts where allocated, a write-off the aging honours but
   // the statement does not list, and amount_paid with no allocation row.
   const unappliedCash = sum(documents
-    .filter((d) => d.kind === 'payment' && d.statement.onStatement)
+    .filter((d) => d.kind === 'payment' && d.statement.onStatement && !offJournal(d))
     .map((d) => (d.subledger.total - (d.subledger.allocated ?? 0))));
   const unappliedCredit = sum(documents
-    .filter((d) => d.kind === 'credit_note' && d.statement.onStatement)
+    .filter((d) => d.kind === 'credit_note' && d.statement.onStatement && !offJournal(d))
     .map((d) => (-d.statement.effect - (d.subledger.allocated ?? 0))));
   const writeOffs = round2(-sum(documents
     .filter((d) => d.kind === 'write_off' && d.status === 'approved')
@@ -75,8 +82,9 @@ export function buildTotals({ documents, statementBalance, agedNet, glAvailable 
       unappliedCredit,
       writeOffs,
       amountPaidWithoutAllocation,
+      reversedJournal,
       unexplained: round2(
-        agedMinusStatement - (unappliedCash + unappliedCredit + writeOffs + amountPaidWithoutAllocation),
+        agedMinusStatement - (unappliedCash + unappliedCredit + writeOffs + amountPaidWithoutAllocation + reversedJournal),
       ),
     },
     sharedJournalUnattributable: { documents: unattributable.length, statementEffect: unattributableEffect },

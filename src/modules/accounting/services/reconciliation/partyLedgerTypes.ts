@@ -149,6 +149,8 @@ export interface PartyLedgerTotals {
     unappliedCredit: number;
     writeOffs: number;
     amountPaidWithoutAllocation: number;
+    /** What the aging reads of the documents on the status line (bridge document_status). */
+    reversedJournal: number;
     unexplained: number;
   };
   /** Documents whose journal is shared and cannot be split: their statement effect is out of statementMinusGl. */
