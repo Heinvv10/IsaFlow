@@ -19,6 +19,7 @@ import { expectNoSeriousA11yViolations } from './helpers/axe';
 import { auditContrast } from '../helpers/themeContrast';
 import { THEMES, seedTheme, settle } from '../helpers/themeSpec';
 import { guardDevTarget } from '../helpers/devTarget';
+import { fetchRoute } from './helpers/connectionEvidence';
 
 guardDevTarget(test);
 
@@ -94,7 +95,7 @@ test('customer-invoices-edit: a token header, with every text at AA in light and
 
 test('a provisional bank line: its badge reads at AA in light and dark', async ({ page }) => {
   await page.route('**/api/accounting/bank-transactions?*', async (route) => {
-    const response = await route.fetch();
+    const response = await fetchRoute(route);
     const body = await response.json() as { data: { transactions: { status: string }[] } };
     const first = body.data.transactions[0];
     expect(first, 'the company has no bank transaction to mark provisional; seed one in the dev company').toBeDefined();
