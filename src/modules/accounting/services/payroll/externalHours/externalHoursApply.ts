@@ -24,7 +24,7 @@ import { matchWorkers, storeLinks, type MatchOutcome, type WorkerIdentity } from
 import { carriedOf, cellKey, planWrites, type CellWrite } from './externalHoursPlan';
 import { assertOpen, notOnRunReason, periodKey, regularRuns, runFor, runOfPeriod, type RunSlot } from './externalHoursRuns';
 import {
-  insertPush, latestContributions, latestVersion, overlappingLocks, previousWorkers, storedPush,
+  insertPush, latestContributions, latestVersion, seeVersion, overlappingLocks, previousWorkers, storedPush,
   type Contribution, type NewContribution, type PreviousWorker, type StoredWorker,
 } from './externalHoursStore';
 import {
@@ -66,14 +66,16 @@ export async function applyExternalHours(push: ExternalHoursPush, companyId: str
     throw new ExternalHoursRefused(403, 'COMPANY_MISMATCH', 'The push names a different IsaFlow company from the one this token belongs to. Nothing was sent.');
   }
   await lockCompanyPayrollApprovals(null, companyId);
+  const newest = await seeVersion(companyId, push.lockId, push.version, actor.userId);
+  if (newest > push.version) {
+    const applied = await latestVersion(companyId, push.lockId);
+    throw new ExternalHoursRefused(409, 'STALE_VERSION', `Version ${newest} of ${push.lockId} counts: IsaFlow has received it, so the older `
+      + `version ${push.version} was not taken. ${applied === null ? 'No version of this week has been applied.' : `IsaFlow last applied version ${applied}.`}`);
+  }
   const stored = await storedPush(companyId, push.lockId, push.version);
   if (stored) {
     if (stored.sha256 === push.sha256) return { ...stored.result, replayed: true };
     throw new ExternalHoursRefused(409, 'VERSION_CONFLICT', `Version ${push.version} of ${push.lockId} was already received with different hours. Lock the week again to send a new version.`);
-  }
-  const latest = await latestVersion(companyId, push.lockId);
-  if (latest !== null && latest > push.version) {
-    throw new ExternalHoursRefused(409, 'STALE_VERSION', `Version ${latest} of ${push.lockId} is already on the pay run; version ${push.version} is older and was not sent.`);
   }
   const overlap = await overlappingLocks(companyId, push.lockId, push.periodStart, push.periodEnd);
   if (overlap.length > 0) {

@@ -28,7 +28,7 @@ The token reaches only its own company. A body naming another company is refused
 }
 ```
 
-- `version` goes up each time the week is locked again. The same version sent again is answered from the record (`replayed: true`). The same version with different hours is refused (`VERSION_CONFLICT`), and so is an older version (`STALE_VERSION`).
+- `version` goes up each time the week is locked again. The same version sent again is answered from the record (`replayed: true`). The same version with different hours is refused (`VERSION_CONFLICT`). An older version than the newest IsaFlow has received is refused (`STALE_VERSION`), even where the newer one was itself refused as a whole or the older one was applied before; the message says which version counts and which was last applied.
 - One line per worker, date and hour type. Hours are above 0, at most 24 a day per worker, and have at most two decimals. The period is at most 31 days, and every `work_date` falls inside it.
 - Four line fields may be left out. They are read when the week is locked, never inferred from attendance:
   - `ordinary_day`: whether the date is one of the worker's ordinary working days, by the company schedule (weekdays only, per the owner's ruling of 23 Dec). `yes`, `saturday`, `sunday`, `part_time`, `hours_unknown` (no weekly hours recorded and the contract is not permanent), `short_hours` (weekly hours under the full company week), `contract_unknown` (no contract type that shows full-time work), `not_employed` (not employed on that date) or `unknown`. Left out: `unknown`.

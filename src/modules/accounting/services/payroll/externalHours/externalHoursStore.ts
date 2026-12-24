@@ -28,6 +28,24 @@ export async function storedPush(companyId: string, lockId: string, version: num
   return r ? { sha256: String(r.payload_sha256), result: r.result as PushResult } : null;
 }
 
+/**
+ * Records that this version arrived and answers the highest one that ever did, a version refused as a whole included
+ * (the record commits with the 4xx that refuses it).
+ */
+export async function seeVersion(companyId: string, lockId: string, version: number, userId: string): Promise<number> {
+  await sql`
+    INSERT INTO payroll_external_hours_seen (company_id, source, external_lock_id, version, created_by)
+    VALUES (${companyId}::uuid, ${EXTERNAL_HOURS_SOURCE}, ${lockId}, ${version}, ${userId})
+    ON CONFLICT DO NOTHING
+  `;
+  const rows = (await sql`
+    SELECT max(version) AS v FROM payroll_external_hours_seen
+     WHERE company_id = ${companyId}::uuid AND source = ${EXTERNAL_HOURS_SOURCE} AND external_lock_id = ${lockId}
+  `) as DbRow[];
+  return Number(rows[0]!.v);
+}
+
+/** The newest version that was applied to a pay run. */
 export async function latestVersion(companyId: string, lockId: string): Promise<number | null> {
   const rows = (await sql`
     SELECT max(version) AS v FROM payroll_external_hours_pushes

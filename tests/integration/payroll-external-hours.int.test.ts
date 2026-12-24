@@ -8,6 +8,8 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from
 import { Pool } from 'pg';
 import { assertDisposable } from './mfa-impersonation-postgres.helpers';
 import { externalHoursFixture } from './payroll-external-hours.helpers';
+import reopen from '../../pages/api/payroll/runs/[id]/reopen';
+import type { Route } from './w3-01-payroll.helpers';
 
 assertDisposable();
 const pool = new Pool({ connectionString: process.env.DATABASE_URL, max: 4 });
@@ -123,6 +125,30 @@ describe('a run past draft', () => {
     expect(res.body.error!.message).toMatch(/approved.*next run as an adjustment/);
     expect(await cells()).toEqual([ordinary(8)]);
     expect(await pushes()).toBe(1);
+  });
+
+  it('a version refused as a whole still outranks an older one that arrives once the run is open again', async () => {
+    ok(await post(body([line('2026-11-09', 'ordinary', 7)], 1, `ff-week:${week2.start}`, week2)));
+    const approved = await h.fx.doApprove(state.nov, (await h.fx.preview(state.nov)).body.data!.planHash);
+    expect(approved.statusCode, JSON.stringify(approved.body)).toBe(200);
+    expect((await post(body([line('2026-11-02', 'ordinary', 9)], 2))).body.error!.details!.code).toBe('RUN_NOT_DRAFT');
+    const reopened = await h.fx.call(reopen as Route, 'POST', `/api/payroll/runs/${state.nov}/reopen`, state.nov, { body: { reason: 'late hours' } });
+    expect(reopened.statusCode, JSON.stringify(reopened.body)).toBe(200);
+    const late = await post(body([line('2026-11-02', 'ordinary', 8)], 1));
+    expect([late.statusCode, late.body.error!.details]).toEqual([409, { code: 'STALE_VERSION', retryable: false }]);
+    expect(late.body.error!.message).toBe('Version 2 of ff-week:2026-11-02 counts: IsaFlow has received it, so the older version 1 was not '
+      + 'taken. No version of this week has been applied.');
+    expect(await cells()).toEqual([ordinary(7)]);
+  });
+
+  it('an older version already applied is refused, not replayed, once a newer one has arrived', async () => {
+    const older = body([line('2026-11-02', 'ordinary', 8)]);
+    ok(await post(older));
+    ok(await post(body([line('2026-11-02', 'ordinary', 6)], 2)));
+    const late = await post(older);
+    expect([late.statusCode, late.body.error!.details!.code]).toEqual([409, 'STALE_VERSION']);
+    expect(late.body.error!.message).toContain('IsaFlow last applied version 2.');
+    expect(await cells()).toEqual([ordinary(6)]);
   });
 
   it('a week no open run covers is refused as retryable', async () => {

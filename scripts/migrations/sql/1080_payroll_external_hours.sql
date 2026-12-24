@@ -16,7 +16,9 @@
 --     to what FibreFlow has written on the run's cells, so a re-lock writes others + its own and expects others + its
 --     previous (`carried`: a held worker whose earlier hours could not be taken back keeps them). Keyed by the run's
 --     period, not the run id: a draft run that is deleted and opened again pays the same once-off rows.
---   All four tables are append-only for app_user (SELECT, INSERT on named columns). The writes on the run itself go
+--   payroll_external_hours_seen  every (company, source, lock id, version) that arrived, a version refused as a whole
+--     included: an older version arriving later is refused, whatever became of the newer one.
+--   All five tables are append-only for app_user (SELECT, INSERT on named columns). The writes on the run itself go
 --   through the pay-run grid's services (payrollRunHoursInput / payrollRunUnitsInput), never this migration's tables.
 --
 -- RLS. 944's forced tenant policy, verbatim, on all four; app_service reaches them through 915's mirrors. No SECURITY
@@ -34,6 +36,7 @@
 --   DROP TABLE IF EXISTS public.payroll_external_hours_contributions;
 --   DROP TABLE IF EXISTS public.payroll_external_hours_workers;
 --   DROP TABLE IF EXISTS public.payroll_external_hours_pushes;
+--   DROP TABLE IF EXISTS public.payroll_external_hours_seen;
 --   DROP TABLE IF EXISTS public.payroll_external_employee_links;
 --   ALTER TABLE public.payroll_employees DROP COLUMN IF EXISTS ordinarily_works_sundays;
 --   SELECT public.app_service_sync_policies();
@@ -128,6 +131,16 @@ CREATE TABLE IF NOT EXISTS public.payroll_external_hours_contributions (
 CREATE INDEX IF NOT EXISTS idx_payroll_external_hours_contributions_cell
   ON public.payroll_external_hours_contributions (company_id, employee_id, pay_frequency, period_start);
 
+CREATE TABLE IF NOT EXISTS public.payroll_external_hours_seen (
+  company_id UUID NOT NULL REFERENCES public.companies(id) ON DELETE CASCADE,
+  source TEXT NOT NULL CHECK (source = 'fibreflow'),
+  external_lock_id TEXT NOT NULL CHECK (external_lock_id ~ '^[A-Za-z0-9:._-]{1,100}$'),
+  version INTEGER NOT NULL CHECK (version >= 1),
+  created_by TEXT,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp(),
+  CONSTRAINT payroll_external_hours_seen_pk PRIMARY KEY (company_id, source, external_lock_id, version)
+);
+
 -- ── Tenancy: 944's policy, verbatim ─────────────────────────────────────────
 
 ALTER TABLE public.payroll_external_employee_links ENABLE ROW LEVEL SECURITY;
@@ -158,13 +171,23 @@ CREATE POLICY tenant_isolation ON public.payroll_external_hours_contributions FO
   USING (company_id = app.current_company_id() AND company_id IN (SELECT auth.user_companies()))
   WITH CHECK (company_id = app.current_company_id() AND company_id IN (SELECT auth.user_companies()));
 
+ALTER TABLE public.payroll_external_hours_seen ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.payroll_external_hours_seen FORCE ROW LEVEL SECURITY;
+DROP POLICY IF EXISTS tenant_isolation ON public.payroll_external_hours_seen;
+CREATE POLICY tenant_isolation ON public.payroll_external_hours_seen FOR ALL TO app_user
+  USING (company_id = app.current_company_id() AND company_id IN (SELECT auth.user_companies()))
+  WITH CHECK (company_id = app.current_company_id() AND company_id IN (SELECT auth.user_companies()));
+
 -- 348's default privileges gave app_user every command: take them back, grant per column. Append-only.
 REVOKE ALL ON public.payroll_external_employee_links FROM app_user;
 REVOKE ALL ON public.payroll_external_hours_pushes FROM app_user;
 REVOKE ALL ON public.payroll_external_hours_workers FROM app_user;
 REVOKE ALL ON public.payroll_external_hours_contributions FROM app_user;
+REVOKE ALL ON public.payroll_external_hours_seen FROM app_user;
 GRANT SELECT ON public.payroll_external_employee_links, public.payroll_external_hours_pushes,
-  public.payroll_external_hours_workers, public.payroll_external_hours_contributions TO app_user;
+  public.payroll_external_hours_workers, public.payroll_external_hours_contributions,
+  public.payroll_external_hours_seen TO app_user;
+GRANT INSERT (company_id, source, external_lock_id, version, created_by) ON public.payroll_external_hours_seen TO app_user;
 GRANT INSERT (company_id, source, external_ref, employee_id, created_by) ON public.payroll_external_employee_links TO app_user;
 GRANT INSERT (id, company_id, source, external_lock_id, version, period_start, period_end, payload_sha256, result, created_by)
   ON public.payroll_external_hours_pushes TO app_user;
@@ -180,6 +203,8 @@ BEGIN
   IF pg_catalog.has_table_privilege('app_user', 'public.payroll_external_hours_contributions', 'UPDATE')
      OR pg_catalog.has_table_privilege('app_user', 'public.payroll_external_hours_contributions', 'DELETE')
      OR pg_catalog.has_table_privilege('app_user', 'public.payroll_external_hours_pushes', 'UPDATE')
+     OR pg_catalog.has_table_privilege('app_user', 'public.payroll_external_hours_seen', 'UPDATE')
+     OR pg_catalog.has_table_privilege('app_user', 'public.payroll_external_hours_seen', 'DELETE')
      OR pg_catalog.has_table_privilege('app_user', 'public.payroll_external_employee_links', 'UPDATE') THEN
     RAISE EXCEPTION '1080: app_user can rewrite an append-only FibreFlow hours table';
   END IF;

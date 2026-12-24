@@ -9,7 +9,8 @@
  * CSRF wrapper, since a Bearer caller would get 403s from one, so a cookie must never reach a write.
  *
  * ANSWERS: 200 with the per-worker result (sent / held + reason), also on a replay of the same lock version.
- * A whole-push refusal is a 4xx with `error.details.code` (and `retryable`), written before any row: 400 INVALID_PAYLOAD /
+ * A whole-push refusal is a 4xx with `error.details.code` (and `retryable`), written before any pay-run row (the version's
+ * arrival is recorded, so an older one is refused from then on): 400 INVALID_PAYLOAD /
  * UNKNOWN_HOUR_TYPE, 403 COMPANY_MISMATCH / TOKEN_REQUIRED, 409 VERSION_CONFLICT / STALE_VERSION / LOCK_OVERLAP / RUN_NOT_DRAFT /
  * RUN_AMBIGUOUS, and 409 RUN_NOT_OPEN, which is retryable. A busy payroll (a lock wait) is 503 BUSY, retryable, and
  * rolls back. Anything else is a 500 that rolls back.
