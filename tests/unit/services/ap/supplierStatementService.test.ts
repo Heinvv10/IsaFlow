@@ -223,8 +223,9 @@ describe('supplier statement — a payment cancelled later counts until its reve
     routeMock();
     await fetchSupplierStatementData(COMPANY, SUPPLIER, '2026-03-31');
     const q = sqlCalls.find((c) => c.sql.includes('FROM supplier_payments'))!;
-    expect(q.sql).toMatch(/rev\.reversal_of_id = je\.id/);
-    expect(q.sql).toContain('sp.gl_journal_entry_id');
+    // The journal's whole chain, so a re-instated journal counts until its last reversal; a batch member's is the batch's.
+    expect(q.sql).toMatch(/r\.reversal_of_id = c\.id AND r\.company_id = \S+::UUID AND r\.status = 'posted'/);
+    expect(q.sql).toContain('je.id = COALESCE(sp.gl_journal_entry_id');
     expect(q.values).toContain(COMPANY);
   });
 

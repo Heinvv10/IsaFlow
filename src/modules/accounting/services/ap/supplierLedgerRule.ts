@@ -7,7 +7,7 @@
  *   - a credit note counts in full when approved or applied: its journal takes the whole note off the account;
  *   - a payment or credit note cancelled later, or a bill deleted later, stays until the date of its journal's reversal,
  *     which is then its own line. So a balance as at an earlier date never changes afterwards. Reversed on or before its
- *     own date, it was never owed or paid and no line is shown.
+ *     own date, it was never owed or paid and no line is shown. The date is the LAST reversal in the journal's chain.
  *
  * A cancelled BILL is not held to the reversal date yet: cancelling clears the bill's journal link.
  */
@@ -59,15 +59,23 @@ const journalOf = (alias: RuleAlias): string => (alias === 'sp'
         WHERE b.id = sp.batch_id AND b.company_id = $1::UUID))`
   : `${alias}.gl_journal_entry_id`);
 
-/** The date the alias's journal was reversed, or NULL. `alias` is one of this module's own literals, never input. */
+/**
+ * SQL for the date a journal finally left the ledger: the last reversal in its chain, or NULL. A journal reversed by
+ * hand and re-instated before its document was voided stands until the void's own reversal. $1 is the company, the
+ * journal must be dated on or before $2; `seed` picks it (`je`) and is this module's own text, never input.
+ */
+const finallyReversedOn = (seed: string): string => `(WITH RECURSIVE chain AS (
+    SELECT je.id, je.entry_date, 0 AS depth FROM gl_journal_entries je
+     WHERE ${seed} AND je.company_id = $1::UUID AND je.status = 'posted' AND je.entry_date <= $2::DATE
+    UNION ALL
+    SELECT r.id, r.entry_date, c.depth + 1 FROM chain c
+      JOIN gl_journal_entries r ON r.reversal_of_id = c.id AND r.company_id = $1::UUID AND r.status = 'posted'
+     WHERE c.depth < 64)
+  SELECT MAX(entry_date) FILTER (WHERE depth > 0) FROM chain)`;
+
+/** The date the alias's journal finally left the ledger, or NULL. `alias` is one of this module's own literals. */
 export function reversedOnExpr(alias: RuleAlias, companyId: string, asAt: string) {
-  return sql.unsafe(
-    `(SELECT to_char(MIN(rev.entry_date), 'YYYY-MM-DD') FROM gl_journal_entries je
-        JOIN gl_journal_entries rev ON rev.reversal_of_id = je.id AND rev.company_id = je.company_id AND rev.status = 'posted'
-       WHERE je.id = ${journalOf(alias)} AND je.company_id = $1::UUID AND je.status = 'posted'
-         AND je.entry_date <= $2::DATE)`,
-    [companyId, asAt],
-  );
+  return sql.unsafe(`to_char(${finallyReversedOn(`je.id = ${journalOf(alias)}`)}, 'YYYY-MM-DD')`, [companyId, asAt]);
 }
 
 /**
@@ -76,10 +84,7 @@ export function reversedOnExpr(alias: RuleAlias, companyId: string, asAt: string
  */
 export function stoodCancelledExpr(alias: 'sp' | 'cn', companyId: string, asAt: string) {
   return sql.unsafe(
-    `(${alias}.status = 'cancelled' AND EXISTS (SELECT 1 FROM gl_journal_entries je
-        JOIN gl_journal_entries rev ON rev.reversal_of_id = je.id AND rev.company_id = je.company_id AND rev.status = 'posted'
-       WHERE je.id = ${journalOf(alias)} AND je.company_id = $1::UUID AND je.status = 'posted'
-         AND je.entry_date <= $2::DATE AND rev.entry_date > $2::DATE))`,
+    `(${alias}.status = 'cancelled' AND ${finallyReversedOn(`je.id = ${journalOf(alias)}`)} > $2::DATE)`,
     [companyId, asAt],
   );
 }
