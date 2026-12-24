@@ -7,7 +7,9 @@
  *   - a credit note counts in full when approved or applied: its journal takes the whole note off the account;
  *   - and each of these, or one cancelled or deleted since, counts on a date only while its journal STANDS: an odd number
  *     of entries in the chain dated on or before it. Every change is its own line, so a balance as at an earlier date
- *     does not move when a journal is reversed later. One with no journal counts by its status.
+ *     does not move when a journal is reversed later. One with no journal counts by its status;
+ *   - a CANCELLED payment or note counts only if its journal was reversed at some time: one cancelled with its journal
+ *     never reversed stays off, and party_ledger_check names it.
  *
  * A cancelled BILL is not held to its journal yet: cancelling clears the bill's journal link.
  */
@@ -60,7 +62,7 @@ const journalOf = (alias: RuleAlias): string => (alias === 'sp'
         WHERE b.id = sp.batch_id AND b.company_id = $1::UUID))`
   : `${alias}.gl_journal_entry_id`);
 
-/** The reversal dates of the alias's journal up to `asAt` (journalReversalDatesSql). `alias` is a literal of ours. */
+/** The reversal dates of the alias's journal (journalReversalDatesSql). `alias` is a literal of ours. */
 export function reversalDatesExpr(alias: RuleAlias, companyId: string, asAt: string) {
   return sql.unsafe(journalReversalDatesSql(journalOf(alias)), [companyId, asAt]);
 }
@@ -72,16 +74,17 @@ export function reversalDatesExpr(alias: RuleAlias, companyId: string, asAt: str
 export function onAccountExpr(alias: 'sp' | 'cn', companyId: string, asAt: string) {
   const live = (alias === 'sp' ? PROCESSED : LIVE_NOTE).map((status) => `'${status}'`).join(', ');
   return sql.unsafe(
-    `(${alias}.status IN (${live}, 'cancelled') AND (SELECT COALESCE(cardinality(c.dates) % 2 = 0, ${alias}.status <> 'cancelled')
+    `(${alias}.status IN (${live}, 'cancelled') AND (SELECT CASE WHEN c.dates IS NULL THEN ${alias}.status <> 'cancelled'
+        ELSE (${alias}.status <> 'cancelled' OR cardinality(c.dates) > 0)
+             AND (SELECT COUNT(*) FROM unnest(c.dates) AS r(day) WHERE r.day::date <= $2::date) % 2 = 0 END
         FROM (SELECT ${journalReversalDatesSql(journalOf(alias))} AS dates) c))`,
     [companyId, asAt],
   );
 }
 
-/** The dates the document starts and stops counting. `reversals` null = no posted journal. */
-function changesOf(date: string, reversals: string[] | null, voided: boolean): string[] {
-  if (voided && reversals === null) return [];
-  const dates = reversals ?? [];
+/** The dates, up to `asAt`, on which a document dated `date` starts and stops counting. */
+function changesOf(date: string, reversals: readonly string[], asAt: string): string[] {
+  const dates = reversals.filter((d) => d <= asAt);
   const changes: string[] = [];
   for (const day of [date, ...[...new Set(dates)].filter((d) => d > date).sort()]) {
     const stands = dates.filter((d) => d <= day).length % 2 === 0;
@@ -91,14 +94,18 @@ function changesOf(date: string, reversals: string[] | null, voided: boolean): s
 }
 
 /** `live` and `voided` are both false for a document its status keeps off the account (a draft, an approved payment). */
-function document(kind: SupplierDocumentKind, r: DbRow, totalCents: number, effectCents: number, live: boolean, voided: boolean): SupplierDocument {
+function document(kind: SupplierDocumentKind, r: DbRow, totalCents: number, effectCents: number, live: boolean, voided: boolean, asAt: string): SupplierDocument {
   const date = String(r.date);
+  // Null = no posted journal. A cancelled or deleted document needs one to have been on the account at all, and a
+  // cancelled payment or note also a reversal of it.
+  const reversals = (r.reversals as string[] | null) ?? null;
+  const stood = voided && reversals !== null && (kind === 'invoice' || reversals.length > 0);
   return {
     kind, id: String(r.id), supplierId: String(r.supplier_id), date,
     number: String(r.number ?? ''), reference: String(r.reference ?? r.number ?? ''), description: String(r.description ?? ''),
     status: String(r.status ?? ''), isRefund: r.payment_method === 'refund', totalCents, effectCents,
     createdAt: (r.created_at as Date | string | null) ?? null, voided,
-    changes: live || voided ? changesOf(date, (r.reversals as string[] | null) ?? null, voided) : [],
+    changes: live || stood ? changesOf(date, reversals ?? [], asAt) : [],
   };
 }
 
@@ -133,17 +140,17 @@ export async function fetchSupplierDocuments(companyId: string, asAt: string, su
     const inPopulation = documentInPopulation(r.status as string | null);
     const deleted = r.deleted === true;
     const total = cents(r.total_amount);
-    const bill = document('invoice', r, total, total, inPopulation && !deleted, inPopulation && deleted);
+    const bill = document('invoice', r, total, total, inPopulation && !deleted, inPopulation && deleted, asAt);
     // A deleted bill that was never on the account is not on the statement at all.
     if (!deleted || bill.changes.length > 0) documents.push(bill);
   }
   for (const r of payments!) {
     const total = cents(r.total_amount);
-    documents.push(document('payment', r, total, -total, PROCESSED.includes(String(r.status)), r.status === 'cancelled'));
+    documents.push(document('payment', r, total, -total, PROCESSED.includes(String(r.status)), r.status === 'cancelled', asAt));
   }
   for (const r of notes!) {
     const total = cents(r.total_amount);
-    documents.push(document('credit_note', r, total, -total, LIVE_NOTE.includes(String(r.status)), r.status === 'cancelled'));
+    documents.push(document('credit_note', r, total, -total, LIVE_NOTE.includes(String(r.status)), r.status === 'cancelled', asAt));
   }
   return documents;
 }

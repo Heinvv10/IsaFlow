@@ -31,9 +31,10 @@ export async function countSupplierStatementLines(companyId: string, supplierId:
            AND cn.credit_date <= ${asAt}::DATE
       ) d
      CROSS JOIN LATERAL (
-       SELECT CASE WHEN NOT d.in_ledger OR (d.voided AND d.reversals IS NULL) THEN 0 ELSE
+       SELECT CASE WHEN NOT d.in_ledger OR (d.voided AND (d.reversals IS NULL
+                    OR (NOT d.deleted AND cardinality(d.reversals) = 0))) THEN 0 ELSE
               ((SELECT COUNT(*) FROM unnest(d.reversals) AS r(day) WHERE r.day <= d.date) % 2 = 0)::INT
-              + (SELECT COUNT(*) FROM (SELECT 1 FROM unnest(d.reversals) AS r(day) WHERE r.day > d.date
+              + (SELECT COUNT(*) FROM (SELECT 1 FROM unnest(d.reversals) AS r(day) WHERE r.day > d.date AND r.day <= ${asAt}::TEXT
                                        GROUP BY r.day HAVING COUNT(*) % 2 = 1) flips) END AS changes
      ) c
   `) as { lines: number }[];
