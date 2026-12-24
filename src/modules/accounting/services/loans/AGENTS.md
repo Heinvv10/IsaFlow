@@ -27,7 +27,7 @@ All numeric IO is `number` (2dp at output); internally the engine uses `decimal.
 
 ## Key tables
 - `loans` — master. GL mappings: `gl_account_id` (long-term liab) + `interest_expense_account_id` + `interest_payable_account_id` + `bank_account_id` + `current_portion_account_id` (mig 391). `origination_fee` + `origination_fee_vat_type` (mig 394). Seed data may leave these NULL — the period-close service will skip those loans with `{reason: 'missing GL accounts'}`.
-- `loan_rate_curves`, `loan_rate_points` — system curves have `company_id IS NULL` (mig 393).
+- `loan_rate_curves`, `loan_rate_points` — system curves have `company_id IS NULL` (mig 393). Under RLS a request reads a system curve's points but cannot write them (mig 1069).
 - `loan_events` — append-only log: LUMP / SKIP / RESTRUCTURE / WRITEOFF.
 - `loan_schedule_runs` + `loan_schedule_rows` — cached by `inputs_hash`.
 - `loan_gl_postings` — every posted journal line references `journal_entry_id`.
