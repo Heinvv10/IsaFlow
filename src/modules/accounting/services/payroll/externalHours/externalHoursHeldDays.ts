@@ -14,8 +14,11 @@ import { EXTERNAL_HOURS_SOURCE, type ContributionKind } from './externalHoursTyp
 
 export interface HeldDayRef { lockId: string; employeeId: string; workDate: string; hourType: string }
 
-/** `hundredths`: of an hour, over every held line of this date and type. */
-export interface MonthEndDay extends HeldDayRef { workerName: string; kind: ContributionKind; hundredths: number }
+/** `version`: the lock's latest. `hundredths`: of an hour, over every held line of this date and type. */
+export interface MonthEndDay extends HeldDayRef { version: number; workerName: string; kind: ContributionKind; hundredths: number }
+
+/** A day as the banner showed it when the button was pressed: acted on only while the latest push still says the same. */
+export interface SeenDay extends HeldDayRef { version: number; hours: number }
 
 export interface DayState {
   /** Hundredths of an hour added to a run, or null. */
@@ -53,21 +56,21 @@ export async function dayStates(companyId: string): Promise<Map<string, DayState
 export async function monthEndDays(companyId: string): Promise<MonthEndDay[]> {
   const rows = (await sql`
     WITH latest AS (
-      SELECT DISTINCT ON (external_lock_id) id, external_lock_id FROM payroll_external_hours_pushes
+      SELECT DISTINCT ON (external_lock_id) id, external_lock_id, version FROM payroll_external_hours_pushes
        WHERE company_id = ${companyId}::uuid AND source = ${EXTERNAL_HOURS_SOURCE}
        ORDER BY external_lock_id, version DESC
     )
-    SELECT l.external_lock_id, w.employee_id::text AS employee_id, w.worker_name, line->>'workDate' AS work_date,
+    SELECT l.external_lock_id, l.version, w.employee_id::text AS employee_id, w.worker_name, line->>'workDate' AS work_date,
            line->>'hourType' AS hour_type, line->>'kind' AS kind, round(sum((line->>'hours')::numeric) * 100)::int AS hundredths
       FROM latest l
       JOIN payroll_external_hours_workers w ON w.push_id = l.id AND w.company_id = ${companyId}::uuid
      CROSS JOIN LATERAL jsonb_array_elements(w.held_lines) AS line
      WHERE w.employee_id IS NOT NULL AND line->>'monthEnd' = 'true'
-     GROUP BY 1, 2, 3, 4, 5, 6
-     ORDER BY 3, 4, 5
+     GROUP BY 1, 2, 3, 4, 5, 6, 7
+     ORDER BY 4, 5, 6
   `) as DbRow[];
   return rows.map((r) => ({
-    lockId: String(r.external_lock_id), employeeId: String(r.employee_id), workerName: String(r.worker_name),
+    lockId: String(r.external_lock_id), version: Number(r.version), employeeId: String(r.employee_id), workerName: String(r.worker_name),
     workDate: String(r.work_date), hourType: String(r.hour_type), kind: r.kind as ContributionKind, hundredths: Number(r.hundredths),
   }));
 }

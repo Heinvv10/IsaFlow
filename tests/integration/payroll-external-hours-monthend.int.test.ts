@@ -24,8 +24,10 @@ type Banner = {
 };
 const bannerOf = async (run: string) => (await held(run)).body.data as unknown as Banner;
 const daysOn = async (run: string) => (await bannerOf(run)).held.flatMap((w) => w.lines.filter((l) => l.monthEnd).map((l) => [l.workDate, l.hours]));
-const act = (run: string, workDate: string, action: 'add' | 'dismiss' | 'restore', lockId: string, reason?: string) => h.fx.call(runHeld as Route, 'POST',
-  `/api/payroll/runs/${run}/external-hours`, run, { body: { day: { lockId, employeeId: state.employee, workDate, hourType: 'overtime', action, reason } } });
+type Shown = { version: number; hours: number; reason?: string };
+/** A button as the banner sends it: with the version and hours it showed. */
+const act = (run: string, workDate: string, action: 'add' | 'dismiss' | 'restore', lockId: string, shown: Shown) => h.fx.call(runHeld as Route, 'POST',
+  `/api/payroll/runs/${run}/external-hours`, run, { body: { day: { lockId, employeeId: state.employee, workDate, hourType: 'overtime', action, ...shown } } });
 const said = (res: Awaited<ReturnType<typeof act>>) => [res.statusCode, String((res.body as { error?: { message?: string } }).error?.message ?? '')] as const;
 const overtimeOn = async (from: string) => (await pool.query(
   `SELECT quantity::float8 AS q FROM payroll_employee_components WHERE employee_id = $1 AND rate_multiplier = 1.5 AND effective_from = $2`,
@@ -58,6 +60,8 @@ describe.each([
   const firstMonth = `${period.start.slice(0, 7)}-01`;
   const secondMonth = `${period.end.slice(0, 7)}-01`;
   const push = (version: number, hours = 1) => post(body([line(before, 'overtime', 2), line(after, 'overtime', hours)], version, lock, period));
+  const press = (run: string, date: string, action: 'add' | 'dismiss' | 'restore', shown: Partial<Shown> = {}) =>
+    act(run, date, action, lock, { version: 1, hours: date === after ? 1 : 2, ...shown });
   const hand = (run: string, quantity: number, expectedQuantity: number | null) =>
     h.fx.put(run, { employeeId: state.employee, units: { kind: 'overtime', multiplier: 1.5, quantity, ratePerKm: null, expectedQuantity } });
   /** The second month has no run yet at the first push: its day is held, and stands on the run once it is opened. */
@@ -82,11 +86,11 @@ describe.each([
     expect(await overtimeOn(firstMonth)).toEqual([2]);
     expect(await daysOn(second)).toEqual([[after, 1]]);
 
-    expect((await act(second, after, 'add', lock)).statusCode).toBe(200);
+    expect((await press(second, after, 'add')).statusCode).toBe(200);
     expect(await overtimeOn(secondMonth)).toEqual([1]);
     expect(await daysOn(second)).toEqual([]);
     expect(await daysOn(first)).toEqual([]);
-    expect(said(await act(second, after, 'add', lock))).toEqual([409, expect.stringContaining('already added')]);
+    expect(said(await press(second, after, 'add'))).toEqual([409, expect.stringContaining('already added')]);
 
     ok(await push(2));
     expect(await overtimeOn(secondMonth)).toEqual([1]);
@@ -99,7 +103,7 @@ describe.each([
 
   it('adds once with two clicks at the same moment, and the database refuses a second row by itself', async () => {
     const { second } = await heldForSecond();
-    const both = await Promise.all([act(second, after, 'add', lock), act(second, after, 'add', lock)]);
+    const both = await Promise.all([press(second, after, 'add'), press(second, after, 'add')]);
     expect(both.map((r) => r.statusCode).sort()).toEqual([200, 409]);
     expect(await overtimeOn(secondMonth)).toEqual([1]);
     await expect(pool.query(
@@ -113,22 +117,37 @@ describe.each([
   it('refuses a cell changed by hand, with both figures, and writes nothing', async () => {
     const { second } = await heldForSecond();
     expect((await hand(second, 5, null)).statusCode).toBe(200);
-    expect(said(await act(second, after, 'add', lock))).toEqual([409, expect.stringContaining('It shows 5.00, and FibreFlow has 0.00 there')]);
+    expect(said(await press(second, after, 'add'))).toEqual([409, expect.stringContaining('It shows 5.00, and FibreFlow has 0.00 there')]);
     expect(await overtimeOn(secondMonth)).toEqual([5]);
     expect(await daysOn(second)).toEqual([[after, 1]]);
     expect(await audits()).toEqual([]);
   });
 
+  it('refuses a button pressed on a banner FibreFlow has since replaced, and writes nothing', async () => {
+    const { second } = await heldForSecond();
+    ok(await push(2, 3));
+    for (const action of ['add', 'dismiss'] as const) {
+      expect(said(await press(second, after, action, { reason: 'late' }))).toEqual([409, expect.stringContaining('reload the run')]);
+    }
+    // The newer version is refused with the old hours, and the old version with the new ones.
+    expect(said(await press(second, after, 'add', { version: 2 }))[0]).toBe(409);
+    expect(said(await press(second, after, 'add', { hours: 3 }))[0]).toBe(409);
+    expect(await overtimeOn(secondMonth)).toEqual([]);
+    expect(await audits()).toEqual([]);
+    expect((await press(second, after, 'add', { version: 2, hours: 3 })).statusCode).toBe(200);
+    expect(await overtimeOn(secondMonth)).toEqual([3]);
+  });
+
   it('dismisses with a reason, undone while the run is open, not after it is approved', async () => {
     const { second } = await heldForSecond();
-    expect(said(await act(second, after, 'dismiss', lock, '  '))[0]).toBe(400);
-    expect((await act(second, after, 'dismiss', lock, 'paid in cash')).statusCode).toBe(200);
+    expect(said(await press(second, after, 'dismiss', { reason: '  ' }))[0]).toBe(400);
+    expect((await press(second, after, 'dismiss', { reason: 'paid in cash' })).statusCode).toBe(200);
     expect(await daysOn(second)).toEqual([]);
     expect((await bannerOf(second)).dismissed).toEqual([expect.objectContaining({ workDate: after, hours: 1, reason: 'paid in cash' })]);
-    expect((await act(second, after, 'restore', lock)).statusCode).toBe(200);
+    expect((await press(second, after, 'restore')).statusCode).toBe(200);
     expect(await daysOn(second)).toEqual([[after, 1]]);
     expect((await audits()).map((a) => a.action)).toEqual(['update', 'update']);
-    expect((await act(second, after, 'dismiss', lock, 'paid in cash')).statusCode).toBe(200);
+    expect((await press(second, after, 'dismiss', { reason: 'paid in cash' })).statusCode).toBe(200);
     // Other hours for that date bring it back.
     ok(await push(2, 3));
     expect(await daysOn(second)).toEqual([[after, 3]]);
@@ -140,16 +159,16 @@ describe.each([
     expect(warned).toHaveLength(1);
     expect(warned[0]!.detail).toContain('Wanda Test');
     expect((await approve(second)).statusCode).toBe(200);
-    expect(said(await act(second, after, 'add', lock))[0]).toBe(409);
-    expect(said(await act(second, after, 'dismiss', lock, 'late'))[0]).toBe(409);
+    expect(said(await press(second, after, 'add'))[0]).toBe(409);
+    expect(said(await press(second, after, 'dismiss', { reason: 'late' }))[0]).toBe(409);
     expect(await overtimeOn(secondMonth)).toEqual([]);
   });
 
   it('adds a day of the approved month to the open one', async () => {
     const { first, second } = await heldFromApproved();
     expect(await daysOn(second)).toEqual([[before, 2]]);
-    expect(said(await act(first, before, 'add', lock))[0]).toBe(409);
-    expect((await act(second, before, 'add', lock)).statusCode).toBe(200);
+    expect(said(await press(first, before, 'add'))[0]).toBe(409);
+    expect((await press(second, before, 'add')).statusCode).toBe(200);
     expect(await overtimeOn(secondMonth)).toEqual([3]);
     expect(await daysOn(second)).toEqual([]);
   });
@@ -160,8 +179,8 @@ describe.each([
     expect((await approve(first)).statusCode).toBe(200);
     const second = await calculatedRun(y2!, m2!);
     ok(await push(1));
-    expect(said(await act(second, before, 'add', lock))).toEqual([409, expect.stringContaining('already pays 2.00 of overtime at 1.5x')]);
+    expect(said(await press(second, before, 'add'))).toEqual([409, expect.stringContaining('already pays 2.00 of overtime at 1.5x')]);
     expect(await overtimeOn(secondMonth)).toEqual([1]);
-    expect((await act(second, before, 'dismiss', lock, 'typed on the old run')).statusCode).toBe(200);
+    expect((await press(second, before, 'dismiss', { reason: 'typed on the old run' })).statusCode).toBe(200);
   });
 });

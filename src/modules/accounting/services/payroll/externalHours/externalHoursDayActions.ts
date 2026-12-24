@@ -1,7 +1,8 @@
 /**
  * Payroll's two buttons on a day held at a month end (#1662, B4): "Add to this run" writes exactly that day through the writer
  * a FibreFlow push uses (writeCell), and records it as FibreFlow's on that cell; "Dismiss" takes it off the list with a
- * reason, undone on the same run while it is open. Each leaves an audit row. Every refusal comes before the first write or
+ * reason, undone on the same run while it is open. Each acts only on the version and hours the banner showed, checked under
+ * the company lock a push also takes, and leaves an audit row. Every refusal comes before the first write or
  * rolls the savepoint back (a 4xx commits).
  */
 import { sql, withSavepoint } from '@/lib/neon';
@@ -21,7 +22,7 @@ import type { RunPeriod } from '../payrollRunPeriodInputsRead';
 import { payrollRunReadDate } from '../payrollRunReadDate';
 import { unitRows } from '../payrollRunUnitsRead';
 import { writeCell } from './externalHoursApply';
-import { dayKey, dayStates, monthEndDays, type HeldDayRef, type MonthEndDay } from './externalHoursHeldDays';
+import { dayKey, dayStates, monthEndDays, type MonthEndDay, type SeenDay } from './externalHoursHeldDays';
 import { hasNumberRun } from './externalHoursIdentity';
 import { monthName } from './externalHoursMonthEnd';
 import { notOnRunReason, OPEN_STATUSES, regularRuns, type RunSlot } from './externalHoursRuns';
@@ -48,9 +49,13 @@ async function openMonthlyRun(companyId: string, runId: string): Promise<RunSlot
   };
 }
 
-async function heldDay(companyId: string, ref: HeldDayRef, run: RunSlot): Promise<MonthEndDay> {
-  const day = (await monthEndDays(companyId)).find((d) => dayKey(d) === dayKey(ref));
+/** Call only after openMonthlyRun: its company lock keeps a push from changing the day between this read and the write. */
+async function heldDay(companyId: string, seen: SeenDay, run: RunSlot): Promise<MonthEndDay> {
+  const day = (await monthEndDays(companyId)).find((d) => dayKey(d) === dayKey(seen));
   if (!day) throw refuse('That day is no longer held: reload the run.');
+  if (day.version !== seen.version || day.hundredths !== Math.round(seen.hours * 100)) {
+    throw refuse('FibreFlow sent this week again after the page was loaded: reload the run and check the day.');
+  }
   if (day.workDate > run.periodEnd) throw refuse('That day is after this run\'s pay period: deal with it on its own month\'s run.');
   return day;
 }
@@ -101,7 +106,7 @@ async function audit(companyId: string, actor: ComponentChangeActor, day: MonthE
   });
 }
 
-export async function addHeldDay(companyId: string, runId: string, ref: HeldDayRef, actor: ComponentChangeActor): Promise<void> {
+export async function addHeldDay(companyId: string, runId: string, ref: SeenDay, actor: ComponentChangeActor): Promise<void> {
   const run = await openMonthlyRun(companyId, runId);
   const day = await heldDay(companyId, ref, run);
   const state = (await dayStates(companyId)).get(dayKey(ref));
@@ -163,7 +168,7 @@ async function recordDismissal(
   `;
 }
 
-export async function dismissHeldDay(companyId: string, runId: string, ref: HeldDayRef, reason: string, actor: ComponentChangeActor): Promise<void> {
+export async function dismissHeldDay(companyId: string, runId: string, ref: SeenDay, reason: string, actor: ComponentChangeActor): Promise<void> {
   const why = reason.trim();
   if (why.length === 0 || why.length > 300) throw refuse('Say why this day is dismissed, in up to 300 characters.', 400);
   if (hasNumberRun(why)) throw refuse('Leave ID and passport numbers out of the reason.', 400);
@@ -177,7 +182,7 @@ export async function dismissHeldDay(companyId: string, runId: string, ref: Held
 }
 
 /** Undo the dismissals made on this run, while it is open. */
-export async function restoreHeldDay(companyId: string, runId: string, ref: HeldDayRef, actor: ComponentChangeActor): Promise<void> {
+export async function restoreHeldDay(companyId: string, runId: string, ref: SeenDay, actor: ComponentChangeActor): Promise<void> {
   const run = await openMonthlyRun(companyId, runId);
   const day = await heldDay(companyId, ref, run);
   const here = [...((await dayStates(companyId)).get(dayKey(ref))?.dismissed ?? [])].filter(([, d]) => d.runId === runId);

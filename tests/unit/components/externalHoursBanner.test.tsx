@@ -152,7 +152,7 @@ describe('a day held at a month end', () => {
   const day = { workDate: '2027-01-02', hourType: 'overtime', hours: 2, reason: 'No monthly pay run for January 2027 is open yet.', monthEnd: true };
   const held = { ...worker('ff-3', 'Lerato N', 'E020', ''), employeeId: 'e-9', reason: null, lines: [day] };
   const who = 'Lerato N, 02 Jan 2027';
-  const ref = { lockId: held.lockId, employeeId: 'e-9', workDate: '2027-01-02', hourType: 'overtime' };
+  const ref = { lockId: held.lockId, version: 2, employeeId: 'e-9', workDate: '2027-01-02', hourType: 'overtime', hours: 2 };
   const sent = () => { const [url, init] = fetchMock.mock.calls[1]!; return [url, init.method, JSON.parse(init.body as string)]; };
   const once = (first: unknown) => fetchMock.mockResolvedValueOnce(json(first)).mockResolvedValueOnce(json({ done: true })).mockResolvedValue(json({ held: [] }));
 
@@ -180,7 +180,7 @@ describe('a day held at a month end', () => {
   });
 
   it('lists a dismissed day with its reason and undoes it', async () => {
-    once({ held: [], dismissed: [{ ...ref, workerName: 'Lerato N', hours: 2, reason: 'paid in cash' }] });
+    once({ held: [], dismissed: [{ ...ref, workerName: 'Lerato N', reason: 'paid in cash' }] });
     render(<ExternalHoursBanner runId="r1" />);
     expect(await screen.findByText(/Dismissed: Lerato N, 02 Jan 2027, 2\.00 hours of overtime\. paid in cash/)).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: `Undo dismissal: ${who}` }));

@@ -32,7 +32,7 @@ export interface HeldWorker {
   link: 'missing' | 'relinked' | null;
 }
 
-export interface DismissedDay extends HeldDayRef { workerName: string; hours: number; reason: string }
+export interface DismissedDay extends HeldDayRef { version: number; workerName: string; hours: number; reason: string }
 
 export interface RunHeldHours {
   held: HeldWorker[];
@@ -65,7 +65,7 @@ async function dismissedOn(companyId: string, runId: string, states: ReadonlyMap
   return (await monthEndDays(companyId)).flatMap((d) => {
     const found = states.get(dayKey(d))?.dismissed.get(d.hundredths);
     return found?.runId !== runId ? [] : [{
-      lockId: d.lockId, employeeId: d.employeeId, workerName: d.workerName, workDate: d.workDate, hourType: d.hourType,
+      lockId: d.lockId, version: d.version, employeeId: d.employeeId, workerName: d.workerName, workDate: d.workDate, hourType: d.hourType,
       hours: d.hundredths / 100, reason: found.reason,
     }];
   });

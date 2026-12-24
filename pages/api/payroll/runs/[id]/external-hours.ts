@@ -6,8 +6,9 @@
  * POST { workerRef, employeeNumber, confirmed?, reason? } — link again a held FibreFlow worker whose stored link is gone
  * (externalHoursRelink). `linked: false` asks for the confirmation and reason: no ID or passport number could be compared.
  *
- * POST { day: { lockId, employeeId, workDate, hourType, action: 'add' | 'dismiss' | 'restore', reason? } } — a day held at a
- * month end (externalHoursDayActions): 'add' writes it on this run, 'dismiss' needs a reason, 'restore' undoes a dismissal.
+ * POST { day: { lockId, version, employeeId, workDate, hourType, hours, action: 'add' | 'dismiss' | 'restore', reason? } } — a
+ * day held at a month end, as the banner showed it (externalHoursDayActions): 'add' writes it on this run, 'dismiss' needs a
+ * reason, 'restore' undoes a dismissal. 409 when FibreFlow has sent the week again since.
  */
 import type { NextApiResponse } from 'next';
 import { withErrorHandler } from '@/lib/api-error-handler';
@@ -19,18 +20,19 @@ import { withPayrollModule } from '@/lib/auth/withPayrollModule';
 import { withPayrollDetailAccess } from '@/lib/auth/withPayrollDetailAccess';
 import { heldWorkersForRun } from '@/modules/accounting/services/payroll/externalHours/externalHoursHeld';
 import { addHeldDay, dismissHeldDay, restoreHeldDay } from '@/modules/accounting/services/payroll/externalHours/externalHoursDayActions';
-import type { HeldDayRef } from '@/modules/accounting/services/payroll/externalHours/externalHoursHeldDays';
+import type { SeenDay } from '@/modules/accounting/services/payroll/externalHours/externalHoursHeldDays';
 import { ExternalLinkRefused, linkAgain } from '@/modules/accounting/services/payroll/externalHours/externalHoursRelink';
 import { PayrollRunInputRefusedError } from '@/modules/accounting/services/payroll/payrollRunInputRefused';
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
-type DayAction = HeldDayRef & { action: 'add' | 'dismiss' | 'restore'; reason?: string };
+type DayAction = SeenDay & { action: 'add' | 'dismiss' | 'restore'; reason?: string };
 
 function isDayAction(v: unknown): v is DayAction {
   if (typeof v !== 'object' || v === null) return false;
   const r = v as Record<string, unknown>;
   return typeof r.lockId === 'string' && /^[A-Za-z0-9:._-]{1,100}$/.test(r.lockId) && typeof r.employeeId === 'string' && UUID_RE.test(r.employeeId)
+    && Number.isInteger(r.version) && (r.version as number) >= 1 && typeof r.hours === 'number' && Number.isFinite(r.hours) && r.hours > 0
     && typeof r.workDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(r.workDate) && typeof r.hourType === 'string' && /^[a-z_]{1,30}$/.test(r.hourType)
     && (r.action === 'add' || r.action === 'dismiss' || r.action === 'restore') && (r.reason === undefined || typeof r.reason === 'string');
 }
@@ -46,9 +48,10 @@ async function handler(req: AuthenticatedNextApiRequest, res: NextApiResponse): 
 
   const { day } = (req.body ?? {}) as Record<string, unknown>;
   if (day !== undefined) {
-    if (!isDayAction(day)) return apiResponse.badRequest(res, 'day needs lockId, employeeId, workDate, hourType and action (add, dismiss or restore)');
+    if (!isDayAction(day)) return apiResponse.badRequest(res, 'day needs lockId, version, employeeId, workDate, hourType, hours and action (add, dismiss or restore)');
     const actor = { userId: req.user.id, userEmail: req.user.email, channel: 'rest' } as const;
-    const ref = { lockId: day.lockId, employeeId: day.employeeId, workDate: day.workDate, hourType: day.hourType };
+    const { lockId, version, employeeId, workDate, hourType, hours: shown } = day;
+    const ref = { lockId, version, employeeId, workDate, hourType, hours: shown };
     try {
       if (day.action === 'add') await addHeldDay(companyId, id, ref, actor);
       else if (day.action === 'dismiss') await dismissHeldDay(companyId, id, ref, day.reason ?? '', actor);

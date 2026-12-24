@@ -30,7 +30,10 @@ interface HeldWorker {
   link?: 'missing' | 'relinked' | null;
 }
 
-interface DismissedDay { lockId: string; employeeId: string; workerName: string; workDate: string; hourType: string; hours: number; reason: string }
+/** A held day as shown: what a button sends, so the server refuses it if FibreFlow has sent the week again since. */
+interface ShownDay { lockId: string; version: number; employeeId: string | null; workDate: string; hourType: string; hours: number }
+
+interface DismissedDay extends ShownDay { workerName: string; reason: string }
 
 interface FullTimeAssumed { workerRef: string; workerName: string; payrollCode: string | null; employeeId: string | null; lines: number }
 
@@ -74,13 +77,13 @@ export function ExternalHoursBanner({ runId, onMarks, onAdded }: { runId: string
   }, [runId, onMarks]);
   useEffect(() => { void load(); }, [load]);
 
-  const act = async (day: { lockId: string; employeeId: string | null; workDate: string; hourType: string }, action: DayAction, reason?: string) => {
+  const act = async (day: ShownDay, action: DayAction, reason?: string) => {
     setBusy(true);
     try {
-      const { lockId, employeeId, workDate, hourType } = day;
+      const { lockId, version, employeeId, workDate, hourType, hours } = day;
       await apiJson(`/api/payroll/runs/${runId}/external-hours`, {
         method: 'POST',
-        body: JSON.stringify({ day: { lockId, employeeId, workDate, hourType, action, ...(reason ? { reason } : {}) } }),
+        body: JSON.stringify({ day: { lockId, version, employeeId, workDate, hourType, hours, action, ...(reason ? { reason } : {}) } }),
       }, 'Could not record that');
       await load();
       if (action === 'add') onAdded?.();
@@ -161,7 +164,7 @@ export function ExternalHoursBanner({ runId, onMarks, onAdded }: { runId: string
                 {formatDisplayDate(l.workDate)}: {l.hours.toFixed(2)} hours of {TYPE_LABEL[l.hourType] ?? l.hourType}. {l.reason}
                 {l.monthEnd && (
                   <ExternalHoursDayButtons label={`${w.workerName}, ${formatDisplayDate(l.workDate)}`} addedHours={l.addedHours} busy={busy}
-                    onAct={(action, reason) => void act({ ...w, workDate: l.workDate, hourType: l.hourType }, action, reason)} />
+                    onAct={(action, reason) => void act({ ...w, workDate: l.workDate, hourType: l.hourType, hours: l.hours }, action, reason)} />
                 )}
                 {l.proposal && (
                   <span className="block text-[var(--ff-text-primary)] tabular-nums">
