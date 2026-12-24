@@ -7,8 +7,9 @@
  */
 import { formatMoney } from '@/lib/money/formatMoney';
 import type { ExtractedLineItem } from '../../types/documentCapture.types';
+import type { VatType } from '../../types/gl.types';
 
-export type ScannedClass = NonNullable<ExtractedLineItem['vatClassification']>;
+export type ScannedClass = Extract<VatType, 'standard' | 'zero_rated' | 'exempt' | 'capital_goods'>;
 
 export interface ScannedLine {
   description: string;
@@ -41,7 +42,7 @@ export function readNote(items: ExtractedLineItem[], adds = false): string {
 
 const cents = (rand: number): number => Math.round(rand * 100);
 const sum = (values: number[]): number => values.reduce((total, v) => total + v, 0);
-const taxed = (c: ScannedClass | null): boolean => c === 'standard' || c === 'capital';
+const taxed = (c: ScannedClass | null): boolean => c === 'standard' || c === 'capital_goods';
 const rounding = (lines: number): number => Math.max(1, Math.ceil(lines / 2));
 const untaxedRead = (items: ExtractedLineItem[]): boolean => items.some((i) => i.vatClassification === 'zero_rated' || i.vatClassification === 'exempt');
 
@@ -72,11 +73,12 @@ function readAmounts(items: ExtractedLineItem[], total: number, net: number): Re
 
 /** Each line's class where it is certain, else null. */
 function classesOf(items: ExtractedLineItem[], read: Read, vat: number, net: number, rate: number): ScannedClass[] | null {
-  const own = items.map((i) => i.vatClassification);
+  // The scan says 'capital'; a bill line stores 'capital_goods'.
+  const own = items.map((i) => (i.vatClassification === 'capital' ? 'capital_goods' : i.vatClassification));
   if (vat === 0) return own.map((c) => (c === 'exempt' ? 'exempt' : 'zero_rated'));
   // The header VAT is the rate on the whole net, and the scan read no line as untaxed: every line carries it.
   if (!untaxedRead(items) && Math.abs(vat - Math.round(net * rate / 100)) <= rounding(items.length)) {
-    return own.map((c) => (c === 'capital' ? 'capital' : 'standard'));
+    return own.map((c) => (c === 'capital_goods' ? 'capital_goods' : 'standard'));
   }
   if (own.some((c) => c === null)) return null;
   const rated = read.amounts.filter((_, i) => taxed(own[i]!));

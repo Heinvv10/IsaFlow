@@ -52,9 +52,9 @@ describe('scannedBillLines', () => {
     expect(out.checkVat).toBe(false);
   });
 
-  it('keeps capital and exempt as the scan gave them', () => {
+  it('keeps capital and exempt as the scan gave them, under the names a bill line stores', () => {
     const out = built([item(1150, 'capital'), item(500, 'exempt')], 1650, 150);
-    expect(figures(out)).toEqual([[1000, 150, 15, 'capital'], [500, 0, 0, 'exempt']]);
+    expect(figures(out)).toEqual([[1000, 150, 15, 'capital_goods'], [500, 0, 0, 'exempt']]);
   });
 
   it.each([

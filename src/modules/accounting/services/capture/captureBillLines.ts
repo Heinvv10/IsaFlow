@@ -103,15 +103,17 @@ export async function planCaptureBillLines(
 
   let lines: CaptureBillLine[];
   if (extractedLineCount > 0) {
+    // A mixed bill's lines carry a null class; the bill rules take "no class" as undefined.
+    const ruled = invoice.items.map((i) => ({ ...i, vatClassification: i.vatClassification ?? undefined }));
     try {
-      assertSupplierInvoiceLines(invoice.items, false);
+      assertSupplierInvoiceLines(ruled, false);
     } catch (err) {
       return { refusal: `Extracted line item refused — ${err instanceof Error ? err.message : String(err)}` };
     }
     // Lines made to add up to the header (scannedBillLines) are written as they are; others follow the rounding rules
     // every bill's lines follow. The header totals stay the document's own: posting books those, and buildExpenseLines
     // allocates them over these lines.
-    const computed = computeSupplierInvoiceTotals(invoice.items, invoice.taxRate, false).items;
+    const computed = computeSupplierInvoiceTotals(ruled, invoice.taxRate, false).items;
     lines = invoice.items.map((i, n) => ({
       description: i.description, quantity: i.quantity, unitPrice: i.unitPrice, taxRate: i.taxRate,
       taxAmount: i.taxAmount ?? computed[n]!.taxAmount, lineTotal: i.lineTotal ?? computed[n]!.lineTotal,
