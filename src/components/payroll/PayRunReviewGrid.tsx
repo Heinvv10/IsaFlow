@@ -19,7 +19,9 @@ import { RunHoursCell } from '@/components/payroll/RunHoursCell';
 import { Select } from '@/components/ui/Select';
 import { PayrollRunLinesTable, type OnExplain, type RunLineAmounts } from '@/components/payroll/PayrollRunLinesTable';
 import { RunUnitCell } from '@/components/payroll/RunUnitCell';
-import { cellKey, hoursKey, unitsKey, type RowSave, type RunInputComponent, type RunInputs } from '@/components/payroll/useRunInputs';
+import { RunHolidayPanel } from '@/components/payroll/RunHolidayPanel';
+import { RunOvertimeSplitCell } from '@/components/payroll/RunOvertimeSplitCell';
+import { cellKey, hoursKey, unitsKey, type RowSave, type RunInputComponent, type RunInputs, type SplitEntry } from '@/components/payroll/useRunInputs';
 import { formatCurrency } from '@/utils/formatters';
 
 interface Props {
@@ -30,7 +32,9 @@ interface Props {
   resets: Record<string, number>;
   commit: (employeeId: string, componentId: string, cents: number) => void;
   commitHours: (employeeId: string, hundredths: number | null) => void;
-  commitUnits: (employeeId: string, kind: 'overtime' | 'travel', multiplier: number | null, hundredths: number | null, rateCents: number | null) => void;
+  commitUnits: (employeeId: string, kind: 'overtime' | 'travel', multiplier: number | null, hundredths: number | null, rateCents: number | null, split?: SplitEntry[]) => void;
+  /** A salaried employee's work on a public holiday (RunHolidayPanel). */
+  commitHoliday: (employeeId: string, date: string, hoursWorked: number | null, ordinaryDay: boolean) => void;
   refuse: (employeeId: string, componentId: string) => void;
   forgetRefused: (componentId: string) => void;
   onPayslip?: (line: RunLineAmounts) => void;
@@ -82,7 +86,7 @@ function ComponentPicker({ column, options, value, onChange }: {
 const hasOvertimeOrCommission = (earnings: RunInputComponent[]) =>
   earnings.some((c) => c.sarsSourceCode === '3606' || c.sarsSourceCode === '3607');
 
-export function PayRunReviewGrid({ runId, lines, inputs, saves, resets, commit, commitHours, commitUnits, refuse, forgetRefused, onPayslip, onExplain }: Props) {
+export function PayRunReviewGrid({ runId, lines, inputs, saves, resets, commit, commitHours, commitUnits, commitHoliday, refuse, forgetRefused, onPayslip, onExplain }: Props) {
   const earnings = inputs.components.filter((c) => c.componentType === 'earning');
   const deductions = inputs.components.filter((c) => c.componentType === 'deduction');
   const [pickedEarning, setEarningId] = useState('');
@@ -143,6 +147,11 @@ export function PayRunReviewGrid({ runId, lines, inputs, saves, resets, commit, 
   };
 
   const runUnits = inputs.units;
+  // Everyone not paid by the hour or day is on a fixed salary, whose 2x is Sunday work only where holiday work has its own
+  // entry: on monthly runs.
+  const salaried = new Set(inputs.employeeIds.filter((id) => !byUnit.some((e) => e.employeeId === id)));
+  const doubleTime = salaried.size === 0 || inputs.holiday?.offered === false ? '2x: Sunday or public holiday (s16, s18)'
+    : salaried.size === inputs.employeeIds.length ? '2x: Sunday (s16)' : '2x: Sunday (salaried); Sunday or public holiday (hourly, daily)';
   const unitCell = (kind: 'overtime' | 'travel') => function UnitCell(l: RunLineAmounts, row: number) {
     const m = kind === 'overtime' ? multiplier : null;
     if (!inputs.employeeIds.includes(l.employeeId)) return <span className="text-[var(--ff-text-tertiary)]">—</span>;
@@ -150,7 +159,16 @@ export function PayRunReviewGrid({ runId, lines, inputs, saves, resets, commit, 
       return <Link href={`/payroll/employees/${l.employeeId}`} className="text-xs text-teal-700 dark:text-teal-300 underline">Edit on the employee page</Link>;
     }
     const held = runUnits.rows.find((r) => r.employeeId === l.employeeId && r.kind === kind && r.multiplier === m);
-    const hourlyRate = runUnits.rates.find((r) => r.employeeId === l.employeeId)?.hourlyRate ?? null;
+    const priced = runUnits.rates.find((r) => r.employeeId === l.employeeId);
+    const hourlyRate = priced?.hourlyRate ?? null;
+    const stretches = kind === 'overtime' ? priced?.stretches : undefined;
+    if (stretches) {
+      return (
+        <RunOvertimeSplitCell key={`split${m}`} id={`run-${runId}-${kind}-${row}`} employeeName={l.employeeName} multiplier={multiplier} stretches={stretches}
+          stored={held?.split ?? null} quantity={held?.quantity ?? null} amount={held?.amount ?? null} resetKey={resets[unitsKey(l.employeeId, kind, m)] ?? 0}
+          onCommit={(total, split) => commitUnits(l.employeeId, kind, m, total, null, split)} onRefuse={() => refuse(l.employeeId, `${kind}${m ?? ''}`)} />
+      );
+    }
     // No rate and nothing stored: one line, as the hours cell's "Set the hourly rate first". A disabled input and its
     // wrapped helper made every salaried row taller and pushed the last rows' Saved status below the fold (z6).
     if (kind === 'overtime' && hourlyRate == null && !held) {
@@ -163,7 +181,7 @@ export function PayRunReviewGrid({ runId, lines, inputs, saves, resets, commit, 
     const label = kind === 'overtime' ? `Overtime hours at ${multiplier}x, ${l.employeeName}` : `Travel km, ${l.employeeName}`;
     return (
       <RunUnitCell key={`${kind}${m ?? ''}`} id={`run-${runId}-${kind}-${row}`} kind={kind} label={label} quantity={held?.quantity ?? null} amount={held?.amount ?? null}
-        hourlyRate={hourlyRate} multiplier={multiplier}
+        hourlyRate={hourlyRate} multiplier={multiplier} note={multiplier === 2 && salaried.has(l.employeeId) ? 'Sunday only' : undefined}
         resetKey={resets[unitsKey(l.employeeId, kind, m)] ?? 0}
         kmThisTaxYear={kind === 'travel' ? runUnits.kmToDate.find((k) => k.employeeId === l.employeeId)?.km ?? null : null}
         onCommit={(h, rate) => commitUnits(l.employeeId, kind, m, h, rate)} onRefuse={() => refuse(l.employeeId, `${kind}${m ?? ''}`)} />
@@ -190,7 +208,7 @@ export function PayRunReviewGrid({ runId, lines, inputs, saves, resets, commit, 
           <div className="w-64">
             <Select label="Overtime rate" labelClassName="mb-1 text-xs font-normal text-[var(--ff-text-secondary)]" value={String(multiplier)}
               onChange={(v) => { if (v) setMultiplier(Number(v)); }}
-              options={[{ value: '1.5', label: '1.5x: overtime (BCEA s10)' }, { value: '2', label: '2x: Sunday or public holiday (s16, s18)' }]} />
+              options={[{ value: '1.5', label: '1.5x: overtime (BCEA s10)' }, { value: '2', label: doubleTime }]} />
           </div>
         )}
         {byUnit.some((e) => !e.componentId) && (
@@ -206,6 +224,9 @@ export function PayRunReviewGrid({ runId, lines, inputs, saves, resets, commit, 
           </p>
         )}
       </div>
+      {(inputs.holiday?.employees.length > 0 || inputs.holiday?.rows.length > 0) && (
+        <RunHolidayPanel holiday={inputs.holiday} names={new Map(lines.map((l) => [l.employeeId, l.employeeName]))} saves={saves} resets={resets} onCommit={commitHoliday} />
+      )}
       <div className="overflow-x-auto" role="region" aria-label="Pay run lines, scrolls sideways" tabIndex={0}>
         <PayrollRunLinesTable lines={lines} edit={{
           hours: byUnit.some((e) => e.componentId) || inputs.hours.duplicates.length > 0 ? { head: hoursHead, cell: hoursCell } : undefined,
