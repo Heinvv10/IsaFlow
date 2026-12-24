@@ -68,8 +68,8 @@ describe('Paystack webhook handlers', () => {
       subscription_charge_id: 'ch-1', mandate_id: null }]);
     await processEvent('charge.failed', { event: 'charge.failed', data: { reference: 'ref-1', metadata: META.charge } });
     expect(h.order).toEqual(['app:payment_request', 'admin:paystack_charge_failed']);
-    // Scoped to the payment request's company: its charge link is app-written (S-07e).
-    expect(h.adminValues).toEqual([['charge.failed', 'ch-1', 'co-1']]);
+    // Scoped to the payment request's company (its charge link is app-written, S-07e) and to the failed reference.
+    expect(h.adminValues).toEqual([['charge.failed', 'ch-1', 'co-1', 'ref-1']]);
   });
 
   it('charge.failed on a flow purchase fails the purchase, and writes no subscription charge', async () => {

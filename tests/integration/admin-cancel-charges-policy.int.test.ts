@@ -12,6 +12,7 @@ import { assertDisposable } from './mfa-impersonation-postgres.helpers';
 import { acquireCronLock, releaseCronLock } from './subscription-cron.lock';
 import { adminCancelFixture, cancelRoute, patchRoute } from './helpers/adminCancelCharges';
 import { log } from '@/lib/logger';
+import { PaystackRefusal } from '@/modules/billing/services/paystackRefusal';
 
 assertDisposable();
 
@@ -165,7 +166,7 @@ describe('races and atomicity', () => {
 
   it.each([['success', 'settled'], ['pending', 'submitted']])(
     'a cancel landing during the Paystack call (answer %s) is not overwritten, and the refund case is logged',
-    async (paystackStatus) => {
+    async (paystackStatus, recordedAs) => {
       const warn = vi.spyOn(log, 'warn');
       chargeAuthorization.mockImplementation(async (a: { metadata: { company_id: string } }) => {
         if (a.metadata.company_id === ids.company) await callRoute(cancelRoute, 'POST', { at_period_end: false });
@@ -184,10 +185,10 @@ describe('races and atomicity', () => {
       // Which of the two due charges the runner reached first is heap order, not ours to assume.
       const debited = (callsFor(ids.company)[0] as [{ metadata: { subscription_charge_id: string } }])[0]
         .metadata.subscription_charge_id;
-      expect((await chargeStatus(debited)).status).toBe('cancelled');
-      expect((await chargeStatus(charges.queued)).status).toBe('cancelled');
-      expect((await chargeStatus(charges.failed)).status).toBe('cancelled');
-      expect(warn.mock.calls.some((c) => String(c[0]).includes('voided mid-flight')
+      // The claimed row may hold money, so the cancel leaves it and the answer is recorded.
+      expect((await chargeStatus(debited)).status).toBe(recordedAs);
+      expect((await chargeStatus(debited === charges.queued ? charges.failed : charges.queued)).status).toBe('cancelled');
+      expect(warn.mock.calls.some((c) => String(c[0]).includes('cancelled mid-flight')
         && (c[1] as { chargeId: string }).chargeId === debited)).toBe(true);
       // No period granted for the debit that slipped through.
       const { rows } = await pool.query('SELECT current_period_end < now() AS stale FROM subscriptions WHERE id=$1', [ids.sub]);
@@ -197,7 +198,7 @@ describe('races and atomicity', () => {
   it('a failed Paystack call after a mid-flight cancel leaves the charge voided, not failed and retryable', async () => {
     chargeAuthorization.mockImplementation(async (a: { metadata: { company_id: string } }) => {
       if (a.metadata.company_id === ids.company) await callRoute(cancelRoute, 'POST', { at_period_end: false });
-      throw new Error('declined');
+      throw new PaystackRefusal('declined', 400);
     });
 
     await runQueuedCharges(new Date());

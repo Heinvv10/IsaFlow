@@ -20,6 +20,7 @@ vi.mock('@/modules/billing/services/paystackClient', () => ({
   verifyTransaction: (...args: unknown[]) => verifyTransaction(...args),
 }));
 
+const { PaystackRefusal } = await import('@/modules/billing/services/paystackRefusal');
 const { generateDueCharges, runQueuedCharges } = await import(
   '@/modules/billing/services/subscriptionBillingService'
 );
@@ -174,7 +175,7 @@ describe('K-033 subscription period advances before Paystack settles', () => {
 
   it('must stop granting the advanced period once every attempt has failed', async () => {
     await generateDueCharges(cronNow);
-    chargeAuthorization.mockRejectedValue(new Error('Paystack declined: insufficient funds'));
+    chargeAuthorization.mockRejectedValue(new PaystackRefusal('Paystack declined: insufficient funds', 400));
 
     // Three cron passes. Between passes the previous attempt is aged past the
     // 24h RETRY_BACKOFF_HOURS window so the next pass re-selects the charge.
@@ -230,7 +231,7 @@ describe('K-033 subscription period advances before Paystack settles', () => {
 
   it('settlement lifts the past_due raised by the earlier failed attempts', async () => {
     await generateDueCharges(cronNow);
-    chargeAuthorization.mockRejectedValue(new Error('declined'));
+    chargeAuthorization.mockRejectedValue(new PaystackRefusal('declined', 400));
     for (let pass = 0; pass < 3; pass++) {
       if (pass > 0) {
         await pool.query(
@@ -254,7 +255,7 @@ describe('K-033 subscription period advances before Paystack settles', () => {
 
   it('leaves another tenant\'s subscription untouched when this one exhausts its attempts', async () => {
     await generateDueCharges(cronNow);
-    chargeAuthorization.mockRejectedValue(new Error('declined'));
+    chargeAuthorization.mockRejectedValue(new PaystackRefusal('declined', 400));
     for (let pass = 0; pass < 3; pass++) {
       if (pass > 0) {
         await pool.query(
@@ -293,7 +294,7 @@ describe('K-033 subscription period advances before Paystack settles', () => {
   it('past-dues only the subscription whose charge exhausted its attempts', async () => {
     await addSiblingSubscription();
     await generateDueCharges(cronNow);
-    chargeAuthorization.mockRejectedValue(new Error('declined'));
+    chargeAuthorization.mockRejectedValue(new PaystackRefusal('declined', 400));
     for (let pass = 0; pass < 3; pass++) {
       if (pass > 0) {
         await pool.query(
@@ -325,7 +326,7 @@ describe('K-033 subscription period advances before Paystack settles', () => {
 
   it('never exceeds MAX_ATTEMPTS across overlapping cron runs', async () => {
     await generateDueCharges(cronNow);
-    chargeAuthorization.mockRejectedValue(new Error('declined'));
+    chargeAuthorization.mockRejectedValue(new PaystackRefusal('declined', 400));
 
     for (let round = 0; round < 4; round++) {
       await Promise.all([
@@ -436,7 +437,7 @@ describe('K-033 subscription period advances before Paystack settles', () => {
     // unpaid period, so it is still past_due.
     await generateDueCharges(cronNow);
     await pool.query("UPDATE subscriptions SET status='trial' WHERE id=$1", [subscriptionId]);
-    chargeAuthorization.mockRejectedValue(new Error('declined'));
+    chargeAuthorization.mockRejectedValue(new PaystackRefusal('declined', 400));
 
     for (let pass = 0; pass < 3; pass++) {
       if (pass > 0) {

@@ -6,12 +6,13 @@
  */
 
 import { log } from '@/lib/logger';
+import { PaystackRefusal } from './paystackRefusal';
 
 const PAYSTACK_BASE_URL = 'https://api.paystack.co';
 
 function requireEnv(name: string): string {
   const v = process.env[name];
-  if (!v || !v.trim()) throw new Error(`Missing required env var: ${name}`);
+  if (!v || !v.trim()) throw new PaystackRefusal(`Missing required env var: ${name}`);
   return v;
 }
 
@@ -62,7 +63,12 @@ export async function paystackFetch<T>(
       { integration: integrationName(), path, status: res.status, body: text.slice(0, 500) },
       'PaystackClient',
     );
-    throw new Error(`Paystack ${path}: ${msg}`);
+    // A 4xx is a refusal of the request: nothing was done. Not a 408 (timeout), a 5xx, or a duplicate
+    // reference, which says a transaction under it already exists.
+    const refused = res.status >= 400 && res.status < 500 && res.status !== 408 && !/duplicate/i.test(msg);
+    throw refused
+      ? new PaystackRefusal(`Paystack ${path}: ${msg}`, res.status, (parsed as { code?: string } | undefined)?.code)
+      : new Error(`Paystack ${path}: ${msg}`);
   }
 
   const wrapped = parsed as PaystackResponse<T> | undefined;

@@ -27,6 +27,7 @@ import { sql } from '@/lib/neon';
 import * as adminPool from '@/lib/auth/migrationAdminPool';
 import { chargeAuthorization } from '@/modules/billing/services/paystackClient';
 import { log } from '@/lib/logger';
+import { PaystackRefusal } from '@/modules/billing/services/paystackRefusal';
 import {
   UNBILLED_LIST_CAP,
   generateDueCharges,
@@ -69,7 +70,7 @@ describe('generateDueCharges', () => {
 
     const result = await generateDueCharges(now);
 
-    expect(result).toEqual({ created: 1, skipped: 0, unbilledNoMandate: 0, unbilled: [], resetLapsedCount: 0, resetLapsed: [], cancelled: 0, voided: 0 });
+    expect(result).toEqual({ planned: 1, failed: 0, failures: [], created: 1, skipped: 0, unbilledNoMandate: 0, unbilled: [], resetLapsedCount: 0, resetLapsed: [], cancelled: 0, voided: 0 });
     expect(mockSql).toHaveBeenCalledTimes(3);
     expect(adminLabels()).toEqual(['subscription_queue_charge', 'subscription_void_charges', 'subscription_close_out']);
   });
@@ -113,7 +114,7 @@ describe('generateDueCharges', () => {
       .mockResolvedValueOnce([] as never);          // close out — none
 
     const result = await generateDueCharges(now);
-    expect(result).toEqual({
+    expect(result).toEqual({ planned: 1, failed: 0, failures: [],
       created: 0, skipped: 0, unbilledNoMandate: 1,
       unbilled: [{ companyId: 'co-1', subscriptionId: 'sub-1', currentPeriodEnd: '2026-05-01T00:00:00.000Z', daysOverdue: 0 }],
       resetLapsedCount: 0, resetLapsed: [],
@@ -198,7 +199,7 @@ describe('generateDueCharges', () => {
       .mockResolvedValueOnce([] as never);          // close out — none
 
     const result = await generateDueCharges(now);
-    expect(result).toEqual({ created: 0, skipped: 1, unbilledNoMandate: 0, unbilled: [], resetLapsedCount: 0, resetLapsed: [], cancelled: 0, voided: 0 });
+    expect(result).toEqual({ planned: 1, failed: 0, failures: [], created: 0, skipped: 1, unbilledNoMandate: 0, unbilled: [], resetLapsedCount: 0, resetLapsed: [], cancelled: 0, voided: 0 });
   });
 
   it('reports voided debits and closed-out subscriptions separately from skips', async () => {
@@ -209,7 +210,7 @@ describe('generateDueCharges', () => {
       .mockResolvedValueOnce([{ id: 'sub-cancelled' }] as never);  // close out
 
     const result = await generateDueCharges(now);
-    expect(result).toEqual({ created: 0, skipped: 0, unbilledNoMandate: 0, unbilled: [], resetLapsedCount: 0, resetLapsed: [], cancelled: 1, voided: 1 });
+    expect(result).toEqual({ planned: 0, failed: 0, failures: [], created: 0, skipped: 0, unbilledNoMandate: 0, unbilled: [], resetLapsedCount: 0, resetLapsed: [], cancelled: 1, voided: 1 });
   });
 });
 
@@ -252,7 +253,7 @@ describe('runQueuedCharges', () => {
 
     const result = await runQueuedCharges();
 
-    expect(result).toEqual({ submitted: 1, refundNeeded: 0, failed: 0, skipped: 0 });
+    expect(result).toEqual({ submitted: 1, refundNeeded: 0, failed: 0, skipped: 0, unknown: 0, errored: 0, failures: [] });
     expect(mockCharge).toHaveBeenCalledWith(expect.objectContaining({
       authorizationCode: 'AUTH_xyz',
       email: 'admin@acme.co.za',
@@ -276,7 +277,7 @@ describe('runQueuedCharges', () => {
 
     const result = await runQueuedCharges();
 
-    expect(result).toEqual({ submitted: 0, refundNeeded: 0, failed: 0, skipped: 1 });
+    expect(result).toEqual({ submitted: 0, refundNeeded: 0, failed: 0, skipped: 1, unknown: 0, errored: 0, failures: [] });
     expect(mockCharge).not.toHaveBeenCalled();
   });
 
@@ -288,22 +289,22 @@ describe('runQueuedCharges', () => {
     mockSql.mockResolvedValueOnce([{ count: 0 }] as never); // unattributed live charges
 
     const result = await runQueuedCharges();
-    expect(result).toEqual({ submitted: 0, refundNeeded: 0, failed: 0, skipped: 1 });
+    expect(result).toEqual({ submitted: 0, refundNeeded: 0, failed: 0, skipped: 1, unknown: 0, errored: 0, failures: [] });
     expect(mockCharge).not.toHaveBeenCalled();
   });
 
-  it('marks charge failed when Paystack throws', async () => {
+  it('marks charge failed when Paystack refuses it', async () => {
     mockAdmin
       .mockResolvedValueOnce([baseCharge] as never)
       .mockResolvedValueOnce([{ attempt_count: 1 }] as never) // claim
       .mockResolvedValueOnce([] as never); // UPDATE charge → failed
     mockSql.mockResolvedValueOnce([{ count: 0 }] as never); // unattributed live charges
 
-    mockCharge.mockRejectedValueOnce(new Error('insufficient funds'));
+    mockCharge.mockRejectedValueOnce(new PaystackRefusal('insufficient funds'));
 
     const result = await runQueuedCharges();
 
-    expect(result).toEqual({ submitted: 0, refundNeeded: 0, failed: 1, skipped: 0 });
+    expect(result).toEqual({ submitted: 0, refundNeeded: 0, failed: 1, skipped: 0, unknown: 0, errored: 0, failures: [] });
   });
 
   it('does not charge when a concurrent run has already claimed the attempt', async () => {
@@ -314,7 +315,7 @@ describe('runQueuedCharges', () => {
 
     const result = await runQueuedCharges();
 
-    expect(result).toEqual({ submitted: 0, refundNeeded: 0, failed: 0, skipped: 1 });
+    expect(result).toEqual({ submitted: 0, refundNeeded: 0, failed: 0, skipped: 1, unknown: 0, errored: 0, failures: [] });
     expect(mockCharge).not.toHaveBeenCalled();
   });
 
@@ -324,7 +325,7 @@ describe('runQueuedCharges', () => {
 
     const result = await runQueuedCharges();
 
-    expect(result).toEqual({ submitted: 0, refundNeeded: 0, failed: 0, skipped: 1 });
+    expect(result).toEqual({ submitted: 0, refundNeeded: 0, failed: 0, skipped: 1, unknown: 0, errored: 0, failures: [] });
     expect(mockCharge).not.toHaveBeenCalled();
     // No attempt claimed and nothing written: the charge stays queued, the subscription is not made past_due.
     expect(adminLabels()).toEqual(['subscription_due_charges']);
@@ -339,7 +340,7 @@ describe('runQueuedCharges', () => {
     mockAdmin.mockResolvedValueOnce([{ ...baseCharge, mandate_max_amount_cents: null, above_mandate_ceiling: null }] as never);
     mockSql.mockResolvedValueOnce([{ count: 0 }] as never);
 
-    expect(await runQueuedCharges()).toEqual({ submitted: 0, refundNeeded: 0, failed: 0, skipped: 1 });
+    expect(await runQueuedCharges()).toEqual({ submitted: 0, refundNeeded: 0, failed: 0, skipped: 1, unknown: 0, errored: 0, failures: [] });
     expect(mockCharge).not.toHaveBeenCalled();
   });
 });
