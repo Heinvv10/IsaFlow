@@ -11,7 +11,7 @@
  * getUnappliedByEntity.
  */
 
-import { stoodCancelledExpr } from '../ap/supplierLedgerRule';
+import { onAccountExpr } from '../ap/supplierLedgerRule';
 import { sql } from '@/lib/neon';
 import type { DbRow } from '@/lib/neon';
 import { fmtDate } from '@/lib/fmtDate';
@@ -99,7 +99,7 @@ export async function getUnappliedDocuments(
           WHERE pa.payment_id = sp.id AND sp.status <> 'cancelled'
         ) alloc ON TRUE
         WHERE sp.company_id = ${companyId}::UUID
-          AND (sp.status IN ('processed', 'reconciled') OR ${stoodCancelledExpr('sp', companyId, asAt)})
+          AND ${onAccountExpr('sp', companyId, asAt)}
           AND sp.payment_date <= ${asAt}::DATE
           AND ABS(sp.total_amount
                   - LEAST(COALESCE(alloc.allocated, 0), GREATEST(sp.total_amount, 0))) > ${EPS}
@@ -117,11 +117,9 @@ export async function getUnappliedDocuments(
     LEFT JOIN suppliers s ON s.id = cn.supplier_id AND s.company_id = cn.company_id
     WHERE cn.company_id = ${companyId}::UUID
       AND cn.type = ${side === 'ar' ? 'customer' : 'supplier'}
-      -- A cancelled supplier note that still stood as at the date holds nothing applied: its whole value is unused.
-      AND (cn.status IN ('approved', 'partially_applied') OR ${side === 'ap'
-        // A supplier note's journal takes all of it off the account, so a rest left on an 'applied' one counts too.
-        ? sql.unsafe("cn.status = 'applied'") : sql.unsafe('FALSE')}
-        OR ${side === 'ap' ? stoodCancelledExpr('cn', companyId, asAt) : sql.unsafe('FALSE')})
+      -- A supplier note counts where it is on the account as at the date (ap/supplierLedgerRule): its journal takes all of
+      -- it off, so a rest left on an 'applied' one counts too, and a cancelled one holds nothing applied.
+      AND ${side === 'ap' ? onAccountExpr('cn', companyId, asAt) : sql.unsafe("cn.status IN ('approved', 'partially_applied')")}
       AND cn.credit_date <= ${asAt}::DATE
       AND (cn.total_amount - cn.applied_amount) > ${EPS}
       AND COALESCE(cn.client_id, cn.supplier_id) IS NOT NULL

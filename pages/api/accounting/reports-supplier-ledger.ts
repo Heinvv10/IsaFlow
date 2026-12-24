@@ -88,7 +88,7 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
     let cents = 0;
     let openingCents = 0;
     const transactions: LedgerRow[] = [];
-    for (const m of supplierMovements(documents, asAt)) {
+    for (const m of supplierMovements(documents)) {
       cents += m.cents;
       if (dateFromVal !== null && m.date < dateFromVal) {
         openingCents = cents;

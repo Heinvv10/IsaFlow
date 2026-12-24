@@ -188,6 +188,18 @@ export function journalReversedAsAtFragment(alias: InvoiceAlias, asAtStr: string
 }
 
 /**
+ * SQL (text[]) for the dates, up to `$2`, of the entries that reverse in turn the journal `seedExpr`; NULL when that
+ * journal is not posted or is dated later. Tenant `$1`. By the parity above, the journal stands on a date exactly when
+ * an EVEN number of these are dated on or before it. `seedExpr` is the calling module's own text, never input.
+ */
+export function journalReversalDatesSql(seedExpr: string): string {
+  return `(WITH RECURSIVE ${chainWalk('rule_chain', seedExpr, '$1::UUID', 'down')}
+      SELECT CASE WHEN bool_or(rule_chain.depth = 0) THEN
+             COALESCE(array_agg(to_char(rule_chain.entry_date, 'YYYY-MM-DD')) FILTER (WHERE rule_chain.depth > 0), '{}') END
+        FROM rule_chain WHERE NOT rule_chain.is_cycle AND rule_chain.entry_date <= $2::date)`;
+}
+
+/**
  * The ONE recursive walk every chain predicate here uses: POSTED entries of one
  * tenant, linked by `reversal_of_id`, starting from the posted entry
  * `seedExpr` (depth 0). 'down' follows the entries that reverse the previous

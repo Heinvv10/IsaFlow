@@ -14,7 +14,7 @@ import { withErrorHandler } from '@/lib/api-error-handler';
 import { log } from '@/lib/logger';
 import { isUuidParam, isRealCalendarDate } from '@/lib/validation';
 import {
-  approvedNotPaidCents, fetchSupplierDocuments, movementColumns, reversalLabel, supplierMovements,
+  approvedNotPaidCents, fetchSupplierDocuments, movementColumns, changeLabel, supplierMovements,
 } from '@/modules/accounting/services/ap/supplierLedgerRule';
 
 interface Transaction {
@@ -58,7 +58,7 @@ export default withAuth(withErrorHandler(async (req: NextApiRequest, res: NextAp
     // Running balance and totals in cents, over every line; a reversal takes its document out of its total.
     let running = 0;
     const totals = { invoice: 0, payment: 0, credit_note: 0 };
-    const all: Transaction[] = supplierMovements(documents, asAtDate).map((m) => {
+    const all: Transaction[] = supplierMovements(documents).map((m) => {
       const { up, down } = movementColumns(m);
       const d = m.document;
       running += m.cents;
@@ -70,7 +70,7 @@ export default withAuth(withErrorHandler(async (req: NextApiRequest, res: NextAp
         date: m.date,
         type: m.reversal ? 'reversal' : kind,
         reference: d.number || '-',
-        description: m.reversal ? reversalLabel(d) : d.description || fallback,
+        description: changeLabel(m) ?? (d.description || fallback),
         debit: up,
         credit: down,
         balance: running / 100,

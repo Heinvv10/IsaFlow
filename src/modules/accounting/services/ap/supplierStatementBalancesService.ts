@@ -16,7 +16,7 @@ export interface SupplierStatementBalance extends AgingBucket {
 export async function getSupplierStatementBalances(companyId: string, asAtDate: string): Promise<SupplierStatementBalance[]> {
   const aging = await getAPAging(companyId, asAtDate);
   const owed = new Map<string, number>();
-  for (const m of supplierMovements(await fetchSupplierDocuments(companyId, asAtDate, null), asAtDate)) {
+  for (const m of supplierMovements(await fetchSupplierDocuments(companyId, asAtDate, null))) {
     owed.set(m.document.supplierId, (owed.get(m.document.supplierId) ?? 0) + m.cents);
   }
   const named = (await sql`

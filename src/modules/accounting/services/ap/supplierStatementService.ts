@@ -20,8 +20,9 @@ import type { DbRow } from '@/lib/neon';
 import { classifyStatementInvoice } from '../shared/statementInvoiceExclusion';
 import { RunningBalance, toMoney } from '@/lib/money/decimalSum';
 import {
-  approvedNotPaidCents, fetchSupplierDocuments, movementColumns, reversalLabel, supplierMovements, type SupplierDocument,
+  LIVE_NOTE, PROCESSED, approvedNotPaidCents, fetchSupplierDocuments, movementColumns, changeLabel, supplierMovements, type SupplierDocument,
 } from './supplierLedgerRule';
+import { documentInPopulation } from '../shared/documentPopulation';
 import { countSupplierStatementLines } from './supplierStatementUniverse';
 
 type Row = DbRow;
@@ -87,6 +88,10 @@ function maxIso(values: Array<unknown>): string | null {
 
 function exclusionOf(d: SupplierDocument): SupplierStatementExclusion {
   const named = { id: d.id, amount: toMoney(d.totalCents / 100), documentNumber: d.number };
+  // Its status would count it: only its journal keeps it off.
+  const live = d.kind === 'invoice' ? documentInPopulation(d.status)
+    : (d.kind === 'payment' ? PROCESSED : LIVE_NOTE).includes(d.status);
+  if (live && !d.voided) return { ...named, reason: 'journal_reversed', detail: 'Its journal was reversed, so it is not in the accounts.' };
   if (d.kind === 'invoice') {
     return classifyStatementInvoice({ id: d.id, status: d.status, total_amount: d.totalCents / 100, invoice_number: d.number }, 'Bill')!;
   }
@@ -115,7 +120,7 @@ export async function fetchSupplierStatementData(
     fetchSupplierDocuments(companyId, asAtDate, supplierId),
     countSupplierStatementLines(companyId, supplierId, asAtDate),
   ]);
-  const movements = supplierMovements(documents, asAtDate);
+  const movements = supplierMovements(documents);
 
   const running = new RunningBalance(0);
   const totalInvoiced = new RunningBalance(0);
@@ -124,7 +129,8 @@ export async function fetchSupplierStatementData(
   const transactions: SupplierStatementTransaction[] = movements.map((m) => {
     const { up, down } = movementColumns(m);
     const d = m.document;
-    // A reversal takes its document's total with it, so each total is what stands.
+    const label = changeLabel(m);
+    // A reversal takes its document's total with it and a re-instatement puts it back, so each total is what stands.
     const total = d.kind === 'invoice' ? totalInvoiced : d.kind === 'payment' ? totalPaid : totalCredits;
     total.add(toMoney((d.kind === 'invoice' ? m.cents : -m.cents) / 100));
     running.add(up);
@@ -133,14 +139,14 @@ export async function fetchSupplierStatementData(
       date: m.date,
       // A refund by its METHOD, never by the sign of the amount.
       type: m.reversal ? 'reversal' : d.isRefund ? 'refund' : d.kind,
-      reference: m.reversal ? `${reversalLabel(d)}: ${d.number}` : d.number,
+      reference: label ? `${label}: ${d.number}` : d.number,
       debit: toMoney(down),
       credit: toMoney(up),
       balance: running.subtract(down),
     };
   });
 
-  const excluded = documents.filter((d) => d.standing === 'no').map(exclusionOf);
+  const excluded = documents.filter((d) => d.changes.length === 0).map(exclusionOf);
 
   return {
     supplier: {
