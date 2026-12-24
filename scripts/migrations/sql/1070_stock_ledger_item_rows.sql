@@ -31,9 +31,10 @@
 --     stock_movements_company_warehouse_fkey: a row's warehouse belongs to the row's company, (company_id, warehouse_id) ->
 --                           warehouses(company_id, id). So an item row can never name a seeded warehouse with no company.
 --   APPEND-ONLY.  An item row never changes and the app roles never delete one:
---     privileges            app_user (and app_service, which inherits it), platform_admin and the Supabase API roles lose UPDATE and
---                           DELETE. app_user gets UPDATE back on item_id alone: the item merge re-points the legacy product rows that
---                           name the duplicate (duplicateMergeService). Nothing in the app deletes a movement (census 2026-12-23).
+--     privileges            app_user (and app_service, which inherits it) and platform_admin lose UPDATE, DELETE and TRUNCATE. So do the
+--                           Supabase API roles anon, authenticated and service_role, where they exist. app_user gets UPDATE back on
+--                           item_id alone: the item merge re-points the legacy product rows that name the duplicate
+--                           (duplicateMergeService). Nothing in the app deletes a movement (census 2026-12-23).
 --     stock_movements_item_rows_append_only (BEFORE UPDATE, every role): an item row is never updated, nor a product row made into
 --                           one. No role is exempt, so there is no role test to steer.
 --   items_keep_tracking_with_stock (AFTER UPDATE OF inventory_tracked, item_type): tracking is not turned off on an item that has
@@ -165,6 +166,10 @@
 --   ALTER TABLE public.warehouses DROP COLUMN IF EXISTS location_type;
 --   COMMENT ON COLUMN public.items.current_qty IS NULL;
 --   SELECT public.app_service_sync_policies();
+--   DELETE FROM public.schema_migrations WHERE name = '1070_stock_ledger_item_rows.sql';
+--   (Without that DELETE the next deploy takes 1070 as applied and does not apply it again, and the new code runs without it.)
+--   (anon, authenticated and service_role do not get UPDATE, DELETE and TRUNCATE on stock_movements back, where they had them: as a rule
+--   they should not have them.)
 --   (quantity and current_qty stay NUMERIC(19,4): narrowing them could round.)
 
 SET LOCAL lock_timeout = '5s';
