@@ -162,7 +162,7 @@ describe('an inactive default warehouse', () => {
       const req = await openRequest(pool, g, g.owner);
       try { await expect(req.run(() => ensureDefaultWarehouse(g.co))).rejects.toMatchObject({ refusal: 'default_warehouse_inactive' }); } finally { await req.rollback(); }
       await pool.query('UPDATE warehouses SET is_active = true WHERE id = $1', [main]);
-      await move(pool, g, [inn(item)]);
+      await move(pool, g, [{ ...inn(item), warehouseId: main }]); // named, so that nothing marks MAIN as the default on the way
       // Judged where it will be written: an issue naming no warehouse finds what MAIN holds, and no more.
       await expect(move(pool, g, [{ ...inn(item, 6), movementType: 'issue' }])).rejects.toMatchObject({ refusal: 'insufficient_stock', shortfalls: [{ warehouseId: main, balance: '-1' }] });
       await move(pool, g, [{ ...inn(item), movementType: 'issue', movementDate: '2026-06-02' }]);
