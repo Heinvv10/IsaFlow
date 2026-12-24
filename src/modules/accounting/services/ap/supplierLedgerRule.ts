@@ -1,13 +1,176 @@
 /**
- * Which supplier documents count in what is owed to a supplier: one rule for the supplier ledger report and the
- * supplier statement page, so the two cannot disagree. Each is an expression over the named alias, spliced with
- * sql.unsafe; the as-at date bound and the dated soft-delete test (shared/softDeleteLedgerPresence) stay with each query.
+ * What we owe a supplier, as at a date: ONE rule for the statement page, the supplier ledger report, the statement given
+ * to connected assistants, the supplier balances list and the aged report's netting. It follows the creditors account:
+ *
+ *   - a bill counts unless it is a draft, awaiting approval or cancelled (the ageing's rule);
+ *   - a payment counts once it is PROCESSED. An approved one is named apart ("approved, not yet paid");
+ *   - a credit note counts when approved or applied;
+ *   - a payment or credit note cancelled later, or a bill deleted later, stays until the date of its journal's reversal,
+ *     which is then its own line. So a balance as at an earlier date never changes afterwards. Reversed on or before its
+ *     own date, it was never owed or paid and no line is shown.
+ *
+ * A cancelled BILL is not held to the reversal date yet: cancelling clears the bill's journal link.
  */
-import { documentInPopulationExpr } from '../shared/documentPopulation';
+import { sql } from '@/lib/neon';
+import type { DbRow } from '@/lib/neon';
+import { creditNoteAppliedAmount } from '../shared/creditNoteAppliedAmount';
+import { documentInPopulation } from '../shared/documentPopulation';
+import { documentInLedgerAsAtFragment } from '../shared/softDeleteLedgerPresence';
 
-/** supplier_invoices `si`: not a draft, awaiting approval or cancelled (the ageing's rule). */
-export const SUPPLIER_BILL_COUNTS = documentInPopulationExpr('si');
-/** supplier_payments `sp`. */
-export const SUPPLIER_PAYMENT_COUNTS = "sp.status NOT IN ('cancelled', 'draft')";
-/** credit_notes `cn`. */
-export const SUPPLIER_CREDIT_NOTE_COUNTS = "cn.type = 'supplier' AND cn.status NOT IN ('cancelled', 'draft')";
+export type SupplierDocumentKind = 'invoice' | 'credit_note' | 'payment';
+
+export interface SupplierDocument {
+  kind: SupplierDocumentKind;
+  id: string;
+  supplierId: string;
+  date: string;
+  /** The document's own number; `reference` is the payer's reference where a payment has one. */
+  number: string;
+  reference: string;
+  description: string;
+  status: string;
+  isRefund: boolean;
+  totalCents: number;
+  /** What this document moves what we owe by: a bill up, a payment or note down (a refund up). */
+  effectCents: number;
+  createdAt: Date | string | null;
+  /** 'counts', 'reversed' (counts from its date to its reversal's) or 'no' (never owed or paid as at the date). */
+  standing: 'counts' | 'reversed' | 'no';
+  reversedOn: string | null;
+}
+
+export interface SupplierMovement {
+  document: SupplierDocument;
+  date: string;
+  /** The reversal of a document that stood until then. */
+  reversal: boolean;
+  cents: number;
+}
+
+const PROCESSED = ['processed', 'reconciled', 'paid'];
+const LIVE_NOTE = ['approved', 'partially_applied', 'applied'];
+const ORDER: Record<SupplierDocumentKind, number> = { invoice: 0, credit_note: 1, payment: 2 };
+const cents = (amount: unknown): number => Math.round(Number(amount) * 100);
+
+/** The date the alias's journal was reversed, or NULL. `alias` is one of this module's own literals, never input. */
+function reversedOnExpr(alias: 'si' | 'sp' | 'cn', companyId: string) {
+  return sql.unsafe(
+    `(SELECT to_char(MIN(rev.entry_date), 'YYYY-MM-DD') FROM gl_journal_entries je
+        JOIN gl_journal_entries rev ON rev.reversal_of_id = je.id AND rev.company_id = je.company_id AND rev.status = 'posted'
+       WHERE je.id = ${alias}.gl_journal_entry_id AND je.company_id = $1::UUID AND je.status = 'posted')`,
+    [companyId],
+  );
+}
+
+/**
+ * TRUE for a cancelled payment or credit note that still stood as at `asAt`: its journal was reversed after that date.
+ * For the aged report's netting, whose bills have already had such a document's amount put back on them.
+ */
+export function stoodCancelledExpr(alias: 'sp' | 'cn', companyId: string, asAt: string) {
+  return sql.unsafe(
+    `(${alias}.status = 'cancelled' AND EXISTS (SELECT 1 FROM gl_journal_entries je
+        JOIN gl_journal_entries rev ON rev.reversal_of_id = je.id AND rev.company_id = je.company_id AND rev.status = 'posted'
+       WHERE je.id = ${alias}.gl_journal_entry_id AND je.company_id = $1::UUID AND je.status = 'posted'
+         AND rev.entry_date > $2::DATE))`,
+    [companyId, asAt],
+  );
+}
+
+const standingOf = (counts: boolean, cancelled: boolean, date: string, reversedOn: string | null): SupplierDocument['standing'] => {
+  if (counts) return 'counts';
+  return cancelled && reversedOn !== null && reversedOn > date ? 'reversed' : 'no';
+};
+
+function document(kind: SupplierDocumentKind, r: DbRow, totalCents: number, effectCents: number, standing: SupplierDocument['standing']): SupplierDocument {
+  return {
+    kind, id: String(r.id), supplierId: String(r.supplier_id), date: String(r.date),
+    number: String(r.number ?? ''), reference: String(r.reference ?? r.number ?? ''), description: String(r.description ?? ''),
+    status: String(r.status ?? ''), isRefund: r.payment_method === 'refund', totalCents, effectCents,
+    createdAt: (r.created_at as Date | string | null) ?? null, standing, reversedOn: (r.reversed_on as string | null) ?? null,
+  };
+}
+
+/** Every bill, payment and supplier credit note dated on or before `asAt`, of one supplier or (null) of all. */
+export async function fetchSupplierDocuments(companyId: string, asAt: string, supplierId: string | null): Promise<SupplierDocument[]> {
+  const [bills, payments, notes] = (await Promise.all([
+    sql`
+      SELECT si.id, si.supplier_id, si.invoice_number AS number, to_char(si.invoice_date, 'YYYY-MM-DD') AS date,
+             si.total_amount, si.status, si.notes AS description, si.created_at, si.deleted_at IS NOT NULL AS deleted,
+             ${documentInLedgerAsAtFragment('si', asAt, companyId)} AS present,
+             ${reversedOnExpr('si', companyId)} AS reversed_on
+        FROM supplier_invoices si
+       WHERE si.company_id = ${companyId}::UUID AND (${supplierId}::UUID IS NULL OR si.supplier_id = ${supplierId}::UUID)
+         AND si.invoice_date <= ${asAt}::DATE`,
+    sql`
+      SELECT sp.id, sp.supplier_id, sp.payment_number AS number, sp.reference, to_char(sp.payment_date, 'YYYY-MM-DD') AS date,
+             sp.total_amount, sp.status, sp.description, sp.payment_method, sp.created_at,
+             ${reversedOnExpr('sp', companyId)} AS reversed_on
+        FROM supplier_payments sp
+       WHERE sp.company_id = ${companyId}::UUID AND (${supplierId}::UUID IS NULL OR sp.supplier_id = ${supplierId}::UUID)
+         AND sp.payment_date <= ${asAt}::DATE`,
+    sql`
+      SELECT cn.id, cn.supplier_id, cn.credit_note_number AS number, to_char(cn.credit_date, 'YYYY-MM-DD') AS date,
+             cn.total_amount, cn.applied_amount, cn.status, cn.reason AS description, cn.created_at,
+             ${reversedOnExpr('cn', companyId)} AS reversed_on
+        FROM credit_notes cn
+       WHERE cn.company_id = ${companyId}::UUID AND cn.type = 'supplier' AND cn.supplier_id IS NOT NULL
+         AND (${supplierId}::UUID IS NULL OR cn.supplier_id = ${supplierId}::UUID) AND cn.credit_date <= ${asAt}::DATE`,
+  ])) as DbRow[][];
+
+  const documents: SupplierDocument[] = [];
+  for (const r of bills!) {
+    const inPopulation = documentInPopulation(r.status as string | null);
+    // A deleted bill the ledger no longer carries: it stood until its reversal. One never posted never stood.
+    const gone = r.present !== true;
+    if (gone && !(r.deleted === true && inPopulation && r.reversed_on != null)) continue;
+    const total = cents(r.total_amount);
+    documents.push(document('invoice', r, total, total,
+      standingOf(!gone && inPopulation, gone, String(r.date), (r.reversed_on as string | null) ?? null)));
+  }
+  for (const r of payments!) {
+    const total = cents(r.total_amount);
+    documents.push(document('payment', r, total, -total, standingOf(PROCESSED.includes(String(r.status)),
+      r.status === 'cancelled', String(r.date), (r.reversed_on as string | null) ?? null)));
+  }
+  for (const r of notes!) {
+    const status = String(r.status);
+    const total = cents(status === 'cancelled' ? r.total_amount : creditNoteAppliedAmount(r));
+    documents.push(document('credit_note', r, total, -total, standingOf(LIVE_NOTE.includes(status),
+      status === 'cancelled', String(r.date), (r.reversed_on as string | null) ?? null)));
+  }
+  return documents;
+}
+
+/** The lines that make up what we owe as at `asAt`, in date order: within a day bills, credit notes, payments, reversals. */
+export function supplierMovements(documents: readonly SupplierDocument[], asAt: string): SupplierMovement[] {
+  const movements: SupplierMovement[] = [];
+  for (const document of documents) {
+    if (document.standing === 'no') continue;
+    movements.push({ document, date: document.date, reversal: false, cents: document.effectCents });
+    if (document.standing === 'reversed' && document.reversedOn! <= asAt) {
+      movements.push({ document, date: document.reversedOn!, reversal: true, cents: -document.effectCents });
+    }
+  }
+  return movements.sort((a, b) => a.date.localeCompare(b.date)
+    || Number(a.reversal) - Number(b.reversal) || ORDER[a.document.kind] - ORDER[b.document.kind]
+    || a.document.id.localeCompare(b.document.id));
+}
+
+/**
+ * A line's amounts, a rise in what we owe in `up` and a fall in `down`. A refund keeps its negative sign in the column
+ * a payment uses; a reversal takes the column that shows it as a positive figure.
+ */
+export function movementColumns(m: SupplierMovement): { up: number; down: number } {
+  const raises = m.reversal ? m.cents > 0 : m.document.kind === 'invoice';
+  return raises ? { up: m.cents / 100, down: 0 } : { up: 0, down: -m.cents / 100 };
+}
+
+/** Approved payments not yet processed: outside what is owed, shown beside it. */
+export function approvedNotPaidCents(documents: readonly SupplierDocument[]): number {
+  return documents.reduce((sum, d) => sum + (d.kind === 'payment' && d.status === 'approved' ? d.totalCents : 0), 0);
+}
+
+export function reversalLabel(document: SupplierDocument): string {
+  if (document.kind === 'invoice') return 'Bill deleted';
+  return document.kind === 'payment' ? 'Payment reversed' : 'Credit note cancelled';
+}

@@ -11,6 +11,7 @@
  * getUnappliedByEntity.
  */
 
+import { stoodCancelledExpr } from '../ap/supplierLedgerRule';
 import { sql } from '@/lib/neon';
 import type { DbRow } from '@/lib/neon';
 import { fmtDate } from '@/lib/fmtDate';
@@ -95,10 +96,10 @@ export async function getUnappliedDocuments(
         LEFT JOIN LATERAL (
           SELECT SUM(pa.amount_allocated) AS allocated
           FROM payment_allocations pa
-          WHERE pa.payment_id = sp.id
+          WHERE pa.payment_id = sp.id AND sp.status <> 'cancelled'
         ) alloc ON TRUE
         WHERE sp.company_id = ${companyId}::UUID
-          AND sp.status IN ('processed', 'reconciled')
+          AND (sp.status IN ('processed', 'reconciled') OR ${stoodCancelledExpr('sp', companyId, asAt)})
           AND sp.payment_date <= ${asAt}::DATE
           AND ABS(sp.total_amount
                   - LEAST(COALESCE(alloc.allocated, 0), GREATEST(sp.total_amount, 0))) > ${EPS}
@@ -116,7 +117,8 @@ export async function getUnappliedDocuments(
     LEFT JOIN suppliers s ON s.id = cn.supplier_id AND s.company_id = cn.company_id
     WHERE cn.company_id = ${companyId}::UUID
       AND cn.type = ${side === 'ar' ? 'customer' : 'supplier'}
-      AND cn.status IN ('approved', 'partially_applied')
+      -- A cancelled supplier note that still stood as at the date holds nothing applied: its whole value is unused.
+      AND (cn.status IN ('approved', 'partially_applied') OR ${side === 'ap' ? stoodCancelledExpr('cn', companyId, asAt) : sql.unsafe('FALSE')})
       AND cn.credit_date <= ${asAt}::DATE
       AND (cn.total_amount - cn.applied_amount) > ${EPS}
       AND COALESCE(cn.client_id, cn.supplier_id) IS NOT NULL

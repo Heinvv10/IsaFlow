@@ -2,8 +2,8 @@
  * Supplier Transaction Ledger API
  * GET /api/accounting/reports-supplier-ledger?supplierId=&dateFrom=&dateTo=
  *
- * Returns a single supplier's invoices, credit notes and payments with a running balance. A date range opens with what
- * was owed before it, from the same three sources.
+ * Returns a single supplier's invoices, credit notes, payments and reversals with a running balance, by the one rule of
+ * ap/supplierLedgerRule. A date range opens with what was owed before it.
  */
 
 import type { NextApiRequest, NextApiResponse } from 'next';
@@ -14,8 +14,9 @@ import { withAuth, type CompanyAuthedRequest } from '@/lib/auth';
 import { log } from '@/lib/logger';
 import { fmtDate } from '@/lib/fmtDate';
 import { isRealCalendarDate } from '@/lib/validation';
-import { SUPPLIER_BILL_COUNTS, SUPPLIER_CREDIT_NOTE_COUNTS, SUPPLIER_PAYMENT_COUNTS } from '@/modules/accounting/services/ap/supplierLedgerRule';
-import { documentInLedgerAsAtFragment } from '@/modules/accounting/services/shared/softDeleteLedgerPresence';
+import {
+  approvedNotPaidCents, fetchSupplierDocuments, movementColumns, supplierMovements,
+} from '@/modules/accounting/services/ap/supplierLedgerRule';
 
 interface LedgerRow {
   type: string;
@@ -32,18 +33,10 @@ interface LedgerResult {
   supplier_name: string;
   opening_balance: number;
   closing_balance: number;
+  /** Approved payments not yet processed, dated up to dateTo: not taken off the balance. */
+  approved_not_paid: number;
   transactions: LedgerRow[];
 }
-
-type DbRow = {
-  type: string;
-  transaction_id: string;
-  reference: string | null;
-  transaction_date: Date | string;
-  debit: string | number;
-  credit: string | number;
-  status: string;
-};
 
 async function handler(req: NextApiRequest, res: NextApiResponse) {
   if (req.method !== 'GET') {
@@ -84,97 +77,38 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
 
     const supplierName = (supplierRows[0] as { name: string }).name;
 
-    // Everything up to dateTo; what falls before dateFrom is the opening balance, so both follow one set of rules.
-    const rows = (await sql`
-      SELECT
-        'invoice'                                         AS type,
-        si.id                                             AS transaction_id,
-        si.invoice_number                                 AS reference,
-        si.invoice_date                                   AS transaction_date,
-        si.total_amount                                   AS debit,
-        0                                                 AS credit,
-        si.status,
-        0                                                 AS day_order
-      FROM supplier_invoices si
-      WHERE si.company_id = ${companyId}
-        AND si.supplier_id = ${supplierId}
-        -- Which bills, payments and credit notes count is the supplier statement's rule (ap/supplierLedgerRule).
-        AND ${sql.unsafe(SUPPLIER_BILL_COUNTS)}
-        -- A soft-deleted bill leaves when the delete's reversal reaches the ledger: dated to dateTo, or to today
-        -- without one (a NULL date would drop every deleted bill).
-        AND ${documentInLedgerAsAtFragment('si', dateToVal ?? fmtDate(new Date()), companyId)}
-        AND (${dateToVal}::date IS NULL OR si.invoice_date <= ${dateToVal}::date)
-
-      UNION ALL
-
-      SELECT
-        'payment'                                         AS type,
-        sp.id                                             AS transaction_id,
-        COALESCE(sp.reference, sp.payment_number)         AS reference,
-        sp.payment_date                                   AS transaction_date,
-        0                                                 AS debit,
-        sp.total_amount                                   AS credit,
-        'paid'                                            AS status,
-        2                                                 AS day_order
-      FROM supplier_payments sp
-      WHERE sp.company_id = ${companyId}
-        AND sp.supplier_id = ${supplierId}
-        AND ${sql.unsafe(SUPPLIER_PAYMENT_COUNTS)}
-        AND (${dateToVal}::date IS NULL OR sp.payment_date <= ${dateToVal}::date)
-
-      UNION ALL
-
-      SELECT
-        'credit_note'                                     AS type,
-        cn.id                                             AS transaction_id,
-        cn.credit_note_number                             AS reference,
-        cn.credit_date                                    AS transaction_date,
-        0                                                 AS debit,
-        cn.total_amount                                   AS credit,
-        cn.status,
-        1                                                 AS day_order
-      FROM credit_notes cn
-      WHERE cn.company_id = ${companyId}
-        AND cn.supplier_id = ${supplierId}
-        AND ${sql.unsafe(SUPPLIER_CREDIT_NOTE_COUNTS)}
-        AND (${dateToVal}::date IS NULL OR cn.credit_date <= ${dateToVal}::date)
-
-      -- Within a day, the statement's order: bills, credit notes, payments, each by id.
-      ORDER BY transaction_date ASC, day_order ASC, transaction_id ASC
-    `) as DbRow[];
+    // Everything up to dateTo (today without one); what falls before dateFrom is the opening balance.
+    const asAt = dateToVal ?? fmtDate(new Date());
+    const documents = await fetchSupplierDocuments(companyId, asAt, supplierId);
 
     // In cents, so a long ledger does not drift.
     let cents = 0;
     let openingCents = 0;
     const transactions: LedgerRow[] = [];
-    for (const row of rows) {
-      const debit = Number(row.debit) || 0;
-      const credit = Number(row.credit) || 0;
-      cents += Math.round(debit * 100) - Math.round(credit * 100);
-      const date = fmtDate(row.transaction_date);
-      if (dateFromVal !== null && date < dateFromVal) {
+    for (const m of supplierMovements(documents, asAt)) {
+      cents += m.cents;
+      if (dateFromVal !== null && m.date < dateFromVal) {
         openingCents = cents;
         continue;
       }
+      const { up, down } = movementColumns(m);
       transactions.push({
-        type: row.type,
-        transaction_id: row.transaction_id,
-        reference: row.reference,
-        transaction_date: date,
-        debit,
-        credit,
-        status: row.status,
+        type: m.reversal ? 'reversal' : m.document.kind,
+        transaction_id: m.document.id,
+        reference: m.document.reference,
+        transaction_date: m.date,
+        debit: up,
+        credit: down,
+        status: m.document.kind === 'payment' ? 'paid' : m.document.status,
         running_balance: cents / 100,
       });
     }
 
-    const openingBalance = openingCents / 100;
-    const closingBalance = cents / 100;
-
     const result: LedgerResult = {
       supplier_name: supplierName,
-      opening_balance: openingBalance,
-      closing_balance: closingBalance,
+      opening_balance: openingCents / 100,
+      closing_balance: cents / 100,
+      approved_not_paid: approvedNotPaidCents(documents) / 100,
       transactions,
     };
 

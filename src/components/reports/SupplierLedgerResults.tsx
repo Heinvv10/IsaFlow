@@ -1,6 +1,7 @@
 /** The supplier ledger once it has run: the transaction table with its totals, and the summary strip. */
 import { formatMoney } from '@/lib/money/formatMoney';
 import { formatDisplayDate } from '@/utils/dateFormat';
+import { ApprovedNotPaid } from '@/components/accounting/supplierStatementParts';
 
 interface LedgerRow {
   type: string;
@@ -17,6 +18,7 @@ export interface LedgerData {
   supplier_name: string;
   opening_balance: number;
   closing_balance: number;
+  approved_not_paid?: number;
   transactions: LedgerRow[];
 }
 
@@ -69,7 +71,7 @@ export function SupplierLedgerResults({ ledger }: { ledger: LedgerData }) {
             )}
             {ledger.transactions.map((row) => (
               <tr
-                key={row.transaction_id}
+                key={`${row.type}-${row.transaction_id}`}
                 className="border-b border-[var(--ff-border-light)] hover:bg-[var(--ff-bg-primary)]/50"
               >
                 <td data-label="Date" className="px-4 py-2 text-[var(--ff-text-secondary)] font-mono text-xs">
@@ -134,6 +136,8 @@ export function SupplierLedgerResults({ ledger }: { ledger: LedgerData }) {
           </tbody>
         </table>
       </div>
+
+      {(ledger.approved_not_paid ?? 0) > 0 && <ApprovedNotPaid amount={ledger.approved_not_paid!} />}
 
       {/* Summary strip: also for a period without movements, which still has a balance owed. */}
       <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
