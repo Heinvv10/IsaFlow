@@ -39,6 +39,7 @@ let openingBalance = false;
 let billLeft: { net: number; vat: number } | null = null;
 let billVat: string | null = null;
 let inactiveAccount = false;
+let shownVat: number | null = null;
 let posting: { accountCode: string; accountName: string; debit: number; credit: number }[] | null = null;
 let answer = () => json(201, { success: true, data: { id: 'cn-1' } });
 
@@ -48,6 +49,7 @@ beforeEach(() => {
   billLeft = null;
   billVat = null;
   inactiveAccount = false;
+  shownVat = null;
   posting = null;
   previews = [];
   posted = [];
@@ -60,7 +62,7 @@ beforeEach(() => {
     if (url.includes('autoApply=none')) return json(200, { success: true, data: { bills, billRefusal: null, openingBalance, remainder: 100, application: [] } });
     const named = url.includes('billId=bill-1');
     return json(200, { success: true, data: {
-      bills, billRefusal: null, openingBalance, billLeft: named ? billLeft : null, billVat: named ? billVat : null, posting: named ? posting : null, journalFingerprint: posting ? 'shown-journal' : null, inactiveAccount,
+      bills, billRefusal: null, openingBalance, billLeft: named ? billLeft : null, billVat: named ? billVat : null, posting: named ? posting : null, journalFingerprint: posting ? 'shown-journal' : null, inactiveAccount, vat: shownVat,
       overBill: billLeft && Number(new URL(url, 'http://x').searchParams.get('net')) > billLeft.net ? 'This bill can still take R 60.00 excluding VAT.' : null, remainder: named ? 100 : 0,
       application: named ? [] : [{ invoiceId: 'bill-2', invoiceNumber: 'INV-2', amount: 100 }],
     } });
@@ -201,6 +203,16 @@ describe('new supplier credit note: what it is for', () => {
     fill();
     await screen.findByText(/stay as a credit on the supplier/);
     expect(screen.queryByRole('option', { name: 'No VAT' })).toBeNull();
+  });
+
+  it('says so when the note takes the bill\'s last cent of VAT instead of the lines\' figure', async () => {
+    router.query = { supplierId: 'sup-1', billId: 'bill-1' };
+    shownVat = 4.99;
+    render(<NewSupplierCreditNotePage />);
+    await screen.findByLabelText(/Bill being credited/);
+    fill();
+    expect(await screen.findByText(/VAT on this credit note is R\s?4[.,]99, what is left of the bill/)).toBeTruthy();
+    expect(fetchMock.mock.calls.some(([url]) => String(url).includes('lines=1'))).toBe(true);
   });
 
   it('takes the VAT type from the chosen bill, not standard by default', async () => {

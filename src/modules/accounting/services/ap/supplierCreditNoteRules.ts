@@ -15,6 +15,7 @@ import { findJournalChainHead } from '../shared/journalChainHead';
 import { lockSupplierInvoiceForUpdate, SupplierInvoiceLockTimeoutError } from './supplierInvoiceLock';
 import { loadCompanyCurrency } from '../shared/documentCurrency';
 import { supplierBillKind } from './supplierOpeningBill';
+import { noteVatOnBill, vatOn } from './supplierCreditVatCents';
 
 export const NEEDS_BILL_OR_ACCOUNT = 'A supplier credit note needs a bill or an account: name the bill it credits '
   + '(supplierInvoiceId, MCP supplier_invoice_id) or the account to credit (glAccountId, MCP gl_account_id).';
@@ -122,9 +123,6 @@ export async function assertBillCanBeCredited(companyId: string, billId: string,
   if (refusal) throw new SupplierCreditNoteRefusal(refusal);
 }
 
-/** VAT at a percentage, rounded on whole cents: R33.30 at 15% is R5.00, not the R4.99 of the float product. */
-const vatOn = (net: number, pct: number) => Math.round(Math.round(net * 100) * pct / 100) / 100;
-
 export interface BillLeft {
   net: number; vat: number;
   /** The bill's total less the posted notes' totals, and whether the bill's own header carries VAT: an opening balance is judged on these. */
@@ -204,11 +202,16 @@ export function overBillProblem(left: BillLeft, note: NoteFigures, openingBalanc
   return null;
 }
 
-export async function assertWithinBill(companyId: string, billId: string, note: NoteFigures, noteId: string | null = null): Promise<void> {
+/** `lines`: how many rounded lines the note's VAT is made of; 0 for a VAT figure that must stay as it is. */
+export async function assertWithinBill(
+  companyId: string, billId: string, note: NoteFigures, noteId: string | null = null, lines = 1,
+): Promise<number> {
   const opening = await supplierBillKind(companyId, billId) === 'opening';
   const left = await billLeftToCredit(companyId, billId, noteId, opening);
-  const problem = overBillProblem(left, note, opening);
+  const vat = opening ? note.vat : noteVatOnBill(left, note, lines);
+  const problem = overBillProblem(left, { ...note, vat }, opening);
   if (problem) throw new SupplierCreditNoteRefusal(noteId ? `${problem} Cancel this draft and raise it again.` : problem);
+  return vat;
 }
 
 /**
@@ -235,12 +238,19 @@ async function lockBillJournalChain(companyId: string, billId: string): Promise<
  * Posting: hold the bill to the end of the transaction, then judge it. The lock order is the bill cancellation's (its journal's
  * accounts, then the bill row), so a cancel or a payment either finishes first and is seen here, or waits for this posting.
  */
-export async function holdBillForSupplierNote(companyId: string, billId: string, note: NoteFigures & { id: string }): Promise<void> {
+export async function holdBillForSupplierNote(
+  companyId: string, billId: string, note: NoteFigures & { id: string; lines: number },
+): Promise<{ tax_amount?: number; total_amount?: number }> {
   await lockDocumentJournalAccounts(companyId, 'supplier_invoices', billId);
   await lockSupplierInvoiceForUpdate(companyId, billId);
   await lockBillJournalChain(companyId, billId);
   await assertBillCanBeCredited(companyId, billId, { noteId: note.id });
-  await assertWithinBill(companyId, billId, note, note.id);
+  const vat = await assertWithinBill(companyId, billId, note, note.id, note.lines);
+  if (vat === note.vat) return {};
+  // A cent of rounding: the draft takes what the bill has left, stored before anything reads its total.
+  const total = round2(note.net + vat);
+  await sql`UPDATE credit_notes SET tax_amount = ${vat}, total_amount = ${total} WHERE id = ${note.id}::UUID AND company_id = ${companyId}::UUID`;
+  return { tax_amount: vat, total_amount: total };
 }
 
 /**
@@ -252,7 +262,7 @@ export async function billCapacityRefusals(companyId: string, noteIds: readonly 
   const lefts = new Map<string, { left: BillLeft; opening: boolean }>();
   for (const noteId of noteIds) {
     const [n] = (await sql`
-      SELECT supplier_invoice_id, subtotal, tax_amount, gl_account_id, credit_date FROM credit_notes
+      SELECT supplier_invoice_id, subtotal, tax_amount, gl_account_id, credit_date, vat_basis FROM credit_notes
       WHERE id = ${noteId}::UUID AND company_id = ${companyId}::UUID AND type = 'supplier' AND supplier_invoice_id IS NOT NULL
     `) as Record<string, unknown>[];
     if (!n) continue;
@@ -266,6 +276,7 @@ export async function billCapacityRefusals(companyId: string, noteIds: readonly 
     const creditDate = n.credit_date as Date | string;
     const note = { net: Number(n.subtotal), vat: Number(n.tax_amount ?? 0), hasAccount: !!n.gl_account_id,
       creditDate: creditDate instanceof Date ? fmtDate(creditDate)! : String(creditDate).slice(0, 10) };
+    if (!held.opening && (n.vat_basis ?? 'rate') === 'rate') note.vat = noteVatOnBill(held.left, note, 1);
     const problem = overBillProblem(held.left, note, held.opening);
     if (problem) { refused.set(noteId, problem); continue; }
     const onExcess = held.opening ? 0 : vatOn(Math.max(0, round2(note.net - held.left.net)), standardVatRatePctOn(note.creditDate));

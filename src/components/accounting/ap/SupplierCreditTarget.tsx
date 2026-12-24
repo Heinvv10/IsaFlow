@@ -17,6 +17,8 @@ interface Props {
   overBill: boolean;
   /** The note's amount excluding VAT. */
   net: number;
+  /** The VAT the note's lines come to. */
+  vat?: number;
   onBillId: (id: string) => void;
   onAccountId: (id: string) => void;
   keep: boolean;
@@ -25,7 +27,7 @@ interface Props {
 
 const field = 'w-full px-3 py-2 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg text-sm text-slate-900 dark:text-slate-100';
 
-export function SupplierCreditTarget({ bills, preview, error, billId, accountId, openingBalance, overBill, net, onBillId, onAccountId, keep, onKeep }: Props) {
+export function SupplierCreditTarget({ bills, preview, error, billId, accountId, openingBalance, overBill, net, vat, onBillId, onAccountId, keep, onKeep }: Props) {
   return (
     <div className="space-y-3">
       <div>
@@ -46,6 +48,9 @@ export function SupplierCreditTarget({ bills, preview, error, billId, accountId,
         </p>
       )}
       {preview?.overBill && <p className="text-sm text-amber-700 dark:text-amber-400">{preview.overBill}</p>}
+      {preview && preview.vat !== null && vat !== undefined && preview.vat !== vat && (
+        <p className="text-sm text-ink-muted">VAT on this credit note is {formatCurrency(preview.vat)}, what is left of the bill&apos;s VAT.</p>
+      )}
       {billId && preview?.inactiveAccount && (
         <p className="text-sm text-amber-700 dark:text-amber-400">An account this bill was booked to is inactive now. Choose the account to credit.</p>
       )}

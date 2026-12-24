@@ -27,9 +27,14 @@ describe('classifyBill', () => {
     const moved = row('old-obe', null, { account_type: 'equity' });
     expect(classifyBill([moved, ap], roles)).toBe('opening');
   });
+  it('an ordinary bill with a line on an equity account, such as drawings, is an ordinary bill', () => {
+    const drawings = row('drawings', null, { source: 'auto_supplier_invoice', has_items: true, account_type: 'equity' });
+    expect(classifyBill([drawings, ap], roles)).toBe('posted');
+    expect(classifyBill([drawings, { ...expense, source: 'auto_supplier_invoice' }, ap], roles)).toBe('posted');
+  });
   it('any other journal that would put the credit on equity is refused, never taken for one', () => {
     expect(classifyBill([{ ...equity, source: 'manual' }, ap], roles)).toBe('unclear');
-    expect(classifyBill([row('cap', null, { source: 'manual', account_type: 'equity' }), ap], roles)).toBe('unclear');
+    expect(classifyBill([row('cap', null, { source: 'manual', account_type: 'equity' }), ap], roles)).toBe('posted');
     expect(classifyBill([{ ...expense, source: 'manual' }, ap], roles)).toBe('posted');
     expect(classifyBill([], roles)).toBe('posted');
   });

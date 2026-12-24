@@ -6,7 +6,7 @@ import type { SupplierCreditPreview } from '@/modules/accounting/services/ap/sup
 const FAILED = 'Could not read the supplier\'s bills - try again';
 
 /** The note's own figures: with them the preview also answers with the journal posting would write. */
-export interface NoteDraftFigures { net: number; vat: number; glAccountId: string; creditDate: string }
+export interface NoteDraftFigures { net: number; vat: number; glAccountId: string; creditDate: string; lines?: number }
 
 export function useSupplierCreditPreview(
   supplierId: string, billId: string, total: number, keepOnAccount = false, note?: NoteDraftFigures,
@@ -16,7 +16,7 @@ export function useSupplierCreditPreview(
   const [version, setVersion] = useState(0);
   const amount = Number.isFinite(total) && total > 0 ? total.toFixed(2) : '0';
   const figures = note && Number.isFinite(note.net) && note.net > 0
-    ? new URLSearchParams({ net: note.net.toFixed(2), vat: note.vat.toFixed(2), glAccountId: note.glAccountId, creditDate: note.creditDate }).toString()
+    ? new URLSearchParams({ net: note.net.toFixed(2), vat: note.vat.toFixed(2), glAccountId: note.glAccountId, creditDate: note.creditDate, lines: String(note.lines ?? 1) }).toString()
     : '';
   const key = supplierId ? `${supplierId}|${billId}|${amount}|${autoApply}|${version}|${figures}` : '';
 

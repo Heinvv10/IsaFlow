@@ -161,7 +161,7 @@ async function handler(req: AuthenticatedNextApiRequest, res: NextApiResponse) {
       if (submitAction === 'post') {
         // The same Approve as the pre-write refusal above, asked again where the approval happens (the census sees only this one dominate).
         await assertMayApprove(companyId, userId, 'suppliers', 'supplier credit notes');
-        const result = await createAndPostAsPreviewed(companyId, userId, input, expected, parsedOnCreate, shownJournal(journalFingerprint));
+        const result = await createAndPostAsPreviewed(companyId, userId, input, expected, parsedOnCreate, shownJournal(journalFingerprint), lineItems.length);
         // R-035: the draft STAYS — a 409 is committed by withAuth — so the answer names it for the client to submit for approval.
         if ('approval' in result) {
           const { approval, note } = result;
@@ -182,7 +182,7 @@ async function handler(req: AuthenticatedNextApiRequest, res: NextApiResponse) {
         });
       }
 
-      const note = await createCreditNote(companyId, input, userId);
+      const note = await createCreditNote(companyId, input, userId, undefined, lineItems.length);
       log.info('Supplier credit note created as draft', { id: note.id }, 'accounting-api');
       return apiResponse.created(res, note);
     } catch (err) {

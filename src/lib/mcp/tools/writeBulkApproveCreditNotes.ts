@@ -26,6 +26,7 @@
  * Free to call: `approve_credit_note` is `null` in TOOL_FLOW_OPERATIONS.
  */
 import { SupplierCreditNoteRefusal, billCapacityRefusals, billCreditRefusal } from '@/modules/accounting/services/ap/supplierCreditNoteRules';
+import { holdBulkSupplierBills } from '@/modules/accounting/services/ap/supplierCreditNoteWalkLock';
 import type { McpTool } from '../types';
 import { validateSystemAccounts } from '@/modules/accounting/services/gl/systemAccountResolver';
 import {
@@ -251,6 +252,9 @@ export const bulkApproveCreditNotesTool: McpTool = {
     // the note-to-first-document leg. Standalone notes sort under '' and are
     // mutually unconstrained.
     const ordered = liveOrder(postable, states).map((p) => ({ ...p, entryDate: states.get(p.id)?.entryDate }));
+    // Every supplier bill of the batch before the first journal number, or a bill's cancel and this call can deadlock.
+    const supplierNotes = ordered.filter((p) => states.get(p.id)?.documentType === 'supplier').map((p) => p.id);
+    if (supplierNotes.length > 0) await holdBulkSupplierBills(ctx.companyId, supplierNotes, autoApply === 'fifo');
     const { posted, raced } = await postPartitionedDocuments(ctx, ordered, adapter, racedReason);
 
     const byId = new Map(ordered.map((o) => [o.id, o.index]));

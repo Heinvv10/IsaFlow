@@ -16,6 +16,7 @@ import { billCreditRefusal, billJournalStands, billLeftToCredit, overBillProblem
 import { BillChangedError, OpenBillsChangedError, supplierNoteJournalLines } from './supplierCreditNoteJournal';
 import { billHasInactiveAccount, billVatType, postingPreview, type PostingPreviewLine } from './supplierCreditPostingPreview';
 import { supplierBillKind } from './supplierOpeningBill';
+import { noteVatOnBill } from './supplierCreditVatCents';
 
 export interface CreditableBill { id: string; invoiceNumber: string; status: string; totalAmount: number; outstanding: number }
 
@@ -34,6 +35,8 @@ export interface SupplierCreditPreview {
   inactiveAccount: boolean;
   /** The VAT type the chosen bill's lines carry; '' when they differ, null with no ordinary bill chosen. */
   billVat: string | null;
+  /** The VAT the note takes: the bill's last cents where rounding is the only difference. */
+  vat: number | null;
   /** Why the figures are more than the bill can still take. */
   overBill: string | null;
   /** What of the chosen bill is still to credit; more than this needs an account of the note's own. */
@@ -44,7 +47,7 @@ export interface SupplierCreditPreview {
 
 export async function previewSupplierCredit(
   companyId: string, supplierId: string, billId: string | null, total: number, autoApply: CreditNoteAutoApply = 'fifo',
-  note?: { net: number; vat: number; glAccountId: string | null; creditDate: string },
+  note?: { net: number; vat: number; glAccountId: string | null; creditDate: string; lines?: number },
 ): Promise<SupplierCreditPreview> {
   const rows = (await sql`
     SELECT si.id, si.invoice_number, si.status, si.total_amount, si.total_amount - COALESCE(si.amount_paid, 0) AS outstanding,
@@ -66,10 +69,17 @@ export async function previewSupplierCredit(
     id: String(r.id), invoiceNumber: String(r.invoice_number), status: String(r.status),
     totalAmount: Number(r.total_amount), outstanding: Math.max(0, round2(Number(r.outstanding))),
   }));
-  const floor = invoiceFloor('supplier');
-  const application: SupplierCreditPreview['application'] = [];
   const billRefusal = billId ? await billCreditRefusal(companyId, billId) : null;
   const openingBalance = billId ? await supplierBillKind(companyId, billId) === 'opening' : false;
+  const billLeft = billId && !billRefusal ? await billLeftToCredit(companyId, billId, null, openingBalance) : null;
+  let figures = note;
+  if (note && billLeft && !openingBalance) {
+    const vat = noteVatOnBill(billLeft, note, note.lines ?? 1);
+    total = round2(total - note.vat + vat);
+    figures = { ...note, vat };
+  }
+  const floor = invoiceFloor('supplier');
+  const application: SupplierCreditPreview['application'] = [];
   if (autoApply === 'none' || (autoApply === 'linked' && !billId)) {
     // Kept on the supplier's account: posting lowers no bill.
   } else if (billId) {
@@ -84,16 +94,15 @@ export async function previewSupplierCredit(
     }
   }
   const applied = application.reduce((sum, a) => round2(sum + a.amount), 0);
-  const billLeft = billId && !billRefusal ? await billLeftToCredit(companyId, billId, null, openingBalance) : null;
   // A supplier note's last cent counts as used (deriveCreditNoteStatus), so it is not shown as credit left.
   const rest = round2(total - applied);
   const remainder = billRefusal || (applied > 0 && rest <= floor) ? 0 : Math.max(0, rest);
   const billVat = billId && !billRefusal && !openingBalance ? await billVatType(companyId, billId) : null;
-  const overBill = note && billLeft ? overBillProblem(billLeft, { ...note, hasAccount: !!note.glAccountId }, openingBalance) : null;
-  const shown = note && note.net > 0 && !billRefusal && !overBill && (billId || note.glAccountId)
-    ? await postingPreview(companyId, billId, note, supplierNoteJournalLines, NO_TAGS) : null;
+  const overBill = figures && billLeft ? overBillProblem(billLeft, { ...figures, hasAccount: !!figures.glAccountId }, openingBalance) : null;
+  const shown = figures && figures.net > 0 && !billRefusal && !overBill && (billId || figures.glAccountId)
+    ? await postingPreview(companyId, billId, figures, supplierNoteJournalLines, NO_TAGS) : null;
   const inactiveAccount = billId && !billRefusal ? await billHasInactiveAccount(companyId, billId) : false;
-  return { openingBalance, bills, application, remainder, billRefusal, billLeft, billVat, overBill, inactiveAccount,
+  return { openingBalance, bills, application, remainder, billRefusal, billLeft, billVat, overBill, inactiveAccount, vat: figures?.vat ?? null,
     posting: shown?.lines ?? null, journalFingerprint: shown?.fingerprint ?? null };
 }
 
@@ -134,10 +143,10 @@ export type CreatedAndPosted = { posted: CreditNote } | { note: CreditNote; appr
  */
 export async function createAndPostAsPreviewed(
   companyId: string, userId: string, input: CreditNoteCreateInput, expected: CreditNoteApplicationLine[] | undefined,
-  autoApply: CreditNoteAutoApply = 'fifo', fingerprint?: string,
+  autoApply: CreditNoteAutoApply = 'fifo', fingerprint?: string, vatLines = 1,
 ): Promise<CreatedAndPosted> {
   return withSavepoint('cn_create_previewed', async (): Promise<CreatedAndPosted> => {
-    const note = await createCreditNote(companyId, input, userId);
+    const note = await createCreditNote(companyId, input, userId, undefined, vatLines);
     try {
       return { posted: await approveAsPreviewed(companyId, note.id, userId, { autoApply }, expected, fingerprint) };
     } catch (err) {

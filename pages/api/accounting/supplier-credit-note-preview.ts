@@ -25,10 +25,12 @@ async function handler(req: AuthenticatedNextApiRequest, res: NextApiResponse): 
   if (autoApply === null) return apiResponse.badRequest(res, `autoApply must be one of: ${CREDIT_NOTE_AUTO_APPLY.join(', ')}`);
   const bill = typeof billId === 'string' && billId ? billId : null;
   // The note's own figures, for the accounts and VAT posting would write.
-  const { net, vat, glAccountId, creditDate } = req.query;
+  const { net, vat, glAccountId, creditDate, lines } = req.query;
   const figures = net === undefined ? undefined : {
     net: Number(net), vat: Number(vat), creditDate: String(creditDate),
     glAccountId: typeof glAccountId === 'string' && isUuidParam(glAccountId) ? glAccountId : null,
+    // How many rounded lines the VAT is made of: the cent of rounding a note may give up (display only here).
+    lines: Math.min(Math.max(Math.trunc(Number(lines)) || 1, 1), 200),
   };
   if (figures && !(Number.isFinite(figures.net) && figures.net >= 0 && Number.isFinite(figures.vat) && figures.vat >= 0 && /^\d{4}-\d{2}-\d{2}$/.test(figures.creditDate))) {
     return apiResponse.badRequest(res, 'net, vat and creditDate must be figures and a date (YYYY-MM-DD)');

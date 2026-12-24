@@ -54,6 +54,8 @@ const post = (supplierId: string, billId: string | undefined, subtotal: number, 
   { ...input(supplierId, billId, subtotal), ...(glAccountId ? { glAccountId } : {}) }, expected));
 const later = () => new Promise<'waiting'>((r) => setTimeout(() => r('waiting'), 700));
 
+const mcp = () => ({ companyId: fx.companyId, userId: fx.userId, tokenJti: 'jti', companyRole: 'owner', scopes: ['write:invoices'] }) as unknown as McpToolContext;
+
 describeIfDisposable('supplier credit note: the chosen bill, or what was shown', () => {
   beforeAll(async () => {
     fx = await seedFixture('cnbill', process.env.DATABASE_URL!);
@@ -491,6 +493,83 @@ describeIfDisposable('supplier credit note: the chosen bill, or what was shown',
     const ctx = { companyId: fx.companyId, userId: fx.userId, tokenJti: 'jti', companyRole: 'owner', scopes: ['write:invoices'] } as unknown as McpToolContext;
     const out = await inTx(fx, () => bulkApproveCreditNotesTool.handler({ credit_note_ids: [a.id, b.id], dry_run: true, idempotency_key: 'dry' }, ctx));
     expect(JSON.stringify(out)).toContain('bill_cannot_take_it');
+  });
+
+  /** A posted bill with 15% VAT, on `account`. */
+  async function vatBill(s: string, net: number, account = expenseId): Promise<string> {
+    const created = await inTx(fx, () => createSupplierInvoice(fx.companyId, { supplierId: s, invoiceNumber: `CHV${++seq}-${fx.tag}`.slice(0, 50),
+      invoiceDate: '2026-06-01', taxRate: 15, items: [{ description: 'Line', quantity: 1, unitPrice: net, taxRate: 15, glAccountId: account }] }, fx.userId));
+    await inTx(fx, () => approveSupplierInvoice(fx.companyId, created.id, fx.userId));
+    return created.id;
+  }
+  const notesOn = async (billId: string) => ((await sql`
+    SELECT subtotal, tax_amount, total_amount, status FROM credit_notes WHERE company_id = ${fx.companyId}::UUID AND supplier_invoice_id = ${billId}::UUID
+    ORDER BY created_at, id`) as Row[]).map((r) => [Number(r.subtotal), Number(r.tax_amount), Number(r.total_amount), r.status !== 'draft']);
+  const lines = (...amounts: number[]) => ({ submitAction: 'post', lineItems: amounts.map((unitPrice) => ({ description: 'Part', quantity: 1, unitPrice, vatType: 'standard' })) });
+
+  it('three notes of a third each take exactly the VAT of the bill, the preview showing the last cent', async () => {
+    const s = await seedSupplier(fx, 'thirds');
+    const named = await vatBill(s, 99.9);
+    const own = { supplierInvoiceId: named };
+    expect(await restPost(s, { ...own, ...lines(33.3) })).toBe(201);
+    expect(await restPost(s, { ...own, ...lines(33.3) })).toBe(201);
+    const shown = await inTx(fx, () => previewSupplierCredit(fx.companyId, s, named, 38.3, 'fifo',
+      { net: 33.3, vat: 5, glAccountId: null, creditDate: '2026-06-10' }));
+    expect(shown.overBill).toBeNull();
+    expect(shown.vat).toBe(4.99);
+    expect(shown.posting!.map((l) => [l.debit, l.credit])).toContainEqual([0, 4.99]);
+    expect(shown.application.map((a) => a.amount)).toEqual([38.29]);
+    expect(await restPost(s, { ...own, ...lines(33.3), expectedApplication: shown.application, journalFingerprint: shown.journalFingerprint })).toBe(201);
+    expect((await notesOn(named)).map((n) => n[1]).sort()).toEqual([4.99, 5, 5]);
+  });
+
+  it('a full credit in three lines of one note takes the bill\'s VAT, and drafts saved before the others posted fit too', async () => {
+    const s = await seedSupplier(fx, 'three-lines');
+    const whole = await vatBill(s, 99.9);
+    expect(await restPost(s, { supplierInvoiceId: whole, ...lines(33.3, 33.3, 33.3) })).toBe(201);
+    expect(await notesOn(whole)).toEqual([[99.9, 14.99, 114.89, true]]);
+    const later = await vatBill(s, 99.9);
+    const drafts = [];
+    for (let i = 0; i < 3; i++) drafts.push(await draftOn(s, later, 33.3, { taxRate: 15 }));
+    for (const d of drafts) await approve(d.id);
+    expect((await notesOn(later)).reduce((sum, n) => sum + Math.round(n[1]! as number * 100), 0)).toBe(1499);
+  });
+
+  it('a bill with a line on an equity account is credited like any bill', async () => {
+    const s = await seedSupplier(fx, 'drawings');
+    const drawings = String(((await sql`
+      INSERT INTO gl_accounts (company_id, account_code, account_name, account_type, normal_balance, is_active)
+      VALUES (${fx.companyId}::UUID, '3899', ${`Drawings ${fx.tag}`}, 'equity', 'debit', true) RETURNING id`) as Row[])[0]!.id);
+    const named = await vatBill(s, 100, drawings);
+    expect(await restPost(s, { supplierInvoiceId: named, ...lines(40) })).toBe(201);
+  });
+
+  it('a dry run counts the VAT of two drafts on one bill together', async () => {
+    const s = await seedSupplier(fx, 'dry-vat');
+    const named = await vatBill(s, 100);
+    const [a, b] = [await draftOn(s, named, 40, { taxRate: 15, taxAmount: 10 }), await draftOn(s, named, 40, { taxRate: 15, taxAmount: 10 })];
+    const out = await inTx(fx, () => bulkApproveCreditNotesTool.handler({ credit_note_ids: [a.id, b.id], dry_run: true, idempotency_key: 'dry-vat' }, mcp()));
+    expect(JSON.stringify(out)).toContain('bill_cannot_take_it');
+  });
+
+  it('a bulk approval and the cancel of one of its bills do not deadlock', async () => {
+    const s = await seedSupplier(fx, 'bulk-cancel');
+    const [first, second] = [await bill(s, 100), await bill(s, 100)].sort();
+    const [a, b] = [await draftOn(s, first, 10), await draftOn(s, second, 10)];
+    let release!: () => void; const held = new Promise<void>((r) => { release = r; });
+    let done!: () => void; const did = new Promise<void>((r) => { done = r; });
+    const cancel = inTx(fx, async () => {
+      await sql`SELECT id FROM supplier_invoices WHERE id = ${second!}::UUID AND company_id = ${fx.companyId}::UUID FOR UPDATE`;
+      done();
+      await held;
+      await cancelSupplierInvoice(fx.companyId, second!, fx.userId);
+    });
+    await did;
+    const bulk = inTx(fx, () => bulkApproveCreditNotesTool.handler({ credit_note_ids: [a.id, b.id], idempotency_key: 'bulk-cancel' }, mcp()));
+    bulk.catch(() => undefined);
+    await later();
+    release();
+    await expect(Promise.all([cancel, bulk])).resolves.toBeDefined();
   });
 
   it('an opening balance credit cannot go to an equity account, even a named one', async () => {

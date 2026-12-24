@@ -1,7 +1,9 @@
 /**
  * Whether a bill was brought in as an opening balance. The sign relied on is where its journal came from: the take-on wrote it
  * (`source = 'auto_migration'`, which no person or API can choose), it has no item lines, and apart from the payable leg every
- * leg is on equity. Any other bill that would put a credit on an equity account is 'unclear' and refused. A bill with no
+ * leg is on equity. Any other journal on the opening balance
+ * equity account is 'unclear' and refused, as is a take-on journal that is not wholly equity. An ordinary bill with a line on another
+ * equity account (drawings) is credited like any bill. A bill with no
  * journal is NOT taken for an opening balance: a journal lost through a fault looks the same.
  */
 import { sql } from '@/lib/neon';
@@ -28,8 +30,11 @@ export function classifyBill(rows: readonly BillKindRow[], roleIds: { payable: s
   const equity = other.filter((r) => r.account_type === 'equity' || is(r, 'opening_balance_equity', roleIds.equity));
   // An earlier importer posted the expense and VAT: those legs are there to reverse.
   if (equity.length === 0) return 'posted';
-  // A credit would land on equity. Only the take-on's own journal is known to be an opening balance.
-  if (rows[0]!.source !== 'auto_migration') return 'unclear';
+  if (rows[0]!.source !== 'auto_migration') {
+    // An ordinary bill may book to an equity account (drawings). Only the take-on's own account is in doubt.
+    const takeOn = equity.some((r) => is(r, 'opening_balance_equity', roleIds.equity));
+    return takeOn ? 'unclear' : 'posted';
+  }
   return equity.length === other.length && rows[0]!.has_items !== true ? 'opening' : 'unclear';
 }
 

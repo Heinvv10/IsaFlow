@@ -95,6 +95,8 @@ export async function createCreditNote(companyId: string,
   input: CreditNoteCreateInput,
   userId: string,
   actor?: PostingActorOpts,
+  /** How many rounded lines the VAT is made of, counted by the caller that priced them; never from a request body. */
+  vatLines = 1,
 ): Promise<CreditNote> {
   try {
     // The tenant + counterparty fence lives HERE, not in a caller. None of
@@ -152,12 +154,14 @@ export async function createCreditNote(companyId: string,
     // No rate named: one rule (storedCreditNoteRate), so the stored rate never contradicts the stored VAT.
     const taxRate = typed?.taxRate ?? await storedCreditNoteRate(companyId, input, input.taxAmount ?? null);
     // Exact cents (creditNoteVatAndTotal): the float product stored 4.99 on 33.30 at 15% (#1701 round 3).
-    const { taxAmount, totalAmount } = creditNoteVatAndTotal(input.subtotal, taxRate, typed ? typed.taxAmount : input.taxAmount);
+    let { taxAmount, totalAmount } = creditNoteVatAndTotal(input.subtotal, taxRate, typed ? typed.taxAmount : input.taxAmount);
     const totalProblem = creditNoteTotalProblem(totalAmount);
     if (totalProblem) throw new CreditNoteLinkError(totalProblem);
     if (input.type === 'supplier' && input.supplierInvoiceId) {
-      await assertWithinBill(companyId, input.supplierInvoiceId,
-        { net: input.subtotal, vat: taxAmount, hasAccount: !!glAccountId, creditDate: input.creditDate });
+      // A cent of rounding on the lines' VAT: the note takes exactly what the bill has left (a mirrored VAT stays as it is).
+      taxAmount = await assertWithinBill(companyId, input.supplierInvoiceId,
+        { net: input.subtotal, vat: taxAmount, hasAccount: !!glAccountId, creditDate: input.creditDate }, null, vatBasis === 'rate' ? vatLines : 0);
+      totalAmount = Math.round((input.subtotal + taxAmount) * 100) / 100;
     }
 
     // supplier_id is a UUID column (migration 202) referencing suppliers(id),

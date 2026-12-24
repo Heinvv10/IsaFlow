@@ -66,7 +66,7 @@ export default function NewSupplierCreditNotePage() {
   const [accountNeeded, setAccountNeeded] = useState(true);
   const noteAccount = accountNeeded ? accountId : '';
   const target = useSupplierCreditPreview(form.supplierId, billId, total, keepOnAccount,
-    { net: subtotal, vat: vatAmount, glAccountId: noteAccount, creditDate: vatDate });
+    { net: subtotal, vat: vatAmount, glAccountId: noteAccount, creditDate: vatDate, lines: lineItems.length });
   // "Credit this bill" on a bill page arrives with both.
   const { supplierId: fromSupplier, billId: fromBill } = router.query;
   useEffect(() => {
@@ -209,7 +209,7 @@ export default function NewSupplierCreditNotePage() {
               </div>
 
               <div className={`${card} p-5`}>
-                <SupplierCreditTarget overBill={overBill} net={subtotal} bills={target.bills} preview={target.preview} error={target.error}
+                <SupplierCreditTarget overBill={overBill} net={subtotal} vat={vatAmount} bills={target.bills} preview={target.preview} error={target.error}
                   billId={billId} accountId={accountId} openingBalance={target.openingBalance} keep={keep} onKeep={setKeep} onBillId={setBillId} onAccountId={setAccountId} />
               </div>
 
