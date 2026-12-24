@@ -50,8 +50,9 @@ async function problemOf(companyId: string, period: RunPeriod, employee: Payroll
   const now = salariedHolidayPay({ hoursWorked: Number(row.holiday_hours_worked), dayHours, ordinaryDay: row.holiday_ordinary_day === true }, rate).amountCents;
   const held = Math.round(Number(row.amount) * 100);
   if (now === held && dayHours === Number(row.holiday_day_hours)) return null;
-  return `${day} was captured at ${formatMoney(held / 100)} and today's figures give ${formatMoney(now / 100)}: capture the holiday again `
-    + '(remove it under Public holiday work on the pay run, then record it), then recalculate.';
+  // "Update" rewrites the row in place. Remove-then-record is refused once a weekly run of the month is approved.
+  return `${day} was captured at ${formatMoney(held / 100)} and today's figures give ${formatMoney(now / 100)}: under Public holiday work on `
+    + 'the pay run, choose this employee and date and press "Update holiday work", then recalculate.';
 }
 
 /**

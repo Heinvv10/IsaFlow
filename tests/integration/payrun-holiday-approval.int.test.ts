@@ -6,6 +6,7 @@
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { Pool } from 'pg';
 import { runLinesRefusal } from '../../src/modules/accounting/services/payroll/payrollRunRecalcGate';
+import { holidayRefusal, holidayRowChecks } from '../../src/modules/accounting/services/payroll/payrollRunHolidayGate';
 import { assertDisposable } from './mfa-impersonation-postgres.helpers';
 import { inputsFixture } from './payrun-period-inputs.helpers';
 import { calculatedRun } from './w3-01-payroll.helpers';
@@ -39,6 +40,10 @@ const onLine = async () => ((await line(dec)).validation_results as Array<{ code
 const employee = (set: string) => pool.query(`UPDATE payroll_employees SET ${set} WHERE id = $1`, [state.employee]);
 const basic = (set: string) => pool.query(`UPDATE payroll_employee_components SET ${set} WHERE employee_id = $1 AND is_recurring`, [state.employee]);
 const recalculate = async () => expect((await fx.recalculate(dec)).statusCode).toBe(200);
+const approvedWeek = () => pool.query(
+  `INSERT INTO payroll_run_headers (company_id, period_year, period_month, period_start, period_end, pay_frequency, status)
+   VALUES ($1, 2026, 12, '2026-12-07', '2026-12-13', 'weekly', 'approved')`, [state.coA]);
+const held = async () => (await holidayRefusal(state.coA, dec))?.detail ?? '';
 const overtime = (active: boolean) => pool.query('UPDATE payroll_components SET is_active = $2 WHERE id = $1', [state.comp.overtime, active]);
 
 beforeAll(fx.setUp);
@@ -60,9 +65,9 @@ describe('the stored amount against today\'s data', () => {
     expect(await refusal()).toBeNull();
     await change();
     // Before any recalculation too: an audited change of the employee's terms asks for one first.
-    expect((await refusal())?.detail).toMatch(/capture the holiday again|recalculate this run/i);
+    expect((await refusal())?.detail).toMatch(/Update holiday work|recalculate this run/i);
     await recalculate();
-    expect(await onLine()).toMatch(/capture the holiday again/i);
+    expect(await onLine()).toMatch(/press "Update holiday work"/);
     expect((await refusal())?.code).toBe('holiday_terms_changed');
     await captureAgain();
     expect(await onLine()).toBe('');
@@ -133,9 +138,7 @@ describe('capture and removal', () => {
     await capture();
     await pool.query(`UPDATE payroll_employee_components SET effective_to = effective_from - 1 WHERE employee_id = $1 AND holiday_date IS NOT NULL`, [state.employee]);
     await recalculate();
-    await pool.query(
-      `INSERT INTO payroll_run_headers (company_id, period_year, period_month, period_start, period_end, pay_frequency, status)
-       VALUES ($1, 2026, 12, '2026-12-07', '2026-12-13', 'weekly', 'approved')`, [state.coA]);
+    await approvedWeek();
     const before = await stored();
     const res = await holiday(8);
     expect([res.statusCode, /already paid/.test(JSON.stringify(res.body))], JSON.stringify(res.body)).toEqual([400, true]);
@@ -156,5 +159,94 @@ describe('capture and removal', () => {
     const gone = await holiday(null, eightHours);
     expect(gone.statusCode, JSON.stringify(gone.body)).toBe(200);
     expect(await stored()).toEqual([]);
+  });
+});
+
+describe('the message, followed word for word', () => {
+  it('names "Update", which works where an approved weekly run of the month refuses a new entry', async () => {
+    await capture();
+    await approvedWeek();
+    await basic('amount = 26000');
+    await recalculate();
+    expect(await onLine()).toContain('choose this employee and date and press "Update holiday work"');
+    expect(await onLine()).not.toMatch(/remove/i);
+    // The panel's "Update holiday work": the hours it shows, sent against the row it shows.
+    const res = await holiday(8, eightHours);
+    expect(res.statusCode, JSON.stringify(res.body)).toBe(200);
+    await recalculate();
+    expect((await stored()).map((r) => r.amount)).toEqual([1200]);
+    expect(await refusal()).toBeNull();
+    expect((await line(dec)).gross).toBe(27200);
+  });
+});
+
+describe('each term the check judges', () => {
+  it.each([
+    ['they started after the holiday', `start_date = '2026-12-28'`, 'they were not employed on that day'],
+    ['they are paid by the hour now', `pay_basis = 'hourly', hourly_rate = 100`, 'they are no longer on a fixed salary'],
+    ['they are paid weekly now', `pay_frequency = 'weekly'`, 'they are no longer paid monthly'],
+  ])('holds the run and says why when %s', async (_case, change, why) => {
+    await capture();
+    await employee(change);
+    await recalculate();
+    expect(await held()).toContain(why);
+  });
+
+  it('holds the run when the employee drops off it with nothing else changed', async () => {
+    await capture();
+    await employee(`status = 'inactive'`);
+    await recalculate();
+    expect(await held()).toContain('they are not on this run');
+  });
+
+  it('holds a row whose day changed length although its amount did not, until "Update" is pressed', async () => {
+    const tenHours = (expected: Held) => holiday(10, expected);
+    expect((await tenHours(null)).statusCode).toBe(200);
+    await employee('hours_per_day = 9');
+    await recalculate();
+    expect(await onLine()).toContain('Update holiday work');
+    expect((await tenHours({ hoursWorked: 10, ordinaryDay: true })).statusCode).toBe(200);
+    await recalculate();
+    expect(await onLine()).toBe('');
+  });
+
+  it('prices a day they do not ordinarily work as captured: day plus hours, and nothing to hold', async () => {
+    const res = await put(dec, { employeeId: state.employee, holiday: { date: DATE, hoursWorked: 8, ordinaryDay: false, expected: null } });
+    expect(res.statusCode, JSON.stringify(res.body)).toBe(200);
+    await recalculate();
+    expect([await onLine(), await refusal()]).toEqual(['', null]);
+    expect((await line(dec)).gross).toBe(21846.15);
+  });
+
+  it('a line left flagged by its calculation asks for a recalculation although the terms fit again', async () => {
+    const uif = (on: boolean) => pool.query('UPDATE payroll_components SET is_uif_applicable = $2 WHERE id = $1', [state.comp.overtime, on]);
+    await capture();
+    await uif(false);
+    await recalculate();
+    await uif(true);
+    expect(await held()).toContain('recalculate this run');
+  });
+
+  it('a replaced row holds nothing', async () => {
+    await capture();
+    // As a replacement leaves a once-off: cut short and marked.
+    await pool.query(`UPDATE payroll_employee_components SET superseded_at = NOW(), effective_to = '2026-12-15'
+                       WHERE employee_id = $1 AND holiday_date IS NOT NULL`, [state.employee]);
+    await recalculate();
+    expect(await held()).toBe('');
+    expect(await refusal()).toBeNull();
+  });
+
+  // Row level security hides the other company from the app, so the query's own filter is asked on a connection that sees all.
+  it('judges one company\'s rows itself, whatever the connection may see', async () => {
+    await pool.query(
+      `INSERT INTO payroll_employee_components (employee_id, component_id, amount, quantity, quantity_unit, rate_multiplier, effective_from,
+         effective_to, is_recurring, holiday_date, holiday_hours_worked, holiday_day_hours, holiday_ordinary_day)
+       VALUES ($1, $2, 1, 1, 'hour', 1.0, '2026-12-01', '2026-12-31', FALSE, $3, 8, 8, TRUE)`, [state.employeeB, state.comp.foreign, DATE]);
+    try {
+      expect(await holidayRowChecks(state.coA, { year: 2026, month: 12 }, true, [])).toEqual([]);
+    } finally {
+      await pool.query('DELETE FROM payroll_employee_components WHERE employee_id = $1 AND holiday_date IS NOT NULL', [state.employeeB]);
+    }
   });
 });
