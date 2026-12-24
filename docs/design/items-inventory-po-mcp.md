@@ -174,7 +174,8 @@ day, the existence of the source document, and the state of the item and warehou
 received note not found"; nothing is written; cancel it on the new code). A receipt it takes writes NO stock movement and nothing refuses
 it. Once the new code is back, find those receipts with the query in the header of migration 1070. On a PO that is not closed, cancel each
 and receive the goods again; a receipt on a live bill needs the bill cancelled first. On a CLOSED PO do not cancel: a closed PO receives
-nothing, so the receipt would be lost. That header has the SQL that writes the missing movements instead. It also merges a tracked duplicate into an untracked item; the same header
+nothing, so the receipt would be lost. That header has the SQL that writes the missing movements instead; it stops when the note names a
+deleted item, which is restored first. It also merges a tracked duplicate into an untracked item; the same header
 has the query and the repair.
 
 **C1 slices:** (1) migration, ledger service, receipt and cancel; (2) stock documents service and MCP tools; (3) screens and reports.

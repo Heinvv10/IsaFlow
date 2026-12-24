@@ -9,7 +9,7 @@ import { Pool } from 'pg';
 import { assertDisposable } from './mfa-impersonation-postgres.helpers';
 import { dropBillFixture, seedBillFixture, type BillFixture } from './helpers/budgetBillFixture';
 import { callTool, dropGrnExtras, dropMaintExtras, grnArgs, poState } from './helpers/grnHarness';
-import { dropStock, itemState, move, movementsOf, onHand, seedItemPo, seedStockItem, seedWarehouse, trackedTyped } from './helpers/stockWorld';
+import { dropStock, itemCode, itemState, move, movementsOf, onHand, seedItemPo, seedStockItem, seedWarehouse, trackedTyped } from './helpers/stockWorld';
 import { cancelGoodsReceivedTool as cancel } from '@/lib/mcp/tools/writeCancelGoodsReceived';
 import { closePurchaseOrderTool as close } from '@/lib/mcp/tools/writeClosePurchaseOrder';
 import { createGoodsReceivedTool as create } from '@/lib/mcp/tools/writeCreateGoodsReceived';
@@ -84,6 +84,29 @@ describe('a receipt the old release took of a tracked item', () => {
     await call(cancel, { grn_id: x.note, reason: 'repair' });
     await call(create, grnArgs(x.po, [[0, 4], [1, 2.5], [2, 1], [3, 9]]));
     expect([await onHand(pool, x.a), await onHand(pool, x.b)]).toEqual(['5', '2.5']);
+  });
+
+  it.each([['one of its items', false], ['every item of it', true]])('a note with %s deleted: it stops as a whole with its own message; restored, it is repaired', async (_name, both) => {
+    const x = await oldReceipt(true);
+    await pool.query('UPDATE items SET deleted_at = now() WHERE id = ANY($1::uuid[])', [both ? [x.a, x.b] : [x.b]]);
+    const shown = (await found()).filter((r) => r.note_id === x.note).map((r) => [r.code, r.deleted_at !== null]);
+    expect(Object.fromEntries(shown)).toEqual({ [await itemCode(pool, x.a)]: both, [await itemCode(pool, x.b)]: true });
+    await expect(repair(x.note)).rejects.toThrow(/deleted item/);
+    for (const id of [x.a, x.b]) expect([await onHand(pool, id), await movementsOf(pool, id)]).toEqual(['0', []]);
+    await pool.query('UPDATE items SET deleted_at = NULL WHERE id = ANY($1::uuid[])', [[x.a, x.b]]);
+    await repair(x.note);
+    expect([await onHand(pool, x.a), await onHand(pool, x.b)]).toEqual(['5', '2.5']);
+  });
+
+  it('a deleted item the note would not book does not stop it: every unit rejected, or untracked', async () => {
+    const [a, rejected, plain] = [await seedStockItem(pool, f, false), await seedStockItem(pool, f, false), await seedStockItem(pool, f, false)];
+    const po = await seedItemPo(pool, f, [a, rejected, plain], 10);
+    const note = String((await call(create, grnArgs(po, [[0, 4], [1, 0, 3], [2, 1]]))).grn_id);
+    await call(close, { po_id: po.po, reason: 'nothing more is coming' });
+    await track(a, rejected);
+    await pool.query('UPDATE items SET deleted_at = now() WHERE id = ANY($1::uuid[])', [[rejected, plain]]);
+    await repair(note);
+    expect([await onHand(pool, a), await onHand(pool, rejected), await onHand(pool, plain)]).toEqual(['4', '0', '0']);
   });
 
   it('over a typed quantity, or with no active default warehouse, it stops with nothing written', async () => {

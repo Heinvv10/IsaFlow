@@ -98,7 +98,7 @@
 --   RECEIPT. A receipt it TAKES of a tracked item writes NO movement, and nothing refuses it: the item's stock is then short by that
 --   receipt. To find them, with the time the old release ran (a receipt from before the item was tracked looks the same and is right
 --   as it is):
---     SELECT DISTINCT g.company_id, g.id AS note_id, g.grn_number, po.po_number, po.status AS po_status, i.code
+--     SELECT DISTINCT g.company_id, g.id AS note_id, g.grn_number, po.po_number, po.status AS po_status, i.code, i.deleted_at
 --       FROM goods_received_notes g JOIN purchase_orders po ON po.id = g.purchase_order_id JOIN grn_items gi ON gi.grn_id = g.id
 --       JOIN po_items pi ON pi.id = gi.po_item_id JOIN items i ON i.id = pi.item_id AND i.inventory_tracked
 --      WHERE g.status <> 'cancelled' AND gi.quantity_received > 0 AND g.created_at BETWEEN <rolled back> AND <rolled forward>
@@ -108,13 +108,19 @@
 --   'closed': do NOT cancel the note. The cancel works, but a closed PO receives nothing and nothing reopens one closed by hand, so the
 --   receipt would be lost. No tool or screen repairs it. Write the movements the old release left out, as postgres, one note at a time;
 --   the note, its bill and the PO stay as they are, and a later cancel of the note reverses the movements. It stops with nothing written on
---   a note that needs no repair, a PO that is not closed, a company with no active default warehouse, or an item with a typed quantity
---   (clear that first).
+--   a note that needs no repair, a PO that is not closed, a company with no active default warehouse, an item with a typed quantity
+--   (clear that first), or a deleted item (deleted_at above): one deleted item stops the whole note, because stock is never put on a deleted
+--   item. Restore the item first (PUT /api/accounting/soft-delete), then run it.
 --   THIS WRITES LIVE STOCK: get approval first, take a backup, and run the find query above before and after it.
 --     DO $$ DECLARE note uuid := '<note_id>'; written int; BEGIN
 --       PERFORM 1 FROM purchase_orders WHERE id = (SELECT purchase_order_id FROM goods_received_notes WHERE id = note) FOR UPDATE;
 --       PERFORM 1 FROM items WHERE id IN (SELECT pi.item_id FROM grn_items gi JOIN po_items pi ON pi.id = gi.po_item_id WHERE gi.grn_id = note)
 --         ORDER BY id FOR NO KEY UPDATE;
+--       IF EXISTS (SELECT 1 FROM grn_items gi JOIN po_items pi ON pi.id = gi.po_item_id JOIN items i ON i.id = pi.item_id
+--                   WHERE gi.grn_id = note AND gi.quantity_received > 0 AND i.inventory_tracked AND i.deleted_at IS NOT NULL
+--                     AND NOT EXISTS (SELECT 1 FROM stock_movements sm WHERE sm.source_line_id = gi.id)) THEN
+--         RAISE EXCEPTION 'note % names a deleted item, so nothing was written; restore the item first', note;
+--       END IF;
 --       INSERT INTO stock_movements (company_id, item_id, warehouse_id, movement_type, quantity, unit_cost, total_cost, movement_date,
 --                                    reference_type, reference_id, source_line_id, created_by)
 --       SELECT g.company_id, i.id, w.id, 'grn', gi.quantity_received, NULL, NULL, g.received_date, 'goods_received_note', g.id, gi.id, 'repair 1070'
@@ -143,7 +149,19 @@
 --   It has no clear_typed_quantity: wait for the new code.
 --
 -- Rollback (down SQL; roll the code back first, and only while there is no item row: they are the stock record):
---   Run 1021's DROP / CREATE FUNCTION goods_received_note_cancel with its OWNER, REVOKE, GRANT and app_definer_reviews statements, then
+--   (Run it whole, in one session, as postgres: psql -v ON_ERROR_STOP=1 -f <file>. It is one transaction: when there is an item row, when one
+--   of the tables is in use, or when any step fails, it stops and nothing has changed. If a table was in use, run it again.)
+--   BEGIN;
+--   LOCK TABLE public.stock_movements, public.items, public.warehouses IN ACCESS EXCLUSIVE MODE NOWAIT;
+--   SET LOCAL row_security = off;
+--   (With that, a role that row security would hide item rows from gets an error, not an empty answer.)
+--   DO $$ BEGIN
+--     IF EXISTS (SELECT 1 FROM public.stock_movements WHERE product_id IS NULL) THEN
+--       RAISE EXCEPTION '1070 rollback: stock_movements holds item rows, which are the stock record, so nothing was changed';
+--     END IF;
+--   END $$;
+--   (Here, inside this transaction, run 1021's DROP / CREATE FUNCTION goods_received_note_cancel with its OWNER, REVOKE, GRANT and
+--   app_definer_reviews statements.)
 --   (migration_admin keeps SELECT on stock_movements: it had ALL on the table before this migration, from 348, so the GRANT below added
 --   nothing, and a REVOKE here would leave it with less than it had.)
 --   DROP TRIGGER IF EXISTS stock_movements_typed_quantity_kept ON public.stock_movements;
@@ -172,6 +190,7 @@
 --   (anon, authenticated and service_role do not get UPDATE, DELETE and TRUNCATE on stock_movements back, where they had them: as a rule
 --   they should not have them.)
 --   (quantity and current_qty stay NUMERIC(19,4): narrowing them could round.)
+--   COMMIT;
 
 SET LOCAL lock_timeout = '5s';
 SET LOCAL statement_timeout = '120s';
