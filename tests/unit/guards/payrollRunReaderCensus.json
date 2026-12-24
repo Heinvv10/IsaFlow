@@ -7,6 +7,9 @@
   "src/modules/accounting/services/payroll/employeeReadinessRead.ts": [
    "ORDER BY ${runOrderKeySql('h')} DESC"
   ],
+  "src/modules/accounting/services/payroll/payrollBasicStandIn.ts": [
+   {"line":16,"text":"FROM payroll_employee_components pec","class":"S","owner":"FQc","why":"whether one employee ever had a recurring Basic Salary, company-joined; no run"}
+  ],
   "src/modules/accounting/services/payroll/payrollJournalReversalGuard.ts": [
    "ORDER BY (journal_entry_id = ${rootId}::uuid) DESC NULLS LAST, ${runOrderKeySql('h')}"
   ],

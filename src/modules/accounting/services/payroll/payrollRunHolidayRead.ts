@@ -10,6 +10,7 @@ import { formatDisplayDate } from '@/utils/dateFormat';
 import { getEmployeeComponents } from './payrollComponentService';
 import { publicHolidaysBetween, type HolidayWork } from './payrollHolidayPay';
 import { bceaThresholdAt, exactHourlyRate, PERIODS_A_YEAR, regularAnnualEarnings } from './payrollRunInputUnits';
+import { standInProblem } from './payrollBasicStandIn';
 import { hoursComponentOf } from './payrollRunHoursRead';
 import { monthBounds, type RunPeriod } from './payrollRunPeriodInputsRead';
 import { payrollRunReadDate } from './payrollRunReadDate';
@@ -66,6 +67,10 @@ export async function holidayRows(db: TxSql, companyId: string, period: RunPerio
 
 export type HolidayRate = { rate: number } | { problem: string };
 
+/** An earning cannot be renamed: the way out is one called "Basic Salary" with the salary moved to it. */
+const SEVERAL_BASICS = 'this pay period has more than one 3601 earning of this employee and not exactly one called "Basic Salary". '
+  + 'Put the salary under an earning called "Basic Salary" (create it if the company has none): end its present earning and add the amount there.';
+
 /**
  * The ordinary hourly rate of a salary on one day: the basic in force that day over the period's hours, unrounded. WHICH
  * earning is the basic is judged over every recurring one in force at any time in the run's period, so another 3601 earning
@@ -83,7 +88,9 @@ export async function holidayRateOn(companyId: string, employee: PayrollEmployee
   `) as Array<{ id: string; name: string; sarsSourceCode: string; componentType: string }>;
   if (inPeriod.length === 0) return { problem: 'the employee has no Basic Salary (3601) in this pay period.' };
   const found = hoursComponentOf(inPeriod);
-  if (!('component' in found)) return { problem: 'name exactly one of this employee\'s 3601 earnings of this period "Basic Salary".' };
+  if (!('component' in found)) return { problem: SEVERAL_BASICS };
+  const standIn = await standInProblem(companyId, employee.id, found.component.name);
+  if (standIn) return { problem: standIn };
   const held = (await getEmployeeComponents(employee.id, companyId, date, date))
     .filter((c) => c.isRecurring !== false && c.component.id === found.component.id);
   if (held.length === 0) {
