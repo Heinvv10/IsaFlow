@@ -34,7 +34,7 @@ function remainingQuantity(item: POItem): number {
 }
 
 // Also for an error page from in front of the app: either way the app has not said what became of the receipt.
-const UNCONFIRMED = 'It is not confirmed whether the note was saved. Press Create GRN again: it will not be booked twice.';
+const UNCONFIRMED = 'It is not confirmed whether the note was saved. Press Create GRN again here: it will not be booked twice. If you leave or reload this page, check the goods received list first.';
 const inp = 'w-full px-3 py-2 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg text-sm text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-amber-500/30 focus:border-amber-500 transition-colors';
 const lbl = 'block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1.5';
 const card = 'bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-sm';
@@ -52,7 +52,7 @@ export default function NewGRNPage() {
   const [loadingItems, setLoadingItems] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
-  const [saved, setSaved] = useState(false);
+  const [saved, setSaved] = useState('');
   const dates = useDateGate();
   const idempotency = useIdempotencyKey();
   const firstSentAt = useRef<number | null>(null);
@@ -106,11 +106,11 @@ export default function NewGRNPage() {
     if (items.length === 0) { setError('Enter at least one received quantity'); return; }
     firstSentAt.current ??= Date.now();
     if (Date.now() - firstSentAt.current >= KEY_ANSWERS_MS) { // the server soon forgets the key, and would book it as a new receipt
-      setError('This form was first sent too long ago to send it again safely. Check the goods received list, then reload this page and enter the note again only if it is not there.');
+      setError('This form was first sent too long ago to be sent again. Check the goods received list, and if the note is not there, reload this page to open a new note.');
       return;
     }
     setSaving(true);
-    setSaved(false);
+    setSaved('');
     setError('');
     try {
       const res = await apiFetch('/api/accounting/goods-received', {
@@ -120,7 +120,12 @@ export default function NewGRNPage() {
         body: JSON.stringify({ purchaseOrderId: selectedPO, receivedDate, notes: [deliveryNote && `Delivery note: ${deliveryNote}`, notes].filter(Boolean).join(' — ') || null, items }),
       });
       await assertOk(res, UNCONFIRMED);
-      setSaved(true);
+      if (res.headers.get('Idempotent-Replayed')) { // the answer to an earlier send: what is on the screen may be another delivery
+        const json = await res.json().catch(() => null) as { data?: { grn_number?: string } } | null;
+        setSaved(`This form was already saved as ${json?.data?.grn_number ?? 'a goods received note'}, so nothing was added now. Start a new note for anything still to receive.`);
+        return;
+      }
+      setSaved('The goods received note was saved.');
       try { await router.push('/accounting/goods-received'); } catch (e) { log.warn('navigation failed', { error: e }, 'goods-received-new'); }
     } catch (err) {
       // 422 is the key's refusal only: this form's receipt is booked, and what is on the screen now differs from it.
@@ -153,7 +158,9 @@ export default function NewGRNPage() {
               )}
               {saved && (
                 <div role="status" className="p-3 bg-emerald-50 dark:bg-emerald-900/20 rounded-xl border border-emerald-200 dark:border-emerald-800 text-emerald-700 dark:text-emerald-400 text-sm">
-                  The goods received note was saved. <Link href="/accounting/goods-received" className="underline">Open the goods received list</Link>
+                  {saved} <Link href="/accounting/goods-received" className="underline">Open the goods received list</Link>
+                  {/* A reload, not a link: a link to this same page keeps the form, and its key. */}
+                  {' · '}<button type="button" onClick={() => router.reload()} className="underline">Start a new note</button>
                 </div>
               )}
 

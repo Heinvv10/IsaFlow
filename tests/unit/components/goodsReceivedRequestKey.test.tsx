@@ -5,9 +5,9 @@ import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/re
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ReactNode } from 'react';
 
-const push = vi.hoisted(() => vi.fn());
+const { push, reload } = vi.hoisted(() => ({ push: vi.fn(), reload: vi.fn() }));
 vi.mock('next/link', () => ({ default: ({ children, href }: { children: ReactNode; href: string }) => <a href={href}>{children}</a> }));
-vi.mock('next/router', () => ({ useRouter: () => ({ push, query: {}, pathname: '/' }) }));
+vi.mock('next/router', () => ({ useRouter: () => ({ push, reload, query: {}, pathname: '/' }) }));
 vi.mock('@/components/layout/AppLayout', () => ({ AppLayout: ({ children }: { children: ReactNode }) => <div>{children}</div> }));
 vi.mock('@/lib/logger', () => ({ log: { error: vi.fn(), warn: vi.fn(), info: vi.fn(), debug: vi.fn() } }));
 vi.mock('@/lib/apiFetch', async () => (await import('../helpers/apiJsonOverMock')).mockedApiFetchModule());
@@ -24,6 +24,7 @@ const refusal = (status: number, message: string) => new Response(JSON.stringify
 
 /** A server that keeps the rule of the route: one booking per key, the first answer again for the same body, 422 for another. Without a
  *  key it books every request, as the route did before it required one. */
+let received: number; // of the order's 10, as the order shows it
 let bookings: Array<{ key: string; body: string }>;
 let sent: Array<{ key: string; body: string }>;
 let before: (attempt: number) => Response | null;
@@ -40,18 +41,19 @@ async function server(init: RequestInit): Promise<Response> {
   if (!first) bookings.push({ key, body });
   const lost = after(attempt);
   if (lost) return lost;
-  return ok({ id: 'g1' }, 201, first ? { 'Idempotent-Replayed': 'true' } : undefined);
+  return ok({ id: 'g1', grn_number: 'GRN-00012' }, 201, first ? { 'Idempotent-Replayed': 'true' } : undefined);
 }
 
 beforeEach(() => {
-  bookings = []; sent = [];
+  bookings = []; sent = []; received = 0;
+  reload.mockReset();
   before = () => null; after = () => null;
   push.mockReset().mockResolvedValue(true);
   vi.mocked(apiFetch).mockReset().mockImplementation(async (url: unknown, init?: unknown) => {
     const u = String(url);
     if (u.includes('/purchase-orders?status=approved')) return ok([{ id: 'po1', po_number: 'PO-1', supplier_name: 'Acme' }]);
     if (u.includes('/purchase-orders?status=')) return ok([]);
-    if (u.includes('/purchase-orders/po1')) return ok({ items: [{ id: 'pi1', description: 'Bolts', quantity: 5, quantity_received: 0 }] });
+    if (u.includes('/purchase-orders/po1')) return ok({ items: [{ id: 'pi1', description: 'Bolts', quantity: 10, quantity_received: received }] });
     return server(init as RequestInit);
   });
 });
@@ -72,7 +74,8 @@ async function submit() {
   await waitFor(() => expect(sent).toHaveLength(n + 1));
   await waitFor(() => expect(button().disabled).toBe(false));
 }
-const UNCONFIRMED = /not confirmed whether.*saved.*Create GRN again.*not be booked twice/i;
+const UNCONFIRMED = /not confirmed whether.*saved.*Create GRN again here.*not be booked twice.*leave or reload this page, check the goods received list first/i;
+const ALREADY_SAVED = /already saved as GRN-00012.*nothing was added now/i;
 const lostAnswer = (): never => { throw new TypeError('Failed to fetch'); };
 
 describe('the key of the new goods received note form', () => {
@@ -87,7 +90,7 @@ describe('the key of the new goods received note form', () => {
     expect(bookings).toHaveLength(1);
   });
 
-  it('a resend after a lost answer books once, and the repeated answer counts as saved', async () => {
+  it('a resend after a lost answer books once, and the repeated answer says the receipt was already saved', async () => {
     after = (n) => (n === 1 ? lostAnswer() : null);
     await openForm();
     await submit();
@@ -95,7 +98,8 @@ describe('the key of the new goods received note form', () => {
     expect(screen.queryByText(/could not create/i)).toBeNull(); // it may well have been
     expect(push).not.toHaveBeenCalled();
     await submit();
-    expect(push).toHaveBeenCalledWith(LIST);
+    expect(screen.getByRole('status').textContent).toMatch(ALREADY_SAVED);
+    expect(push).not.toHaveBeenCalled();
     expect(screen.queryByText(UNCONFIRMED)).toBeNull();
     expect(sent[1]!.key).toBe(sent[0]!.key);
     expect(bookings).toHaveLength(1);
@@ -107,8 +111,34 @@ describe('the key of the new goods received note form', () => {
     await submit();
     expect(screen.getByText(UNCONFIRMED)).toBeTruthy();
     await submit();
-    expect(push).toHaveBeenCalledWith(LIST);
+    expect(screen.getByRole('status').textContent).toMatch(ALREADY_SAVED);
     expect(bookings).toHaveLength(1);
+  });
+
+  it('the rest of the order entered in a form whose answer was lost is not taken for saved: it says so, with the list and a new note', async () => {
+    after = (n) => (n === 1 ? lostAnswer() : null);
+    await openForm();
+    quantity('5');
+    await submit();
+    received = 5; // the first 5 were booked: picking the order again offers the other 5, the same body as before
+    fireEvent.change(screen.getByLabelText(/Purchase order/), { target: { value: '' } });
+    await waitFor(() => expect(screen.queryByText('Bolts')).toBeNull());
+    fireEvent.change(screen.getByLabelText(/Purchase order/), { target: { value: 'po1' } });
+    await waitFor(() => expect((screen.getByRole('spinbutton') as HTMLInputElement).value).toBe('5'));
+    await submit();
+    expect(sent[1]).toEqual(sent[0]);
+    expect(push).not.toHaveBeenCalled();
+    expect(screen.getByRole('status').textContent).toMatch(ALREADY_SAVED);
+    expect(screen.getByRole('link', { name: /open the goods received list/i }).getAttribute('href')).toBe(LIST);
+    fireEvent.click(screen.getByRole('button', { name: /start a new note/i }));
+    expect(reload).toHaveBeenCalledTimes(1); // a link to this same page would keep the form, and its key
+  });
+
+  it('a first answer goes to the list', async () => {
+    await openForm();
+    await submit();
+    expect(push).toHaveBeenCalledTimes(1);
+    expect(push).toHaveBeenCalledWith(LIST);
   });
 
   it('a form changed after a lost answer does not book a second receipt, and says to check the list', async () => {
@@ -145,11 +175,12 @@ describe('the key of the new goods received note form', () => {
     expect(screen.getByRole('status').textContent).toMatch(/goods received note was saved/i);
     expect(screen.getByRole('link', { name: /open the goods received list/i }).getAttribute('href')).toBe(LIST);
     await submit();
+    expect(screen.getByRole('status').textContent).toMatch(ALREADY_SAVED);
     expect(bookings).toHaveLength(1);
-    expect(push).toHaveBeenCalledTimes(2);
+    expect(push).toHaveBeenCalledTimes(1);
   });
 
-  it('sends nothing once its key is too old to be answered, counted from the first send, and says to check the list and reload', async () => {
+  it('sends nothing once its key is too old to be answered, counted from the first send, and says to check the list and open a new note', async () => {
     after = () => lostAnswer();
     await openForm();
     const opened = Date.now();
@@ -161,7 +192,7 @@ describe('the key of the new goods received note form', () => {
     await submit(); // the second send does not start the time again
     at(6 * KEY_ANSWERS_MS);
     fireEvent.click(button());
-    expect(await screen.findByText(/check the goods received list.*reload/i)).toBeTruthy();
+    expect(await screen.findByText(/check the goods received list.*new note/i)).toBeTruthy();
     expect(button().disabled).toBe(false);
     expect(sent).toHaveLength(2);
     expect(bookings).toHaveLength(1);
