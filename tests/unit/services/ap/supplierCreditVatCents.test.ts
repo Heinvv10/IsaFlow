@@ -4,6 +4,7 @@ import { describe, expect, it, vi } from 'vitest';
 vi.mock('@/lib/neon', () => ({ sql: vi.fn() }));
 import { noteVatOnBill, vatOn } from '@/modules/accounting/services/ap/supplierCreditVatCents';
 import { overBillProblem, type BillLeft } from '@/modules/accounting/services/ap/supplierCreditNoteRules';
+import { journalFingerprint } from '@/modules/accounting/services/ap/supplierCreditNoteJournal';
 
 const creditDate = '2026-06-10';
 const c = (rand: number) => Math.round(rand * 100);
@@ -56,5 +57,25 @@ describe('noteVatOnBill', () => {
     expect(noteVatOnBill(left, { net: 100, vat: 15.01, creditDate }, 2)).toBe(14.99);
     expect(noteVatOnBill(left, { net: 100, vat: 0, creditDate }, 3)).toBe(0);
     expect(noteVatOnBill(left, { net: 50, vat: 14.98, creditDate }, 1)).toBe(14.98);
+    // A note given no VAT stays at none, however few cents of the bill's VAT are left.
+    expect(noteVatOnBill({ net: 10, vat: 0.02, lines: 3 }, { net: 10, vat: 0, creditDate }, 1)).toBe(0);
+  });
+
+  it('a note above what is left of the bill keeps the VAT on what is above it', () => {
+    expect(noteVatOnBill(leftOf(100, 15), { net: 200, vat: 30, creditDate }, 1)).toBe(30);
+  });
+
+  it('a full credit allows a cent for each line of the bill as well as of the note, and no more', () => {
+    const left = { net: 99.9, vat: 14.97, lines: 3 };
+    expect(noteVatOnBill(left, { net: 99.9, vat: 15.01, creditDate }, 1)).toBe(14.97);
+    expect(noteVatOnBill(left, { net: 99.9, vat: 15.02, creditDate }, 1)).toBe(15.02);
+  });
+});
+
+describe('journalFingerprint', () => {
+  it('on a note linked to a bill, another cost centre on a line is another journal', () => {
+    const line = { glAccountId: 'a', debit: 0, credit: 100 };
+    expect(journalFingerprint([{ ...line, cc1Id: 'x' }], true)).not.toBe(journalFingerprint([{ ...line, cc1Id: 'y' }], true));
+    expect(journalFingerprint([{ ...line, cc1Id: 'x' }], false)).toBe(journalFingerprint([{ ...line, cc1Id: 'y' }], false));
   });
 });

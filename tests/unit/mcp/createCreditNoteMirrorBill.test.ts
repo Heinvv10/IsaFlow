@@ -7,7 +7,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 
 vi.mock('@/modules/accounting/services/ap/supplierCreditNoteRules', async (orig) => ({
-  ...(await orig<object>()), billCreditRefusal: vi.fn(async () => null),
+  ...(await orig<object>()), billCreditRefusal: vi.fn(async () => null), settledNoteVat: vi.fn(async () => ({ vat: 150 })),
 }));
 vi.mock('@/modules/accounting/services/ap/supplierCreditNoteMirror', () => ({ planMirroredSupplierNote: vi.fn() }));
 

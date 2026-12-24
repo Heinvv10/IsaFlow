@@ -54,6 +54,24 @@ describe('supplier credit note draft: Post', () => {
     expect(patched[0]).toEqual({ id: 'cn-1', action: 'post', autoApply: 'fifo', expectedApplication: [{ invoiceId: 'bill-1', invoiceNumber: 'INV-1', amount: 100 }] });
   });
 
+  it('posts with the fingerprint of the journal it showed', async () => {
+    fetchMock.mockImplementation(async (url: string, init?: RequestInit) => {
+      if (init?.method === 'PATCH') { patched.push(JSON.parse(String(init.body)) as Record<string, unknown>); return json({ success: true, data: note }); }
+      if (url.includes('preview')) {
+        return json({ success: true, data: { bills: [], billRefusal: null, remainder: 115, application: [], journalFingerprint: 'shown-journal',
+          posting: [{ accountCode: '5010', accountName: 'Cost of sales', debit: 0, credit: 100 }] } });
+      }
+      return json({ success: true, data: note });
+    });
+    render(<Page />);
+    await screen.findByText('5010 Cost of sales');
+    const post = screen.getByRole('button', { name: /^post$/i });
+    await waitFor(() => expect(post.hasAttribute('disabled')).toBe(false));
+    fireEvent.click(post);
+    await waitFor(() => expect(patched).toHaveLength(1));
+    expect(patched[0]).toMatchObject({ journalFingerprint: 'shown-journal' });
+  });
+
   it('arriving from a refused create-and-post, says the keep-on-account choice was not saved', async () => {
     query.keepNotSaved = '1';
     render(<Page />);

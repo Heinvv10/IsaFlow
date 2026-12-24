@@ -80,7 +80,7 @@ const SITES: Readonly<Record<string, Readonly<Record<number, string>>>> = {
     105: 'array_remove(ARRAY[h.prepared_by::TEXT] || COALESCE(ar.content_authors::TEXT[], \'{}\'::TEXT[]), NULL) AS authors',
     133: 'const requester = request.requested_by.toLowerCase();',
   },
-  [`${S}gl/approvalDocuments.ts`]: { 171: 'AND prepared_by IS NOT NULL AND approval_plan_hash IS NOT NULL' },
+  [`${S}gl/approvalDocuments.ts`]: { 172: 'AND prepared_by IS NOT NULL AND approval_plan_hash IS NOT NULL' },
   [`${S}payroll/payRunDecision.ts`]: {
     52: 'SELECT approved_plan_hash, prepared_by::text AS prepared_by, approval_grandfathered_at',
     59: 'const preparedBy = header.prepared_by == null ? null : String(header.prepared_by);',

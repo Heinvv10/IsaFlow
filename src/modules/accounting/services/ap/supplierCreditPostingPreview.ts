@@ -51,11 +51,13 @@ export async function billInactiveAccounts(companyId: string, billId: string): P
 /** The VAT type of the bill's lines: a line without VAT is its own type when it has one, else zero-rated. '' when they differ. */
 export async function billVatType(companyId: string, billId: string): Promise<string> {
   const rows = (await sql`
-    SELECT i.vat_classification, i.tax_rate, si.tax_amount
+    SELECT i.vat_classification, i.tax_rate, i.line_total, si.tax_amount
     FROM supplier_invoices si LEFT JOIN supplier_invoice_items i ON i.supplier_invoice_id = si.id
     WHERE si.id = ${billId}::UUID AND si.company_id = ${companyId}::UUID
-  `) as { vat_classification: string | null; tax_rate: number | string | null; tax_amount: number | string | null }[];
-  const types = new Set(rows.map((r) => {
+  `) as { vat_classification: string | null; tax_rate: number | string | null; line_total: number | string | null; tax_amount: number | string | null }[];
+  // A line of no value (a note on the bill, a free item) says nothing about its VAT.
+  const valued = rows.filter((r) => r.line_total == null || Number(r.line_total) !== 0);
+  const types = new Set((valued.length > 0 ? valued : rows).map((r) => {
     const rate = Number(r.tax_rate ?? r.tax_amount ?? 0);
     if (rate > 0) return 'standard';
     const own = normaliseVatType(r.vat_classification);

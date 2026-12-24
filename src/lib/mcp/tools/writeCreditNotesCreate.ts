@@ -8,7 +8,7 @@
  * `writeCreditNotes` re-exports this tool, so the registry and every test keep
  * one import surface.
  */
-import { NEEDS_BILL_OR_ACCOUNT, billCreditRefusal } from '@/modules/accounting/services/ap/supplierCreditNoteRules';
+import { NEEDS_BILL_OR_ACCOUNT, billCreditRefusal, settledNoteVat } from '@/modules/accounting/services/ap/supplierCreditNoteRules';
 import type { McpTool } from '../types';
 import { createCreditNote } from '@/modules/accounting/services/ar/creditNoteService';
 import { creditNoteVatAndTotal, storedCreditNoteRate, typedCreditNoteVat } from '@/modules/accounting/services/ar/creditNoteTypedVat';
@@ -181,12 +181,14 @@ export const createCreditNoteTool: McpTool = {
     // mirror_bill, an unlinked or supplier note), so a linked customer note with no figure or rate compares no total.
     const typedCandidate = type === 'customer' && !mirrored && !!customerInvoiceId && taxAmountArg === undefined;
     // Before the duplicate-draft check: re-sending the same source note returns it, rather than a refusal.
+    // A supplier note on a bill may store a cent less or more VAT than its rate gives (the bill's last cents).
+    const onBill = type === 'supplier' && !!supplierInvoiceId && !mirrored;
     const replay = await createReplayOrLock(ctx, 'credit_note', xref, {
       creditNoteType: type as (typeof TYPES)[number],
       expect: {
         date: creditDate,
         subtotal,
-        totalAmount: typedCandidate && taxRate === undefined ? null : await totalOf(mirrored?.taxAmount ?? taxAmountArg),
+        totalAmount: (typedCandidate && taxRate === undefined) || onBill ? null : await totalOf(mirrored?.taxAmount ?? taxAmountArg),
         // The same note only for the same party and linked document (round 9): a reused reference is refused.
         identity: type === 'customer'
           ? { client_id: clientId ?? null, customer_invoice_id: customerInvoiceId ?? null }
@@ -208,15 +210,18 @@ export const createCreditNoteTool: McpTool = {
     const totalProblem = creditNoteTotalProblem(total);
     if (totalProblem) return toolError(totalProblem);
 
-    const duplicate = await findOpenDuplicateDraft(
+    const sameDraft = (amount: number) => findOpenDuplicateDraft(
       ctx.companyId,
-      {
-        type: type as (typeof TYPES)[number],
-        clientId, supplierId, customerInvoiceId, supplierInvoiceId,
-        creditDate,
-      },
-      total,
+      { type: type as (typeof TYPES)[number], clientId, supplierId, customerInvoiceId, supplierInvoiceId, creditDate },
+      amount,
     );
+    let duplicate = await sameDraft(total);
+    if (!duplicate && onBill) {
+      const { vat } = await settledNoteVat(ctx.companyId, supplierInvoiceId!,
+        { net: subtotal, vat: Math.round((total - subtotal) * 100) / 100, hasAccount: !!glAccountId, creditDate }, null, 1);
+      const settled = Math.round((subtotal + vat) * 100) / 100;
+      if (settled !== total) duplicate = await sameDraft(settled);
+    }
     if (duplicateOf && !duplicate) {
       // The named draft is no longer an open draft — most likely approved or
       // cancelled since the refusal. The dedupe only sees drafts, so a note

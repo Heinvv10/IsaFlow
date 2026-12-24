@@ -18,6 +18,7 @@ import { withCsrf } from '@/lib/auth/withCsrf';
 import { log } from '@/lib/logger';
 import { respondIfLockTimeout } from '@/lib/apiDocumentLock';
 import { supplierBillKind } from '@/modules/accounting/services/ap/supplierOpeningBill';
+import { approvedNoteVatMoved } from '@/modules/accounting/services/ap/supplierCreditNoteRules';
 import { priceSupplierCreditLines } from '@/modules/accounting/services/ap/supplierCreditNoteLines';
 import {
   OpenBillsChangedError, approveAsPreviewed, createAndPostAsPreviewed, parseExpectedApplication,
@@ -74,8 +75,10 @@ async function handler(req: AuthenticatedNextApiRequest, res: NextApiResponse) {
         if (!note) return apiResponse.notFound(res, 'Supplier Credit Note', id as string);
         if (note.type !== 'supplier') return apiResponse.notFound(res, 'Supplier Credit Note', id as string);
         // R-035: the derived approval state, while the note can still be posted.
-        const approval = note.status === 'draft'
+        let approval = note.status === 'draft'
           ? await describeApprovalGate(companyId, 'supplier_credit_note', note.id) : null;
+        // The bill moved under an approval: posting would ask for a new one, so the page offers to submit.
+        if (approval?.state === 'approved' && await approvedNoteVatMoved(companyId, note.id) !== null) approval = { ...approval, state: 'stale' };
         return apiResponse.success(res, { ...note, approval });
       }
       const result = await getCreditNotes(companyId, {

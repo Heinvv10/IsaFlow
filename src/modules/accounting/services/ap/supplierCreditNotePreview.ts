@@ -12,11 +12,10 @@ import { UNAPPLICABLE_STATUSES } from '../shared/creditNoteApplicationWrites';
 import { listCreditNoteAllocations, type CreditNoteApplicationLine, type CreditNoteAutoApply } from '../shared/creditNoteFifo';
 import { fetchOpenSupplierBills } from './supplierAutoAllocate';
 import { NO_TAGS } from '../ar/invoiceRevenueLines';
-import { billCreditRefusal, billJournalStands, billLeftToCredit, overBillProblem } from './supplierCreditNoteRules';
+import { billCreditRefusal, billJournalStands, billLeftToCredit, billNoteVat, overBillProblem } from './supplierCreditNoteRules';
 import { BillChangedError, OpenBillsChangedError, supplierNoteJournalLines } from './supplierCreditNoteJournal';
 import { billInactiveAccounts, billVatType, postingPreview, type PostingPreviewLine } from './supplierCreditPostingPreview';
 import { supplierBillKind } from './supplierOpeningBill';
-import { noteVatOnBill } from './supplierCreditVatCents';
 
 export interface CreditableBill { id: string; invoiceNumber: string; status: string; totalAmount: number; outstanding: number }
 
@@ -73,8 +72,8 @@ export async function previewSupplierCredit(
   const openingBalance = billId ? await supplierBillKind(companyId, billId) === 'opening' : false;
   const billLeft = billId && !billRefusal ? await billLeftToCredit(companyId, billId, null, openingBalance) : null;
   let figures = note;
-  if (note && billLeft && !openingBalance) {
-    const vat = noteVatOnBill(billLeft, note, note.lines ?? 1);
+  if (note && billLeft) {
+    const vat = billNoteVat(billLeft, { ...note, hasAccount: !!note.glAccountId }, openingBalance, note.lines ?? 1);
     total = round2(total - note.vat + vat);
     figures = { ...note, vat };
   }

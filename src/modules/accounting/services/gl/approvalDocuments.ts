@@ -13,6 +13,7 @@
  */
 
 import { sql, withSavepoint } from '@/lib/neon';
+import { settleSupplierNoteVat } from '../ap/supplierCreditNoteCapacity';
 import { log } from '@/lib/logger';
 import type { ApprovalRequest, DocumentType } from './approvalService';
 import { checkApproval as checkApprovalRules, mapRequest } from './approvalMatching';
@@ -255,6 +256,8 @@ async function raiseOnce(companyId: string, input: {
   if (input.documentType === 'supplier_invoice') await shareLockSupplierInvoice(companyId, input.documentId);
   // A credit note's request is only for a DRAFT, and the draft cancel reads "pending request?" under the note's row
   // lock: share-locking the note here makes the two serialise, so a request is never raised on a note being cancelled.
+  // A supplier note takes its bill's last cent of VAT before it is submitted: after approval no amount changes.
+  if (input.documentType === 'supplier_credit_note') await settleSupplierNoteVat(companyId, input.documentId);
   if (CREDIT_NOTE_TYPES.has(input.documentType)) {
     const status = await shareLockCreditNoteStatus(companyId, input.documentId);
     if (status !== null && status !== 'draft') throw new ApprovalDocumentNotDraftError(input.documentType, input.documentId, status);
