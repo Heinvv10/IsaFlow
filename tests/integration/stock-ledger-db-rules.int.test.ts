@@ -250,6 +250,23 @@ describe('a data-only restore', () => {
   });
 });
 
+describe('turning tracking on', () => {
+  it('sets the quantity to the sum of the movements, and is refused whole when that quantity cannot be written', async () => {
+    const c = await pool.connect();
+    const turnOn = (id: string) => c.query('UPDATE items SET inventory_tracked = true WHERE id = $1', [id]);
+    try {
+      await c.query('BEGIN'); // everything here, the trigger too, is rolled back
+      const [free, held] = [await seedStockItem(pool, f, false), await seedStockItem(pool, f, false)];
+      await c.query('UPDATE items SET current_qty = 25 WHERE id = ANY($1)', [[free, held]]);
+      await turnOn(free);
+      expect(Number((await c.query('SELECT current_qty FROM items WHERE id = $1', [free])).rows[0].current_qty)).toBe(0);
+      await c.query(`CREATE FUNCTION pg_temp.keep_qty() RETURNS trigger LANGUAGE plpgsql AS 'BEGIN IF NEW.current_qty IS DISTINCT FROM OLD.current_qty THEN RETURN NULL; END IF; RETURN NEW; END'`);
+      await c.query('CREATE TRIGGER zz_keep_qty BEFORE UPDATE ON items FOR EACH ROW EXECUTE FUNCTION pg_temp.keep_qty()');
+      await expect(turnOn(held)).rejects.toMatchObject({ code: '42501', message: expect.stringContaining('could not be set from its stock movements') });
+    } finally { await c.query('ROLLBACK'); c.release(); }
+  });
+});
+
 describe('what the ledger itself writes still passes', () => {
   it('stock in and out, down to zero', async () => {
     await move(pool, f, [{ itemId: item, movementType: 'grn', quantity: 5, movementDate: '2026-06-01' }]);

@@ -78,9 +78,10 @@
 -- One SECURITY DEFINER function changes (goods_received_note_cancel; its app_definer_reviews row is updated below) and no table is added
 --   (nothing for migration-rls.baseline).
 --
--- LOCKS. ACCESS EXCLUSIVE on stock_movements for the whole migration (quantity's new scale rewrites the table; 240 rows on
---   production when 1005 was written) and briefly on items (a wider precision is a catalog change, no rewrite) and warehouses.
---   lock_timeout 5s turns a blocked lock into a failed, retryable migration.
+-- LOCKS. ACCESS EXCLUSIVE on stock_movements, items and warehouses, taken together at the start (all or none, retried for 10 s, then it
+--   stops with nothing changed) and held to the end: stock_movements is rewritten once (quantity's new scale, the generated column) and
+--   scanned for its constraints; items (a wider precision) and warehouses are catalog changes. 240 movements on production when 1005 was
+--   written. lock_timeout 5s covers any other lock.
 --
 -- OLD COLOUR. It inserts product rows only (POST /stock-adjustments), which every new CHECK accepts, reads quantity through Number(), and
 --   its item merge UPDATEs item_id only, which app_user keeps; on an item row that UPDATE is refused and the merge rolls back whole.
@@ -131,6 +132,26 @@
 SET LOCAL lock_timeout = '5s';
 SET LOCAL statement_timeout = '120s';
 
+-- The three tables at once or none. Taken one by one, this migration would hold `warehouses` while it waits for `stock_movements`, and a
+-- stock write holds them the other way round (its foreign key check): a deadlock that cancels a user's request. NOWAIT also never queues,
+-- so no request waits behind this one while it tries. Leaving the inner block on the error releases what it had.
+DO $$
+DECLARE
+  give_up timestamptz := clock_timestamp() + interval '10 seconds';
+BEGIN
+  LOOP
+    BEGIN
+      LOCK TABLE public.stock_movements, public.items, public.warehouses IN ACCESS EXCLUSIVE MODE NOWAIT;
+      RETURN;
+    EXCEPTION WHEN lock_not_available THEN
+      IF clock_timestamp() > give_up THEN
+        RAISE EXCEPTION '1070: stock_movements, items or warehouses stayed in use, so nothing was changed; run the migration again' USING ERRCODE = '55P03';
+      END IF;
+    END;
+    PERFORM pg_sleep(0.02);
+  END LOOP;
+END $$;
+
 -- ── warehouses ───────────────────────────────────────────────────────────────────────────────────────────────────
 ALTER TABLE public.warehouses ADD COLUMN IF NOT EXISTS location_type TEXT NOT NULL DEFAULT 'warehouse';
 ALTER TABLE public.warehouses DROP CONSTRAINT IF EXISTS warehouses_location_type_check;
@@ -138,25 +159,32 @@ ALTER TABLE public.warehouses ADD CONSTRAINT warehouses_location_type_check
   CHECK (location_type IN ('warehouse', 'site', 'vehicle')) NOT VALID;
 ALTER TABLE public.warehouses VALIDATE CONSTRAINT warehouses_location_type_check;
 
--- No code ever wrote a second default; if a company has two, the oldest stays, so the unique index can be built.
-UPDATE public.warehouses w SET is_default = false
- WHERE w.is_default AND w.company_id IS NOT NULL
-   AND EXISTS (SELECT 1 FROM public.warehouses o WHERE o.company_id = w.company_id AND o.is_default
-                AND (COALESCE(o.created_at, '-infinity'), o.id) < (COALESCE(w.created_at, '-infinity'), w.id));
+-- No code ever wrote a second default. If a company has two, which one receives its stock is a person's choice: stop, change nothing.
+DO $$
+DECLARE
+  n bigint;
+BEGIN
+  SELECT count(*) INTO n FROM (SELECT 1 FROM public.warehouses WHERE is_default AND company_id IS NOT NULL GROUP BY company_id HAVING count(*) > 1) d;
+  IF n > 0 THEN
+    RAISE EXCEPTION '1070: % company(ies) have more than one default warehouse, so nothing was changed. Leave is_default on one warehouse of each, then run the migration again', n;
+  END IF;
+END $$;
 CREATE UNIQUE INDEX IF NOT EXISTS warehouses_company_default_key ON public.warehouses (company_id) WHERE is_default;
 CREATE UNIQUE INDEX IF NOT EXISTS warehouses_company_id_id_key ON public.warehouses (company_id, id);
 
 -- ── stock_movements: columns ─────────────────────────────────────────────────────────────────────────────────────
-ALTER TABLE public.stock_movements ALTER COLUMN product_id DROP NOT NULL;
-ALTER TABLE public.stock_movements ADD COLUMN IF NOT EXISTS movement_date DATE;
-ALTER TABLE public.stock_movements ADD COLUMN IF NOT EXISTS source_line_id UUID;
-ALTER TABLE public.stock_movements ADD COLUMN IF NOT EXISTS reverses_movement_id UUID;
-ALTER TABLE public.stock_movements ADD COLUMN IF NOT EXISTS reverses_movement_type TEXT GENERATED ALWAYS AS (
-  CASE WHEN reverses_movement_id IS NOT NULL THEN CASE movement_type
-    WHEN 'grn_reversal' THEN 'grn' WHEN 'issue_reversal' THEN 'issue'
-    WHEN 'adjustment_out' THEN 'adjustment_in' WHEN 'adjustment_in' THEN 'adjustment_out'
-    WHEN 'transfer_out' THEN 'transfer_in' WHEN 'transfer_in' THEN 'transfer_out' END END) STORED;
-ALTER TABLE public.stock_movements ALTER COLUMN quantity TYPE NUMERIC(19,4);
+-- One statement, so the table is rewritten once: the stored generated column and quantity's new scale each need a rewrite.
+ALTER TABLE public.stock_movements
+  ALTER COLUMN product_id DROP NOT NULL,
+  ALTER COLUMN quantity TYPE NUMERIC(19,4),
+  ADD COLUMN IF NOT EXISTS movement_date DATE,
+  ADD COLUMN IF NOT EXISTS source_line_id UUID,
+  ADD COLUMN IF NOT EXISTS reverses_movement_id UUID,
+  ADD COLUMN IF NOT EXISTS reverses_movement_type TEXT GENERATED ALWAYS AS (
+    CASE WHEN reverses_movement_id IS NOT NULL THEN CASE movement_type
+      WHEN 'grn_reversal' THEN 'grn' WHEN 'issue_reversal' THEN 'issue'
+      WHEN 'adjustment_out' THEN 'adjustment_in' WHEN 'adjustment_in' THEN 'adjustment_out'
+      WHEN 'transfer_out' THEN 'transfer_in' WHEN 'transfer_in' THEN 'transfer_out' END END) STORED;
 -- On a second run the trigger below is there, and PostgreSQL refuses to alter the type of a column a trigger names. No other trigger
 -- names a column whose type is altered here.
 DROP TRIGGER IF EXISTS items_current_qty_is_stock ON public.items;

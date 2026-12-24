@@ -181,17 +181,82 @@ describe('the database refuses, as app_user', () => {
 });
 
 describe('migration 1070', () => {
-  it('is idempotent on a database with item rows, and folds two defaults of a company into the oldest', async () => {
-    await move(pool, f, [inn(5, '2026-06-01')]);
+  /** The migration again, over `before`, in a transaction that is rolled back; `after` reads the result. */
+  const again = async (before: (c: PoolClient) => Promise<unknown>, after: (c: PoolClient) => Promise<unknown>) => {
     const c = await pool.connect();
-    try {
-      await c.query('BEGIN');
+    try { await c.query('BEGIN'); await before(c); await after(c); } finally { await c.query('ROLLBACK'); c.release(); }
+  };
+  const notValidated = async (c: PoolClient) =>
+    (await c.query("SELECT conname FROM pg_constraint WHERE conrelid = 'stock_movements'::regclass AND NOT convalidated")).rows;
+
+  it('is idempotent on a database with item rows', async () => {
+    await move(pool, f, [inn(5, '2026-06-01')]);
+    await again((c) => c.query(MIGRATION), async (c) => expect(await notValidated(c)).toEqual([]));
+  });
+
+  it('stops when a company has two default warehouses: it does not choose one', async () => {
+    await again(async (c) => {
       await c.query('DROP INDEX warehouses_company_default_key');
       await c.query("INSERT INTO warehouses (company_id, code, name, is_default) VALUES ($1, 'SECOND', 'second', true)", [f.co]);
+      await c.query('SAVEPOINT s');
+    }, async (c) => {
+      await expect(c.query(MIGRATION)).rejects.toThrow('1070: 1 company(ies) have more than one default warehouse, so nothing was changed');
+      await c.query('ROLLBACK TO SAVEPOINT s');
+      expect((await c.query('SELECT count(*)::int AS n FROM warehouses WHERE company_id = $1 AND is_default', [f.co])).rows).toEqual([{ n: 2 }]);
+    });
+  });
+
+  it('carries on over an old product row in a warehouse that is not the company\'s, says so, and changes neither the row nor a typed quantity', async () => {
+    const notices: string[] = [];
+    await again(async (c) => {
+      c.on('notice', (n) => { notices.push(String(n.message)); });
+      await c.query('ALTER TABLE stock_movements DROP CONSTRAINT stock_movements_company_warehouse_fkey');
+      await c.query('ALTER TABLE items DISABLE TRIGGER items_current_qty_is_stock');
+      await c.query('UPDATE items SET current_qty = 25 WHERE id = $1', [item]);
+      const seeded = (await c.query("INSERT INTO warehouses (code, name) VALUES ($1, 'no company') RETURNING id", [`SEED-${item.slice(0, 6)}`])).rows[0].id;
+      const product = (await c.query("INSERT INTO products (company_id, code, name) VALUES ($1, $2, 'p') RETURNING id", [f.co, `P-${item.slice(0, 6)}`])).rows[0].id;
+      const row = (await c.query("INSERT INTO stock_movements (company_id, product_id, warehouse_id, movement_type, quantity) VALUES ($1, $2, $3, 'purchase', 2) RETURNING id", [f.co, product, seeded])).rows[0].id;
+      const read = async () => (await c.query('SELECT to_jsonb(sm) AS row, (SELECT current_qty FROM items WHERE id = $2) AS qty FROM stock_movements sm WHERE id = $1', [row, item])).rows;
+      const before = await read();
       await c.query(MIGRATION);
-      expect((await c.query('SELECT code FROM warehouses WHERE company_id = $1 AND is_default', [f.co])).rows).toEqual([{ code: 'GUARD' }]);
-      expect((await c.query("SELECT conname FROM pg_constraint WHERE conrelid = 'stock_movements'::regclass AND NOT convalidated")).rows).toEqual([]);
-    } finally { await c.query('ROLLBACK'); c.release(); }
+      expect(await read()).toEqual(before);
+      expect(Number(before[0].qty)).toBe(25);
+    }, async (c) => {
+      expect(await notValidated(c)).toEqual([{ conname: 'stock_movements_company_warehouse_fkey' }]);
+      expect(notices.join()).toContain("naming a warehouse that is not the company's");
+      c.removeAllListeners('notice');
+    });
+  });
+
+  /** `held` runs in a transaction that has written a movement, while the migration is trying to start. */
+  const besideAWriter = async (budget: string, held: (h: PoolClient, migrating: Promise<unknown>) => Promise<void>) => {
+    expect(MIGRATION).toContain("interval '10 seconds'");
+    const h = await pool.connect();
+    try {
+      await h.query('BEGIN');
+      await insertRow(h);
+      await again(async () => undefined, async (c) => {
+        const migrating = c.query(MIGRATION.replace("interval '10 seconds'", `interval '${budget}'`)).then(() => 'done', (e: { code: string; message: string }) => `${e.code} ${e.message}`);
+        await held(h, migrating);
+      });
+    } finally { await h.query('ROLLBACK'); h.release(); }
+  };
+
+  it('gives up when the tables stay in use, and says that nothing was changed', async () => {
+    await besideAWriter('200 milliseconds', async (_h, migrating) => {
+      expect(await migrating).toMatch(/^55P03 1070: .* stayed in use, so nothing was changed/);
+    });
+  });
+
+  it('holds no lock while it waits: the writer it waits for, and everybody else, carries on', async () => {
+    await besideAWriter('10 seconds', async (h, migrating) => {
+      await new Promise((r) => { setTimeout(r, 300); });
+      await h.query("SET LOCAL lock_timeout = '500ms'");
+      await h.query('LOCK TABLE warehouses, items IN ROW EXCLUSIVE MODE'); // what a stock write takes after stock_movements
+      await pool.query("BEGIN; SET LOCAL lock_timeout = '500ms'; SELECT count(*) FROM stock_movements; COMMIT");
+      await h.query('ROLLBACK');
+      expect(await migrating).toBe('done');
+    });
   });
 
   it('aborts when the owner of goods_received_note_cancel does not bypass row security', async () => {
