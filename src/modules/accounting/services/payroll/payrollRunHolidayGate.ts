@@ -56,9 +56,15 @@ async function judge(
   const now = salariedHolidayPay({ hoursWorked: Number(row.holiday_hours_worked), dayHours, ordinaryDay: row.holiday_ordinary_day === true }, priced.rate).amountCents;
   const held = Math.round(Number(row.amount) * 100);
   if (now === held && dayHours === Number(row.holiday_day_hours)) return said(null, standIn);
+  const figures = `${day} was captured at ${formatMoney(held / 100)} and today's figures give ${formatMoney(now / 100)}`;
+  const update = 'under Public holiday work on the pay run, choose this employee and date and press "Update holiday work", then recalculate.';
+  // "Update" takes today's figure: where that one is priced on an earning that may not be the salary, the salary is checked first.
+  if (standIn) {
+    return said(`${figures}, priced on "${standIn}", which is not called "Basic Salary". Check the salary on the employee page before anything `
+      + `else: if "${standIn}" is not the salary, put the salary under "Basic Salary". Only if the figures still differ then, ${update}`, standIn);
+  }
   // "Update" rewrites the row in place. Remove-then-record is refused once a weekly run of the month is approved.
-  return said(`${day} was captured at ${formatMoney(held / 100)} and today's figures give ${formatMoney(now / 100)}: under Public holiday work on `
-    + 'the pay run, choose this employee and date and press "Update holiday work", then recalculate.', standIn);
+  return said(`${figures}: ${update}`);
 }
 
 /**
