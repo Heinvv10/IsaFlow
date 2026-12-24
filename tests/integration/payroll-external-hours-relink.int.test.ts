@@ -113,6 +113,58 @@ describe('link again: both sides have a number', () => {
   });
 });
 
+describe('a number the push itself cannot be trusted on', () => {
+  const sent = async (idNumber: string, version: number) => ok(await post(body(monday(idNumber), version))) as { sent: number; held: number; workers?: unknown };
+  const reason = async () => JSON.stringify((await seen()).held);
+
+  it('holds a worker whose number belongs to another employee, though their own has none', async () => {
+    await another('E-ID', ID);
+    expect(await sent(ID, 1)).toMatchObject({ sent: 0, held: 1 });
+    expect(await reason()).toMatch(/belongs to another employee/);
+    expect(await cells()).toEqual([]);
+  });
+
+  it('compares a hyphenated number as the number it is', async () => {
+    await setId(ID); // the column holds 13 characters, so the separators arrive from FibreFlow
+    expect(await sent('800101-5009-087', 1)).toMatchObject({ sent: 1, held: 0 });
+    await setId(OTHER);
+    expect(await sent('800101-5009-087', 2)).toMatchObject({ sent: 0, held: 1 });
+  });
+
+  it('holds a malformed ID number instead of taking it for a passport', async () => {
+    await setId(ID);
+    expect(await sent('800101500908', 1)).toMatchObject({ sent: 0, held: 1 });
+    expect(await reason()).toMatch(/does not match/);
+    // Called a passport, another 13 digit number is still an ID number: as a passport it would compare with nothing and pass.
+    const asPassport = line('2026-11-02', 'ordinary', 8, { id_number: OTHER, id_kind: 'passport' });
+    expect(ok(await post(body([asPassport], 2)))).toMatchObject({ sent: 0, held: 1 });
+  });
+
+  it('holds a number that is nearly an ID number even where IsaFlow has none to compare it with', async () => {
+    await setId(null);
+    expect(await sent('800101500908', 1)).toMatchObject({ sent: 0, held: 1 });
+    expect(await reason()).toMatch(/not 13 digits/);
+  });
+
+  it('refuses a line with a number and no word on its kind', async () => {
+    const res = await post(body([line('2026-11-02', 'ordinary', 8, { id_number: ID, id_kind: null })]));
+    expect([res.statusCode, /id_kind/.test(JSON.stringify(res.body))], JSON.stringify(res.body)).toEqual([400, true]);
+  });
+
+  it.each([
+    ['changed', () => setId(OTHER)],
+    ['removed', () => setId(null)],
+    ['changed and changed back', async () => { await setId(OTHER); await setId(ID); }],
+  ])('asks for the confirmation when the employee\'s number was %s after the push that compared it', async (_how, change) => {
+    await setId(ID);
+    await loseLink();
+    await change();
+    expect((await relink('W301-1')).body.data).toMatchObject({ linked: false, idNumberChecked: false });
+    expect((await relink('W301-1', SURE)).body.data).toMatchObject({ linked: true, idNumberChecked: false });
+    expect(await marked()).toEqual(['ff-staff-1']);
+  });
+});
+
 describe('link again: a number is missing on either side', () => {
   it.each([
     ['FibreFlow sent none', () => setId(ID), null],

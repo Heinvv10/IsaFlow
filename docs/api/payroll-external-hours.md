@@ -22,7 +22,7 @@ The token reaches only its own company. A body naming another company is refused
   "period_start": "2026-11-02",
   "period_end": "2026-11-08",
   "lines": [
-    { "worker_ref": "ff-staff-17", "worker_name": "Thandi M", "payroll_code": "E017", "id_number": "8001015009087",
+    { "worker_ref": "ff-staff-17", "worker_name": "Thandi M", "payroll_code": "E017", "id_number": "8001015009087", "id_kind": "id",
       "work_date": "2026-11-03", "hour_type": "overtime", "hours": 2.5 }
   ]
 }
@@ -37,7 +37,7 @@ The token reaches only its own company. A body naming another company is refused
   - `assumed_schedule`: `true` for a shift or flexible worker, whose own working days are not recorded. The run banner counts these lines.
   - `assumed_full_time`: `true` for a permanent worker with no weekly hours recorded, taken as full-time. The run banner names them.
 - The first time a worker matches, `payroll_code` must equal the IsaFlow employee number, and the link between `worker_ref` and that employee is stored. Later pushes follow the link: a changed `payroll_code` does not move or hold the worker. A link that was stored and is gone is not matched again by code: a person links the worker again from the run banner (below).
-- `id_number` is an ID number (13 digits) or a passport number (5 to 30 letters and digits), or `null`. Spaces and case do not count. When both sides have a number of the same kind, the two must match, at every push. No copy of the number is stored.
+- `id_number` is an ID number or a passport number (5 to 30 letters and digits), or `null`. `id_kind` is `"id"` or `"passport"` and is required with a number. Spaces, hyphens, other separators and case do not count. IsaFlow's ID number and passport number columns say which kind each of its numbers is. At every push the worker is held when the employee has a number of the sent kind and it is another one, or when only another employee has the sent number. A run of 11 or more digits is always read as an ID number, and one that is not 13 digits holds the worker unless this employee has exactly it. No copy of the number is stored.
 - Lines dated after the employee's last working day (end date) are held; lines up to and including it are sent.
 
 ### Hour types
@@ -77,7 +77,7 @@ The draft run shows held workers and held lines in a banner, and how many writte
 For a worker whose stored link is gone, the banner asks for the employee number (`POST /api/payroll/runs/{id}/external-hours` with `{ workerRef, employeeNumber, confirmed?, reason? }`: a signed-in person with payroll write access, not a token).
 
 - The number of the latest push that sent one is compared with the employee's ID and passport numbers. If they differ, or the sent number is another employee's, the link is refused. A later push without a number does not change this.
-- If either side has no number to compare, nothing is linked (`linked: false`) until `confirmed: true` and a `reason` are sent. The reason must not hold an ID or passport number. The audit log records who, when, "no ID check" and the reason, and the run's banner and row name the worker on every push until a number agrees.
+- If either side has no number to compare, or the employee's ID or passport number changed after that push compared them, nothing is linked (`linked: false`) until `confirmed: true` and a `reason` are sent. The reason must not hold an ID or passport number. The audit log records who, when, "no ID check" and the reason, and the run's banner and row name the worker on every push until a number agrees.
 - One link per employee and one per FibreFlow worker. The hours are sent when FibreFlow locks the week again.
 
 A whole-push refusal writes nothing. It returns `error.details = { code, retryable }`:

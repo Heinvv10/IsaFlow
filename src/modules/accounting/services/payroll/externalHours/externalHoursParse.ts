@@ -17,12 +17,12 @@ const MAX_PERIOD_DAYS = 31;
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const REF_RE = /^[A-Za-z0-9:._-]{1,100}$/;
 const WORKER_REF_RE = /^[A-Za-z0-9:._-]{1,64}$/;
-/** An ID number (13 digits) or a passport number, once spaces and case are taken out. */
-const ID_NUMBER_RE = /^[A-Z0-9-]{5,30}$/;
+/** An ID number or a passport number, once separators and case are taken out. */
+const ID_NUMBER_RE = /^[A-Z0-9]{5,30}$/;
 const CONTROL_RE = /[\u0000-\u001F\u007F-\u009F]/;
 const BODY_KEYS = ['company_id', 'ff_week_lock_id', 'version', 'period_start', 'period_end', 'lines'];
 const LINE_KEYS = ['worker_ref', 'worker_name', 'payroll_code', 'id_number', 'work_date', 'hour_type', 'hours'];
-const OPTIONAL_LINE_KEYS = ['ordinary_day', 'day_fraction', 'day_hours', 'assumed_schedule', 'assumed_full_time'];
+const OPTIONAL_LINE_KEYS = ['id_kind', 'ordinary_day', 'day_fraction', 'day_hours', 'assumed_schedule', 'assumed_full_time'];
 
 const invalid = (message: string) => new ExternalHoursRefused(400, 'INVALID_PAYLOAD', message);
 const isObject = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
@@ -128,6 +128,10 @@ export function parseExternalHoursPush(body: unknown): ExternalHoursPush {
     if (raw.id_number !== null && raw.id_number !== '' && (typeof raw.id_number !== 'string' || idNumber === null || !ID_NUMBER_RE.test(idNumber))) {
       throw invalid(`${at}: id_number must be an ID or passport number (5 to 30 letters and digits), or null`);
     }
+    const said = raw.id_kind ?? null;
+    if (said !== null && said !== 'id' && said !== 'passport') throw invalid(`${at}: id_kind must be "id" or "passport"`);
+    if (idNumber !== null && said === null) throw invalid(`${at}: id_kind must say whether id_number is an "id" or a "passport" number`);
+    const idKind = idNumber === null ? null : said;
     const workDate = isoDate(raw.work_date, `${at}: work_date`);
     if (workDate < periodStart || workDate > periodEnd) throw invalid(`${at}: work_date ${workDate} is outside ${periodStart} to ${periodEnd}`);
     const where = `${at} (${workerName}, ${workDate})`;
@@ -137,7 +141,7 @@ export function parseExternalHoursPush(body: unknown): ExternalHoursPush {
     const key = `${workerRef}|${workDate}|${hourType}`;
     if (seen.has(key)) throw invalid(`${where}: ${hourType} hours appear twice`);
     seen.add(key);
-    const who = JSON.stringify([workerName, payrollCode, idNumber]);
+    const who = JSON.stringify([workerName, payrollCode, idNumber, idKind]);
     if ((identity.get(workerRef) ?? who) !== who) throw invalid(`${at}: worker ${workerRef} has a different name, payroll code or ID number on another line`);
     identity.set(workerRef, who);
     const day = `${workerRef}|${workDate}`;
@@ -149,7 +153,7 @@ export function parseExternalHoursPush(body: unknown): ExternalHoursPush {
     const dayHours = dayHoursOf(raw.day_hours, where);
     const assumedSchedule = flagOf(raw.assumed_schedule, 'assumed_schedule', where);
     const assumedFullTime = flagOf(raw.assumed_full_time, 'assumed_full_time', where);
-    lines.push({ workerRef, workerName, payrollCode, idNumber, workDate, hourType, hours: hours / 100, ordinaryDay, dayFraction, dayHours, assumedSchedule, assumedFullTime });
+    lines.push({ workerRef, workerName, payrollCode, idNumber, idKind, workDate, hourType, hours: hours / 100, ordinaryDay, dayFraction, dayHours, assumedSchedule, assumedFullTime });
   });
 
   lines.sort((a, b) => a.workerRef.localeCompare(b.workerRef) || a.workDate.localeCompare(b.workDate) || a.hourType.localeCompare(b.hourType));

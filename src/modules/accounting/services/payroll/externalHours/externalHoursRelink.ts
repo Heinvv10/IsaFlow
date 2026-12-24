@@ -1,8 +1,9 @@
 /**
  * "Link again" (#1662): a FibreFlow worker whose stored link to an IsaFlow employee is gone is held on every push (the match
  * never guesses again by payroll code). A person with payroll rights names the employee. The ID or passport number of the
- * latest push that sent one (externalHoursIdentity) must agree where both sides have one; where either has none the person
- * confirms who it is and gives a reason, and the worker stays flagged until a later push's number agrees. It writes the link
+ * latest push that sent one (externalHoursIdentity) must agree where both sides have one; where either has none, or the
+ * employee's numbers changed after that push compared them, the person confirms who it is and gives a reason, and the worker
+ * stays flagged until a later push's number agrees. It writes the link
  * and an audit row only: the hours go on the run when FibreFlow locks the week again. Refusals come before the first write.
  */
 import { sql } from '@/lib/neon';
@@ -10,9 +11,10 @@ import type { DbRow } from '@/lib/neon';
 import { assertNotImpersonating } from '@/lib/auth/impersonationGuard';
 import { log } from '@/lib/logger';
 import { logAuditOrThrow } from '@/modules/accounting/services/core/auditTrailService';
+import { payrollIdentityChangedSince } from '@/modules/accounting/services/core/entityChanges/entityChangeQuery';
 import type { ComponentChangeActor } from '../payrollComponentAudit';
 import { lockCompanyPayrollApprovals } from '../payrollRunLock';
-import { identitiesOf, identityKind, normaliseIdentity } from './externalHoursIdentity';
+import { BELONGS_TO_ANOTHER, identitiesOf, identityVerdict, normaliseIdentity, type IdentityKind } from './externalHoursIdentity';
 import { matchedBefore } from './externalHoursMatch';
 import { EXTERNAL_HOURS_SOURCE } from './externalHoursTypes';
 
@@ -35,8 +37,8 @@ export interface LinkedAgain {
 
 /** A reason is free text in the audit log: an ID or passport number must not get in through it. */
 function refuseNumberIn(reason: string, numbers: readonly string[]): void {
-  const squeezed = normaliseIdentity(reason) ?? '';
-  if (/\d{6,}/.test(squeezed) || numbers.some((n) => squeezed.includes(n))) {
+  // Spaces only for the digit run: a date written with hyphens is not an ID number.
+  if (/\d{6,}/.test(reason.replace(/\s+/g, '')) || numbers.some((n) => (normaliseIdentity(reason) ?? '').includes(n))) {
     throw new ExternalLinkRefused(400, 'Leave ID and passport numbers out of the reason.');
   }
 }
@@ -66,23 +68,21 @@ export async function linkAgain(companyId: string, args: LinkAgainRequest, actor
 
   // The newest push that SENT a number: a later one without it never takes the comparison away.
   const sent = (await sql`
-    SELECT w.id_kind, w.id_matches::text[] AS id_matches FROM payroll_external_hours_workers w
+    SELECT w.id_kind, w.id_matches::text[] AS id_matches, p.created_at::text AS at FROM payroll_external_hours_workers w
       JOIN payroll_external_hours_pushes p ON p.id = w.push_id AND p.company_id = w.company_id
      WHERE w.company_id = ${companyId}::uuid AND p.source = ${EXTERNAL_HOURS_SOURCE} AND w.worker_ref = ${workerRef} AND w.id_kind IS NOT NULL
      ORDER BY p.created_at DESC LIMIT 1
   `) as DbRow[];
   const matches = (sent[0]?.id_matches ?? []) as string[];
-  const checked = matches.includes(id);
-  const numbers = identitiesOf(employee);
-  if (sent[0] && !checked) {
-    if (numbers.some((n) => identityKind(n) === sent[0]!.id_kind)) {
-      throw new ExternalLinkRefused(409, `The ID or passport number FibreFlow sent for this worker is not the one on employee ${employeeNumber}. `
-        + 'If it was just corrected, lock the week in FibreFlow again first.');
-    }
-    if (matches.length > 0) {
-      throw new ExternalLinkRefused(409, 'The ID or passport number FibreFlow sent for this worker belongs to another employee.');
-    }
+  const verdict = identityVerdict((sent[0]?.id_kind ?? null) as IdentityKind | null, matches, id, employee);
+  if (verdict === 'differs') {
+    throw new ExternalLinkRefused(409, `The ID or passport number FibreFlow sent for this worker is not the one on employee ${employeeNumber}. `
+      + 'If it was just corrected, lock the week in FibreFlow again first.');
   }
+  if (verdict === 'another') throw new ExternalLinkRefused(409, BELONGS_TO_ANOTHER);
+  // What the push compared is only good while the employee's numbers are still the ones it saw.
+  const checked = verdict === 'same' && !(await payrollIdentityChangedSince(companyId, id, String(sent[0]!.at)));
+  const numbers = identitiesOf(employee);
 
   const name = `${employee.first_name} ${employee.last_name}`.trim();
   const answer = { employeeNumber: String(employee.employee_number), employeeName: name, idNumberChecked: checked };

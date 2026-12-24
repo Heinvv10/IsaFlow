@@ -36,6 +36,8 @@ export interface ExternalHoursLine {
   workerName: string;
   payrollCode: string | null;
   idNumber: string | null;
+  /** Which of the two FibreFlow sent: null only with no number. */
+  idKind: 'id' | 'passport' | null;
   workDate: string;
   hourType: HourType;
   hours: number;

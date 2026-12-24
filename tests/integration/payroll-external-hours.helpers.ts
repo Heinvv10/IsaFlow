@@ -14,7 +14,7 @@ import type { Route } from './w3-01-payroll.helpers';
 
 export const RATE = 100;
 export const WEEK = { start: '2026-11-02', end: '2026-11-08' }; // Monday to Sunday; the 8th is the Sunday
-export type Line = { worker_ref: string; worker_name: string; payroll_code: string | null; id_number: string | null; work_date: string; hour_type: string; hours: number; ordinary_day?: string | null; day_fraction?: number | null; day_hours?: number | null; assumed_full_time?: boolean; assumed_schedule?: boolean };
+export type Line = { worker_ref: string; worker_name: string; payroll_code: string | null; id_number: string | null; id_kind?: 'id' | 'passport' | null; work_date: string; hour_type: string; hours: number; ordinary_day?: string | null; day_fraction?: number | null; day_hours?: number | null; assumed_full_time?: boolean; assumed_schedule?: boolean };
 type Answer = { statusCode: number; body: { success?: boolean; data?: Record<string, unknown> & { workers?: Array<Record<string, unknown>> }; error?: { message: string; details?: { code?: string; retryable?: boolean } } } };
 
 export function externalHoursFixture(pool: Pool) {
@@ -24,6 +24,8 @@ export function externalHoursFixture(pool: Pool) {
 
   /** One FibreFlow worker's line; defaults are the fixture's employee. */
   const line = (work_date: string, hour_type: string, hours: number, more: Partial<Line> = {}): Line => ({
+    // FibreFlow says which kind of number it sends: its own field decides, a number holding a letter being a passport.
+    ...(more.id_number ? { id_kind: /[A-Za-z]/.test(more.id_number) ? 'passport' as const : 'id' as const } : {}),
     worker_ref: 'ff-staff-1', worker_name: 'Wanda Test', payroll_code: 'W301-1', id_number: null, work_date, hour_type, hours, ...more,
   });
   const body = (lines: Line[], version = 1, lockId = `ff-week:${WEEK.start}`, period = WEEK, companyId = state.coA) => ({

@@ -42,7 +42,7 @@ const sumOf = (list: readonly { employeeId: string; quantity: number }[], employ
 function groupByWorker(lines: readonly ExternalHoursLine[]): Map<string, { identity: WorkerIdentity; lines: ExternalHoursLine[] }> {
   const out = new Map<string, { identity: WorkerIdentity; lines: ExternalHoursLine[] }>();
   for (const l of lines) {
-    const g = out.get(l.workerRef) ?? { identity: { workerRef: l.workerRef, workerName: l.workerName, payrollCode: l.payrollCode, idNumber: l.idNumber }, lines: [] };
+    const g = out.get(l.workerRef) ?? { identity: { workerRef: l.workerRef, workerName: l.workerName, payrollCode: l.payrollCode, idNumber: l.idNumber, idKind: l.idKind }, lines: [] };
     g.lines.push(l);
     out.set(l.workerRef, g);
   }

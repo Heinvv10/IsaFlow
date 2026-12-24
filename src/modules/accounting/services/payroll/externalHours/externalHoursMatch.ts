@@ -2,17 +2,20 @@
  * FibreFlow worker -> IsaFlow employee (Hein's plan ruling 6). The link is stored once matched and then wins: a changed
  * payroll code does not move or hold the worker. Without one, FF's payroll_code must equal the employee_number exactly
  * (trimmed, case kept: numbers are unique per company, so no fuzzy match can pick one of two). The ID or passport numbers
- * must agree, where both are given, at EVERY push (spaces and case apart; externalHoursIdentity). A link that was stored and is gone is not matched again by code; two workers of one
- * week reaching one employee are both held. Nothing is matched by name. A worker that cannot be matched is held with the
+ * must agree, where both are given, at EVERY push, and one that only another
+ * employee has holds the worker (externalHoursIdentity). A link that was stored and is gone is not matched again by code;
+ * two workers of one week reaching one employee are both held. Nothing is matched by name. A worker that cannot be matched is held with the
  * reason, never dropped. Reads only: the new links are written by storeLinks, after every whole-push refusal.
  */
 import { sql } from '@/lib/neon';
 import type { DbRow } from '@/lib/neon';
 import { fmtDate } from '@/lib/fmtDate';
-import { compareIdentity, identitiesOf, identityKind, type IdentityKind } from './externalHoursIdentity';
+import { BELONGS_TO_ANOTHER, identitiesOf, identityVerdict, isMalformedId, kindSent, type IdentityKind } from './externalHoursIdentity';
 import { EXTERNAL_HOURS_SOURCE } from './externalHoursTypes';
 
-export interface WorkerIdentity { workerRef: string; workerName: string; payrollCode: string | null; idNumber: string | null }
+export interface WorkerIdentity {
+  workerRef: string; workerName: string; payrollCode: string | null; idNumber: string | null; idKind: IdentityKind | null;
+}
 
 export interface MatchedEmployee {
   id: string;
@@ -100,7 +103,7 @@ export async function matchWorkers(companyId: string, workers: readonly WorkerId
   return workers.map((worker): MatchOutcome => {
     const sent = worker.idNumber;
     const compared = {
-      idKind: sent === null ? null : identityKind(sent),
+      idKind: sent === null || worker.idKind === null ? null : kindSent(sent, worker.idKind),
       idMatches: sent === null ? [] : holders.filter((e) => identitiesOf(e).includes(sent)).map((e) => String(e.id)),
     };
     const hold = (held: string): MatchOutcome => ({ worker, employee: null, held, newLink: false, ...compared });
@@ -123,8 +126,13 @@ export async function matchWorkers(companyId: string, workers: readonly WorkerId
       }
     }
     const employee = employeeOf(row);
-    if (compareIdentity(sent, row) === 'differs') {
+    const verdict = identityVerdict(compared.idKind, compared.idMatches, employee.id, row);
+    if (verdict === 'differs') {
       return hold(`The ID or passport number in FibreFlow does not match IsaFlow employee ${employee.employeeNumber}'s.`);
+    }
+    if (verdict === 'another') return hold(BELONGS_TO_ANOTHER);
+    if (verdict === 'unknown' && sent !== null && isMalformedId(sent)) {
+      return hold('The ID number in FibreFlow is not 13 digits: correct it in FibreFlow.');
     }
     return { worker, employee, held: null, newLink: !linked, ...compared };
   });

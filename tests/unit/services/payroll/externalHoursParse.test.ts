@@ -8,7 +8,7 @@ import { ExternalHoursRefused } from '@/modules/accounting/services/payroll/exte
 
 const CO = '11111111-1111-4111-8111-111111111111';
 const line = (over: Record<string, unknown> = {}) => ({
-  worker_ref: 'staff-1', worker_name: 'Thabo Mokoena', payroll_code: 'VF001', id_number: '8001015009087',
+  worker_ref: 'staff-1', worker_name: 'Thabo Mokoena', payroll_code: 'VF001', id_number: '8001015009087', id_kind: 'id',
   work_date: '2026-12-14', hour_type: 'ordinary', hours: 8, ...over,
 });
 const body = (over: Record<string, unknown> = {}) => ({
@@ -119,6 +119,16 @@ describe('parseExternalHoursPush', () => {
     expect(refusal(body({ lines: [line({ id_number: '123' })] })).code).toBe('INVALID_PAYLOAD');
     expect(refusal(body({ lines: [line({ id_number: 8001015009087 })] })).code).toBe('INVALID_PAYLOAD');
     expect(parseExternalHoursPush(body({ lines: [line({ id_number: null, payroll_code: '' })] })).lines[0]).toMatchObject({ idNumber: null, payrollCode: null });
+  });
+
+  it('takes the kind FibreFlow says, refuses a number without one, and drops separators and case', () => {
+    const one = (over: Record<string, unknown>) => parseExternalHoursPush(body({ lines: [line(over)] })).lines[0];
+    expect(one({ id_number: '800101-5009 087' })).toMatchObject({ idNumber: '8001015009087', idKind: 'id' });
+    expect(one({ id_number: 'a 12.345/678', id_kind: 'passport' })).toMatchObject({ idNumber: 'A12345678', idKind: 'passport' });
+    expect(one({ id_number: null })).toMatchObject({ idNumber: null, idKind: null });
+    for (const id_kind of [null, undefined]) expect(refusal(body({ lines: [line({ id_kind })] })).message).toContain('id_kind must say');
+    expect(refusal(body({ lines: [line({ id_kind: 'other' })] })).message).toContain('id_kind must be');
+    expect(refusal(body({ lines: [line({ id_number: '---' })] })).code).toBe('INVALID_PAYLOAD');
   });
 
   it('refuses control characters in a name', () => {
