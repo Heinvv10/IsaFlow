@@ -10,6 +10,8 @@ const JWT_SECRET = process.env.JWT_SECRET;
 const DATABASE_URL = process.env.DATABASE_URL;
 if (!JWT_SECRET || !DATABASE_URL) throw new Error('JWT_SECRET + DATABASE_URL required');
 
+/** UUID-shaped: an admin membership of any other id left behind stops migration 1065 on that database. */
+const USER = '00000000-0000-4000-8000-000000000cc1';
 const seedPool = new Pool({ connectionString: DATABASE_URL, max: 2 });
 
 async function seed() {
@@ -21,12 +23,12 @@ async function seed() {
   `);
   await seedPool.query(`
     INSERT INTO users (id, email, role, is_active)
-    VALUES ('phase2-wa-user-1', 'wa@phase2.test', 'admin', true)
+    VALUES ('${USER}', 'wa-uuid@phase2.test', 'admin', true)
     ON CONFLICT (id) DO NOTHING
   `);
   await seedPool.query(`
     INSERT INTO company_users (company_id, user_id, role)
-    VALUES ('00000000-0000-0000-0000-000000000cc1', 'phase2-wa-user-1', 'admin')
+    VALUES ('00000000-0000-0000-0000-000000000cc1', '${USER}', 'admin')
     ON CONFLICT DO NOTHING
   `);
 }
@@ -77,11 +79,15 @@ function mkRes() {
 }
 
 beforeAll(async () => { await seed(); });
-afterAll(async () => { await seedPool.end(); });
+afterAll(async () => {
+  await seedPool.query('DELETE FROM company_users WHERE user_id = $1', [USER]);
+  await seedPool.query('DELETE FROM users WHERE id = $1', [USER]);
+  await seedPool.end();
+});
 
 describe('withAuth — integration', () => {
   it('403s when cookie references a company the user is not a member of', async () => {
-    const tok = await makeToken('phase2-wa-user-1');
+    const tok = await makeToken(USER);
     const r = mkRes();
     await withAuth(async () => { throw new Error('should not run'); })(
       mkReq(tok, '00000000-0000-0000-0000-000000000dead'),
@@ -91,7 +97,7 @@ describe('withAuth — integration', () => {
   });
 
   it('attaches user + companyId + runs handler inside tx with GUCs set', async () => {
-    const tok = await makeToken('phase2-wa-user-1');
+    const tok = await makeToken(USER);
     const r = mkRes();
     let seen: { userId: string; companyId: string; cidGuc: string } | null = null;
     await withAuth(async (req: any, res: any) => {
@@ -101,7 +107,7 @@ describe('withAuth — integration', () => {
     })(mkReq(tok, '00000000-0000-0000-0000-000000000cc1'), r.res);
     expect(r.status).toBe(200);
     expect(seen).not.toBeNull();
-    expect(seen!.userId).toBe('phase2-wa-user-1');
+    expect(seen!.userId).toBe(USER);
     expect(seen!.companyId).toBe('00000000-0000-0000-0000-000000000cc1');
     expect(seen!.cidGuc).toBe('00000000-0000-0000-0000-000000000cc1');
   });

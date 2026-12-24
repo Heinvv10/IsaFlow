@@ -44,8 +44,9 @@ function filesMentioning(needle: string): string[] {
 }
 
 describe('the approval-gate import exemption', () => {
-  it('is set in exactly one place, and read only by the migration 712, 865 and 867 triggers', () => {
+  it('is set in exactly one place, and read only by the migration 712, 865 and 867 triggers (712 and 865 as replaced by 1065)', () => {
     expect(filesMentioning('approval_gate_exempt')).toEqual([
+      'scripts/migrations/sql/1065_ap_ar_actor_columns_text.sql',
       'scripts/migrations/sql/712_supplier_invoice_approval_enforcement.sql',
       'scripts/migrations/sql/865_customer_invoice_approval_enforcement.sql',
       'scripts/migrations/sql/867_supplier_payment_approval_enforcement.sql',
