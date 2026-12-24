@@ -23,7 +23,7 @@ const COMPANY = '11111111-1111-4111-8111-111111111111';
 /** Everything about a worker that the body carries. None of these may appear in any log line. */
 const PRIVATE = ['Zanele Testworker', '9001015009087', 'PC-0042', 'ff-worker-77', 'overtime', 'ordinary', 'night', '7.5'];
 const line = (over: Record<string, unknown> = {}) => ({
-  worker_ref: 'ff-worker-77', worker_name: 'Zanele Testworker', payroll_code: 'PC-0042', id_number: '9001015009087',
+  worker_ref: 'ff-worker-77', worker_name: 'Zanele Testworker', payroll_code: 'PC-0042', id_number: '9001015009087', id_kind: 'id',
   work_date: '2026-12-01', hour_type: 'overtime', hours: 7.5, ...over,
 });
 const body = (over: Record<string, unknown> = {}) => ({

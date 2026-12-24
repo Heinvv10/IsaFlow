@@ -1,7 +1,7 @@
 /**
  * POST /api/payroll/external-hours — FibreFlow's locked weekly hours into the matching draft pay run (#1662 Phase 1).
  * Contract: docs/api/payroll-external-hours.md. Body: { company_id, ff_week_lock_id, version, period_start, period_end,
- * lines: [{ worker_ref, worker_name, payroll_code, id_number, work_date, hour_type, hours, ordinary_day?, day_fraction? }] }.
+ * lines: [{ worker_ref, worker_name, payroll_code, id_number, id_kind, work_date, hour_type, hours, ordinary_day?, day_fraction? }] }.
  *
  * AUTH: a Bearer token only (a PAT, or an OAuth token), with `write:payroll-inputs` (withScope), whose user has Payroll
  * write (withPayrollModule) and a role that may write payroll (withPayrollDetailAccess). The token's company is the only
