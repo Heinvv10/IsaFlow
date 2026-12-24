@@ -2,11 +2,13 @@
  * Every request that pays a supplier bill holds the bill BEFORE it takes a journal number: a supplier credit note holds
  * its bill and then takes the number, so the other order deadlocks. This pins every caller of the functions that pay a
  * bill, post bank lines that may, or undo or cancel what did. A new caller is red until it is listed here with how it
- * holds its bills. A file counts when it NAMES the function in code, so an import under another name still counts.
+ * holds its bills. A file counts when it IMPORTS the function (tests/helpers/importCensus): under another name, as a
+ * namespace or through a re-export too.
  */
 import { readdirSync, readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
+import { importCensus } from '../../helpers/importCensus';
 
 const ROOT = resolve(__dirname, '../../..');
 const AP = 'src/modules/accounting/services/ap';
@@ -18,7 +20,18 @@ const BY_ALLOCATE = 'allocateTransaction holds them itself, before its journal';
 const NO_JOURNAL = 'posts no journal, so takes no number';
 const ONE = 'one document in the request: its bill is locked, then the journal numbered';
 const MANY_UNDONE = 'through reverseLinesJudged, which holds all their bills first (holdBillsOfReversals)';
-const RE_EXPORT = 'passes the name on; its users are found by the name too';
+
+const DEFINED_IN: Record<string, string> = {
+  recordSupplierBankPayment: `${AP}/supplierAutoAllocate.ts`,
+  recordPaymentMatch: 'src/modules/accounting/services/capture/fourWayMatchService.ts',
+  planSupplierPaymentApplication: `${AP}/supplierPaymentApplicationService.ts`,
+  autoPostRuleLine: `${BANK}/bankRuleAutoPostLine.ts`,
+  postAllocationLine: `${MCP}/allocationLine.ts`,
+  allocateTransaction: `${BANK}/bankAllocationService.ts`,
+  reverseReconciledTransaction: `${BANK}/bankReverseReconciled.ts`,
+  processSupplierPayment: `${AP}/supplierPaymentWorkflowService.ts`,
+  cancelSupplierInvoice: `${AP}/supplierInvoiceCancelFlow.ts`,
+};
 
 /** function -> caller -> why its bills are held before any number. */
 const CALLERS: Record<string, Record<string, string>> = {
@@ -50,20 +63,15 @@ const CALLERS: Record<string, Record<string, string>> = {
     [`${AP}/paymentJournalReversal.ts`]: ONE,
     'src/modules/accounting/services/core/paymentVoidService.ts': ONE,
     [`${BANK}/autoPostUndoService.ts`]: 'auto-post posts to accounts only, so no bill is held',
-    [`${BANK}/bankAllocationService.ts`]: RE_EXPORT,
-    [`${BANK}/bankReconciliationService.ts`]: RE_EXPORT,
   },
   processSupplierPayment: {
     'pages/api/accounting/supplier-payments-action.ts': ONE,
     'src/modules/accounting/services/core/contraSettlementPosting.ts': ONE,
-    [`${AP}/supplierPaymentService.ts`]: RE_EXPORT,
   },
   cancelSupplierInvoice: {
     'pages/api/accounting/supplier-invoices-action.ts': ONE,
-    'pages/api/accounting/supplier-invoices-bulk-action.ts': 'NOT HELD FIRST (an older limit): bills are cancelled one by one, each in its savepoint',
+    'pages/api/accounting/supplier-invoices-bulk-action.ts': 'holds every bill it can get first, in id order (holdBillsOneByOne)',
     [`${MCP}/writeCancelSupplierInvoice.ts`]: ONE,
-    [`${AP}/supplierInvoiceService.ts`]: RE_EXPORT,
-    [`${AP}/supplierInvoiceWorkflowService.ts`]: RE_EXPORT,
   },
   allocateTransaction: {
     'pages/api/accounting/bank-transactions-action.ts': BY_ALLOCATE,
@@ -74,7 +82,6 @@ const CALLERS: Record<string, Record<string, string>> = {
     [`${BANK}/autoPostGateService.ts`]: 'account allocations only',
     [`${BANK}/bankBulkAcceptService.ts`]: 'account allocations only',
     [`${BANK}/bankReallocationService.ts`]: BY_ALLOCATE,
-    [`${BANK}/bankReconciliationService.ts`]: RE_EXPORT,
     [`${BANK}/bankRuleTransferLine.ts`]: 'transfers only',
     [`${BANK}/confirmPurchaseOrderMatch.ts`]: BY_ALLOCATE,
   },
@@ -85,19 +92,26 @@ const sources = (dir: string): string[] => readdirSync(join(ROOT, dir), { recurs
 /** The code without comments. */
 const code = (file: string): string => readFileSync(join(ROOT, file), 'utf8')
   .replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|[^:'"`\\])\/\/.*$/gm, '$1');
-/** Whether the file uses `name` without being where it is defined (an import, aliased or not, carries the name). */
-const uses = (src: string, name: string): boolean => new RegExp(`\\b${name}\\b`).test(src)
-  && !new RegExp(`(function|const) ${name}\\b`).test(src);
-
 describe('supplier bill lock census', () => {
-  const files = [...sources('src'), ...sources('pages')].map((f) => [f, code(f)] as const);
+  const files = new Map([...sources('src'), ...sources('pages')].map((f) => [f, readFileSync(join(ROOT, f), 'utf8')] as const));
+  const users = importCensus(files);
 
-  it.each(Object.keys(CALLERS))('every file that uses %s is listed with how it holds its bills', (name) => {
-    expect(files.filter(([, src]) => uses(src, name)).map(([f]) => f).sort()).toEqual(Object.keys(CALLERS[name]!).sort());
-  });
+  it.each(Object.keys(CALLERS))('every file that imports %s is listed with how it holds its bills', (name) => {
+    expect(users(DEFINED_IN[name]!, name)).toEqual(Object.keys(CALLERS[name]!).sort());
+  }, 60_000);
 
-  it('an import under another name still counts', () => {
-    expect(uses("import { allocateTransaction as post } from './x';\npost('c');", 'allocateTransaction')).toBe(true);
+  const defines = (name: string) => `export async function ${name}() {}`;
+  it.each([
+    ['under another name', { 'src/u.ts': "import { pay as post } from './d';\npost();" }, ['src/u.ts']],
+    ['as a namespace', { 'src/u.ts': "import * as svc from '@/d';\nsvc.pay();" }, ['src/u.ts']],
+    ['through a re-export', { 'src/barrel.ts': "export { pay as settle } from './d';", 'src/u.ts': "import { settle } from './barrel';" }, ['src/u.ts']],
+    ['through export *', { 'src/barrel.ts': "export * from './d';", 'src/u.ts': "import * as b from './barrel';\nb.pay();" }, ['src/u.ts']],
+    ['through import then export', { 'src/barrel.ts': "import { pay } from './d';\nexport { pay };", 'src/u.ts': "import { pay } from './barrel';" }, ['src/barrel.ts', 'src/u.ts']],
+    ['dynamically', { 'src/u.ts': "const { pay: p } = await import('./d');" }, ['src/u.ts']],
+    ['only in words', { 'src/u.ts': "// pay()\nconst x = 'pay';" }, []],
+  ])('an import %s is judged', (_form, extra, expected) => {
+    const found = importCensus(new Map(Object.entries({ 'src/d.ts': defines('pay'), ...(extra as Record<string, string>) })));
+    expect(found('src/d.ts', 'pay')).toEqual(expected);
   });
 
   it.each([
@@ -106,6 +120,7 @@ describe('supplier bill lock census', () => {
     [`${BANK}/bankRuleTransferPrelock.ts`, 'await preLockRuleSupplierPayments('],
     [`${MCP}/bulkAllocationPost.ts`, 'preLockSupplierPayments('],
     [`${BANK}/reverseLinesCreditLast.ts`, 'holdBillsOfReversals('],
+    ['pages/api/accounting/supplier-invoices-bulk-action.ts', 'holdBillsOneByOne(companyId'],
   ])('%s still takes its bills first', (file, hold) => {
     const src = code(file);
     const journal = src.search(/createJournalEntry\(companyId|postAllocationLine\(ctx/);

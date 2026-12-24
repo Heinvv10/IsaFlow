@@ -4,7 +4,7 @@
  * many lines (the rule sweep, the bulk allocate tool) holds the bills of all of them before its first journal: the lines
  * first (id order), then the bills, as a single allocation does. A batch that cannot hold them all is refused whole.
  */
-import { sql } from '@/lib/neon';
+import { sql, withSavepoint } from '@/lib/neon';
 import { fetchOpenSupplierBills } from '../ap/openSupplierBills';
 import { SupplierPaymentRefusal } from '../ap/supplierPaymentRefusal';
 import { requireRequestTransaction } from '../core/requestTransaction';
@@ -45,6 +45,25 @@ export async function holdBillsForSupplierPayments(
   }
   if (ids.size === 0) return;
   await orRefuseBusy(() => sql`SELECT id FROM supplier_invoices WHERE company_id = ${companyId}::UUID AND id = ANY(${[...ids]}::UUID[]) ORDER BY id FOR UPDATE`);
+}
+
+export const BILL_BUSY = 'Busy: another request holds this bill — it was not cancelled; try again in a moment.';
+
+/**
+ * A bulk cancel answers for each bill on its own: every bill it can get is held before the first cancel numbers a journal,
+ * in id order; one held elsewhere past the wait is returned, to be reported busy and left alone.
+ */
+export async function holdBillsOneByOne(companyId: string, billIds: readonly string[]): Promise<Set<string>> {
+  const busy = new Set<string>();
+  for (const billId of billIds) {
+    try {
+      await withSavepoint('bulk_cancel_bill', () => holdBillsForSupplierPayments(companyId, [{ billId }]));
+    } catch (err) {
+      if (!(err instanceof SupplierPaymentRefusal)) throw err;
+      busy.add(billId);
+    }
+  }
+  return busy;
 }
 
 /**

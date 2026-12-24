@@ -22,6 +22,10 @@ import type { McpToolContext } from '@/lib/mcp/types';
 import { isDisposableDb } from '../helpers/assertDisposableDb';
 import { dropFixtureMember, inTx, seedBankTx, seedFixture, seedFixtureMember, seedSupplier, type Fixture } from './helpers/l1FifoFixture';
 
+vi.mock('@/lib/auth', () => ({ withAuth: (fn: unknown) => fn, withWriteAccess: (fn: unknown) => fn }));
+vi.mock('@/lib/auth/withCsrf', () => ({ withCsrf: (fn: unknown) => fn }));
+vi.mock('@/lib/api-error-handler', () => ({ withErrorHandler: (fn: unknown) => fn }));
+
 const describeIfDisposable = describe.skipIf(!isDisposableDb());
 
 type Row = Record<string, unknown>;
@@ -178,6 +182,35 @@ async function billIsFree(billId: string): Promise<boolean> {
   }
 }
 
+/** A route run the way withAuth runs it: one transaction, committed below 500. `atAnswer` is read before it ends. */
+async function route(path: string, body: Row, atAnswer: () => Promise<unknown> = async () => undefined) {
+  const handler = ((await import(path)) as { default: (req: unknown, res: unknown) => Promise<unknown> }).default;
+  const state = { status: 200, body: {} as Row, seen: undefined as unknown };
+  const res = { status: (c: number) => { state.status = c; return res; }, json: (b: Row) => { state.body = b; return res; },
+    setHeader: () => res, end: () => res };
+  await asUser(async () => {
+    await handler({ method: 'POST', query: {}, headers: {}, companyId: fx.companyId, user: { id: fx.userId }, body }, res);
+    state.seen = await atAnswer();
+    if (state.status >= 500) throw new Error('rolled back');
+  }).catch((err: Error) => { if (err.message !== 'rolled back') throw err; });
+  return state;
+}
+/** Hold one bill on another connection for as long as `run` takes. */
+async function withBillHeld<T>(billId: string, run: () => Promise<T>): Promise<T> {
+  const holder = await fx.pool.connect();
+  try {
+    await holder.query('BEGIN');
+    await holder.query('SELECT 1 FROM supplier_invoices WHERE id = $1 FOR UPDATE', [billId]);
+    return await run();
+  } finally {
+    await holder.query('ROLLBACK').catch(() => undefined);
+    holder.release();
+  }
+}
+const ledger = async () => (await sql`SELECT (SELECT count(*) FROM gl_journal_entries WHERE company_id = ${fx.companyId}::UUID) AS journals,
+  (SELECT count(*) FROM bank_transactions WHERE company_id = ${fx.companyId}::UUID AND status <> 'imported') AS booked,
+  (SELECT count(*) FROM bank_categorisation_rules WHERE company_id = ${fx.companyId}::UUID) AS rules`) as Row[];
+
 describeIfDisposable('supplier payments from bank lines against supplier credit notes', () => {
   beforeAll(async () => {
     fx = await seedFixture('cnpairs', process.env.DATABASE_URL!);
@@ -278,6 +311,47 @@ describeIfDisposable('supplier payments from bank lines against supplier credit 
       });
     await probe;
     expect(number).toBe('free');
+  }, 40_000);
+
+  it.each([
+    ['applying the rules', '../../pages/api/accounting/bank-rules-action', 'apply'],
+    ['saving a rule that runs at once', '../../pages/api/accounting/bank-rules', 'create'],
+  ])('a busy bill while %s answers 503 and leaves nothing behind', async (_n, path, kind) => {
+    const supplier = await seedSupplier(fx, `503 ${kind}`);
+    const busy = await bill(supplier);
+    const pattern = (await asUser(async () => description(await line()))).split(' ')[0]!;
+    const rule = { ruleName: `r ${pattern}`, matchField: 'description', matchType: 'contains', matchPattern: pattern,
+      supplierId: supplier, autoCreateEntry: true, bankAccountId: fx.bankAccountId };
+    if (kind === 'apply') {
+      await asUser(() => sql`INSERT INTO bank_categorisation_rules (company_id, rule_name, match_field, match_type, match_pattern, supplier_id, auto_create_entry, created_by)
+        VALUES (${fx.companyId}::UUID, ${rule.ruleName}, 'description', 'contains', ${pattern}, ${supplier}::UUID, true, ${fx.userId}::UUID)`);
+    }
+    const before = await asUser(ledger);
+    const out = await withBillHeld(busy, () => route(path, kind === 'apply' ? { action: 'apply', bankAccountId: fx.bankAccountId } : rule, ledger));
+    expect(out.status, JSON.stringify(out.body)).toBe(503);
+    // Refused before anything was numbered or booked, and the rollback takes the rest.
+    expect((out.seen as Row[])[0]).toMatchObject({ journals: before[0]!.journals, booked: before[0]!.booked });
+    expect(await asUser(ledger)).toEqual(before);
+    await asUser(() => sql`DELETE FROM bank_categorisation_rules WHERE company_id = ${fx.companyId}::UUID AND rule_name = ${rule.ruleName}`);
+  }, 30_000);
+
+  it('a bulk cancel answers per bill: the busy one as busy, the rest cancelled, no number held while it waits', async () => {
+    const [supplier, other] = [await seedSupplier(fx, 'bulk cancel'), await seedSupplier(fx, 'bulk cancel other')];
+    const [a, b, c, elsewhere] = [await bill(supplier), await bill(supplier), await bill(supplier), await bill(other)];
+    const ordered = [a, b, c].sort();
+    let probe: Promise<unknown> = Promise.resolve();
+    const out = await withBillHeld(ordered[1]!, async () => {
+      const running = route('../../pages/api/accounting/supplier-invoices-bulk-action', { action: 'cancel', invoiceIds: ordered });
+      await new Promise((r) => setTimeout(r, 1500));
+      probe = draft(other, elsewhere);
+      expect(await Promise.race([probe.then(() => 'free'), new Promise((r) => setTimeout(() => r('held'), 2000))])).toBe('free');
+      return running;
+    });
+    await probe;
+    expect(out.status, JSON.stringify(out.body)).toBe(200);
+    const results = (out.body as { data: { results: { invoiceId: string; ok: boolean; error?: string }[] } }).data.results;
+    expect(results.map((r) => r.ok)).toEqual([true, false, true]);
+    expect(results[1]!.error).toMatch(/busy/i);
   }, 40_000);
 
   it('a new note takes the bill journal accounts before the bill', async () => {
