@@ -53,3 +53,18 @@ it.each(['2026-02-31',['2026-08-31']])('rejects invalid cutoff %s before queryin
  expect(res.status).toHaveBeenCalledWith(400);
  expect(sql).not.toHaveBeenCalled();
 });
+it('lists every line however many there are, so the last line is the balance', async () => {
+  const many = (amount: number, status: string) => Array.from({ length: 1500 }, (_, i) => (
+    { id: `${status}-${String(i).padStart(4, '0')}`, number: `N-${i}`, date: '2026-09-01', total_amount: amount, status, present: true }));
+  vi.mocked(sql).mockImplementation(async (strings) => {
+    const query = strings.join('');
+    if (query.includes('SELECT id, name')) return [{ id: supplierId, name: 'Supplier' }];
+    if (query.includes('FROM supplier_invoices')) return many(10, 'approved');
+    if (query.includes('FROM supplier_payments')) return many(4, 'processed');
+    return [];
+  });
+  const res = response();
+  await handler({ method: 'GET', query: { supplier_id: supplierId, as_at_date: '2026-09-30' }, companyId } as unknown as NextApiRequest, res as unknown as NextApiResponse);
+  const { transactions, summary } = (res.json.mock.calls[0]![0] as { data: { transactions: Array<{ balance: number }>; summary: { balance: number } } }).data;
+  expect([transactions.length, transactions[transactions.length - 1]!.balance, summary.balance]).toEqual([3000, 9000, 9000]);
+});

@@ -20,6 +20,9 @@ import { approveCreditNote } from '@/modules/accounting/services/ar/creditNoteAp
 import { cancelCreditNote } from '@/modules/accounting/services/ar/creditNoteCancelService';
 import { cancelSupplierPayment } from '@/modules/accounting/services/ap/supplierPaymentCancel';
 import { softDelete } from '@/modules/accounting/services/core/softDeleteService';
+import { processBatch } from '@/modules/accounting/services/ap/batchPaymentService';
+import { reverseBatch } from '@/modules/accounting/services/ap/batchPaymentReversal';
+import { getUnappliedCreditNotes } from '@/modules/accounting/services/shared/agedNetting';
 import statementRoute from '../../pages/api/accounting/supplier-statement-detail';
 import reportRoute from '../../pages/api/accounting/reports-supplier-ledger';
 import { getUnappliedByEntity, netAgingRows } from '@/modules/accounting/services/shared/agedNetting';
@@ -27,6 +30,7 @@ import { getAPAging } from '@/modules/accounting/services/ap/apAgingService';
 import { getUnappliedDocuments } from '@/modules/accounting/services/shared/unappliedDocuments';
 import { getSupplierStatementBalances } from '@/modules/accounting/services/ap/supplierStatementBalancesService';
 import { supplierStatementTool } from '@/lib/mcp/tools/inventoryAndAp';
+import { fetchSupplierStatementData } from '@/modules/accounting/services/ap/supplierStatementService';
 import { assertDisposable, request, response } from './mfa-impersonation-postgres.helpers';
 import { seedFiscalYears, setPeriodsEndingBy } from './helpers/fiscalYearSeed';
 
@@ -82,6 +86,18 @@ async function credit(date: string, net: number, billId: string | undefined, app
   const cn = await inTx(() => createCreditNote(COMPANY, { type: 'supplier', supplierId: supplier, supplierInvoiceId: billId, creditDate: date, subtotal: net, taxRate: 15, reason: 'r' } as never, USER));
   if (approve) await inTx(() => approveCreditNote(COMPANY, cn.id, OTHER), OTHER);
   return cn.id;
+}
+
+/** A processed payment batch of one payment against a bill: the journal is the batch's, the payment has none. */
+async function batchPayment(date: string, amount: number, billId: string): Promise<string> {
+  const batch = randomUUID();
+  await sql`INSERT INTO supplier_payment_batches (id, company_id, batch_number, batch_date, total_amount, payment_count, payment_method, bank_account_id, status, created_by)
+    VALUES (${batch}::UUID, ${COMPANY}::UUID, ${'TIE-' + batch.slice(0, 8)}, ${date}::date, ${amount}, 1, 'eft', ${bank}::UUID, 'approved', ${USER}::UUID)`;
+  const id = ((await sql`INSERT INTO supplier_payments (company_id, supplier_id, payment_date, total_amount, payment_method, status, batch_id, created_by)
+    VALUES (${COMPANY}::UUID, ${supplier}::UUID, ${date}::date, ${amount}, 'eft', 'approved', ${batch}::UUID, ${USER}::UUID) RETURNING id`) as { id: string }[])[0]!.id;
+  await sql`INSERT INTO payment_allocations (payment_id, invoice_id, amount_allocated) VALUES (${id}::UUID, ${billId}::UUID, ${amount})`;
+  await inTx(() => processBatch(COMPANY, batch, USER));
+  return batch;
 }
 
 const DATES = ['2026-01-31', '2026-02-01', '2026-02-28', '2026-03-01', '2027-02-28', '2027-12-31'];
@@ -216,6 +232,53 @@ describe('what is owed to a supplier equals the creditors account everywhere', (
       .toEqual([1150, [['reversal', reversedOn, 0, 1150]]]);
   }, 300_000);
 
+  it('a payment batch reversed after its month closed counts until the reversal', async () => {
+    await fresh();
+    const b = await bill('B', '2026-01-10', 1000);
+    const batch = await batchPayment('2026-01-25', 400, b);
+    expect(await ties(['2026-01-31', '2027-12-31'])).toEqual([750, 750]);
+    await close('2026-02-28');
+    await inTx(() => reverseBatch(COMPANY, batch, USER));
+    expect(await ties()).toEqual(reversedToday([750], 1150));
+  }, 300_000);
+
+  it('a reconciled payment still counts', async () => {
+    await fresh();
+    const b = await bill('B', '2026-01-10', 1000);
+    const p = await payment('2026-01-20', 500, b, 'processed');
+    await sql`UPDATE supplier_payments SET status = 'reconciled' WHERE id = ${p}::UUID AND company_id = ${COMPANY}::UUID`;
+    expect(await ties()).toEqual([650, 650, 650, 650, 650, 650]);
+  }, 300_000);
+
+  it('a bill deleted while its month is open is dated back: not listed, not excluded, and the statement is still given', async () => {
+    await fresh();
+    await bill('B', '2026-01-10', 1000);
+    const gone = await bill('GONE', '2026-01-12', 200);
+    await inTx(() => softDelete(COMPANY, 'supplier_invoice', gone, USER, { allowReversal: true }));
+    expect(await ties()).toEqual([1150, 1150, 1150, 1150, 1150, 1150]);
+    const data = (await fetchSupplierStatementData(COMPANY, supplier, '2027-12-31'))!;
+    expect([data.transactions.length, data.excluded, data.universeTotal]).toEqual([1, [], 1]);
+  }, 300_000);
+
+  it('the statement accounts for every line: listed and excluded add up to the count taken from the documents', async () => {
+    await fresh();
+    const b = await bill('B', '2026-01-10', 1000);
+    await bill('D', '2026-01-11', 100, 'draft', false);
+    await payment('2026-01-20', 50, b, 'draft');
+    const p = await payment('2026-02-01', 500, b, 'processed');
+    const c = await credit('2026-01-31', 100, undefined, true);
+    const gone = await bill('G', '2026-01-15', 200);
+    await close('2026-02-28');
+    await inTx(() => voidSupplierPayment(COMPANY, p, USER));
+    await inTx(() => cancelCreditNote(COMPANY, c, USER, 'entered twice'));
+    await inTx(() => softDelete(COMPANY, 'supplier_invoice', gone, USER, { allowReversal: true }));
+    for (const asAt of ['2026-02-28', '2027-12-31']) {
+      const data = (await fetchSupplierStatementData(COMPANY, supplier, asAt))!;
+      expect({ asAt, universe: data.universeTotal }).toEqual({ asAt, universe: data.transactions.length + data.excluded.length });
+    }
+    expect((await fetchSupplierStatementData(COMPANY, supplier, '2027-12-31'))!.universeTotal).toBe(9);
+  }, 300_000);
+
   it('a part-applied credit note and a part-paid bill', async () => {
     await fresh();
     const b = await bill('B', '2026-01-10', 200);
@@ -239,6 +302,9 @@ describe('what is owed to a supplier equals the creditors account everywhere', (
     const [row] = await getSupplierStatementBalances(COMPANY, '2026-02-28');
     expect({ openBills: cents(row!.total), onAccount: cents(row!.onAccount), net: cents(row!.netBalance) }).toEqual({ openBills: 1150, onAccount: 55, net: 1095 });
     expect((await getUnappliedDocuments(COMPANY, 'ap', '2026-02-28')).map((d) => [d.kind, cents(d.amount)])).toEqual([['credit_note', 55]]);
+    // The aged creditors footer counts what its rows deduct.
+    const footer = await getUnappliedCreditNotes(COMPANY, 'supplier', '2026-02-28');
+    expect([footer.count, cents(footer.amount), footer.sample.map((n) => cents(n.remainder))]).toEqual([1, 55, [55]]);
     const page = await get(statementRoute, { supplier_id: supplier, as_at_date: '2026-02-28' });
     expect(page.transactions.map((t) => [t.debit, t.credit])).toContainEqual([0, 115]);
   }, 300_000);
