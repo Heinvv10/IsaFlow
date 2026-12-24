@@ -29,9 +29,12 @@ export interface DeferredEnd {
   readonly args: unknown[] | null;
 }
 
+const held = new WeakMap<NextApiResponse, { ended: boolean; args: unknown[] | null }>();
+
 /** Swaps res.end for a buffer that keeps the first call and ignores the rest. */
 export function deferEnd(res: NextApiResponse): DeferredEnd {
   const state = { realEnd: res.end.bind(res) as (...args: unknown[]) => unknown, ended: false, args: null as unknown[] | null };
+  held.set(res, state);
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   (res as any).end = (...args: unknown[]) => {
     if (state.ended) return res; // double-end guard — flush exactly once
@@ -40,6 +43,15 @@ export function deferEnd(res: NextApiResponse): DeferredEnd {
     return res;
   };
   return state;
+}
+
+/**
+ * Drops the held end, so that the next one counts: for a step that fails after the handler has answered, whose error
+ * answer must replace that answer and not follow it. With nothing held it does nothing.
+ */
+export function forgetEnd(res: NextApiResponse): void {
+  const state = held.get(res);
+  if (state) Object.assign(state, { ended: false, args: null });
 }
 
 export interface ThrowContext {

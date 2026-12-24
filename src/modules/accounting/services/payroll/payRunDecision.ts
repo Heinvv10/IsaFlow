@@ -59,6 +59,6 @@ export async function describePayRunDecision(
   const preparedBy = header.prepared_by == null ? null : String(header.prepared_by);
   return {
     selfApprovedSoleApprover: decision.selfApprovedSoleApprover,
-    preparedByDecider: preparedBy !== null && preparedBy === decision.decidedBy,
+    preparedByDecider: preparedBy !== null && preparedBy.toLowerCase() === decision.decidedBy.toLowerCase(),
   };
 }

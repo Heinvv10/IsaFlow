@@ -18,6 +18,7 @@ import {
   assertMergeTestDb,
   createMergeFixture,
   type MergeFixture,
+  type MergeFixtureOptions,
 } from '../helpers/accountMergeFixture';
 
 vi.mock('@/lib/logger', () => ({
@@ -32,12 +33,12 @@ type Ctx = Parameters<typeof als.run>[0];
 const ctxFor = (client: PoolClient, companyId: string): Ctx =>
   ({ client, userId: '00000000-0000-0000-0000-0000000000aa', companyId, claims: {} } as unknown as Ctx);
 
-async function withFixture(fn: (c: PoolClient, f: MergeFixture) => Promise<void>): Promise<void> {
+async function withFixture(fn: (c: PoolClient, f: MergeFixture) => Promise<void>, opts?: MergeFixtureOptions): Promise<void> {
   assertMergeTestDb();
   const client = await getPoolForTests().connect();
   try {
     await client.query('BEGIN');
-    const fixture = await createMergeFixture(client);
+    const fixture = await createMergeFixture(client, opts);
     await als.run(ctxFor(client, fixture.companyId), () => fn(client, fixture));
   } finally {
     await client.query('ROLLBACK').catch(() => undefined);
@@ -195,17 +196,8 @@ describe('mergeAccounts writes', async () => {
 
   it.skipIf(!reachable)('reparents the children and cascades level through the subtree', async () => {
     await withFixture(async (c, f) => {
-      // Move the source's postings out of the way so only the tree work remains.
-      // The closed-period posting moves too: reopen its period first (941 refuses moving a
-      // posted journal out of a period that is not open).
+      // Every source line movable, so only the tree work remains: reopen the closed posting's period.
       await c.query(`UPDATE fiscal_periods SET status = 'open' WHERE id = $1`, [f.closedPeriodId]);
-      await c.query(
-        `UPDATE gl_journal_entries SET fiscal_period_id = $1, -- dated inside it: a journal's period holds its date (941)
-              entry_date = (SELECT GREATEST(start_date, LEAST(end_date, CURRENT_DATE)) FROM fiscal_periods WHERE id = $1)
-          WHERE company_id = $2 AND id IN (
-            SELECT journal_entry_id FROM gl_journal_lines WHERE gl_account_id = $3)`,
-        [f.openPeriodId, f.companyId, f.sourceId],
-      );
 
       const result = await mergeAccounts(f.companyId, f.sourceId, f.targetId);
       expect(result.childAccountsReparented).toBe(1);
@@ -225,7 +217,7 @@ describe('mergeAccounts writes', async () => {
       const untouched = await c.query<{ level: number }>(
         'SELECT level FROM gl_accounts WHERE id = $1', [f.targetChildId]);
       expect(untouched.rows[0]!.level).toBe(4);
-    });
+    }, { everySourceEntryInAPeriod: true });
   }, 60_000);
 });
 

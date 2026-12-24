@@ -40,6 +40,9 @@ import activateRoute from '../../pages/api/admin/users/[id]/activate';
 import { assertDisposable, request, response } from './mfa-impersonation-postgres.helpers';
 import { insertPreFkOrphanMembership } from './helpers/preFkOrphanMembership';
 import { signSession } from './r-032-fake-gotrue.helpers';
+import { allowCapitalUserIds } from './caseTwinIndex.helpers';
+
+allowCapitalUserIds();
 
 assertDisposable();
 const asPlatformAdmin = new URL(process.env.DATABASE_URL!);

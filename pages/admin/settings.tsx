@@ -160,7 +160,7 @@ export default function AdminSettings() {
                 </div>
               )}
               <p className="text-xs text-gray-500 dark:text-gray-400 mb-3">
-                Alerts are checked only when an admin has the System Health page open (not on a schedule), and fire on transition to <strong>degraded</strong>/<strong>critical</strong>, or every hour while unhealthy. Clearing a field removes it: a blank email falls back to the server default address, a blank Webhook URL disables webhook delivery.
+                Alerts are checked every 5 minutes by a scheduled job, and when an admin opens the System Health page. They fire on transition to <strong>degraded</strong>/<strong>critical</strong>, or every hour while unhealthy. Clearing a field removes the setting: a blank email falls back to the ADMIN_ALERT_EMAIL environment variable, and with neither set no alert email is sent; a blank Webhook URL falls back to the ADMIN_ALERT_WEBHOOK_URL environment variable, and with neither set no webhook is called.
               </p>
               <div className="flex justify-end">
                 <button
