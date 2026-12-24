@@ -38,7 +38,7 @@ let keys: string[] = [];
 let openingBalance = false;
 let billLeft: { net: number; vat: number } | null = null;
 let billVat: string | null = null;
-let inactiveAccount = false;
+let inactiveAccount: string | null = null;
 let shownVat: number | null = null;
 let posting: { accountCode: string; accountName: string; debit: number; credit: number }[] | null = null;
 let answer = () => json(201, { success: true, data: { id: 'cn-1' } });
@@ -48,7 +48,7 @@ beforeEach(() => {
   openingBalance = false;
   billLeft = null;
   billVat = null;
-  inactiveAccount = false;
+  inactiveAccount = null;
   shownVat = null;
   posting = null;
   previews = [];
@@ -270,7 +270,7 @@ describe('new supplier credit note: what it is for', () => {
   });
 
   it('asks for an account when one the bill was booked to is inactive', async () => {
-    inactiveAccount = true;
+    inactiveAccount = '5998 Old freight';
     router.query = { supplierId: 'sup-1', billId: 'bill-1' };
     render(<NewSupplierCreditNotePage />);
     expect(await screen.findByText(/is inactive now/)).toBeDefined();

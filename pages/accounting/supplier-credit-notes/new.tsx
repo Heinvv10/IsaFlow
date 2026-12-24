@@ -77,7 +77,7 @@ export default function NewSupplierCreditNotePage() {
 
   // More than the bill can still take, excluding VAT: the rest needs an account. VAT alone over the bill's is for lowering.
   const overBill = !!billId && !target.openingBalance && !!target.billLeft && subtotal > target.billLeft.net;
-  const needsAccount = !billId || target.openingBalance || overBill || target.inactiveAccount;
+  const needsAccount = !billId || target.openingBalance || overBill || !!target.inactiveAccount;
   useEffect(() => { setAccountNeeded(needsAccount); }, [needsAccount]);
 
   // The bill's own VAT type, not the standard one, once it is chosen ('' when its lines differ: the person chooses).

@@ -331,6 +331,16 @@ describeIfDisposable('supplier credit note: the chosen bill, or what was shown',
     return status;
   }
 
+  async function rest(method: 'POST' | 'PATCH', body: Record<string, unknown>): Promise<{ status: number; text: string }> {
+    let status = 0;
+    let text = '';
+    const res = { statusCode: 200, setHeader: () => res, getHeader: () => undefined,
+      status: (c: number) => { status = c; res.statusCode = c; return res; }, json: (b: unknown) => { text = JSON.stringify(b); return res; }, end: () => res };
+    const req = { method, url: '/api/accounting/supplier-credit-notes', headers: {}, query: {}, companyId: fx.companyId, user: { id: fx.userId }, body };
+    await inTx(fx, () => (supplierCreditNotesRoute as unknown as (a: unknown, b: unknown) => Promise<void>)(req, res));
+    return { status, text };
+  }
+
   it('the preview shows the journal posting then writes, account for account, with an excess', async () => {
     const s = await seedSupplier(fx, 'shown');
     const named = await bill(s, 60);
@@ -428,8 +438,21 @@ describeIfDisposable('supplier credit note: the chosen bill, or what was shown',
     const named = await bill(s, 100).finally(() => { expenseId = own; });
     const draft = await draftOn(s, named, 10);
     await sql`UPDATE gl_accounts SET is_active = false WHERE id = ${gone}::UUID AND company_id = ${fx.companyId}::UUID`;
-    await expect(approve(draft.id)).rejects.toThrow(/inactive now/);
-    expect((await inTx(fx, () => previewSupplierCredit(fx.companyId, s, named, 10))).inactiveAccount).toBe(true);
+    const account = `5998 Gone ${fx.tag}`;
+    const words = `${account}, which this bill was booked to, is inactive now`;
+    const way = `reactivate ${account}`;
+    for (const out of [await rest('PATCH', { id: draft.id, action: 'post' }),
+      await rest('POST', { supplierId: s, supplierInvoiceId: named, creditDate: '2026-06-10', submitAction: 'post',
+        lineItems: [{ description: 'Return', quantity: 1, unitPrice: 10, vatType: 'exempt' }] })]) {
+      expect(out.status).toBe(400);
+      expect(out.text).toContain(words);
+      expect(out.text).toContain(way);
+    }
+    const agent = await inTx(fx, () => approveCreditNoteTool.handler({ credit_note_id: draft.id, idempotency_key: 'gone' }, mcp()))
+      .then((r) => r.content[0]!.text, (e: Error) => e.message);
+    expect(agent).toContain(words);
+    expect(agent).toContain(way);
+    expect((await inTx(fx, () => previewSupplierCredit(fx.companyId, s, named, 10))).inactiveAccount).toBe(account);
     await approve((await draftOn(s, named, 10, { glAccountId: own })).id);
   });
 

@@ -58,6 +58,8 @@ export interface BillJournalLegRow {
   journal_line_id: string;
   gl_account_id: string;
   is_active: boolean;
+  account_code?: string | null;
+  account_name?: string | null;
   account_subtype: string | null;
   project_id: string | null;
   cc1_id: string | null;
@@ -117,7 +119,7 @@ export async function creditNoteExpenseJournalLines(
     return { lines, allocations: [] };
   }
   const billLegs = (await sql`
-    SELECT jl.id AS journal_line_id, jl.gl_account_id, a.is_active, a.account_subtype,
+    SELECT jl.id AS journal_line_id, jl.gl_account_id, a.is_active, a.account_code, a.account_name, a.account_subtype,
            jl.project_id, jl.cc1_id, jl.cc2_id, jl.bu_id, jl.debit - jl.credit AS net, je.source, a.account_type,
            EXISTS (SELECT 1 FROM supplier_invoice_items i WHERE i.supplier_invoice_id = si.id) AS has_items
     FROM supplier_invoices si
@@ -156,10 +158,15 @@ export async function creditNoteExpenseJournalLines(
   const legs = openingBalance ? [] : billExpenseLegs(billLegs, roles, takenByLine, fallback);
   const out = allocateCreditNote(legs, note.amount, note.number, fallback, legacy.map((e) => Number(e.subtotal)), 'credit');
   // A share of a deactivated account has no home but one the note names: never default expense.
-  const inactive = new Set(billLegs.filter((l) => l.is_active !== true).map((l) => String(l.journal_line_id)));
-  if (!note.glAccountId && out.allocations.some((a) => !a.isExcess && inactive.has(String(a.journalLineId)))) {
-    throw new SupplierCreditNoteRefusal(`An account this bill was booked to is inactive now. Name the account for credit note ${note.number} `
-      + '(glAccountId, MCP gl_account_id); for a draft, cancel it and raise it again with that account.');
+  const inactive = new Map(billLegs.filter((l) => l.is_active !== true)
+    .map((l) => [String(l.journal_line_id), `${l.account_code} ${l.account_name}`]));
+  const gone = note.glAccountId ? [] : [...new Set(out.allocations.filter((a) => !a.isExcess)
+    .flatMap((a) => inactive.get(String(a.journalLineId)) ?? []))];
+  if (gone.length > 0) {
+    const names = gone.join(', ');
+    throw new SupplierCreditNoteRefusal(`${names}, which this bill was booked to, is inactive now. Choose an account on the note `
+      + `(glAccountId, MCP gl_account_id) or reactivate ${names}. A saved draft cannot be edited: cancel it and raise it again `
+      + 'with that account, or reactivate the account and post it.');
   }
   // What no leg of the bill can take goes to the note's own account, never to default expense.
   if (!note.glAccountId && out.allocations.some((a) => a.isExcess)) {

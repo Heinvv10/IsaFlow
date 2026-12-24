@@ -48,7 +48,7 @@ export function useSupplierCreditPreview(
     openingBalance: held.key.startsWith(`${supplierId}|${billId}|`) && held.preview?.openingBalance === true,
     /** The chosen bill's VAT type and what it can still take: they hold while an amount is typed. */
     billVat: held.key.startsWith(`${supplierId}|${billId}|`) ? held.preview?.billVat ?? null : null,
-    inactiveAccount: held.key.startsWith(`${supplierId}|${billId}|`) && held.preview?.inactiveAccount === true,
+    inactiveAccount: held.key.startsWith(`${supplierId}|${billId}|`) && held.preview?.inactiveAccount ? held.preview.inactiveAccount : null,
     billLeft: held.key.startsWith(`${supplierId}|${billId}|`) ? held.preview?.billLeft ?? null : null,
     reload: useCallback(() => setVersion((v) => v + 1), []),
   };

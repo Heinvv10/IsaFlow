@@ -14,7 +14,7 @@ import { fetchOpenSupplierBills } from './supplierAutoAllocate';
 import { NO_TAGS } from '../ar/invoiceRevenueLines';
 import { billCreditRefusal, billJournalStands, billLeftToCredit, overBillProblem } from './supplierCreditNoteRules';
 import { BillChangedError, OpenBillsChangedError, supplierNoteJournalLines } from './supplierCreditNoteJournal';
-import { billHasInactiveAccount, billVatType, postingPreview, type PostingPreviewLine } from './supplierCreditPostingPreview';
+import { billInactiveAccounts, billVatType, postingPreview, type PostingPreviewLine } from './supplierCreditPostingPreview';
 import { supplierBillKind } from './supplierOpeningBill';
 import { noteVatOnBill } from './supplierCreditVatCents';
 
@@ -31,8 +31,8 @@ export interface SupplierCreditPreview {
   /** The journal posting would write, when the note's figures allow one; and what posting compares its own with. */
   posting: PostingPreviewLine[] | null;
   journalFingerprint: string | null;
-  /** An account the bill was booked to is inactive now: the note needs an account of its own. */
-  inactiveAccount: boolean;
+  /** Accounts the bill was booked to that are inactive now: the note needs an account of its own. */
+  inactiveAccount: string | null;
   /** The VAT type the chosen bill's lines carry; '' when they differ, null with no ordinary bill chosen. */
   billVat: string | null;
   /** The VAT the note takes: the bill's last cents where rounding is the only difference. */
@@ -101,7 +101,7 @@ export async function previewSupplierCredit(
   const overBill = figures && billLeft ? overBillProblem(billLeft, { ...figures, hasAccount: !!figures.glAccountId }, openingBalance) : null;
   const shown = figures && figures.net > 0 && !billRefusal && !overBill && (billId || figures.glAccountId)
     ? await postingPreview(companyId, billId, figures, supplierNoteJournalLines, NO_TAGS) : null;
-  const inactiveAccount = billId && !billRefusal ? await billHasInactiveAccount(companyId, billId) : false;
+  const inactiveAccount = billId && !billRefusal ? await billInactiveAccounts(companyId, billId) : null;
   return { openingBalance, bills, application, remainder, billRefusal, billLeft, billVat, overBill, inactiveAccount, vat: figures?.vat ?? null,
     posting: shown?.lines ?? null, journalFingerprint: shown?.fingerprint ?? null };
 }

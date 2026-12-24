@@ -36,15 +36,16 @@ export async function postingPreview(
   }) };
 }
 
-/** Whether any account the bill debited has been deactivated since. */
-export async function billHasInactiveAccount(companyId: string, billId: string): Promise<boolean> {
-  const [row] = (await sql`
-    SELECT COUNT(*) AS n FROM supplier_invoices si
+/** The accounts the bill debited that have been deactivated since, as "code name"; null when none. */
+export async function billInactiveAccounts(companyId: string, billId: string): Promise<string | null> {
+  const rows = (await sql`
+    SELECT DISTINCT a.account_code, a.account_name FROM supplier_invoices si
     JOIN gl_journal_lines jl ON jl.journal_entry_id = si.gl_journal_entry_id AND jl.company_id = si.company_id AND jl.debit > 0
     JOIN gl_accounts a ON a.id = jl.gl_account_id AND a.company_id = jl.company_id AND a.is_active = false
     WHERE si.id = ${billId}::UUID AND si.company_id = ${companyId}::UUID
-  `) as { n: number | string }[];
-  return Number(row?.n ?? 0) > 0;
+    ORDER BY a.account_code
+  `) as { account_code: string; account_name: string }[];
+  return rows.length > 0 ? rows.map((r) => `${r.account_code} ${r.account_name}`).join(', ') : null;
 }
 
 /** The VAT type of the bill's lines: a line without VAT is its own type when it has one, else zero-rated. '' when they differ. */

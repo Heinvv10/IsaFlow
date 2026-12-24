@@ -52,7 +52,9 @@ export function SupplierCreditTarget({ bills, preview, error, billId, accountId,
         <p className="text-sm text-ink-muted">VAT on this credit note is {formatCurrency(preview.vat)}, what is left of the bill&apos;s VAT.</p>
       )}
       {billId && preview?.inactiveAccount && (
-        <p className="text-sm text-amber-700 dark:text-amber-400">An account this bill was booked to is inactive now. Choose the account to credit.</p>
+        <p className="text-sm text-amber-700 dark:text-amber-400">
+          {preview.inactiveAccount}, which this bill was booked to, is inactive now. Choose the account to credit, or reactivate it.
+        </p>
       )}
       {billId && !openingBalance && !overBill && !preview?.inactiveAccount
         ? <p className="text-xs text-ink-muted">The account and cost centre come from the bill&apos;s lines.</p>
