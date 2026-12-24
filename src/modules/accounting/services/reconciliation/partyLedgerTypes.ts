@@ -40,8 +40,10 @@ export type MismatchClass =
  * subledger_trail      a settlement the document records that its allocation rows do not support.
  * shared_journal       the document's journal is shared and its own leg cannot be told apart;
  *                      OUTSIDE every difference and the residual.
+ * document_status      the document is active but its journal was reversed. The statement follows the journal, so there
+ *                      is no difference to attribute; OUTSIDE every difference and the residual.
  */
-export type FlagBridge = 'statement_vs_gl' | 'subledger_trail' | 'shared_journal';
+export type FlagBridge = 'statement_vs_gl' | 'subledger_trail' | 'shared_journal' | 'document_status';
 
 export interface PartyFlag {
   class: MismatchClass;

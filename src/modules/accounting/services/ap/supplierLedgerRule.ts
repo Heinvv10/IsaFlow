@@ -82,7 +82,14 @@ export function onAccountExpr(alias: 'sp' | 'cn', companyId: string, asAt: strin
   );
 }
 
-/** The dates, up to `asAt`, on which a document dated `date` starts and stops counting. */
+/**
+ * The dates, up to `asAt`, on which a document dated `date` starts and stops counting. Two rules on where this differs
+ * from what a status alone would say:
+ *   1. A cancelled payment or note whose journal was never reversed does not appear as paid; `party_ledger_check` flags
+ *      it with the amount (the one deliberate difference from the creditors account).
+ *   2. A live document whose journal was reversed comes off from that date; `party_ledger_check` names it as active with
+ *      a reversed journal, with its number and amount.
+ */
 function changesOf(date: string, reversals: readonly string[], asAt: string): string[] {
   const dates = reversals.filter((d) => d <= asAt);
   const changes: string[] = [];
