@@ -7,7 +7,8 @@ import { acknowledgeShares, added, approveShared, cleanUpWorlds, month, ok, refu
 
 cleanUpWorlds();
 
-const ASK = 'It is not clear whether this was already paid. Cancel it, or enter it again with a new date.';
+const ask = (amount: string, date: string) => new RegExp(`^It is not clear whether Brk BRK-1's once-off of R\\s?${amount} \\(${date}\\) was already paid\\. `
+  + 'If it was paid, cancel it\\. If it was not, cancel it and enter it again with a new date\\.$');
 const FROM = '2026-02-25';
 
 /** A package once-off applied twice, then the line turned recurring: February pays one of the two, beside the new amount. */
@@ -35,13 +36,12 @@ async function februaryPaid(label: string, frequency: Frequency, recordsId = fal
 }
 
 describe.each(['weekly', 'fortnightly'] as const)('once-offs a monthly run may have paid, then %s', (frequency) => {
-  it('are not paid, and approval is refused by name, amount and both dates', async () => {
+  it('are not paid, and approval is refused by name, amount and date', async () => {
     const { w, run, onceOffs } = await februaryPaid('unclear', frequency);
     expect(await w.onLine(run, 'Allowance')).not.toContain(120);
     const [status, message] = refused(await w.r.api.approve(run));
     expect(status).toBe(400);
-    expect(message).toMatch(/^Brk BRK-1 \(BRK-1\): Allowance, R\s?120[.,]00, dated 3 Feb 2026 and 10 Feb 2026\. /);
-    expect(message.endsWith(ASK)).toBe(true);
+    expect(message).toMatch(ask('120[.,]00', '10 Feb 2026'));
     expect((await w.warned(run)).lines).toEqual([]);
     expect(await onceOffs()).toEqual([['2026-02-01', 120]]);
   }, 180_000);
@@ -54,12 +54,13 @@ describe.each(['weekly', 'fortnightly'] as const)('once-offs a monthly run may h
     expect(await onceOffs()).toEqual([['2026-02-01', 120]]);
   }, 180_000);
 
-  it('entered again with a new date: the new one is paid, the old one is not', async () => {
-    const { w, extra, run, onceOffs, again } = await februaryPaid('unclear-again', frequency);
+  it('is still refused after a later once-off of the same amount is entered, which is not itself asked about', async () => {
+    const { w, extra, run, onceOffs, again } = await februaryPaid('unclear-routine', frequency);
     added(await w.add('2026-03-02', extra, 120));
     await again(run);
-    await w.approve(run);
-    expect(await onceOffs()).toEqual([['2026-02-01', 120], [FROM, 120]]);
+    const [status, message] = refused(await w.r.api.approve(run));
+    expect([status, ask('120[.,]00', '10 Feb 2026').test(message)]).toEqual([400, true]);
+    expect(await onceOffs()).toEqual([['2026-02-01', 120]]);
   }, 180_000);
 
   it('are not asked about where the monthly run recorded the one it paid', async () => {
@@ -83,5 +84,23 @@ describe('two equal once-offs entered by hand and paid by one monthly run', () =
     await w.calculateAcross(run);
     await w.approve(run);
     expect(await w.paidBy()).toEqual([['2026-02-01', 500], ['2026-02-01', 500]]);
+  }, 180_000);
+});
+
+describe('a once-off one run surely paid and another does not say', () => {
+  it('is not asked about: the run is approved and does not pay it again', async () => {
+    const w = await world('sure-elsewhere', 'weekly');
+    const first = added(await w.add('2026-03-03'));
+    const second = added(await w.add('2026-03-10'));
+    // The second ends with its week, so only the first reaches the week after.
+    await w.r.pool.query("UPDATE payroll_employee_components SET effective_to = '2026-03-14' WHERE id = $1", [second]);
+    const one = await w.paidRun('2026-03-02');
+    const two = await w.paidRun('2026-03-09');
+    await w.asVersion23(one);
+    await w.asVersion23(two);
+    const run = await w.draft('2026-03-16');
+    await w.approve(run);
+    expect(await w.onLine(run)).toEqual([]);
+    expect(first).not.toBe(second);
   }, 180_000);
 });

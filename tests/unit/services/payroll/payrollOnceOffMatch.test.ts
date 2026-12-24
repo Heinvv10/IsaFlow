@@ -1,6 +1,6 @@
 /** Which once-offs a line without ids paid: it says it cannot tell rather than pick one. */
 import { describe, expect, it } from 'vitest';
-import { enteredAgain, matchUnmarkedLine, type OnceOffRow, type UnmarkedLine } from '@/modules/accounting/services/payroll/payrollOnceOffMatch';
+import { matchUnmarkedLine, type OnceOffRow, type UnmarkedLine } from '@/modules/accounting/services/payroll/payrollOnceOffMatch';
 import type { ComponentBreakdownItem } from '@/modules/accounting/services/payroll/payrollTypesBreakdown';
 
 const AT = 1_000;
@@ -65,6 +65,16 @@ describe('matchUnmarkedLine', () => {
     expect(match([item()], [row('a'), row('b')], {}, ['b'])).toEqual({ paid: ['a'], unclear: [] });
   });
 
+  it('takes a row cut after the calculation as one the run read whole, though its window now ends before the run does', () => {
+    const cut = row('b', { from: '2026-01-15', to: '2026-02-05', supersededAt: AT + 1 });
+    expect(match([item()], [A, cut])).toEqual({ paid: ['b'], unclear: [] });
+  });
+
+  it('leaves out a row the calculation did not read: begun before the run and ended before its last day', () => {
+    const older = row('b', { from: '2026-01-15', to: '2026-02-05' });
+    expect(match([item()], [row('a'), older])).toEqual({ paid: ['a'], unclear: [] });
+  });
+
   it('gives a costed item what the exact amounts left', () => {
     const costed = item(75, { percentOfRfi: 0.05 });
     expect(match([costed, item()], [row('a'), row('b', { amount: 0 })])).toEqual({ paid: ['a', 'b'], unclear: [] });
@@ -74,20 +84,5 @@ describe('matchUnmarkedLine', () => {
     expect(match([item(150)], [row('a'), row('b', { amount: 150 })])).toEqual({ paid: ['b'], unclear: [] });
     expect(match([item()], [row('a', { componentId: 'd' })])).toEqual({ paid: [], unclear: [] });
     expect(match([item(120, { onceOff: false }), item(120, { assignmentId: 'z' })], [row('a')])).toEqual({ paid: [], unclear: [] });
-  });
-});
-
-describe('enteredAgain', () => {
-  const rows = (over: Partial<OnceOffRow>) => [B, row('new', { from: '2026-03-02', to: '2026-03-31', createdAt: AT + 1, ...over })];
-
-  it('is a later entry of the same component and amount, made after that run', () => {
-    expect(enteredAgain('b', line([item()]), rows({}))).toBe(true);
-  });
-
-  it.each<[string, Partial<OnceOffRow>]>([
-    ['another amount', { amount: 121 }], ['another component', { componentId: 'd' }], ['dated in the run\'s days', { from: '2026-02-20' }],
-    ['entered before the run', { createdAt: 1 }], ['cancelled', { to: '2026-03-01' }], ['replaced', { supersededAt: AT + 2 }],
-  ])('is not one with %s', (_what, over) => {
-    expect(enteredAgain('b', line([item()]), rows(over))).toBe(false);
   });
 });

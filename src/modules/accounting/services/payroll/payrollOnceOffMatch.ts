@@ -87,11 +87,3 @@ export function matchUnmarkedLine(line: UnmarkedLine, rows: OnceOffRow[], elsewh
   }
   return { paid: [...paid], unclear };
 }
-
-/** Whether the user has entered an unclear once-off again: a later one of the same component and amount, after that run. */
-export function enteredAgain(id: string, line: UnmarkedLine, rows: OnceOffRow[]): boolean {
-  const old = rows.find((r) => r.id === id);
-  return old !== undefined && rows.some((r) => r.id !== id && r.componentId === old.componentId && cents(r.amount) === cents(old.amount)
-    && r.supersededAt === null && (r.to === null || r.to >= r.from) && r.from > line.end
-    && (line.calculatedAt === null || r.createdAt > line.calculatedAt));
-}

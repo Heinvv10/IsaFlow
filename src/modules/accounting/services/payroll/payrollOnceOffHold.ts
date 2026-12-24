@@ -7,7 +7,7 @@ import { sql, type DbRow, type TxSql } from '@/lib/neon';
 import { fmtDate } from '@/lib/fmtDate';
 import { ONCE_OFF_MARKER_VERSION } from './payrollCalculationVersion';
 import { payrollJournalInForce } from './payrollJournalChain';
-import { enteredAgain, matchUnmarkedLine, type OnceOffRow, type UnmarkedLine } from './payrollOnceOffMatch';
+import { matchUnmarkedLine, type OnceOffRow, type UnmarkedLine } from './payrollOnceOffMatch';
 
 export interface RunDays { start: string; end: string }
 
@@ -21,11 +21,8 @@ export interface OnceOffHolder extends RunDays {
   draft: boolean;
   /** The last day of the run's payroll month: a draft holds nothing dated after it. */
   monthEnd: string;
-  /**
-   * The run's line does not say which of several once-offs it paid: the dates of those, and whether this one has been
-   * entered again since. Held all the same, never counted as paid.
-   */
-  unclear?: { dates: string[]; enteredAgain: boolean };
+  /** The run's line does not say which of several once-offs it paid: their dates. Held all the same, never counted as paid. */
+  unclear?: { dates: string[] };
 }
 
 /** A paid or approved run, or one whose posted journal still stands: what it paid stays its own. */
@@ -109,7 +106,7 @@ export async function onceOffHolders(
   for (const line of lines) {
     const match = matchUnmarkedLine(line, rows, paidElsewhere);
     const held = new Map<string, OnceOffHolder>([...named(line), ...match.paid].map((id) => [id, line.holder]));
-    for (const { id, dates } of match.unclear) held.set(id, { ...line.holder, unclear: { dates, enteredAgain: enteredAgain(id, line, rows) } });
+    for (const { id, dates } of match.unclear) held.set(id, { ...line.holder, unclear: { dates } });
     for (const [id, holder] of held) {
       const from = asked.get(id);
       if (from !== undefined && !(holder.draft && from > holder.monthEnd)) out.set(id, [...(out.get(id) ?? []), holder]);
