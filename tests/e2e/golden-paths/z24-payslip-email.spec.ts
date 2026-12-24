@@ -23,6 +23,7 @@ import { findOrCreateSandbox, switchApiCompany, switchBrowserCompany } from './_
 import { seedTheme, settle, THEMES } from '../helpers/themeSpec';
 import { settleAnimations } from './helpers/settleAnimations';
 import { guardDevTarget } from '../helpers/devTarget';
+import { fetchRoute } from './helpers/connectionEvidence';
 
 guardDevTarget(test);
 
@@ -119,7 +120,7 @@ async function interceptSend(page: Page, employeeId: string): Promise<unknown[]>
   });
   // The real setting, with only the platform switch answered as on (it is never set by this spec).
   await page.route('**/api/payroll/settings/payslip-email', async (route: Route) => {
-    const real = await route.fetch();
+    const real = await fetchRoute(route);
     const body = await real.json() as { data?: Record<string, unknown> };
     await route.fulfill({ response: real, json: { ...body, data: { ...body.data, platformEnabled: true } } });
   });
