@@ -34,6 +34,8 @@ beforeEach(() => resetFaults());
 afterAll(async () => {
   try {
     for (const x of [f, g]) { await dropGrnExtras(pool, x); await dropMaintExtras(pool, x); await dropBillFixture(pool, x); }
+    // Dropped with triggers off, so the company's delete does not cascade to its keys.
+    expect((await pool.query('SELECT 1 FROM http_idempotency_keys WHERE company_id = ANY($1)', [[f.co, g.co]])).rowCount).toBe(0);
   } finally { await pool.end(); }
 }, 60_000);
 

@@ -146,7 +146,7 @@ describe('goods-received/new', () => {
     render(<GoodsReceivedNewPage />);
     await pick();
     fireEvent.click(screen.getByRole('button', { name: /Create GRN/ }));
-    expect(await screen.findByText(/Could not create the goods received note - try again/)).toBeTruthy();
+    expect(await screen.findByText(/not confirmed whether the note was saved.*will not be booked twice/)).toBeTruthy();
     noJsonLeak();
     expect(route.push).not.toHaveBeenCalled();
   });
@@ -159,7 +159,7 @@ describe('goods-received/new', () => {
     render(<GoodsReceivedNewPage />);
     await pick();
     fireEvent.click(screen.getByRole('button', { name: /Create GRN/ }));
-    expect(await screen.findByText(/Could not create the goods received note - try again/)).toBeTruthy();
+    expect(await screen.findByText(/not confirmed whether the note was saved.*will not be booked twice/)).toBeTruthy();
     await waitFor(() => expect((screen.getByRole('button', { name: /Create GRN/ }) as HTMLButtonElement).disabled).toBe(false));
   });
 

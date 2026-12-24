@@ -2,7 +2,7 @@
  * New Goods Received Note Page — select a confirmed PO and record receipt
  */
 
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { useRouter } from 'next/router';
 import { AppLayout } from '@/components/layout/AppLayout';
 import Link from 'next/link';
@@ -13,6 +13,7 @@ import { localISODate } from '@/lib/dateUtils';
 import { PageHeader, DateField } from '@/components/ui';
 import { useDateGate } from '@/hooks/useDateGate';
 import { useIdempotencyKey } from '@/hooks/useIdempotencyKey';
+import { KEY_ANSWERS_MS } from '@/components/accounting/customer-invoices/useSentCreates';
 
 interface PurchaseOrder {
   id: string;
@@ -32,6 +33,8 @@ function remainingQuantity(item: POItem): number {
   return Math.max(0, Math.round(Number(item.quantity) * 100) - Math.round(Number(item.quantity_received || 0) * 100)) / 100;
 }
 
+// Also for an error page from in front of the app: either way the app has not said what became of the receipt.
+const UNCONFIRMED = 'It is not confirmed whether the note was saved. Press Create GRN again: it will not be booked twice.';
 const inp = 'w-full px-3 py-2 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg text-sm text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-amber-500/30 focus:border-amber-500 transition-colors';
 const lbl = 'block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1.5';
 const card = 'bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-sm';
@@ -49,8 +52,10 @@ export default function NewGRNPage() {
   const [loadingItems, setLoadingItems] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
+  const [saved, setSaved] = useState(false);
   const dates = useDateGate();
   const idempotency = useIdempotencyKey();
+  const firstSentAt = useRef<number | null>(null);
 
   useEffect(() => {
     Promise.all(['approved', 'partially_received'].map(async (status) => {
@@ -99,7 +104,13 @@ export default function NewGRNPage() {
       .filter((item) => (receivedQtys[item.id] ?? 0) > 0)
       .map((item) => ({ poItemId: item.id, quantityReceived: receivedQtys[item.id] ?? 0, quantityRejected: 0 }));
     if (items.length === 0) { setError('Enter at least one received quantity'); return; }
+    firstSentAt.current ??= Date.now();
+    if (Date.now() - firstSentAt.current >= KEY_ANSWERS_MS) { // the server soon forgets the key, and would book it as a new receipt
+      setError('This form was first sent too long ago to send it again safely. Check the goods received list, then reload this page and enter the note again only if it is not there.');
+      return;
+    }
     setSaving(true);
+    setSaved(false);
     setError('');
     try {
       const res = await apiFetch('/api/accounting/goods-received', {
@@ -108,13 +119,14 @@ export default function NewGRNPage() {
         headers: { 'Content-Type': 'application/json', 'Idempotency-Key': idempotency.keyFor('goods-received') },
         body: JSON.stringify({ purchaseOrderId: selectedPO, receivedDate, notes: [deliveryNote && `Delivery note: ${deliveryNote}`, notes].filter(Boolean).join(' — ') || null, items }),
       });
-      await assertOk(res, 'Could not create the goods received note - try again');
+      await assertOk(res, UNCONFIRMED);
+      setSaved(true);
       try { await router.push('/accounting/goods-received'); } catch (e) { log.warn('navigation failed', { error: e }, 'goods-received-new'); }
     } catch (err) {
       // 422 is the key's refusal only: this form's receipt is booked, and what is on the screen now differs from it.
       setError(err instanceof ApiRequestError && err.status === 422
         ? 'This form was already saved, so the changed version was not. Check the goods received list, and open a new note for anything still to receive.'
-        : apiErrorMessage(err, 'Could not create the goods received note - try again'));
+        : apiErrorMessage(err, UNCONFIRMED));
     } finally {
       setSaving(false);
     }
@@ -137,6 +149,11 @@ export default function NewGRNPage() {
               {error && (
                 <div className="p-3 bg-red-50 dark:bg-red-900/20 rounded-xl border border-red-200 dark:border-red-800 text-red-700 dark:text-red-400 text-sm">
                   {error}
+                </div>
+              )}
+              {saved && (
+                <div role="status" className="p-3 bg-emerald-50 dark:bg-emerald-900/20 rounded-xl border border-emerald-200 dark:border-emerald-800 text-emerald-700 dark:text-emerald-400 text-sm">
+                  The goods received note was saved. <Link href="/accounting/goods-received" className="underline">Open the goods received list</Link>
                 </div>
               )}
 

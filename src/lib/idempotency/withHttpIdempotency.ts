@@ -64,8 +64,9 @@ export const payloadHashOf = (body: unknown): string => createHash('sha256').upd
 
 type Stored = { id: string; payload_hash: string; created_by: string | null; status_code: number | null; response_body: unknown };
 
-/** A page opened before its route required a key sends none: reloading it is what the person can do. */
-const KEY_REQUIRED_MESSAGE = 'Nothing was saved: this page is out of date. Reload the page, then enter it again.';
+/** A page opened before its route required a key sends none, and may be repeating a send whose answer was lost. */
+const KEY_REQUIRED_MESSAGE = 'Nothing was saved this time: this page is out of date. Check whether it was already saved before, '
+  + 'then reload the page and enter it again only if it was not.';
 
 export function withHttpIdempotency<Req extends NextApiRequest>(
   route: string, handler: Handler<Req>, options: { required?: boolean } = {},

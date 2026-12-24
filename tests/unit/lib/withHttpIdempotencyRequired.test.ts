@@ -25,10 +25,10 @@ async function send(options?: { required?: boolean }) {
 describe('a request without a key', () => {
   beforeEach(() => { handler.mockClear(); sql.mockClear(); });
 
-  it('is refused when the route requires one: no handler, no statement, and it says to reload the page', async () => {
+  it('is refused when the route requires one: no handler, no statement, and it says to check, then reload the page', async () => {
     const sent = await send({ required: true });
     expect(sent.status).toBe(422);
-    expect(sent.body?.error?.message).toMatch(/nothing was saved.*reload the page/i);
+    expect(sent.body?.error?.message).toMatch(/nothing was saved this time.*check whether it was already saved.*reload the page/i);
     expect(handler).not.toHaveBeenCalled();
     expect(sql).not.toHaveBeenCalled();
   });

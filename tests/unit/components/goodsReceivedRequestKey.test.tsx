@@ -2,7 +2,7 @@
 // once: a double click, a resend after a lost answer, a correction after a refusal. A newly opened form has a new key.
 import { useApiJsonOverMock } from '../helpers/apiJsonOverMock';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ReactNode } from 'react';
 
 const push = vi.hoisted(() => vi.fn());
@@ -14,6 +14,7 @@ vi.mock('@/lib/apiFetch', async () => (await import('../helpers/apiJsonOverMock'
 useApiJsonOverMock();
 
 import { apiFetch } from '@/lib/apiFetch';
+import { KEY_ANSWERS_MS } from '@/components/accounting/customer-invoices/useSentCreates';
 import NewGoodsReceivedPage from '../../../pages/accounting/goods-received/new';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
@@ -55,6 +56,8 @@ beforeEach(() => {
   });
 });
 
+afterEach(() => { vi.restoreAllMocks(); });
+
 async function openForm() {
   render(<NewGoodsReceivedPage />);
   await waitFor(() => expect(screen.getByRole('option', { name: /PO-1/ })).toBeTruthy());
@@ -69,6 +72,7 @@ async function submit() {
   await waitFor(() => expect(sent).toHaveLength(n + 1));
   await waitFor(() => expect(button().disabled).toBe(false));
 }
+const UNCONFIRMED = /not confirmed whether.*saved.*Create GRN again.*not be booked twice/i;
 const lostAnswer = (): never => { throw new TypeError('Failed to fetch'); };
 
 describe('the key of the new goods received note form', () => {
@@ -87,12 +91,23 @@ describe('the key of the new goods received note form', () => {
     after = (n) => (n === 1 ? lostAnswer() : null);
     await openForm();
     await submit();
-    expect(screen.getByText(/Could not create the goods received note/)).toBeTruthy();
+    expect(screen.getByText(UNCONFIRMED)).toBeTruthy();
+    expect(screen.queryByText(/could not create/i)).toBeNull(); // it may well have been
     expect(push).not.toHaveBeenCalled();
     await submit();
     expect(push).toHaveBeenCalledWith(LIST);
-    expect(screen.queryByText(/Could not create/)).toBeNull();
+    expect(screen.queryByText(UNCONFIRMED)).toBeNull();
     expect(sent[1]!.key).toBe(sent[0]!.key);
+    expect(bookings).toHaveLength(1);
+  });
+
+  it('an error page from in front of the app is no answer either: not confirmed, not "could not create"', async () => {
+    after = (n) => (n === 1 ? new Response('<html>504 Gateway Time-out</html>', { status: 504 }) : null);
+    await openForm();
+    await submit();
+    expect(screen.getByText(UNCONFIRMED)).toBeTruthy();
+    await submit();
+    expect(push).toHaveBeenCalledWith(LIST);
     expect(bookings).toHaveLength(1);
   });
 
@@ -117,17 +132,39 @@ describe('the key of the new goods received note form', () => {
     quantity('2');
     await submit();
     expect(push).toHaveBeenCalledWith(LIST);
+    expect(sent[0]!.key).toMatch(UUID);
     expect(sent[1]!.key).toBe(sent[0]!.key);
     expect(bookings.map((b) => JSON.parse(b.body).items[0].quantityReceived)).toEqual([2]);
   });
 
-  it('a form still open after it saved (the list did not load) does not book again', async () => {
+  it('a form still open after it saved (the list did not load) says so with a link to the list, and does not book again', async () => {
     push.mockRejectedValueOnce(new Error('chunk not found'));
     await openForm();
+    expect(screen.queryByRole('status')).toBeNull();
     await submit();
+    expect(screen.getByRole('status').textContent).toMatch(/goods received note was saved/i);
+    expect(screen.getByRole('link', { name: /open the goods received list/i }).getAttribute('href')).toBe(LIST);
     await submit();
     expect(bookings).toHaveLength(1);
     expect(push).toHaveBeenCalledTimes(2);
+  });
+
+  it('sends nothing once its key is too old to be answered, counted from the first send, and says to check the list and reload', async () => {
+    after = () => lostAnswer();
+    await openForm();
+    const opened = Date.now();
+    const now = vi.spyOn(Date, 'now');
+    const at = (ms: number) => now.mockReturnValue(opened + ms);
+    at(5 * KEY_ANSWERS_MS); // a form left open unsent is not old
+    await submit();
+    at(6 * KEY_ANSWERS_MS - 1);
+    await submit(); // the second send does not start the time again
+    at(6 * KEY_ANSWERS_MS);
+    fireEvent.click(button());
+    expect(await screen.findByText(/check the goods received list.*reload/i)).toBeTruthy();
+    expect(button().disabled).toBe(false);
+    expect(sent).toHaveLength(2);
+    expect(bookings).toHaveLength(1);
   });
 
   it('a newly opened form has a new key: a second receipt of the same quantity books', async () => {
