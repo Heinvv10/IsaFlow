@@ -20,6 +20,11 @@ import capture from '../../pages/api/accounting/document-capture';
 import pipeline from '../../pages/api/accounting/ai-invoice-pipeline';
 import capturePost from '../../pages/api/accounting/capture/[id]/post';
 import billAction from '../../pages/api/accounting/supplier-invoices-action';
+import billDetail from '../../pages/api/accounting/supplier-invoices-detail';
+import { generateSupplierInvoicePdf } from '@/modules/accounting/services/ap/supplierInvoicePdfBuilder';
+import { fmtZAR } from '@/modules/accounting/services/core/pdfShared';
+import { getBankLineInvoices } from '@/modules/accounting/services/bank/bankLineInvoiceService';
+import { getSupplierInvoiceTool } from '@/lib/mcp/tools/supplierInvoices';
 
 assertDisposable();
 const realFetch = globalThis.fetch;
@@ -187,5 +192,62 @@ describe.each(['pipeline', 'capturePost'] as const)('a scanned bill that needs c
     expect(String(made.notes)).toContain('Read from the scan, does not add up to the bill total:');
     const approve = await call(billAction, 'POST', {}, { action: 'approve', invoiceId: made.id });
     expect([approve.statusCode >= 400, (await bill()).status, await gl()]).toEqual([true, 'draft', []]);
+  }, 120_000);
+});
+
+/** A posted payment of the bill, matched by a bank line: what the bank line's "paid bill lines" list reads. */
+async function paidByBankLine(billId: string, supplierId: string, total: number): Promise<string> {
+  const account = async (code: string) => (await pool.query('SELECT id FROM gl_accounts WHERE company_id = $1 AND account_code = $2', [company, code])).rows[0]!.id;
+  const [je, leg, payment, line] = [crypto.randomUUID(), crypto.randomUUID(), crypto.randomUUID(), crypto.randomUUID()];
+  await pool.query(`INSERT INTO gl_journal_entries (id, company_id, entry_number, entry_date, description, status, created_by)
+    VALUES ($1, $2, 'PAY-1', '2026-11-20', 'Payment', 'draft', $3)`, [je, company, admin]);
+  await pool.query(`INSERT INTO gl_journal_lines (id, company_id, journal_entry_id, gl_account_id, debit, credit)
+    VALUES ($1, $2, $3, $4, 0, $5), (gen_random_uuid(), $2, $3, $6, $5, 0)`, [leg, company, je, await account('1000'), total, await account('2000')]);
+  await pool.query("UPDATE gl_journal_entries SET status = 'posted' WHERE id = $1", [je]);
+  await pool.query(`INSERT INTO supplier_payments (id, company_id, payment_number, supplier_id, payment_date, total_amount, status, gl_journal_entry_id, created_by)
+    VALUES ($1, $2, 'SP-1', $3, '2026-11-20', $4, 'processed', $5, $6)`, [payment, company, supplierId, total, je, admin]);
+  await pool.query('INSERT INTO payment_allocations (payment_id, invoice_id, amount_allocated) VALUES ($1, $2, $3)', [payment, billId, total]);
+  await pool.query(`INSERT INTO bank_transactions (id, company_id, bank_account_id, transaction_date, amount, description, status, matched_journal_line_id)
+    VALUES ($1, $2, $3, '2026-11-20', $4, 'EFT', 'matched', $5)`, [line, company, await account('1000'), -total, leg]);
+  return line;
+}
+
+describe.each([
+  ['a bill printed with VAT included', [['Taxed', 1150, 'standard']] as Line[], 1150, [[1000, 150]]],
+  ['a mixed bill', [['Taxed', 1150, 'standard'], ['Zero', 500, 'zero_rated']] as Line[], 1650, [[1000, 150], [500, 0]]],
+])('every place that shows a line figure, for %s', (_what, lines, total, figures) => {
+  it('shows the line net and its VAT: bill page, PDF, MCP, the bank line that paid it, and PO matching', async () => {
+    await billed(`readers-${lines.length}`, lines, 150, total);
+    const made = (await pool.query('SELECT id, supplier_id FROM supplier_invoices WHERE company_id = $1', [company])).rows[0]!;
+    const pairs = (items: Array<{ lineTotal: number; taxAmount: number }>) => items.map((i) => [i.lineTotal, i.taxAmount]).sort((a, b) => b[0]! - a[0]!);
+
+    const page = await call(billDetail, 'GET', { id: made.id });
+    expect(pairs((page.body.data as unknown as { items: Array<{ lineTotal: number; taxAmount: number }> }).items)).toEqual(figures);
+
+    const pdf = (await generateSupplierInvoicePdf(company, made.id)).toString('latin1');
+    for (const [net, vat] of figures) {
+      expect(pdf).toContain(`(${fmtZAR(net!)})`);
+      expect(pdf).toContain(`(${fmtZAR(vat!)})`);
+    }
+
+    const out = await getSupplierInvoiceTool.handler({ invoice_id: made.id },
+      { companyId: company, userId: admin, scopes: ['read:accounting'], companyRole: 'admin', tokenJti: null, oauthAppId: null } as never) as { content: Array<{ text: string }> };
+    const items = (JSON.parse(out.content[0]!.text) as { items: Array<Record<string, number>> }).items;
+    expect(items.map((i) => [i.line_total, i.tax_amount]).sort((a, b) => b[0]! - a[0]!)).toEqual(figures);
+
+    const bankLine = await paidByBankLine(made.id, made.supplier_id, total);
+    const paid = await getBankLineInvoices(company, bankLine);
+    expect(paid!.invoices[0]!.lines.map((l) => l.amount).sort((a, b) => b - a)).toEqual(figures.map((f) => f[0]));
+
+    const po = (await pool.query(`INSERT INTO purchase_orders (company_id, po_number, supplier_id, status) VALUES ($1, 'PO-1', $2, 'approved') RETURNING id`,
+      [company, made.supplier_id])).rows[0]!.id;
+    for (const [i, [net]] of figures.entries()) {
+      const poItem = (await pool.query(`INSERT INTO po_items (purchase_order_id, description, quantity, unit_price, line_total)
+        VALUES ($1, $2, 1, $3, $3) RETURNING id`, [po, `PO line ${i}`, net])).rows[0]!.id;
+      await pool.query('UPDATE supplier_invoice_items SET po_item_id = $2 WHERE supplier_invoice_id = $1 AND line_total = $3', [made.id, poItem, net]);
+    }
+    const match = await call(billAction, 'POST', {}, { action: 'match', invoiceId: made.id });
+    const variances = (match.body as unknown as { data: { itemResults: Array<{ priceVariancePct: number }> } }).data.itemResults.map((l) => l.priceVariancePct);
+    expect(variances).toEqual(figures.map(() => 0));
   }, 120_000);
 });
