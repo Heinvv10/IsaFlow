@@ -38,7 +38,8 @@ const refused = async (date: string, says: RegExp) => {
 /** 45 hours a week is 195 a month. */
 const BASIC = Number((20000 / 195).toFixed(4));
 const NOT_IN_FORCE = /Public holiday work for \S+ \S+ on \d+ \S+ 2026 cannot be priced: Basic Salary is not in force on \d+ \S+ 2026; enter the salary as Basic Salary, or correct its dates\./;
-const UNNAMED = /name exactly one of this employee's 3601 earnings of this period "Basic Salary"/;
+const UNNAMED = /has more than one 3601 earning of this employee and not exactly one called "Basic Salary"/;
+const STAND_IN = /Shift allowance is not taken as the salary, because the employee has a "Basic Salary" at another time/;
 
 beforeAll(fx.setUp);
 beforeEach(async () => {
@@ -130,6 +131,76 @@ describe('the basic salary of a public holiday', () => {
     expect(entered.statusCode, JSON.stringify(entered.body)).toBeLessThan(300);
     expect(await rates()).toEqual([BASIC, Number((30000 / 195).toFixed(4))]);
     expect((await capture('2026-12-25')).statusCode).toBe(200);
+  });
+
+  it('a salary that ended before the month is not replaced by the allowance left in it', async () => {
+    await salary(`effective_to = '2026-11-30'`);
+    await earning('Shift allowance', 1950);
+    expect(await rates()).toEqual([null, null]);
+    await refused('2026-12-16', STAND_IN);
+  });
+
+  it('nor is a salary that only starts after the month', async () => {
+    await salary(`effective_from = '2027-01-01'`);
+    await earning('Shift allowance', 1950);
+    expect(await rates()).toEqual([null, null]);
+    await refused('2026-12-16', STAND_IN);
+  });
+
+  it('a captured holiday whose salary then ends before the month is refused, never re-priced on the allowance', async () => {
+    await earning('Shift allowance', 1950);
+    expect((await capture('2026-12-16')).statusCode).toBe(200);
+    await pool.query(
+      `UPDATE payroll_employee_components pec SET effective_to = '2026-11-30' FROM payroll_components c
+        WHERE c.id = pec.component_id AND c.name = 'Basic Salary' AND pec.employee_id = $1`, [state.employee]);
+    await fx.recalculate(dec);
+    const said = JSON.stringify((await fx.line(dec)).validation_results);
+    expect(said).toContain('cannot be priced now: Shift allowance is not taken as the salary');
+    expect(said).not.toContain('Update holiday work');
+  });
+
+  it('the stand-in refusal\'s way out: the salary of the month entered as "Basic Salary" prices the day', async () => {
+    const basic = await assignment('Basic Salary');
+    expect((await onPage('PATCH', { effectiveFrom: basic.from, effectiveTo: '2026-11-30' }, basic.id)).statusCode).toBe(200);
+    await earning('Shift allowance', 1950);
+    await refused('2026-12-16', STAND_IN);
+    const entered = await onPage('POST', { componentId: basic.component_id, amount: 20000, effectiveFrom: '2026-12-01', isRecurring: true });
+    expect(entered.statusCode, JSON.stringify(entered.body)).toBeLessThan(300);
+    expect(await rates()).toEqual([BASIC, BASIC]);
+  });
+
+  it('the several-earnings way out: the salary moved to a new "Basic Salary" prices the day', async () => {
+    await rename('Salary');
+    await earning('Shift allowance', 1950);
+    await refused('2026-12-16', UNNAMED);
+    const old = await assignment('Salary');
+    expect((await onPage('PATCH', { effectiveFrom: old.from, effectiveTo: '2026-11-30' }, old.id)).statusCode).toBe(200);
+    await earning('Basic Salary', 20000, '2026-12-01');
+    expect(await rates()).toEqual([BASIC, BASIC]);
+  });
+
+  // Beside an only salary earning called "Salary", none of these is a second salary of the month.
+  it.each([
+    ['a once-off', { from: '2026-12-01', to: '2026-12-31', recurring: false, active: true }],
+    ['a cancelled row', { from: '2026-12-10', to: '2026-12-09', recurring: true, active: true }],
+    ['a switched-off earning', { from: '2020-01-01', to: null, recurring: true, active: false }],
+    ['an earning of earlier months', { from: '2020-01-01', to: '2026-11-30', recurring: true, active: true }],
+  ])('%s under the salary code does not count', async (_what, other) => {
+    await rename('Salary');
+    const id = await fx.addComponent(state.coA, 'Other pay', '3601', 'earning', true, other.active);
+    await fx.addRow(id, 500, other.from, other.to, other.recurring);
+    expect(await rates()).toEqual([BASIC, BASIC]);
+  });
+
+  // A "Basic Salary" that was never a salary of theirs does not turn their only salary earning into a stand-in.
+  it.each([
+    ['once-off', '2026-10-01', '2026-10-31', false],
+    ['cancelled', '2026-10-10', '2026-10-09', true],
+  ])('a %s "Basic Salary" elsewhere does not refuse the salary', async (_what, from, to, recurring) => {
+    await rename('Salary');
+    const id = await fx.addComponent(state.coA, 'Basic Salary', '3601', 'earning', true);
+    await fx.addRow(id, 500, from, to, recurring);
+    expect(await rates()).toEqual([BASIC, BASIC]);
   });
 
   it('a year 0000 date is refused, not a fault', async () => {

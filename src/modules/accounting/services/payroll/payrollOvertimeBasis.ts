@@ -19,11 +19,11 @@ export type OvertimeBasis =
 /** What the row keeps of each priced stretch. */
 export interface SplitHours { from: string; to: string; basic: number; hours: number }
 
-export const SET_RATE_FIRST = 'Set the employee\'s hourly rate, or their hours a week and one earning named "Basic Salary" '
-  + '(when there are several 3601 earnings, name one "Basic Salary"), before entering overtime.';
+export const SET_RATE_FIRST = 'Set the employee\'s hourly rate, or their hours a week and their salary under an earning called '
+  + '"Basic Salary", before entering overtime.';
 
-const NAME_ONE = 'Call one of them "Basic Salary" (the one that is the salary), then recalculate. If it starts or ends inside this pay '
-  + 'period, split the hours over its parts on the pay run.';
+/** After SEVERAL_BASICS, which names the way out: what is left to do with the hours. */
+const THEN_THE_HOURS = 'Then recalculate. If the salary starts or ends inside this pay period, split the hours over its parts on the pay run.';
 
 const one = (rate: number | null, problem: string | null = null, blocks = problem != null): OvertimeBasis =>
   ({ split: false, rate, problem, blocks });
@@ -39,7 +39,7 @@ export async function overtimeBasisOf(companyId: string, employee: PayrollEmploy
     // Two earnings, neither named the salary, that both ran all the days worked: nothing changed in the period, so hours
     // already stored stay as entered (a new entry is still refused). One starting or ending inside them blocks.
     const unchanged = basic.candidates?.every((c) => c.from <= start && (c.to === null || c.to >= end));
-    return { ...one(null, basic.problem, !unchanged), ...(basic.candidates ? { wayOut: NAME_ONE } : {}) };
+    return { ...one(null, basic.problem, !unchanged), ...(basic.candidates ? { wayOut: THEN_THE_HOURS } : {}) };
   }
   if (!employee.hoursPerWeek) return one(null);
   const stretches = basic.stretches.filter((s) => s.from <= end && s.to >= start).map((s): OvertimeStretch => ({

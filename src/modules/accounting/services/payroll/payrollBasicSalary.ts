@@ -9,6 +9,7 @@ import { fmtDate } from '@/lib/fmtDate';
 import { addDaysIso } from '@/lib/saPublicHolidays';
 import { formatDisplayDate } from '@/utils/dateFormat';
 import { normaliseSarsCode } from './payeAnnualPayment';
+import { standInProblem } from './payrollBasicStandIn';
 import { getEmployeeComponents } from './payrollComponentService';
 import { hoursComponentOf } from './payrollRunHoursRead';
 import { monthBounds, type RunPeriod } from './payrollRunPeriodInputsRead';
@@ -20,6 +21,10 @@ export type PeriodBasic = { name: string; stretches: BasicStretch[] } | { proble
 
 export const notInForce = (name: string, date: string) =>
   `${name} is not in force on ${formatDisplayDate(date)}; enter the salary as Basic Salary, or correct its dates.`;
+
+/** An earning cannot be renamed: the way out is one called "Basic Salary" with the salary moved to it. */
+const SEVERAL_BASICS = 'this pay period has more than one 3601 earning of this employee and not exactly one called "Basic Salary". '
+  + 'Put the salary under an earning called "Basic Salary" (create it if the company has none): end its present earning and add the amount there.';
 
 interface Held { id: string; name: string; sarsSourceCode: string; componentType: string; effectiveFrom: Date | string; effectiveTo: Date | string | null }
 
@@ -40,10 +45,12 @@ export async function periodBasicOf(companyId: string, employeeId: string, perio
   const found = hoursComponentOf([...new Map(basics.map((r) => [r.id, r])).values()]);
   if (!('component' in found)) {
     return {
-      problem: 'name exactly one of this employee\'s 3601 earnings of this period "Basic Salary".',
+      problem: SEVERAL_BASICS,
       candidates: basics.map((r) => ({ from: fmtDate(r.effectiveFrom), to: r.effectiveTo ? fmtDate(r.effectiveTo) : null })),
     };
   }
+  const standIn = await standInProblem(companyId, employeeId, found.component.name);
+  if (standIn) return { problem: standIn };
   // Only a day a row starts, or the day after one ends, can change the amount.
   const starts = new Set([from]);
   for (const r of rows) {
