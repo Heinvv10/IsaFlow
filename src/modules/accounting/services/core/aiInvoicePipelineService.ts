@@ -7,6 +7,7 @@
 import type { ExtractedDocument } from '@/modules/accounting/types/documentCapture.types';
 import { CHECK_LINE_VAT_NOTE, readNote, scannedBillLines, type ScannedClass } from './scannedBillLines';
 import { formatMoney } from '@/lib/money/formatMoney';
+import { headerMiss } from '../ap/billHeaderAdds';
 
 // ---------------------------------------------------------------------------
 // Types
@@ -46,12 +47,14 @@ export interface PipelineInvoiceInput {
   needsVatReview?: boolean;
   /** The header's net and VAT do not make its total: the draft is created with no line, for a person to enter. */
   withoutLines?: boolean;
+  /** The net read from the document, kept on such a draft so that it cannot be approved. Else the net is total less VAT. */
+  subtotal?: number;
 }
 
 /** Why a header's own figures cannot be used: net and VAT, both read, that do not make the total. Else null. */
 function headerDoesNotAdd(subtotal: number | null | undefined, vat: number | null | undefined, total: number | null | undefined): string | null {
   if (subtotal == null || vat == null || total == null) return null;
-  if (Math.abs(Math.round(subtotal * 100) + Math.round(vat * 100) - Math.round(total * 100)) <= 1) return null;
+  if (headerMiss(subtotal, vat, total) === null) return null;
   return `The net and VAT read from the scan do not add up to the total (net ${formatMoney(subtotal)}, VAT ${formatMoney(vat)}, `
     + `total ${formatMoney(total)}). Enter the bill's lines.`;
 }
@@ -212,6 +215,7 @@ export function buildInvoiceFromExtraction(
     notes: notes || undefined,
     needsVatReview,
     withoutLines: header !== null,
+    ...(header !== null ? { subtotal: extracted.subtotal! } : {}),
     items: header !== null ? [] : scanned?.lines ?? (extracted.lineItems.length > 0
       ? extracted.lineItems.map(li => ({
           description: li.description,

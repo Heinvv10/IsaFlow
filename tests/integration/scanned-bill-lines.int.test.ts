@@ -27,6 +27,9 @@ import { getBankLineInvoices } from '@/modules/accounting/services/bank/bankLine
 import { getSupplierInvoiceTool } from '@/lib/mcp/tools/supplierInvoices';
 import { callTool } from './helpers/poImportHarness';
 import { updateSupplierInvoiceTool } from '@/lib/mcp/tools/writeUpdateSupplierInvoice';
+import { approveSupplierInvoiceTool } from '@/lib/mcp/tools/writeSupplierInvoices';
+import { bulkApproveSupplierInvoicesTool } from '@/lib/mcp/tools/writeBulkApproveSupplierInvoices';
+import billBulkAction from '../../pages/api/accounting/supplier-invoices-bulk-action';
 import { generateVAT201 } from '@/modules/accounting/services/reports/vat201Service';
 
 assertDisposable();
@@ -191,10 +194,31 @@ describe.each(['pipeline', 'capturePost'] as const)('a scanned bill that needs c
     await posted(`header-${via}`, [['Widget', 1150, 'standard']], 150, 1150, via, 900);
     const made = await bill();
     expect([made.status, made.total, made.tax, await lineRows(), await gl()]).toEqual(['draft', 1150, 150, [], []]);
+    expect((await pool.query('SELECT subtotal::float8 AS net FROM supplier_invoices WHERE company_id = $1', [company])).rows).toEqual([{ net: 900 }]);
     expect(String(made.notes)).toContain('do not add up to the total');
     expect(String(made.notes)).toContain('Read from the scan, does not add up to the bill total:');
-    const approve = await call(billAction, 'POST', {}, { action: 'approve', invoiceId: made.id });
-    expect([approve.statusCode >= 400, (await bill()).status, await gl()]).toEqual([true, 'draft', []]);
+    // Every way of approving says which three figures disagree: the bill keeps the net the document shows.
+    const figures = /net R 900[.,]00 plus VAT R 150[.,]00 is R 1 050[.,]00, but its total is R 1 150[.,]00/;
+    const plain = (value: unknown) => JSON.stringify(value).replace(/\\u00a0|\u00a0/g, ' ');
+    const page = await call(billAction, 'POST', {}, { action: 'approve', invoiceId: made.id });
+    expect([page.statusCode, plain(page.body)]).toEqual([400, expect.stringMatching(figures)]);
+    const several = await call(billBulkAction, 'POST', {}, { action: 'approve', invoiceIds: [made.id] });
+    expect(plain(several.body)).toMatch(figures);
+    const ctx = { co: company, owner: admin } as never;
+    const one = await callTool(pool, ctx, approveSupplierInvoiceTool, { invoice_id: made.id });
+    expect([one.isError, plain(one.text)]).toEqual([true, expect.stringMatching(figures)]);
+    for (const dry_run of [true, false]) {
+      expect(plain((await callTool(pool, ctx, bulkApproveSupplierInvoicesTool, { invoice_ids: [made.id], dry_run })).text)).toMatch(figures);
+    }
+    expect([(await bill()).status, await gl()]).toEqual(['draft', []]);
+  }, 120_000);
+
+  it('can be approved when its header adds up, although its line does not come to the header net', async () => {
+    await posted(`differs-${via}`, [['Widget', 1150, 'standard'], ['Other', 1, null]], 150, 1150, via);
+    const made = await bill();
+    await pool.query('UPDATE supplier_invoice_items SET line_total = 900, unit_price = 900 WHERE supplier_invoice_id = $1', [made.id]);
+    expect((await call(billAction, 'POST', {}, { action: 'approve', invoiceId: made.id })).statusCode).toBe(200);
+    expect(await gl()).toEqual(journal(150, 1150));
   }, 120_000);
 });
 

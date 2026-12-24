@@ -206,7 +206,7 @@ async function handler(req: CompanyAuthedRequest, res: NextApiResponse) {
     ) VALUES (
       ${companyId}, ${invoiceInput.invoiceNumber}, ${supplierMatch.supplierId}::uuid,
       ${invoiceInput.invoiceDate}::date, ${dueDate}::date, ${dueDateSource},
-      ${invoiceInput.totalAmount - invoiceInput.taxAmount}, ${invoiceInput.taxRate},
+      ${invoiceInput.subtotal ?? invoiceInput.totalAmount - invoiceInput.taxAmount}, ${invoiceInput.taxRate},
       ${invoiceInput.taxAmount}, ${invoiceInput.totalAmount},
       ${invoiceInput.paymentTerms || null}, ${invoiceInput.reference || null},
       ${approval.status},

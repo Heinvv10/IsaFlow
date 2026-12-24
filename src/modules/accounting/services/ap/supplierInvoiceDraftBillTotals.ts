@@ -28,6 +28,7 @@ export function keepStoredCents(totals: SupplierInvoiceTotals, kept: DbRow[]): S
 export function linesMissBill(lines: SupplierInvoiceTotals, total: number, tax: number): string | null {
   if (Math.abs(lines.totalAmount - total) <= 0.005 && Math.abs(lines.totalTax - tax) <= 0.005) return null;
   return `These lines add up to ${formatMoney(lines.totalAmount)} (VAT ${formatMoney(lines.totalTax)}), but the bill's total is `
-    + `${formatMoney(total)} (VAT ${formatMoney(tax)}). Send lines that add up to the bill, or send change_total: true `
-    + 'if the bill\'s total should change.';
+    + `${formatMoney(total)} (VAT ${formatMoney(tax)}). Nothing was changed. To keep the bill's total, send lines whose net adds up to `
+    + `${formatMoney((Math.round(total * 100) - Math.round(tax * 100)) / 100)} and whose VAT adds up to ${formatMoney(tax)} (unit_price is net of VAT). `
+    + `To change the bill to ${formatMoney(lines.totalAmount)}, send the same call again with change_total: true.`;
 }

@@ -69,7 +69,7 @@ async function approveInner(
     if (invoice.status !== 'draft' && invoice.status !== 'pending_approval') {
       throw new Error(`Cannot approve invoice with status: ${invoice.status}`);
     }
-    await assertBillApprovable(companyId, id); // R-035 + FX PR0: under the lock, before any write
+    await assertBillApprovable(companyId, invoice); // header, R-035, FX PR0: under the lock, before any write
 
     // A DRAFT can already carry a journal, and posting a second one is the
     // worst outcome this function has.

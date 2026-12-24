@@ -205,7 +205,8 @@ describeIfDb('update_supplier_invoice — drafts over a real ledger', () => {
     const refusedUpdate = await update(id, { lines: [{ description: 'Original', quantity: 1, unit_price: 90 }] });
     expect(refusedUpdate.isError).toBe(true);
     expect(text(refusedUpdate)).toBe(`These lines add up to ${formatMoney(103.5)} (VAT ${formatMoney(13.5)}), but the bill's total is ${formatMoney(115)} `
-      + `(VAT ${formatMoney(15)}). Send lines that add up to the bill, or send change_total: true if the bill's total should change.`);
+      + `(VAT ${formatMoney(15)}). Nothing was changed. To keep the bill's total, send lines whose net adds up to ${formatMoney(100)} and whose VAT `
+      + `adds up to ${formatMoney(15)} (unit_price is net of VAT). To change the bill to ${formatMoney(103.5)}, send the same call again with change_total: true.`);
     expect(await snapshot(id)).toEqual(before);
     // The same total with other VAT is not the same bill either.
     expect((await update(id, { lines: [{ description: 'Original', quantity: 1, unit_price: 115, tax_rate: 0 }] })).isError).toBe(true);
@@ -245,32 +246,34 @@ describeIfDb('update_supplier_invoice — drafts over a real ledger', () => {
     expect(await snapshot(id)).toEqual(before);
   });
 
-  it('refuses a part-paid bill naming the amount paid and the corrections, and keeps the payment (#1659)', async () => {
+  it.each([[40, 'partially_paid', 'partially paid'], [115, 'paid', 'paid']])(
+    'refuses a bill with %s paid (%s) naming the amount and the corrections, change_total or not, and keeps the payment (#1659)', async (amount, status, words) => {
     const id = await draft();
     await inTx(fx, () => approveSupplierInvoice(fx.companyId, id, fx.userId));
     const [p] = (await sql`
       INSERT INTO supplier_payments (company_id, payment_number, supplier_id, payment_date, total_amount, status,
         payment_method, bank_account_id, created_by)
-      VALUES (${fx.companyId}::UUID, ${`PP-${++seq}-${fx.tag.slice(-12)}`}, ${fx.supplierId}::UUID, '2026-05-20', 40,
+      VALUES (${fx.companyId}::UUID, ${`PP-${++seq}-${fx.tag.slice(-12)}`}, ${fx.supplierId}::UUID, '2026-05-20', ${amount},
         'approved', 'eft', ${fx.bankAccountId}::UUID, ${fx.userId}::UUID)
       RETURNING id`) as Row[];
     const paymentId = String(p!.id);
-    await sql`INSERT INTO payment_allocations (payment_id, invoice_id, amount_allocated) VALUES (${paymentId}::UUID, ${id}::UUID, 40)`;
+    await sql`INSERT INTO payment_allocations (payment_id, invoice_id, amount_allocated) VALUES (${paymentId}::UUID, ${id}::UUID, ${amount})`;
     await inTx(fx, () => processSupplierPayment(fx.companyId, paymentId, fx.userId));
     const before = await snapshot(id);
-    expect(before.status).toBe('partially_paid');
+    expect(before.status).toBe(status);
 
     const r = await update(id, { lines: [{ description: 'Corrected', quantity: 1, unit_price: 90 }] });
     expect(r.isError).toBe(true);
     expect(text(r)).toBe(postedBillEditRefusal(
-      { invoiceNumber: String(before.invoice_number), status: 'partially_paid', amountPaid: 40 }, { tools: true }));
-    expect(text(r)).toContain(`is partially paid with ${formatMoney(40)} paid`);
+      { invoiceNumber: String(before.invoice_number), status, amountPaid: amount }, { tools: true }));
+    expect(text(r)).toContain(`is ${words} with ${formatMoney(amount)} paid`);
     expect(text(r)).toContain('(create_supplier_invoice)');
+    expect(text(await update(id, { change_total: true, lines: [{ description: 'Corrected', quantity: 1, unit_price: 90 }] }))).toBe(text(r));
     expect(await snapshot(id)).toEqual(before);
     const [kept] = (await sql`
       SELECT si.amount_paid::FLOAT8 AS paid, (SELECT count(*)::INT FROM payment_allocations pa WHERE pa.invoice_id = si.id) AS allocs
       FROM supplier_invoices si WHERE si.id = ${id}::UUID`) as Row[];
-    expect(kept).toEqual({ paid: 40, allocs: 1 });
+    expect(kept).toEqual({ paid: amount, allocs: 1 });
   });
 
   it.each([false, true])('offers no additional bill for a foreign bill, currency switch %s (#1659)', async (on) => {
@@ -319,9 +322,22 @@ describeIfDb('update_supplier_invoice — drafts over a real ledger', () => {
 
     const before = await snapshot(id);
     expect(text(await update(id, { lines: LINES }))).toContain('draft payment');
+    expect(text(await update(id, { lines: [{ description: 'Less', quantity: 1, unit_price: 90 }], change_total: true }))).toContain('draft payment');
     expect(text(await update(id, { supplier_id: await seedSupplier(fx, `S2-${seq}`) }))).toContain('draft payment');
     expect(await snapshot(id)).toEqual(before);
     expect((await update(id, { reference: 'still-fine' })).isError).toBeFalsy();
+  });
+
+  it.each(['draft', 'approved'])('refuses a total change while a %s credit note names the bill, change_total or not', async (status) => {
+    const id = await draft();
+    await sql`INSERT INTO credit_notes (company_id, supplier_id, supplier_invoice_id, type, credit_note_number, credit_date, subtotal, tax_amount, total_amount, status, created_by)
+      VALUES (${fx.companyId}::UUID, ${fx.supplierId}::UUID, ${id}::UUID, 'supplier', ${`CN-${++seq}-${fx.tag.slice(-10)}`}, '2026-05-05', 10, 1.5, 11.5, ${status}, ${fx.userId}::UUID)`;
+    const before = await snapshot(id);
+    const less = [{ description: 'Less', quantity: 1, unit_price: 90 }];
+    for (const change of [{ lines: less }, { lines: less, change_total: true }]) {
+      expect(text(await update(id, change))).toContain(`named on ${status} credit note`);
+    }
+    expect(await snapshot(id)).toEqual(before);
   });
 
   it('refuses to replace lines that carry a project or an exempt classification', async () => {

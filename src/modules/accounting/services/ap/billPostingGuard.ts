@@ -14,9 +14,16 @@ import type { SupplierInvoice } from '../../types/ap.types';
 import { assertSupplierInvoiceLinesPostable } from './billLineAccountGuard';
 import { assertStoredDocumentPostable } from '../shared/documentCurrency';
 import { assertApprovalCleared } from '../gl/approvalGate';
+import { headerMiss } from './billHeaderAdds';
 
-/** Under the approve lock, before any write: the R-035 approval, then the FX PR0 currency rule. */
-export async function assertBillApprovable(companyId: string, id: string): Promise<void> {
+/** Under the approve lock, before any write: the header's own figures, the R-035 approval, then the FX PR0 currency rule. */
+export async function assertBillApprovable(
+  companyId: string,
+  invoice: Pick<SupplierInvoice, 'id' | 'subtotal' | 'taxAmount' | 'totalAmount'>,
+): Promise<void> {
+  const { id } = invoice;
+  const miss = headerMiss(invoice.subtotal, invoice.taxAmount, invoice.totalAmount);
+  if (miss) throw new Error(`Cannot approve this bill: ${miss}`);
   await assertApprovalCleared(companyId, 'supplier_invoice', id);
   await assertStoredDocumentPostable(companyId, 'supplier_invoice', id);
 }

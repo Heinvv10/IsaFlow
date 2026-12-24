@@ -326,7 +326,9 @@ describe('Invoice Building — line items (PRD-05 Phase 2)', () => {
     expect(inv.notes).toContain('do not add up to the total');
   });
 
-  it('one cent between them is rounding, not a header to re-enter', () => {
-    expect(buildInvoiceFromExtraction(makeExtracted({ subtotal: 2000, vatAmount: 300, totalAmount: 2300.01 }), 'sup-001').withoutLines).toBe(false);
+  it('one cent between them is already a header to re-enter: the journal refuses one cent', () => {
+    const inv = buildInvoiceFromExtraction(makeExtracted({ subtotal: 2000, vatAmount: 300, totalAmount: 2300.01 }), 'sup-001');
+    expect([inv.withoutLines, inv.subtotal]).toEqual([true, 2000]);
+    expect(buildInvoiceFromExtraction(makeExtracted({ subtotal: 2000, vatAmount: 300, totalAmount: 2300 }), 'sup-001').subtotal).toBeUndefined();
   });
 });
