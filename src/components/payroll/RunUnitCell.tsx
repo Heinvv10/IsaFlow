@@ -15,7 +15,7 @@ type Kind = 'overtime' | 'travel';
 const MAX: Record<Kind, number> = { overtime: 744, travel: 99_999.99 };
 const NOUN: Record<Kind, string> = { overtime: 'hours', travel: 'km' };
 
-function parseQuantity(text: string, kind: Kind): ParseOutcome<number, Code> {
+export function parseQuantity(text: string, kind: Kind): ParseOutcome<number, Code> {
   const t = text.trim();
   if (t === '') return { ok: true, value: null };
   if (!/^\d{1,6}([.,]\d{1,2})?$/.test(t)) return { ok: false, code: 'unreadable', reason: `Enter ${NOUN[kind]} as a number, like 7.5.` };

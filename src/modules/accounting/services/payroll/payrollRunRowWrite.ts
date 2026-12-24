@@ -14,6 +14,7 @@ import { calculatePayrollRun } from './payrollRunService';
 import { monthBounds, type RunPeriod } from './payrollRunPeriodInputsRead';
 import type { QuantityUnit } from './payrollTypes';
 import type { HolidayWork } from './payrollHolidayPay';
+import type { SplitHours } from './payrollOvertimeBasis';
 
 const shortfallOf = async (companyId: string, runId: string, employeeId: string) =>
   (await findOverdrawnLines(companyId, runId)).find((l) => l.employeeId === employeeId)?.shortfall ?? 0;
@@ -36,6 +37,8 @@ export interface RunRowWrite {
   rateMultiplier?: number | null;
   /** A public holiday row (1082): what its hours were worked out from. Null on every other row. */
   holiday?: HolidayWork | null;
+  /** Overtime by stretch of the period (1086): null on every other row, and in a period with one basic. */
+  split?: SplitHours[] | null;
   actor: ComponentChangeActor;
 }
 
@@ -54,6 +57,7 @@ export async function writeRunRow(w: RunRowWrite): Promise<void> {
   const worked = w.holiday?.hoursWorked ?? null;
   const dayHours = w.holiday?.dayHours ?? null;
   const ordinary = w.holiday?.ordinaryDay ?? null;
+  const split = w.split ? JSON.stringify(w.split) : null;
   await withTransaction(async (tx) => {
     // From a calculation, not the stored line: another writer may have moved the inputs since it was stored.
     await calculatePayrollRun(runId, companyId, actor.userId);
@@ -66,7 +70,8 @@ export async function writeRunRow(w: RunRowWrite): Promise<void> {
       // RF / DBF: a percent_of_rfi row's amount is the run's to cost (its CHECK holds 0), and a defined-benefit row's amount is the employer's
       // payment, set on the employee profile beside its factor (1014: amount >= 0): neither is a grid figure, so a 400.
       const updated = (await tx`UPDATE payroll_employee_components SET amount = ${amount}, quantity = ${quantity}::numeric, quantity_unit = ${unit}, rate_multiplier = ${multiplier}::numeric,
-          holiday_date = ${day}::date, holiday_hours_worked = ${worked}::numeric, holiday_day_hours = ${dayHours}::numeric, holiday_ordinary_day = ${ordinary}::boolean
+          holiday_date = ${day}::date, holiday_hours_worked = ${worked}::numeric, holiday_day_hours = ${dayHours}::numeric, holiday_ordinary_day = ${ordinary}::boolean,
+          overtime_split = ${split}::jsonb
         WHERE id = ${rowId}::uuid AND employee_id = ${employeeId}::uuid AND percent_of_rfi IS NULL AND db_member_category_factor IS NULL RETURNING id`) as DbRow[];
       if (updated.length === 0) {
         throw new PayrollRunInputRefusedError(400, 'This amount is a percentage of retirement-funding income or a defined-benefit fund value, costed by the run: change it on the employee profile.');
@@ -82,9 +87,9 @@ export async function writeRunRow(w: RunRowWrite): Promise<void> {
       }
       const inserted = (await tx`
         INSERT INTO payroll_employee_components (employee_id, component_id, amount, quantity, quantity_unit, rate_multiplier, effective_from, effective_to, is_recurring, supersede_inferred,
-          holiday_date, holiday_hours_worked, holiday_day_hours, holiday_ordinary_day)
+          holiday_date, holiday_hours_worked, holiday_day_hours, holiday_ordinary_day, overtime_split)
         VALUES (${employeeId}::uuid, ${componentId}::uuid, ${amount}, ${quantity}::numeric, ${unit}, ${multiplier}::numeric, ${from}, ${to}, FALSE, FALSE,
-          ${day}::date, ${worked}::numeric, ${dayHours}::numeric, ${ordinary}::boolean) RETURNING id
+          ${day}::date, ${worked}::numeric, ${dayHours}::numeric, ${ordinary}::boolean, ${split}::jsonb) RETURNING id
       `) as DbRow[];
       await auditComponentChange(tx, companyId, String(inserted[0]!.id), null, window, 'run_input', actor);
     }

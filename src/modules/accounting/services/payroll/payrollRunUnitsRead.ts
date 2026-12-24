@@ -5,20 +5,24 @@
 import { sql } from '@/lib/neon';
 import type { DbRow, TxSql } from '@/lib/neon';
 import { normaliseSarsCode } from './payeAnnualPayment';
-import { hoursComponentOf } from './payrollRunHoursRead';
-import { getEmployeeComponents } from './payrollComponentService';
-import { overtimeHourlyRate } from './payrollRunInputUnits';
+import { overtimeBasisOf, splitFits, splitHundredths, type OvertimeBasis, type OvertimeStretch, type SplitHours } from './payrollOvertimeBasis';
 import { monthBounds, type RunPeriod } from './payrollRunPeriodInputsRead';
-import { payrollRunReadDate } from './payrollRunReadDate';
-import type { EmployeeComponent, PayrollEmployee } from './payrollTypes';
+import type { PayrollEmployee } from './payrollTypes';
 
 export type UnitKind = 'overtime' | 'travel';
-export interface RunUnitRow { employeeId: string; kind: UnitKind; multiplier: number | null; quantity: number; amount: number }
+export interface RunUnitRow {
+  employeeId: string; kind: UnitKind; multiplier: number | null; quantity: number; amount: number;
+  /** Overtime by stretch, only while it still fits today's salary. */
+  split?: SplitHours[];
+}
 export interface RunInputUnits {
   overtimeComponentId: string | null;
   travelComponentId: string | null;
-  /** Hourly rate overtime is priced at, per employee on the run; null: it cannot be told (no rate, or no hours a week). */
-  rates: Array<{ employeeId: string; hourlyRate: number | null }>;
+  /**
+   * Hourly rate overtime is priced at, per employee on the run; null: it cannot be told (no rate, or no hours a week), or
+   * `stretches` is set: the basic starts, ends or changes in the period, so the hours are entered for each stretch.
+   */
+  rates: Array<{ employeeId: string; hourlyRate: number | null; stretches?: OvertimeStretch[] }>;
   rows: RunUnitRow[];
   /** Employees with two rows for one kind and multiplier: the write refuses them 409, the grid sends them to the employee page. */
   conflicts: Array<{ employeeId: string; kind: UnitKind; multiplier: number | null }>;
@@ -45,7 +49,7 @@ export const kindOf = (r: DbRow): UnitKind => (r.quantity_unit === 'km' ? 'trave
 export async function unitRows(db: TxSql, companyId: string, period: RunPeriod, employeeIds: string[], lock: boolean): Promise<DbRow[]> {
   const { from, to } = monthBounds(period);
   const rows = (await db`
-    SELECT pec.id, pec.employee_id, pec.quantity, pec.quantity_unit, pec.rate_multiplier, pec.amount,
+    SELECT pec.id, pec.employee_id, pec.quantity, pec.quantity_unit, pec.rate_multiplier, pec.amount, pec.overtime_split,
            (pec.effective_from = ${from}::date AND pec.effective_to = ${to}::date AND pec.is_recurring = FALSE) AS on_key
       FROM payroll_employee_components pec
       JOIN payroll_employees e ON e.id = pec.employee_id AND e.company_id = ${companyId}::uuid
@@ -75,32 +79,21 @@ async function kmToDateOf(companyId: string, period: RunPeriod, employeeIds: str
   return rows.map((r) => ({ employeeId: String(r.employee_id), km: Number(r.km) }));
 }
 
-/**
- * The monthly basic overtime is priced on: the recurring amount of the employee's one Basic Salary, picked as the hours are
- * (payrollRunHoursRead.hoursComponentOf: the only 3601, else the one named "Basic Salary"). Other 3601 earnings (allowances,
- * leave pay, corrections) are not the basic (review #1580 M2). 0 when none can be told: the write then refuses overtime.
- * `on` (public holiday work): the amount in force that day of the SAME component, never another 3601 earning; none in force
- * that day is 0, so the holiday cannot be priced.
- */
-export async function monthlyBasicOf(
-  companyId: string, employee: PayrollEmployee, period: RunPeriod, on?: string, runRecurring?: EmployeeComponent[],
-): Promise<number> {
-  const recurringAt = async (asOf: string, from: string | undefined) =>
-    (await getEmployeeComponents(employee.id, companyId, asOf, from)).filter((c) => c.isRecurring !== false);
-  const atRun = runRecurring ?? await recurringAt(payrollRunReadDate(period), period.start); // passed in by a caller that has read it
-  const atDay = on ? await recurringAt(on, on) : atRun;
-  // The component is picked over what the run reads AND what that day held (a leaver's salary may end before the run's read date).
-  const distinct = [...new Map([...atRun, ...atDay].map((c) => [c.component.id, c.component])).values()];
-  const found = hoursComponentOf(distinct);
-  if (!('component' in found)) return 0;
-  return atDay.filter((c) => c.component.id === found.component.id).reduce((t, c) => t + c.amount, 0);
-}
-
 export async function readRunInputUnits(companyId: string, period: RunPeriod, employees: PayrollEmployee[]): Promise<RunInputUnits> {
   const components = await unitComponents(companyId);
   const rows = await unitRows(sql, companyId, period, employees.map((e) => e.id), false);
   const rates: RunInputUnits['rates'] = [];
-  for (const e of employees) rates.push({ employeeId: e.id, hourlyRate: overtimeHourlyRate(e, await monthlyBasicOf(companyId, e, period)) });
+  const bases = new Map<string, OvertimeBasis>();
+  for (const e of employees) {
+    const basis = await overtimeBasisOf(companyId, e, period);
+    bases.set(e.id, basis);
+    rates.push(basis.split ? { employeeId: e.id, hourlyRate: null, stretches: basis.stretches } : { employeeId: e.id, hourlyRate: basis.rate });
+  }
+  const fitting = (r: DbRow): { split?: SplitHours[] } => {
+    const split = (r.overtime_split ?? null) as SplitHours[] | null;
+    const basis = bases.get(String(r.employee_id));
+    return split && basis && splitFits(basis, split) && splitHundredths(split) === Math.round(Number(r.quantity) * 100) ? { split } : {};
+  };
   const key = (r: DbRow) => `${String(r.employee_id)}|${kindOf(r)}|${r.rate_multiplier ?? ''}`;
   const counts = new Map<string, number>();
   for (const r of rows) counts.set(key(r), (counts.get(key(r)) ?? 0) + (r.on_key === true ? 1 : 2));
@@ -108,7 +101,7 @@ export async function readRunInputUnits(companyId: string, period: RunPeriod, em
   return {
     overtimeComponentId: components.overtime, travelComponentId: components.travel, rates,
     rows: rows.filter((r) => counts.get(key(r)) === 1).map((r) => ({
-      employeeId: String(r.employee_id), kind: kindOf(r), multiplier: mult(r), quantity: Number(r.quantity), amount: Number(r.amount),
+      employeeId: String(r.employee_id), kind: kindOf(r), multiplier: mult(r), quantity: Number(r.quantity), amount: Number(r.amount), ...fitting(r),
     })),
     kmToDate: await kmToDateOf(companyId, period, employees.map((e) => e.id)),
     conflicts: [...new Map(rows.filter((r) => counts.get(key(r))! > 1).map((r) => [key(r), { employeeId: String(r.employee_id), kind: kindOf(r), multiplier: mult(r) }])).values()],

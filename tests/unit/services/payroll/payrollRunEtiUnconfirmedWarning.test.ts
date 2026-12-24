@@ -22,6 +22,7 @@ vi.mock('@/modules/accounting/services/payroll/payrollFrequencyGuard', async (or
   ...await orig<typeof import('@/modules/accounting/services/payroll/payrollFrequencyGuard')>(), assertFrequencyCostable: vi.fn(async () => undefined),
 }));
 vi.mock('@/modules/accounting/services/payroll/payrollRunHolidayGate', () => ({ holidayRowChecks: vi.fn(async () => []), holidayResults: () => [] }));
+vi.mock('@/modules/accounting/services/payroll/payrollRunOvertimeGate', () => ({ overtimeRowChecks: vi.fn(async () => []), overtimeResults: () => [] }));
 vi.mock('@/modules/accounting/services/payroll/payrollRunCadence', () => ({ loadLineCadences: vi.fn(async () => new Map()) }));
 vi.mock('@/modules/accounting/services/payroll/etiPriorEmployment', () => ({ withEtiPriorMonths: async (_c: string, e: unknown[]) => e }));
 vi.mock('@/modules/accounting/services/payroll/etiPeriodGuard', async (orig) => ({

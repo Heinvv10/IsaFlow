@@ -6,10 +6,10 @@
 import { sql } from '@/lib/neon';
 import type { DbRow, TxSql } from '@/lib/neon';
 import { fmtDate } from '@/lib/fmtDate';
+import { notInForce, periodBasicOf, type PeriodBasic } from './payrollBasicSalary';
 import { getEmployeeComponents } from './payrollComponentService';
 import { publicHolidaysBetween, type HolidayWork } from './payrollHolidayPay';
 import { bceaThresholdAt, exactHourlyRate, PERIODS_A_YEAR, regularAnnualEarnings } from './payrollRunInputUnits';
-import { monthlyBasicOf } from './payrollRunUnitsRead';
 import { monthBounds, type RunPeriod } from './payrollRunPeriodInputsRead';
 import { payrollRunReadDate } from './payrollRunReadDate';
 import type { PayrollEmployee } from './payrollTypes';
@@ -63,11 +63,20 @@ export async function holidayRows(db: TxSql, companyId: string, period: RunPerio
   `) as DbRow[];
 }
 
-/** The ordinary hourly rate of a salary on one day: the basic in force that day over the period's hours, unrounded. */
-export async function holidayRateOn(
-  companyId: string, employee: PayrollEmployee, period: RunPeriod, date: string, runRecurring?: Parameters<typeof monthlyBasicOf>[4],
-): Promise<number | null> {
-  return exactHourlyRate(employee, await monthlyBasicOf(companyId, employee, period, date, runRecurring));
+export type HolidayRate = { rate: number } | { problem: string };
+
+/** The ordinary hourly rate of a salary on one day of the period (payrollBasicSalary), unrounded. */
+function holidayRateFrom(employee: PayrollEmployee, basic: PeriodBasic, date: string): HolidayRate {
+  if ('problem' in basic) return basic;
+  const held = basic.stretches.find((s) => s.from <= date && date <= s.to);
+  if (!held || held.cents == null) return { problem: notInForce(basic.name, date) };
+  const rate = exactHourlyRate(employee, held.cents / 100);
+  return rate == null ? { problem: 'set the employee\'s hours a week and a Basic Salary amount on the employee page.' } : { rate };
+}
+
+/** `problem` says why no rate can be told for that day. */
+export async function holidayRateOn(companyId: string, employee: PayrollEmployee, period: RunPeriod, date: string): Promise<HolidayRate> {
+  return holidayRateFrom(employee, await periodBasicOf(companyId, employee.id, period), date);
 }
 
 export async function readRunHoliday(
@@ -83,7 +92,11 @@ export async function readRunHoliday(
   for (const e of salaried) {
     const recurring = (await getEmployeeComponents(e.id, companyId, payrollRunReadDate(period), period.start)).filter((c) => c.isRecurring !== false);
     const hourlyRates: Record<string, number | null> = {};
-    for (const date of dates) hourlyRates[date] = await holidayRateOn(companyId, e, period, date, recurring);
+    const basic = await periodBasicOf(companyId, e.id, period);
+    for (const date of dates) {
+      const priced = holidayRateFrom(e, basic, date);
+      hourlyRates[date] = 'rate' in priced ? priced.rate : null;
+    }
     out.push({
       employeeId: e.id,
       hourlyRates,

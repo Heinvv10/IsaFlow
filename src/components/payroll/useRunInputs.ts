@@ -29,6 +29,8 @@ import type { RunDetail } from '@/components/payroll/useRunDetail';
 type State = ResponseFor<'/api/payroll/runs/{}/inputs'>;
 export type RunInputs = State['inputs'];
 export type RunInputComponent = RunInputs['components'][number];
+/** Overtime of one part of a period whose basic starts, ends or changes in it. */
+export interface SplitEntry { from: string; to: string; basic: number; hours: number }
 
 export interface RowSave {
   state: 'saving' | 'saved' | 'error';
@@ -176,7 +178,7 @@ export function useRunInputs(runId: string, active: boolean, onRun: (run: RunDet
    * RI: overtime hours at a multiplier, or travel km at a rate a km (cents); priced on the server. The cell expects the quantity
    * it last showed (null: none). `hundredths` null clears the row.
    */
-  const commitUnits = useCallback((employeeId: string, kind: 'overtime' | 'travel', multiplier: number | null, hundredths: number | null, rateCents: number | null) => {
+  const commitUnits = useCallback((employeeId: string, kind: 'overtime' | 'travel', multiplier: number | null, hundredths: number | null, rateCents: number | null, split?: SplitEntry[]) => {
     const own = (r: RunInputs['units']['rows'][number]) => r.employeeId === employeeId && r.kind === kind && r.multiplier === multiplier;
     const take: Take = (seen, answer) => ({ ...seen, units: { ...seen.units, rows: swap(seen.units.rows, answer.units.rows, own) } });
     send(unitsKey(employeeId, kind, multiplier), take, (seen) => {
@@ -184,6 +186,7 @@ export function useRunInputs(runId: string, active: boolean, onRun: (run: RunDet
       return { employeeId, units: {
         kind, multiplier, quantity: hundredths == null ? null : hundredths / 100, ratePerKm: rateCents == null ? null : rateCents / 100,
         expectedQuantity: held?.quantity ?? null,
+        ...(split && hundredths != null ? { split: split.map((s) => ({ ...s, expectedHours: held?.split?.find((h) => h.from === s.from)?.hours ?? null })) } : {}),
       } };
     });
   }, [send]);
