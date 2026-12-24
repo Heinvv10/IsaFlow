@@ -28,8 +28,10 @@ interface Transaction {
   balance: number;
 }
 
-// No row ceiling and no paging: the page and the PDF made from it carry a running balance, so a list cut short would end
-// on a figure that is not the balance.
+// No paging and no cut: the page and the PDF made from it carry a running balance, so a short list would end on a figure
+// that is not the balance. A statement too long for one page is refused instead. Measured on the page and its PDF: 10,000
+// lines take seconds; 20,000 take over 1 GB in the browser tab.
+const STATEMENT_LINE_LIMIT = 10_000;
 
 export default withAuth(withErrorHandler(async (req: NextApiRequest, res: NextApiResponse) => {
   if (req.method !== 'GET') return apiResponse.methodNotAllowed(res, req.method || '', ['GET']);
@@ -74,6 +76,12 @@ export default withAuth(withErrorHandler(async (req: NextApiRequest, res: NextAp
         balance: running / 100,
       };
     });
+    if (all.length > STATEMENT_LINE_LIMIT) {
+      return apiResponse.badRequest(res, `This statement has ${all.length.toLocaleString('en-US')} lines, more than the `
+        + `${STATEMENT_LINE_LIMIT.toLocaleString('en-US')} one statement can show. Choose a shorter period on the supplier `
+        + 'ledger report, or an earlier statement date.');
+    }
+
     return apiResponse.success(res, {
       supplier,
       asAtDate,
