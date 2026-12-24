@@ -126,7 +126,7 @@ describe('a low-interest loan with no 3801 earning (Hein: collected, and blocks 
     const warning = (await results()).find((r) => r.code === 'LOAN_FRINGE_NOT_RECORDED')!;
     expect(warning).toMatchObject({ severity: 'error' });
     expect(warning.message).toContain('R-LOAN');
-    expect(warning.message.replace(/\s/g, ' ')).toContain('R 7.08');
+    expect(warning.message.replace(/\s/g, ' ')).toContain('R 6.88');
     const b = await blocker();
     expect(b).toMatchObject({ code: 'loan_fringe_not_recorded' });
     expect(b.detail).toContain('R-LOAN');
@@ -141,11 +141,11 @@ describe('a low-interest loan with no 3801 earning (Hein: collected, and blocks 
     expect(await loanState(loan)).toMatchObject({ balance: 0, payments: 1 });
     const withBenefit = await line(state.nov);
     expect(withBenefit.gross).toBe(plain.gross);
-    expect(withBenefit.taxable).toBeCloseTo(plain.taxable + 7.08, 2);
+    expect(withBenefit.taxable).toBeCloseTo(plain.taxable + 6.88, 2);
     expect(withBenefit.paye).toBeGreaterThan(plain.paye);
     expect(withBenefit.net).toBeCloseTo(plain.net - 1000 - (withBenefit.paye - plain.paye), 2);
     const breakdown = (await pool.query('SELECT component_breakdown FROM payroll_run_lines WHERE run_id = $1', [state.nov])).rows[0]!.component_breakdown;
-    expect(breakdown).toContainEqual(expect.objectContaining({ componentId: benefit, amount: 7.08 }));
+    expect(breakdown).toContainEqual(expect.objectContaining({ componentId: benefit, amount: 6.88 }));
     // No loan result. TS-b stores HOURS_NOT_RECORDED (info) on every hourless monthly line; it is not a loan result.
     expect((await results()).map((r) => r.code).filter((c) => c !== 'HOURS_NOT_RECORDED')).toEqual([]);
     expect(await blocker()).toBeNull();
@@ -170,7 +170,7 @@ describe('a low-interest loan with no 3801 earning (Hein: collected, and blocks 
     expect(message).toContain('R 1 000.00');
     expect(message).toContain('deduction coded LOAN');
     expect(message).toContain('earning coded 3801');
-    expect(message).toContain('R 7.08');
+    expect(message).toContain('R 6.88');
     expect(message).toContain('the instalment was not taken');
     expect(await blocker()).toMatchObject({ code: 'loan_deduction_missing' });
     expect((await blocker()).detail).toContain('3801');

@@ -18,6 +18,7 @@ export const PAYROLL_AUDIT_ENTITY_TYPES: readonly string[] = [
   'payroll_explanation',
   'payroll_fringe_benefit',
   'payroll_garnishee_order',
+  'payroll_loan',
   'payroll_payslips',
   'payroll_run',
   'payroll_run_frequency_change',

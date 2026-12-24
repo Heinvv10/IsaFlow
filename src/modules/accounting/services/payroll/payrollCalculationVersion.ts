@@ -48,8 +48,12 @@
  *    slot, nil on a slot another run already carries for the employee (#1973 rulings); the breakdown item keeps the monthly value and slot and the line warns FRINGE_PERIOD_VALUE_UNVERIFIED
  *    (SARS PAYE-GEN-01-G02 Rev 16 p. 9: the vehicle "accrues monthly"; no per-period figure is stated); a 3701 / 38xx row
  *    and a percent-of-RFI row are already the period's amount (G02 p. 5-6: accrued at the intervals cash pay is) (W22, wave 7 FW1).
+ * 24-26: taken by the calculation changes merged before the loan changes.
+ * 27: an interest_free loan's fringe benefit uses a rate of 0 (chargedLoanRate), the official rate is the one in force in
+ *     the run's period (payrollLoanOfficialRate), not a fixed 8.5%, and a loan marked as carrying no benefit is costed at nil
+ *     (loanBenefit).
  */
-export const PAYROLL_CALCULATION_VERSION = 23;
+export const PAYROLL_CALCULATION_VERSION = 27;
 
 /** The version whose lines first carry the breakdown's onceOff marker (the 20 entry above); older lines do not. */
 export const ONCE_OFF_MARKER_VERSION = 20;
