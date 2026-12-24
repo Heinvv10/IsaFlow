@@ -3,7 +3,7 @@
  * assistants, the ledger report and the aged creditors (netted) each equal the creditors account, before, on and after a
  * month end and the tax year end. Documents are written by the product's own services. Disposable DB only.
  */
-import { beforeAll, describe, expect, it } from 'vitest';
+import { beforeAll, describe, expect, it, vi } from 'vitest';
 import { randomUUID } from 'crypto';
 import type { PoolClient } from 'pg';
 import { SignJWT } from 'jose';
@@ -20,6 +20,7 @@ import { approveCreditNote } from '@/modules/accounting/services/ar/creditNoteAp
 import { cancelCreditNote } from '@/modules/accounting/services/ar/creditNoteCancelService';
 import { cancelSupplierPayment } from '@/modules/accounting/services/ap/supplierPaymentCancel';
 import { softDelete } from '@/modules/accounting/services/core/softDeleteService';
+import { reverseJournalEntry } from '@/modules/accounting/services/gl/journalEntryPostingService';
 import { processBatch } from '@/modules/accounting/services/ap/batchPaymentService';
 import { reverseBatch } from '@/modules/accounting/services/ap/batchPaymentReversal';
 import { getUnappliedCreditNotes } from '@/modules/accounting/services/shared/agedNetting';
@@ -165,8 +166,15 @@ describe('what is owed to a supplier equals the creditors account everywhere', (
     await bill('D', '2026-01-11', 100, 'draft', false);
     await bill('P', '2026-01-11', 100, 'pending_approval', false);
     await payment('2026-01-20', 50, b, 'draft');
+    await credit('2026-01-21', 100, undefined, false);
     expect(await ties()).toEqual([1150, 1150, 1150, 1150, 1150, 1150]);
     expect(await approvedLine()).toEqual([0, 0]);
+    // No draft is a line or part of a total; each is named apart.
+    const data = (await fetchSupplierStatementData(COMPANY, supplier, '2027-12-31'))!;
+    expect([data.transactions.map((t) => t.reference), data.summary.balance, data.summary.totalInvoiced, data.summary.totalPaid, data.summary.totalCredits])
+      .toEqual([['B'], 1150, 1150, 0, 0]);
+    expect(data.excluded.map((e) => e.reason).sort())
+      .toEqual(['credit_note_not_live', 'invoice_draft', 'invoice_pending_approval', 'payment_not_processed']);
   }, 300_000);
 
   it('an approved payment, set against a bill or not, lowers nothing until processed and is named apart', async () => {
@@ -277,6 +285,78 @@ describe('what is owed to a supplier equals the creditors account everywhere', (
       expect({ asAt, universe: data.universeTotal }).toEqual({ asAt, universe: data.transactions.length + data.excluded.length });
     }
     expect((await fetchSupplierStatementData(COMPANY, supplier, '2027-12-31'))!.universeTotal).toBe(9);
+  }, 300_000);
+
+  it('every kind of line together, voided before and after the as-at date and reversed in a later month', async () => {
+    await fresh();
+    const b = await bill('B', '2026-01-10', 1000);
+    const b2 = await bill('B2', '2026-01-11', 2000);
+    await payment('2026-01-12', 500, b, 'processed');
+    const batch = await batchPayment('2026-01-25', 400, b2);
+    await credit('2026-01-20', 100, b2, true);
+    const loose = await credit('2026-01-21', 50, undefined, true);
+    const later = await payment('2026-01-31', 300, b2, 'processed');
+    const atOnce = await payment('2026-01-28', 200, null, 'processed');
+    await inTx(() => voidSupplierPayment(COMPANY, atOnce, USER)); // month open: dated back, never paid
+    expect(await ties(['2026-01-31', '2027-12-31'])).toEqual([2077.5, 2077.5]);
+    await close('2026-02-28');
+    await inTx(() => voidSupplierPayment(COMPANY, later, USER));
+    await inTx(() => reverseBatch(COMPANY, batch, USER));
+    await inTx(() => cancelCreditNote(COMPANY, loose, USER, 'entered twice'));
+    expect(await ties()).toEqual(reversedToday([2077.5], 2835));
+  }, 300_000);
+
+  const journalOf = async (table: 'supplier_payments' | 'credit_notes', id: string) => String(((await sql.unsafe(
+    `SELECT gl_journal_entry_id AS j FROM ${table} WHERE id = $1::UUID AND company_id = $2::UUID`, [id, COMPANY])) as { j: string }[])[0]!.j);
+  /** A journal reversed by hand and then re-instated, both while its month is open: it stands again. */
+  async function reverseAndReinstate(journal: string) {
+    const reversal = await inTx(() => reverseJournalEntry(COMPANY, journal, USER));
+    await inTx(() => reverseJournalEntry(COMPANY, reversal.id, USER));
+  }
+
+  it('a payment reversed by hand, re-instated, then voided counts until the void', async () => {
+    await fresh();
+    const b = await bill('B', '2026-01-10', 1000);
+    const p = await payment('2026-01-20', 500, b, 'processed');
+    await reverseAndReinstate(await journalOf('supplier_payments', p));
+    await close('2026-02-28');
+    await inTx(() => voidSupplierPayment(COMPANY, p, USER));
+    expect(await ties()).toEqual(reversedToday([650], 1150));
+  }, 300_000);
+
+  it('a credit note reversed by hand, re-instated, then cancelled counts until the cancel', async () => {
+    await fresh();
+    await bill('B', '2026-01-10', 1000);
+    const c = await credit('2026-01-31', 100, undefined, true);
+    await reverseAndReinstate(await journalOf('credit_notes', c));
+    await close('2026-02-28');
+    await inTx(() => cancelCreditNote(COMPANY, c, USER, 'entered twice'));
+    expect(await ties()).toEqual(reversedToday([1035], 1150));
+  }, 300_000);
+
+  // The rule and the statement's line count share the lookup of when a journal was reversed, so a fault there moves both
+  // together and the count cannot see it. Each fault below is put into that lookup's SQL; the creditors account does.
+  const today = () => fmtDate(new Date());
+  it.each([
+    ['finds no reversal', false, () => '2026-02-28', (q: string) => q.replace('WHERE c.depth < 64', 'WHERE FALSE')],
+    ['dates the reversal wrongly', false, today, (q: string) => q.replace('SELECT MAX(entry_date)', 'SELECT 500 + MAX(entry_date)')],
+    ['stops at the first of several reversals', true, () => '2026-02-28', (q: string) => q.replace('WHERE c.depth < 64', 'WHERE c.depth < 1')],
+  ])('a lookup that %s breaks the tie to the creditors account, while the line count still agrees', async (_, reinstated, asAt, fault) => {
+    await fresh();
+    const b = await bill('B', '2026-01-10', 1000);
+    const p = await payment('2026-01-20', 500, b, 'processed');
+    if (reinstated) await reverseAndReinstate(await journalOf('supplier_payments', p));
+    await close('2026-02-28');
+    await inTx(() => voidSupplierPayment(COMPANY, p, USER));
+    const real = sql.unsafe;
+    const spy = vi.spyOn(sql, 'unsafe').mockImplementation(((q: string, values?: unknown[]) => real(fault(q), values)) as typeof sql.unsafe);
+    try {
+      const owed = cents(await gl(asAt()));
+      const { page, list, assistant, ledger } = await five(asAt()); // five() itself refuses a count that does not add up
+      expect([page, list, assistant, ledger]).not.toContain(owed);
+      const data = (await fetchSupplierStatementData(COMPANY, supplier, asAt()))!;
+      expect(data.universeTotal).toBe(data.transactions.length + data.excluded.length);
+    } finally { spy.mockRestore(); }
   }, 300_000);
 
   it('a part-applied credit note and a part-paid bill', async () => {
