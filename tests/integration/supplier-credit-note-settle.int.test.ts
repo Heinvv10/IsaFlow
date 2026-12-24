@@ -8,6 +8,7 @@ import { createSupplierInvoice } from '@/modules/accounting/services/ap/supplier
 import { approveSupplierInvoice } from '@/modules/accounting/services/ap/supplierInvoiceWorkflowService';
 import { createCreditNote } from '@/modules/accounting/services/ar/creditNoteService';
 import { approveCreditNote } from '@/modules/accounting/services/ar/creditNoteApproveService';
+import { cancelCreditNote } from '@/modules/accounting/services/ar/creditNoteCancelService';
 import { requestApproval } from '@/modules/accounting/services/gl/approvalDocuments';
 import { decideRequest } from '@/modules/accounting/services/gl/approvalService';
 import { createCreditNoteTool } from '@/lib/mcp/tools/writeCreditNotes';
@@ -233,6 +234,32 @@ describeIfDisposable('supplier credit note: the last cents of VAT', () => {
       holder.release();
     }
   }, 20_000);
+
+  it('two full credits approved at the same moment: one posts, the other is refused', async () => {
+    const s = await seedSupplier(fx, 'race');
+    for (let round = 0; round < 4; round++) {
+      const named = await bill(s, 100);
+      const two = [await draft(s, named, 100), await draft(s, named, 100)];
+      const out = await Promise.allSettled(two.map((d) => post(d.id)));
+      expect(out.map((o) => o.status).sort()).toEqual(['fulfilled', 'rejected']);
+      expect(String((out.find((o) => o.status === 'rejected') as PromiseRejectedResult).reason)).toContain('can still take');
+    }
+  });
+
+  it('a bill already credited twice can still have either note cancelled', async () => {
+    const s = await seedSupplier(fx, 'over');
+    const named = await bill(s, 100);
+    const first = await draft(s, named, 100);
+    await post(first.id);
+    // Over-credited as older code left it: the second note's amount went to an expense account.
+    const second = await draft(s, named, 100, { glAccountId: expenseId });
+    await post(second.id);
+    for (const id of [second.id, first.id]) {
+      await asUser(() => cancelCreditNote(fx.companyId, id, fx.userId));
+      const [r] = (await sql`SELECT status FROM credit_notes WHERE id = ${id}::UUID`) as Row[];
+      expect(r!.status).toBe('cancelled');
+    }
+  });
 
   it('a mirrored or opening VAT figure and a stored total move together or not at all', async () => {
     const s = await seedSupplier(fx, 'stored');
