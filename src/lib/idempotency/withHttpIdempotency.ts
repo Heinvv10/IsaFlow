@@ -11,9 +11,13 @@
  * (company_id, route, key) in its own transaction:
  *   - claimed: the handler runs. A 2xx answer is stored on the claim; any other answer, returned OR thrown, frees the
  *     claim (a refusal is not a result to replay: the person fixes the form and resends); a 5xx rolls the request
- *     back, claim included.
- *   - already there: the first request's committed answer comes back verbatim (same status, same body), no handler
- *     run, no second journal. The same key on a different body, or from a different user, is refused 422.
+ *     back, claim included. Freeing never changes what was answered or thrown: a SQL error the handler already dealt
+ *     with leaves the transaction aborted, so the DELETE is refused and the rollback takes the claim instead.
+ *     If storing the answer fails, or finds no claim to carry it, the request fails and rolls back: the answer
+ *     `withAuth` is holding until COMMIT is dropped, so the error answer is the one that goes out.
+ *   - already there: the first request's committed answer comes back verbatim (same status, same body) with
+ *     `Idempotent-Replayed: true`, no handler run, no second journal. The same key on a different body, or from a
+ *     different user, is refused 422.
  * Two requests racing on one key: the second INSERT waits on the unique index until the first commits (then replays
  * it) or rolls back (then it claims and runs). The wait is bounded at 5 s (503 + Retry-After), and the bound is put
  * back to the caller's own setting once the claim is decided, so the handler's waits are not changed by it.
@@ -27,6 +31,7 @@
 import { createHash } from 'node:crypto';
 import type { NextApiRequest, NextApiResponse } from 'next';
 import { apiResponse } from '@/lib/apiResponse';
+import { forgetEnd } from '@/lib/auth/deferredEnd';
 import { log } from '@/lib/logger';
 import { sql } from '@/lib/neon';
 import { UUID_RE } from '@/lib/validation';
@@ -119,6 +124,7 @@ export function withHttpIdempotency<Req extends NextApiRequest>(route: string, h
           + 'Reload the page to see the result.');
       } else {
         await sql`SELECT set_config('lock_timeout', ${`${prev}ms`}, true)`;
+        res.setHeader('Idempotent-Replayed', 'true'); // a page can then say "already saved", not "saved"
         return void res.status(first.status_code).json(first.response_body);
       }
       if (claimed === null) {
@@ -133,15 +139,21 @@ export function withHttpIdempotency<Req extends NextApiRequest>(route: string, h
       answered = { status: res.statusCode, body };
       return send(body);
     };
-    const free = () => sql`DELETE FROM http_idempotency_keys WHERE id = ${claimed}::UUID AND company_id = ${companyId}::UUID`;
+    // Never throws: the handler's answer or error is what the client must get. 25P02: an earlier statement aborted
+    // the transaction, which rolls back and takes the claim with it. Any other failure is logged; the claim then goes
+    // with the rollback too, or, should it commit without an answer, the same user's resend reclaims it (above).
+    const free = async () => {
+      try {
+        await sql`DELETE FROM http_idempotency_keys WHERE id = ${claimed}::UUID AND company_id = ${companyId}::UUID`;
+      } catch (freeErr) {
+        if ((freeErr as { code?: unknown }).code !== '25P02') log.warn('Idempotency claim not freed', { error: freeErr, route }, 'idempotency');
+      }
+    };
     try {
       await handler(req, res);
     } catch (err) {
       // Mapped below 500 by withErrorHandler (a 409, say) the request would COMMIT the claim with no answer.
-      try { await free(); } catch (freeErr) {
-        // 25P02: the handler's own SQL error aborted the transaction; it rolls back, claim included. Nothing to say.
-        if ((freeErr as { code?: unknown }).code !== '25P02') log.warn('Idempotency claim not freed after a handler error', { error: freeErr, route }, 'idempotency');
-      }
+      await free();
       throw err;
     }
 
@@ -150,9 +162,17 @@ export function withHttpIdempotency<Req extends NextApiRequest>(route: string, h
       const text = JSON.stringify(result.body);
       // Too large to keep: the status is stored with no body, and a replay says "already processed, reload".
       const body = Buffer.byteLength(text) > MAX_STORED_BODY_BYTES ? null : text;
-      await sql`
-        UPDATE http_idempotency_keys SET status_code = ${result.status}, response_body = ${body}::jsonb
-        WHERE id = ${claimed}::UUID AND company_id = ${companyId}::UUID`;
+      try {
+        const stored = (await sql`
+          UPDATE http_idempotency_keys SET status_code = ${result.status}, response_body = ${body}::jsonb
+          WHERE id = ${claimed}::UUID AND company_id = ${companyId}::UUID
+          RETURNING id`) as { id: string }[];
+        // With no claim to carry the answer a resend would run again.
+        if (stored.length === 0) throw new Error(`Idempotency claim gone before its answer was stored (${route})`);
+      } catch (err) {
+        forgetEnd(res);
+        throw err;
+      }
     } else {
       await free();
     }
