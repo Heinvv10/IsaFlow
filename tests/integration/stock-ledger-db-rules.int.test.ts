@@ -124,6 +124,14 @@ describe('a reversal has the opposite type of its original', () => {
       for (const by of ['grn', 'issue']) expect(await asApp((c) => insertRow(c, { movement_type: by, reverses_movement_id: id })), `${by} reversing ${type}`).toBe('23514:stock_movements_reversal_shape');
     }
   });
+
+  it('a movement is reversed once: a second reversal of it is refused, with another document and line or not', async () => {
+    const [id, free] = [String((await insertRow(pool)).rows[0].id), String((await insertRow(pool)).rows[0].id)];
+    const reverse = (c: Pick<PoolClient, 'query'>, of: string, over = {}) => insertRow(c, { movement_type: 'grn_reversal', reverses_movement_id: of, ...over });
+    await reverse(pool, id);
+    for (const over of [{}, { reference_type: 'another_document' }]) expect(await asApp((c) => reverse(c, id, over))).toBe('23505:stock_movements_reverses_key');
+    expect(await asApp((c) => reverse(c, free))).toBe('ok');
+  });
 });
 
 describe('a forged row that names a receipt does not spoil its cancel', () => {

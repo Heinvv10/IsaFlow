@@ -9,6 +9,7 @@ import { Pool } from 'pg';
 import { assertDisposable } from './mfa-impersonation-postgres.helpers';
 import { callRoute, dropBillFixture, openRequest, seedBillFixture, type BillFixture } from './helpers/budgetBillFixture';
 import { callTool, dropGrnExtras, dropMaintExtras, grnArgs, grnRows, poState, refusal } from './helpers/grnHarness';
+import { scanTablesOnly, seedItemsHighFirst } from './helpers/lockOrder';
 import { waitUntilBlocked } from './helpers/lockWait';
 import { dropStock, move, movementsOf, moves, onHand, seedItemPo, seedStockItem, seedWarehouse } from './helpers/stockWorld';
 import { withUserTriggersOff } from './helpers/triggerModes';
@@ -263,13 +264,10 @@ describe('an item merge', () => {
 
 describe('a GL account merge', () => {
   it('locks the items it re-points in id order, so it cannot deadlock with a receipt', async () => {
-    const tail = crypto.randomUUID().slice(8);
-    const [high, low] = [`ffffffff${tail}`, `00000000${tail}`];
-    for (const id of [high, low]) { // the high id first: first in the heap, where a plain UPDATE starts
-      await pool.query('INSERT INTO items (id, company_id, code, description, inventory_tracked, sales_account_id, purchases_account_id) VALUES ($1::uuid, $2, $1::text, $1::text, true, $3, $3)', [id, f.co, f.acc.travel]);
-    }
+    const { low, high } = await seedItemsHighFirst(pool, f.co, f.acc.travel);
     const [holder, m] = [await pool.connect(), await openRequest(pool, f, f.owner)];
     try {
+      await scanTablesOnly(m.client);
       await holder.query('BEGIN');
       await holder.query('SELECT 1 FROM items WHERE id = $1 FOR UPDATE', [low]);
       const merging = settle(m.run(() => repointDocumentRows(f.co, f.acc.travel, f.acc.nob)));

@@ -86,6 +86,15 @@ describe('a receipt', () => {
     expect(lines).toEqual([{ same: true }, { same: true }]);
   });
 
+  it('of a tracked line with received and rejected units: only the received ones become stock, and its cancel takes back just those', async () => {
+    const item = await seedStockItem(pool, f);
+    const r = await receive(grnArgs(await seedItemPo(pool, f, [item]), [[0, 8, 2]]));
+    expect((await pool.query('SELECT quantity_received::float AS received, quantity_rejected::float AS rejected FROM grn_items WHERE grn_id = $1', [r.grn_id])).rows).toEqual([{ received: 8, rejected: 2 }]);
+    expect([(await movementsOf(pool, item)).map((m) => m.qty), await onHand(pool, item)]).toEqual([['8'], '8']);
+    expect((await cancelNote(r.grn_id)).isError).toBe(false);
+    expect([(await movementsOf(pool, item)).map((m) => `${m.type} ${m.qty}`).sort(), await onHand(pool, item)]).toEqual([['grn 8', 'grn_reversal 8'], '0']);
+  });
+
   it('goes to the named warehouse; another company\'s, a seeded one with no company, an inactive or unknown one is refused, nothing written', async () => {
     const item = await seedStockItem(pool, f);
     const po = await seedItemPo(pool, f, [item]);

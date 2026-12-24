@@ -8,6 +8,7 @@ import { Pool } from 'pg';
 import { assertDisposable } from './mfa-impersonation-postgres.helpers';
 import { dropBillFixture, openRequest, seedBillFixture, type BillFixture } from './helpers/budgetBillFixture';
 import { callTool, dropGrnExtras, dropMaintExtras, grnArgs } from './helpers/grnHarness';
+import { scanTablesOnly, seedItemsHighFirst } from './helpers/lockOrder';
 import { waitUntilAnotherBlockedBy, waitUntilBlocked } from './helpers/lockWait';
 import { dropStock, move, movementsOf, moves, onHand, seedItemPo, seedStockItem, type Move } from './helpers/stockWorld';
 import { ensureDefaultWarehouse, prepareStock, prepareStockReversal, writeStock } from '@/modules/accounting/services/items/stockLedgerService';
@@ -87,14 +88,11 @@ describe('stock races', () => {
   });
 
   it('items are locked in id order: a request blocked on the lower id does not yet hold the higher one', async () => {
-    const tail = crypto.randomUUID().slice(8);
-    const [high, low] = [`ffffffff${tail}`, `00000000${tail}`];
-    for (const id of [high, low]) { // the high id first: first in the heap, where a scan without ORDER BY starts
-      await pool.query('INSERT INTO items (id, company_id, code, description, inventory_tracked) VALUES ($1::uuid, $2, $1::text, $1::text, true)', [id, f.co]);
-    }
+    const { low, high } = await seedItemsHighFirst(pool, f.co);
     const holder = await pool.connect();
     const b = await openRequest(pool, f, f.owner);
     try {
+      await scanTablesOnly(b.client);
       await holder.query('BEGIN');
       await holder.query('SELECT id FROM items WHERE id = $1 FOR UPDATE', [low]);
       const waiting = settle(b.run(() => prepareStock(f.co, moves([receiveInto(high, 1), receiveInto(low, 1)]))));
