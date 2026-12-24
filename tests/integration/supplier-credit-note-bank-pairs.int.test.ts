@@ -13,6 +13,7 @@ import { createAndPostAsPreviewed } from '@/modules/accounting/services/ap/suppl
 import { allocateTransaction } from '@/modules/accounting/services/bank/bankAllocationService';
 import { splitAllocateTransaction } from '@/modules/accounting/services/bank/bankSplitAllocate';
 import { reallocateReconciledTransaction } from '@/modules/accounting/services/bank/bankReallocationService';
+import { completeReconciliation, startReconciliation } from '@/modules/accounting/services/bank/bankReconciliationService';
 import { applyRules } from '@/modules/accounting/services/bank/bankRulesService';
 import { bulkAllocateBankTransactionsTool } from '@/lib/mcp/tools/writeBankBulkAllocate';
 import type { McpToolContext } from '@/lib/mcp/types';
@@ -57,10 +58,19 @@ const ROUTES: Record<string, (supplierId: string) => Promise<() => Promise<unkno
     const tx = await lineInTx();
     return () => asUser(() => splitAllocateTransaction(fx.companyId, tx, [{ contactType: 'supplier', contactId: s, amount: 10 }], fx.userId));
   },
+  // Only a reconciled line can be reallocated: a bank of its own, reconciled on that one line.
   'reallocate a line': async (s) => {
+    const bank = String(((await asUser(() => sql`INSERT INTO gl_accounts (company_id, account_code, account_name, account_type,
+        account_subtype, normal_balance, is_active) VALUES (${fx.companyId}::UUID, ${`8${++seq}`}, ${`Bank ${seq} ${fx.tag}`},
+        'asset', 'bank', 'debit', true) RETURNING id`)) as Row[])[0]!.id);
     const tx = await lineInTx();
-    await asUser(() => allocateTransaction(fx.companyId, tx, expenseId, fx.userId, undefined, 'account'));
-    return () => asUser(() => reallocateReconciledTransaction(fx.companyId, tx, fx.userId, { kind: 'supplier', supplierId: s }, {} as never));
+    await asUser(() => sql`UPDATE bank_transactions SET bank_account_id = ${bank}::UUID WHERE id = ${tx}::UUID`);
+    const { journalEntryId } = await asUser(() => allocateTransaction(fx.companyId, tx, expenseId, fx.userId, undefined, 'account'));
+    await asUser(() => sql`UPDATE bank_transactions SET reviewed_at = NOW(), reviewed_by = ${fx.userId}::UUID WHERE id = ${tx}::UUID`);
+    const rec = await asUser(() => startReconciliation(fx.companyId, bank, '2026-06-30', -10, fx.userId));
+    await asUser(() => completeReconciliation(fx.companyId, rec.id, fx.userId));
+    return () => asUser(() => reallocateReconciledTransaction(fx.companyId, tx, fx.userId, { kind: 'supplier', supplierId: s },
+      { expectedJournalEntryId: journalEntryId }));
   },
   'a bank rule': async (s) => {
     const tx = await lineInTx();
@@ -73,16 +83,26 @@ const ROUTES: Record<string, (supplierId: string) => Promise<() => Promise<unkno
       expect(out.applied).toBe(1);
     };
   },
+  // The batch posts in id order: the account line numbers its journal before the supplier line is reached.
   'bulk allocate (MCP)': async (s) => {
-    const txs = [await lineInTx(), await lineInTx()];
-    return () => asUser(async () => {
-      const res = await bulkAllocateBankTransactionsTool.handler(
-        { allocations: txs.map((id) => ({ transaction_id: id, alloc_type: 'supplier', entity_id: s })), idempotency_key: `pair-${++seq}` }, mcp());
-      const text = (res as { content: { text: string }[] }).content[0]!.text;
-      expect(text).toContain('"posted": 2');
-    });
+    const batch = await mixedBatch(s);
+    return async () => expect(await batch()).toBe(2);
   },
 };
+
+/** An account line, then a supplier line, through the bulk tool; the result is how many posted. */
+async function mixedBatch(supplierId: string): Promise<() => Promise<number>> {
+  const id = (first: string) => `${first}${crypto.randomUUID().slice(1)}`;
+  const [first, second] = [id('0'), id('f')];
+  for (const tx of [first, second]) await asUser(() => seedBankTx(fx, { id: tx, date: '2026-06-15', amount: -10, description: `BULK${++seq}` }));
+  return () => asUser(async () => {
+    const res = await bulkAllocateBankTransactionsTool.handler({ idempotency_key: `pair-${++seq}`, allocations: [
+      { transaction_id: first, alloc_type: 'account', contra_account_id: expenseId },
+      { transaction_id: second, alloc_type: 'supplier', entity_id: supplierId }] }, mcp());
+    const text = (res as { content: { text: string }[] }).content[0]!.text;
+    return JSON.parse(text).posted as number;
+  });
+}
 
 /** Lock something on another connection, start `run`, wait until it is stuck, look, then let it through. */
 async function whileHeld<T>(lock: (q: (text: string, values?: unknown[]) => Promise<unknown>) => Promise<unknown>,
@@ -158,6 +178,21 @@ describeIfDisposable('supplier payments from bank lines against supplier credit 
     }
     expect(failures).toEqual([]);
   }, 90_000);
+
+  it('a bulk batch whose bill stays held posts its other lines and skips that one', async () => {
+    const s = await seedSupplier(fx, 'busy');
+    const b = await bill(s);
+    const batch = await mixedBatch(s);
+    const holder = await fx.pool.connect();
+    try {
+      await holder.query('BEGIN');
+      await holder.query('SELECT 1 FROM supplier_invoices WHERE id = $1 FOR UPDATE', [b]);
+      expect(await batch()).toBe(1);
+    } finally {
+      await holder.query('ROLLBACK').catch(() => undefined);
+      holder.release();
+    }
+  }, 40_000);
 
   it('a new note takes the bill journal accounts before the bill', async () => {
     const s = await seedSupplier(fx, 'accounts');
