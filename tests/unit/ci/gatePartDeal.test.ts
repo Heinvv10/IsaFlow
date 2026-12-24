@@ -6,10 +6,11 @@
  * of jobs. Each job computes its own share, so a deal that dropped or repeated
  * a file would pass every part while a file never ran.
  */
-import { readFileSync } from 'node:fs';
+import { readFileSync, readdirSync } from 'node:fs';
+import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { FALLBACK_SECONDS, printShardFiles } from '../../../scripts/ci/printShard';
-import { parsePart, sliceSuites } from '../../../scripts/ci/integration/suiteRoute';
+import { assignShards, parsePart, planFiles, sliceSuites } from '../../../scripts/ci/integration/suiteRoute';
 
 const PRINT_SECONDS = JSON.parse(readFileSync('scripts/ci/print-seconds.json', 'utf8')) as Record<string, number>;
 const SUITE_SECONDS = JSON.parse(readFileSync('scripts/ci/integration/suite-seconds.json', 'utf8')) as Record<string, number>;
@@ -60,6 +61,17 @@ describe('sliceSuites', () => {
 
   it('one part is every suite', () => {
     expect(sliceSuites(suites, 1, 1, SUITE_SECONDS, 1)).toEqual(suites);
+  });
+});
+
+describe('the hosted deal of the real suites (plan.ts: 5 jobs, 3 shards each, the committed weights)', () => {
+  it('gives every suite under tests/integration to exactly one shard', () => {
+    const { suites } = planFiles(readdirSync('tests/integration', { recursive: true, encoding: 'utf8' })
+      .map((f) => join('tests/integration', f)));
+    const all = suites.map((file) => ({ file }));
+    const dealt = [1, 2, 3, 4, 5].flatMap((part) => assignShards(sliceSuites(all, part, 5, SUITE_SECONDS, 1), 3, SUITE_SECONDS, 1));
+    expect(dealt.map((s) => s.file).sort()).toEqual(suites);
+    expect([...new Set(dealt.map((s) => s.shard))].sort()).toEqual([1, 2, 3]);
   });
 });
 
