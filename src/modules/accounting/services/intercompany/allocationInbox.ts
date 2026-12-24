@@ -7,10 +7,10 @@
  * Runs on the request's transaction, so RLS already limits every row to the session company; `to_company_id` / `company_id` are named in each
  * query too. Each item carries the payload's facts (display text only, never an identity), this company's OWN issuer invoice looked up by the
  * payload's id under this company, the database's liveness answer and a derived mismatch that is never stored. The liveness answer
- * (`intercompany_allocation_message_live`) is asked only for an OPEN (pending / failed) message, one call per message in its own savepoint;
- * a handled one is `not_pending` without asking. The page's lock wait is bounded once (tighten-only 2 s, put back after the checks) and a
- * call that runs out of time ends the asking: the rest of the page is `check_failed`, so a page waits at most once. Never a throw, never a poisoned
- * transaction. The answer is advisory: D asks again under its own locks before acting. The list and the detail say whether the session company
+ * (`intercompany_allocation_message_live`) is asked only for the OPEN (pending / failed) messages, all in one statement in one savepoint; if
+ * that fails other than by running out of time, one call per message, each in its own savepoint. A handled one is `not_pending` without
+ * asking. The page's lock wait is bounded once (tighten-only 2 s, put back after the checks) and a call that runs out of time ends the asking:
+ * every row not answered yet is `check_failed`, so a page waits at most once. Never a throw, never a poisoned transaction. The answer is advisory: D asks again under its own locks before acting. The list and the detail say whether the session company
  * has the dark flag `intercompany_loan_clearing` (`loanClearingEnabled`, one flag read each); off, the detail asks no Accept preview.
  */
 import { sql, withSavepoint } from '@/lib/neon';
@@ -62,45 +62,75 @@ export function allocationMismatch(p: AllocationPayload | null, invoice: Allocat
 type Live = { live: boolean; liveReason: AllocationLiveReason };
 const FAILED: Live = { live: false, liveReason: 'check_failed' };
 
+/** The definer's row(s) for one message as an answer: exactly one, a known reason, `live` only with `ok`; anything else is check_failed. */
+function answerOf(rows: Row[]): Live {
+  const reason = rows[0]?.reason;
+  const known = ALLOCATION_LIVE_REASONS.includes(reason as AllocationLiveReason) && reason !== 'check_failed';
+  if (rows.length !== 1 || !known || (rows[0]!.live === true) !== (reason === 'ok')) return FAILED;
+  return { live: reason === 'ok', liveReason: reason as AllocationLiveReason };
+}
+
+/** The answers for these messages in ONE statement and ONE savepoint. A call that ran out of time (STOP_CODES) is check_failed for all of
+ *  them; null when it failed any other way (one bad row fails the whole statement): the caller asks one by one. Never throws. */
+async function livesTogether(companyId: string, ids: string[]): Promise<Map<string, Live> | null> {
+  try {
+    const rows = (await withSavepoint('intercompany_allocation_live', async () => (await sql`
+      SELECT u.id, l.live, l.reason
+        FROM unnest(${ids}::UUID[]) AS u(id)
+       CROSS JOIN LATERAL public.intercompany_allocation_message_live(u.id) l
+    `) as Row[])) as Row[];
+    return new Map(ids.map((id) => [id, answerOf(rows.filter((r) => String(r.id) === id))]));
+  } catch (err) {
+    const code = sqlstate(err);
+    // the code only: a database message names ids
+    log.warn('Intercompany allocation liveness check failed for the page', { companyId, rows: ids.length, code }, 'intercompany');
+    return STOP_CODES.has(code ?? '') ? new Map(ids.map((id) => [id, FAILED])) : null;
+  }
+}
+
 /** The database's answer for one message, in a savepoint of its own (a failed call must not poison the request's transaction). `stop`: the
  *  call ran out of time (STOP_CODES), so the page stops asking; any other failure is that row's alone. Never throws. */
-async function liveOf(companyId: string, messageId: string): Promise<Live & { stop: boolean }> {
+async function liveOf(companyId: string, messageId: string): Promise<{ answer: Live; stop: boolean }> {
   try {
     const rows = (await withSavepoint('intercompany_allocation_live', async () => (await sql`
       SELECT live, reason FROM public.intercompany_allocation_message_live(${messageId}::UUID)
     `) as Row[])) as Row[];
-    const reason = rows[0]?.reason;
-    const known = ALLOCATION_LIVE_REASONS.includes(reason as AllocationLiveReason) && reason !== 'check_failed';
-    if (rows.length !== 1 || !known || (rows[0]!.live === true) !== (reason === 'ok')) return { ...FAILED, stop: false };
-    return { live: reason === 'ok', liveReason: reason as AllocationLiveReason, stop: false };
+    return { answer: answerOf(rows), stop: false };
   } catch (err) {
     // the code only: a database message names ids
     log.warn('Intercompany allocation liveness check failed', { companyId, messageId, code: sqlstate(err) }, 'intercompany');
-    return { ...FAILED, stop: STOP_CODES.has(sqlstate(err) ?? '') };
+    return { answer: FAILED, stop: STOP_CODES.has(sqlstate(err) ?? '') };
   }
 }
 
+/** The answers one message at a time, in order; after a call that ran out of time the rest are check_failed without another call. */
+async function livesOneByOne(companyId: string, ids: string[]): Promise<Map<string, Live>> {
+  const answers = new Map<string, Live>();
+  let stopped = false;
+  for (const id of ids) {
+    if (stopped) { answers.set(id, FAILED); continue; }
+    const { answer, stop } = await liveOf(companyId, id);
+    answers.set(id, answer);
+    stopped = stop;
+  }
+  return answers;
+}
+
 /**
- * The answers for a page: handled rows `not_pending` without a call; the open ones asked in order under ONE tighten-only 2 s lock bound (the
- * caller's value put back after, outside every savepoint, so no savepoint rollback can undo either), and after a call that ran out of time
- * (55P03, 57014) the rest `check_failed` without another call; any other failure marks only its own row.
+ * The answers for a page: handled rows `not_pending` without a call; the open ones asked together in one statement (a single one, as on the
+ * detail, on its own), and one by one only when that statement failed for a reason other than time, so a bad row marks only itself. All under
+ * ONE tighten-only 2 s lock bound (the caller's value put back after, outside every savepoint, so no savepoint rollback can undo either).
  */
 async function livesOf(companyId: string, rows: Row[]): Promise<Live[]> {
-  const open = rows.filter((r) => OPEN.includes(String(r.status) as InboxStatus));
+  const open = rows.filter((r) => OPEN.includes(String(r.status) as InboxStatus)).map((r) => String(r.id));
   if (open.length === 0) return rows.map(() => ({ live: false, liveReason: 'not_pending' }));
   const bound = (await sql`
     SELECT prev, pg_catalog.set_config('lock_timeout', CASE WHEN prev::interval = interval '0' OR prev::interval > interval '2s' THEN '2s' ELSE prev END, true)
       FROM (SELECT pg_catalog.current_setting('lock_timeout') AS prev) s
   `) as Row[];
-  const answers = new Map<string, Live>();
-  // (no try / finally: liveOf never throws, and a throw from here would fail the request and roll its transaction back anyway)
-  let stopped = false;
-  for (const r of open) {
-    if (stopped) { answers.set(String(r.id), FAILED); continue; }
-    const { stop, ...answer } = await liveOf(companyId, String(r.id));
-    answers.set(String(r.id), answer);
-    stopped = stop;
-  }
+  // (no try / finally: the checks never throw, and a throw from here would fail the request and roll its transaction back anyway)
+  const together = open.length > 1 ? await livesTogether(companyId, open) : null;
+  const answers = together ?? await livesOneByOne(companyId, open);
   await sql`SELECT pg_catalog.set_config('lock_timeout', ${String(bound[0]?.prev ?? '0')}, true)`;
   return rows.map((r) => answers.get(String(r.id)) ?? { live: false, liveReason: 'not_pending' });
 }
