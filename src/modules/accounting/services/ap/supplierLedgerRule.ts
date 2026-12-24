@@ -4,7 +4,7 @@
  *
  *   - a bill counts unless it is a draft, awaiting approval or cancelled (the ageing's rule);
  *   - a payment counts once it is PROCESSED. An approved one is named apart ("approved, not yet paid");
- *   - a credit note counts when approved or applied;
+ *   - a credit note counts in full when approved or applied: its journal takes the whole note off the account;
  *   - a payment or credit note cancelled later, or a bill deleted later, stays until the date of its journal's reversal,
  *     which is then its own line. So a balance as at an earlier date never changes afterwards. Reversed on or before its
  *     own date, it was never owed or paid and no line is shown.
@@ -13,7 +13,6 @@
  */
 import { sql } from '@/lib/neon';
 import type { DbRow } from '@/lib/neon';
-import { creditNoteAppliedAmount } from '../shared/creditNoteAppliedAmount';
 import { documentInPopulation } from '../shared/documentPopulation';
 import { documentInLedgerAsAtFragment } from '../shared/softDeleteLedgerPresence';
 
@@ -53,12 +52,13 @@ const ORDER: Record<SupplierDocumentKind, number> = { invoice: 0, credit_note: 1
 const cents = (amount: unknown): number => Math.round(Number(amount) * 100);
 
 /** The date the alias's journal was reversed, or NULL. `alias` is one of this module's own literals, never input. */
-function reversedOnExpr(alias: 'si' | 'sp' | 'cn', companyId: string) {
+function reversedOnExpr(alias: 'si' | 'sp' | 'cn', companyId: string, asAt: string) {
   return sql.unsafe(
     `(SELECT to_char(MIN(rev.entry_date), 'YYYY-MM-DD') FROM gl_journal_entries je
         JOIN gl_journal_entries rev ON rev.reversal_of_id = je.id AND rev.company_id = je.company_id AND rev.status = 'posted'
-       WHERE je.id = ${alias}.gl_journal_entry_id AND je.company_id = $1::UUID AND je.status = 'posted')`,
-    [companyId],
+       WHERE je.id = ${alias}.gl_journal_entry_id AND je.company_id = $1::UUID AND je.status = 'posted'
+         AND je.entry_date <= $2::DATE)`,
+    [companyId, asAt],
   );
 }
 
@@ -71,7 +71,7 @@ export function stoodCancelledExpr(alias: 'sp' | 'cn', companyId: string, asAt: 
     `(${alias}.status = 'cancelled' AND EXISTS (SELECT 1 FROM gl_journal_entries je
         JOIN gl_journal_entries rev ON rev.reversal_of_id = je.id AND rev.company_id = je.company_id AND rev.status = 'posted'
        WHERE je.id = ${alias}.gl_journal_entry_id AND je.company_id = $1::UUID AND je.status = 'posted'
-         AND rev.entry_date > $2::DATE))`,
+         AND je.entry_date <= $2::DATE AND rev.entry_date > $2::DATE))`,
     [companyId, asAt],
   );
 }
@@ -97,21 +97,21 @@ export async function fetchSupplierDocuments(companyId: string, asAt: string, su
       SELECT si.id, si.supplier_id, si.invoice_number AS number, to_char(si.invoice_date, 'YYYY-MM-DD') AS date,
              si.total_amount, si.status, si.notes AS description, si.created_at, si.deleted_at IS NOT NULL AS deleted,
              ${documentInLedgerAsAtFragment('si', asAt, companyId)} AS present,
-             ${reversedOnExpr('si', companyId)} AS reversed_on
+             ${reversedOnExpr('si', companyId, asAt)} AS reversed_on
         FROM supplier_invoices si
        WHERE si.company_id = ${companyId}::UUID AND (${supplierId}::UUID IS NULL OR si.supplier_id = ${supplierId}::UUID)
          AND si.invoice_date <= ${asAt}::DATE`,
     sql`
       SELECT sp.id, sp.supplier_id, sp.payment_number AS number, sp.reference, to_char(sp.payment_date, 'YYYY-MM-DD') AS date,
              sp.total_amount, sp.status, sp.description, sp.payment_method, sp.created_at,
-             ${reversedOnExpr('sp', companyId)} AS reversed_on
+             ${reversedOnExpr('sp', companyId, asAt)} AS reversed_on
         FROM supplier_payments sp
        WHERE sp.company_id = ${companyId}::UUID AND (${supplierId}::UUID IS NULL OR sp.supplier_id = ${supplierId}::UUID)
          AND sp.payment_date <= ${asAt}::DATE`,
     sql`
       SELECT cn.id, cn.supplier_id, cn.credit_note_number AS number, to_char(cn.credit_date, 'YYYY-MM-DD') AS date,
-             cn.total_amount, cn.applied_amount, cn.status, cn.reason AS description, cn.created_at,
-             ${reversedOnExpr('cn', companyId)} AS reversed_on
+             cn.total_amount, cn.status, cn.reason AS description, cn.created_at,
+             ${reversedOnExpr('cn', companyId, asAt)} AS reversed_on
         FROM credit_notes cn
        WHERE cn.company_id = ${companyId}::UUID AND cn.type = 'supplier' AND cn.supplier_id IS NOT NULL
          AND (${supplierId}::UUID IS NULL OR cn.supplier_id = ${supplierId}::UUID) AND cn.credit_date <= ${asAt}::DATE`,
@@ -134,7 +134,7 @@ export async function fetchSupplierDocuments(companyId: string, asAt: string, su
   }
   for (const r of notes!) {
     const status = String(r.status);
-    const total = cents(status === 'cancelled' ? r.total_amount : creditNoteAppliedAmount(r));
+    const total = cents(r.total_amount);
     documents.push(document('credit_note', r, total, -total, standingOf(LIVE_NOTE.includes(status),
       status === 'cancelled', String(r.date), (r.reversed_on as string | null) ?? null)));
   }

@@ -118,7 +118,10 @@ export async function getUnappliedDocuments(
     WHERE cn.company_id = ${companyId}::UUID
       AND cn.type = ${side === 'ar' ? 'customer' : 'supplier'}
       -- A cancelled supplier note that still stood as at the date holds nothing applied: its whole value is unused.
-      AND (cn.status IN ('approved', 'partially_applied') OR ${side === 'ap' ? stoodCancelledExpr('cn', companyId, asAt) : sql.unsafe('FALSE')})
+      AND (cn.status IN ('approved', 'partially_applied') OR ${side === 'ap'
+        // A supplier note's journal takes all of it off the account, so a rest left on an 'applied' one counts too.
+        ? sql.unsafe("cn.status = 'applied'") : sql.unsafe('FALSE')}
+        OR ${side === 'ap' ? stoodCancelledExpr('cn', companyId, asAt) : sql.unsafe('FALSE')})
       AND cn.credit_date <= ${asAt}::DATE
       AND (cn.total_amount - cn.applied_amount) > ${EPS}
       AND COALESCE(cn.client_id, cn.supplier_id) IS NOT NULL

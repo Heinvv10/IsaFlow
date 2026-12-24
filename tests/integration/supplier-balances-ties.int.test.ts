@@ -214,5 +214,8 @@ describe('what is owed to a supplier equals the creditors account everywhere', (
     await payment('2026-01-12', 170, b, 'processed');
     await credit('2026-01-20', 100, b, true);
     expect(await ties()).toEqual([-55, -55, -55, -55, -55, -55]);
+    // An older note marked 'applied' with a rest on it: its journal took all of it off, so all of it still counts.
+    await sql`UPDATE credit_notes SET status = 'applied' WHERE company_id = ${COMPANY}::UUID`;
+    expect(await ties()).toEqual([-55, -55, -55, -55, -55, -55]);
   }, 300_000);
 });

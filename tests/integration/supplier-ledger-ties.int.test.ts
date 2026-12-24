@@ -123,9 +123,9 @@ describe('supplier ledger report against the supplier statement and the creditor
     await ties(450);
   }, 120_000);
 
-  it('counts an approved payment as the statement does', async () => {
+  it('leaves an approved payment off until it is processed', async () => {
     const approved = await payment('2026-03-08', 60, main, 'approved');
-    expect(await owed()).toBe(390);
+    expect(await owed()).toBe(450);
     await inTx(() => cancelSupplierPayment(COMPANY, approved, USER));
     await ties(450);
   }, 120_000);
@@ -176,14 +176,15 @@ describe('supplier ledger report against the supplier statement and the creditor
     await inTx(() => voidSupplierPayment(COMPANY, paid, USER));
     await inTx(() => cancelSupplierInvoice(COMPANY, billed, USER));
     await inTx(() => cancelCreditNote(COMPANY, note, USER, 'entered twice'));
-    expect([await owed(), await owed('2027-12-31')]).toEqual([1036.5, 1036.5]);
+    // As at the closed month the payment and the note still stood: their reversals are dated today.
+    expect([await owed(), await owed('2027-12-31')]).toEqual([933.5, 1036.5]);
   }, 120_000);
 
   it('keeps a bill deleted today in a period that had closed, as the statement does, and leaves it out from today', async () => {
     const gone = await bill('B7', '2026-04-10', 40);
     await setPeriodsEndingBy(COMPANY, '2026-04-30', 'closed');
     await inTx(() => softDelete(COMPANY, 'supplier_invoice', gone, USER, { allowReversal: true }));
-    expect([await owed('2026-04-30'), await owed('2027-12-31')]).toEqual([1082.5, 1036.5]);
+    expect([await owed('2026-04-30'), await owed('2027-12-31')]).toEqual([979.5, 1036.5]);
   }, 120_000);
 
   it('includes a payment and a credit note dated on the last day of the period', async () => {
@@ -191,7 +192,7 @@ describe('supplier ledger report against the supplier statement and the creditor
     const note = await credit('2026-06-11', 10, undefined, true);
     const [onPayment, onNote] = [await report({ dateFrom: '2026-06-10', dateTo: '2026-06-10' }), await report({ dateFrom: '2026-06-11', dateTo: '2026-06-11' })];
     expect([onPayment.transactions.map((t) => t.transaction_id), onNote.transactions.map((t) => t.transaction_id)]).toEqual([[paid], [note]]);
-    expect([await owed('2026-06-10'), await owed('2026-06-11')]).toEqual([1075.5, 1064]);
+    expect([await owed('2026-06-10'), await owed('2026-06-11')]).toEqual([972.5, 961]);
   }, 120_000);
 
   it('agrees with the statement row for row, a day\'s documents in the statement\'s order', async () => {

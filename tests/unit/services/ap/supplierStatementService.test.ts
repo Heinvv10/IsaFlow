@@ -50,10 +50,9 @@ const INVOICES = [
 const PAYMENTS = [
   { id: 'p1', number: 'SP0001', date: '2026-02-05', total_amount: 8000, status: 'processed', created_at: '2026-02-05T08:00:00Z' },
 ];
-// applied_amount DIFFERS from total_amount on purpose: approving a note applies
-// MIN(total, outstanding) and strands the excess. A fixture where the two agree
-// cannot tell a statement that reads the applied figure from one that reads the
-// face value — and the face value OVERSTATES what we still owe the supplier.
+// applied_amount DIFFERS from total_amount on purpose: a fixture where the two
+// agree cannot tell which figure the statement reads. It reads the face value,
+// because the note's journal takes all of it off the creditors account.
 const CREDITS = [
   { id: 'c1', number: 'SCN0001', date: '2026-02-20', total_amount: 2000, applied_amount: 1200, status: 'applied', created_at: '2026-02-20T08:00:00Z' },
 ];
@@ -81,16 +80,15 @@ describe('fetchSupplierStatementData — a payable runs the other way', () => {
     // 20,000 billed − 8,000 paid − 2,000 credited = 10,000 still owed.
     expect(p.summary.totalInvoiced).toBe(20000);
     expect(p.summary.totalPaid).toBe(8000);
-    // The note's face value is 2,000 but only 1,200 was ever applied.
-    expect(p.summary.totalCredits).toBe(1200);
-    expect(p.summary.balance).toBe(10800);
+    expect(p.summary.totalCredits).toBe(2000);
+    expect(p.summary.balance).toBe(10000);
   });
 
   it('the running balance is positive while we still owe money', async () => {
     routeMock();
     const p = (await fetchSupplierStatementData(COMPANY, SUPPLIER, '2026-03-31'))!;
     expect(p.transactions[0]!.balance).toBe(20000);
-    expect(p.transactions[p.transactions.length - 1]!.balance).toBe(10800);
+    expect(p.transactions[p.transactions.length - 1]!.balance).toBe(10000);
   });
 
   it('counts an APPLIED supplier credit note, not only an approved one', async () => {
@@ -117,7 +115,7 @@ describe('fetchSupplierStatementData — what it drops, it names', () => {
     expect(ex.reason).toBe('payment_not_processed');
     expect(ex.amount).toBe(5000);
     // A draft payment must not have reduced what we owe.
-    expect(p.summary.balance).toBe(10800);
+    expect(p.summary.balance).toBe(10000);
   });
 
   it('accounts for every candidate row', async () => {
@@ -173,34 +171,12 @@ describe('fetchSupplierStatementData — what it drops, it names', () => {
   });
 });
 
-describe('supplier statement — a partly-applied credit note debits what was applied', () => {
-  it('debits applied_amount, not the face value, once a note is applied', async () => {
-    routeMock();
+describe('supplier statement — a credit note debits what its journal took off the account', () => {
+  it.each(['applied', 'partially_applied', 'approved'])('debits the face value of a note that is %s', async (status) => {
+    routeMock({ credits: [{ ...CREDITS[0], status }] });
     const p = (await fetchSupplierStatementData(COMPANY, SUPPLIER, '2026-03-31'))!;
-    const cn = p.transactions.find(t => t.type === 'credit_note')!;
-    // R1,200 came off what we owe; the other R800 is stranded — a note at
-    // 'applied' cannot be applied again. Debiting 2,000 understates the
-    // liability to the supplier.
-    expect(cn.debit).toBe(1200);
-    expect(p.summary.totalCredits).toBe(1200);
-  });
-
-  it('debits the face value of an approved note, which has nothing applied yet', async () => {
-    routeMock({
-      credits: [
-        { id: 'c2', number: 'SCN0002', date: '2026-02-20', total_amount: 2000, applied_amount: 0, status: 'approved', created_at: '2026-02-20T08:00:00Z' },
-      ],
-    });
-    const p = (await fetchSupplierStatementData(COMPANY, SUPPLIER, '2026-03-31'))!;
-    const cn = p.transactions.find(t => t.type === 'credit_note')!;
-    expect(cn.debit).toBe(2000);
-  });
-
-  it('asks the database for applied_amount at all', async () => {
-    routeMock();
-    await fetchSupplierStatementData(COMPANY, SUPPLIER, '2026-03-31');
-    const q = sqlCalls.find((c) => c.sql.includes('FROM credit_notes'))!;
-    expect(q.sql).toContain('applied_amount');
+    expect(p.transactions.find((t) => t.type === 'credit_note')!.debit).toBe(2000);
+    expect(p.summary.totalCredits).toBe(2000);
   });
 });
 
@@ -217,7 +193,7 @@ describe('supplier statement — a payment cancelled later counts until its reve
   it('counts it while its reversal is dated after the as-at date', async () => {
     const p = await statement('2026-04-15');
     expect(p.transactions.filter((t) => t.documentId === 'p3').map((t) => [t.type, t.date])).toEqual([['payment', '2026-03-01']]);
-    expect(p.summary.balance).toBe(10800 - 400);
+    expect(p.summary.balance).toBe(10000 - 400);
     expect(p.excluded.find((e) => e.id === 'p3')).toBeUndefined();
   });
 
@@ -225,13 +201,13 @@ describe('supplier statement — a payment cancelled later counts until its reve
     const p = await statement('2026-03-10');
     expect(p.transactions.filter((t) => t.documentId === 'p3').map((t) => [t.type, t.date, t.debit, t.credit, t.reference]))
       .toEqual([['payment', '2026-03-01', 400, 0, 'SP0003'], ['reversal', '2026-03-10', 0, 400, 'Payment reversed: SP0003']]);
-    expect([p.summary.balance, p.summary.totalPaid]).toEqual([10800, 8000]);
+    expect([p.summary.balance, p.summary.totalPaid]).toEqual([10000, 8000]);
     expect(p.transactions.length + p.excluded.length).toBe(p.universeTotal);
   });
 
   it.each(['2026-03-01', null])('leaves it off, named, when reversed on its own date or never (%s)', async (reversedOn) => {
     const p = await statement(reversedOn);
-    expect(p.summary.balance).toBe(10800);
+    expect(p.summary.balance).toBe(10000);
     expect(p.excluded.find((e) => e.id === 'p3')).toMatchObject({ reason: 'payment_not_processed', amount: 400 });
   });
 
@@ -247,6 +223,6 @@ describe('supplier statement — a payment cancelled later counts until its reve
   it('names an approved payment apart and leaves it off the balance', async () => {
     routeMock({ payments: [...PAYMENTS, { id: 'p4', number: 'SP0004', date: '2026-03-02', total_amount: 300, status: 'approved' }] });
     const p = (await fetchSupplierStatementData(COMPANY, SUPPLIER, '2026-03-31'))!;
-    expect([p.summary.approvedNotPaid, p.summary.balance]).toEqual([300, 10800]);
+    expect([p.summary.approvedNotPaid, p.summary.balance]).toEqual([300, 10000]);
   });
 });
