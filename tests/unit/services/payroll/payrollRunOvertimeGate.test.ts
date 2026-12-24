@@ -96,9 +96,27 @@ describe('blocks only where there is no basic to price on', () => {
     expect(await refusal()).toBeNull();
   });
 
-  it('two salary earnings, neither named, one of them ending inside the month: refused with the reason', async () => {
-    db.salary = [salary('Salary', 20000, '2020-01-01', '2026-12-15'), salary('Allowance', 1950)];
-    expect(await refusal()).toMatch(/name exactly one of this employee's 3601 earnings/);
+  const unnamed = () => [salary('Salary', 20000, '2020-01-01', '2026-12-15'), salary('Allowance', 1950)];
+  const name = (from: string) => db.salary.map((r) => (r.id === from ? { ...r, name: 'Basic Salary' } : r));
+
+  it('two salary earnings, neither named, one of them ending inside the month: refused, naming the way out', async () => {
+    db.salary = unnamed();
+    expect(await refusal()).toMatch(/name exactly one of this employee's 3601 earnings.*Call one of them "Basic Salary".*split the hours/);
+  });
+
+  it('that way out works: naming the salary asks for its parts, and the split clears the block', async () => {
+    db.salary = unnamed();
+    db.salary = name('Salary');
+    expect(await refusal()).toMatch(/is one total, but the basic salary starts, ends or changes/);
+    db.rows = [row({ overtime_split: [{ from: '2026-12-01', to: '2026-12-15', basic: 20000, hours: 10 }] })];
+    expect(await refusal()).toBeNull();
+  });
+
+  it('that way out works: where the salary ran the whole month, naming it is all it takes', async () => {
+    db.salary = [salary('Salary'), salary('Allowance', 1950, '2020-01-01', '2026-12-15')];
+    expect(await refusal()).toMatch(/Call one of them "Basic Salary"/);
+    db.salary = name('Salary');
+    expect(await refusal()).toBeNull();
   });
 
   it.each([
