@@ -32,8 +32,10 @@ export interface ExistingItem {
   externalSystem: string | null;
   externalRef: string | null;
   externalDocumentNumber: string | null;
-  /** `current_qty` as a decimal string, '0' for none. On an untracked item it was typed by hand. */
+  /** `current_qty` as a decimal string, '0' for none. On an untracked item it was entered on the item. */
   quantity: string;
+  /** `opening_qty`, the same way. */
+  opening: string;
 }
 
 export interface CategoryRef {
@@ -76,7 +78,7 @@ function mapExisting(r: DbRow): ExistingItem {
     vatOnSales: s(r.vat_on_sales), vatOnPurchases: s(r.vat_on_purchases), salesAccountId: s(r.sales_account_id),
     purchasesAccountId: s(r.purchases_account_id), inventoryTracked: r.inventory_tracked === true, isActive: r.is_active !== false,
     notes: s(r.notes), externalSystem: s(r.external_system), externalRef: s(r.external_ref),
-    externalDocumentNumber: s(r.external_document_number), quantity: s(r.quantity_text) ?? '0',
+    externalDocumentNumber: s(r.external_document_number), quantity: s(r.quantity_text) ?? '0', opening: s(r.opening_text) ?? '0',
   };
 }
 
@@ -101,7 +103,7 @@ export async function loadUpsertContext(
   const refValues = refs.map((r) => r.externalRef as string);
 
   const existing = (await sql`
-    SELECT i.*, trim_scale(COALESCE(i.current_qty, 0))::text AS quantity_text FROM items i
+    SELECT i.*, trim_scale(COALESCE(i.current_qty, 0))::text AS quantity_text, trim_scale(COALESCE(i.opening_qty, 0))::text AS opening_text FROM items i
     WHERE i.company_id = ${companyId}::UUID
       AND (i.code = ANY(${codes}::TEXT[]) OR btrim(i.code, ${ITEM_CODE_WHITESPACE}::TEXT) = ANY(${codes}::TEXT[]) OR i.id = ANY(${extraItemIds}::UUID[])
            OR (i.external_system, i.external_ref) IN (SELECT * FROM unnest(${refSystems}::TEXT[], ${refValues}::TEXT[])))

@@ -11,6 +11,7 @@ import { validateItemFields, type FieldCheck } from '@/modules/accounting/servic
 import type { PlanInputRow } from '@/modules/accounting/services/items/itemUpsertPlan';
 import type { McpToolResult } from '../types';
 import { toolError } from './toolHelpers';
+import { STOCK_COUNTS_RECEIPTS_ONLY } from '@/modules/accounting/services/items/stockQuantityNote';
 
 export const ITEM_FIELD_PROPERTIES = {
   description: { type: 'string', maxLength: 255 },
@@ -25,7 +26,7 @@ export const ITEM_FIELD_PROPERTIES = {
   vat_on_purchases: { type: 'string', enum: ['standard', 'zero', 'exempt'] },
   sales_account_id: { type: 'string', description: 'Default GL account of a sales line naming this item (an active account of this company).' },
   purchases_account_id: { type: 'string', description: 'Default GL account of a purchase-order or bill line naming this item (an active account of this company).' },
-  inventory_tracked: { type: 'boolean', description: 'Default false. When true, goods receipts add to the item\'s stock (quantities only). Refused (typed_quantity) while the item holds a quantity typed by hand; only update_item can clear it. A service cannot be tracked, and an item with stock movements stays tracked.' },
+  inventory_tracked: { type: 'boolean', description: `Default false. When true, goods receipts add to the item's stock (quantities only). ${STOCK_COUNTS_RECEIPTS_ONLY} Refused (typed_quantity) while the item shows a quantity entered on it, such as its opening quantity; only update_item can clear it. A service cannot be tracked, and an item with stock movements stays tracked.` },
   is_active: { type: 'boolean' },
   notes: { type: 'string', maxLength: 2000 },
   external_system: { type: 'string', maxLength: 32, description: 'e.g. "sage". Required with external_ref.' },

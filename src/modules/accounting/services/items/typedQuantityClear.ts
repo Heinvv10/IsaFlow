@@ -12,7 +12,7 @@ import { clearRefusal } from './typedQuantity';
 
 export interface ClearActor { userId: string; /** `app` or `mcp:<tool>`, kept with the audit row. */ source: string }
 
-/** Sets the quantity to 0, or says why not, before any write. Call it before the caller's own first write. A quantity of 0 writes nothing. */
+/** Sets the quantity on hand to 0 (the opening quantity, cost and date stay), or says why not, before any write. Call it before the caller's own first write. A quantity of 0 writes nothing. */
 export async function clearTypedQuantity(companyId: string, itemId: string, asked: string, actor: ClearActor): Promise<{ code: string; reason: string } | null> {
   const [item] = await lockStockItems(companyId, [itemId], { trackedOnly: false });
   if (!item) return { code: 'item_not_found', reason: 'no such item' };

@@ -17,6 +17,7 @@ vi.mock('@/modules/accounting/services/items/itemUpsertContext', async (orig) =>
 
 import { McpRegistry } from '@/lib/mcp/registry';
 import { loadUpsertContext } from '@/modules/accounting/services/items/itemUpsertContext';
+import { MCP_TOOLS } from '@/lib/mcp/toolIndex';
 import { ITEM_WRITE_TOOLS } from '@/lib/mcp/tools/itemToolSet';
 import { ACC, CAT, COMPANY, OTHER, ctxOf, installFakeSql, sqlMock, stored, unscopedCatalogueStatements, upsertCtx, type FakeDb } from './itemToolsHarness';
 
@@ -402,5 +403,17 @@ describe('account locks (review round 2)', () => {
     expect(vi.mocked(loadUpsertContext).mock.calls.at(-1)![3]).toEqual({ lock: false });
     await call('update_item', { item_id: ID, description: 'Newer', idempotency_key: 'k-l4' });
     expect(vi.mocked(loadUpsertContext).mock.calls.at(-1)![3]).toEqual({ lock: true });
+  });
+});
+
+describe('what a tracked quantity counts', () => {
+  it('is said where tracking can be switched on, and not by the reads, which return no quantity', () => {
+    const NOTE = 'Counts goods received only; sales are not taken off yet.';
+    const tool = (name: string) => MCP_TOOLS.find((t) => t.name === name)!;
+    const field = (schema: unknown) => (schema as { properties: Record<string, { description?: string }> }).properties.inventory_tracked!.description;
+    expect(field(tool('update_item').inputSchema)).toContain(NOTE);
+    expect(field((tool('bulk_upsert_items').inputSchema.properties as { items: { items: unknown } }).items.items)).toContain(NOTE);
+    expect(tool('create_goods_received').description).toContain(NOTE);
+    for (const name of ['list_items', 'get_item']) expect(JSON.stringify(tool(name)), name).not.toContain('goods received only');
   });
 });

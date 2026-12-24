@@ -15,13 +15,38 @@ describe('quantityText', () => {
 });
 
 describe('typedQuantityMessage', () => {
-  it('names the item, the number to write down and the call that clears it', () => {
-    const text = typedQuantityMessage([{ code: 'FIB', quantity: '25' }]);
-    for (const part of ['Item FIB has a quantity of 25', 'no stock movements behind it', 'Opening stock cannot be recorded yet', 'write 25 down', 'entered again as opening stock later', 'clear_typed_quantity: 25']) expect(text).toContain(part);
+  const at = (code: string, quantity: string, opening = '0') => ({ code, quantity, opening });
+
+  it('a quantity with no opening quantity: names the item, the number to write down and the call that clears it', () => {
+    const text = typedQuantityMessage([at('FIB', '25')]);
+    expect(text).toMatch(/^Item FIB shows a quantity of 25 that was entered on the item, with no stock movements behind it\. Tracked stock does not count it yet\./);
+    for (const part of ['write 25 down', 'entered again when opening stock can be counted', 'clear_typed_quantity: 25', 'clear_typed_quantity (25)']) expect(text).toContain(part);
+    expect(text).not.toContain('opening quantity');
   });
 
-  it('names every item and number of several, however many', () => {
-    const many = Array.from({ length: 12 }, (_, i) => ({ code: `I${i}`, quantity: String(i + 1) }));
+  it('an opening quantity comes first, and the item is still named', () => {
+    const text = typedQuantityMessage([at('FIB', '25', '25')]);
+    expect(text).toMatch(/^This item has an opening quantity of 25\. It is not counted yet\. Item FIB shows a quantity of 25 /);
+    expect(text).toContain('clear_typed_quantity: 25');
+    expect(text).not.toContain('not the opening quantity');
+  });
+
+  it('when the two differ both are shown, and the one on hand is the one to clear', () => {
+    const text = typedQuantityMessage([at('FIB', '18', '25')]);
+    expect(text).toMatch(/^This item has an opening quantity of 25\. It is not counted yet\. Item FIB shows a quantity of 18 /);
+    expect(text).toContain('clear 18, the quantity on hand, not the opening quantity');
+    expect(text).toContain('clear_typed_quantity: 18');
+    expect(text).not.toContain('clear_typed_quantity: 25');
+  });
+
+  it('several: each opening quantity with its item, then every item and quantity on hand, however many', () => {
+    expect(typedQuantityMessage([at('A', '25', '25'), at('B', '3')])).toMatch(/^Item A has an opening quantity of 25\. It is not counted yet\. Items A \(25\), B \(3\) show /);
+    expect(typedQuantityMessage([at('A', '25', '25'), at('B', '3', '4')])).toMatch(/^Item A has an opening quantity of 25\. Item B has an opening quantity of 4\. They are not counted yet\. Items A \(25\), B \(3\) show /);
+    const many = Array.from({ length: 12 }, (_, i) => at(`I${i}`, String(i + 1)));
     for (const i of many) expect(typedQuantityMessage(many)).toContain(`${i.code} (${i.quantity})`);
+  });
+
+  it('never ends in a full stop: the goods receipt refusal adds its own ending', () => {
+    for (const list of [[at('A', '1')], [at('A', '1', '2')], [at('A', '1', '1'), at('B', '2')]]) expect(typedQuantityMessage(list)).toMatch(/[^.]$/);
   });
 });

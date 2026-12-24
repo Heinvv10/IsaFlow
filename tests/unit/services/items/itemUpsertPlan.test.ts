@@ -16,7 +16,7 @@ const CAT_OLD = '44444444-4444-4444-8444-444444444444';
 const stored = (over: Partial<ExistingItem> & Pick<ExistingItem, 'id' | 'code'>): ExistingItem => ({
   deleted: false, description: 'Fibre 1km', itemType: 'physical', unit: 'each', categoryId: null, purchasePrice: 10, salesPrice: 15,
   vatOnSales: 'standard', vatOnPurchases: 'standard', salesAccountId: null, purchasesAccountId: null, inventoryTracked: false,
-  isActive: true, notes: null, externalSystem: null, externalRef: null, externalDocumentNumber: null, quantity: '0', ...over,
+  isActive: true, notes: null, externalSystem: null, externalRef: null, externalDocumentNumber: null, quantity: '0', opening: '0', ...over,
 });
 
 function ctxOf(items: ExistingItem[], movements: string[] = []): UpsertContext {
@@ -162,7 +162,7 @@ describe('planItemRows — refusals (each with the row index and a code)', () =>
     const typed = stored({ id: 'a', code: 'A', quantity: '25' });
     const on = { code: 'A', inventory_tracked: true };
     const { refusals, planned } = planItemRows([row(0, { code: 'N', description: 'd', inventory_tracked: true }), row(1, on)], ctxOf([typed]));
-    expect(refusals).toEqual([{ index: 1, code: 'typed_quantity', reason: expect.stringContaining('Item A has a quantity of 25 that was typed in by hand') }]);
+    expect(refusals).toEqual([{ index: 1, code: 'typed_quantity', reason: expect.stringContaining('Item A shows a quantity of 25 that was entered on the item') }]);
     expect(planned.map((p) => p.index)).toEqual([0]);
     for (const quantity of ['-3', '0.0001', 'NaN']) expect(codes([row(0, on)], ctxOf([{ ...typed, quantity }])), quantity).toEqual(['0:typed_quantity']);
     expect(codes([row(0, on)], ctxOf([{ ...typed, quantity: '0' }]))).toEqual([]);

@@ -73,7 +73,7 @@ function text(raw: unknown, key: string, max: number): string | FieldCheck {
 
 export function validateItemFields(row: Record<string, unknown>): FieldCheck {
   for (const key of Object.keys(row)) {
-    if (key === 'clear_typed_quantity') return bad('clear_one_item_only', 'a quantity typed by hand is cleared one item at a time, with update_item');
+    if (key === 'clear_typed_quantity') return bad('clear_one_item_only', 'a quantity entered on an item is cleared one item at a time, with update_item');
     if (!(ITEM_ROW_KEYS as readonly string[]).includes(key)) return bad('unknown_field', `${key} is not an item field`);
   }
   const f: ItemFields = {};

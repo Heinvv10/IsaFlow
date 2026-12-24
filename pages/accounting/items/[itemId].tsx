@@ -15,6 +15,7 @@ import { BundleEditor } from '@/components/accounting/items/BundleEditor';
 import { RecordNavigation } from '@/components/accounting/RecordNavigation';
 import { localISODate } from '@/lib/dateUtils';
 import { formatMoney } from '@/lib/money/formatMoney';
+import { STOCK_COUNTS_RECEIPTS_ONLY } from '@/modules/accounting/services/items/stockQuantityNote';
 
 interface Item {
   id: string;
@@ -25,6 +26,7 @@ interface Item {
   selling_price_incl: number | null;
   cost_price: number | null;
   current_qty: number | null;
+  inventory_tracked: boolean;
   unit: string | null;
   is_active: boolean;
   is_bundle: boolean;
@@ -126,7 +128,7 @@ export default function ItemDetailPage() {
 
   const createdStr = localISODate(new Date(item.created_at));
 
-  const fields: { label: string; value: string | number | null | undefined; highlight?: boolean }[] = [
+  const fields: { label: string; value: string | number | null | undefined; highlight?: boolean; note?: string }[] = [
     { label: 'Code', value: item.code, highlight: true },
     { label: 'Description', value: item.description },
     { label: 'Type', value: typeLabel },
@@ -134,7 +136,7 @@ export default function ItemDetailPage() {
     { label: 'Selling Price (excl.)', value: fmtCurrency(item.selling_price_excl) },
     { label: 'Selling Price (incl.)', value: fmtCurrency(item.selling_price_incl) },
     { label: 'Cost Price', value: fmtCurrency(item.cost_price) },
-    { label: 'Qty on Hand', value: item.current_qty != null ? String(item.current_qty) : null },
+    { label: 'Qty on Hand', value: item.current_qty != null ? String(item.current_qty) : null, note: item.inventory_tracked ? STOCK_COUNTS_RECEIPTS_ONLY : undefined },
   ];
 
   return (
@@ -187,6 +189,7 @@ export default function ItemDetailPage() {
                 <p className={`text-lg font-semibold mt-1 ${f.highlight ? 'text-blue-400' : 'text-[var(--ff-text-primary)]'}`}>
                   {f.value || '\u2014'}
                 </p>
+                {f.note && <p className="text-xs text-[var(--ff-text-secondary)] mt-1">{f.note}</p>}
               </div>
             ))}
           </div>

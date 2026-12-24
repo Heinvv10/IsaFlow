@@ -1,6 +1,6 @@
 /**
  * Item Movement Report API
- * GET: Stock movement log (in/out/adjustments) per item with running balance
+ * GET: goods received per product or item, with a running balance. No sales or adjustments: the page says so.
  */
 
 import type { NextApiRequest, NextApiResponse } from 'next';

@@ -10,7 +10,7 @@
  *   - every refusal happens before the first write and is returned as a result, never thrown after a write;
  *   - the audit row is the registry's own (mcp_tool_calls).
  * The tools cannot clear a field: a field left out keeps its value, so a call that forgot `purchases_account_id` does not
- * wipe it. A quantity typed by hand is the exception: `update_item` clears it when the caller names the number (`clear_typed_quantity`).
+ * wipe it. A quantity entered on an item (its opening quantity) is the exception: `update_item` clears it when the caller names the number (`clear_typed_quantity`).
  */
 import type { McpTool, McpToolResult } from '../types';
 import { ItemWriteConflict, applyItemPlan, deactivateCatalogItem, planItemBatch } from '@/modules/accounting/services/items/itemUpsertService';
@@ -39,7 +39,7 @@ export const bulkUpsertItemsTool: McpTool = {
   description:
     `Create or update up to ${MAX_UPSERT_ROWS} catalogue items in ONE call, ALL OR NOTHING: if any row is refused, nothing is written and every refusal is returned with its row index and a reason code. `
     + 'A row matches an existing item by (external_system, external_ref) first, then by code. A row whose reference and code belong to two DIFFERENT items is refused (ref_code_conflict); so is a code that already carries another reference, '
-    + 'a code or reference repeated in the batch, a service marked inventory_tracked, a tracked item made a service or untracked once it has stock movements (has_stock_movements), turning inventory_tracked on for an item whose quantity on hand was typed by hand (typed_quantity; it is cleared one item at a time, with update_item, never here), an unknown or inactive category, and a GL account that is not an active account of this company. '
+    + 'a code or reference repeated in the batch, a service marked inventory_tracked, a tracked item made a service or untracked once it has stock movements (has_stock_movements), turning inventory_tracked on for an item that shows a quantity entered on it, such as its opening quantity (typed_quantity; it is cleared one item at a time, with update_item, never here), an unknown or inactive category, and a GL account that is not an active account of this company. '
     + 'Each row comes back created, updated or unchanged (with the fields that changed): a re-run of identical input reports every row unchanged and writes nothing. '
     + 'A field a row leaves out keeps its stored value (a new item takes defaults: type physical, unit each, VAT standard, prices 0, inventory_tracked false), so no row can clear a field. '
     + 'Category by category_id, category_code or category_name (never created implicitly: use upsert_item_category first). This tool records no stock: quantities on hand are not imported here. '
@@ -98,8 +98,8 @@ export const updateItemTool: McpTool = {
   description:
     'Change one catalogue item (item_id from list_items / get_item). Send only the fields that change; anything left out KEEPS its value, so this tool cannot clear a field, except a typed quantity (clear_typed_quantity). '
     + 'code renames the item (document lines follow it by id). Same fields and the same refusals as a bulk_upsert_items row, plus: an item with stock movements cannot become a service or stop being tracked (has_stock_movements; a goods receipt of a tracked item writes one). '
-    + 'Turning inventory_tracked on starts its quantity on hand at 0. If a quantity was typed by hand, that is refused (typed_quantity, naming it): opening stock cannot be recorded yet, so either leave tracking off or clear it. '
-    + 'To clear it: show the user the number, ask them to write it down (it will have to be entered again as opening stock later) and to agree, then send clear_typed_quantity with that number, in the same call as inventory_tracked if wanted. It sets 0 and is refused when the item now has another number (typed_quantity_mismatch, naming it) or has stock movements (has_stock_movements). The old number is kept in the audit log. No other quantity can be set here. '
+    + 'Turning inventory_tracked on starts its quantity on hand at 0. If the item shows a quantity that was entered on it, such as its opening quantity, that is refused (typed_quantity, naming it): tracked stock does not count it yet, so either leave tracking off or clear it. '
+    + 'To clear it: show the user the number, ask them to write it down (it has to be entered again when opening stock can be counted) and to agree, then send clear_typed_quantity with that number, in the same call as inventory_tracked if wanted. It sets 0 and is refused when the item now has another number (typed_quantity_mismatch, naming it) or has stock movements (has_stock_movements). The number to send is the quantity on hand, which can differ from the opening quantity; the opening quantity, cost and date stay as they are. The old number is kept in the audit log. No other quantity can be set here. '
     + 'A change that changes nothing succeeds as unchanged. Posts nothing to the ledger. dry_run previews the same result without writing.',
   scope: SCOPE,
   write: true,
@@ -109,7 +109,7 @@ export const updateItemTool: McpTool = {
       item_id: { type: 'string' },
       code: { type: 'string', maxLength: 50, description: 'The new code.' },
       ...ITEM_FIELD_PROPERTIES,
-      clear_typed_quantity: { type: ['number', 'string'], description: 'The quantity typed by hand to clear to 0, exactly as the refusal names it, e.g. 25 (a decimal string is accepted too). Only after the user has seen the number and agreed. dry_run shows it.' },
+      clear_typed_quantity: { type: ['number', 'string'], description: 'The quantity on hand to clear to 0, exactly as the refusal names it, e.g. 25 (a decimal string is accepted too). Only after the user has seen the number and agreed. dry_run shows it.' },
       dry_run: { type: 'boolean' },
       idempotency_key: { type: 'string' },
     },
@@ -135,7 +135,7 @@ export const updateItemTool: McpTool = {
     const body = { dry_run: dryRun, id: planned.itemId, code: planned.code, outcome: planned.outcome, changed: planned.changed,
       ...(planned.clears === undefined ? {} : {
         typed_quantity_cleared: planned.clears,
-        note: `The quantity ${planned.clears} was typed by hand and is set to 0. Write it down: it will have to be entered again as opening stock later.`,
+        note: `The quantity ${planned.clears} was entered on the item and is set to 0. Write it down: it has to be entered again when opening stock can be counted.`,
       }),
     };
     if (planned.outcome === 'unchanged' || dryRun) return wroteNothing(body);

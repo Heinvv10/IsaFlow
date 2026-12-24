@@ -1,20 +1,34 @@
 /**
- * A quantity typed by hand on an item (Phase C1, docs/design/items-inventory-po-mcp.md rule 11): what refuses to write over it says, and the
+ * A quantity entered on an item, mostly its opening quantity (Phase C1, docs/design/items-inventory-po-mcp.md rule 11): what refuses to write over it says, and the
  * rule for clearing it. PURE: no database. The clearing itself is typedQuantityClear.
  */
 
-/** `quantity` is a decimal string, as `LockedItem.quantity`. */
-interface TypedItem { code: string; quantity: string }
+/** `quantity` (on hand) and `opening` (`opening_qty`) are decimal strings, '0' for none, as `LockedItem`'s. */
+interface TypedItem { code: string; quantity: string; opening: string }
 
-/** Why tracking is not turned on, or a first movement not written, over it. Every quantity is named: the user has to write it down. */
+/** The opening quantities, which is what the user typed on New Item and will recognise; '' when none of the items has one. */
+function openingSentence(items: readonly TypedItem[]): string {
+  const some = items.filter((i) => i.opening !== '0');
+  if (some.length === 0) return '';
+  const each = some.map((i) => `${items.length === 1 ? 'This item' : `Item ${i.code}`} has an opening quantity of ${i.opening}`);
+  return `${each.join('. ')}. ${some.length === 1 ? 'It is' : 'They are'} not counted yet. `;
+}
+
+/**
+ * Why tracking is not turned on, or a first movement not written, over it. Every quantity on hand is named: the user has to write it down,
+ * and it, not the opening quantity, is the number that clears it. No full stop at the end: a goods receipt refusal adds its own ending.
+ */
 export function typedQuantityMessage(items: readonly TypedItem[]): string {
   const [first] = items;
-  const [what, note, how] = items.length === 1
-    ? [`Item ${first!.code} has a quantity of ${first!.quantity} that was typed in by hand, with no stock movements behind it`,
-      `write ${first!.quantity} down, because it will have to be entered again as opening stock later. Then clear it`, first!.quantity]
-    : [`Items ${items.map((i) => `${i.code} (${i.quantity})`).join(', ')} have quantities that were typed in by hand, with no stock movements behind them`,
-      'write these quantities down, because they will have to be entered again as opening stock later. Then clear them, one item at a time', 'its quantity'];
-  return `${what}. Opening stock cannot be recorded yet. To start counting from 0 instead, first ${note}: ask a connected assistant (update_item with clear_typed_quantity: ${how}) or send clear_typed_quantity (${how}) to the items API. Then try again`;
+  const opening = openingSentence(items);
+  const one = items.length === 1;
+  const n = first!.quantity;
+  const [what, note, how] = one
+    ? [`Item ${first!.code} shows a quantity of ${n} that was entered on the item, with no stock movements behind it. ${opening ? '' : 'Tracked stock does not count it yet. '}`,
+      `write ${n} down, because it has to be entered again when opening stock can be counted. Then clear ${opening && first!.opening !== n ? `${n}, the quantity on hand, not the opening quantity` : 'it'}`, n]
+    : [`Items ${items.map((i) => `${i.code} (${i.quantity})`).join(', ')} show quantities that were entered on the items, with no stock movements behind them. Tracked stock does not count them yet. `,
+      'write these quantities down, because they have to be entered again when opening stock can be counted. Then clear them, one item at a time', 'its quantity'];
+  return `${opening}${what}To start counting from 0, first ${note}: ask a connected assistant (update_item with clear_typed_quantity: ${how}) or send clear_typed_quantity (${how}) to the items API. Then try again`;
 }
 
 /**
@@ -32,7 +46,7 @@ export function quantityText(raw: unknown): string | null {
 }
 
 /** Why `asked` may not be cleared from the item, or null. `inLedger`: it has item movements, so its quantity is their sum. */
-export function clearRefusal(item: TypedItem, inLedger: boolean, asked: string): { code: string; reason: string } | null {
+export function clearRefusal(item: Omit<TypedItem, 'opening'>, inLedger: boolean, asked: string): { code: string; reason: string } | null {
   if (inLedger) return { code: 'has_stock_movements', reason: `the quantity of ${item.code} is the sum of its stock movements, so there is no typed quantity to clear` };
   if (item.quantity === asked) return null;
   return {

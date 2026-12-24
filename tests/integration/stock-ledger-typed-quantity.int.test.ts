@@ -58,9 +58,10 @@ const settle = <T>(p: Promise<T>) => p.then((value) => ({ value, err: undefined 
 
 /** What every refusal says: the item, its quantity, why it cannot be kept, and how to clear it. */
 async function expectSaysWhy(text: string, id: string, qty = '25') {
-  expect(text).toContain(`Item ${await itemCode(pool, id)} has a quantity of ${qty} that was typed in by hand, with no stock movements behind it`);
-  expect(text).toContain('Opening stock cannot be recorded yet');
-  expect(text).toContain(`write ${qty} down, because it will have to be entered again as opening stock later`);
+  expect(text).toContain(`Item ${await itemCode(pool, id)} shows a quantity of ${qty} that was entered on the item, with no stock movements behind it`);
+  expect(text).toContain('Tracked stock does not count it yet');
+  expect(text).not.toContain('opening quantity');
+  expect(text).toContain(`write ${qty} down, because it has to be entered again when opening stock can be counted`);
   expect(text).toContain(`update_item with clear_typed_quantity: ${qty}`);
 }
 

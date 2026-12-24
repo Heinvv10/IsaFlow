@@ -26,6 +26,7 @@ import type { McpToolContext } from '@/lib/mcp/types';
 const PO = '11111111-1111-4111-8111-111111111111';
 const LINE = '22222222-2222-4222-8222-222222222222';
 const GRN = '33333333-3333-4333-8333-333333333333';
+const NOTE = 'Counts goods received only; sales are not taken off yet.';
 const ctx = { userId: 'u1', companyId: 'c1', scopes: ['write:invoices'], tokenJti: null, oauthAppId: null, companyRole: 'manager' } as unknown as McpToolContext;
 const text = (r: { content: { text: string }[] }) => r.content[0]!.text;
 const json = (r: { content: { text: string }[] }) => JSON.parse(text(r)) as Record<string, unknown>;
@@ -111,9 +112,9 @@ describe('create_goods_received', () => {
 
   it('passes warehouse_id on and answers what went into stock; a dry run does not name a warehouse it rolled back', async () => {
     receiveMock.mockResolvedValue({ ...received, stock: { warehouseId: PO, movements: 1 } });
-    expect(json(await create.handler(args({ warehouse_id: PO }), ctx)).stock).toEqual({ movements: 1, warehouse_id: PO });
+    expect(json(await create.handler(args({ warehouse_id: PO }), ctx)).stock).toEqual({ movements: 1, warehouse_id: PO, note: NOTE });
     expect(receiveMock.mock.calls[0]![2]).toMatchObject({ warehouseId: PO });
-    expect(json(await create.handler(args({ dry_run: true }), ctx)).stock).toEqual({ movements: 1, warehouse_id: null });
+    expect(json(await create.handler(args({ dry_run: true }), ctx)).stock).toEqual({ movements: 1, warehouse_id: null, note: NOTE });
     receiveMock.mockResolvedValue({ ...received, stock: null });
     expect(json(await create.handler(args(), ctx))).not.toHaveProperty('stock');
   });

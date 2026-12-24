@@ -150,7 +150,7 @@ export function planItemRows(rows: PlanInputRow[], ctx: UpsertContext): ItemPlan
 
   for (const { index, fields: f, targetId, clearTypedQuantity: asked } of rows) {
     const refuse = (code: string, reason: string): void => { refusals.push({ index, code, reason }); };
-    if (asked !== undefined && (!targetId || rows.length > 1)) { refuse('clear_one_item_only', 'a quantity typed by hand is cleared one item at a time, with update_item'); continue; }
+    if (asked !== undefined && (!targetId || rows.length > 1)) { refuse('clear_one_item_only', 'a quantity entered on an item is cleared one item at a time, with update_item'); continue; }
     const key = f.externalSystem && f.externalRef ? refKey(f.externalSystem, f.externalRef) : null;
 
     if (!targetId && !f.code) { refuse('code_required', 'code is required'); continue; }

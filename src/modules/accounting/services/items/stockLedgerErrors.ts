@@ -1,7 +1,7 @@
 /**
  * Why a stock movement was refused. `insufficient_stock`: an item's balance in a warehouse would fall below zero on `date`.
  * `item_deleted`: a tracked item was soft-deleted. `default_warehouse_inactive`: none was named and the default is inactive.
- * `typed_quantity`: a tracked item's quantity was typed by hand and has no movements behind it, so a first movement would replace it.
+ * `typed_quantity`: a tracked item's quantity was entered on the item and has no movements behind it, so a first movement would replace it.
  */
 export type StockRefusalCode = 'insufficient_stock' | 'future_stock_date' | 'warehouse_not_found' | 'item_deleted' | 'default_warehouse_inactive' | 'typed_quantity';
 

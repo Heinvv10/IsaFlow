@@ -13,6 +13,7 @@ import { assertDisposable } from './mfa-impersonation-postgres.helpers';
 import { callRoute, dropBillFixture, seedBillFixture, type BillFixture } from './helpers/budgetBillFixture';
 import { callTool, dropGrnExtras, dropMaintExtras, glCount, grnArgs, grnRows, poState, refusal } from './helpers/grnHarness';
 import { dropStock, move, movementsOf, onHand, seedItemPo, seedStockItem, seedWarehouse } from './helpers/stockWorld';
+import { STOCK_COUNTS_RECEIPTS_ONLY } from '@/modules/accounting/services/items/stockQuantityNote';
 import { createGoodsReceivedTool as create } from '@/lib/mcp/tools/writeCreateGoodsReceived';
 import { cancelGoodsReceivedTool as cancel } from '@/lib/mcp/tools/writeCancelGoodsReceived';
 // eslint-disable-next-line @typescript-eslint/ban-ts-comment
@@ -58,7 +59,7 @@ describe('a receipt', () => {
     const po = await seedItemPo(pool, f, [item]);
     const dry = await callTool(pool, f, create, grnArgs(po, [[0, 5]], { dry_run: true }));
     expect(dry.isError, dry.text).toBe(false);
-    expect(dry.body.stock).toEqual({ movements: 1, warehouse_id: null });
+    expect(dry.body.stock).toEqual({ movements: 1, warehouse_id: null, note: STOCK_COUNTS_RECEIPTS_ONLY });
     expect(await movementsOf(pool, item)).toEqual([]);
     expect(await defaults(f.co)).toEqual([]);
   });
@@ -71,7 +72,7 @@ describe('a receipt', () => {
     const [main, ...others] = await defaults(f.co);
     expect(others).toEqual([]);
     expect(main).toMatchObject({ code: 'MAIN', is_default: true, location_type: 'warehouse' });
-    expect(r.stock).toEqual({ movements: 2, warehouse_id: main.id });
+    expect(r.stock).toEqual({ movements: 2, warehouse_id: main.id, note: STOCK_COUNTS_RECEIPTS_ONLY });
     const rows = await movementsOf(pool, a);
     expect(rows.map((m) => m.qty).sort()).toEqual(['2.25', '4']);
     for (const m of rows) expect(m).toMatchObject({ type: 'grn', day: '2026-06-20', warehouse_id: main.id, reference_id: r.grn_id, reverses: null, unit_cost: null, total_cost: null });
@@ -100,7 +101,7 @@ describe('a receipt', () => {
     expect((await grnRows(pool, f)).length).toBe(notes);
     expect((await poState(pool, po)).received).toEqual([0]);
     const ok = await receive(grnArgs(po, [[0, 1]], { warehouse_id: site }));
-    expect(ok.stock).toEqual({ movements: 1, warehouse_id: site });
+    expect(ok.stock).toEqual({ movements: 1, warehouse_id: site, note: STOCK_COUNTS_RECEIPTS_ONLY });
     expect((await movementsOf(pool, item)).map((m) => m.warehouse_id)).toEqual([site]);
   });
 

@@ -141,15 +141,22 @@ behaves exactly as before.
    one receives nothing: refused.
 10. Stock is never put on a deleted item, and a tracked item with stock is not deleted (`deleted_at`; the database refuses it too). An
    inactive item is not deleted: it keeps its stock and still receives goods on order, because goods that arrive must be recorded. A tracked item is not merged into an untracked one. A merge that leaves a row naming the duplicate is refused and takes back what it moved. A Sage re-import does not change whether an item is tracked.
-11. A quantity typed by hand is never replaced silently, and no opening quantity or value is ever written for the user. Over a typed
+11. A quantity entered on an item is never replaced silently, and no opening movement is ever written for the user. It is mostly the opening
+   quantity of New Item: `opening_qty` is stored and copied into `current_qty`; `PUT /api/accounting/items` can also set `current_qty`. Over such a
    quantity other than 0, tracking is not turned on, and an item tracked before migration 1070 does not get its first movement: both are
-   refused (`typed_quantity`), naming the item and the quantity. The way out is explicit, for one item a call: `update_item`
+   refused (`typed_quantity`), naming the item, the quantity on hand and, when there is one, the opening quantity. The way out is explicit, for one item a call: `update_item`
    (it may come with `inventory_tracked: true`) or `PUT /api/accounting/items`, with `clear_typed_quantity` set to the number being cleared.
    Another number than the locked row's is refused, naming the right one, so nobody clears a figure they have not seen. A batch
    (`bulk_upsert_items`, the Sage import) cannot clear. It sets 0, writes no movement and one `audit_log` row (entity `item`: the old number,
    the user, the time) in the same transaction, and is refused for an item with item movements. The user is told to write the number down,
-   because it has to be entered again as opening stock. A bare `current_qty: 0` for a tracked item is refused like any other quantity; an
+   because it has to be entered again when opening stock can be counted. Clearing sets `current_qty` alone: `opening_qty`, `opening_cost` and
+   `opening_date` stay as they are. No create sets tracking and a quantity together: `POST /api/accounting/items` takes no `inventory_tracked`,
+   `bulk_upsert_items` takes no quantity, and the database refuses such an INSERT. A bare `current_qty: 0` for a tracked item is refused like any other quantity; an
    untracked item's quantity is typed as before. A cancel is never refused for this. No screen clears it yet.
+12. A tracked quantity counts receipts only until sales take stock off. Wherever it is shown, or tracking can be switched on, the user reads
+   `STOCK_COUNTS_RECEIPTS_ONLY` (`items/stockQuantityNote.ts`, the one copy): the items list, the item, the items API (`quantity_note`), the
+   goods receipt answer and the `inventory_tracked` field of the item tools. The Item Movement report shows it for every row, because its
+   balance sums receipts. An untracked item does not show it. Drop it in the slice that takes sales off.
 
 **What the database holds and what only the service does.** The database (migration 1070) holds: one company per row, append-only rows,
 one reversal per movement with the same item, warehouse and quantity and the opposite type, no future date, no negative
@@ -164,8 +171,11 @@ has the query and the repair.
 
 **C1 slices:** (1) migration, ledger service, receipt and cancel; (2) stock documents service and MCP tools; (3) screens and reports.
 
-**Slice 2 starts with the opening-stock document.** Until it exists, a company with stock on the shelf cannot turn tracking on without
-clearing the figure it typed (rule 11), and its first counts start at 0. The cleared numbers are in the audit log. It comes before issues, transfers, adjustments and stocktakes.
+**Slice 2 starts with opening stock: first a proposal, then the document.** Until it exists, a company with stock on the shelf cannot turn
+tracking on without clearing the figure entered on the item (rule 11), and its first counts start at 0. The proposal says how the stored `opening_qty`,
+`opening_cost` and `opening_date` are offered as the starting point, for a person to confirm item by item; nothing converts them by itself.
+They may be out of date: the number that was cleared is in the audit log, and it can differ. It comes before issues, transfers,
+adjustments and stocktakes.
 
 ## Phase D — Sage migration
 

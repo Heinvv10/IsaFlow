@@ -60,8 +60,8 @@ export class PreparedStock {
   static checked(companyId: string, movements: readonly StockMovement[]): PreparedStock { return new PreparedStock(companyId, movements); }
 }
 
-/** An item as its locked row says it is; `id` is the database's spelling, `quantity` its `current_qty` as a decimal string ('0' for none). */
-export interface LockedItem { id: string; code: string; tracked: boolean; deleted: boolean; quantity: string }
+/** An item as its locked row says it is; `id` is the database's spelling, `quantity` its `current_qty` and `opening` its `opening_qty`, decimal strings ('0' for none). */
+export interface LockedItem { id: string; code: string; tracked: boolean; deleted: boolean; quantity: string; opening: string }
 
 /**
  * Lock the company's items among `itemIds` in id order. Answers position by position: the item `itemIds[i]` names, or null when it is
@@ -79,7 +79,7 @@ export async function lockStockItems(
 ): Promise<Array<LockedItem | null>> {
   if (itemIds.length === 0) return [];
   const rows = await withRowLockBudget(async () => (await sql`
-    SELECT id::text AS id, code, inventory_tracked, deleted_at IS NOT NULL AS deleted, trim_scale(COALESCE(current_qty, 0))::text AS quantity,
+    SELECT id::text AS id, code, inventory_tracked, deleted_at IS NOT NULL AS deleted, trim_scale(COALESCE(current_qty, 0))::text AS quantity, trim_scale(COALESCE(opening_qty, 0))::text AS opening,
            array_positions(${[...itemIds]}::uuid[], id) AS places FROM items
      WHERE company_id = ${companyId}::uuid AND id = ANY(${[...itemIds]}::uuid[]) AND (inventory_tracked OR NOT ${opts.trackedOnly}::boolean)
      ORDER BY id FOR NO KEY UPDATE
@@ -87,7 +87,7 @@ export async function lockStockItems(
   const locked: Array<LockedItem | null> = itemIds.map(() => null);
   for (const r of rows) {
     for (const place of r.places as number[]) {
-      locked[place - 1] = { id: String(r.id), code: String(r.code), tracked: r.inventory_tracked === true, deleted: r.deleted === true, quantity: String(r.quantity) };
+      locked[place - 1] = { id: String(r.id), code: String(r.code), tracked: r.inventory_tracked === true, deleted: r.deleted === true, quantity: String(r.quantity), opening: String(r.opening) };
     }
   }
   return locked;
@@ -184,7 +184,7 @@ async function judged(companyId: string, movements: readonly StockMovement[]): P
 }
 
 /**
- * An item tracked before migration 1070 may hold a quantity typed by hand, which its first movement would write over: refused, never
+ * An item tracked before migration 1070 may hold a quantity entered on it (its opening quantity), which its first movement would write over: refused, never
  * replaced. An item that has movements is not judged: its quantity is the ledger's. Read after the lock, in a statement of its own.
  */
 async function assertNoTypedQuantity(companyId: string, locked: ReadonlyArray<LockedItem | null>): Promise<void> {

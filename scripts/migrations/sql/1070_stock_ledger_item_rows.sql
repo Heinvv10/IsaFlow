@@ -41,7 +41,7 @@
 --                           concurrent receipt committed while the update waited.
 --   items_current_qty_is_stock (AFTER INSERT OR UPDATE OF current_qty, inventory_tracked, deleted_at, on a tracked item): current_qty is the signed
 --                           sum of the item's own rows, whoever writes it; any other value is refused. An update that leaves the value
---                           as it was passes, so an item tracked before this migration with a quantity typed in by hand can still be
+--                           as it was passes, so an item tracked before this migration with a quantity entered on it can still be
 --                           edited. Turning tracking on sets the sum when the quantity is 0 or NULL; over any other, which somebody typed,
 --                           it is refused (items_typed_quantity_kept), unless the same statement sets it to the sum.
 --                           A sum below zero is refused too (items_current_qty_not_negative), and so is deleting (deleted_at) a tracked
@@ -363,8 +363,8 @@ BEGIN
   END IF;
   IF unchanged AND OLD.inventory_tracked THEN RETURN NULL; END IF;
   IF NEW.current_qty IS NOT DISTINCT FROM on_hand THEN RETURN NULL; END IF;
-  IF unchanged AND COALESCE(NEW.current_qty, 0) <> 0 THEN -- tracking was turned on over a quantity typed by hand: never replaced silently
-    RAISE EXCEPTION 'item % has a quantity of % that was typed in by hand, with no stock movements behind it: clear it to 0 before tracking is turned on',
+  IF unchanged AND COALESCE(NEW.current_qty, 0) <> 0 THEN -- tracking was turned on over a quantity entered on the item: never replaced silently
+    RAISE EXCEPTION 'item % has a quantity of % that was entered on the item, with no stock movements behind it: clear it to 0 before tracking is turned on',
       NEW.code, trim_scale(NEW.current_qty) USING ERRCODE = '23514', CONSTRAINT = 'items_typed_quantity_kept';
   END IF;
   IF unchanged THEN -- tracking was turned on at 0 or with no quantity: from here on it is the ledger's
@@ -381,7 +381,7 @@ REVOKE ALL ON FUNCTION public.items_current_qty_is_stock() FROM PUBLIC;
 CREATE TRIGGER items_current_qty_is_stock AFTER INSERT OR UPDATE OF current_qty, inventory_tracked, deleted_at ON public.items
   FOR EACH ROW WHEN (NEW.inventory_tracked) EXECUTE FUNCTION public.items_current_qty_is_stock();
 
--- ── The first movement of an item does not write over a quantity typed by hand ───────────────────────────────────
+-- ── The first movement of an item does not write over a quantity entered on the item ───────────────────────────────────
 -- Here and not in items_current_qty_is_stock: that one sees the refresh AFTER the movement, when a typed 25 and a quantity the ledger wrote
 -- look alike. Judged once per statement, over the rows it wrote; an item that had a movement before it is the ledger's already, so a
 -- reversal is never refused. Not ENABLE ALWAYS: a data-only restore loads the items, quantities included, before their movements.
@@ -401,7 +401,7 @@ BEGIN
   IF bad.id IS NULL THEN
     RAISE EXCEPTION 'the item moved is not visible to this session, so its quantity cannot be checked' USING ERRCODE = '42501';
   END IF;
-  RAISE EXCEPTION 'item % has a quantity of % that was typed in by hand, with no stock movements behind it: clear it to 0 before stock is moved on it',
+  RAISE EXCEPTION 'item % has a quantity of % that was entered on the item, with no stock movements behind it: clear it to 0 before stock is moved on it',
     bad.code, trim_scale(bad.current_qty) USING ERRCODE = '23514', CONSTRAINT = 'stock_movements_typed_quantity_kept';
 END $$;
 REVOKE ALL ON FUNCTION public.stock_movements_typed_quantity_kept() FROM PUBLIC;

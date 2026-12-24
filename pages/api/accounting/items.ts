@@ -27,6 +27,7 @@ import {
 import { isUuidParam } from '@/lib/validation';
 import { ItemStockRefusal } from '@/modules/accounting/services/items/itemStockGuards';
 import { quantityText } from '@/modules/accounting/services/items/typedQuantity';
+import { withQuantityNote } from '@/modules/accounting/services/items/stockQuantityNote';
 import { expandBundle } from '@/modules/accounting/services/items/itemBundleService';
 
 async function handler(req: CompanyAuthedRequest, res: NextApiResponse) {
@@ -50,7 +51,7 @@ async function handler(req: CompanyAuthedRequest, res: NextApiResponse) {
     if (id) {
       const item = await getItem(companyId, String(id));
       if (!item) return apiResponse.notFound(res, 'Item', String(id));
-      return apiResponse.success(res, item);
+      return apiResponse.success(res, withQuantityNote(item));
     }
 
     const rawType = String(type || '');
@@ -63,7 +64,7 @@ async function handler(req: CompanyAuthedRequest, res: NextApiResponse) {
     };
 
     const rows = await listItems(companyId, filters);
-    return apiResponse.success(res, rows);
+    return apiResponse.success(res, rows.map(withQuantityNote));
   }
 
   /* ------------------------------------------------------------------ */
@@ -186,7 +187,7 @@ async function handler(req: CompanyAuthedRequest, res: NextApiResponse) {
     if (body.image_url !== undefined) input.image_url = String(body.image_url);
 
     try {
-      return apiResponse.success(res, await updateItem(companyId, input));
+      return apiResponse.success(res, withQuantityNote(await updateItem(companyId, input)));
     } catch (err) {
       if (err instanceof ItemStockRefusal) return apiResponse.validationError(res, { [err.field]: err.message });
       throw err;
