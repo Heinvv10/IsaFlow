@@ -122,6 +122,12 @@ async function ties(dates = DATES): Promise<number[]> {
   }
   return account;
 }
+/**
+ * The figures on DATES when the product dates the reversal today (its month is closed): `standing` before that day (its
+ * last figure repeats), `after` from it, so the suite reads the same once a listed date is in the past.
+ */
+const reversedToday = (standing: number[], after: number) =>
+  DATES.map((d, i) => (d < fmtDate(new Date()) ? standing[i] ?? standing[standing.length - 1]! : after));
 const close = (to: string) => setPeriodsEndingBy(COMPANY, to, 'closed');
 /** What the page and the report name apart as approved and not yet paid. */
 async function approvedLine(asAt = '2027-12-31') {
@@ -164,7 +170,7 @@ describe('what is owed to a supplier equals the creditors account everywhere', (
     const p = await payment('2026-02-01', 500, b, 'processed');
     await close('2026-02-28');
     await inTx(() => voidSupplierPayment(COMPANY, p, USER));
-    expect(await ties()).toEqual([1150, 650, 650, 650, 1150, 1150]);
+    expect(await ties()).toEqual(reversedToday([1150, 650], 1150));
   }, 300_000);
 
   it('a payment on account voided after its month closed, the same', async () => {
@@ -173,7 +179,7 @@ describe('what is owed to a supplier equals the creditors account everywhere', (
     const p = await payment('2026-01-31', 200, null, 'processed');
     await close('2026-02-28');
     await inTx(() => voidSupplierPayment(COMPANY, p, USER));
-    expect(await ties()).toEqual([950, 950, 950, 950, 1150, 1150]);
+    expect(await ties()).toEqual(reversedToday([950], 1150));
   }, 300_000);
 
   it.each(['against a bill', 'on its own'])('a credit note %s cancelled after its month closed counts until the reversal', async (which) => {
@@ -182,7 +188,7 @@ describe('what is owed to a supplier equals the creditors account everywhere', (
     const c = await credit('2026-01-31', 100, which === 'on its own' ? undefined : b, true);
     await close('2026-02-28');
     await inTx(() => cancelCreditNote(COMPANY, c, USER, 'entered twice'));
-    expect(await ties()).toEqual([1035, 1035, 1035, 1035, 1150, 1150]);
+    expect(await ties()).toEqual(reversedToday([1035], 1150));
   }, 300_000);
 
   it('a cancellation while the month is open is dated back: never owed, and no line is shown', async () => {
