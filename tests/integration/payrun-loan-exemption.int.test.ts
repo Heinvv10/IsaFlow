@@ -58,14 +58,15 @@ const older = async (principal: number, paid: number) => {
        principal_paid, fringe_benefit, closing_balance) VALUES ($1, 2026, 10, $2, 0, $3, 0, $4)`, [id, principal, paid, principal - paid]);
   return id;
 };
-/** Hold the company's payroll lock until `waiting` requests queue on it, then let them run. */
-async function behindCompanyLock<T>(waiting: number, start: () => Promise<T>): Promise<T> {
+/** Hold the company's payroll lock until `waiting` requests queue on it, then let them run (after `during`, if given). */
+async function behindCompanyLock<T>(waiting: number, start: () => Promise<T>, during?: () => Promise<unknown>): Promise<T> {
   const holder = await pool.connect();
   try {
     await holder.query('BEGIN');
     await holder.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', [companyKey()]);
     const pending = start();
     await vi.waitFor(async () => expect(await fx.lockWaiters(companyKey())).toBe(waiting), { timeout: 4000 });
+    await during?.();
     await holder.query('COMMIT');
     return await pending;
   } finally {
@@ -139,9 +140,15 @@ describe('the R3 000 limit on casual loans', () => {
     expect(await audit(id)).toHaveLength(1);
   });
 
-  it('marking waits for a calculation or approval of the company', async () => {
+  it('marking waits for a calculation or approval of the company, and that run must be calculated again', async () => {
+    await call(setupComponents as Route, 'POST', '/api/payroll/loans/setup-components', undefined);
     const id = await made(500, null);
-    expect((await behindCompanyLock(1, () => mark(id, 'own_studies'))).statusCode).toBe(200);
+    await fx.recalculate(state.nov);
+    // The run counts as calculated while the mark, whose transaction has already begun, is still waiting for the lock.
+    const res = await behindCompanyLock(1, () => mark(id, 'own_studies'),
+      () => pool.query('UPDATE payroll_run_headers SET calculated_at = clock_timestamp() WHERE id = $1', [state.nov]));
+    expect(res.statusCode).toBe(200);
+    expect((await fx.preview(state.nov)).body.data!.blocker).toMatchObject({ code: 'components_changed_after_calculation' });
   });
 });
 
