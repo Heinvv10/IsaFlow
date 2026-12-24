@@ -29,17 +29,18 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
     // here through the item's own PO line, that line's PO being the note's and this company's (Codex gate at 42de08b3, 1).
     // A PO line may name a catalogue ITEM instead (po_items.item_id, product_id NULL: update_purchase_order and the MCP import write
     // those): such a receipt is keyed by the item, named by its code and description (Codex gate at 4840b1a6, major). Each row's
-    // key is (kind, id): the product when the line resolves to one, else the item, so a line naming both counts under its product.
+    // key is (kind, id). A line naming both a product and an item counts under the item when that item is tracked, because the receipt
+    // put its stock there (items.current_qty), and else under the product.
     // Both are checked to be this company's. item_id filters on the key's id (a product id or an item id). The running balance is per
     // key and summed in SQL as NUMERIC (nit 1: JS floats made 0.1 + 0.2 read 0.30000000000000004). No sales rows:
     // customer_invoice_items don't link to products.
     const grnRows = await sql`
       WITH moves AS (
         SELECT g.received_date AS move_date, g.grn_number AS reference, gi.id AS line_id,
-          CASE WHEN p.id IS NOT NULL THEN 'product' ELSE 'item' END AS kind,
-          COALESCE(p.id, it.id) AS key_id,
-          CASE WHEN p.id IS NOT NULL THEN p.name ELSE it.description END AS item_name,
-          CASE WHEN p.id IS NOT NULL THEN p.code ELSE it.code END AS item_code,
+          CASE WHEN it.id IS NOT NULL THEN 'item' ELSE 'product' END AS kind,
+          COALESCE(it.id, p.id) AS key_id,
+          CASE WHEN it.id IS NOT NULL THEN it.description ELSE p.name END AS item_name,
+          CASE WHEN it.id IS NOT NULL THEN it.code ELSE p.code END AS item_code,
           gi.quantity_received AS qty_in
         FROM grn_items gi
         JOIN goods_received_notes g ON g.id = gi.grn_id AND g.company_id = ${companyId}
@@ -47,7 +48,7 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
         LEFT JOIN purchase_orders po ON po.id = pi.purchase_order_id AND po.company_id = ${companyId}
         LEFT JOIN products p ON p.id = COALESCE(gi.product_id, CASE WHEN po.id IS NOT NULL THEN pi.product_id END)
                             AND p.company_id = ${companyId}
-        LEFT JOIN items it ON p.id IS NULL AND po.id IS NOT NULL AND it.id = pi.item_id AND it.company_id = ${companyId}
+        LEFT JOIN items it ON (p.id IS NULL OR it.inventory_tracked) AND po.id IS NOT NULL AND it.id = pi.item_id AND it.company_id = ${companyId}
         WHERE g.received_date IS NOT NULL
           AND g.status <> 'cancelled'
           AND g.received_date >= ${from} AND g.received_date <= ${to}

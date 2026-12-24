@@ -9,7 +9,7 @@ Inventory / sales-analysis / cash-movement / comms reports. Complement the 25+ f
 - `GET /api/accounting/reports/cash-movement` — bank transactions by account, inflows/outflows/net/running balance for date range
 - `GET /api/accounting/reports/customer-communication` — log with `?customer_id=&from=&to=&status=&page=&limit=`; `?format=csv` streams CSV
 - `GET /api/accounting/reports/item-listing` — master list with category, pricing, stock
-- `GET /api/accounting/reports/item-movement` — goods received per product or item + running balance; no sales or adjustments, and the page says so (`STOCK_COUNTS_RECEIPTS_ONLY`)
+- `GET /api/accounting/reports/item-movement` — goods received per product or item + running balance; no sales or adjustments, and the page says so (`STOCK_COUNTS_RECEIPTS_ONLY`). A line naming both a product and an item is shown under the item when the item is tracked (its stock is there: the last balance is the quantity on hand when the range covers every receipt and each was taken while it was tracked), else under the product
 - `GET /api/accounting/reports/item-quantities` — on-hand quantities + min-stock alerts
 - `GET /api/accounting/reports/item-valuation` — qty × cost by item, totals by category
 - `GET /api/accounting/reports/sales-by-customer` — grouped summary for date range

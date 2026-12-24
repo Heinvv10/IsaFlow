@@ -27,7 +27,8 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
     const to = (req.query.to as string) || fmtDate(new Date());
     const format = req.query.format as string;
 
-    // Keyed as item-movement: the product when the line resolves to one of this company's, else its catalogue item. A line with
+    // Keyed by the product when the line resolves to one of this company's, else by its catalogue item. (item-movement keys a line naming
+    // both by the item when it is tracked, because its stock is there; this report counts what was ordered, not stock.) A line with
     // neither goes into one "unlinked" row (listed last), so the report's total is not short of what was ordered.
     const rows = await sql`
       WITH lines AS (
