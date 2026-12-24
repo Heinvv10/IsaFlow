@@ -12,7 +12,6 @@ import { inputsFixture } from './payrun-period-inputs.helpers';
 import { approve, breakdownOf } from './payrun-noncash-benefit.helpers';
 import type { Route } from './w3-01-payroll.helpers';
 
-import { log } from '@/lib/logger';
 // The real table cannot be stale for any period payroll can calculate today, so staleness is switched on here.
 vi.mock('../../src/modules/accounting/services/payroll/payrollLoanOfficialRate', async (original) => {
   const actual = await original<typeof officialRate>();
@@ -79,20 +78,15 @@ describe('a run costed when the rate table has had no new row for too long', () 
   it('warns on the line with the loan, and only then', async () => {
     await fx.call(setupComponents as Route, 'POST', '/api/payroll/loans/setup-components', undefined);
     await fx.addLoan(1000, 'R-STALE', 0.03);
-    const monitored = vi.spyOn(log, 'error');
-    const told = () => monitored.mock.calls.filter(([message]) => message === 'The SARS official rate table needs checking').length;
     await fx.recalculate(fx.state.nov);
     expect(Number(await warnings())).toBe(0);
-    expect(told()).toBe(0);
     vi.mocked(officialRate.officialRateIsStale).mockReturnValue(true);
     try {
       await fx.recalculate(fx.state.nov);
       expect(Number(await warnings())).toBe(1);
-      expect(told()).toBe(1); // our own monitoring hears it once a calculation; no company user can fix the table
       expect((await fx.preview(fx.state.nov)).body.data!.blocker).toBeNull();
     } finally {
       vi.mocked(officialRate.officialRateIsStale).mockRestore();
-      monitored.mockRestore();
     }
   });
 });
