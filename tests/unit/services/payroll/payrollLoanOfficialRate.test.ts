@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import fs from 'fs';
 import path from 'path';
-import { officialRateFor, officialRateIsStale } from '@/modules/accounting/services/payroll/payrollLoanOfficialRate';
+import { officialRateFor, officialRateIsStale, STALE_OFFICIAL_RATE_WARNING } from '@/modules/accounting/services/payroll/payrollLoanOfficialRate';
 
 afterEach(() => { vi.unstubAllEnvs(); });
 
@@ -29,6 +29,16 @@ describe('a table nobody has added a row to', () => {
   // The newest row is from 1 October 2026.
   it.each([[2026, 10, false], [2027, 1, false], [2027, 2, true], [2028, 1, true]])('%i-%i stale: %s', (year, month, stale) => {
     expect(officialRateIsStale(year, month)).toBe(stale);
+  });
+});
+
+// A rate can rightly stay the same for longer, so the notice names the date and asks for a check; it never says the rate is wrong.
+describe('the notice about an old rate', () => {
+  it('says which date the last rate is from, asks for a check and blocks nothing', () => {
+    expect(STALE_OFFICIAL_RATE_WARNING).toEqual({
+      code: 'LOAN_OFFICIAL_RATE_STALE', severity: 'warning',
+      message: 'The last SARS rate in IsaFlow is from 01 Oct 2026. Check whether SARS has published a new one.',
+    });
   });
 });
 

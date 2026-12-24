@@ -1,3 +1,5 @@
+import { formatDisplayDate } from '@/utils/dateFormat';
+
 /**
  * The SARS "official rate of interest" (Seventh Schedule para 1) by the month it took effect, used for the
  * low-interest loan benefit. The rule: the repo rate plus 1%, from the first day of the month after the repo rate
@@ -52,6 +54,6 @@ export function officialRateIsStale(periodYear: number, periodMonth: number): bo
 export const STALE_OFFICIAL_RATE_WARNING = {
   code: 'LOAN_OFFICIAL_RATE_STALE',
   severity: 'warning' as const,
-  message: 'The official interest rate used for the loan benefit has had no update for more than three months. '
-    + 'Check the SARS rate for this period before approving.',
+  message: `The last SARS rate in IsaFlow is from ${formatDisplayDate(`${OFFICIAL_RATES.at(-1)![0]}-01`)}. `
+    + 'Check whether SARS has published a new one.',
 };

@@ -164,6 +164,8 @@ export async function calculatePayrollRun(
   const withheldResults = withheldLineResults(withheld);
   const fringeWarnings = fringeNotRecordedResults(loansByEmployee, loanComponents);
 
+  // The rate table is ours to keep, not the company's: an old one reaches our own monitoring too.
+  if (loansByEmployee.size > 0 && officialRateIsStale(period.year, period.month)) log.error('The SARS official rate table needs checking', { period }, 'payroll');
   for (const item of prepared) {
     const { employee, severanceOnly: onlySeverance, components, terminationWarnings, regularPayDirective } = item;
     const loanApplications: ApplyLoanResult[] = onlySeverance ? [] : loansByEmployee.get(employee.id) ?? [];
