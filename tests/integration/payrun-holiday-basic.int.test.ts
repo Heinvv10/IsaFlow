@@ -97,6 +97,8 @@ describe('the basic salary of a public holiday', () => {
   });
 
   it('a year 0000 date is refused, not a fault', async () => {
-    expect((await capture('0000-01-01')).statusCode).toBe(400);
+    // A removal reads the date from the database before any rule on the date.
+    const res = await put(dec, { employeeId: state.employee, holiday: { date: '0000-01-01', hoursWorked: null, ordinaryDay: true, expected: null } });
+    expect(res.statusCode, JSON.stringify(res.body)).toBe(400);
   });
 });
