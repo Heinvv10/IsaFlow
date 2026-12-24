@@ -20,7 +20,8 @@ import { Select } from '@/components/ui/Select';
 import { PayrollRunLinesTable, type OnExplain, type RunLineAmounts } from '@/components/payroll/PayrollRunLinesTable';
 import { RunUnitCell } from '@/components/payroll/RunUnitCell';
 import { RunHolidayPanel } from '@/components/payroll/RunHolidayPanel';
-import { cellKey, hoursKey, unitsKey, type RowSave, type RunInputComponent, type RunInputs } from '@/components/payroll/useRunInputs';
+import { RunOvertimeSplitCell } from '@/components/payroll/RunOvertimeSplitCell';
+import { cellKey, hoursKey, unitsKey, type RowSave, type RunInputComponent, type RunInputs, type SplitEntry } from '@/components/payroll/useRunInputs';
 import { formatCurrency } from '@/utils/formatters';
 
 interface Props {
@@ -31,7 +32,7 @@ interface Props {
   resets: Record<string, number>;
   commit: (employeeId: string, componentId: string, cents: number) => void;
   commitHours: (employeeId: string, hundredths: number | null) => void;
-  commitUnits: (employeeId: string, kind: 'overtime' | 'travel', multiplier: number | null, hundredths: number | null, rateCents: number | null) => void;
+  commitUnits: (employeeId: string, kind: 'overtime' | 'travel', multiplier: number | null, hundredths: number | null, rateCents: number | null, split?: SplitEntry[]) => void;
   /** A salaried employee's work on a public holiday (RunHolidayPanel). */
   commitHoliday: (employeeId: string, date: string, hoursWorked: number | null, ordinaryDay: boolean) => void;
   refuse: (employeeId: string, componentId: string) => void;
@@ -158,7 +159,16 @@ export function PayRunReviewGrid({ runId, lines, inputs, saves, resets, commit, 
       return <Link href={`/payroll/employees/${l.employeeId}`} className="text-xs text-teal-700 dark:text-teal-300 underline">Edit on the employee page</Link>;
     }
     const held = runUnits.rows.find((r) => r.employeeId === l.employeeId && r.kind === kind && r.multiplier === m);
-    const hourlyRate = runUnits.rates.find((r) => r.employeeId === l.employeeId)?.hourlyRate ?? null;
+    const priced = runUnits.rates.find((r) => r.employeeId === l.employeeId);
+    const hourlyRate = priced?.hourlyRate ?? null;
+    const stretches = kind === 'overtime' ? priced?.stretches : undefined;
+    if (stretches) {
+      return (
+        <RunOvertimeSplitCell key={`split${m}`} id={`run-${runId}-${kind}-${row}`} employeeName={l.employeeName} multiplier={multiplier} stretches={stretches}
+          stored={held?.split ?? null} quantity={held?.quantity ?? null} amount={held?.amount ?? null} resetKey={resets[unitsKey(l.employeeId, kind, m)] ?? 0}
+          onCommit={(total, split) => commitUnits(l.employeeId, kind, m, total, null, split)} onRefuse={() => refuse(l.employeeId, `${kind}${m ?? ''}`)} />
+      );
+    }
     // No rate and nothing stored: one line, as the hours cell's "Set the hourly rate first". A disabled input and its
     // wrapped helper made every salaried row taller and pushed the last rows' Saved status below the fold (z6).
     if (kind === 'overtime' && hourlyRate == null && !held) {

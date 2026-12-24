@@ -1,0 +1,66 @@
+/**
+ * What an employee's overtime of one pay period is priced on. One rate, as long as their basic is the same on every day of the
+ * period they were employed; where the basic starts, ends or changes in it, the hours are entered for each stretch and each is
+ * priced at that stretch's rate (the split, stored on the row: migration 1086). Pure apart from reading the basic.
+ */
+import { fmtDate } from '@/lib/fmtDate';
+import { notInForce, periodBasicOf } from './payrollBasicSalary';
+import { overtimeAmountCents, overtimeHourlyRate } from './payrollRunInputUnits';
+import { monthBounds, type RunPeriod } from './payrollRunPeriodInputsRead';
+import type { PayrollEmployee } from './payrollTypes';
+
+/** One stretch of the period: `basic` (rands) null when the salary is not in force, so nothing worked in it can be priced. */
+export interface OvertimeStretch { from: string; to: string; basic: number | null; hourlyRate: number | null }
+export type OvertimeBasis =
+  | { split: false; rate: number | null; problem: string | null }
+  | { split: true; stretches: OvertimeStretch[] };
+
+/** What the row keeps of each priced stretch. */
+export interface SplitHours { from: string; to: string; basic: number; hours: number }
+
+export const SET_RATE_FIRST = 'Set the employee\'s hourly rate, or their hours a week and one earning named "Basic Salary" '
+  + '(when there are several 3601 earnings, name one "Basic Salary"), before entering overtime.';
+
+const one = (rate: number | null, problem: string | null = null): OvertimeBasis => ({ split: false, rate, problem });
+
+export async function overtimeBasisOf(companyId: string, employee: PayrollEmployee, period: RunPeriod): Promise<OvertimeBasis> {
+  if (employee.payBasis !== 'monthly') return one(overtimeHourlyRate(employee, 0));
+  const basic = await periodBasicOf(companyId, employee.id, period);
+  if ('problem' in basic) return one(null, basic.problem);
+  if (!employee.hoursPerWeek) return one(null);
+  // Days they were not employed cannot have been worked, so they cut nothing.
+  const { from, to } = monthBounds(period);
+  const start = employee.startDate && fmtDate(employee.startDate) > from ? fmtDate(employee.startDate) : from;
+  const end = employee.endDate && fmtDate(employee.endDate) < to ? fmtDate(employee.endDate) : to;
+  const stretches = basic.stretches.filter((s) => s.from <= end && s.to >= start).map((s): OvertimeStretch => ({
+    from: s.from > start ? s.from : start, to: s.to < end ? s.to : end, basic: s.cents == null ? null : s.cents / 100,
+    hourlyRate: s.cents == null ? null : overtimeHourlyRate(employee, s.cents / 100),
+  }));
+  if (stretches.every((s) => s.hourlyRate == null)) {
+    const none = stretches.find((s) => s.basic == null);
+    return one(null, none ? notInForce(basic.name, none.from) : null);
+  }
+  return stretches.length === 1 ? one(stretches[0]!.hourlyRate) : { split: true, stretches };
+}
+
+export const pricedStretches = (stretches: OvertimeStretch[]) =>
+  stretches.filter((s): s is OvertimeStretch & { basic: number; hourlyRate: number } => s.basic != null && s.hourlyRate != null);
+
+const hundredths = (n: number) => Math.round(n * 100);
+
+/** Whether these are the stretches of today's salary: the same days at the same basic, none missing and none extra. */
+export function splitFits(basis: OvertimeBasis, split: ReadonlyArray<Pick<SplitHours, 'from' | 'to' | 'basic'>>): boolean {
+  if (!basis.split) return false;
+  const priced = pricedStretches(basis.stretches);
+  return priced.length === split.length && priced.every((s, i) => {
+    const held = split[i]!;
+    return held.from === s.from && held.to === s.to && hundredths(held.basic) === hundredths(s.basic);
+  });
+}
+
+export const splitHundredths = (split: ReadonlyArray<Pick<SplitHours, 'hours'>>) => split.reduce((t, s) => t + hundredths(s.hours), 0);
+
+/** Cents for a split that fits: each stretch at its own rate, to the cent. */
+export function splitAmountCents(stretches: OvertimeStretch[], split: ReadonlyArray<Pick<SplitHours, 'hours'>>, multiplier: number): number {
+  return pricedStretches(stretches).reduce((t, s, i) => t + overtimeAmountCents(split[i]!.hours, s.hourlyRate, multiplier), 0);
+}

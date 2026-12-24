@@ -130,13 +130,27 @@ const numOrNull = (v: unknown): v is number | null => v === null || (typeof v ==
 function parseUnits(v: unknown): UnitEntry | string {
   if (typeof v !== 'object' || v === null || Array.isArray(v)) return 'units must be an object';
   const u = v as Record<string, unknown>;
-  const extra = Object.keys(u).filter((k) => !['kind', 'multiplier', 'quantity', 'ratePerKm', 'expectedQuantity'].includes(k));
+  const extra = Object.keys(u).filter((k) => !['kind', 'multiplier', 'quantity', 'ratePerKm', 'expectedQuantity', 'split'].includes(k));
   if (extra.length > 0) return `Unknown units field: ${extra.join(', ')}`;
   if (u.kind !== 'overtime' && u.kind !== 'travel') return "units.kind must be 'overtime' or 'travel'";
   if (!numOrNull(u.multiplier) || !numOrNull(u.quantity) || !numOrNull(u.expectedQuantity) || !numOrNull(u.ratePerKm ?? null)) {
     return 'units.multiplier, quantity, ratePerKm and expectedQuantity must be numbers or null';
   }
-  return { kind: u.kind, multiplier: u.multiplier, quantity: u.quantity, ratePerKm: (u.ratePerKm ?? null) as number | null, expectedQuantity: u.expectedQuantity };
+  if (u.split !== undefined && !isSplit(u.split)) return 'units.split must list from, to, basic, hours and expectedHours for each part';
+  return {
+    kind: u.kind, multiplier: u.multiplier, quantity: u.quantity, ratePerKm: (u.ratePerKm ?? null) as number | null, expectedQuantity: u.expectedQuantity,
+    ...(u.split === undefined ? {} : { split: u.split }),
+  };
+}
+
+const isDay = (v: unknown) => typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v);
+
+/** At most a part a day of a month. */
+function isSplit(v: unknown): v is NonNullable<UnitEntry['split']> {
+  return Array.isArray(v) && v.length > 0 && v.length <= 31 && v.every((p) => typeof p === 'object' && p !== null
+    && Object.keys(p).sort().join() === 'basic,expectedHours,from,hours,to'
+    && isDay(p.from) && isDay(p.to) && typeof p.basic === 'number' && Number.isFinite(p.basic)
+    && typeof p.hours === 'number' && Number.isFinite(p.hours) && numOrNull(p.expectedHours));
 }
 
 export default withAuth(withErrorHandler(withPayrollModule(withCsrf(withPayrollDetailAccess(handler)))));

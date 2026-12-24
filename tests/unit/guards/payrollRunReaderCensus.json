@@ -497,9 +497,15 @@
    {"line":95,"text":"SELECT period_year, period_month, pay_frequency, run_kind FROM payroll_run_headers WHERE id = ${runId}::uuid AND company_id = ${companyId}::uuid","class":"S","owner":"FQb1","why":"by run id"},
    {"line":106,"text":"JOIN payroll_run_headers h ON h.id = l.run_id","class":"S","owner":"FQb1","why":"by run id"}
   ],
+  "src/modules/accounting/services/payroll/payrollBasicSalary.ts": [
+   {"line":30,"text":"FROM payroll_employee_components pec","class":"S","owner":"FQc","why":"one employee's recurring earnings in force at any time in the run's own dates (monthBounds), company-joined: which 3601 is the basic, and where it starts, ends or changes"}
+  ],
+  "src/modules/accounting/services/payroll/payrollRunOvertimeGate.ts": [
+   {"line":58,"text":"FROM payroll_run_headers WHERE id = ${runId}::uuid AND company_id = ${companyId}::uuid","class":"S","owner":"FQc","why":"one run by id, company-scoped: its own dates, for the overtime check at approval"},
+   {"line":63,"text":"JOIN payroll_run_headers h ON h.id = l.run_id","class":"S","owner":"FQc","why":"the employees on one run's lines, by run id, company-scoped"}
+  ],
   "src/modules/accounting/services/payroll/payrollRunHolidayRead.ts": [
-   {"line":57,"text":"JOIN payroll_employee_components pec ON pec.employee_id = e.id","class":"S","owner":"FQc","why":"holiday rows by their holiday date and employee, company-joined; the run-dates key only says whether a row is this run's"},
-   {"line":78,"text":"FROM payroll_employee_components pec","class":"S","owner":"FQc","why":"one employee's recurring earnings in force at any time in the run's own dates (monthBounds), company-joined: which 3601 is the basic"}
+   {"line":57,"text":"JOIN payroll_employee_components pec ON pec.employee_id = e.id","class":"S","owner":"FQc","why":"holiday rows by their holiday date and employee, company-joined; the run-dates key only says whether a row is this run's"}
   ],
   "src/modules/accounting/services/payroll/payrollRunHolidayInput.ts": [
    {"line":56,"text":"if (found.length > 0) await tx`SELECT id FROM payroll_employee_components WHERE id = ANY(${found.map((r) => String(r.id))}::uuid[]) FOR UPDATE`;","class":"S","owner":"FQb1","why":"row lock by id"}

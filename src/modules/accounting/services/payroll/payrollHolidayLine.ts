@@ -11,6 +11,8 @@ import type { EmployeeComponent, ValidationResult } from './payrollTypes';
 export const HOLIDAY_ABOVE_BCEA_THRESHOLD = 'HOLIDAY_ABOVE_BCEA_THRESHOLD';
 export const DOUBLE_TIME_IN_HOLIDAY_PERIOD = 'DOUBLE_TIME_IN_HOLIDAY_PERIOD';
 export const HOLIDAY_TERMS_CHANGED = 'HOLIDAY_TERMS_CHANGED';
+/** The blocking error of payrollRunOvertimeGate. */
+export const OVERTIME_SPLIT_NEEDED = 'OVERTIME_SPLIT_NEEDED';
 export const HOLIDAY_ON_SUNDAY = 'HOLIDAY_ON_SUNDAY';
 
 export function labelHolidayRows(components: EmployeeComponent[]): EmployeeComponent[] {

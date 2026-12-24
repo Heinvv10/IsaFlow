@@ -50,10 +50,13 @@
  *    and a percent-of-RFI row are already the period's amount (G02 p. 5-6: accrued at the intervals cash pay is) (W22, wave 7 FW1).
  * 24: a salaried employee's work on a public holiday is its own row (migration 1082): the hours owed on top of the salary at
  *    1x (BCEA s18(2)(b), s18(3)); ETI and the payslip count only the hours worked beyond the day; a line warns when 2x hours
- *    sit in a period with a public holiday (DOUBLE_TIME_IN_HOLIDAY_PERIOD). Numbers rise in MERGE order (the recalculation check
+ *    sit in a period with a public holiday (DOUBLE_TIME_IN_HOLIDAY_PERIOD).
+ * 25: a salaried employee's overtime is priced on the basic salary of the days worked, never on another 3601 earning: where the
+ *    basic starts, ends or changes in the period the hours are entered by stretch (migration 1086), and a total without a
+ *    split, or a split that no longer fits, is a blocking error (OVERTIME_SPLIT_NEEDED). Numbers rise in MERGE order (the recalculation check
  *    is >=): a payroll change takes master's number + 1 at its last merge of master.
  */
-export const PAYROLL_CALCULATION_VERSION = 24;
+export const PAYROLL_CALCULATION_VERSION = 25;
 
 /** The version whose lines first carry the breakdown's onceOff marker (the 20 entry above); older lines do not. */
 export const ONCE_OFF_MARKER_VERSION = 20;

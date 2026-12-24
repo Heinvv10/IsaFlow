@@ -6,11 +6,10 @@
 import { sql } from '@/lib/neon';
 import type { DbRow, TxSql } from '@/lib/neon';
 import { fmtDate } from '@/lib/fmtDate';
-import { formatDisplayDate } from '@/utils/dateFormat';
+import { notInForce, periodBasicOf, type PeriodBasic } from './payrollBasicSalary';
 import { getEmployeeComponents } from './payrollComponentService';
 import { publicHolidaysBetween, type HolidayWork } from './payrollHolidayPay';
 import { bceaThresholdAt, exactHourlyRate, PERIODS_A_YEAR, regularAnnualEarnings } from './payrollRunInputUnits';
-import { hoursComponentOf } from './payrollRunHoursRead';
 import { monthBounds, type RunPeriod } from './payrollRunPeriodInputsRead';
 import { payrollRunReadDate } from './payrollRunReadDate';
 import type { PayrollEmployee } from './payrollTypes';
@@ -66,31 +65,18 @@ export async function holidayRows(db: TxSql, companyId: string, period: RunPerio
 
 export type HolidayRate = { rate: number } | { problem: string };
 
-/**
- * The ordinary hourly rate of a salary on one day: the basic in force that day over the period's hours, unrounded. WHICH
- * earning is the basic is judged over every recurring one in force at any time in the run's period, so another 3601 earning
- * (a shift allowance) never stands in for a salary that has ended or not yet started. `problem` says why none can be told.
- */
-export async function holidayRateOn(companyId: string, employee: PayrollEmployee, period: RunPeriod, date: string): Promise<HolidayRate> {
-  const { from, to } = monthBounds(period);
-  const inPeriod = (await sql`
-    SELECT DISTINCT pc.id, pc.name, pc.sars_source_code AS "sarsSourceCode", pc.component_type AS "componentType"
-      FROM payroll_employee_components pec
-      JOIN payroll_components pc ON pc.id = pec.component_id AND pc.is_active = TRUE
-      JOIN payroll_employees e ON e.id = pec.employee_id AND e.company_id = ${companyId}::uuid
-     WHERE pec.employee_id = ${employee.id}::uuid AND pec.is_recurring IS NOT FALSE AND pec.effective_from <= ${to}::date
-       AND (pec.effective_to IS NULL OR (pec.effective_to >= ${from}::date AND pec.effective_to >= pec.effective_from))
-  `) as Array<{ id: string; name: string; sarsSourceCode: string; componentType: string }>;
-  if (inPeriod.length === 0) return { problem: 'the employee has no Basic Salary (3601) in this pay period.' };
-  const found = hoursComponentOf(inPeriod);
-  if (!('component' in found)) return { problem: 'name exactly one of this employee\'s 3601 earnings of this period "Basic Salary".' };
-  const held = (await getEmployeeComponents(employee.id, companyId, date, date))
-    .filter((c) => c.isRecurring !== false && c.component.id === found.component.id);
-  if (held.length === 0) {
-    return { problem: `${found.component.name} is not in force on ${formatDisplayDate(date)}; enter the salary as Basic Salary, or correct its dates.` };
-  }
-  const rate = exactHourlyRate(employee, held.reduce((t, c) => t + c.amount, 0));
+/** The ordinary hourly rate of a salary on one day of the period (payrollBasicSalary), unrounded. */
+function holidayRateFrom(employee: PayrollEmployee, basic: PeriodBasic, date: string): HolidayRate {
+  if ('problem' in basic) return basic;
+  const held = basic.stretches.find((s) => s.from <= date && date <= s.to);
+  if (!held || held.cents == null) return { problem: notInForce(basic.name, date) };
+  const rate = exactHourlyRate(employee, held.cents / 100);
   return rate == null ? { problem: 'set the employee\'s hours a week and a Basic Salary amount on the employee page.' } : { rate };
+}
+
+/** `problem` says why no rate can be told for that day. */
+export async function holidayRateOn(companyId: string, employee: PayrollEmployee, period: RunPeriod, date: string): Promise<HolidayRate> {
+  return holidayRateFrom(employee, await periodBasicOf(companyId, employee.id, period), date);
 }
 
 export async function readRunHoliday(
@@ -106,8 +92,9 @@ export async function readRunHoliday(
   for (const e of salaried) {
     const recurring = (await getEmployeeComponents(e.id, companyId, payrollRunReadDate(period), period.start)).filter((c) => c.isRecurring !== false);
     const hourlyRates: Record<string, number | null> = {};
+    const basic = await periodBasicOf(companyId, e.id, period);
     for (const date of dates) {
-      const priced = await holidayRateOn(companyId, e, period, date);
+      const priced = holidayRateFrom(e, basic, date);
       hourlyRates[date] = 'rate' in priced ? priced.rate : null;
     }
     out.push({
