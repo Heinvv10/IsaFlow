@@ -121,7 +121,9 @@ export const PERIODS_A_YEAR: Record<string, number> = { monthly: 12, fortnightly
 // remuneration. SARS codes (999m_sars_source_codes, local and foreign twin): travel and reimbursive travel, subsistence,
 // overtime. An allowance captured under another code (3713, 3714) is counted: nothing says what it is for.
 const NOT_EARNINGS_CODES = new Set(['3701', '3751', '3702', '3752', '3703', '3753', '3722', '3772',
-  '3704', '3754', '3705', '3755', '3715', '3765', '3716', '3766', '3607', '3657']);
+  '3704', '3754', '3705', '3755', '3715', '3765', '3716', '3766', '3607', '3657',
+  // The employer's medical and retirement fund contributions: GN "earnings" leaves them out.
+  '3810', '3860', '3817', '3867', '3825', '3875', '3828', '3878']);
 
 /**
  * A year of the line's regular earnings, for the s6(3) threshold: periodic earnings, leaving out overtime, holiday work,

@@ -53,9 +53,9 @@ export async function holidayRows(db: TxSql, companyId: string, period: RunPerio
            (pec.effective_to IS NULL OR pec.effective_to >= pec.effective_from) AS live,
            (pec.effective_from >= ${key.from}::date AND pec.effective_from <= ${key.to}::date) AS in_run,
            (pec.effective_from = ${key.from}::date AND pec.effective_to = ${key.to}::date AND pec.is_recurring = FALSE) AS on_key
-      FROM payroll_employee_components pec
-      JOIN payroll_employees e ON e.id = pec.employee_id AND e.company_id = ${companyId}::uuid
-     WHERE (${employeeIds}::uuid[] IS NULL OR pec.employee_id = ANY(${employeeIds}::uuid[])) AND pec.superseded_at IS NULL
+      FROM payroll_employees e
+      JOIN payroll_employee_components pec ON pec.employee_id = e.id
+     WHERE e.company_id = ${companyId}::uuid AND (${employeeIds}::uuid[] IS NULL OR pec.employee_id = ANY(${employeeIds}::uuid[])) AND pec.superseded_at IS NULL
        AND (pec.holiday_date = ${date}::date OR (${date}::date IS NULL AND pec.holiday_date IS NOT NULL
          AND pec.effective_from >= ${key.from}::date AND pec.effective_from <= ${key.to}::date
          AND (pec.effective_to IS NULL OR pec.effective_to >= pec.effective_from)))
@@ -64,8 +64,10 @@ export async function holidayRows(db: TxSql, companyId: string, period: RunPerio
 }
 
 /** The ordinary hourly rate of a salary on one day: the basic in force that day over the period's hours, unrounded. */
-export async function holidayRateOn(companyId: string, employee: PayrollEmployee, period: RunPeriod, date: string): Promise<number | null> {
-  return exactHourlyRate(employee, await monthlyBasicOf(companyId, employee, period, date));
+export async function holidayRateOn(
+  companyId: string, employee: PayrollEmployee, period: RunPeriod, date: string, runRecurring?: Parameters<typeof monthlyBasicOf>[4],
+): Promise<number | null> {
+  return exactHourlyRate(employee, await monthlyBasicOf(companyId, employee, period, date, runRecurring));
 }
 
 export async function readRunHoliday(
@@ -81,7 +83,7 @@ export async function readRunHoliday(
   for (const e of salaried) {
     const recurring = (await getEmployeeComponents(e.id, companyId, payrollRunReadDate(period), period.start)).filter((c) => c.isRecurring !== false);
     const hourlyRates: Record<string, number | null> = {};
-    for (const date of dates) hourlyRates[date] = await holidayRateOn(companyId, e, period, date);
+    for (const date of dates) hourlyRates[date] = await holidayRateOn(companyId, e, period, date, recurring);
     out.push({
       employeeId: e.id,
       hourlyRates,

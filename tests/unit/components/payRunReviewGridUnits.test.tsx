@@ -28,6 +28,19 @@ const units = (rows: Array<Record<string, unknown>> = [], more: Record<string, u
 beforeEach(() => { fetchMock.mockReset(); vi.stubGlobal('fetch', fetchMock); });
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 
+describe('public holiday work on a run with no lines', () => {
+  it.each([['rows', 1], ['none', 0]])('lists the rows to remove (%s)', async (_case, n) => {
+    const empty = runBody({ lines: [] });
+    const row = { employeeId: 'gone', employeeName: 'Thandi Nkosi', date: '2026-12-25', hoursWorked: 8, dayHours: 8, ordinaryDay: true, hoursOnTop: 8, amount: 923.08 };
+    serve(() => { throw new Error('nothing is saved'); }, { run: empty, inputs: { holiday: { offered: true, componentId: 'c-ot', dates: ['2026-12-25'], employees: [], rows: n ? [row] : [] } } });
+    render(<PayrollRunDetailPage />);
+    await screen.findByText(/nobody is on this run/);
+    const button = () => screen.queryByRole('button', { name: 'Remove public holiday work, Thandi Nkosi, 25 Dec 2026' });
+    if (n) await waitFor(() => expect(button()).toBeTruthy());
+    else expect(button()).toBeNull();
+  });
+});
+
 describe('public holiday work on a final run', () => {
   const final = (over: Record<string, unknown>) => runBody({ lines: [line('1', 'Riaan Smit')], periodMonth: 12, periodYear: 2026, ...over });
   const note = /This run is final\. Public holiday work found now goes on a correction/;

@@ -1,41 +1,131 @@
 /**
- * What refuses the approval of a run over public holiday work (payrollHolidayLine.HOLIDAY_TERMS_CHANGED). Two looks: the
- * stored line's error, and, on a monthly run, its live rows as they stand now, which also finds a row whose employee
- * is no longer on the run at all (there is no line to carry an error, and the row would be dropped unseen) and terms that
- * changed after the calculation.
+ * The ONE check on public holiday work, for the calculation and the approval alike: each live holiday row against what
+ * today's data gives (how the employee is paid and employed, the earning's flags, the length of the day, the rate on the
+ * holiday's own date). The calculation puts what it finds on the line as a blocking error (holidayResults); the approval
+ * refuses on it, and also unless the stored lines hold exactly the live rows' amounts (holidayRefusal). Nothing changed
+ * since capture is judged by a rule of its own.
  */
 import { sql } from '@/lib/neon';
 import type { DbRow } from '@/lib/neon';
+import { fmtDate } from '@/lib/fmtDate';
+import { formatMoney } from '@/lib/money/formatMoney';
+import { formatDisplayDate } from '@/utils/dateFormat';
+import { getPayrollEmployee } from './payrollEmployeeService';
 import { HOLIDAY_TERMS_CHANGED } from './payrollHolidayLine';
+import { salariedHolidayPay } from './payrollHolidayPay';
 import type { PayrollJournalNote } from './payrollJournalBuilder';
+import { holidayRateOn } from './payrollRunHolidayRead';
+import { monthBounds, type RunPeriod } from './payrollRunPeriodInputsRead';
+import type { PayrollEmployee, ValidationResult } from './payrollTypes';
+
+export interface HolidayRowCheck {
+  employeeId: string;
+  employeeNumber: string;
+  date: string;
+  cents: number;
+  /** Why the row cannot be paid as stored; null when today's data gives exactly its amount. */
+  message: string | null;
+}
+
+async function problemOf(companyId: string, period: RunPeriod, employee: PayrollEmployee, row: DbRow): Promise<string | null> {
+  const date = fmtDate(row.holiday_date as Date | string);
+  const flags = [['Taxable', row.is_taxable], ['UIF', row.is_uif_applicable], ['SDL', row.is_sdl_applicable]];
+  const off = flags.filter(([, on]) => on !== true).map(([name]) => name);
+  const why = [
+    employee.payBasis !== 'monthly' && 'they are no longer on a fixed salary',
+    (employee.payFrequency ?? 'monthly') !== 'monthly' && 'they are no longer paid monthly',
+    (date < fmtDate(employee.startDate) || (employee.endDate != null && date > fmtDate(employee.endDate))) && 'they were not employed on that day',
+    row.is_active !== true && `switch the earning "${String(row.name)}" (code 3607) on again`,
+    off.length > 0 && `switch on ${off.join(', ')} on the earning "${String(row.name)}" (code 3607) again`,
+  ].filter(Boolean);
+  const day = `Public holiday work on ${formatDisplayDate(date)}`;
+  if (why.length > 0) {
+    return `${day} no longer fits: ${why.join('; ')}. Remove it under Public holiday work on the pay run, or correct what changed, then recalculate.`;
+  }
+  const dayHours = Number(employee.hoursPerDay ?? 0);
+  const rate = await holidayRateOn(companyId, employee, period, date);
+  if (rate == null || !(dayHours > 0)) {
+    return `${day} cannot be priced now: set the employee's hours a day and a week and one earning named "Basic Salary" in force on that date, then recalculate.`;
+  }
+  const now = salariedHolidayPay({ hoursWorked: Number(row.holiday_hours_worked), dayHours, ordinaryDay: row.holiday_ordinary_day === true }, rate).amountCents;
+  const held = Math.round(Number(row.amount) * 100);
+  if (now === held && dayHours === Number(row.holiday_day_hours)) return null;
+  return `${day} was captured at ${formatMoney(held / 100)} and today's figures give ${formatMoney(now / 100)}: capture the holiday again `
+    + '(remove it under Public holiday work on the pay run, then record it), then recalculate.';
+}
+
+/**
+ * The live holiday rows to judge: every one dated in the period's month on a monthly run (where they are captured, whether or
+ * not its employee is still on the run), and any other row a line reads (`readRowIds`).
+ */
+export async function holidayRowChecks(companyId: string, period: RunPeriod, monthly: boolean, readRowIds: string[]): Promise<HolidayRowCheck[]> {
+  const { from, to } = monthBounds(period);
+  const rows = (await sql`
+    SELECT pec.employee_id, pec.amount, pec.holiday_date, pec.holiday_hours_worked, pec.holiday_day_hours, pec.holiday_ordinary_day,
+           e.employee_number, pc.name, pc.is_active, pc.is_taxable, pc.is_uif_applicable, pc.is_sdl_applicable
+      FROM payroll_employees e
+      JOIN payroll_employee_components pec ON pec.employee_id = e.id AND pec.superseded_at IS NULL AND pec.holiday_date IS NOT NULL
+       AND (pec.effective_to IS NULL OR pec.effective_to >= pec.effective_from) -- live
+      JOIN payroll_components pc ON pc.id = pec.component_id AND pc.company_id = e.company_id
+     WHERE e.company_id = ${companyId}::uuid
+       AND (pec.id = ANY(${readRowIds}::uuid[]) OR (${monthly}::boolean AND pec.effective_from >= ${from}::date AND pec.effective_from <= ${to}::date))
+     ORDER BY e.employee_number, pec.holiday_date
+  `) as DbRow[];
+  const out: HolidayRowCheck[] = [];
+  // One after another: under withAuth these share the request's one connection.
+  for (const row of rows) {
+    const employeeId = String(row.employee_id);
+    const employee = (await getPayrollEmployee(employeeId, companyId))!;
+    out.push({
+      employeeId, employeeNumber: String(row.employee_number), date: fmtDate(row.holiday_date as Date | string),
+      cents: Math.round(Number(row.amount) * 100), message: await problemOf(companyId, period, employee, row),
+    });
+  }
+  return out;
+}
+
+/** One employee's blocking line errors. Never paid silently, never dropped silently: the line cannot be approved. */
+export function holidayResults(checks: HolidayRowCheck[], employeeId: string): ValidationResult[] {
+  return checks.flatMap((c): ValidationResult[] => (c.employeeId === employeeId && c.message
+    ? [{ code: HOLIDAY_TERMS_CHANGED, severity: 'error', message: c.message }] : []));
+}
 
 export async function holidayRefusal(companyId: string, runId: string): Promise<PayrollJournalNote | null> {
-  const held = (await sql`
-    SELECT e.employee_number
-    FROM payroll_run_lines l
-    JOIN payroll_run_headers h ON h.id = l.run_id
-    JOIN payroll_employees e ON e.id = l.employee_id AND e.company_id = h.company_id
-    WHERE h.id = ${runId}::uuid AND h.company_id = ${companyId}::uuid
-      AND jsonb_path_exists(l.validation_results, ${`$[*] ? (@.code == "${HOLIDAY_TERMS_CHANGED}")`}::jsonpath)
-    UNION
-    SELECT e.employee_number
-    FROM payroll_run_headers h
-    JOIN payroll_employees e ON e.company_id = h.company_id
-    JOIN payroll_employee_components pec ON pec.employee_id = e.id AND pec.superseded_at IS NULL
-      AND pec.holiday_date IS NOT NULL AND (pec.effective_to IS NULL OR pec.effective_to >= pec.effective_from) -- live
-      AND pec.effective_from >= make_date(h.period_year, h.period_month, 1) -- this run's own (holidayRows lists the same)
-      AND pec.effective_from < make_date(h.period_year, h.period_month, 1) + INTERVAL '1 month'
-    JOIN payroll_components pc ON pc.id = pec.component_id AND pc.company_id = h.company_id
-    WHERE h.id = ${runId}::uuid AND h.company_id = ${companyId}::uuid AND h.pay_frequency = 'monthly' AND h.run_kind <> 'off_cycle'
-      AND (e.pay_basis <> 'monthly' OR e.pay_frequency <> 'monthly' OR pec.holiday_date < e.start_date OR pec.holiday_date > e.end_date
-        OR NOT (pc.is_active AND pc.is_taxable AND pc.is_uif_applicable AND pc.is_sdl_applicable) -- a run reads no row of an inactive earning
-        OR NOT EXISTS (SELECT 1 FROM payroll_run_lines l WHERE l.run_id = h.id AND l.employee_id = e.id))
-    ORDER BY 1
+  const run = ((await sql`
+    SELECT period_year, period_month, pay_frequency, run_kind FROM payroll_run_headers WHERE id = ${runId}::uuid AND company_id = ${companyId}::uuid
+  `) as DbRow[])[0];
+  if (!run) return null;
+  const monthly = run.pay_frequency === 'monthly' && run.run_kind !== 'off_cycle';
+  const lines = (await sql`
+    SELECT l.employee_id, e.employee_number,
+           jsonb_path_exists(l.validation_results, ${`$[*] ? (@.code == "${HOLIDAY_TERMS_CHANGED}")`}::jsonpath) AS flagged,
+           ARRAY(SELECT (i->'holiday'->>'date') || '|' || round((i->>'amount')::numeric * 100)::bigint
+                   FROM jsonb_array_elements(CASE WHEN jsonb_typeof(l.component_breakdown) = 'array' THEN l.component_breakdown ELSE '[]'::jsonb END) i
+                  WHERE i ? 'holiday' ORDER BY 1) AS paid
+      FROM payroll_run_lines l
+      JOIN payroll_run_headers h ON h.id = l.run_id
+      JOIN payroll_employees e ON e.id = l.employee_id AND e.company_id = h.company_id
+     WHERE h.id = ${runId}::uuid AND h.company_id = ${companyId}::uuid
+     ORDER BY e.employee_number
   `) as DbRow[];
-  if (held.length === 0) return null;
-  return {
-    code: 'holiday_terms_changed',
-    detail: `${held.map((r) => String(r.employee_number)).join(', ')}: public holiday work recorded for this month no longer fits how they are employed `
-      + 'or how the earning is taxed, or they are not on this run. Remove it under Public holiday work on this run, or correct what changed, then recalculate.',
-  };
+  const period = { year: Number(run.period_year), month: Number(run.period_month) };
+  const checks = monthly ? await holidayRowChecks(companyId, period, true, []) : [];
+  const said = checks.filter((c) => c.message).map((c) => `${c.employeeNumber}: ${c.message}`);
+  const named = new Set(checks.filter((c) => c.message).map((c) => c.employeeId));
+  const onRun = new Set(lines.map((l) => String(l.employee_id)));
+  for (const c of checks) {
+    if (!onRun.has(c.employeeId) && !named.has(c.employeeId)) {
+      said.push(`${c.employeeNumber}: public holiday work is recorded but they are not on this run. Remove it under Public holiday work on this run.`);
+      named.add(c.employeeId);
+    }
+  }
+  // The stored lines against the live rows: an amount added, removed or changed since the calculation, or an error it left.
+  for (const l of lines) {
+    const id = String(l.employee_id);
+    const due = checks.filter((c) => c.employeeId === id).map((c) => `${c.date}|${c.cents}`).sort();
+    if (!named.has(id) && (l.flagged === true || (monthly && due.join() !== (l.paid as string[]).join()))) {
+      said.push(`${String(l.employee_number)}: the pay line does not hold the public holiday work as it stands now: recalculate this run.`);
+    }
+  }
+  return said.length === 0 ? null : { code: 'holiday_terms_changed', detail: said.join(' ') };
 }
