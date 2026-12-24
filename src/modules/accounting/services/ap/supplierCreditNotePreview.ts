@@ -16,6 +16,7 @@ import { billCreditRefusal, billJournalStands, billLeftToCredit, billNoteVat, ov
 import { BillChangedError, OpenBillsChangedError, supplierNoteJournalLines } from './supplierCreditNoteJournal';
 import { billInactiveAccounts, billVatType, postingPreview, type PostingPreviewLine } from './supplierCreditPostingPreview';
 import { supplierBillKind } from './supplierOpeningBill';
+import { holdOpenSupplierBills } from './supplierCreditNoteWalkLock';
 
 export interface CreditableBill { id: string; invoiceNumber: string; status: string; totalAmount: number; outstanding: number }
 
@@ -145,6 +146,10 @@ export async function createAndPostAsPreviewed(
   autoApply: CreditNoteAutoApply = 'fifo', fingerprint?: string, vatLines = 1,
 ): Promise<CreatedAndPosted> {
   return withSavepoint('cn_create_previewed', async (): Promise<CreatedAndPosted> => {
+    // A note naming no bill lowers the open ones: held before it takes the number key, as a note naming a bill holds its own.
+    if (input.type === 'supplier' && !input.supplierInvoiceId && input.supplierId && autoApply === 'fifo') {
+      await holdOpenSupplierBills(companyId, input.supplierId);
+    }
     const note = await createCreditNote(companyId, input, userId, undefined, vatLines);
     try {
       return { posted: await approveAsPreviewed(companyId, note.id, userId, { autoApply }, expected, fingerprint) };

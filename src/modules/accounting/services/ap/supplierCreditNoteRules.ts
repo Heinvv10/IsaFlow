@@ -138,14 +138,22 @@ async function lockBillJournalChain(companyId: string, billId: string): Promise<
 }
 
 /**
+ * The bill journal's accounts, then the bill. Raising a note takes them too, before the note takes the company's number key:
+ * posting holds the bill when it numbers its journal, so a draft that held the key and then asked for the bill deadlocked it.
+ */
+export async function holdSupplierBill(companyId: string, billId: string): Promise<void> {
+  await lockDocumentJournalAccounts(companyId, 'supplier_invoices', billId);
+  await lockSupplierInvoiceForUpdate(companyId, billId);
+}
+
+/**
  * Posting: hold the bill to the end of the transaction, then judge it. The lock order is the bill cancellation's (its journal's
  * accounts, then the bill row), so a cancel or a payment either finishes first and is seen here, or waits for this posting.
  */
 export async function holdBillForSupplierNote(
   companyId: string, billId: string, note: NoteFigures & { id: string; lines: number },
 ): Promise<{ tax_amount?: number; total_amount?: number }> {
-  await lockDocumentJournalAccounts(companyId, 'supplier_invoices', billId);
-  await lockSupplierInvoiceForUpdate(companyId, billId);
+  await holdSupplierBill(companyId, billId);
   await lockBillJournalChain(companyId, billId);
   await assertBillCanBeCredited(companyId, billId, { noteId: note.id });
   const vat = await assertWithinBill(companyId, billId, note, note.id, note.lines);

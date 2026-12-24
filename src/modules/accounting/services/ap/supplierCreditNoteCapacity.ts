@@ -19,6 +19,8 @@ export interface BillLeft {
   /** For the refusal: the bill's own number, and the posted notes that already name it. */
   billNumber?: string;
   credited?: { total: number; numbers: string[] };
+  /** Of those, the notes whose journal was reversed on its own: they still count until they are cancelled. */
+  reversed?: string[];
 }
 
 /**
@@ -31,10 +33,11 @@ export async function billLeftToCredit(companyId: string, billId: string, except
     SELECT COALESCE(NULLIF(si.subtotal, 0), si.total_amount - COALESCE(si.tax_amount, 0)) AS bill_net, si.tax_amount AS bill_vat,
            si.total_amount AS bill_total, si.invoice_date, si.invoice_number AS bill_number,
            (SELECT COUNT(*) FROM supplier_invoice_items i WHERE i.supplier_invoice_id = si.id AND i.line_total <> 0) AS bill_lines,
-           cn.credit_note_number, cn.subtotal, cn.tax_amount, cn.total_amount, cn.credit_date
+           cn.credit_note_number, cn.subtotal, cn.tax_amount, cn.total_amount, cn.credit_date, je.reversed_at
     FROM supplier_invoices si
     LEFT JOIN credit_notes cn ON cn.supplier_invoice_id = si.id AND cn.company_id = si.company_id AND cn.type = 'supplier'
       AND cn.status NOT IN ('draft', 'cancelled') AND cn.id IS DISTINCT FROM ${exceptNoteId}::UUID
+    LEFT JOIN gl_journal_entries je ON je.id = cn.gl_journal_entry_id AND je.company_id = cn.company_id
     WHERE si.id = ${billId}::UUID AND si.company_id = ${companyId}::UUID
     ORDER BY cn.credit_note_number
   `) as Record<string, unknown>[];
@@ -43,6 +46,7 @@ export async function billLeftToCredit(companyId: string, billId: string, except
   let vat = Number(bill?.bill_vat ?? 0);
   let gross = Number(bill?.bill_total ?? 0);
   const credited = { total: 0, numbers: [] as string[] };
+  const reversed: string[] = [];
   for (const note of rows) {
     if (!note.credit_date) continue; // no posted note against the bill
     net -= Number(note.subtotal);
@@ -50,11 +54,12 @@ export async function billLeftToCredit(companyId: string, billId: string, except
     gross -= Number(note.total_amount);
     credited.total = round2(credited.total + Number(note.total_amount));
     credited.numbers.push(String(note.credit_note_number));
+    if (note.reversed_at) reversed.push(String(note.credit_note_number));
   }
   return {
     net: Math.max(0, round2(net)), vat: Math.max(0, round2(vat)), gross: Math.max(0, round2(gross)),
     headerVat: Number(bill?.bill_vat ?? 0) > 0, billDate: (bill?.invoice_date ?? new Date()) as Date | string,
-    lines: Number(bill?.bill_lines ?? 0), billNumber: bill?.bill_number ? String(bill.bill_number) : undefined, credited,
+    lines: Number(bill?.bill_lines ?? 0), billNumber: bill?.bill_number ? String(bill.bill_number) : undefined, credited, reversed,
   };
 }
 
@@ -71,8 +76,9 @@ const WAY_OUT = 'If the supplier really credited more, record the rest as a note
 /** What the bill has had and can still take, for a refusal. */
 function stillTakes(left: BillLeft, figures: string): string {
   const bill = left.billNumber ? `Bill ${left.billNumber}` : 'This bill';
+  const cancel = (left.reversed ?? []).map((n) => ` The journal of ${n} was reversed: cancel that note to free its amount.`).join('');
   return left.credited?.numbers.length
-    ? `${bill} already has ${formatMoney(left.credited.total)} credited (${left.credited.numbers.join(', ')}). It can still take ${figures}.`
+    ? `${bill} already has ${formatMoney(left.credited.total)} credited (${left.credited.numbers.join(', ')}). It can still take ${figures}.${cancel}`
     : `${bill} can still take ${figures}.`;
 }
 
@@ -106,11 +112,7 @@ export function billNoteVat(left: BillLeft, note: NoteFigures, openingBalance: b
   return vat > 0 && Math.abs(over) <= lines && (over > 0 || takesTheRest) ? left.vat : vat;
 }
 
-/**
- * Why the note is for more than this bill can still take, or null. Without an account of its own it may exceed neither the net
- * nor the VAT that is left: nothing falls to a default account. With one, the excess goes there, and VAT beyond the bill's is
- * allowed only as the VAT on that excess.
- */
+/** Why the note is for more than this bill can still take, in net, VAT or gross, or null. */
 export function overBillProblem(left: BillLeft, note: NoteFigures, openingBalance = false): string | null {
   if (openingBalance) return openingProblemWithFigures(left, note);
   const can = stillTakes(left, `${formatMoney(left.net)} excluding VAT and ${formatMoney(left.vat)} VAT`);

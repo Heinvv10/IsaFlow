@@ -9,6 +9,7 @@ import { approveSupplierInvoice } from '@/modules/accounting/services/ap/supplie
 import { createCreditNote } from '@/modules/accounting/services/ar/creditNoteService';
 import { approveCreditNote } from '@/modules/accounting/services/ar/creditNoteApproveService';
 import { cancelCreditNote } from '@/modules/accounting/services/ar/creditNoteCancelService';
+import { reverseJournalEntry } from '@/modules/accounting/services/gl/journalEntryPostingService';
 import { cancelDraftCreditNote } from '@/modules/accounting/services/ar/creditNoteDraftCancelService';
 import { requestApproval } from '@/modules/accounting/services/gl/approvalDocuments';
 import { decideRequest } from '@/modules/accounting/services/gl/approvalService';
@@ -320,5 +321,34 @@ describeIfDisposable('supplier credit note: the last cents of VAT', () => {
     const later = await bill(s, 99.9);
     for (let i = 0; i < 2; i++) await post((await draft(s, later, 33.3)).id);
     await expect(draft(s, later, 33.3, { vatBasis: 'mirror_bill', taxAmount: 5 })).rejects.toThrow(/Lower the VAT/);
+  });
+
+  // Posting holds the bill and then numbers its journal; a new note numbers itself and then needs the bill. One order: bill first.
+  it('drafting, and creating and posting, while a note on the same bill is posted: nobody deadlocks', async () => {
+    const s = await seedSupplier(fx);
+    const failures: string[] = [];
+    for (let round = 0; round < 8; round += 1) {
+      const b = await bill(s, 1000);
+      const first = await draft(s, b, 100);
+      const out = await Promise.allSettled([post(first.id), draft(s, b, 100), draft(s, b, 100),
+        postLines(s, b, 100), postLines(s, b, 100),
+        rest('POST', { supplierId: s, glAccountId: expenseId, creditDate: '2026-06-10', submitAction: 'post', lineItems: lines(10) })]);
+      for (const o of out) {
+        if (o.status === 'rejected') failures.push((o.reason as Error).message);
+        else if (o.value && typeof o.value === 'object' && 'text' in o.value && (o.value as { status: number }).status >= 300) failures.push((o.value as { text: string }).text);
+      }
+    }
+    expect(failures).toEqual([]);
+  }, 60_000);
+
+  it('after a note\'s journal is reversed on its own, the refusal says to cancel that note', async () => {
+    const s = await seedSupplier(fx);
+    const b = await bill(s, 1000);
+    const note = await draft(s, b, 1000);
+    await post(note.id);
+    const [j] = (await sql`SELECT gl_journal_entry_id AS id, credit_note_number AS n FROM credit_notes WHERE id = ${note.id}::UUID`) as Row[];
+    await expect(draft(s, b, 1)).rejects.not.toThrow(/cancel/i);
+    await asUser(() => reverseJournalEntry(fx.companyId, String(j!.id), fx.userId));
+    await expect(draft(s, b, 1)).rejects.toThrow(`The journal of ${String(j!.n)} was reversed: cancel that note to free its amount.`);
   });
 });

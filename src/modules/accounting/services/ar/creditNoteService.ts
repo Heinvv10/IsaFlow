@@ -7,7 +7,7 @@
  * remains the single import surface every caller and test mock already uses.
  */
 
-import { NEEDS_BILL_OR_ACCOUNT, assertBillCanBeCredited, assertWithinBill } from '../ap/supplierCreditNoteRules';
+import { NEEDS_BILL_OR_ACCOUNT, assertBillCanBeCredited, assertWithinBill, holdSupplierBill } from '../ap/supplierCreditNoteRules';
 import { sql } from '@/lib/neon';
 import { log } from '@/lib/logger';
 import type { CreditNote, CreditNoteCreateInput, CreditNoteStatus } from '../../types/ar.types';
@@ -158,6 +158,7 @@ export async function createCreditNote(companyId: string,
     const totalProblem = creditNoteTotalProblem(totalAmount);
     if (totalProblem) throw new CreditNoteLinkError(totalProblem);
     if (input.type === 'supplier' && input.supplierInvoiceId) {
+      await holdSupplierBill(companyId, input.supplierInvoiceId);
       // A cent of rounding on the lines' VAT: the note takes exactly what the bill has left (a mirrored VAT stays as it is).
       taxAmount = await assertWithinBill(companyId, input.supplierInvoiceId,
         { net: input.subtotal, vat: taxAmount, creditDate: input.creditDate }, null, vatBasis === 'rate' ? vatLines : 0);
