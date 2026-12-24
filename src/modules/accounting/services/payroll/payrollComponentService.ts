@@ -6,6 +6,7 @@ import { LEAVER_ROW_HAS_SUCCESSOR_SQL, onceOffSuccessorApportionedSql } from './
 import type { PayrollComponent, EmployeeComponent, QuantityUnit } from './payrollTypes';
 import { paidOutsidePayrollRefusal } from './retirementFund';
 import { onceOffsHeldFromRun } from './payrollOnceOffHold';
+import { stillReadAt } from './payrollCancelledOnceOff';
 
 type Row = DbRow;
 
@@ -61,7 +62,7 @@ export async function getEmployeeComponents(
   // A once-off another run holds is that run's (payrollOnceOffHold); a monthly run yields to weekly and fortnightly ones.
   const onceOffs = read.filter((c) => !c.isRecurring).map((c) => c.assignmentId!);
   const self = periodStart === undefined ? null : { start: periodStart, end: asOf };
-  const held = await onceOffsHeldFromRun(companyId, employeeId, self, onceOffs);
+  const held = await onceOffsHeldFromRun(companyId, employeeId, self, onceOffs, undefined, asOf);
   return read.filter((c) => !held.has(c.assignmentId!));
 }
 
@@ -83,6 +84,7 @@ export async function componentsBeforeHolds(
     WHERE pec.employee_id = ${employeeId}::uuid
       AND pe.company_id = ${companyId}::uuid
       AND pec.effective_from <= ${asOf}::date
+      AND ${stillReadAt('pec', asOf)}
       AND (pec.effective_to IS NULL OR pec.effective_to >= pec.effective_from)
       AND (
         pec.effective_to IS NULL OR pec.effective_to >= ${asOf}::date

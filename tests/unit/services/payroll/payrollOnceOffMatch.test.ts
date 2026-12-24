@@ -24,7 +24,7 @@ describe('matchUnmarkedLine', () => {
   it('cannot tell which of two replaced rows one item paid, and carries both dates with each', () => {
     const found = matchUnmarkedLine(line([item()]), [A, B], new Set());
     expect(found).toEqual({ paid: [], unclear: [
-      { id: 'a', dates: ['2026-02-03', '2026-02-10'] }, { id: 'b', dates: ['2026-02-03', '2026-02-10'] },
+      { id: 'a', dates: ['2026-02-03', '2026-02-10'], paid: 1 }, { id: 'b', dates: ['2026-02-03', '2026-02-10'], paid: 1 },
     ] });
   });
 

@@ -18,8 +18,8 @@ export interface UnmarkedLine { start: string; end: string; version: number; cal
 export interface LineMatch {
   /** Paid by the line. */
   paid: string[];
-  /** One of these may have been paid: the dates of all that could be it travel with each. */
-  unclear: Array<{ id: string; dates: string[] }>;
+  /** One of these may have been paid: the dates of all that could be it travel with each, and how many were paid. */
+  unclear: Array<{ id: string; dates: string[]; paid: number }>;
 }
 
 const cents = (amount: number): number => Math.round(amount * 100);
@@ -82,8 +82,8 @@ export function matchUnmarkedLine(line: UnmarkedLine, rows: OnceOffRow[], elsewh
     for (const r of settled) paid.add(r.id);
     if (settled.length === item.count) continue;
     const rest = could.filter((r) => !settled.includes(r));
-    const dates = [...new Set(rest.map((r) => r.from))].sort();
-    unclear.push(...rest.map((r) => ({ id: r.id, dates })));
+    const dates = rest.map((r) => r.from).sort();
+    unclear.push(...rest.map((r) => ({ id: r.id, dates, paid: item.count - settled.length })));
   }
   return { paid: [...paid], unclear };
 }

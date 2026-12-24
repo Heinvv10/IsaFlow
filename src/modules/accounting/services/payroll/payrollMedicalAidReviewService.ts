@@ -31,6 +31,7 @@
 import { sql } from '@/lib/neon';
 import type { DbRow } from '@/lib/neon';
 import { fmtDate } from '@/lib/fmtDate';
+import { stillReadAt } from './payrollCancelledOnceOff';
 
 export interface MedicalAidReviewEmployee {
   id: string;
@@ -55,7 +56,7 @@ export async function listMainMembersWithoutMedicalDeduction(
            FROM payroll_employee_components ec
            JOIN payroll_components c
              ON c.id = ec.component_id AND c.company_id = e.company_id
-          WHERE ec.employee_id = e.id
+          WHERE ec.employee_id = e.id AND ${stillReadAt('ec', asAt)}
             AND c.is_active = true
             AND c.component_type = 'deduction'
             AND c.sars_source_code = '4005'

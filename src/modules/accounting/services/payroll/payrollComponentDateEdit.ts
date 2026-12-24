@@ -117,13 +117,14 @@ export async function changeAssignmentDates(
       await refuseComponentAtFrequency(tx, companyId, String(target.employee_id), String(target.component_id));
     }
     const rows = (await tx`
-      SELECT id, effective_from, effective_to, is_recurring, superseded_at, supersede_inferred,
+      SELECT id, effective_from, effective_to, is_recurring, superseded_at, supersede_inferred, cancelled_after,
              (SELECT end_date FROM payroll_employees WHERE id = employee_id AND company_id = ${companyId}::uuid) AS employee_end,
              (SELECT start_date FROM payroll_employees WHERE id = employee_id AND company_id = ${companyId}::uuid) AS employee_start
         FROM payroll_employee_components
       WHERE employee_id = ${target.employee_id}::uuid AND component_id = ${target.component_id}::uuid
       ORDER BY id FOR UPDATE
     `) as DbRow[];
+    if (rows.find((r) => String(r.id) === assignmentId)?.cancelled_after != null) refuse('This once-off was cancelled and cannot be changed; enter it again with a new date.');
     const siblings: Sibling[] = rows.map((r) => ({ ...windowOf(r), id: String(r.id) }));
     const self = siblings.find((r) => r.id === assignmentId)!;
     // A once-off's weekly and fortnightly runs are read from what they stored, not from its dates (payrollOnceOffChange).

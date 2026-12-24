@@ -32,6 +32,8 @@ export interface Assignment {
   effectiveTo: string | null;
   isRecurring: boolean;
   isTaxable: boolean;
+  /** A cancelled once-off: nothing more is paid of it. */
+  cancelled?: boolean;
 }
 
 interface Props {
@@ -173,6 +175,7 @@ export function EmployeeComponentsCard({
                   {!a.componentActive && (
                     <span className="ml-2 text-xs text-amber-800 dark:text-amber-300">Inactive, not paid</span>
                   )}
+                  {a.cancelled && <span className="ml-2 text-xs text-amber-800 dark:text-amber-300">Cancelled</span>}
                 </td>
                 <td className="py-2 pr-4 text-[var(--ff-text-secondary)] capitalize">{a.componentType}</td>
                 <td className="py-2 pr-4">
@@ -190,7 +193,7 @@ export function EmployeeComponentsCard({
                 <td className="py-2 pl-6 text-[var(--ff-text-secondary)]">{formatDisplayDate(a.effectiveFrom)}</td>
                 <td className="py-2 pl-4 text-[var(--ff-text-secondary)]">{formatDisplayDate(a.effectiveTo)}</td>
                 <td className="py-2 text-right">
-                  {onEditDates && (
+                  {onEditDates && !a.cancelled && (
                     <button onClick={() => setEditingId(editingId === a.id ? null : a.id)} aria-label={`Edit dates for ${a.componentName}`}
                       title="Edit dates"
                       className="p-1 rounded hover:bg-[var(--ff-bg-tertiary)] text-[var(--ff-text-tertiary)] hover:text-teal-400">
@@ -198,7 +201,7 @@ export function EmployeeComponentsCard({
                     </button>
                   )}
                   {/* A once-off has an end date from the day it is entered; one ending before it starts is cancelled already. */}
-                  {(!a.effectiveTo || (!a.isRecurring && a.effectiveTo >= a.effectiveFrom)) && (
+                  {!a.cancelled && (!a.effectiveTo || (!a.isRecurring && a.effectiveTo >= a.effectiveFrom)) && (
                     <button onClick={() => onEnd(a.id, !a.isRecurring)}
                       aria-label={a.isRecurring ? `End ${a.componentName}` : `Cancel once-off ${a.componentName}`}
                       title={a.isRecurring ? 'End' : 'Cancel once-off'}

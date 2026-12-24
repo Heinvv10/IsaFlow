@@ -8,6 +8,7 @@ import { formatMoney } from '@/lib/money/formatMoney';
 import { componentsBeforeHolds, getEmployeeComponents } from './payrollComponentService';
 import { holdsAsPaid, onceOffHolders, onceOffRows } from './payrollOnceOffHold';
 import { formatDay, formatDayRange } from './payrollPayWeek';
+import { unclearText } from './payrollOnceOffUnclearText';
 import { payrollRunReadDate } from './payrollRunReadDate';
 import type { ComponentBreakdownItem } from './payrollTypesBreakdown';
 
@@ -40,11 +41,11 @@ async function monthlyLineRefusal(companyId: string, line: DbRow): Promise<OnceO
   const items = (line.component_breakdown as ComponentBreakdownItem[])
     .filter((i) => i.onceOff && i.percentOfRfi === undefined && i.dbMemberCategoryFactor === undefined);
   if (items.length === 0) return null;
+  const readDate = payrollRunReadDate({ year: Number(line.period_year), month: Number(line.period_month) });
   const rows = await onceOffRows(sql, companyId, employeeId);
-  const holders = await onceOffHolders(companyId, employeeId, null, rows.map((r) => r.id), sql, true);
+  const holders = await onceOffHolders(companyId, employeeId, null, rows.map((r) => r.id), sql, true, readDate);
   const paid = rows.filter((r) => holders.get(r.id)?.some(holdsAsPaid));
   if (paid.length === 0) return null;
-  const readDate = payrollRunReadDate({ year: Number(line.period_year), month: Number(line.period_month) });
   const read = await getEmployeeComponents(employeeId, companyId, readDate);
   for (const row of paid) {
     const cents = (amounts: number[]) => amounts.reduce((t, a) => t + Math.round(a * 100), 0);
@@ -57,29 +58,27 @@ async function monthlyLineRefusal(companyId: string, line: DbRow): Promise<OnceO
   return null;
 }
 
-/** A once-off this run could read and does not pay, because an earlier run may have: the user says which. */
+/** A once-off this run could read and does not pay, because an earlier run may have: the user says which is still owed. */
 async function unclearRefusal(companyId: string, line: DbRow): Promise<OnceOffRefusal | null> {
   const employeeId = String(line.employee_id);
   const monthly = line.pay_frequency === 'monthly';
   const self = monthly ? null : { start: String(line.start), end: String(line.stop) };
-  const rows = await onceOffRows(sql, companyId, employeeId);
-  const holders = await onceOffHolders(companyId, employeeId, self, rows.map((r) => r.id), sql, monthly);
-  // Unclear on a closed run and surely paid by no other. It stays so until it is cancelled.
-  const asked = new Map(rows.filter((r) => {
-    const of = holders.get(r.id) ?? [];
-    return of.some((h) => (h.final || h.posted) && h.unclear) && !of.some(holdsAsPaid);
-  }).map((r) => [r.id, r]));
-  if (asked.size === 0) return null;
   const readDate = payrollRunReadDate({ year: Number(line.period_year), month: Number(line.period_month), end: self?.end });
+  const rows = await onceOffRows(sql, companyId, employeeId);
+  const holders = await onceOffHolders(companyId, employeeId, self, rows.map((r) => r.id), sql, monthly, readDate);
+  // Unclear on a closed run and surely paid by no other. It stays so until enough of the pair or more are cancelled.
+  const asked = new Map(rows.flatMap((r) => {
+    const of = holders.get(r.id) ?? [];
+    const open = r.cancelledAfter === null && !of.some(holdsAsPaid) ? of.find((h) => (h.final || h.posted) && h.unclear) : undefined;
+    return open ? [[r.id, open.unclear!] as const] : [];
+  }));
+  if (asked.size === 0) return null;
   const read = await componentsBeforeHolds(employeeId, companyId, readDate, self?.start);
   const found = read.find((c) => asked.has(c.assignmentId!));
   if (!found) return null;
-  return {
-    code: 'once_off_unclear',
-    detail: `It is not clear whether ${String(line.first_name)} ${String(line.last_name)}'s once-off of ${formatMoney(found.amount)} `
-      + `(${formatDay(asked.get(found.assignmentId!)!.from)}) was already paid. If it was paid, cancel it. `
-      + 'If it was not, cancel it and enter it again with a new date.',
-  };
+  const { dates, paid } = asked.get(found.assignmentId!)!;
+  const who = `${String(line.first_name)} ${String(line.last_name)}`;
+  return { code: 'once_off_unclear', detail: unclearText(who, formatMoney(found.amount), dates.map((d) => formatDay(d)), paid) };
 }
 
 export async function onceOffHeldElsewhereRefusal(companyId: string, runId: string): Promise<OnceOffRefusal | null> {

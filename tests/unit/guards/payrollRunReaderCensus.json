@@ -264,7 +264,8 @@
   ],
   "src/modules/accounting/services/payroll/payrollEmployeeComponentService.ts": [
    {"line":135,"text":"INSERT INTO payroll_employee_components (","class":"S","owner":"FQb1","why":"assignment insert"},
-   {"line":193,"text":"FROM payroll_employee_components pec","class":"S","owner":"FQb1","why":"assignment list"}
+   {"line":193,"text":"FROM payroll_employee_components pec","class":"S","owner":"FQb1","why":"assignment list"},
+   {"line":239,"text":"FROM payroll_employee_components pec","class":"S","owner":"FQb1","why":"a cancel's own answer: one row by id"}
   ],
   "src/modules/accounting/services/payroll/payrollExternalImportService.ts": [
    {"line":57,"text":"INSERT INTO payroll_external_imports","class":"S","owner":"FQb1","why":"external import (not a run)"},

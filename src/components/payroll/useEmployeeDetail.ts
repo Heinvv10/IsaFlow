@@ -18,6 +18,8 @@ export function useEmployeeDetail(employeeId: string) {
   const [error, setError] = useState('');
   /** What the last End cancelled, said on the card. */
   const [notice, setNotice] = useState('');
+  /** A cancel the server answers with what it leads to: confirmed before it is done. */
+  const [unclearCancel, setUnclearCancel] = useState<{ assignmentId: string; consequence: string } | null>(null);
   const [savingProfile, setSavingProfile] = useState(false);
   /** The tax number as stored: the readiness card must not turn green on an edit that is not saved yet. */
   const [savedTaxNumber, setSavedTaxNumber] = useState<string | undefined>(undefined);
@@ -113,15 +115,23 @@ export function useEmployeeDetail(employeeId: string) {
     }
   };
 
-  const endAssignment = async (assignmentId: string, cancel = false) => {
+  const endAssignment = async (assignmentId: string, cancel = false, confirmUnclear = false) => {
     const today = localISODate();
     setError('');
     setNotice('');
+    setUnclearCancel(null);
     try {
       const res = await apiFetch(
         `/api/payroll/employees/${employeeId}/components?aid=${assignmentId}`,
-        { method: 'DELETE', body: JSON.stringify({ effectiveTo: today, ...(cancel ? { cancel: true } : {}) }) },
+        { method: 'DELETE', body: JSON.stringify({ effectiveTo: today, ...(cancel ? { cancel: true } : {}), ...(confirmUnclear ? { confirmUnclear } : {}) }) },
       );
+      if (res.status === 409) {
+        const { error: refused } = (await res.clone().json()) as { error?: { details?: { reason?: string; consequence?: string } } };
+        if (refused?.details?.reason === 'once_off_unclear_confirm') {
+          setUnclearCancel({ assignmentId, consequence: refused.details.consequence ?? '' });
+          return;
+        }
+      }
       await assertOk(res, 'Could not end this component - try again');
       const done = ((await res.json()) as { data?: { cancelled?: { componentName: string; amount: number } } }).data?.cancelled;
       if (done) setNotice(`Cancelled: ${done.componentName}, ${formatCurrency(done.amount)}. It will not be paid.`);
@@ -151,6 +161,7 @@ export function useEmployeeDetail(employeeId: string) {
     employee, setEmployee, savedTaxNumber, components, assignments, isLoading, error, notice, savingProfile,
     newComponentId, setNewComponentId, newAmount, setNewAmount, newFrom, setNewFrom, newIsRecurring, setNewIsRecurring,
     addingAssignment, saveProfile, assignComponent, endAssignment, editAssignmentDates,
+    unclearCancel, dismissUnclearCancel: () => setUnclearCancel(null),
     /** Re-read the employee, catalogue and assignments (the RF % of RFI card adds rows the Pay Components card lists). */
     reload: loadAll,
   };

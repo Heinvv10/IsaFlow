@@ -15,9 +15,9 @@ import { EmployeeComponentRefused } from './payrollEmployeeComponentRefused';
 import { paidNote, paidPeriodsOf, paidRemedy, paidRemedyInline, periodLabel, windowOf, type PaidPeriod } from './payrollComponentPaidMonths';
 import { legacyFlips, legacyLeaverSuccessorLost, type Sibling } from './payrollComponentLegacySupersede';
 import { paidChange, periodRunsHolding } from './payrollOnceOffChange';
+import { RUNS_TO_COME, stillReadAt } from './payrollCancelledOnceOff';
 
 const isoDate = (v: unknown): string => fmtDate(v);
-
 /** The last day of an ISO date's month: the close the package gives its own once-off rows. */
 const endOfMonth = (iso: string): string => endOfMonthIso(Number(iso.slice(0, 4)), Number(iso.slice(5, 7)));
 
@@ -169,7 +169,7 @@ export async function foreignOnceOffsOf(
       SELECT c.id, c.amount, c.effective_from, c.effective_to, c.is_recurring, c.superseded_at, c.supersede_inferred, e.end_date AS employee_end, e.start_date AS employee_start
         FROM payroll_employee_components c
         JOIN payroll_employees e ON e.id = c.employee_id AND e.company_id = ${companyId}::uuid
-       WHERE c.employee_id = ${employeeId}::uuid AND c.component_id = ${componentId}::uuid
+       WHERE c.employee_id = ${employeeId}::uuid AND c.component_id = ${componentId}::uuid AND ${stillReadAt('c', RUNS_TO_COME)}
     `) as DbRow[];
     const rows = componentRows.filter((row) => row.is_recurring === false && row.superseded_at == null);
     const siblings: Sibling[] = componentRows.map((row) => ({ ...windowOf(row), id: String(row.id) }));
@@ -197,7 +197,7 @@ export async function supersedeForPackage(tx: TxSql, input: SupersedeInput): Pro
       FROM payroll_employee_components c
       JOIN payroll_employees e ON e.id = c.employee_id AND e.company_id = ${companyId}::uuid
      WHERE c.employee_id = ${employeeId}::uuid
-       AND c.component_id = ${componentId}::uuid
+       AND c.component_id = ${componentId}::uuid AND ${stillReadAt('c', RUNS_TO_COME)}
      ORDER BY c.id FOR UPDATE OF c
   `) as DbRow[];
   const overlapped = all.filter((row) => row.effective_to == null || isoDate(row.effective_to) >= effectiveFrom);

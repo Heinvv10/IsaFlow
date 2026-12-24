@@ -12,6 +12,7 @@ import { overtimeHourlyRate } from './payrollRunInputUnits';
 import { monthBounds, type RunPeriod } from './payrollRunPeriodInputsRead';
 import { payrollRunReadDate } from './payrollRunReadDate';
 import type { PayrollEmployee } from './payrollTypes';
+import { stillReadAt } from './payrollCancelledOnceOff';
 
 export type UnitKind = 'overtime' | 'travel';
 export interface RunUnitRow { employeeId: string; kind: UnitKind; multiplier: number | null; quantity: number; amount: number }
@@ -50,24 +51,24 @@ export async function unitRows(db: TxSql, companyId: string, period: RunPeriod, 
            (pec.effective_from = ${from}::date AND pec.effective_to = ${to}::date AND pec.is_recurring = FALSE) AS on_key
       FROM payroll_employee_components pec
       JOIN payroll_employees e ON e.id = pec.employee_id AND e.company_id = ${companyId}::uuid
-     WHERE pec.employee_id = ANY(${employeeIds}::uuid[]) AND pec.superseded_at IS NULL
+     WHERE pec.employee_id = ANY(${employeeIds}::uuid[]) AND pec.superseded_at IS NULL AND ${stillReadAt('pec', payrollRunReadDate(period))}
        AND (pec.rate_multiplier IS NOT NULL OR pec.quantity_unit = 'km')
        AND pec.effective_from <= ${to}::date AND (pec.effective_to IS NULL OR pec.effective_to >= ${from}::date)
      ORDER BY pec.employee_id, pec.quantity_unit, pec.rate_multiplier, pec.id
   `) as DbRow[];
   // The grid lists what its run pays: not a row another run holds.
-  const shown = await notHeld(db, companyId, period.start && period.end ? { start: period.start, end: period.end } : null, rows);
+  const shown = await notHeld(db, companyId, period.start && period.end ? { start: period.start, end: period.end } : null, rows, payrollRunReadDate(period));
   if (lock && shown.length > 0) {
     await db`SELECT id FROM payroll_employee_components WHERE id = ANY(${shown.map((r) => String(r.id))}::uuid[]) ORDER BY id FOR UPDATE`;
   }
   return shown;
 }
 
-async function notHeld(db: TxSql, companyId: string, self: { start: string; end: string } | null, rows: DbRow[]): Promise<DbRow[]> {
+async function notHeld(db: TxSql, companyId: string, self: { start: string; end: string } | null, rows: DbRow[], asAt: string): Promise<DbRow[]> {
   const held = new Set<string>();
   for (const employeeId of new Set(rows.map((r) => String(r.employee_id)))) {
     const ids = rows.filter((r) => String(r.employee_id) === employeeId).map((r) => String(r.id));
-    for (const id of await onceOffsHeldFromRun(companyId, employeeId, self, ids, db)) held.add(id);
+    for (const id of await onceOffsHeldFromRun(companyId, employeeId, self, ids, db, asAt)) held.add(id);
   }
   return rows.filter((r) => !held.has(String(r.id)));
 }
@@ -80,7 +81,7 @@ async function kmToDateOf(companyId: string, period: RunPeriod, employeeIds: str
     SELECT pec.employee_id, SUM(pec.quantity)::float8 AS km
       FROM payroll_employee_components pec
       JOIN payroll_employees e ON e.id = pec.employee_id AND e.company_id = ${companyId}::uuid
-     WHERE pec.employee_id = ANY(${employeeIds}::uuid[]) AND pec.superseded_at IS NULL AND pec.quantity_unit = 'km'
+     WHERE pec.employee_id = ANY(${employeeIds}::uuid[]) AND pec.superseded_at IS NULL AND pec.quantity_unit = 'km' AND ${stillReadAt('pec', to)}
        AND pec.effective_from >= ${yearStart}::date AND pec.effective_from <= ${to}::date
      GROUP BY pec.employee_id
   `) as DbRow[];

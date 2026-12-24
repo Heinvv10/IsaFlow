@@ -13,6 +13,8 @@ import { PspComponentRefused } from '@/modules/accounting/services/payroll/pspLi
 import { isPayFrequencyRefused } from '@/modules/accounting/services/payroll/payrollFrequencyGuard';
 import { listComponents } from '@/modules/accounting/services/payroll/payrollComponentService';
 import { NOT_FOUND, guardCastableArgs, hasWholeCents, ok, strArg, toolError } from './toolHelpers';
+import { cancelUnclearOnceOff, UnclearCancelNeedsConfirm } from '@/modules/accounting/services/payroll/payrollOnceOffUnclearCancel';
+import { ApprovePermissionError } from '@/modules/accounting/services/core/approvePermission';
 
 export const assignEmployeeComponentTool: McpTool = {
   name: 'assign_employee_component',
@@ -129,6 +131,11 @@ export const endEmployeeComponentTool: McpTool = {
         description: 'Cancel (void) an assignment no approved run has paid, instead of ending it: it is then never paid. '
           + 'Refused once a paid run read it. A once-off no run has paid is always cancelled by an end.',
       },
+      confirm_unclear: {
+        type: 'boolean',
+        description: 'Confirm cancelling a once-off a run may have paid. Send cancel: true first without it: the answer says '
+          + 'what follows. Needs Approve on pay runs.',
+      },
       idempotency_key: { type: 'string' },
     },
     required: ['assignment_id', 'effective_to', 'idempotency_key'],
@@ -148,11 +155,16 @@ export const endEmployeeComponentTool: McpTool = {
     // answering `ended: true` there would tell an agent an old salary was
     // stopped while it stayed live, and the next costed run would pay it.
     let ended: boolean;
+    const actor = { userId: ctx.userId, channel: 'mcp' as const };
     try {
-      ended = await endEmployeeComponent(ctx.companyId, assignmentId, effectiveTo, { userId: ctx.userId, channel: 'mcp' }, {
-        cancel: args.cancel === true,
-      });
+      const unclear = args.cancel === true ? await cancelUnclearOnceOff(ctx.companyId, assignmentId, args.confirm_unclear === true, actor) : null;
+      if (unclear) {
+        return ok({ assignment_id: assignmentId, effective_to: effectiveTo, ended: true, cancelled: true, component_name: unclear.componentName, amount: unclear.amount });
+      }
+      ended = await endEmployeeComponent(ctx.companyId, assignmentId, effectiveTo, actor, { cancel: args.cancel === true });
     } catch (err) {
+      if (err instanceof UnclearCancelNeedsConfirm) return toolError(`${err.consequence} Call again with confirm_unclear: true.`);
+      if (err instanceof ApprovePermissionError) return toolError(err.message);
       // End's guards (payrollComponentDateEdit): a refusal is the agent's to read; anything else is not.
       if (err instanceof EmployeeComponentRefused || err instanceof PspComponentRefused) return toolError(err.message);
       throw err;

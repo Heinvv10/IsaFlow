@@ -24,6 +24,8 @@ import {
   listEmployeeComponentAssignments,
 } from '@/modules/accounting/services/payroll/payrollEmployeeComponentService';
 import { updateEmployeeComponentDates } from '@/modules/accounting/services/payroll/payrollComponentDateEdit';
+import { cancelUnclearOnceOff, UnclearCancelNeedsConfirm } from '@/modules/accounting/services/payroll/payrollOnceOffUnclearCancel';
+import { respondIfApprovePermissionRefused } from '@/modules/accounting/services/core/approvePermissionResponse';
 import { respondIfLockTimeout } from '@/lib/apiDocumentLock';
 import { withPayrollDetailAccess } from '@/lib/auth/withPayrollDetailAccess';
 import { respondIfImpersonationForbidden } from '@/lib/auth/impersonationGuard';
@@ -139,17 +141,23 @@ async function handler(
   if (req.method === 'DELETE') {
     const { aid } = req.query;
     // cancel: void an assignment no paid run read (payrollComponentDateEdit); refused once one has.
-    const { effectiveTo, cancel } = req.body as { effectiveTo?: string; cancel?: unknown };
+    // confirmUnclear: the user has read what cancelling a once-off a run may have paid leads to.
+    const { effectiveTo, cancel, confirmUnclear } = req.body as { effectiveTo?: string; cancel?: unknown; confirmUnclear?: unknown };
 
     if (typeof aid !== 'string') return apiResponse.badRequest(res, 'aid (assignment ID) query param is required');
     if (!effectiveTo) return apiResponse.badRequest(res, 'effectiveTo is required');
 
+    const actor = { userId: req.user.id, userEmail: req.user.email, channel: 'rest' as const };
     try {
-      const ended = await endEmployeeComponent(companyId, aid, effectiveTo, {
-        userId: req.user.id, userEmail: req.user.email, channel: 'rest',
-      }, { cancel: cancel === true });
+      const unclear = cancel === true ? await cancelUnclearOnceOff(companyId, aid, confirmUnclear === true, actor) : null;
+      if (unclear) return apiResponse.success(res, { ended: aid, cancelled: unclear });
+      const ended = await endEmployeeComponent(companyId, aid, effectiveTo, actor, { cancel: cancel === true });
       if (!ended) return apiResponse.notFound(res, 'Component assignment');
     } catch (err) {
+      if (err instanceof UnclearCancelNeedsConfirm) {
+        return apiResponse.conflict(res, err.consequence, { reason: 'once_off_unclear_confirm', consequence: err.consequence });
+      }
+      if (respondIfApprovePermissionRefused(res, err)) return;
       if (err instanceof EmployeeComponentRefused) return apiResponse.badRequest(res, err.message);
       if (respondIfLockTimeout(res, err)) return;
       throw err;

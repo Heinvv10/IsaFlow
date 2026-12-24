@@ -11,6 +11,7 @@ import { IRP3C_MARKER, PspComponentRefused, PspStatusChangedSinceApproval, pspRe
 import { pspLineFlag } from './payrollOutsideTables';
 import { payrollRunReadDate } from './payrollRunReadDate';
 import type { PayrollPeriod } from './payrollTypes';
+import { stillReadAt } from './payrollCancelledOnceOff';
 
 const PSP = 'personal_service_provider';
 
@@ -51,7 +52,7 @@ export async function assertPspRunComponents(
       JOIN payroll_components c ON c.id = ec.component_id AND c.company_id = e.company_id
      WHERE e.company_id = ${companyId}::uuid AND e.tax_status = ${PSP}
        AND e.id::text = ANY(${[...employeeIds]}::text[])
-       AND ec.superseded_at IS NULL
+       AND ec.superseded_at IS NULL AND ${stillReadAt('ec', period.end)}
        AND ec.effective_from <= ${period.end}::date AND (ec.effective_to IS NULL OR ec.effective_to >= ${period.start}::date)
     UNION ALL
     -- L3: an approved IRP3(c) fixed-amount directive in force in the period (G21 p. 16 issues a PSP an IRP3(b)). UNVERIFIED.

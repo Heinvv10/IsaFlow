@@ -11,6 +11,7 @@ import { formatDay, type PeriodFrequency } from './payrollPayWeek';
 import type { LineInsert } from './payrollRunLineWriter';
 import type { ComponentBreakdownItem } from './payrollTypesBreakdown';
 import type { ValidationResult } from './payrollTypes';
+import { RUNS_TO_COME, stillReadAt } from './payrollCancelledOnceOff';
 
 export const ONCE_OFF_NOT_PAID = 'ONCE_OFF_NOT_PAID';
 const ADVICE = 'Not paid by any run: give it a date in an open pay period.';
@@ -32,7 +33,7 @@ export async function unpaidOnceOffs(
       FROM payroll_employee_components pec
       JOIN payroll_employees e ON e.id = pec.employee_id AND e.company_id = ${companyId}::uuid
       JOIN payroll_components pc ON pc.id = pec.component_id
-     WHERE e.pay_frequency = ${frequency} AND pec.is_recurring = FALSE AND pec.superseded_at IS NULL
+     WHERE e.pay_frequency = ${frequency} AND pec.is_recurring = FALSE AND pec.superseded_at IS NULL AND ${stillReadAt('pec', RUNS_TO_COME)}
        AND (pec.effective_to IS NULL OR pec.effective_to >= pec.effective_from)
        AND (pec.amount <> 0 OR pec.percent_of_rfi IS NOT NULL OR pec.db_member_category_factor IS NOT NULL)
        AND pec.effective_from >= (date_trunc('month', ${run.end}::date) - INTERVAL '1 month')::date

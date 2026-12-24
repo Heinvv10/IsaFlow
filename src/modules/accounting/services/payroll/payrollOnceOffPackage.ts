@@ -6,6 +6,7 @@ import type { DbRow, TxSql } from '@/lib/neon';
 import { fmtDate } from '@/lib/fmtDate';
 import { periodEmployeeOf } from './payrollOnceOffRun';
 import { formatDay } from './payrollPayWeek';
+import { RUNS_TO_COME, stillReadAt } from './payrollCancelledOnceOff';
 
 export async function secondPackageOnceOffRefusal(
   tx: TxSql, companyId: string, packageId: string, employeeId: string, effectiveFrom: string,
@@ -16,7 +17,7 @@ export async function secondPackageOnceOffRefusal(
       FROM payroll_employee_components pec
       JOIN payroll_employees e ON e.id = pec.employee_id AND e.company_id = ${companyId}::uuid
       JOIN pay_package_components line ON line.component_id = pec.component_id AND line.package_id = ${packageId}::uuid AND line.is_recurring = FALSE
-     WHERE pec.employee_id = ${employeeId}::uuid AND pec.is_recurring = FALSE AND pec.superseded_at IS NULL
+     WHERE pec.employee_id = ${employeeId}::uuid AND pec.is_recurring = FALSE AND pec.superseded_at IS NULL AND ${stillReadAt('pec', RUNS_TO_COME)}
        AND (pec.effective_to IS NULL OR pec.effective_to >= pec.effective_from)
        AND date_trunc('month', pec.effective_from) = date_trunc('month', ${effectiveFrom}::date)
        AND EXISTS (SELECT 1 FROM audit_log a

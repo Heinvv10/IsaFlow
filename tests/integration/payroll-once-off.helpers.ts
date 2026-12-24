@@ -65,9 +65,9 @@ export async function world(label: string, frequency: Frequency | 'monthly' = 'w
   const add = (effectiveFrom: string, componentId = bonus, amount = 500) => r.call(components as Route, 'POST', url, employee,
     { body: { componentId, amount, effectiveFrom, isRecurring: false } });
   /** PATCH / DELETE name the assignment in ?aid=, which the rig's call does not set. */
-  const change = (method: 'PATCH' | 'DELETE', aid: string, body: unknown) => r.call(
+  const change = (method: 'PATCH' | 'DELETE', aid: string, body: unknown, as: { user?: string } = {}) => r.call(
     ((req: { query: Record<string, unknown> }, res: never) => { req.query.aid = aid; return (components as Route)(req as never, res); }) as Route,
-    method, url, employee, { body });
+    method, url, employee, { ...as, body });
 
   const create = async (periodStart: string, as: string = frequency): Promise<string> => {
     const made = await r.call(runs as Route, 'POST', '/api/payroll/runs', undefined, { body: { frequency: as, periodStart } });

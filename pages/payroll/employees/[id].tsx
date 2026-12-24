@@ -11,6 +11,7 @@ import { User, ArrowLeft, Loader2, AlertCircle } from 'lucide-react';
 import { EmployeeProfileCard } from '@/components/payroll/EmployeeProfileCard';
 import { EmployeeWorkCard } from '@/components/payroll/EmployeeWorkCard';
 import { EmployeeComponentsCard } from '@/components/payroll/EmployeeComponentsCard';
+import { ConfirmDialog } from '@/components/ui/ConfirmDialog';
 import { EmployeeTerminationCard } from '@/components/payroll/EmployeeTerminationCard';
 import { CostCentreAssignmentCard } from '@/components/payroll/CostCentreAssignmentCard';
 import { EmployeeHistoryCard } from '@/components/payroll/EmployeeHistoryCard';
@@ -138,6 +139,16 @@ export default function EmployeeDetailPage() {
               onEditDates={d.editAssignmentDates}
               adding={addingAssignment}
               notice={d.notice}
+            />
+            <ConfirmDialog
+              open={d.unclearCancel !== null}
+              title="Cancel this once-off?"
+              message={d.unclearCancel?.consequence ?? ''}
+              acceptLabel="Cancel once-off"
+              cancelLabel="Keep it"
+              tone="destructive"
+              onAccept={() => void d.endAssignment(d.unclearCancel!.assignmentId, true, true)}
+              onCancel={d.dismissUnclearCancel}
             />
             </div>
 

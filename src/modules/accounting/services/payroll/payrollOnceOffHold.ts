@@ -8,6 +8,7 @@ import { fmtDate } from '@/lib/fmtDate';
 import { ONCE_OFF_MARKER_VERSION } from './payrollCalculationVersion';
 import { payrollJournalInForce } from './payrollJournalChain';
 import { matchUnmarkedLine, type OnceOffRow, type UnmarkedLine } from './payrollOnceOffMatch';
+import { readableOn, RUNS_TO_COME } from './payrollCancelledOnceOff';
 
 export interface RunDays { start: string; end: string }
 
@@ -21,8 +22,9 @@ export interface OnceOffHolder extends RunDays {
   draft: boolean;
   /** The last day of the run's payroll month: a draft holds nothing dated after it. */
   monthEnd: string;
-  /** The run's line does not say which of several once-offs it paid: their dates. Held all the same, never counted as paid. */
-  unclear?: { dates: string[] };
+  /** The run's line does not say which of several once-offs it paid: their dates, and how many of them it paid. Held all the
+   *  same, never counted as paid. */
+  unclear?: { dates: string[]; paid: number };
 }
 
 /** A paid or approved run, or one whose posted journal still stands: what it paid stays its own. */
@@ -70,10 +72,10 @@ async function onceOffLines(db: TxSql, companyId: string, employeeId: string, se
   return lines;
 }
 
-export async function onceOffRows(db: TxSql, companyId: string, employeeId: string): Promise<OnceOffRow[]> {
+export async function onceOffRows(db: TxSql, companyId: string, employeeId: string): Promise<Array<OnceOffRow & { cancelledAfter: string | null }>> {
   const rows = (await db`
     SELECT pec.id, pec.component_id, pec.amount, pec.effective_from, pec.effective_to, pec.created_at, pec.superseded_at,
-           pec.supersede_inferred
+           pec.supersede_inferred, pec.cancelled_after
       FROM payroll_employee_components pec
       JOIN payroll_employees e ON e.id = pec.employee_id AND e.company_id = ${companyId}::uuid
      WHERE pec.employee_id = ${employeeId}::uuid AND pec.is_recurring = FALSE
@@ -83,16 +85,19 @@ export async function onceOffRows(db: TxSql, companyId: string, employeeId: stri
     id: String(r.id), componentId: String(r.component_id), amount: Number(r.amount), from: fmtDate(r.effective_from),
     to: r.effective_to ? fmtDate(r.effective_to) : null, createdAt: new Date(r.created_at as string | Date).getTime(),
     supersededAt: r.superseded_at == null ? null : new Date(r.superseded_at as string | Date).getTime(),
-    inferred: r.supersede_inferred === true,
+    inferred: r.supersede_inferred === true, cancelledAfter: r.cancelled_after == null ? null : fmtDate(r.cancelled_after),
   }));
 }
 
 /**
  * Assignment id -> the runs that have it on the employee's line, for the ids asked. `self`: the days of the weekly or
  * fortnightly run being read, left out. A draft of an earlier payroll month than the row's date is not one of them.
+ * `asAt`: the read date asked for. A row cancelled before it is no candidate for a line that does not name its rows,
+ * so what that line paid falls to the others.
  */
 export async function onceOffHolders(
   companyId: string, employeeId: string, self: RunDays | null, ids: string[], db: TxSql = sql, periodRunsOnly = false,
+  asAt: string = self?.end ?? RUNS_TO_COME,
 ): Promise<Map<string, OnceOffHolder[]>> {
   const out = new Map<string, OnceOffHolder[]>();
   if (ids.length === 0) return out;
@@ -103,10 +108,11 @@ export async function onceOffHolders(
   const lines = await onceOffLines(db, companyId, employeeId, self, periodRunsOnly, since);
   const named = (line: Line) => line.items.flatMap((i) => (i.assignmentId ? [i.assignmentId] : []));
   const paidElsewhere = new Set(lines.filter((l) => holdsAsPaid(l.holder)).flatMap(named));
+  const candidates = rows.filter((r) => readableOn(r.cancelledAfter, asAt));
   for (const line of lines) {
-    const match = matchUnmarkedLine(line, rows, paidElsewhere);
+    const match = matchUnmarkedLine(line, candidates, paidElsewhere);
     const held = new Map<string, OnceOffHolder>([...named(line), ...match.paid].map((id) => [id, line.holder]));
-    for (const { id, dates } of match.unclear) held.set(id, { ...line.holder, unclear: { dates } });
+    for (const { id, dates, paid } of match.unclear) held.set(id, { ...line.holder, unclear: { dates, paid } });
     for (const [id, holder] of held) {
       const from = asked.get(id);
       if (from !== undefined && !(holder.draft && from > holder.monthEnd)) out.set(id, [...(out.get(id) ?? []), holder]);
@@ -120,8 +126,8 @@ export async function onceOffHolders(
  * or an earlier draft has. A monthly run (`self` null): one a weekly or fortnightly run paid.
  */
 export async function onceOffsHeldFromRun(
-  companyId: string, employeeId: string, self: RunDays | null, ids: string[], db: TxSql = sql,
+  companyId: string, employeeId: string, self: RunDays | null, ids: string[], db: TxSql = sql, asAt?: string,
 ): Promise<Set<string>> {
-  const holders = await onceOffHolders(companyId, employeeId, self, ids, db, self === null);
+  const holders = await onceOffHolders(companyId, employeeId, self, ids, db, self === null, asAt);
   return new Set(ids.filter((id) => holders.get(id)?.some((h) => h.final || h.posted || (self !== null && h.draft && h.end < self.end))));
 }

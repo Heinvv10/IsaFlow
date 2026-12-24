@@ -28,6 +28,7 @@ vi.mock('@/modules/accounting/services/payroll/payrollEmployeeService', () => ({
 vi.mock('@/modules/accounting/services/payroll/payrollEmployeeComponentService', () => ({
   assignComponentToEmployee: vi.fn(),
   endEmployeeComponent: vi.fn(),
+  cancelledOnceOff: vi.fn(async () => null),
 }));
 vi.mock('@/modules/accounting/services/payroll/payrollComponentService', () => ({
   listComponents: vi.fn(),
