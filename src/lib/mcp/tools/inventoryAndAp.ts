@@ -2,12 +2,10 @@
  * MCP read tools: stock valuation and the supplier statement. (`list_items` and the rest of the item master
  * moved to `itemReadTools.ts` in Phase A, docs/design/items-inventory-po-mcp.md.)
  *
- * `stock_valuation` has to be read with its own description in hand. Three
- * parallel inventory models live in this schema and only one holds data:
- * `items` and `stock_items` are both empty, while `products` and
- * `stock_movements` carry every real row. A valuation built on either empty
- * model would confidently return zero, so this one reads the model that is
- * actually used and says which.
+ * `stock_valuation` has to be read with its own description in hand. It reads
+ * the legacy products model only: `products` and their rows in
+ * `stock_movements`. The stock of a tracked item (`items`, moved by goods
+ * receipts, no value) is not in it; `list_items` and `get_item` return that.
  *
  * `supplier_statement` is the deliberate mirror of `customer_statement`,
  * including the credit-note status rule that had hidden every applied customer
@@ -33,8 +31,8 @@ export const stockValuationTool: McpTool = {
   description:
     'Quantity on hand and value per product as at a date, derived from stock movements: inbound movements add, everything else subtracts, and value is the cost recorded ON each movement. ' +
     'READ THIS BEFORE TRUSTING THE TOTAL. Every PRODUCT movement in these books is a purchase carrying total_cost 0.00, so stock has been received and never valued — the report returns a real quantity against a zero value and flags each such product with unvalued: true rather than presenting R0 as a valuation somebody computed. ' +
-    'It reads the products/stock_movements model, which is the one that holds data. The items and stock_items catalogues are separate; list_items shows the first of those. The stock of a tracked catalogue item (inventory_tracked, moved by goods receipts, quantities only) is NOT in this report: list_items and get_item return it as quantity_on_hand. ' +
-    'stock_movements and stock_levels carry their own company_id since migration 1005 (backfilled from the product), but this report still scopes by joining YOUR products, which is the model that holds data. Movements whose product carries no company_id belong to no tenant and are NOT attributed to you (row level security also hides them from a tenant session, so for a tenant this disclosure fires only where the rows are visible). Their EXISTENCE is disclosed in excludedRows as product_has_no_company; their number and value are withheld on purpose, because that query cannot be scoped to you and any figure it returned would be computed from rows that may belong to other tenants. Stocktake movements record an absolute quantity rather than a change and are excluded from quantity on hand as stocktake_count_not_a_delta. universeTotal counts YOUR products; neither disclosure inflates it. ' +
+    'It reads the legacy products model only: products and their rows in stock_movements. The items and stock_items catalogues are separate; list_items shows the first of those. The stock of a tracked catalogue item (inventory_tracked, moved by goods receipts, quantities only) is NOT in this report: list_items and get_item return it as quantity_on_hand. ' +
+    'stock_movements and stock_levels carry their own company_id since migration 1005 (backfilled from the product), but this report still scopes by joining YOUR products. Movements whose product carries no company_id belong to no tenant and are NOT attributed to you (row level security also hides them from a tenant session, so for a tenant this disclosure fires only where the rows are visible). Their EXISTENCE is disclosed in excludedRows as product_has_no_company; their number and value are withheld on purpose, because that query cannot be scoped to you and any figure it returned would be computed from rows that may belong to other tenants. Stocktake movements record an absolute quantity rather than a change and are excluded from quantity on hand as stocktake_count_not_a_delta. universeTotal counts YOUR products; neither disclosure inflates it. ' +
     'It is not a stock ledger and does not show individual movements, does not apply FIFO, weighted-average or any other costing method beyond the cost written on each movement, and is not reconciled to any GL inventory account.',
   scope: 'read:reports',
   write: false,

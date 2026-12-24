@@ -124,7 +124,7 @@
 --   DROP TRIGGER IF EXISTS items_keep_tracking_with_stock ON public.items; DROP FUNCTION IF EXISTS public.items_keep_tracking_with_stock();
 --   DROP TRIGGER IF EXISTS stock_movements_item_rows_append_only ON public.stock_movements;
 --   DROP FUNCTION IF EXISTS public.stock_movements_item_rows_append_only();
---   GRANT UPDATE, DELETE ON public.stock_movements TO app_user, platform_admin;
+--   REVOKE UPDATE (item_id) ON public.stock_movements FROM app_user; GRANT UPDATE, DELETE ON public.stock_movements TO app_user, platform_admin;
 --   ALTER TABLE public.stock_movements DROP CONSTRAINT IF EXISTS stock_movements_reversal_fkey, DROP CONSTRAINT IF EXISTS
 --     stock_movements_company_warehouse_fkey, DROP CONSTRAINT IF EXISTS stock_movements_item_row, DROP CONSTRAINT IF EXISTS
 --     stock_movements_reversal_shape, DROP CONSTRAINT IF EXISTS stock_movements_source_line_named, DROP CONSTRAINT IF EXISTS
@@ -137,6 +137,7 @@
 --   ALTER TABLE public.stock_movements DROP COLUMN IF EXISTS reverses_movement_type, DROP COLUMN IF EXISTS reverses_movement_id, DROP COLUMN IF EXISTS source_line_id,
 --     DROP COLUMN IF EXISTS movement_date, ALTER COLUMN product_id SET NOT NULL;
 --   ALTER TABLE public.warehouses DROP COLUMN IF EXISTS location_type;
+--   COMMENT ON COLUMN public.items.current_qty IS NULL;
 --   SELECT public.app_service_sync_policies();
 --   (quantity and current_qty stay NUMERIC(19,4): narrowing them could round.)
 

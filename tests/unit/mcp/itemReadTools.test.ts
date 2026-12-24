@@ -218,6 +218,8 @@ describe('list_items compatibility (one release)', () => {
   it('sends nobody to stock_valuation for the stock of an item: it reports legacy product stock only', () => {
     expect(listItemsTool.description).not.toMatch(/use stock_valuation/);
     expect(listItemsTool.description).toMatch(/stock_valuation reports the stock of those legacy products only/);
+    expect(stockValuationTool.description).toMatch(/reads the legacy products model only/);
+    expect(stockValuationTool.description).not.toMatch(/holds data/); // items hold stock too
     for (const t of [listItemsTool, getItemTool, stockValuationTool]) expect(t.description, t.name).toContain('quantity_on_hand');
   });
 
