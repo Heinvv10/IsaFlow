@@ -17,6 +17,8 @@ import { sql } from '@/lib/neon';
 import type { DbRow, TxSql } from '@/lib/neon';
 import { formatMoney } from '@/lib/money/formatMoney';
 import { fringeBenefitOf, type ApplyLoanResult } from './payrollLoanService';
+import { chargedLoanRate } from './payrollLoanSchedule';
+import { officialRateFor } from './payrollLoanOfficialRate';
 import { listPayrollRunEmployees } from './payrollEmployeeService';
 import { loadLoanComponents, type LoanComponents } from './payrollRunLoanComponents';
 import type { ValidationResult } from './payrollTypes';
@@ -35,7 +37,7 @@ export interface WithheldLoan {
   missing: Array<'deduction' | 'fringe'>;
 }
 
-export interface LoanInRun { loanId: string; companyId: string; runId: string; periodYear: number; periodMonth: number; officialRate: number }
+export interface LoanInRun { loanId: string; companyId: string; runId: string; periodYear: number; periodMonth: number; officialRate: number | null }
 
 const round2 = (n: number) => Math.round(n * 100) / 100;
 
@@ -55,7 +57,7 @@ async function loanNeeds(loan: LoanInRun, present: LoanComponentsPresent, db: Tx
          AND (p.run_id = ${loan.runId}::uuid
            OR (p.run_id IS NULL AND p.period_year = ${loan.periodYear} AND p.period_month = ${loan.periodMonth}))
     )
-    SELECT l.id, l.loan_number, l.employee_id, pe.employee_number, l.annual_interest_rate,
+    SELECT l.id, l.loan_number, l.employee_id, pe.employee_number, l.method, l.annual_interest_rate,
            s.interest, s.principal, s.opening_balance
       FROM payroll_loans l
       JOIN payroll_employees pe ON pe.id = l.employee_id
@@ -74,7 +76,7 @@ async function loanNeeds(loan: LoanInRun, present: LoanComponentsPresent, db: Tx
   const r = rows[0];
   if (!r) return null;
   const instalment = round2(Number(r.interest) + Number(r.principal));
-  const fringeBenefit = fringeBenefitOf(loan.officialRate, Number(r.annual_interest_rate), Number(r.opening_balance));
+  const fringeBenefit = fringeBenefitOf(loan.officialRate, chargedLoanRate(r.method, r.annual_interest_rate), Number(r.opening_balance), loan);
   const missing = [
     ...(instalment > 0 && !present.deduction ? ['deduction' as const] : []),
     ...(fringeBenefit > 0 && !present.fringe ? ['fringe' as const] : []),
@@ -141,7 +143,7 @@ export function fringeNotRecordedResults(applied: Map<string, ApplyLoanResult[]>
  * has no 3801 earning to carry it; both block approval. Read only (MCP calculate_pay_run's dry run).
  */
 export async function previewWithheldLoans(
-  companyId: string, runId: string, period: { year: number; month: number }, officialRate: number,
+  companyId: string, runId: string, period: { year: number; month: number }, officialRate: number | null,
 ): Promise<WithheldLoan[]> {
   const components = await loadLoanComponents(companyId);
   const present = { deduction: components.deduction != null, fringe: components.fringe != null };
@@ -165,7 +167,7 @@ export async function previewWithheldLoans(
 
 /** The loans a calculation of this run does not take, as the MCP calculate_pay_run reports them. */
 export async function withheldLoansReport(companyId: string, run: { id: string; periodYear: number; periodMonth: number }) {
-  const held = await previewWithheldLoans(companyId, run.id, { year: run.periodYear, month: run.periodMonth }, runOfficialRate());
+  const held = await previewWithheldLoans(companyId, run.id, { year: run.periodYear, month: run.periodMonth }, officialRateFor(run.periodYear, run.periodMonth));
   return held.map((w) => ({
     employee_number: w.employeeNumber,
     loan_number: w.loanNumber,
@@ -174,6 +176,3 @@ export async function withheldLoansReport(companyId: string, run: { id: string; 
     withheld: w.missing.includes('deduction'),
   }));
 }
-
-/** The run's official rate, as calculatePayrollRun reads it. */
-export const runOfficialRate = () => Number(process.env.SARS_OFFICIAL_RATE ?? 0.085);

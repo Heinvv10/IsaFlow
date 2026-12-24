@@ -7,6 +7,7 @@ import { AppLayout } from '@/components/layout/AppLayout';
 import { apiFetch, apiErrorMessage, assertOk, ApiEnvelopeError } from '@/lib/apiFetch';
 import { formatCurrency } from '@/utils/formatters';
 import { fractionAsPercent } from '@/modules/accounting/services/payroll/loanRateInput';
+import { chargedLoanRate } from '@/modules/accounting/services/payroll/payrollLoanSchedule';
 import { Banknote, Loader2, AlertCircle, Plus } from 'lucide-react';
 import { payrollLoadMessage } from '@/lib/payrollDetailAccess';
 import { WriteOnly } from '@/components/payroll/WriteOnly';
@@ -182,7 +183,7 @@ export default function LoansListPage() {
                       <td data-label="Description" className="py-3 px-4 text-[var(--ff-text-primary)]">{l.description}</td>
                       <td data-label="Method" className="py-3 px-4 text-[var(--ff-text-secondary)]">{l.method.replace('_', ' ')}</td>
                       <td data-label="Status" className="py-3 px-4"><StatusBadge status={l.status} /></td>
-                      <td data-label="Rate" className="py-3 px-4 text-right tabular-nums text-[var(--ff-text-secondary)]">{fractionAsPercent(l.annualInterestRate).toFixed(2)}%</td>
+                      <td data-label="Rate" className="py-3 px-4 text-right tabular-nums text-[var(--ff-text-secondary)]">{fractionAsPercent(chargedLoanRate(l.method, l.annualInterestRate)).toFixed(2)}%</td>
                       <td data-label="Principal" className="py-3 px-4 text-right tabular-nums text-[var(--ff-text-primary)]">{formatCurrency(l.principal)}</td>
                       <td data-label="Outstanding" className="py-3 px-4 text-right tabular-nums text-[var(--ff-text-primary)] font-medium">{formatCurrency(l.outstandingBalance)}</td>
                       <td className="py-3 px-4 text-right">
