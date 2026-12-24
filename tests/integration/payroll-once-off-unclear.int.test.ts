@@ -65,6 +65,8 @@ describe.each(['weekly', 'fortnightly'] as const)('once-offs a monthly run may h
       const next = await w.create(frequency === 'weekly' ? '2026-03-04' : '2026-03-11', frequency);
       await w.calculateAcross(next);
       await acknowledgeShares(w, next);
+      // Not listed as an amount no run pays either: it was cancelled.
+      expect((await w.warned(next)).lines).toEqual([]);
       await w.approve(next);
       expect(await onceOffs()).toEqual([FEBRUARY]);
     }, 180_000);
