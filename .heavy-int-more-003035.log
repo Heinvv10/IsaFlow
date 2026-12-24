@@ -1,0 +1,74 @@
+QUEUED 00:30:35
+START 00:31:24
+=== routed to isaflow_test
+DB target: isaflow_test on throwaway cluster /srv/data/hein/test-clusters/intonceoff.fiCHQQ, 127.0.0.1:46545
+(!) Your Vite config uses features that are unsupported by `configLoader: 'native'`, which is planned to become the default in a future major version of Vite:
+  - ESM syntax in a file loaded as CommonJS (vitest.integration.config.ts:1:1). Use a `.mjs` extension or set `"type": "module"` in the closest package.json
+Set `VITE_CONFIG_NATIVE_IGNORE_WARNING=true` to suppress this warning.
+
+ RUN  v4.1.12 /home/hein/Workspace/IsaFlow-wt-onceoff
+
+(node:3403038) DeprecationWarning: Calling client.query() when the client is already executing a query is deprecated and will be removed in pg@9.0. Use async/await or an external async flow control mechanism instead.
+(Use `node --trace-deprecation ...` to show where the warning was created)
+ ✓ tests/integration/w6-efa-filing-file.int.test.ts (4 tests) 653ms
+ ✓ tests/integration/tax-return-versions-emp.int.test.ts (12 tests) 583ms
+ ✓ tests/integration/setup-progress.int.test.ts (8 tests) 314ms
+ ✓ tests/integration/tax-return-file-guards.int.test.ts (9 tests) 2913ms
+     ✓ every invisible character is a 400 for a reference and for a reason, never a 500  444ms
+     ✓ an EMP201 filing waits for an approval in flight, so the drift check and the commit see one payroll state  535ms
+     ✓ a finalise queues behind a send in flight: it waits for the period's draft lock the ISV path holds  509ms
+     ✓ both routes answer 429 once a user is over the rate limit (checked before any lookup or write)  854ms
+
+ Test Files  4 passed (4)
+      Tests  33 passed (33)
+   Start at  00:31:29
+   Duration  9.94s (transform 2.70s, setup 325ms, import 4.73s, tests 4.46s, environment 0ms)
+
+=== two databases, and the counts query
+DB target: isaflow_schema_fixture on throwaway cluster /srv/data/hein/test-clusters/intonceoff.S46YED, 127.0.0.1:38779
+(!) Your Vite config uses features that are unsupported by `configLoader: 'native'`, which is planned to become the default in a future major version of Vite:
+  - ESM syntax in a file loaded as CommonJS (vitest.integration.config.ts:1:1). Use a `.mjs` extension or set `"type": "module"` in the closest package.json
+Set `VITE_CONFIG_NATIVE_IGNORE_WARNING=true` to suppress this warning.
+
+ RUN  v4.1.12 /home/hein/Workspace/IsaFlow-wt-onceoff
+
+ ✓ tests/integration/w7-ad2-writer-role.int.test.ts (6 tests) 356ms
+COUNTQ [{"database":"isaflow_schema_fixture"},{"once_offs_in_more_than_one_run":"0","payments_beyond_the_first":"0","employees":"0"}] [{"database":"isaflow_schema_fixture"},{"once_offs_in_more_than_one_run":"1","payments_beyond_the_first":"1","employees":"1"}]
+ ✓ tests/integration/zz-once-off-count.int.test.ts (1 test) 1490ms
+     ✓ counts 0 for rows paid once and 1 for a row two runs hold  1406ms
+
+ Test Files  2 passed (2)
+      Tests  7 passed (7)
+   Start at  00:31:44
+   Duration  8.48s (transform 4.44s, setup 251ms, import 6.16s, tests 1.85s, environment 0ms)
+
+=== MUTATION reader
+     × is paid by the weekly run of its week and no other: earning, deduction and package once-off 2430ms
+     × is paid by the fortnightly run of its fortnight and no other 1202ms
+     × pays it in its own week once the run that holds it is reopened to be recalculated 1540ms
+      Tests  3 failed | 5 passed (8)
+=== MUTATION already
+     × pays no second time a once-off that an approved run already holds 1545ms
+      Tests  1 failed | 7 passed (8)
+=== MUTATION grid
+     × the grid of a later week does not list an earlier week's once-off units 410ms
+      Tests  1 failed | 7 passed (8)
+=== MUTATION ownrun
+     × is refused with a sentence when no run could pay it, writing nothing 1122ms
+     × is accepted again for a week whose run was reopened and reversed, and paid by that run 661ms
+      Tests  2 failed | 6 passed (8)
+=== MUTATION later
+     × is refused with a sentence when no run could pay it, writing nothing 977ms
+      Tests  1 failed | 7 passed (8)
+=== MUTATION start
+     × is refused with a sentence when no run could pay it, writing nothing 908ms
+      Tests  1 failed | 7 passed (8)
+=== MUTATION dates
+     × is accepted for a week not yet paid, makes its draft recalculate, and may still be cancelled or re-dated 955ms
+      Tests  1 failed | 7 passed (8)
+=== MUTATION reopened
+     × pays it in its own week once the run that holds it is reopened to be recalculated 1267ms
+      Tests  1 failed | 7 passed (8)
+?? tests/integration/zz-once-off-count.int.test.ts
+PEAK_BYTES 855691264
+EXIT 0

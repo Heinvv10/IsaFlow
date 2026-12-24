@@ -1,0 +1,35 @@
+QUEUED 13:16:18
+START 13:16:27
+DB target: isaflow_schema_fixture on throwaway cluster /srv/data/hein/test-clusters/intonceoff.ydcL3x, 127.0.0.1:45883
+current_database: postgres on port 45883
+current_database: isaflow_schema_fixture
+(!) Your Vite config uses features that are unsupported by `configLoader: 'native'`, which is planned to become the default in a future major version of Vite:
+  - ESM syntax in a file loaded as CommonJS (vitest.integration.config.ts:1:1). Use a `.mjs` extension or set `"type": "module"` in the closest package.json
+Set `VITE_CONFIG_NATIVE_IGNORE_WARNING=true` to suppress this warning.
+
+ RUN  v4.1.12 /home/hein/Workspace/IsaFlow-wt-onceoff
+
+{"level":"info","message":"Calculating payroll run","timestamp":"2026-03-31T10:00:00.000Z","component":"payrollRunService","data":{"runId":"86617891-3a7e-45a9-a64f-df7e6a5a6ea7","companyId":"4d105e69-f2d2-4cce-9353-d7673fa75939"}}
+{"level":"info","message":"SDL leviability basis","timestamp":"2026-03-31T10:00:00.000Z","component":"sdlLeviabilityService","data":{"runId":"86617891-3a7e-45a9-a64f-df7e6a5a6ea7","companyId":"4d105e69-f2d2-4cce-9353-d7673fa75939","annual":1008000,"priorRemuneration":0,"priorPeriods":0,"elapsedPeriods":1,"monthOthers":0,"sameFrequency":0,"periodic":null,"source":"calculation"}}
+{"level":"error","message":"System account not found","timestamp":"2026-03-31T10:00:00.000Z","component":"accounting","data":{"key":"bank","companyId":"4d105e69-f2d2-4cce-9353-d7673fa75939","gap":"no_claimant","nearMisses":0}}
+{"level":"info","message":"SDL leviability basis","timestamp":"2026-03-31T10:00:00.000Z","component":"sdlLeviabilityService","data":{"runId":"86617891-3a7e-45a9-a64f-df7e6a5a6ea7","companyId":"4d105e69-f2d2-4cce-9353-d7673fa75939","annual":1008000,"priorRemuneration":0,"priorPeriods":0,"elapsedPeriods":1,"monthOthers":0,"sameFrequency":0,"periodic":null,"source":"approval-gate"}}
+{"level":"info","message":"Payroll run calculated","timestamp":"2026-03-31T10:00:00.000Z","component":"payrollRunService","data":{"runId":"86617891-3a7e-45a9-a64f-df7e6a5a6ea7","employeeCount":4,"totalGross":84000}}
+{"level":"info","message":"Calculating payroll run","timestamp":"2026-03-31T10:00:00.000Z","component":"payrollRunService","data":{"runId":"f1de1cca-2ea3-41ca-8abb-f81f6684f113","companyId":"4d105e69-f2d2-4cce-9353-d7673fa75939"}}
+{"level":"info","message":"SDL leviability basis","timestamp":"2026-03-31T10:00:00.000Z","component":"sdlLeviabilityService","data":{"runId":"f1de1cca-2ea3-41ca-8abb-f81f6684f113","companyId":"4d105e69-f2d2-4cce-9353-d7673fa75939","annual":1072200,"priorRemuneration":84000,"priorPeriods":1,"elapsedPeriods":2,"monthOthers":0,"sameFrequency":0,"periodic":null,"source":"calculation"}}
+{"level":"error","message":"System account not found","timestamp":"2026-03-31T10:00:00.000Z","component":"accounting","data":{"key":"bank","companyId":"4d105e69-f2d2-4cce-9353-d7673fa75939","gap":"no_claimant","nearMisses":0}}
+{"level":"info","message":"SDL leviability basis","timestamp":"2026-03-31T10:00:00.000Z","component":"sdlLeviabilityService","data":{"runId":"f1de1cca-2ea3-41ca-8abb-f81f6684f113","companyId":"4d105e69-f2d2-4cce-9353-d7673fa75939","annual":1072200,"priorRemuneration":84000,"priorPeriods":1,"elapsedPeriods":2,"monthOthers":0,"sameFrequency":0,"periodic":null,"source":"approval-gate"}}
+{"level":"info","message":"Payroll run calculated","timestamp":"2026-03-31T10:00:00.000Z","component":"payrollRunService","data":{"runId":"f1de1cca-2ea3-41ca-8abb-f81f6684f113","employeeCount":5,"totalGross":94700}}
+{"level":"info","message":"Calculating payroll run","timestamp":"2026-03-31T10:00:00.000Z","component":"payrollRunService","data":{"runId":"f36395ed-b481-4f17-8e9a-ff9c1bfe4e4a","companyId":"4d105e69-f2d2-4cce-9353-d7673fa75939"}}
+{"level":"info","message":"SDL leviability basis","timestamp":"2026-03-31T10:00:00.000Z","component":"sdlLeviabilityService","data":{"runId":"f36395ed-b481-4f17-8e9a-ff9c1bfe4e4a","companyId":"4d105e69-f2d2-4cce-9353-d7673fa75939","annual":1088800,"priorRemuneration":178700,"priorPeriods":2,"elapsedPeriods":3,"monthOthers":0,"sameFrequency":0,"periodic":null,"source":"calculation"}}
+{"level":"error","message":"System account not found","timestamp":"2026-03-31T10:00:00.000Z","component":"accounting","data":{"key":"bank","companyId":"4d105e69-f2d2-4cce-9353-d7673fa75939","gap":"no_claimant","nearMisses":0}}
+{"level":"info","message":"SDL leviability basis","timestamp":"2026-03-31T10:00:00.000Z","component":"sdlLeviabilityService","data":{"runId":"f36395ed-b481-4f17-8e9a-ff9c1bfe4e4a","companyId":"4d105e69-f2d2-4cce-9353-d7673fa75939","annual":1088800,"priorRemuneration":178700,"priorPeriods":2,"elapsedPeriods":3,"monthOthers":0,"sameFrequency":0,"periodic":null,"source":"approval-gate"}}
+{"level":"info","message":"Payroll run calculated","timestamp":"2026-03-31T10:00:00.000Z","component":"payrollRunService","data":{"runId":"f36395ed-b481-4f17-8e9a-ff9c1bfe4e4a","employeeCount":5,"totalGross":93500}}
+ ✓ tests/integration/payroll-run-read-date-figures.int.test.ts (5 tests) 318ms
+
+ Test Files  1 passed (1)
+      Tests  5 passed (5)
+   Start at  13:16:30
+   Duration  1.62s (transform 828ms, setup 156ms, import 1.07s, tests 318ms, environment 0ms)
+
+PEAK_BYTES 602144768
+EXIT 0
