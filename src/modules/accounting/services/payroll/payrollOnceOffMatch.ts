@@ -1,6 +1,6 @@
 /**
  * Which once-offs a line without ids (a monthly run of an earlier calculation, or a weekly or fortnightly one before
- * version 24) paid. Pure. Matched on component and amount, and on the hours, days or km where the line kept them. It
+ * version 26) paid. Pure. Matched on component and amount, and on the hours, days or km where the line kept them. It
  * never ranks rows: where more once-offs could have been paid than the line carries, it says they are not clear, and
  * approval asks the user (payrollOnceOffGate).
  */

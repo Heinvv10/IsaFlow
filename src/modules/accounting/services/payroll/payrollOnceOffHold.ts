@@ -1,6 +1,6 @@
 /**
  * Which runs HOLD a once-off, read from what each run stored on the employee's line. A run stores the assignment's id on
- * each once-off item (calculation version 24). A line without ids (an earlier calculation) is matched by component and
+ * each once-off item (calculation version 26). A line without ids (an earlier calculation) is matched by component and
  * amount (payrollOnceOffMatch), which says so where it cannot tell which once-off was paid.
  */
 import { sql, type DbRow, type TxSql } from '@/lib/neon';
