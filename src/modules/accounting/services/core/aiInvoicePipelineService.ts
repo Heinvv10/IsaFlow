@@ -5,7 +5,7 @@
  */
 
 import type { ExtractedDocument } from '@/modules/accounting/types/documentCapture.types';
-import { CHECK_LINE_VAT_NOTE, readNote, scannedBillLines, type ScannedClass } from './scannedBillLines';
+import { CHECK_LINE_VAT_NOTE, VAT_PER_LINE_UNREAD_NOTE, readNote, scannedBillLines, type ScannedClass } from './scannedBillLines';
 import { formatMoney } from '@/lib/money/formatMoney';
 import { headerMiss } from '../ap/billHeaderAdds';
 
@@ -201,8 +201,10 @@ export function buildInvoiceFromExtraction(
   // Lines that were read and could not be reconciled at all are checked too, not only those replaced by one line.
   const checkLines = header === null && extracted.lineItems.length > 0 && (scanned === null || scanned.checkVat);
   const needsVatReview = header !== null || checkLines;
-  const said = [vatRead ? null : VAT_UNREAD_NOTE, header, checkLines ? CHECK_LINE_VAT_NOTE : null].filter(Boolean).join(' ');
-  const notes = [said, needsVatReview && extracted.lineItems.length > 0 ? readNote(extracted.lineItems) : ''].filter(Boolean).join('\n');
+  const vatUnread = scanned?.vatUnread === true;
+  const perLine = vatUnread ? VAT_PER_LINE_UNREAD_NOTE : CHECK_LINE_VAT_NOTE;
+  const said = [vatRead ? null : VAT_UNREAD_NOTE, header, checkLines ? perLine : null].filter(Boolean).join(' ');
+  const notes = [said, needsVatReview && extracted.lineItems.length > 0 ? readNote(extracted.lineItems, vatUnread) : ''].filter(Boolean).join('\n');
 
   return {
     supplierId,

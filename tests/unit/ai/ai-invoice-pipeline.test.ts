@@ -332,6 +332,18 @@ describe('Invoice Building — line items (PRD-05 Phase 2)', () => {
     expect(inv.notes).toMatch(/^Check the VAT per line\.\nRead from the scan, does not add up to the bill total:\n/);
   });
 
+  it('lines that add up but whose VAT per line cannot be read say that, not that they do not add up', () => {
+    const line = (description: string, amount: number, vatClassification: 'standard' | null) =>
+      ({ description, quantity: 1, unitPrice: amount, total: amount, vatAmount: null, vatClassification, glAccountSuggestion: null });
+    const inv = buildInvoiceFromExtraction(makeExtracted({
+      subtotal: 1500, vatAmount: 150, totalAmount: 1650, lineItems: [line('Taxed', 1000, 'standard'), line('Other', 500, null)],
+    }), 'sup-001');
+
+    expect(inv.notes).toMatch(/^Amounts add up, but the VAT per line could not be read\. Check the VAT per line\.\nRead from the scan:\nTaxed: /);
+    expect(inv.notes).not.toContain('does not add up');
+    expect(inv.needsVatReview).toBe(true);
+  });
+
   it('a header whose net and VAT do not make its total gets no line, and says so', () => {
     const inv = buildInvoiceFromExtraction(makeExtracted({ subtotal: 2000, vatAmount: 300, totalAmount: 2500 }), 'sup-001');
 

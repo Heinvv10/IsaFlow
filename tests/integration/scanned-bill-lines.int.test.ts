@@ -14,6 +14,8 @@ vi.mock('@/modules/accounting/services/capture/captureUploadForm', async (orig) 
   parseUploadForm: async () => ({ files: { file: { originalFilename: 'bill.png', mimetype: 'image/png', size: 16 } } }),
   uploadedBuffer: () => Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.from(`fixture-${m.n}`)]),
 }));
+// The suite uploads more than one address may read in a quarter of an hour; the limiter is not what it tests.
+vi.mock('@/lib/rateLimit', async (orig) => ({ ...(await orig<typeof import('@/lib/rateLimit')>()), checkAiRateLimit: async () => true }));
 vi.mock('@/lib/supabaseStorage', async (orig) => (await import('./capture-read-storage.helpers')).fakeSupabaseStorage(await orig()));
 
 import capture from '../../pages/api/accounting/document-capture';
@@ -24,7 +26,7 @@ import billDetail from '../../pages/api/accounting/supplier-invoices-detail';
 import { generateSupplierInvoicePdf } from '@/modules/accounting/services/ap/supplierInvoicePdfBuilder';
 import { fmtZAR } from '@/modules/accounting/services/core/pdfShared';
 import { getBankLineInvoices } from '@/modules/accounting/services/bank/bankLineInvoiceService';
-import { getSupplierInvoiceTool } from '@/lib/mcp/tools/supplierInvoices';
+import { getSupplierInvoiceTool, listSupplierInvoicesTool } from '@/lib/mcp/tools/supplierInvoices';
 import { callTool } from './helpers/poImportHarness';
 import { updateSupplierInvoiceTool } from '@/lib/mcp/tools/writeUpdateSupplierInvoice';
 import { approveSupplierInvoiceTool } from '@/lib/mcp/tools/writeSupplierInvoices';
@@ -159,7 +161,7 @@ describe('a scanned supplier bill', () => {
     expect(b.items).toEqual([['As per invoice', 1500, 150, null]]);
     expect([b.header, b.gl]).toEqual([[1650, 150], journal(150, 1650)]);
     // What was read is kept on the bill, and the line carries the rate the header figures make, never 15.
-    expect(String(b.notes).replace(/\u00a0/g, ' ')).toMatch(/^Check the VAT per line\.\nRead from the scan, does not add up to the bill total:\nTaxed: 1 x R\s?1\s?000[.,]00 = R\s?1\s?000[.,]00\nOther: 1 x R\s?500[.,]00 = R\s?500[.,]00$/);
+    expect(String(b.notes).replace(/\u00a0/g, ' ')).toMatch(/^Amounts add up, but the VAT per line could not be read\. Check the VAT per line\.\nRead from the scan:\nTaxed: 1 x R\s?1\s?000[.,]00 = R\s?1\s?000[.,]00\nOther: 1 x R\s?500[.,]00 = R\s?500[.,]00$/);
     expect((await lineRows()).map((x) => x.rate)).toEqual([10]);
   }, 120_000);
 
@@ -225,6 +227,37 @@ describe.each(['pipeline', 'capturePost'] as const)('a scanned bill that needs c
     }
     expect([(await bill()).status, await gl()]).toEqual(['draft', []]);
     expect((await call(billAction, 'POST', {}, { action: 'approve', invoiceId: made.id })).statusCode).toBe(200);
+  }, 120_000);
+
+  it('whose lines an assistant has put right is still for a person, and both MCP reads say so', async () => {
+    await posted(`fixed-${via}`, [['Widget', 1150, 'standard']], 150, 1150, via, 900);
+    const made = await bill();
+    const ctx = { co: company, owner: admin } as never;
+    const waiting = async () => {
+      const one = JSON.parse((await callTool(pool, ctx, getSupplierInvoiceTool, { invoice_id: made.id })).text) as { approval_needs_a_person?: string | null };
+      const list = JSON.parse((await callTool(pool, ctx, listSupplierInvoicesTool, {})).text) as { invoices: Array<{ approval_needs_a_person?: string | null }> };
+      expect(list.invoices.map((i) => i.approval_needs_a_person)).toEqual([one.approval_needs_a_person]);
+      return one.approval_needs_a_person;
+    };
+    expect(await waiting()).toMatch(/plus VAT/);
+
+    const fixed = await callTool(pool, ctx, updateSupplierInvoiceTool, {
+      invoice_id: made.id, idempotency_key: `fix-${made.id}`, change_total: true,
+      lines: [{ description: 'Widget', quantity: 1, unit_price: 1000, tax_rate: 15 }],
+    });
+    expect([fixed.isError, fixed.isError ? fixed.text : '']).toEqual([false, '']);
+    expect([(await bill()).total, (await bill()).tax]).toEqual([1150, 150]);
+
+    expect(await waiting()).toContain('need checking by a person');
+    const one = await callTool(pool, ctx, approveSupplierInvoiceTool, { invoice_id: made.id });
+    expect([one.isError, one.text]).toEqual([true, expect.stringContaining('need checking by a person')]);
+    for (const dry_run of [true, false]) {
+      expect((await callTool(pool, ctx, bulkApproveSupplierInvoicesTool, { invoice_ids: [made.id], dry_run })).text).toContain('need checking by a person');
+    }
+    expect([(await bill()).status, await gl()]).toEqual(['draft', []]);
+    expect((await call(billAction, 'POST', {}, { action: 'approve', invoiceId: made.id })).statusCode).toBe(200);
+    expect(await gl()).toEqual(journal(150, 1150));
+    expect(await waiting()).toBeNull();
   }, 120_000);
 
   it('can be approved when its header adds up, although its line does not come to the header net', async () => {

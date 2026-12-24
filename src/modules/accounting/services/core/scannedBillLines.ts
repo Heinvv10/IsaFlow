@@ -23,16 +23,20 @@ export interface ScannedLine {
 
 export interface ScannedHeader { total: number; vat: number; rate: number }
 
-/** `checkVat`: the lines could not be made out with certainty, and the bill says so. */
-export interface ScannedBillLines { lines: ScannedLine[]; checkVat: boolean }
+/**
+ * `checkVat`: the lines could not be made out with certainty, and the bill says so. `vatUnread`: their amounts do add up,
+ * only the VAT per line could not be read.
+ */
+export interface ScannedBillLines { lines: ScannedLine[]; checkVat: boolean; vatUnread: boolean }
 
 export const CHECK_LINE_VAT_NOTE = 'Check the VAT per line.';
+export const VAT_PER_LINE_UNREAD_NOTE = `Amounts add up, but the VAT per line could not be read. ${CHECK_LINE_VAT_NOTE}`;
 export const NOT_ADDING_MARK = 'Read from the scan, does not add up to the bill total';
 
 /** What the scan read, kept in the bill's note where its lines are not used. */
-export function readNote(items: ExtractedLineItem[]): string {
+export function readNote(items: ExtractedLineItem[], adds = false): string {
   const shown = (v: number | null | undefined) => (v == null ? 'not read' : formatMoney(v));
-  return `${NOT_ADDING_MARK}:\n${items.map((i) => `${i.description}: ${i.quantity ?? 1} x ${shown(i.unitPrice)} = ${shown(i.total)}`).join('\n')}`;
+  return `${adds ? 'Read from the scan' : NOT_ADDING_MARK}:\n${items.map((i) => `${i.description}: ${i.quantity ?? 1} x ${shown(i.unitPrice)} = ${shown(i.total)}`).join('\n')}`;
 }
 
 const cents = (rand: number): number => Math.round(rand * 100);
@@ -85,11 +89,12 @@ function classesOf(items: ExtractedLineItem[], read: Read, vat: number, net: num
  * The one line a bill is stored as when its lines cannot be made out. It is given the full rate only where the header VAT
  * is that rate and the scan read no untaxed line; else it has no class and carries the rate the header figures make.
  */
-function asPerInvoice(items: ExtractedLineItem[], net: number, vat: number, rate: number): ScannedBillLines {
+function asPerInvoice(items: ExtractedLineItem[], net: number, vat: number, rate: number, vatUnread: boolean): ScannedBillLines {
   const whole = vat !== 0 && !untaxedRead(items) && Math.abs(vat - Math.round(net * rate / 100)) <= 1;
   const effective = net > 0 ? Math.min(999.99, Math.round(vat * 10000 / net) / 100) : 0;
   return {
     checkVat: true,
+    vatUnread,
     lines: [{
       description: 'As per invoice', quantity: 1, unitPrice: net / 100, lineTotal: net / 100, taxAmount: vat / 100,
       taxRate: vat === 0 ? 0 : whole ? rate : effective, vatClassification: vat === 0 ? 'zero_rated' : whole ? 'standard' : null,
@@ -105,7 +110,7 @@ export function scannedBillLines(items: ExtractedLineItem[], header: ScannedHead
   const net = total - vat;
   const read = readAmounts(items, total, net);
   const classes = read && classesOf(items, read, vat, net, header.rate);
-  if (!read || !classes) return asPerInvoice(items, net, vat, header.rate);
+  if (!read || !classes) return asPerInvoice(items, net, vat, header.rate, read !== null);
 
   const rates = classes.map((c) => (vat !== 0 && taxed(c) ? header.rate : 0));
   const nets = read.amounts.map((amount, i) => (read.inclusive ? Math.round(amount * 100 / (100 + rates[i]!)) : amount));
@@ -116,6 +121,7 @@ export function scannedBillLines(items: ExtractedLineItem[], header: ScannedHead
 
   return {
     checkVat: false,
+    vatUnread: false,
     lines: items.map((item, i) => {
       const quantity = item.quantity ?? 1;
       // A price the document shows net stays as printed.
