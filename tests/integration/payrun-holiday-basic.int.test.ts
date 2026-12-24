@@ -53,6 +53,13 @@ beforeEach(async () => {
 afterEach(async () => { await fx.dropCompany(); });
 afterAll(fx.tearDown);
 
+/** The run's warnings naming the earning priced on, after a recalculation. */
+const warned = async () => {
+  await fx.recalculate(dec);
+  return ((await fx.line(dec)).validation_results as Array<{ code: string; severity: string; message: string }>)
+    .filter((v) => v.code === 'HOLIDAY_SALARY_EARNING');
+};
+
 describe('the basic salary of a public holiday', () => {
   it('a salary that ends mid-month beside a shift allowance: no price after it, never the allowance\'s', async () => {
     await salary(`effective_to = '2026-12-15'`);
@@ -143,11 +150,12 @@ describe('the basic salary of a public holiday', () => {
     await refused('2026-12-16', STAND_IN);
   });
 
-  it('nor is a salary that only starts after the month', async () => {
+  it('a "Basic Salary" that only starts after the month does not block it: priced on the earning there is, with the warning', async () => {
     await salary(`effective_from = '2027-01-01'`);
-    await earning('Shift allowance', 1950);
-    expect(await rates()).toEqual([null, null]);
-    await refused('2026-12-16', STAND_IN);
+    await earning('Monthly pay', 20000);
+    expect(await rates()).toEqual([BASIC, BASIC]);
+    expect((await capture('2026-12-16')).statusCode).toBe(200);
+    expect(await warned()).toEqual([expect.objectContaining({ message: expect.stringContaining('is priced on "Monthly pay"') })]);
   });
 
   it('a captured holiday whose salary then ends before the month is refused, never re-priced on the allowance', async () => {
@@ -205,12 +213,6 @@ describe('the basic salary of a public holiday', () => {
     await fx.addRow(id, 500, from, to, recurring);
     expect(await rates()).toEqual([BASIC, BASIC]);
   });
-
-  const warned = async () => {
-    await fx.recalculate(dec);
-    return ((await fx.line(dec)).validation_results as Array<{ code: string; severity: string; message: string }>)
-      .filter((v) => v.code === 'HOLIDAY_SALARY_EARNING');
-  };
 
   it('priced on an earning not called "Basic Salary": the run warns, naming it, and can still be approved', async () => {
     await rename('Monthly pay');

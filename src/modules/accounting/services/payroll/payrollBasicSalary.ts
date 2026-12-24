@@ -49,7 +49,7 @@ export async function periodBasicOf(companyId: string, employeeId: string, perio
       candidates: basics.map((r) => ({ from: fmtDate(r.effectiveFrom), to: r.effectiveTo ? fmtDate(r.effectiveTo) : null })),
     };
   }
-  const standIn = await standInProblem(companyId, employeeId, found.component.name);
+  const standIn = await standInProblem(companyId, employeeId, found.component.name, to);
   if (standIn) return { problem: standIn };
   // Only a day a row starts, or the day after one ends, can change the amount.
   const starts = new Set([from]);
