@@ -18,6 +18,9 @@ import { als } from '@/lib/als';
 import { verifySupplierBankDetails } from '@/modules/accounting/services/ap/supplierBankVerification';
 import { enableEnforcement } from '@/modules/accounting/services/gl/approvalEnforcement';
 import { SUPPLIER_BANK_DETAILS } from '@/modules/accounting/services/gl/approvalRuleOptions';
+import { assertSuppliersBankVerified } from '@/modules/accounting/services/ap/supplierBankVerificationGate';
+import { importSuppliers } from '@/modules/accounting/services/core/migrationContactService';
+import { createSession } from '@/modules/accounting/services/core/migrationService';
 import { assertDisposable } from './mfa-impersonation-postgres.helpers';
 import { createUser, reasonOf } from './r035-approval.helpers';
 import { cleanupPr5 } from './r035-pr5.helpers';
@@ -99,7 +102,10 @@ describe('second-person approval of a supplier\'s bank details (#1661)', () => {
     expect([self.state.statusCode, reasonOf(self)]).toEqual([403, 'SETTER_FORBIDDEN']);
     // Rank alone is not enough: a super_admin member holds no Suppliers Approve.
     const fp = (await r.state(u.c, c, s)).fingerprint!;
-    await expect(verifyAsPerson(u.x, c, s, fp)).rejects.toMatchObject({ code: 'APPROVE_PERMISSION_REQUIRED' });
+    // Their role cannot be granted it, so the refusal names who can act instead.
+    await expect(verifyAsPerson(u.x, c, s, fp)).rejects.toMatchObject({
+      code: 'APPROVE_PERMISSION_REQUIRED', message: expect.stringMatching(/cannot be granted to it\. An owner or admin/),
+    });
     expect(await verificationsOf(pool, s)).toEqual([]);
     expect(await eftStatus(u.c, c, batch)).toEqual({ status: 409, reason: 'SUPPLIER_BANK_DETAILS_UNVERIFIED' });
 
@@ -125,5 +131,59 @@ describe('second-person approval of a supplier\'s bank details (#1661)', () => {
     expect((await pool.query(
       "SELECT count(*)::INT AS n FROM approval_enforcement WHERE company_id = $1 AND document_type = 'supplier_bank_details'", [c],
     )).rows[0].n).toBe(0);
+  });
+
+  it('a supplier created by import records who set its details: the importer may not approve them', async () => {
+    const { company: c } = await bankCompany(pool, [[u.a, 'admin'], [u.b, 'owner'], [u.c, 'admin']], companies);
+    expect((await r.toggle(u.b, c, true)).state.statusCode).toBe(200);
+    const name = `SBA import ${crypto.randomUUID().slice(0, 6)}`;
+    const out = await asPerson(u.a, c, async () => importSuppliers(c, (await createSession(c, 'csv', u.a)).id, [{ name,
+      bankName: 'FNB', bankAccountNumber: '62133333333', bankBranchCode: '250655', bankAccountType: 'current' }], 'skip', u.a));
+    expect(out).toMatchObject({ imported: 1, errors: [] });
+    const { rows: [s] } = await pool.query('SELECT id FROM suppliers WHERE company_id = $1 AND name = $2', [c, name]);
+    const self = await r.verify(u.a, c, s.id);
+    expect([self.state.statusCode, reasonOf(self)]).toEqual([403, 'SETTER_FORBIDDEN']);
+    expect((await r.verify(u.c, c, s.id)).state.statusCode).toBe(200);
+  });
+});
+
+describe('the gate in front of money leaving', () => {
+  /** A supplier whose details a second person approved, under the control, and the fingerprint approved. */
+  async function approvedSupplier() {
+    const { company: c } = await bankCompany(pool, [[u.a, 'admin'], [u.b, 'owner'], [u.c, 'admin']], companies);
+    expect((await r.toggle(u.b, c, true)).state.statusCode).toBe(200);
+    const s = await createSupplierAs(tokens, u.a, c);
+    expect((await r.verify(u.c, c, s)).state.statusCode).toBe(200);
+    return { c, s, fingerprint: (await r.state(u.c, c, s)).fingerprint! };
+  }
+
+  it('refuses a file line built from other details, although the supplier\'s current ones are approved', async () => {
+    const { c, s, fingerprint } = await approvedSupplier();
+    const gate = (read: string) => asPerson(u.c, c, () => assertSuppliersBankVerified(c, [{ supplierId: s, fingerprint: read }]));
+    await expect(gate(fingerprint)).resolves.toBeUndefined();
+    await expect(gate('read-before-an-edit')).rejects.toMatchObject({ code: 'SUPPLIER_BANK_DETAILS_UNVERIFIED' });
+  });
+
+  it('holds the payee to the end of its request: an edit of the details waits', async () => {
+    const { c, s, fingerprint } = await approvedSupplier();
+    const edit = async () => {
+      const other = await pool.connect();
+      try {
+        await other.query('BEGIN');
+        await other.query("SET LOCAL lock_timeout = '500ms'");
+        await other.query("UPDATE suppliers SET bank_account_number = '62144444444' WHERE id = $1", [s]);
+        return 'edited';
+      } catch (err) {
+        return (err as { code?: string }).code;
+      } finally {
+        await other.query('ROLLBACK');
+        other.release();
+      }
+    };
+    await asPerson(u.c, c, async () => {
+      await assertSuppliersBankVerified(c, [{ supplierId: s, fingerprint }]);
+      expect(await edit()).toBe('55P03'); // lock_not_available
+    });
+    expect(await edit()).toBe('edited');
   });
 });

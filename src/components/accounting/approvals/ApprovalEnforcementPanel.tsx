@@ -66,10 +66,11 @@ function bankRow(on: boolean, n: number): { label: string; count: string; note: 
     label: 'Require independent verification of supplier bank details',
     count: on ? `${suppliers} unverified` : `${suppliers} would be accepted as verified`,
     note: on
-      ? 'A change to a supplier\'s bank details blocks EFT files and Netcash submissions paying it until someone '
-        + 'who did not make the change verifies it on the supplier\'s page. Raw Netcash payment lists are refused.' + BANK_SCOPE
-      : 'The first switch-on accepts suppliers\' current bank details as verified, recorded in your name — not details you '
-        + 'set yourself. Switching on again accepts nothing: whatever changed meanwhile needs someone to verify it.' + BANK_SCOPE,
+      ? 'A change to a supplier\'s bank details blocks EFT files and Netcash submissions paying it until the new details are '
+        + 'verified on the supplier\'s page, by someone who did not set them. Only where no other admin or owner is active may '
+        + 'the person who set them verify them. Raw Netcash payment lists are refused.' + BANK_SCOPE
+      : 'The first switch-on accepts suppliers\' current bank details as verified, recorded in your name — not details recorded '
+        + 'as set by you. Switching on again accepts nothing: whatever changed meanwhile needs someone to verify it.' + BANK_SCOPE,
   };
 }
 

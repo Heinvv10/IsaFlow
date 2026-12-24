@@ -28,7 +28,7 @@
  */
 import { sql } from '@/lib/neon';
 import { isActiveUserAccount } from '@/lib/auth/userAccountStatus';
-import { approveRefusedMessage, mayApprove } from '../core/approvePermission';
+import { mayApprove } from '../core/approvePermission';
 import { SUPPLIER_BANK_VERIFIER_FLOOR } from '../gl/approvalEnforcement';
 import { actorRank, requiredRank } from '../gl/approvalRank';
 import { isVerifyingSession, ownCompanyRole, SupplierBankVerificationError } from './supplierBankBaseline';
@@ -82,7 +82,10 @@ async function judge(companyId: string, userId: string, ownRole: string, f: Fact
       `Verifying these bank details needs the ${f.required} role or above — the role that approves supplier payments.`);
   }
   if (!(await mayApprove(companyId, userId, 'suppliers'))) {
-    throw new SupplierBankVerificationError('APPROVE_PERMISSION_REQUIRED', approveRefusedMessage('suppliers', 'supplier bank details'));
+    // Owners and admins always hold Approve: whoever has the rank and lacks it is in a role that cannot be granted it.
+    throw new SupplierBankVerificationError('APPROVE_PERMISSION_REQUIRED',
+      'You cannot verify these bank details: your role in this company does not carry "Approve" on Suppliers & AP, and it '
+      + 'cannot be granted to it. An owner or admin who did not set them must verify them.');
   }
   if (!f.setter) return null;
   if (f.othersAtFloor > 0) {

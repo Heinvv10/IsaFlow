@@ -130,4 +130,8 @@ it.each([
   render(<ApprovalEnforcementPanel />);
   await screen.findByRole('checkbox', { name: /verification of supplier bank details/i });
   expect(screen.getByText(/covers EFT files and Netcash submissions only\. A payment recorded by hand is not checked\./)).toBeDefined();
+  // A sole owner or admin may approve their own change, and a baseline can accept details no setter was recorded for.
+  expect(screen.getByText(on
+    ? /by someone who did not set them\. Only where no other admin or owner is active may the person who set them verify them\./
+    : /not details recorded as set by you/)).toBeDefined();
 });
