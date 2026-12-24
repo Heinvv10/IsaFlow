@@ -32,6 +32,7 @@ import { billDueDateSourced } from '../ap/billDueDate';
 import type { DueDateSource } from '../shared/dueDateSource';
 import type { SupplierRule } from './supplierRulesService';
 import type { PipelineInvoiceInput } from '../core/aiInvoicePipelineService';
+import type { ScannedClass } from '../core/scannedBillLines';
 import { billLineAccountRefusal } from '../ap/billLineAccountGuard';
 import { getSystemAccountId } from '../gl/systemAccountResolver';
 import { MissingSystemAccountError } from '../gl/systemAccountKeys';
@@ -56,6 +57,8 @@ export interface CaptureBillLine {
   taxRate: number;
   taxAmount: number;
   lineTotal: number;
+  /** The scan's own class (scannedBillLines), null for a mix; left out, the rate's default is written. */
+  vatClassification?: ScannedClass | null;
   glAccountId: string | null;
   cc1Id?: string;
   cc2Id?: string;
@@ -70,6 +73,8 @@ export type CaptureBillLinesPlan = { lines: CaptureBillLine[] } | { refusal: str
 
 /** What buildInvoiceFromExtraction calls the line it synthesises from the totals. */
 const TOTALS_LINE_DESCRIPTION = 'As per invoice';
+
+const classOf = (l: CaptureBillLine) => (l.vatClassification === undefined ? defaultVatClassification(l.taxRate) : l.vatClassification);
 
 /** The company's default expense account, or null when that role is not configured. */
 async function companyDefaultExpense(companyId: string): Promise<string | null> {
@@ -101,16 +106,15 @@ export async function planCaptureBillLines(
     } catch (err) {
       return { refusal: `Extracted line item refused — ${err instanceof Error ? err.message : String(err)}` };
     }
-    // The rounding rules every bill's lines follow. The header totals stay the
-    // document's own: posting books those, and buildExpenseLines allocates them
-    // over these lines.
-    // Field by field, and a line's own account wins: the event's or the rule's
-    // account only codes a line the extraction left uncoded.
-    lines = computeSupplierInvoiceTotals(invoice.items, invoice.taxRate, false).items
-      .map((i) => ({
-        description: i.description, quantity: i.quantity, unitPrice: i.unitPrice, taxRate: i.taxRate,
-        taxAmount: i.taxAmount, lineTotal: i.lineTotal, glAccountId: i.glAccountId ?? accountId,
-      }));
+    // Lines made to add up to the header (scannedBillLines) are written as they are; others follow the rounding rules
+    // every bill's lines follow. The header totals stay the document's own: posting books those, and buildExpenseLines
+    // allocates them over these lines. The event's or the rule's account codes them.
+    const computed = computeSupplierInvoiceTotals(invoice.items, invoice.taxRate, false).items;
+    lines = invoice.items.map((i, n) => ({
+      description: i.description, quantity: i.quantity, unitPrice: i.unitPrice, taxRate: i.taxRate,
+      taxAmount: i.taxAmount ?? computed[n]!.taxAmount, lineTotal: i.lineTotal ?? computed[n]!.lineTotal,
+      ...(i.vatClassification === undefined ? {} : { vatClassification: i.vatClassification }), glAccountId: accountId,
+    }));
   } else {
     const lineAccountId = accountId ?? await companyDefaultExpense(companyId);
     if (!lineAccountId) {
@@ -150,7 +154,7 @@ async function slipLines(companyId: string, invoice: PipelineInvoiceInput, lines
   if (!prov) return { lines: [...lines], inherited: lines.map(() => false) };
   const header = { subtotal: Math.round((invoice.totalAmount - invoice.taxAmount) * 100) / 100, totalAmount: invoice.totalAmount, taxRate: invoice.taxRate };
   // Matched in the order the lines will be read back for posting (breaker R6-1), not extraction order.
-  const order = await storedLineOrder(lines.map((l) => ({ ...l, vatClassification: defaultVatClassification(l.taxRate) })));
+  const order = await storedLineOrder(lines.map((l) => ({ ...l, vatClassification: classOf(l) })));
   const out = await inheritSlipDimensions(companyId, lines, header, await provisionalDimLines(companyId, prov.jeId, prov.bankAccountId),
     await companyDefaultExpense(companyId), undefined, order);
   return { inherited: out.inherited, lines: out.lines.map((l, i) => (out.inherited[i] ? { ...l, slipJeId: prov.jeId } : l)) };
@@ -173,7 +177,7 @@ export async function insertCaptureBillLines(invoiceId: string, lines: readonly 
       ) VALUES (
         COALESCE(${line.id ?? null}::UUID, gen_random_uuid()), ${invoiceId}::UUID, ${line.description}, ${line.quantity}, ${line.unitPrice},
         ${line.taxRate}, ${line.taxAmount}, ${line.lineTotal}, ${line.glAccountId}::UUID,
-        ${defaultVatClassification(line.taxRate)}, ${line.cc1Id ?? null}::UUID, ${line.cc2Id ?? null}::UUID, ${line.buId ?? null}::UUID
+        ${classOf(line)}, ${line.cc1Id ?? null}::UUID, ${line.cc2Id ?? null}::UUID, ${line.buId ?? null}::UUID
       )
       RETURNING id::TEXT AS id
     `) as Array<{ id: string }>;

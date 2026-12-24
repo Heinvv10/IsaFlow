@@ -215,6 +215,7 @@ describe('Pipeline Confidence Computation', () => {
 describe('Invoice Building — line items (PRD-05 Phase 2)', () => {
   it('items.length equals extracted.lineItems.length when lineItems non-empty', () => {
     const extracted = makeExtracted({
+      subtotal: 1050, vatAmount: 157.5, totalAmount: 1207.5,
       lineItems: [
         { description: 'Widget A', quantity: 5, unitPrice: 100, total: 500, vatAmount: null, vatClassification: null, glAccountSuggestion: null },
         { description: 'Widget B', quantity: 2, unitPrice: 250, total: 500, vatAmount: null, vatClassification: null, glAccountSuggestion: null },
@@ -230,6 +231,7 @@ describe('Invoice Building — line items (PRD-05 Phase 2)', () => {
 
   it('maps each line item description, quantity, and unitPrice from extraction', () => {
     const extracted = makeExtracted({
+      subtotal: 1499.97, vatAmount: 225, totalAmount: 1724.97,
       lineItems: [
         { description: 'Laptop stand', quantity: 3, unitPrice: 499.99, total: 1499.97, vatAmount: null, vatClassification: null, glAccountSuggestion: null },
       ],
@@ -298,6 +300,7 @@ describe('Invoice Building — line items (PRD-05 Phase 2)', () => {
 
   it('uses line total as unitPrice when unitPrice is null on a line item', () => {
     const extracted = makeExtracted({
+      subtotal: 750, vatAmount: 112.5, totalAmount: 862.5,
       lineItems: [
         { description: 'Lump sum', quantity: 1, unitPrice: null as unknown as number, total: 750, vatAmount: null, vatClassification: null, glAccountSuggestion: null },
       ],
@@ -306,5 +309,12 @@ describe('Invoice Building — line items (PRD-05 Phase 2)', () => {
     const inv = buildInvoiceFromExtraction(extracted, 'sup-001');
 
     expect(inv.items[0]!.unitPrice).toBeCloseTo(750, 2);
+  });
+
+  it('lines that do not add up to the header are one "As per invoice" line, and the bill says to check the VAT', () => {
+    const inv = buildInvoiceFromExtraction(makeExtracted({ subtotal: 2000, vatAmount: 300, totalAmount: 2300 }), 'sup-001');
+
+    expect(inv.items).toEqual([expect.objectContaining({ description: 'As per invoice', lineTotal: 2000, taxAmount: 300 })]);
+    expect(inv.notes).toBe('Check the VAT per line.');
   });
 });

@@ -5,6 +5,7 @@
  */
 
 import type { ExtractedDocument } from '@/modules/accounting/types/documentCapture.types';
+import { CHECK_LINE_VAT_NOTE, scannedBillLines, type ScannedClass } from './scannedBillLines';
 
 // ---------------------------------------------------------------------------
 // Types
@@ -33,7 +34,11 @@ export interface PipelineInvoiceInput {
   totalAmount: number;
   taxAmount: number;
   taxRate: number;
-  items: Array<{ description: string; quantity: number; unitPrice: number; taxRate: number }>;
+  items: Array<{
+    description: string; quantity: number; unitPrice: number; taxRate: number;
+    /** Set where the scan's lines were made to add up to the header (scannedBillLines): stored as they are. */
+    taxAmount?: number; lineTotal?: number; vatClassification?: ScannedClass | null;
+  }>;
   /** Set when the extraction read no VAT: the draft says so to the person approving it. */
   notes?: string;
 }
@@ -173,6 +178,10 @@ export function buildInvoiceFromExtraction(
   // is no VAT on the draft, at a 0% rate, flagged for the person approving it.
   const vatRead = extracted.vatAmount !== null && extracted.vatAmount !== undefined;
   const taxRate = vatRead ? (extracted.vatRate ?? 15) : 0;
+  const scanned = extracted.lineItems.length > 0
+    ? scannedBillLines(extracted.lineItems, { total: extracted.totalAmount ?? 0, vat: vatRead ? extracted.vatAmount! : 0, rate: taxRate })
+    : null;
+  const notes = [vatRead ? null : VAT_UNREAD_NOTE, scanned?.checkVat ? CHECK_LINE_VAT_NOTE : null].filter(Boolean).join(' ');
 
   return {
     supplierId,
@@ -184,15 +193,15 @@ export function buildInvoiceFromExtraction(
     totalAmount: extracted.totalAmount ?? 0,
     taxAmount: vatRead ? extracted.vatAmount! : 0,
     taxRate,
-    notes: vatRead ? undefined : VAT_UNREAD_NOTE,
-    items: extracted.lineItems.length > 0
+    notes: notes || undefined,
+    items: scanned?.lines ?? (extracted.lineItems.length > 0
       ? extracted.lineItems.map(li => ({
           description: li.description,
           quantity: li.quantity ?? 1,
           unitPrice: li.unitPrice ?? li.total ?? 0,
           taxRate,
         }))
-      : [{ description: 'As per invoice', quantity: 1, unitPrice: (vatRead ? extracted.subtotal : null) ?? extracted.totalAmount ?? 0, taxRate }],
+      : [{ description: 'As per invoice', quantity: 1, unitPrice: (vatRead ? extracted.subtotal : null) ?? extracted.totalAmount ?? 0, taxRate }]),
   };
 }
 
