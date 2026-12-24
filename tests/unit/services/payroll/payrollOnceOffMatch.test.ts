@@ -28,6 +28,31 @@ describe('matchUnmarkedLine', () => {
     ] });
   });
 
+  it('tells equal amounts apart by the hours, days or km the line kept', () => {
+    const at = (id: string, quantity: number, from = '2026-02-03', over: Partial<OnceOffRow> = {}) => row(id, { from, quantity, unit: 'km', ...over });
+    const [a, b] = [at('a', 20), at('b', 25, '2026-02-10')];
+    const kept = (quantity: number) => item(120, { quantity, quantityUnit: 'km' });
+    expect(match([kept(25)], [a, b])).toEqual({ paid: ['b'], unclear: [] });
+    expect(match([kept(20), kept(25)], [a, b, at('c', 30, '2026-02-12')])).toEqual({ paid: ['a', 'b'], unclear: [] });
+    // Two alike stay a pair; the third, of another distance, is not asked about.
+    expect(match([kept(20)], [a, b, at('c', 20, '2026-02-12')])).toEqual({ paid: [], unclear: ['a', 'c'] });
+    // The unit and the overtime multiplier count too.
+    expect(match([item(120, { quantity: 8, quantityUnit: 'hour', rateMultiplier: 2 })], [
+      row('a', { quantity: 8, unit: 'hour', multiplier: 1.5 }), row('b', { quantity: 8, unit: 'hour', multiplier: 2 })])).toEqual({ paid: ['b'], unclear: [] });
+    // A distance no row carries now (changed since), or fewer rows with it than items: the amount alone decides, as before.
+    expect(match([kept(99)], [a, b])).toEqual({ paid: [], unclear: ['a', 'b'] });
+    expect(match([kept(20), kept(20)], [a, b])).toEqual({ paid: ['a', 'b'], unclear: [] });
+  });
+
+  it('carries each one\'s hours, days or km, in date order, only where they differ and the line kept none', () => {
+    const [a, b] = [row('a', { quantity: 20, unit: 'km' }), row('b', { from: '2026-02-10', quantity: 25, unit: 'km' })];
+    expect(matchUnmarkedLine(line([item()]), [b, a], new Set()).unclear.map((u) => [u.id, u.dates, u.measures])).toEqual([
+      ['a', ['2026-02-03', '2026-02-10'], [{ quantity: 20, unit: 'km' }, { quantity: 25, unit: 'km' }]],
+      ['b', ['2026-02-03', '2026-02-10'], [{ quantity: 20, unit: 'km' }, { quantity: 25, unit: 'km' }]],
+    ]);
+    expect(matchUnmarkedLine(line([item()]), [a, { ...b, quantity: 20 }], new Set()).unclear.map((u) => u.measures)).toEqual([undefined, undefined]);
+  });
+
   it('holds as many rows as the line has items', () => {
     expect(match([item(), item()], [A, B])).toEqual({ paid: ['a', 'b'], unclear: [] });
     expect(match([item(), item()], [row('a'), row('b', { from: '2026-02-10' })])).toEqual({ paid: ['a', 'b'], unclear: [] });

@@ -76,9 +76,10 @@ async function unclearRefusal(companyId: string, line: DbRow): Promise<OnceOffRe
   const read = await componentsBeforeHolds(employeeId, companyId, readDate, self?.start);
   const found = read.find((c) => asked.has(c.assignmentId!));
   if (!found) return null;
-  const { dates, paid } = asked.get(found.assignmentId!)!;
+  const { dates, paid, measures } = asked.get(found.assignmentId!)!;
   const who = `${String(line.first_name)} ${String(line.last_name)}`;
-  return { code: 'once_off_unclear', detail: unclearText(who, formatMoney(found.amount), dates.map((d) => formatDay(d)), paid) };
+  const entries = measures ? { measures, value: found.amount } : undefined;
+  return { code: 'once_off_unclear', detail: unclearText(who, formatMoney(found.amount), dates.map((d) => formatDay(d)), paid, entries) };
 }
 
 export async function onceOffHeldElsewhereRefusal(companyId: string, runId: string): Promise<OnceOffRefusal | null> {

@@ -7,7 +7,7 @@
  * In one transaction: the company's payroll-approval lock (as approvePayrollRun takes it, bounded at 5s), so no run is
  * approved while the row changes; then the row and its siblings (same employee and component) FOR UPDATE inside the
  * company. Refused before any write (EmployeeComponentRefused, a 400):
- *   - a voided row (cancelled);
+ *   - a voided row (cancelled), and a once-off a run may have paid (payrollOnceOffUnclearCancel);
  *   - Edit: a non-date, an end before the start, a once-off open-ended or spanning more than one month;
  *   - End: an end before the start of a row a paid run read, or later than the current end (End only shortens;
  *     Edit dates extends); a cancel of a row a paid run read;
@@ -42,6 +42,7 @@ import {
   type AssignmentWindow,
 } from './payrollComponentPaidMonths';
 import { heldWindow, paidChange, periodRunsHolding } from './payrollOnceOffChange';
+import { refuseUnclearChange } from './payrollOnceOffUnclearCancel';
 
 export type { ComponentChangeActor } from './payrollComponentAudit';
 export type DateChange = { kind: 'edit'; from: string; to: string | null } | { kind: 'end'; to: string; cancel?: boolean };
@@ -127,6 +128,7 @@ export async function changeAssignmentDates(
     if (rows.find((r) => String(r.id) === assignmentId)?.cancelled_after != null) refuse('This once-off was cancelled and cannot be changed; enter it again with a new date.');
     const siblings: Sibling[] = rows.map((r) => ({ ...windowOf(r), id: String(r.id) }));
     const self = siblings.find((r) => r.id === assignmentId)!;
+    await refuseUnclearChange(tx, companyId, String(target.employee_id), [assignmentId]);
     // A once-off's weekly and fortnightly runs are read from what they stored, not from its dates (payrollOnceOffChange).
     const holding = self.recurring ? [] : (await periodRunsHolding(companyId, String(target.employee_id), [assignmentId], tx)).get(assignmentId) ?? [];
     const paid = await paidPeriodsOf(tx, companyId, String(target.employee_id));

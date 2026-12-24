@@ -157,7 +157,8 @@ export const endEmployeeComponentTool: McpTool = {
     let ended: boolean;
     const actor = { userId: ctx.userId, channel: 'mcp' as const };
     try {
-      const unclear = args.cancel === true ? await cancelUnclearOnceOff(ctx.companyId, assignmentId, args.confirm_unclear === true, actor) : null;
+      // A once-off a run may have paid ends only by this cancel, asked for or not (payrollOnceOffUnclearCancel).
+      const unclear = await cancelUnclearOnceOff(ctx.companyId, assignmentId, args.confirm_unclear === true, actor);
       if (unclear) {
         return ok({ assignment_id: assignmentId, effective_to: effectiveTo, ended: true, cancelled: true, component_name: unclear.componentName, amount: unclear.amount });
       }

@@ -7,7 +7,7 @@ import { sql, type DbRow, type TxSql } from '@/lib/neon';
 import { fmtDate } from '@/lib/fmtDate';
 import { ONCE_OFF_MARKER_VERSION } from './payrollCalculationVersion';
 import { payrollJournalInForce } from './payrollJournalChain';
-import { matchUnmarkedLine, type OnceOffRow, type UnmarkedLine } from './payrollOnceOffMatch';
+import { matchUnmarkedLine, type Measure, type OnceOffRow, type UnmarkedLine } from './payrollOnceOffMatch';
 import { readableOn, RUNS_TO_COME } from './payrollCancelledOnceOff';
 
 export interface RunDays { start: string; end: string }
@@ -24,7 +24,7 @@ export interface OnceOffHolder extends RunDays {
   monthEnd: string;
   /** The run's line does not say which of several once-offs it paid: their dates, and how many of them it paid. Held all the
    *  same, never counted as paid. */
-  unclear?: { dates: string[]; paid: number };
+  unclear?: { dates: string[]; paid: number; measures?: Measure[] };
 }
 
 /** A paid or approved run, or one whose posted journal still stands: what it paid stays its own. */
@@ -75,7 +75,7 @@ async function onceOffLines(db: TxSql, companyId: string, employeeId: string, se
 export async function onceOffRows(db: TxSql, companyId: string, employeeId: string): Promise<Array<OnceOffRow & { cancelledAfter: string | null }>> {
   const rows = (await db`
     SELECT pec.id, pec.component_id, pec.amount, pec.effective_from, pec.effective_to, pec.created_at, pec.superseded_at,
-           pec.supersede_inferred, pec.cancelled_after
+           pec.supersede_inferred, pec.cancelled_after, pec.quantity, pec.quantity_unit, pec.rate_multiplier
       FROM payroll_employee_components pec
       JOIN payroll_employees e ON e.id = pec.employee_id AND e.company_id = ${companyId}::uuid
      WHERE pec.employee_id = ${employeeId}::uuid AND pec.is_recurring = FALSE
@@ -85,6 +85,8 @@ export async function onceOffRows(db: TxSql, companyId: string, employeeId: stri
     id: String(r.id), componentId: String(r.component_id), amount: Number(r.amount), from: fmtDate(r.effective_from),
     to: r.effective_to ? fmtDate(r.effective_to) : null, createdAt: new Date(r.created_at as string | Date).getTime(),
     supersededAt: r.superseded_at == null ? null : new Date(r.superseded_at as string | Date).getTime(),
+    quantity: r.quantity == null ? null : Number(r.quantity), unit: (r.quantity_unit as string | null) ?? null,
+    multiplier: r.rate_multiplier == null ? null : Number(r.rate_multiplier),
     inferred: r.supersede_inferred === true, cancelledAfter: r.cancelled_after == null ? null : fmtDate(r.cancelled_after),
   }));
 }
@@ -112,7 +114,7 @@ export async function onceOffHolders(
   for (const line of lines) {
     const match = matchUnmarkedLine(line, candidates, paidElsewhere);
     const held = new Map<string, OnceOffHolder>([...named(line), ...match.paid].map((id) => [id, line.holder]));
-    for (const { id, dates, paid } of match.unclear) held.set(id, { ...line.holder, unclear: { dates, paid } });
+    for (const { id, ...unclear } of match.unclear) held.set(id, { ...line.holder, unclear });
     for (const [id, holder] of held) {
       const from = asked.get(id);
       if (from !== undefined && !(holder.draft && from > holder.monthEnd)) out.set(id, [...(out.get(id) ?? []), holder]);

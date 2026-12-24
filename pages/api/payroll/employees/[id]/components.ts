@@ -149,7 +149,8 @@ async function handler(
 
     const actor = { userId: req.user.id, userEmail: req.user.email, channel: 'rest' as const };
     try {
-      const unclear = cancel === true ? await cancelUnclearOnceOff(companyId, aid, confirmUnclear === true, actor) : null;
+      // A once-off a run may have paid ends only by this cancel, asked for or not (payrollOnceOffUnclearCancel).
+      const unclear = await cancelUnclearOnceOff(companyId, aid, confirmUnclear === true, actor);
       if (unclear) return apiResponse.success(res, { ended: aid, cancelled: unclear });
       const ended = await endEmployeeComponent(companyId, aid, effectiveTo, actor, { cancel: cancel === true });
       if (!ended) return apiResponse.notFound(res, 'Component assignment');

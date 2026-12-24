@@ -467,6 +467,11 @@
    {"line":46,"text":"JOIN payroll_run_headers h ON h.id = l.run_id AND h.company_id = ${companyId}::uuid","class":"S","owner":"FQc","why":"every regular run's line of one employee, each with its own dates; no month key"},
    {"line":76,"text":"FROM payroll_employee_components pec","class":"S","owner":"FQc","why":"the employee's once-off rows, matched by id or by component, amount and date"}
   ],
+  "src/modules/accounting/services/payroll/payrollOnceOffUnclearCancel.ts": [
+   {"line":37,"text":"SELECT pec.id, pc.name FROM payroll_employee_components pec","class":"S","owner":"FQb1","why":"the once-off rows a writer asks about, by id"},
+   {"line":59,"text":"FROM payroll_employee_components pec","class":"S","owner":"FQb1","why":"the once-off being cancelled, by id"},
+   {"line":72,"text":"UPDATE payroll_employee_components","class":"S","owner":"FQb1","why":"records the cancel on that row"}
+  ],
   "src/modules/accounting/services/payroll/payrollRecurringOverlap.ts": [
    {"line":19,"text":"FROM payroll_employee_components a","class":"S","owner":"PRA","why":"W29 review #1901 round 4: overlapping recurring rows touching the run's own period (periodStart..last), by date"},
    {"line":20,"text":"JOIN payroll_employee_components b ON b.employee_id = a.employee_id AND b.component_id = a.component_id AND b.id <> a.id","class":"S","owner":"PRA","why":"W29 round 4: the other row of the pair, same employee and component"}

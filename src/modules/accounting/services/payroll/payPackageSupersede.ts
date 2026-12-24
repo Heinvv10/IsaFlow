@@ -14,6 +14,7 @@ import { auditComponentChange, type ComponentChangeActor } from './payrollCompon
 import { EmployeeComponentRefused } from './payrollEmployeeComponentRefused';
 import { paidNote, paidPeriodsOf, paidRemedy, paidRemedyInline, periodLabel, windowOf, type PaidPeriod } from './payrollComponentPaidMonths';
 import { legacyFlips, legacyLeaverSuccessorLost, type Sibling } from './payrollComponentLegacySupersede';
+import { refuseUnclearChange } from './payrollOnceOffUnclearCancel';
 import { paidChange, periodRunsHolding } from './payrollOnceOffChange';
 import { RUNS_TO_COME, stillReadAt } from './payrollCancelledOnceOff';
 
@@ -266,6 +267,7 @@ export async function supersedeForPackage(tx: TxSql, input: SupersedeInput): Pro
       `Applying this package from ${effectiveFrom} would cancel ${foreign.length === 1 ? 'a once-off' : 'once-offs'} this package did not write `
       + `(entered by hand, posted by a batch, or written by another package) on this component: ${named.join(', ')}. End or move ${foreign.length === 1 ? 'it' : 'them'} first, or apply the package from ${applyFrom ?? 'a later date'}.`);
   }
+  await refuseUnclearChange(tx, companyId, employeeId, toCut.map((row) => String(row.id)));
   const endResult = (await tx`
     UPDATE payroll_employee_components
        SET effective_to = ${cutTo}::date,
@@ -279,12 +281,10 @@ export async function supersedeForPackage(tx: TxSql, input: SupersedeInput): Pro
   }
   await recordRevivedLegacyOnceOffs(tx, all, new Set(toCut.map((row) => String(row.id))), cutTo, companyId, actor);
 
-  // A row starting on or after effectiveFrom is not shortened by the
-  // supersede, it is cancelled outright: the new effective_to lands before
-  // its effective_from, leaving an empty window the reader never selects.
-  // That is the intended outcome and the idiom already used for open-ended
-  // rows, but it is silent — a future-dated assignment disappears from a
-  // period nobody is looking at yet — so name the rows it happened to.
+  // A row starting on or after effectiveFrom is not shortened by the supersede, it is cancelled outright: the new
+  // effective_to lands before its effective_from, leaving an empty window the reader never selects. That is the
+  // intended outcome, but it is silent (a future-dated assignment disappears from a period nobody is looking at
+  // yet), so name the rows it happened to.
   const cancelled = endResult.filter(row => isoDate(row.effective_from) >= effectiveFrom);
   if (cancelled.length > 0) {
     log.warn(

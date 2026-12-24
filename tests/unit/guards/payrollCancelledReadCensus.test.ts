@@ -19,7 +19,7 @@ const WITHOUT_RULE: Record<string, [number, string]> = {
   [`${DIR}payrollOffCycleMonthRead.ts`]: [1, 'history: the row a stored line was calculated from'],
   [`${DIR}payrollOnceOffGate.ts`]: [1, 'whether the employee has any once-off at all; the rows are judged after'],
   [`${DIR}payrollOnceOffHold.ts`]: [1, 'read with cancelled_after and judged per read date (readableOn)'],
-  [`${DIR}payrollOnceOffUnclearCancel.ts`]: [1, 'the writer of the cancellation'],
+  [`${DIR}payrollOnceOffUnclearCancel.ts`]: [2, 'the writer of the cancellation, and the check the other writers call: both read only rows not cancelled'],
   [`${DIR}payrollRecurringOverlap.ts`]: [1, 'recurring rows only'],
   [`${DIR}payrollRecurringProRata.ts`]: [1, 'recurring rows only'],
   [`${DIR}payrollRunPeriodInputsRead.ts`]: [2, 'rows by id, from the run reader that applied the rule'],
