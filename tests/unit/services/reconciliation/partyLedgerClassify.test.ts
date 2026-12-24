@@ -48,6 +48,35 @@ describe('buildDocument', () => {
     expect(cls(i)).toEqual([expected]);
   });
 
+  // A live document comes off the supplier statement when its journal is reversed: statement and ledger then agree, so
+  // the line that says so carries no balance difference.
+  const activeReversed = (kind: DocumentInput['kind'], over: Partial<DocumentInput> = {}, reversalsInForce = 1) => input(
+    { kind, active: true, statementEffect: 0, onStatement: true, checkTrail: false, ...over },
+    { controlNet: 0, reversalsInForce });
+
+  it.each([
+    ['payment', 'Payment', -100], ['credit_note', 'Credit note', -100], ['invoice', 'Bill', 100],
+  ] as const)('an active %s whose journal was reversed is named with its amount, outside the difference', (kind, noun, amount) => {
+    const d = buildDocument(activeReversed(kind));
+    expect(d.difference).toBe(0);
+    expect(d.flags).toEqual([{ class: 'reversed_journal_live_document', bridge: 'document_status', amount,
+      detail: `${noun} N1 is active but its journal was reversed.` }]);
+    const t = buildTotals({ documents: [d], statementBalance: 0, agedNet: 0, glAvailable: true });
+    expect([t.classifiedDifference, t.unexplainedResidual, t.documents.flagged]).toEqual([0, 0, 1]);
+  });
+
+  it.each([
+    ['re-instated since', activeReversed('payment', {}, 2)],
+    ['not active', activeReversed('payment', { active: false, status: 'cancelled' })],
+    ['never reversed', input({ active: true })],
+  ])('says nothing of a journal that is %s', (_name, i) => {
+    expect(cls(i)).toEqual([]);
+  });
+
+  it('does not name it twice where the statement still counts it', () => {
+    expect(cls(input({ active: true }, { controlNet: 0, reversalsInForce: 1 }))).toEqual(['reversed_journal_live_document']);
+  });
+
   it('a journal on a non-control account names where the value went, matching the statement sign', () => {
     const d = buildDocument(input({}, {
       controlNet: 0, controlLines: 0,

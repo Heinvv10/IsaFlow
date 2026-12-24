@@ -170,14 +170,14 @@ describeIfDb('party_ledger_check: shared journals and cutoffs', () => {
     expect(a.invariants.filter((i) => !i.holds)).toEqual([]);
   });
 
-  it('(F) a reversed shared journal scales each leg to zero: both payments come off the statement, neither leaks into the other', async () => {
+  it('(F) a reversed shared journal scales each leg to zero: both payments come off the statement and are named, neither leaks into the other', async () => {
     for (const [supplier, amount] of [[revA, 300], [revB, 200]] as const) {
       const c = (await partyLedgerCheck(COMPANY, 'supplier', supplier, AS_AT))!;
       const pay = c.documents.find((d) => d.kind === 'payment')!;
       expect(pay.gl).toMatchObject({ attribution: 'line_match', controlNet: 0, reversalsInForce: 1 });
-      // The statement follows the journal, so it agrees with the ledger: the whole bill is owed again.
-      expect({ flags: statementFlags(c), owed: c.totals.statementBalance, gap: c.totals.statementMinusGl, residual: c.totals.unexplainedResidual })
-        .toEqual({ flags: [], owed: amount, gap: 0, residual: 0 });
+      // The statement follows the journal, so it agrees with the ledger (the bill is owed again); the payment is still named.
+      expect(pay.flags.map((f) => [f.class, f.bridge, f.amount])).toEqual([['reversed_journal_live_document', 'document_status', -amount]]);
+      expect([c.totals.statementBalance, c.totals.statementMinusGl, c.totals.unexplainedResidual]).toEqual([amount, 0, 0]);
     }
   });
 });
