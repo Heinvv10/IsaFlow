@@ -51,7 +51,8 @@
  * 24: a salaried employee's work on a public holiday is its own row (migration 1082): the hours owed on top of the salary at
  *    1x (BCEA s18(2)(b), s18(3)); ETI and the payslip count only the hours worked beyond the day; a line warns when 2x hours
  *    sit in a period with a public holiday (DOUBLE_TIME_IN_HOLIDAY_PERIOD). Numbers rise in MERGE order (the recalculation check
- *    is >=): a payroll change takes master's number + 1 at its last merge of master.
+ *    is >=): a payroll change takes master's number + 1 at its last merge of master (tests/unit/guards/
+ *    payrollCalculationVersionOrder.test.ts).
  */
 export const PAYROLL_CALCULATION_VERSION = 24;
 
