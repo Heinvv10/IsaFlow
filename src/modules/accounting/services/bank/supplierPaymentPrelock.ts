@@ -116,8 +116,40 @@ export async function preLockSupplierPayments(
 }
 
 /**
- * The rule sweep: all the bills at once after ONE short wait, else at once whichever are free. Returns the lines that
- * would be applied to a busy bill; the sweep skips them whole, so it never takes their bill, or a number for them.
+ * Bills one at a time in id order, under ONE wait shared by all of them. A bill once taken is never given back, so a
+ * peer queued on it cannot take it from the sweep; once the wait is spent, the rest are taken only if free.
+ */
+async function holdWhatComes(companyId: string, ids: readonly string[], waitMs = 2000): Promise<Set<string>> {
+  // One statement when nothing is busy. NOWAIT: a failed try holds nothing for a peer to queue behind.
+  try {
+    await orRefuseBusy(() => sql`SELECT id FROM supplier_invoices WHERE company_id = ${companyId}::UUID AND id = ANY(${ids}::UUID[]) ORDER BY id FOR UPDATE NOWAIT`);
+    return new Set(ids);
+  } catch (err) {
+    if (!(err instanceof SupplierPaymentRefusal)) throw err;
+  }
+  const got = new Set<string>();
+  const deadline = Date.now() + waitMs;
+  for (const [i, id] of ids.entries()) {
+    const left = deadline - Date.now();
+    if (left <= 0) {
+      const free = (await sql`SELECT id::TEXT AS id FROM supplier_invoices
+        WHERE company_id = ${companyId}::UUID AND id = ANY(${ids.slice(i)}::UUID[]) ORDER BY id FOR UPDATE SKIP LOCKED`) as { id: string }[];
+      for (const r of free) got.add(r.id.toLowerCase());
+      break;
+    }
+    try {
+      await orRefuseBusy(() => sql`SELECT id FROM supplier_invoices WHERE company_id = ${companyId}::UUID AND id = ${id}::UUID FOR UPDATE`, `${left}ms`);
+      got.add(id);
+    } catch (err) {
+      if (!(err instanceof SupplierPaymentRefusal)) throw err;
+    }
+  }
+  return got;
+}
+
+/**
+ * The rule sweep: returns the lines that would be applied to a busy bill; the sweep skips them whole, so it takes no
+ * number for them.
  */
 export async function preLockSweepSupplierPayments(
   companyId: string, lines: readonly (SupplierBillClaim & { id: string })[],
@@ -126,15 +158,7 @@ export async function preLockSweepSupplierPayments(
   const bills = await openBillsOf(companyId, applying);
   const ids = [...new Set([...bills.values()].flat())];
   if (ids.length === 0) return new Set();
-  try {
-    await orRefuseBusy(() => sql`SELECT id FROM supplier_invoices WHERE company_id = ${companyId}::UUID AND id = ANY(${ids}::UUID[]) ORDER BY id FOR UPDATE`, '2s');
-    return new Set();
-  } catch (err) {
-    if (!(err instanceof SupplierPaymentRefusal)) throw err;
-  }
-  const free = (await sql`SELECT id::TEXT AS id FROM supplier_invoices
-    WHERE company_id = ${companyId}::UUID AND id = ANY(${ids}::UUID[]) ORDER BY id FOR UPDATE SKIP LOCKED`) as { id: string }[];
-  const got = new Set(free.map((r) => r.id.toLowerCase()));
+  const got = await holdWhatComes(companyId, [...ids].sort());
   const busy = (supplierId: string) => (bills.get(supplierId.toLowerCase()) ?? []).some((id) => !got.has(id));
   return new Set(applying.filter((l) => l.autoApply !== 'none' && busy(l.supplierId!)).map((l) => l.id));
 }
