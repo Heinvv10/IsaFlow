@@ -24,6 +24,8 @@ vi.mock('@/lib/rateLimit', () => ({
   getClientIp: () => '127.0.0.1',
 }));
 vi.mock('@/lib/logger', () => ({ log: { info: vi.fn(), warn: vi.fn(), error: vi.fn() } }));
+const endRefusedSession = vi.hoisted(() => vi.fn(async () => undefined));
+vi.mock('@/lib/auth/endRefusedSession', () => ({ endRefusedSession: (...a: unknown[]) => endRefusedSession(...a) }));
 
 const challengeFactor = vi.hoisted(() => vi.fn(async () => 'challenge-1'));
 const verifyFactor = vi.hoisted(() => vi.fn(async () => ({
@@ -36,11 +38,13 @@ vi.mock('@/lib/auth/gotrue-mfa', () => ({
 }));
 
 const setAuthCookies = vi.hoisted(() => vi.fn());
+const clearPendingMfaCookie = vi.hoisted(() => vi.fn());
+const clearPendingRememberCookie = vi.hoisted(() => vi.fn());
 vi.mock('@/lib/auth/cookies', () => ({
   setAuthCookies: (...a: unknown[]) => setAuthCookies(...a),
   setActiveCompanyCookie: vi.fn(),
-  clearPendingMfaCookie: vi.fn(),
-  clearPendingRememberCookie: vi.fn(),
+  clearPendingMfaCookie: (...a: unknown[]) => clearPendingMfaCookie(...a),
+  clearPendingRememberCookie: (...a: unknown[]) => clearPendingRememberCookie(...a),
   clearAuthCookies: vi.fn(),
   parseCookies: () => ({ 'sb-pending-mfa': cookieJar.pending }),
   PENDING_MFA_COOKIE: 'sb-pending-mfa',
@@ -99,6 +103,7 @@ describe('POST /api/auth/2fa-challenge — suspended account gate', () => {
     await (challengeHandler as unknown as Handler)(req, res);
     expect(res.statusCode).toBe(200);
     expect(setAuthCookies).toHaveBeenCalled();
+    expect(endRefusedSession).not.toHaveBeenCalled();
   });
 
   it('SECURITY: a user suspended during the challenge window gets no session', async () => {
@@ -109,5 +114,10 @@ describe('POST /api/auth/2fa-challenge — suspended account gate', () => {
     expect(res.statusCode).toBe(403);
     expect(res.body.error?.code).toBe('ACCOUNT_SUSPENDED');
     expect(setAuthCookies).not.toHaveBeenCalled();
+    // The password session login opened for the challenge is ended, and its cookies dropped.
+    expect(endRefusedSession).toHaveBeenCalledExactlyOnceWith(cookieJar.pending, '2fa challenge', { userId: expect.any(String) });
+    expect(clearPendingMfaCookie).toHaveBeenCalled();
+    expect(clearPendingRememberCookie).toHaveBeenCalled();
+    expect(challengeFactor).not.toHaveBeenCalled();
   });
 });

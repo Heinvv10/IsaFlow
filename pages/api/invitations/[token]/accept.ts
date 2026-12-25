@@ -2,7 +2,8 @@
 import type { NextApiHandler } from 'next';
 import { withInviteToken, type InviteTokenRequest } from '@/lib/auth/withInviteToken';
 import { withErrorHandler } from '@/lib/api-error-handler';
-import { adminUpdateUser, logout, signIn, type GoTrueTokenResponse } from '@/lib/auth/gotrue';
+import { adminUpdateUser, signIn, type GoTrueTokenResponse } from '@/lib/auth/gotrue';
+import { endRefusedSession } from '@/lib/auth/endRefusedSession';
 import { AuthUpstreamUnavailableError, respondToAuthOutage } from '@/lib/auth/authUpstream';
 import { sql } from '@/lib/neon';
 import { chargeRateLimit, refundRateLimit, withRateLimit } from '@/lib/rateLimit';
@@ -190,6 +191,7 @@ const handler: NextApiHandler = async (req, res) => {
       // reachable after signIn already succeeded. It is also permanent — an
       // administrator has to repair the invitation — so charging it only
       // locks the rightful invitee out of their own link for an hour.
+      await endRefusedSession(tok.access_token, 'invite accept', { inviteId: inv.id });
       await refund();
       return res.status(409).json({ success: false, error: { code: 'IDENTITY_MISMATCH', message: 'Invitation does not match this account' } });
     }
@@ -201,11 +203,8 @@ const handler: NextApiHandler = async (req, res) => {
     const standing = await requireActiveAccount(tok.user.id, client);
     if (standing) {
       log.warn('invite accept refused: account not in good standing', { inviteId: inv.id, companyId: inv.company_id }, 'auth');
-      // The session signIn just opened was never handed out: end it, so no token of it outlives the refusal. A
-      // failure is logged and the refusal stands (a retry would only open another session).
-      await logout(tok.access_token, 'local').catch((err: unknown) => {
-        log.warn('invite accept: ending the refused session failed', { inviteId: inv.id, error: String(err) }, 'auth');
-      });
+      // The session signIn just opened was never handed out: end it (that session only; endRefusedSession.ts).
+      await endRefusedSession(tok.access_token, 'invite accept', { inviteId: inv.id });
       await refund();
       return res.status(403).json({ success: false, error: standing });
     }
@@ -213,6 +212,7 @@ const handler: NextApiHandler = async (req, res) => {
     // second factor until the code is given; a password here must not skip
     // that. Refunded like the verdict above: reachable only after signIn.
     if (isEstablished && await accountHasVerifiedFactor({ accessToken: tok.access_token })) {
+      await endRefusedSession(tok.access_token, 'invite accept', { inviteId: inv.id });
       await refund();
       return res.status(401).json({ success: false, error: MFA_REQUIRED });
     }

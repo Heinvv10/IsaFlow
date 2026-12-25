@@ -56,8 +56,11 @@ const signedIn = new Set<string>();
 const confirmed = new Set<string>();
 /** GoTrue confirms `id`'s address (email_confirmed_at) without a sign-in. */
 export function confirmEmail(id: string): void { confirmed.add(id); }
-/** Sessions the password grant opened, in order: /logout (scope local) revokes one, the refresh grant refuses it then. */
+/** Sessions the password grant opened, in order: /logout (scope local) revokes one, the refresh grant refuses it then.
+ *  The access token is a signed aal1 JWT (signSession), as GoTrue's is. */
 export const sessions: Array<{ userId: string; access: string; refresh: string; revoked: boolean }> = [];
+/** Accounts with a verified TOTP factor (GET /user lists it). */
+export const mfaUsers = new Set<string>();
 /** GoTrue users whose password an accept route set (PUT /admin/users/<id>). */
 export const passwordSets: string[] = [];
 let ipSeq = 0;
@@ -153,7 +156,12 @@ function gotrueStub(input: Parameters<typeof fetch>[0], init?: Parameters<typeof
   const path = gotruePath(url);
   const method = init?.method ?? 'GET';
   const body = init?.body ? JSON.parse(String(init.body)) as Record<string, unknown> : {};
-  if (path === '/user') return Promise.resolve(json({ id: 'disposable', factors: [] }));
+  if (path === '/user') {
+    const bearer = new Headers(init?.headers).get('authorization')?.replace(/^Bearer /, '');
+    const owner = sessions.find((s) => s.access === bearer)?.userId;
+    const factors = owner && mfaUsers.has(owner) ? [{ id: `f-${owner}`, factor_type: 'totp', status: 'verified' }] : [];
+    return Promise.resolve(json({ id: owner ?? 'disposable', factors }));
+  }
   if (path === '/admin/users' && method === 'GET') {
     // findUserByEmail: GoTrue's free-text filter over addresses; the caller exact-matches.
     const filter = (url.searchParams.get('filter') ?? '').toLowerCase();
@@ -196,18 +204,21 @@ function gotrueStub(input: Parameters<typeof fetch>[0], init?: Parameters<typeof
     const id = accounts.get(String(body.email).trim().toLowerCase());
     if (!id) return Promise.resolve(json({ error: 'invalid_grant' }, 400));
     signedIn.add(id);
-    const session = { userId: id, access: `access-${crypto.randomUUID()}`, refresh: `refresh-${crypto.randomUUID()}`, revoked: false };
-    sessions.push(session);
-    return Promise.resolve(json({
-      access_token: session.access, refresh_token: session.refresh, expires_in: 3600, token_type: 'bearer',
-      user: { id, email: body.email },
-    }));
+    return signSession(id, crypto.randomUUID(), 'aal1').then((access) => {
+      const session = { userId: id, access, refresh: `refresh-${crypto.randomUUID()}`, revoked: false };
+      sessions.push(session);
+      return json({ access_token: access, refresh_token: session.refresh, expires_in: 3600, token_type: 'bearer', user: { id, email: body.email } });
+    });
   }
   if (path === '/logout') {
     const bearer = new Headers(init?.headers).get('authorization')?.replace(/^Bearer /, '');
     const session = sessions.find((s) => s.access === bearer && !s.revoked);
     if (!session) return Promise.resolve(json({ error_code: 'session_not_found', msg: 'Session not found' }, 403));
-    session.revoked = true;
+    // As GoTrue: local ends this session, others every other one of the person's, global (the default) all of them.
+    const scope = url.searchParams.get('scope') ?? 'global';
+    for (const s of sessions) {
+      if (s.userId === session.userId && (scope === 'global' || (scope === 'local') === (s === session))) s.revoked = true;
+    }
     return Promise.resolve(new Response(null, { status: 204 }));
   }
   throw new Error(`delinv: unexpected GoTrue call ${method} ${path}`);

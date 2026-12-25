@@ -1,6 +1,7 @@
 // pages/api/auth/login.ts
 import type { NextApiHandler } from 'next';
-import { signIn, logout } from '@/lib/auth/gotrue';
+import { signIn } from '@/lib/auth/gotrue';
+import { endRefusedSession } from '@/lib/auth/endRefusedSession';
 import { respondToAuthOutage } from '@/lib/auth/authUpstream';
 import { listFactors, GotrueMfaError } from '@/lib/auth/gotrue-mfa';
 import { setAuthCookies, setActiveCompanyCookie, setOnboardingDoneCookie, setPendingMfaCookie, setPendingRememberCookie } from '@/lib/auth/cookies';
@@ -67,7 +68,7 @@ const handler: NextApiHandler = async (req, res) => {
   // A QA/test login on a server that is not dev/CI is refused as a wrong password (no standing is revealed), and counts as one.
   if (qaLoginRefused(cleanEmail) || qaLoginRefused(token.user.email ?? '')) {
     // The password was right, so GoTrue issued a session: end it first, whatever else fails, then count the failure.
-    await logout(token.access_token, 'local').catch(() => undefined);
+    await endRefusedSession(token.access_token, 'login', { userId: token.user.id });
     await recordFailure(cleanEmail, ip);
     log.warn('login refused: QA account, and not every *DATABASE_URL of this server names isaflow_dev or isaflow_golden', { userId: token.user.id, ip }, 'Auth');
     return res.status(401).json({ success: false, error: { ...QA_LOGIN_REFUSED } });
@@ -95,6 +96,8 @@ const handler: NextApiHandler = async (req, res) => {
   const account = accountRows[0];
   if (account && !isActiveUserAccount(account)) {
     log.warn('login refused — account not in good standing', { userId: token.user.id, email: cleanEmail, ip }, 'Auth');
+    // The session signIn just opened is never handed out: end it (that session only; endRefusedSession.ts).
+    await endRefusedSession(token.access_token, 'login', { userId: token.user.id });
     return res.status(403).json({ success: false, error: { ...SUSPENDED_ACCOUNT_ERROR } });
   }
 

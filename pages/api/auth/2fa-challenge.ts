@@ -21,6 +21,7 @@ import { requireActiveAccount } from '@/lib/auth/requireActiveAccount';
 import { pickInitialCompanyId } from '@/lib/auth/liveCompanies';
 import { recordSignInSafely } from '@/lib/auth/recordSignIn';
 import { log } from '@/lib/logger';
+import { endRefusedSession } from '@/lib/auth/endRefusedSession';
 
 const handler: NextApiHandler = async (req, res) => {
   if (req.method !== 'POST') {
@@ -79,6 +80,10 @@ const handler: NextApiHandler = async (req, res) => {
   const refusal = await requireActiveAccount(userId);
   if (refusal) {
     log.warn('2fa challenge refused — account not in good standing', { userId }, 'Auth');
+    // The password session login opened for this challenge is never completed: end it and drop its cookie.
+    await endRefusedSession(pending_token, '2fa challenge', { userId });
+    clearPendingMfaCookie(res);
+    clearPendingRememberCookie(res);
     return res.status(403).json({ success: false, error: refusal });
   }
 

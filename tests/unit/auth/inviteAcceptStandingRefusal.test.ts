@@ -2,13 +2,15 @@
  * POST /api/invitations/<t>/accept for an account a platform admin has switched off: after the password, 403
  * ACCOUNT_SUSPENDED, the session the sign-in opened logged out (scope local), no session cookie, nothing written,
  * the rate-limit charge handed back. When that logout fails the refusal stands unchanged and the failure goes to the
- * logger (never the console). An account in good standing is not logged out. The real-database path:
- * tests/integration/account-standing-invite-accept.int.test.ts.
+ * logger without the token (never the console). The other refusals after the sign-in (identity mismatch, a second
+ * factor owed) end that session too. An account in good standing that is let in is not logged out. The
+ * real-database path: tests/integration/account-standing-invite-accept.int.test.ts.
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { accept, h, ran, tokens } from './inviteAccept.harness';
 import { log } from '@/lib/logger';
 import { refundRateLimit } from '@/lib/rateLimit';
+import { GoTrueLogoutError } from '@/lib/auth/gotrueErrors';
 
 const SWITCHED_OFF = { is_active: false, status: 'active', suspended_at: null };
 let consoleCalls: ReturnType<typeof vi.spyOn>[] = [];
@@ -41,16 +43,36 @@ describe('a switched-off account accepting an invitation', () => {
   });
 
   it.each([
-    ['GoTrue refuses the logout', () => Object.assign(new Error('gotrue logout failed: 500'), { status: 500 })],
-    ['GoTrue is unreachable', () => new TypeError('fetch failed')],
-  ])('%s: the same 403, nothing kept, the failure logged (not on the console)', async (_, failure) => {
+    ['GoTrue refuses the logout', () => new GoTrueLogoutError(500, '{"msg":"bad bearer issued-access"}'), 'gotrue 500'],
+    ['GoTrue is unreachable', () => new TypeError('fetch failed for issued-access'), 'TypeError'],
+  ])('%s: the same 403, nothing kept, the failure logged without the token (not on the console)', async (_, failure, kind) => {
     h.standing = SWITCHED_OFF;
     h.logout.mockRejectedValue(failure());
     expectRefusedAndNothingKept(await accept('their-own-password'));
     expect(h.logout).toHaveBeenCalledExactlyOnceWith('issued-access', 'local');
-    expect(log.warn).toHaveBeenCalledWith('invite accept: ending the refused session failed',
-      expect.objectContaining({ inviteId: 'inv-1', error: expect.stringContaining(failure().message) }), 'auth');
+    expect(log.warn).toHaveBeenCalledWith('invite accept: ending the refused session failed', { inviteId: 'inv-1', failure: kind }, 'Auth');
+    expect(JSON.stringify(vi.mocked(log.warn).mock.calls)).not.toContain('issued-access');
     for (const spy of consoleCalls) expect(spy).not.toHaveBeenCalled();
+  });
+});
+
+describe('the other refusals after the sign-in end that session too', () => {
+  it('the sign-in answers as another account: 409, that session logged out', async () => {
+    h.signIn.mockResolvedValue({ ...tokens('gt-someone-else'), access_token: 'issued-access' });
+    const answer = await accept('their-own-password');
+    expect([answer.status, answer.body.error?.code]).toEqual([409, 'IDENTITY_MISMATCH']);
+    expect(h.logout).toHaveBeenCalledExactlyOnceWith('issued-access', 'local');
+    expect(h.setAuthCookies).not.toHaveBeenCalled();
+    expect(ran(/INSERT INTO company_users/)).toBe(false);
+  });
+
+  it('an account with a verified second factor: 401, that session logged out', async () => {
+    h.listFactors.mockResolvedValue({ totp: [{ id: 'f-1', factor_type: 'totp', status: 'verified' }] });
+    const answer = await accept('their-own-password');
+    expect([answer.status, answer.body.error?.code]).toEqual([401, 'MFA_REQUIRED']);
+    expect(h.logout).toHaveBeenCalledExactlyOnceWith('issued-access', 'local');
+    expect(h.setAuthCookies).not.toHaveBeenCalled();
+    expect(ran(/INSERT INTO company_users/)).toBe(false);
   });
 });
 

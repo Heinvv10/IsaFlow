@@ -50,6 +50,8 @@ const ALLOW: Array<[string, string, string]> = [
   ['src/lib/auth/loginAsRecord.ts', "log.error(`end of Login-as (${reason}): ${step} failed`, { message: messageOf(err) }, 'Auth');", 'reason: a string parameter (why the Login-as ended), not a thrown value'],
   ['src/lib/auth/passwordResetEmail.ts', 'super(`Password reset email could not be sent: ${reason}`);', "reason: a string parameter (sendEmail's result), not a thrown value"],
   ['src/lib/auth/gotrueErrors.ts', "return once(() => err instanceof GoTrueLogoutError && err.status === 403 && err.errorCode === 'session_not_found') === true;", 'read inside once(): a throw gives false'],
+  ['src/lib/auth/endRefusedSession.ts', "const verdict = once(() => (err instanceof GoTrueLogoutError ? `gotrue ${err.status}${err.errorCode ? ` ${err.errorCode}` : ''}` : null));", 'GoTrueLogoutError (ours), read inside once(): a throw gives undefined'],
+  ['src/lib/auth/endRefusedSession.ts', 'const name = once(() => (err instanceof Error ? err.name : null));', 'read inside once(): a throw gives undefined'],
   ['src/lib/auth/employeePortalAuth.ts', 'SELECT e.status, e.end_date', 'SQL text: e is a table alias'],
   ['src/lib/auth/withPlatformAdmin.ts', 'if (failure && !unusable) await auditFailedAdminRequest(req, claims!.sub, failure.status, failure.reason, adminClient);', "failure: the wrapper's own { status, reason } record, not a thrown value"],
   ['src/lib/auth/withPlatformAdmin.ts', 'if (failure && unusable) await auditFailedAdminRequest(req, claims!.sub, failure.status, failure.reason);', "failure: the wrapper's own { status, reason } record, not a thrown value"],

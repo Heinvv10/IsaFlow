@@ -27,6 +27,7 @@ import { proofSecondsLeft, validateImpersonationProof } from '@/lib/auth/imperso
 import { ADMIN_STASH_COOKIE, IMPERSONATION_PROOF_COOKIE } from '@/lib/auth/impersonation-cookies';
 import { sessionActorOfToken } from '@/lib/auth/impersonationSessions';
 import { log } from '@/lib/logger';
+import { endRefusedSession } from '@/lib/auth/endRefusedSession';
 
 const handler: NextApiHandler = async (req, res) => {
   if (req.method !== 'POST') {
@@ -70,6 +71,8 @@ const handler: NextApiHandler = async (req, res) => {
   const refusal = await requireActiveAccount(token.user.id);
   if (refusal) {
     log.warn('auth refresh refused — account not in good standing', { userId: token.user.id }, 'Auth');
+    // The renewed session is never handed out: end it, so the refusal closes it at GoTrue too (endRefusedSession.ts).
+    await endRefusedSession(token.access_token, 'auth refresh', { userId: token.user.id });
     clearAuthCookies(res);
     return res.status(403).json({ success: false, error: refusal });
   }

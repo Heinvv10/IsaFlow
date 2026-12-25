@@ -24,6 +24,8 @@ vi.mock('@/lib/rateLimit', () => ({
 // vi.hoisted so the spy exists before the hoisted vi.mock factory runs.
 const { logWarn } = vi.hoisted(() => ({ logWarn: vi.fn() }));
 vi.mock('@/lib/logger', () => ({ log: { info: vi.fn(), warn: logWarn, error: vi.fn() } }));
+const endRefusedSession = vi.hoisted(() => vi.fn(async () => undefined));
+vi.mock('@/lib/auth/endRefusedSession', () => ({ endRefusedSession: (...a: unknown[]) => endRefusedSession(...a) }));
 
 const signIn = vi.fn();
 vi.mock('@/lib/auth/gotrue', () => ({ signIn: (...a: unknown[]) => signIn(...a) }));
@@ -99,6 +101,7 @@ describe('POST /api/auth/login — suspended account gate', () => {
     await (loginHandler as unknown as Handler)(req, res);
     expect(res.statusCode).toBe(200);
     expect(setAuthCookies).toHaveBeenCalled();
+    expect(endRefusedSession).not.toHaveBeenCalled();
   });
 
   for (const [label, patch] of [
@@ -117,6 +120,8 @@ describe('POST /api/auth/login — suspended account gate', () => {
       expect(setAuthCookies).not.toHaveBeenCalled();
       expect(setActiveCompanyCookie).not.toHaveBeenCalled();
       expect(logWarn).toHaveBeenCalled();
+      // The session signIn opened is never handed out, and is ended at GoTrue.
+      expect(endRefusedSession).toHaveBeenCalledExactlyOnceWith('a', 'login', { userId: 'user-1' });
     });
   }
 
