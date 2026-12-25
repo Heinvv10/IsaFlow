@@ -19,6 +19,7 @@ const MCP = 'src/lib/mcp/tools';
 const BY_ALLOCATE = 'allocateTransaction holds them itself, before its journal';
 const NO_JOURNAL = 'posts no journal, so takes no number';
 const ONE = 'one document in the request: its bill is locked, then the journal numbered';
+const ONE_NOTE = 'one note in the request';
 const MANY_UNDONE = 'through reverseLinesJudged, which holds all their bills first (holdBillsOfReversals)';
 
 const DEFINED_IN: Record<string, string> = {
@@ -31,6 +32,10 @@ const DEFINED_IN: Record<string, string> = {
   reverseReconciledTransaction: `${BANK}/bankReverseReconciled.ts`,
   processSupplierPayment: `${AP}/supplierPaymentWorkflowService.ts`,
   cancelSupplierInvoice: `${AP}/supplierInvoiceCancelFlow.ts`,
+  cancelSupplierPayment: `${AP}/supplierPaymentCancel.ts`,
+  reverseLinesJudged: `${BANK}/reverseLinesCreditLast.ts`,
+  approveCreditNote: `${AR}/creditNoteApproveService.ts`,
+  cancelCreditNote: `${AR}/creditNoteCancelService.ts`,
 };
 
 /** function -> caller -> why its bills are held before any number. */
@@ -72,6 +77,23 @@ const CALLERS: Record<string, Record<string, string>> = {
     'pages/api/accounting/supplier-invoices-action.ts': ONE,
     'pages/api/accounting/supplier-invoices-bulk-action.ts': 'holds every bill it can get first, in id order (holdBillsOneByOne)',
     [`${MCP}/writeCancelSupplierInvoice.ts`]: ONE,
+  },
+  cancelSupplierPayment: { 'pages/api/accounting/supplier-payments-action.ts': ONE },
+  reverseLinesJudged: {
+    [`${MCP}/writeBankReverseBatch.ts`]: 'holds all their bills first (holdBillsOfReversals)',
+    [`${MCP}/writeBankReverseRange.ts`]: 'holds all their bills first (holdBillsOfReversals)',
+  },
+  // A supplier note holds its bill itself, before its journal; several notes in one call hold every bill first.
+  approveCreditNote: {
+    'pages/api/accounting/credit-notes-action.ts': ONE_NOTE,
+    [`${MCP}/bulkApproveCreditNotesAdapter.ts`]: 'many notes: holdBulkSupplierBills holds all their bills first',
+    [`${MCP}/writeCreditNotes.ts`]: ONE_NOTE,
+    [`${AP}/supplierCreditNotePreview.ts`]: ONE_NOTE,
+  },
+  cancelCreditNote: {
+    'pages/api/accounting/credit-notes-action.ts': ONE_NOTE,
+    'pages/api/accounting/supplier-credit-notes.ts': ONE_NOTE,
+    [`${MCP}/writeCreditNotes.ts`]: ONE_NOTE,
   },
   allocateTransaction: {
     'pages/api/accounting/bank-transactions-action.ts': BY_ALLOCATE,
@@ -121,6 +143,7 @@ describe('supplier bill lock census', () => {
     [`${MCP}/bulkAllocationPost.ts`, 'preLockSupplierPayments('],
     [`${BANK}/reverseLinesCreditLast.ts`, 'holdBillsOfReversals('],
     ['pages/api/accounting/supplier-invoices-bulk-action.ts', 'holdBillsOneByOne(companyId'],
+    [`${MCP}/writeBulkApproveCreditNotes.ts`, 'holdBulkSupplierBills('],
   ])('%s still takes its bills first', (file, hold) => {
     const src = code(file);
     const journal = src.search(/createJournalEntry\(companyId|postAllocationLine\(ctx/);

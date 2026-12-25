@@ -15,6 +15,7 @@ import { splitAllocateTransaction } from '@/modules/accounting/services/bank/ban
 import { reallocateReconciledTransaction } from '@/modules/accounting/services/bank/bankReallocationService';
 import { reverseLinesJudged } from '@/modules/accounting/services/bank/reverseLinesCreditLast';
 import { reverseReconciledTransaction } from '@/modules/accounting/services/bank/bankReverseReconciled';
+import { holdBillsForSupplierPayments, preLockSupplierPayments, preLockSweepSupplierPayments } from '@/modules/accounting/services/bank/supplierPaymentPrelock';
 import { completeReconciliation, startReconciliation } from '@/modules/accounting/services/bank/bankReconciliationService';
 import { applyRules } from '@/modules/accounting/services/bank/bankRulesService';
 import { bulkAllocateBankTransactionsTool } from '@/lib/mcp/tools/writeBankBulkAllocate';
@@ -385,4 +386,73 @@ describeIfDisposable('supplier payments from bank lines against supplier credit 
       () => asUser(() => createAndPostAsPreviewed(fx.companyId, fx.userId, note(s, b), undefined)), () => billIsFree(b));
     expect(free).toBe(true);
   }, 30_000);
+
+  it('holds no bill of another company, even one a payment names', async () => {
+    const s = await seedSupplier(fx, `co ${++seq}`);
+    const b = await bill(s);
+    expect(await asUser(async () => {
+      await holdBillsForSupplierPayments(crypto.randomUUID(), [{ billId: b }]);
+      return billIsFree(b);
+    })).toBe(true);
+    expect(await asUser(async () => {
+      await holdBillsForSupplierPayments(fx.companyId, [{ billId: b }]);
+      return billIsFree(b);
+    })).toBe(false);
+  });
+
+  it('a line that applies nothing takes no bill and is not skipped for a busy one', async () => {
+    const s = await seedSupplier(fx, `none ${++seq}`);
+    const b = await bill(s);
+    const [none, fifo] = [await lineInTx(), await lineInTx()];
+    expect(await asUser(async () => {
+      await preLockSupplierPayments(fx.companyId, [{ id: none, supplierId: s, autoApply: 'none' }]);
+      return billIsFree(b);
+    })).toBe(true);
+    const skipped = await withBillHeld(b, () => asUser(() => preLockSweepSupplierPayments(fx.companyId,
+      [{ id: none, supplierId: s, autoApply: 'none' }, { id: fifo, supplierId: s }])));
+    expect([...skipped]).toEqual([fifo]);
+  });
+
+  it('a pending line takes no bill', async () => {
+    const s = await seedSupplier(fx, `pending ${++seq}`);
+    const b = await bill(s);
+    const [tx, connection] = [crypto.randomUUID(), crypto.randomUUID()];
+    await asUser(async () => {
+      await sql`INSERT INTO bank_feed_connections (id, company_id, bank_account_id, provider, status, is_active)
+        VALUES (${connection}::UUID, ${fx.companyId}::UUID, ${fx.bankAccountId}::UUID, 'test_provider', 'active', true)`;
+      await sql`INSERT INTO bank_transactions (id, company_id, bank_account_id, transaction_date, amount, description,
+          bank_feed_connection_id, provider_transaction_id, feed_state)
+        VALUES (${tx}::UUID, ${fx.companyId}::UUID, ${fx.bankAccountId}::UUID, '2026-06-15', -10, ${`PENDING ${fx.tag}`},
+          ${connection}::UUID, ${`p-${tx}`}, 'pending')`;
+    });
+    expect(await asUser(async () => {
+      await preLockSupplierPayments(fx.companyId, [{ id: tx, supplierId: s }]);
+      return billIsFree(b);
+    })).toBe(true);
+  });
+
+  it.each([
+    ['an allocation', preLockSupplierPayments],
+    ['a rule run', preLockSweepSupplierPayments],
+  ] as const)('%s waits for a bill that is released in time', async (_name, preLock) => {
+    const s = await seedSupplier(fx, `wait ${++seq}`);
+    const b = await bill(s);
+    const tx = await lineInTx();
+    const holder = await fx.pool.connect();
+    try {
+      await holder.query('BEGIN');
+      await holder.query('SELECT 1 FROM supplier_invoices WHERE id = $1 FOR UPDATE', [b]);
+      const released = new Promise((r) => setTimeout(r, 700)).then(() => holder.query('COMMIT'));
+      const busy = await asUser(async () => {
+        const out = await preLock(fx.companyId, [{ id: tx, supplierId: s }]);
+        expect(await billIsFree(b)).toBe(false);
+        return out;
+      });
+      await released;
+      expect([...(busy ?? [])]).toEqual([]);
+    } finally {
+      await holder.query('ROLLBACK').catch(() => undefined);
+      holder.release();
+    }
+  });
 });
