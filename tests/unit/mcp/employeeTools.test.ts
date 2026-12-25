@@ -353,6 +353,18 @@ describe('end_employee_component', () => {
     expect(cancelUnclearOnceOff).toHaveBeenCalledWith(COMPANY, ASSIGNMENT, false, actor);
   });
 
+  it('a once-off a run may have paid is cancelled by that call: the ordinary End does not also run', async () => {
+    vi.mocked(cancelUnclearOnceOff).mockResolvedValueOnce({ componentName: 'Bonus', amount: 1500 });
+    const out = parseOk(await endEmployeeComponentTool.handler(
+      { assignment_id: ASSIGNMENT, effective_to: '2025-12-31', confirm_unclear: true, ...KEY }, ctx(),
+    ));
+    expect(out).toEqual({
+      assignment_id: ASSIGNMENT, effective_to: '2025-12-31', ended: true, cancelled: true, component_name: 'Bonus', amount: 1500,
+    });
+    expect(cancelUnclearOnceOff).toHaveBeenCalledWith(COMPANY, ASSIGNMENT, true, { userId: ctx().userId, channel: 'mcp' });
+    expect(endEmployeeComponent).not.toHaveBeenCalled();
+  });
+
   it('refuses a malformed id or date before the write', async () => {
     expect(errText(await endEmployeeComponentTool.handler(
       { assignment_id: 'nope', effective_to: '2025-12-31', ...KEY }, ctx(),
