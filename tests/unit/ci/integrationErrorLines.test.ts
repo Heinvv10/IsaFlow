@@ -1,9 +1,9 @@
 /**
- * The failed shard's error-level server log lines in the public CI log (report.sh + error-lines.ts): they are there,
- * only they, masked and capped. Driven through report.sh, as the gate prints them.
+ * What a failed shard prints of its server log in the public CI log (report.sh): the tail and the error-level lines,
+ * both masked (mask.ts), and nothing at all when the masker fails. Driven through report.sh, as the gate prints them.
  */
-import { execFileSync } from 'node:child_process';
-import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { execFileSync, spawnSync } from 'node:child_process';
+import { chmodSync, mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
@@ -18,13 +18,27 @@ const passed = (file: string) => ` ✓ ${file} (3 tests) 40ms`;
 const failed = (file: string) => ` ❯ ${file} (3 tests | 1 failed) 40ms`;
 const FILE = 'tests/integration/b.int.test.ts';
 
-/** What report.sh prints after the failed database's error-line heading; the raw tail is kept to one line. */
-function errorLines(log: string[]): string[] {
+function workDir(log: string[]): string {
   const work = mkdtempSync(join(tmpdir(), 'isaflow-error-lines-'));
   made.push(work);
   mkdirSync(join(work, 'c1'));
   writeFileSync(join(work, 'c1', 'isaflow_test.log'), `${log.join('\n')}\n`);
-  const out = execFileSync('bash', ['-c', 'source "$1"; CI_INT_FAILURE_LOG_LINES=1 report_integration_failure_logs "$2" 1 "1"', 'bash', REPORT, work],
+  return work;
+}
+
+/** Fakes, assembled here so the file holds nothing a secret scanner reads as a key. */
+const long = ['ghp', 'FAKE0fake1FAKE2fake3FAKE4fake5FAKE6'].join('_');
+const jwt = ['eyJhbGciOiJIUzI1NiJ9', 'eyJzdWIiOiJmYWtlIn0', 'c2lnbmF0dXJl'].join('.');
+// Short enough that only its own rule catches each: a token of brief parts, a brief value after a secret's name.
+const brief = ['eyJab', 'cdefgh', 'ijklm'].join('.');
+const url = ['postgresql://app', 'hunter2@db/x'].join(':');
+const PLANTED = [long, jwt, brief, 'hunter2', 'zq9x', 'opaque-value', 'person@example.test', 'two words', 'k7Qp2', '8f14e45fceea167a'];
+const PLANTED_TEXT = `${long} and ${jwt} and ${brief} and ${url} and password=zq9x and Bearer opaque-value for person@example.test`
+  + ' and "secret":"two words" and Authorization: Bearer k7Qp2 and 8f14e45fceea167a';
+
+/** What report.sh prints after the failed database's error-line heading; the raw tail is kept to one line. */
+function errorLines(log: string[]): string[] {
+  const out = execFileSync('bash', ['-c', 'source "$1"; CI_INT_FAILURE_LOG_LINES=1 report_integration_failure_logs "$2" 1 "1"', 'bash', REPORT, workDir(log)],
     { encoding: 'utf8', cwd: process.cwd() });
   const lines = out.split('\n');
   const at = lines.findIndex((l) => l.includes('error lines, masked'));
@@ -48,14 +62,7 @@ describe('a failed shard\'s error-level server log lines', () => {
   });
 
   it('lets no planted token through, wherever it sits', () => {
-    // Fakes, assembled here so the file holds nothing a secret scanner reads as a key.
-    const long = ['ghp', 'FAKE0fake1FAKE2fake3FAKE4fake5FAKE6'].join('_');
-    const jwt = ['eyJhbGciOiJIUzI1NiJ9', 'eyJzdWIiOiJmYWtlIn0', 'c2lnbmF0dXJl'].join('.');
-    // Short enough that only its own rule catches each: a token of brief parts, a brief value after a secret's name.
-    const brief = ['eyJab', 'cdefgh', 'ijklm'].join('.');
-    const url = ['postgresql://app', 'hunter2@db/x'].join(':');
-    const planted = [long, jwt, brief, 'hunter2', 'zq9x', 'opaque-value', 'person@example.test'];
-    const text = `${long} and ${jwt} and ${brief} and ${url} and password=zq9x and Bearer opaque-value for person@example.test`;
+    const text = PLANTED_TEXT;
     const out = errorLines([
       entry(text, { message: text, other: long }),
       entry('wrapped', { error: { message: text, stack: long, code: long, constraint: long } }),
@@ -63,7 +70,7 @@ describe('a failed shard\'s error-level server log lines', () => {
       failed(FILE), ' Test Files  1 failed (1)',
     ]).join('\n');
     expect(out).toContain('[masked]');
-    for (const secret of planted) expect(out, secret).not.toContain(secret);
+    for (const secret of PLANTED) expect(out, secret).not.toContain(secret);
     expect(out).not.toContain('FAKE4fake5');
   });
 
@@ -94,5 +101,56 @@ describe('a failed shard\'s error-level server log lines', () => {
     expect(errorLines([entry('the only one'), passed(FILE), ' Test Files  1 passed (1)']).join('\n')).toContain('the only one');
     expect(errorLines(['nothing logged', ' Test Files  1 failed (1)'])).toEqual(['  (no error-level line)']);
     expect(errorLines([`{"level":"error","message":"cut off`, failed(FILE)]).join('\n')).toContain('1 error entries could not be read');
+  });
+});
+
+/** The whole report of one failed database, under the shell options finish_run prints with (no errexit) and its verdict already red. */
+function report(log: string[], env: NodeJS.ProcessEnv = process.env) {
+  return spawnSync('bash', ['-c', 'set -uo pipefail; source "$1"; FAILED=1; report_integration_failure_logs "$2" 1 "1"; exit "$FAILED"',
+    'bash', REPORT, workDir(log)], { encoding: 'utf8', cwd: process.cwd(), env });
+}
+
+describe('a failed shard\'s log tail', () => {
+  it('lets no planted token through', () => {
+    const out = report([PLANTED_TEXT, entry(PLANTED_TEXT), `   ${PLANTED_TEXT}`]).stdout;
+    expect(out).toContain('[masked]');
+    for (const secret of PLANTED) expect(out, secret).not.toContain(secret);
+    expect(out).not.toContain('FAKE4fake5');
+  });
+
+  it('keeps test names, assertion lines, error codes, constraint names and paths as they were', () => {
+    const readable = [
+      ' ❯ tests/integration/w3-01-payroll-run-approval.int.test.ts (12 tests | 1 failed) 9ms',
+      '     × pays a basic overtime day and refuses a bearer token without its scope, token: expired 120ms',
+      ' FAIL  tests/integration/admin-delete-user-invitations-race.int.test.ts > two accept routes, one invitation > run 2',
+      'AssertionError: expected [ 500, 200 ] to deeply equal [ 200, 409 ] // Object.is equality',
+      '{"code":"23505","constraint":"company_users_company_id_user_id_key","table":"payroll_s18a_certificates_2026"}',
+      'duplicate key value violates unique constraint "uq_payroll_1086_overtime_days_v2" (SQLSTATE 40P01)',
+      '\tat emp201DeclarationRoute (node_modules/.bun/next@14.2.35/server.js:12:5)',
+      ' ✓ tests/integration/brk684r2-settlement-void.int.test.ts (3 tests) 12ms, set BANK_TABLE_LOCK_E2E=1, an unknown token: 404',
+      'Test Files  1 failed | 141 passed (142) 2026-12-24T23:14:23.670Z part 5/5 shard c3',
+    ];
+    const out = report(readable).stdout.split('\n');
+    for (const line of readable) expect(out, line).toContain(line);
+  });
+
+  it('cannot start a workflow command', () => {
+    const out = report(['::error::z', '  ::add-mask::y', 'a ##[error]w', 'a\r::stop-commands::x']).stdout.split('\n');
+    expect(out.filter((l) => /^\s*::|##\[|\r/.test(l))).toEqual([]);
+    expect(out).toContain(': :error::z');
+  });
+
+  it('prints nothing of the log when the masker fails, says so, and the result stays red', () => {
+    // A masker that echoes what it read on both streams and then dies.
+    const bin = mkdtempSync(join(tmpdir(), 'isaflow-error-lines-bin-'));
+    made.push(bin);
+    writeFileSync(join(bin, 'bun'), '#!/bin/sh\nif [ -n "$2" ]; then cat "$2"; cat "$2" >&2; else tee /dev/stderr; fi\nexit 70\n');
+    chmodSync(join(bin, 'bun'), 0o755);
+    const run = report([PLANTED_TEXT, entry('a server error')], { ...process.env, PATH: `${bin}:${process.env.PATH}` });
+    const out = `${run.stdout}${run.stderr}`;
+    expect(out).toContain('[integration] shard 1/1 isaflow_test: the log tail NOT PRINTED: the masker failed');
+    expect(out).toContain('[integration] shard 1/1 isaflow_test: the error lines NOT PRINTED: the masker failed');
+    for (const secret of [...PLANTED, 'a server error']) expect(out, secret).not.toContain(secret);
+    expect(run.status).toBe(1);
   });
 });

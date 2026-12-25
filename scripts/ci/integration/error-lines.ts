@@ -5,7 +5,7 @@
  *   bun scripts/ci/integration/error-lines.ts <database log>
  *
  * The CI log is public, so this is narrow: only `"level":"error"` entries of the server's logger, only their
- * component, message, error text, error code and constraint (no other data, no stack), each masked, and capped
+ * component, message, error text, error code and constraint (no other data, no stack), masked (mask.ts), and capped
  * in number here and in width by report.sh.
  *
  * A line belongs to the file whose result line vitest writes next (files run one at a time), so what is printed is
@@ -13,22 +13,12 @@
  * of what no result line claimed (or else of the whole log) are printed.
  */
 import { readFileSync } from 'node:fs';
+import { printableLine } from './mask';
 import { resultLine } from './resultLines';
 
 const PER_FILE = 30;
 const TOTAL = 100;
 const START = '{"level":"error"';
-
-const MASKS: Array<[RegExp, string]> = [
-  [/eyJ[\w-]*\.[\w-]+\.[\w-]*/g, '[masked]'],
-  [/\b(bearer|basic)\s+[^\s"']+/gi, '$1 [masked]'],
-  [/([a-z][a-z0-9+.-]*:\/\/)[^\s/"']+@/gi, '$1[masked]@'],
-  [/[\w.+-]+@[\w-]+(\.[\w-]+)+/g, '[email]'],
-  [/((?:password|passwd|secret|token|api[_-]?key|authorization|cookie)["']?\s*[=:]\s*["']?)[^\s"',&;}]+/gi, '$1[masked]'],
-  // Any long run holding a digit: keys, hashes, ids. Constraint and table names have none, or are short.
-  [/(?=[A-Za-z+_=-]*\d)[A-Za-z0-9+_=-]{16,}/g, '[masked]'],
-];
-const mask = (text: string): string => MASKS.reduce((t, [re, to]) => t.replace(re, to), text);
 
 /** One printable line of an entry, or null when the text is not one readable entry. */
 function printable(raw: string): string | null {
@@ -45,14 +35,13 @@ function printable(raw: string): string | null {
   const code = String(error.code ?? data.code ?? '');
   const constraint = String(error.constraint ?? data.constraint ?? '');
   const parts = [
-    `${String(entry.timestamp ?? '')} [${String(entry.component ?? '')}] ${mask(String(entry.message ?? ''))}`,
-    ...[data.message, error.message].filter((v): v is string => typeof v === 'string').map(mask),
+    `${String(entry.timestamp ?? '')} [${String(entry.component ?? '')}] ${String(entry.message ?? '')}`,
+    ...[data.message, error.message].filter((v): v is string => typeof v === 'string'),
     ...(/^[A-Z0-9_]{2,40}$/.test(code) ? [`code=${code}`] : []),
     ...(/^[a-z0-9_]{1,59}_(key|pkey|fkey|check|excl|idx)$/.test(constraint) ? [`constraint=${constraint}`] : []),
   ];
-  // One line, and never a GitHub workflow command: every line is printed behind a prefix.
-  // eslint-disable-next-line no-control-regex
-  return parts.join(' | ').replace(/[\u0000-\u001f\u007f\u2028\u2029]+/g, ' ').replaceAll('##[', '## [');
+  // One line: every line is printed behind a prefix.
+  return printableLine(parts.join(' | '));
 }
 
 const log = process.argv[2];

@@ -107,12 +107,32 @@ bound_from_env() {
   echo "$default"
 }
 
+# print_masked <what> <columns> <command...>: the output of a command that
+# masks what it reads (mask.ts), each line cut to width, and only when it ends
+# well. When it fails, nothing it wrote on either stream is printed, and that is
+# said: never the raw text. The verdict is the shards' and does not change.
+print_masked() {
+  local what=$1 columns=$2 out
+  shift 2
+  if out=$("$@" 2> /dev/null); then
+    printf '%s\n' "$out" | cut_columns "$columns"
+  else
+    echo "[integration] $what NOT PRINTED: the masker failed"
+  fi
+  return 0
+}
+
+# masked_tail <lines> <log>: the log's last lines, masked.
+masked_tail() {
+  tail -n "$1" "$2" | bun scripts/ci/integration/mask-log.ts
+}
+
 # report_integration_failure_logs <work dir> <shard count> <failed shard ids>
 # Every failed shard is named, even one that left nothing behind. For each of
 # its databases: the last CI_INT_FAILURE_LOG_LINES lines (default 400) of its
-# log, each cut to CI_INT_FAILURE_LOG_COLUMNS characters (default 400; a JSON
-# log line can be far longer), then the server's error-level lines, masked and
-# capped (error-lines.ts). A database stays quiet only when its shard
+# log, masked (mask.ts), each cut to CI_INT_FAILURE_LOG_COLUMNS characters
+# (default 400; a JSON log line can be far longer), then the server's
+# error-level lines, masked and capped (error-lines.ts). A database stays quiet only when its shard
 # summary says it passed (exit 0); one with no log, or no summary line, is
 # named as such.
 report_integration_failure_logs() {
@@ -143,12 +163,12 @@ report_integration_failure_logs() {
       esac
       echo "----- [integration] shard $i/$shards, $db (failed; last $lines lines, $columns columns max) -----"
       if [ -s "$log" ]; then
-        tail -n "$lines" "$log" | cut_columns "$columns"
+        print_masked "shard $i/$shards $db: the log tail" "$columns" masked_tail "$lines" "$log"
       else
         echo "(log empty)"
       fi
       echo "----- [integration] shard $i/$shards, $db: error lines, masked -----"
-      bun scripts/ci/integration/error-lines.ts "$log" | cut_columns "$columns"
+      print_masked "shard $i/$shards $db: the error lines" "$columns" bun scripts/ci/integration/error-lines.ts "$log"
     done
   done
   return 0
