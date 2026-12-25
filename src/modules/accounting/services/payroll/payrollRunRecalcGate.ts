@@ -28,6 +28,7 @@ import { payrollTermsChangedSinceCalculation } from '@/modules/accounting/servic
 import type { PayrollJournalNote } from './payrollJournalBuilder';
 import { sdlRecalculateRefusal } from './payrollSdlMonthGate';
 import { straddleRefusal } from './payrollFrequencyStraddle';
+import { holidayRefusal } from './payrollRunHolidayGate';
 
 export const TERMINATION_BASE_MISSING = 'TERMINATION_BASE_MISSING';
 export const FRINGE_BENEFIT_NOT_APPLIED = 'FRINGE_BENEFIT_NOT_APPLIED';
@@ -127,6 +128,8 @@ export async function runLinesRefusal(companyId: string, runId: string): Promise
         + 'the run still holds the old figures. Recalculate this run, then approve it.',
     };
   }
+  const holidayHeld = await holidayRefusal(companyId, runId);
+  if (holidayHeld) return holidayHeld;
   const baseless = (await sql`
     SELECT e.employee_number
     FROM payroll_run_lines l

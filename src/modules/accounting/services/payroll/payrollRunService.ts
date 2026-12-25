@@ -1,3 +1,4 @@
+import { holidayResults, holidayRowChecks } from './payrollRunHolidayGate';
 import { log } from '@/lib/logger';
 import { listPayrollRunEmployees, listTaxNumbersForCompany } from './payrollEmployeeService';
 import { payrollRunReadDate } from './payrollRunReadDate';
@@ -139,6 +140,10 @@ export async function calculatePayrollRun(
     ? await prepareOffCycleComponents({ companyId, runId, period, reason: offCycle, employees })
     : await prepareRunComponents({ companyId, runId, period, readDate, payDate: payDateOf(period, frequencyRun?.runDate ?? null), population });
 
+  // Public holiday work whose stored amount today's data no longer gives: a blocking error on its line.
+  const holidayChecks = offCycle ? [] : await holidayRowChecks(companyId, period, payFrequency === 'monthly',
+    prepared.flatMap((p) => p.components.filter((c) => c.holiday).map((c) => c.assignmentId!)));
+
   // GA: each employee's garnishee orders in force for the period (a severance-only leaver's line takes none).
   const garnishees = await loadRunGarnisheeOrders(companyId, employees.map(e => e.id), run.period_start, run.period_end, runId);
 
@@ -225,6 +230,7 @@ export async function calculatePayrollRun(
         ...((line.periodicRemuneration > 0 || line.annualPaymentRemuneration > 0) && laterApproved.has(employee.id)
           ? [laterApproved.get(employee.id)!] : []),
         ...proRata.filter(r => r.employeeId === employee.id).map(proRataValidation),
+        ...holidayResults(holidayChecks, employee.id),
       ]),
     });
 
