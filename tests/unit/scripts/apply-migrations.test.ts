@@ -1,4 +1,5 @@
 import { describe, it, expect } from 'vitest';
+import { applyOne } from '../../../scripts/lib/migrationFiles';
 import {
   computeChecksum,
   parseVersionFromFilename,
@@ -113,5 +114,31 @@ describe('planApply', () => {
     expect(plan.skipped.map((f) => f.name)).toEqual(['245_inventory.sql']);
     expect(plan.toApply.map((f) => f.name)).toEqual(['245_company_settings.sql']);
     expect(plan.conflicts).toEqual([]);
+  });
+});
+
+describe('applyOne, when a file fails', () => {
+  const fail = async (content: string, rollback?: Error) => {
+    const sent: string[] = [];
+    const client = { query: async (q: string) => {
+      sent.push(q);
+      if (q === content) throw new Error('canceling statement due to statement timeout');
+      if (q === 'ROLLBACK' && rollback) throw rollback;
+    } };
+    const file: MigrationFile = { version: '1', name: '1_a.sql', content, checksum: 'x' };
+    const error = await applyOne(client as never, file).then(() => null, (e: Error) => e);
+    return { sent, message: error!.message };
+  };
+
+  it('rolls back and says, after the cause, that nothing was changed and how it can be run again', async () => {
+    const { sent, message } = await fail('SELECT 1;');
+    expect(sent).toEqual(['BEGIN', 'SELECT 1;', 'ROLLBACK']);
+    expect(message.split('\n')).toEqual(['canceling statement due to statement timeout',
+      'ERROR: 1_a.sql was rolled back. Nothing was changed. Once the cause above is settled, it can be run again through the release runner.']);
+  });
+
+  it('promises nothing when the file commits by itself, or when the rollback fails too', async () => {
+    expect((await fail('SELECT 1; COMMIT; SELECT 2;')).message).toBe('canceling statement due to statement timeout');
+    expect((await fail('SELECT 1;', new Error('connection lost'))).message).toBe('connection lost');
   });
 });

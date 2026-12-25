@@ -15,15 +15,16 @@
  * would pass the check that just stopped the one before them.
  *
  * `drained` waits for the queue. `settled` waits too, then says what must stop
- * the approval preview: refused text still in a cell, a failed re-read, or a
- * failed save nobody has been told about yet. A failure is reported once: the
- * cell is back on the stored amount and the row says why, so a second press
- * goes ahead on figures that are on screen.
+ * the approval preview: a cell that shows something other than what is stored
+ * (`hold`), refused text, a failed re-read, or a failed save nobody has been told
+ * about yet. A failure is reported once: the cell is back on the stored amount and
+ * the row says why, so a second press goes ahead on figures that are on screen.
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { apiErrorMessage, apiJson } from '@/lib/apiFetch';
+import { apiErrorMessage, apiJson, ApiRequestError } from '@/lib/apiFetch';
 import type { ResponseFor } from '@/lib/apiRoutes';
 import { log } from '@/lib/logger';
+import { travelRateCents } from '@/modules/accounting/services/payroll/payrollTravelRate';
 import type { RunDetail } from '@/components/payroll/useRunDetail';
 
 type State = ResponseFor<'/api/payroll/runs/{}/inputs'>;
@@ -36,16 +37,32 @@ export interface RowSave {
   message?: string;
 }
 
+/**
+ * Why a cell holds approval, because what it shows is not what is stored: text it could not read; km with no rate a km; a rate
+ * with no km; a figure not sent; or one still being typed.
+ */
+export type CellHold = 'refused' | 'rate' | 'km' | 'unsent' | 'typing';
+
 const SAVE_FAILED = 'Could not save this amount - try again';
 export const HELD_REFUSED = 'An amount in the grid could not be read. Correct or clear it before you approve.';
 export const HELD_FAILED = 'A save failed: see the row. The grid shows what is stored. Review & approve again to go on without it.';
 export const HELD_STALE = 'This run could not be re-read after a failed save. Reload the page before you approve.';
+export const HELD_RATE = 'A travel row has km and no rate a km. Enter the rate, or empty the km, before you approve.';
+export const HELD_KM = 'A travel row has a rate a km and no km. Enter the km, or clear the rate, before you approve.';
+export const HELD_TYPED = 'You typed while a figure was being saved. Check the grid, then press Review & approve again.';
+export const HELD_UNSENT = 'A figure in the grid is not saved. Press Enter in its box, or put the stored figure back, before you approve.';
 
 export const hoursKey = (employeeId: string) => `${employeeId}:hours`;
 export const unitsKey = (employeeId: string, kind: string, multiplier: number | null) => `${employeeId}:${kind}${multiplier ?? ''}`;
 export const holidayKey = (employeeId: string, date: string) => `${employeeId}:holiday:${date}`;
 export const cellKey = (employeeId: string, componentId: string) => `${employeeId}:${componentId}`;
 const amountAt = (inputs: RunInputs | null, key: string) => inputs?.amounts.find((a) => cellKey(a.employeeId, a.componentId) === key);
+const shownRate = (quantity: number, amount: number) => {
+  const cents = travelRateCents(quantity, amount);
+  return cents == null ? null : cents / 100;
+};
+/** What a cell holds now that is not stored, asked at the moment of approving: its current text against the stored answer. */
+export type CellJudge = (stored: RunInputs) => CellHold | null;
 /** What one save wrote, taken from its answer into what a later click saw. */
 type Take = (seen: RunInputs, answer: RunInputs) => RunInputs;
 const swap = <T,>(seen: T[], answer: T[], wrote: (row: T) => boolean): T[] => [...seen.filter((r) => !wrote(r)), ...answer.filter(wrote)];
@@ -57,16 +74,23 @@ export function useRunInputs(runId: string, active: boolean, onRun: (run: RunDet
   const [saves, setSaves] = useState<Record<string, RowSave>>({});
   // Bumped for one cell after its commit fails: that cell drops its text for the stored amount.
   const [resets, setResets] = useState<Record<string, number>>({});
+  // Bumped instead for an overtime or travel cell whose row someone else changed: its text stays, beside what is stored now.
+  const [conflicts, setConflicts] = useState<Record<string, number>>({});
+  const kept = useRef(new Set<string>());
   const queue = useRef<Promise<void>>(Promise.resolve());
   const currentRun = useRef(runId);
   const known = useRef<RunInputs | null>(null);
   const refused = useRef(new Set<string>());
   const failed = useRef(new Set<string>());
   const stale = useRef(false);
+  const judges = useRef(new Map<string, CellJudge>());
+  const typed = useRef(0);
+  const holds = useRef(new Map<string, CellHold>());
+  const [holding, setHolding] = useState<Record<string, CellHold>>({});
   // Per cell: bumped when a commit fails, so what was queued behind it can tell.
   const lapsed = useRef(new Map<string, { turn: number; message: string }>());
   // The commits not yet finished, each with what it writes and, once answered, the answer.
-  const unanswered = useRef(new Set<{ take: Take; answer?: RunInputs }>());
+  const unanswered = useRef(new Set<{ key: string; take: Take; answer?: RunInputs }>());
 
   const adopt = useCallback((next: RunInputs | null) => {
     // MoneyField drops refused text for a different amount from the server, and a conflict has no field at all.
@@ -100,6 +124,8 @@ export function useRunInputs(runId: string, active: boolean, onRun: (run: RunDet
     setLoadError(false);
     setSaves({});
     setResets({});
+    setConflicts({});
+    kept.current.clear();
     refused.current.clear();
     failed.current.clear();
     lapsed.current.clear();
@@ -109,10 +135,10 @@ export function useRunInputs(runId: string, active: boolean, onRun: (run: RunDet
   }, [active, runId, reload, adopt]);
 
   /** One cell's commit, queued behind the others: `body` is told what the grid showed at this moment; `take` is what it writes. */
-  const send = useCallback((key: string, take: Take, body: (seen: RunInputs | null) => Record<string, unknown>) => {
+  const send = useCallback((key: string, take: Take, body: (seen: RunInputs | null) => Record<string, unknown>, keepsText = false) => {
     const shown = known.current;
     const ahead = [...unanswered.current];
-    const mine: { take: Take; answer?: RunInputs } = { take };
+    const mine: { key: string; take: Take; answer?: RunInputs } = { key, take };
     unanswered.current.add(mine);
     refused.current.delete(key);
     setSaves((s) => ({ ...s, [key]: { state: 'saving' } }));
@@ -134,16 +160,22 @@ export function useRunInputs(runId: string, active: boolean, onRun: (run: RunDet
         failed.current.delete(key);
         stale.current = false;
         setLoadError(false);
-        setSaves((s) => ({ ...s, [key]: { state: 'saved', savedAt: Date.now() } }));
+        // A later save of this cell still queued: the cell is not saved yet.
+        const later = [...unanswered.current].some((o) => o !== mine && o.key === key);
+        setSaves((s) => ({ ...s, [key]: { state: later ? 'saving' : 'saved', savedAt: Date.now() } }));
       } catch (err) {
         if (currentRun.current !== runId) return;
         const message = apiErrorMessage(err, SAVE_FAILED);
         failed.current.add(key);
+        const conflict = keepsText && err instanceof ApiRequestError && err.status === 409;
+        kept.current[conflict ? 'add' : 'delete'](key);
         setSaves((s) => ({ ...s, [key]: { state: 'error', message } }));
+        // In the same redraw as the error, so the cell never takes this save for one that simply ended.
+        if (conflict) setConflicts((c) => ({ ...c, [key]: (c[key] ?? 0) + 1 }));
         await reload(true);
         lapsed.current.set(key, { turn: turn + 1, message });
         refused.current.delete(key);
-        setResets((r) => ({ ...r, [key]: (r[key] ?? 0) + 1 }));
+        if (!conflict) setResets((r) => ({ ...r, [key]: (r[key] ?? 0) + 1 }));
       }
     }).finally(() => { unanswered.current.delete(mine); });
   }, [runId, onRun, reload, adopt]);
@@ -184,8 +216,10 @@ export function useRunInputs(runId: string, active: boolean, onRun: (run: RunDet
       return { employeeId, units: {
         kind, multiplier, quantity: hundredths == null ? null : hundredths / 100, ratePerKm: rateCents == null ? null : rateCents / 100,
         expectedQuantity: held?.quantity ?? null,
+        // The rate shown too: the km alone do not show that someone else changed the rate.
+        ...(kind === 'travel' ? { expectedRatePerKm: held ? shownRate(held.quantity, held.amount) : null } : {}),
       } };
-    });
+    }, true);
   }, [send]);
 
   /**
@@ -206,6 +240,25 @@ export function useRunInputs(runId: string, active: boolean, onRun: (run: RunDet
     refused.current.add(cellKey(employeeId, componentId));
   }, []);
 
+  /** What an hours, overtime or travel cell shows as held now (null: nothing, or the cell is gone). */
+  const hold = useCallback((key: string, why: CellHold | null) => {
+    if (why) holds.current.set(key, why);
+    else holds.current.delete(key);
+    setHolding((h) => {
+      if ((h[key] ?? null) === why) return h;
+      const { [key]: _gone, ...rest } = h;
+      return why ? { ...rest, [key]: why } : rest;
+    });
+  }, []);
+
+  const judge = useCallback((key: string, ask: CellJudge | null) => {
+    if (ask) judges.current.set(key, ask);
+    else judges.current.delete(key);
+  }, []);
+
+  /** Something in the grid was typed in. */
+  const touched = useCallback(() => { typed.current += 1; }, []);
+
   /** The column moved off this component: its cells, and any refused text in them, are gone. */
   const forgetRefused = useCallback((componentId: string) => {
     for (const key of refused.current) if (key.endsWith(`:${componentId}`)) refused.current.delete(key);
@@ -220,9 +273,22 @@ export function useRunInputs(runId: string, active: boolean, onRun: (run: RunDet
   }, []);
 
   const settled = useCallback(async (): Promise<string | null> => {
+    const at = typed.current;
     await drained();
-    if (refused.current.size > 0) return HELD_REFUSED;
+    // Typed in since the press: what was approved is no longer what was looked at.
+    if (typed.current !== at) return HELD_TYPED;
+    // Asked of the cells, not read off the last redraw, which may not have happened yet. A failed cell goes back to what is
+    // stored, unless its typed text is being kept.
+    const stored = known.current;
+    // An hours cell has nothing to be asked: what it last showed as held stands.
+    const judged = stored ? [...judges.current].filter(([key]) => !failed.current.has(key) || kept.current.has(key)).map(([, ask]) => ask(stored)) : [];
+    const shown = [...holds.current].filter(([key]) => !judges.current.has(key)).map(([, why]) => why);
+    const whys = [...judged, ...shown].filter((w) => w !== null);
+    if (refused.current.size > 0 || whys.includes('refused')) return HELD_REFUSED;
     if (stale.current) return HELD_STALE;
+    if (whys.includes('rate')) return HELD_RATE;
+    if (whys.includes('km')) return HELD_KM;
+    if (whys.length > 0) return HELD_UNSENT;
     if (failed.current.size > 0) {
       failed.current.clear();
       return HELD_FAILED;
@@ -230,5 +296,5 @@ export function useRunInputs(runId: string, active: boolean, onRun: (run: RunDet
     return null;
   }, [drained]);
 
-  return { inputs, loadError, saves, resets, commit, commitHours, commitUnits, commitHoliday, refuse, forgetRefused, drained, settled };
+  return { inputs, loadError, saves, resets, conflicts, commit, commitHours, commitUnits, commitHoliday, refuse, hold, holding, judge, touched, forgetRefused, drained, settled };
 }

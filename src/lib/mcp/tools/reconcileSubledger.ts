@@ -31,7 +31,7 @@
  *
  *  - It finds cash on the control account with NO payment document behind it:
  *    a hand-written journal, a receipt whose INSERT `allocateTransaction`
- *    skipped because no uuid-shaped user resolved, or any supplier payment
+ *    skipped before 1065 because no uuid-shaped user resolved, or any supplier payment
  *    posted before migration 614, when that path created no document at all.
  *    That cash is invisible to every tool that reads payment rows —
  *    `list_unapplied_receipts` and `list_unapplied_payments` included.

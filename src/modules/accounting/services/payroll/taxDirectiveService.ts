@@ -18,7 +18,7 @@ import {
 } from './taxDirectiveRegularPayChange';
 import { auditLeaverExitUndo } from './taxDirectiveLeaverUndo';
 import { assertNotImpersonating } from '@/lib/auth/impersonationGuard';
-import { approversAtCreate, auditDirectiveApproval, judgeDirectiveApprover } from './taxDirectiveApprover';
+import { approversAtCreate, auditDirectiveApproval, judgeDirectiveApprover, underDeciderGuard } from './taxDirectiveApprover';
 import { mapRow, type DirectiveStatus, type TaxDirective, type TaxDirectiveCreateInput, type ListTaxDirectivesFilter } from './taxDirectiveModel';
 
 export { TaxDirectivePaidError };
@@ -187,7 +187,7 @@ export async function updateTaxDirective(
   const approval = approving ? await judgeDirectiveApprover(companyId, id, approvedByUserId!) : null;
 
   const setIssued = change.issued_date !== undefined;
-  const rows = await sql`
+  const rows = await underDeciderGuard(async () => (await sql`
     UPDATE tax_directives
     SET
       status = COALESCE(${change.status ?? null}::text, status),
@@ -198,7 +198,7 @@ export async function updateTaxDirective(
     WHERE company_id = ${companyId}
       AND id = ${id}
     RETURNING *
-  `;
+  `) as DbRow[]);
 
   if (approval && rows.length) await auditDirectiveApproval(companyId, id, approvedByUserId!, approval.selfApproval, mapRow(rows[0]!).expiryDate);
   if (fresh && judged?.undo && rows.length && actorUserId) await auditLeaverExitUndo(companyId, fresh, judged.undo, actorUserId);

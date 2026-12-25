@@ -39,6 +39,9 @@ import addToCompanyRoute from '../../pages/api/admin/users/[id]/add-to-company';
 import { assertDisposable, request, response } from './mfa-impersonation-postgres.helpers';
 import { signSession } from './r-032-fake-gotrue.helpers';
 import { insertPreFkOrphanMembership } from './helpers/preFkOrphanMembership';
+import { allowCapitalUserIds } from './caseTwinIndex.helpers';
+
+allowCapitalUserIds();
 
 assertDisposable();
 const asPlatformAdmin = new URL(process.env.DATABASE_URL!);

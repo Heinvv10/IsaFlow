@@ -33,7 +33,7 @@ vi.mock('@/lib/neon', () => {
 import { assertMayDecide, ApprovalDecisionError } from '@/modules/accounting/services/gl/approvalAuthority';
 
 const decide = (decision: 'approved' | 'rejected' = 'approved') =>
-  assertMayDecide('company-1', 'request-1', 'decider-1', decision);
+  assertMayDecide('company-1', 'request-1', '00000000-0000-4000-8000-000000000001', decision);
 
 const refusal = (decision: 'approved' | 'rejected' = 'approved') => decide(decision).then(() => null, (e: unknown) => e);
 

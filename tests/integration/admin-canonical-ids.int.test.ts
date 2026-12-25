@@ -23,6 +23,9 @@ import auditRoute from '../../pages/api/admin/audit';
 import resetPassword from '../../pages/api/admin/users/[id]/reset-password';
 import { assertDisposable, request, response } from './mfa-impersonation-postgres.helpers';
 import { signSession } from './r-032-fake-gotrue.helpers';
+import { allowCapitalUserIds } from './caseTwinIndex.helpers';
+
+allowCapitalUserIds();
 
 assertDisposable();
 const asPlatformAdmin = new URL(process.env.DATABASE_URL!);

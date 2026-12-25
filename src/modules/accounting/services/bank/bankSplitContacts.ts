@@ -34,7 +34,6 @@ import { sql } from '@/lib/neon';
 import type { DbRow } from '@/lib/neon';
 import { fmtDate } from '@/lib/fmtDate';
 import { getSystemAccountId } from '../gl/systemAccountResolver';
-import { resolveUserUuid } from '../gl/journalEntryCrudService';
 import { assertCustomerInCompany, assertSupplierInCompany } from '../core/contactDirectoryService';
 import { assertBankLineMayPaySupplier } from '../ap/bankLinePaymentGate';
 import { assertBankLineMayRefundCustomer } from './bankLineRefundGate';
@@ -231,10 +230,10 @@ export async function recordSplitContactDocuments(args: {
       out.push({ ...base, document: 'refund', paymentId: ref.paymentId, applications: [], onAccount: ref.amount });
     } else {
       // The receipt row `allocateTransaction` inserts for a whole customer line, for
-      // this line's share. created_by goes through resolveUserUuid, as the refund writers do.
+      // this line's share.
       const paymentId = await insertCustomerBankReceipt(sql, {
         companyId, customerId: p.contactId, paymentDate: txDate, amount: p.amount, bankReference: args.bankReference,
-        bankAccountId, description: p.description, journalEntryId, createdBy: await resolveUserUuid(userId),
+        bankAccountId, description: p.description, journalEntryId, createdBy: userId,
       });
       if (!paymentId) throw new Error(`Split line ${p.index + 1}: the receipt was not recorded`);
       const applied = await autoApplyCustomerReceipt({

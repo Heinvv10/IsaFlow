@@ -19,11 +19,17 @@ import { contentAuthorRefusal } from '@/modules/accounting/services/gl/approvalA
 const OWNER = (id: string) => ({ user_id: id, role: 'owner', is_active: true, status: 'active', suspended_at: null });
 const qualifies = (role: string) => role === 'owner';
 
-/** Two owners: A (the decider, an author) and R (the requester, also an author). Nobody else is left. */
+const A = '00000000-0000-4000-8000-00000000000a';
+const R = '00000000-0000-4000-8000-00000000000b';
+
+/**
+ * Two owners: A (the decider, an author) and R (the requester, also an author). Nobody else is left: a third owner whose
+ * id is not UUID-shaped may decide nothing (idMayDecide), so the answer does not count them.
+ */
 async function deadEnd(documentType?: string): Promise<string | null> {
-  vi.mocked(sql).mockResolvedValueOnce([OWNER('R')] as never);
-  return contentAuthorRefusal('c', 'A', {
-    requester: 'R', liveAuthors: ['A', 'R'], snapshotAuthors: [], wasRequester: false,
+  vi.mocked(sql).mockResolvedValueOnce([OWNER(R), OWNER('import-bot-1')] as never);
+  return contentAuthorRefusal('c', A, {
+    requester: R, liveAuthors: [A, R], snapshotAuthors: [], wasRequester: false,
     deciderRole: 'owner', enforced: true, documentType,
   } as never, 'owner', qualifies);
 }

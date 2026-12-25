@@ -35,8 +35,8 @@ if (!DATABASE_URL || DATABASE_URL.includes('dummy.neon.tech')) {
 
 const CA = '00000000-0000-0000-0000-0000000054aa';
 const CB = '00000000-0000-0000-0000-0000000054bb';
-const UA = 'ws3-rls-user-A';
-const UB = 'ws3-rls-user-B';
+const UA = '00000000-0000-4000-8000-00000003415a';
+const UB = '00000000-0000-4000-8000-00000003415b';
 const PARAMS = { type: 'board', from: '2026-03-01', to: '2026-08-31' } as const;
 
 let admin: Pool;

@@ -6,7 +6,7 @@
  *                                    is worked out on the server from the employee's rate. quantity null clears the row, 0 is an
  *                                    entered nil; expectedQuantity null = no row; expectedAmount names a plain amount it replaces
  *                                    or (RI) { employeeId, units: { kind: 'overtime' | 'travel', multiplier (1.5 | 2; null for travel),
- *                                    quantity (hours or km; null clears), ratePerKm (travel), expectedQuantity } }, priced on the server
+ *                                    quantity (hours or km; null clears), ratePerKm (travel), expectedQuantity[, expectedRatePerKm] } }, priced on the server
  *                                    or { employeeId, holiday: { date, hoursWorked (null removes), ordinaryDay, expected:
  *                                    { hoursWorked, ordinaryDay } | null } }: a salaried employee's work on a public holiday
  *
@@ -130,13 +130,22 @@ const numOrNull = (v: unknown): v is number | null => v === null || (typeof v ==
 function parseUnits(v: unknown): UnitEntry | string {
   if (typeof v !== 'object' || v === null || Array.isArray(v)) return 'units must be an object';
   const u = v as Record<string, unknown>;
-  const extra = Object.keys(u).filter((k) => !['kind', 'multiplier', 'quantity', 'ratePerKm', 'expectedQuantity'].includes(k));
+  const extra = Object.keys(u).filter((k) => !['kind', 'multiplier', 'quantity', 'ratePerKm', 'expectedQuantity', 'expectedRatePerKm'].includes(k));
   if (extra.length > 0) return `Unknown units field: ${extra.join(', ')}`;
   if (u.kind !== 'overtime' && u.kind !== 'travel') return "units.kind must be 'overtime' or 'travel'";
-  if (!numOrNull(u.multiplier) || !numOrNull(u.quantity) || !numOrNull(u.expectedQuantity) || !numOrNull(u.ratePerKm ?? null)) {
-    return 'units.multiplier, quantity, ratePerKm and expectedQuantity must be numbers or null';
+  if (!numOrNull(u.multiplier) || !numOrNull(u.quantity) || !numOrNull(u.expectedQuantity) || !numOrNull(u.ratePerKm ?? null)
+    || !numOrNull(u.expectedRatePerKm ?? null)) {
+    return 'units.multiplier, quantity, ratePerKm, expectedQuantity and expectedRatePerKm must be numbers or null';
   }
-  return { kind: u.kind, multiplier: u.multiplier, quantity: u.quantity, ratePerKm: (u.ratePerKm ?? null) as number | null, expectedQuantity: u.expectedQuantity };
+  // Left out, the stored rate is not compared; sent, it must be a rate to the cent: nothing else is read as left out.
+  const shown = u.expectedRatePerKm as number | null | undefined;
+  if (shown != null && (shown < 0 || Math.abs(shown * 100 - Math.round(shown * 100)) > 1e-6)) {
+    return 'units.expectedRatePerKm must be a rate of zero or more, to the cent, or null';
+  }
+  return {
+    kind: u.kind, multiplier: u.multiplier, quantity: u.quantity, ratePerKm: (u.ratePerKm ?? null) as number | null,
+    expectedQuantity: u.expectedQuantity, ...(u.expectedRatePerKm === undefined ? {} : { expectedRatePerKm: u.expectedRatePerKm as number | null }),
+  };
 }
 
 export default withAuth(withErrorHandler(withPayrollModule(withCsrf(withPayrollDetailAccess(handler)))));

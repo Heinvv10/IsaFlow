@@ -13,6 +13,9 @@ import { Pool } from 'pg';
 import { assertDisposable } from './mfa-impersonation-postgres.helpers';
 import { cleanupPr2 } from './r035-pr2.helpers';
 import { asRole, decideFn, n1Users, outcome, pendingBill, raiseFn, requestRow } from './r035-n1.helpers';
+import { allowCapitalUserIds, suspendCaseTwinIndex } from './caseTwinIndex.helpers';
+
+allowCapitalUserIds();
 
 assertDisposable();
 const pool = new Pool({ connectionString: process.env.DATABASE_URL });
@@ -22,9 +25,16 @@ const twins: string[] = [];
 let u: Awaited<ReturnType<typeof n1Users>>;
 const up = (id: string) => id.toUpperCase();
 
-beforeAll(async () => { u = await n1Users(pool, tokens); });
+let restoreIndex: () => Promise<void>;
+
+// 1065's unique lower index makes a case-twin membership impossible; this suite plants one to test the defence behind it.
+beforeAll(async () => { u = await n1Users(pool, tokens); restoreIndex = await suspendCaseTwinIndex(pool); });
 afterAll(async () => {
-  await pool.query('DELETE FROM company_users WHERE user_id = ANY($1::text[])', [twins]);
+  try {
+    await pool.query('DELETE FROM company_users WHERE user_id = ANY($1::text[])', [twins]);
+  } finally {
+    await restoreIndex(); // before cleanupPr2, which ends the pool
+  }
   await cleanupPr2(pool, companies, [...Object.values(u), ...twins]);
 });
 
@@ -80,12 +90,14 @@ async function outcomeUnder872(c: string, requestId: string, by: string, decisio
   }
 }
 
+// 1065 (AAb) lowered approval_request_assert_write_role, a helper 872's body calls: on this fixture the upper-cased
+// decider now passes that helper and is refused by 872's own exact role lookup instead (RA002). Refused either way.
 describe('872 (before 1050): an upper-cased decider was already refused, by the role check, not the self check', () => {
-  it('the requester approving and withdrawing, and another owner approving: RA008 each, nothing decided', async () => {
+  it('the requester approving and withdrawing, and another owner approving: refused each (RA002), nothing decided', async () => {
     const f = await pendingBill(pool, tokens, u, companies, { creator: u.m });
-    expect(await outcomeUnder872(f.c, f.requestId, up(u.b), 'approved')).toBe('RA008');
-    expect(await outcomeUnder872(f.c, f.requestId, up(u.b), 'rejected')).toBe('RA008');
-    expect(await outcomeUnder872(f.c, f.requestId, up(u.a), 'approved')).toBe('RA008');
+    expect(await outcomeUnder872(f.c, f.requestId, up(u.b), 'approved')).toBe('RA002');
+    expect(await outcomeUnder872(f.c, f.requestId, up(u.b), 'rejected')).toBe('RA002');
+    expect(await outcomeUnder872(f.c, f.requestId, up(u.a), 'approved')).toBe('RA002');
     expect((await requestRow(pool, f.requestId))?.status).toBe('pending');
   });
 });
@@ -115,10 +127,10 @@ describe('approval_request_decide (1050) reads the decider without case', () => 
     expect(row).toMatchObject({ status: 'approved', decided_by: u.a, requested_by: u.b });
   });
 
-  it('another owner with an upper-cased JWT subject as well still approves', async () => {
+  it('an upper-cased JWT subject is no member of the company: it decides nothing (1065)', async () => {
     const f = await pendingBill(pool, tokens, u, companies, { creator: u.m });
-    const [row] = await decide(f.c, f.requestId, up(u.a), 'approved', up(u.a));
-    expect(row).toMatchObject({ status: 'approved', decided_by: u.a });
+    expect(await decide(f.c, f.requestId, up(u.a), 'approved', up(u.a))).toEqual([]);
+    expect((await requestRow(pool, f.requestId))?.status).toBe('pending');
   });
 
   it('Q2: a sole owner, upper-cased, approves their own request and the audit row names the stored id', async () => {
@@ -157,6 +169,8 @@ describe('a case-twin membership row never lends its role (breaker round 1, Code
   it("decide: a manager beside an OWNER row under the upper-cased spelling of their id is refused as ambiguous (RA009)", async () => {
     const f = await pendingBill(pool, tokens, u, companies, { creator: u.v });
     await plantTwin(f.c, u.m, 'owner');
+    // 872's body calls 1065's assert_write_role, which reads the subject's own (manager) row, never the twin's: 872
+    // then refuses on rank.
     expect(await outcomeUnder872(f.c, f.requestId, u.m, 'approved')).toBe('RA002');
     expect(await outcome(decide(f.c, f.requestId, u.m))).toBe('RA009');
     expect(await outcome(decide(f.c, f.requestId, up(u.m)))).toBe('RA009');

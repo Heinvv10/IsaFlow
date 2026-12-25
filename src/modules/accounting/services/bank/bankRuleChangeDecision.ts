@@ -44,7 +44,7 @@ export async function decideRuleChange(companyId: string, changeId: string, inpu
   if (input.digest !== change.digest) {
     throw new BankControlError('DIGEST_MISMATCH', 'This change is not the one you were shown. Reload the pending changes and decide again.');
   }
-  const roster = await assertMayDecide(companyId, change.proposedBy, actor.userId);
+  const roster = await assertMayDecide(companyId, change.proposedBy, actor.userId, input.decision);
   if (approve && change.kind !== 'create' && !(await stillCurrent(companyId, changeId))) {
     throw new BankControlError('RULE_CHANGED', 'The rule changed since it was proposed; this change can no longer apply — propose it again.');
   }

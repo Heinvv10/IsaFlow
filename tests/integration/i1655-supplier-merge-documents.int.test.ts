@@ -145,7 +145,7 @@ describe('supplier credit notes (#1699 review)', () => {
     const cn = await seedCreditNote(gone, 'approved');
     await pool.query('UPDATE credit_notes SET approved_by = $2 WHERE id = $1', [cn, userId]);
     await merge(survivor, gone);
-    const { rows } = await pool.query('SELECT supplier_id, status, approved_by, $2::uuid = ANY(content_authors) AS authored FROM credit_notes WHERE id = $1', [cn, userId]);
+    const { rows } = await pool.query('SELECT supplier_id, status, approved_by, $2::text = ANY(content_authors) AS authored FROM credit_notes WHERE id = $1', [cn, userId]);
     expect(rows[0]).toEqual({ supplier_id: survivor, status: 'approved', approved_by: userId, authored: true });
   });
 

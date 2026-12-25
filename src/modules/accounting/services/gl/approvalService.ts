@@ -161,7 +161,8 @@ export async function deleteRule(companyId: string, id: string, actor: RuleActor
 /** List approval requests with optional status filter */
 /** `includePayRun`: the caller holds Payroll read; without it the pay_run requests (a run's amount) are left out in the query itself (#1656 round 8). */
 export async function listRequests(companyId: string, status: ApprovalStatus | undefined, includePayRun: boolean): Promise<ApprovalRequest[]> {
-  // Name lookup goes through approval_company_member_name (mig 714), not a
+  // Name lookup goes through approval_list_member_name (mig 1065, over 714's
+  // approval_company_member_name: the stored ids are lower-case), not a
   // plain join to `users`: app_user can only SELECT its own row there
   // (users_self_read, FORCE RLS), so a join resolved a name only when the
   // caller happened to be the requester/decider themselves — everyone else's
@@ -169,8 +170,8 @@ export async function listRequests(companyId: string, status: ApprovalStatus | u
   const rows = status
     ? (await sql`
         SELECT ar.*, rl.name AS rule_name,
-               public.approval_company_member_name(ar.company_id, ar.requested_by::TEXT) AS requested_by_name,
-               public.approval_company_member_name(ar.company_id, ar.decided_by::TEXT) AS decided_by_name
+               public.approval_list_member_name(ar.company_id, ar.requested_by::TEXT) AS requested_by_name,
+               public.approval_list_member_name(ar.company_id, ar.decided_by::TEXT) AS decided_by_name
         FROM approval_requests ar
         LEFT JOIN approval_rules rl ON rl.id = ar.rule_id AND rl.company_id = ar.company_id
         WHERE ar.company_id = ${companyId} AND ar.status = ${status} AND (${includePayRun}::BOOLEAN OR ar.document_type <> 'pay_run')
@@ -178,8 +179,8 @@ export async function listRequests(companyId: string, status: ApprovalStatus | u
       `) as Record<string, unknown>[]
     : (await sql`
         SELECT ar.*, rl.name AS rule_name,
-               public.approval_company_member_name(ar.company_id, ar.requested_by::TEXT) AS requested_by_name,
-               public.approval_company_member_name(ar.company_id, ar.decided_by::TEXT) AS decided_by_name
+               public.approval_list_member_name(ar.company_id, ar.requested_by::TEXT) AS requested_by_name,
+               public.approval_list_member_name(ar.company_id, ar.decided_by::TEXT) AS decided_by_name
         FROM approval_requests ar
         LEFT JOIN approval_rules rl ON rl.id = ar.rule_id AND rl.company_id = ar.company_id
         WHERE ar.company_id = ${companyId} AND (${includePayRun}::BOOLEAN OR ar.document_type <> 'pay_run')

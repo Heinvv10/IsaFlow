@@ -11,7 +11,7 @@ import { sql } from '@/lib/neon';
 import { soleApproverFacts, SOLE_APPROVER, type SoleApproverSelfApproval } from './approvalSelfApproval';
 import { contentAuthorRefusal } from './approvalAuthors';
 import { currentSessionActor } from '@/lib/auth/impersonationSessions';
-import { requiredRank, actorRank } from './approvalRank';
+import { requiredRank, actorRank, idMayDecide, ID_MAY_NOT_DECIDE } from './approvalRank';
 
 export type ApprovalDecisionErrorCode =
   | 'SELF_APPROVAL_FORBIDDEN' | 'APPROVER_ROLE_REQUIRED' | 'IMPERSONATION_FORBIDDEN';
@@ -104,14 +104,14 @@ export async function assertMayDecide(
   decision: 'approved' | 'rejected'
 ): Promise<SoleApproverSelfApproval | null> {
   await assertDecidingSession();
-  // W18: every stored id is lower case (uuid text, GoTrue ids), so an upper-cased spelling of the requester is still
-  // the requester. Lowered once here; every comparison below reads this (migration 1050 does the same in SQL).
+  // W18: an upper-cased spelling of the requester is still the requester. Lowered once here, and since 1065 (AAb: the
+  // actor and author columns are TEXT, any spelling) the stored ids are lowered too; migrations 1050/1065 do the same.
   const decidedBy = decider.toLowerCase();
 
   const rows = (await sql`
-    SELECT (ar.requested_by::TEXT = ${decidedBy}) AS is_self,
-           (${decidedBy} = ANY (ar.past_requesters::TEXT[])) AS was_requester,
-           ar.requested_by::TEXT AS requester, ar.content_authors::TEXT[] AS snapshot_authors, ar.document_type,
+    SELECT (lower(ar.requested_by::TEXT) = ${decidedBy}) AS is_self,
+           EXISTS (SELECT 1 FROM unnest(ar.past_requesters::TEXT[]) p WHERE lower(p) = ${decidedBy}) AS was_requester,
+           lower(ar.requested_by::TEXT) AS requester, ar.content_authors::TEXT[] AS snapshot_authors, ar.document_type,
            -- Only an approval reads the authors (contentAuthorRefusal below): a reject or a withdrawal never depends on
            -- them, so a document whose authors cannot be computed (999w: a non-UUID pay-run preparer) can still be closed.
            CASE WHEN ${decision} = 'approved'
@@ -125,7 +125,8 @@ export async function assertMayDecide(
                    WHERE ae.company_id = ar.company_id AND ae.document_type = ar.document_type) AS enforced
     FROM approval_requests ar
     LEFT JOIN approval_rules rl ON rl.id = ar.rule_id AND rl.company_id = ${companyId}
-    LEFT JOIN company_users cu ON cu.company_id = ${companyId} AND cu.user_id = ${decidedBy}
+    -- The session's own membership, exactly: an id differing only in case is another user (1065).
+    LEFT JOIN company_users cu ON cu.company_id = ${companyId} AND cu.user_id = auth.uid()
     WHERE ar.id = ${requestId}::UUID AND ar.company_id = ${companyId} AND ar.status = 'pending'
   `) as Record<string, unknown>[];
 
@@ -140,6 +141,10 @@ export async function assertMayDecide(
   // The rank check below is skipped with it, for the same reason: a withdrawal
   // needs no approver authority.
   if (row.is_self === true && decision === 'rejected') return null;
+
+  // One rule for every document type, before any other (migration 1065 refuses the same in SQL). A rejection releases
+  // nothing, so it goes on to the role checks.
+  if (decision === 'approved' && !idMayDecide(decidedBy)) throw new ApprovalDecisionError('APPROVER_ROLE_REQUIRED', ID_MAY_NOT_DECIDE);
 
   // The demand RATCHETS: the higher of the role the request was raised under
   // (`required_role`, migration 669) and the bound rule's role today.

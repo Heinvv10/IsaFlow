@@ -116,8 +116,8 @@ const SITES: Readonly<Record<string, Readonly<Record<number, string>>>> = {
     133: 'INSERT INTO payroll_bank_files (company_id, run_id, format, layout, sha256, line_count, total_cents, action_date, run_approved_at, created_by)',
   },
   [`${S}payroll/taxDirectiveApprover.ts`]: {
-    32: 'SELECT requested_by::text AS requested_by, approvers_at_create FROM tax_directives WHERE company_id = ${companyId}::uuid AND id = ${id}::uuid',
-    34: 'const creator = row?.requested_by == null ? null : String(row.requested_by).toLowerCase();',
+    34: 'SELECT requested_by::text AS requested_by, approvers_at_create FROM tax_directives WHERE company_id = ${companyId}::uuid AND id = ${id}::uuid',
+    36: 'const creator = row?.requested_by == null ? null : String(row.requested_by).toLowerCase();',
   },
   [`${S}payroll/taxDirectivePaymentService.ts`]: {
     94: 'createdBy: r.created_by != null ? String(r.created_by) : null,',
@@ -270,7 +270,7 @@ describe('payroll_employees.tax_directive_number is dead (HYa marked it deprecat
   });
 });
 
-/** Wave 7 AAa (W20 part 1): the ten AP/AR tables' actor columns are uuid until AAb; the code binds the actor untyped, so AAb needs no code change. */
+/** Wave 7 AAa/AAb (W20): the ten AP/AR tables' actor columns are TEXT (1065; apArTextColumns.test.ts); actors bind untyped, never ::uuid. */
 describe('actor ids on the AP/AR tables are bound as text (AAa census)', () => {
   const found: Rec = {}, casts: Rec = {}, values: Rec = {};
   for (const f of trackedFiles()) {

@@ -124,23 +124,23 @@ async function moveDocuments(tx: TxSql, c: string, s: string, t: string, by: str
   await tx`UPDATE customer_payments SET client_id = ${t}::UUID WHERE client_id = ${s}::UUID AND company_id = ${c}::UUID`;
   await tx`
     UPDATE customer_invoices SET customer_id = ${t}::UUID,
-      content_authors = approval_add_author(content_authors, ${by}::UUID), content_edited_at = NOW()
+      content_authors = approval_add_author(content_authors, ${by}), content_edited_at = NOW()
     WHERE customer_id = ${s}::UUID AND company_id = ${c}::UUID
   `;
   await tx`
     UPDATE customer_invoices SET client_id = ${t}::UUID,
-      content_authors = approval_add_author(content_authors, ${by}::UUID), content_edited_at = NOW()
+      content_authors = approval_add_author(content_authors, ${by}), content_edited_at = NOW()
     WHERE client_id = ${s}::UUID AND company_id = ${c}::UUID
   `;
   const notes = await tx`
     UPDATE credit_notes SET client_id = ${t}::UUID,
-      content_authors = approval_add_author(content_authors, ${by}::UUID), content_edited_at = NOW()
+      content_authors = approval_add_author(content_authors, ${by}), content_edited_at = NOW()
     WHERE client_id = ${s}::UUID AND company_id = ${c}::UUID RETURNING id
   `;
   await tx`UPDATE customer_write_offs SET client_id = ${t}::UUID WHERE client_id = ${s}::UUID AND company_id = ${c}::UUID`;
-  const quotes = await tx`UPDATE customer_quotes SET client_id = ${t}::UUID, content_authors = approval_add_author(content_authors, ${by}::UUID)
+  const quotes = await tx`UPDATE customer_quotes SET client_id = ${t}::UUID, content_authors = approval_add_author(content_authors, ${by})
     WHERE client_id = ${s}::UUID AND company_id = ${c}::UUID RETURNING id`;
-  const orders = await tx`UPDATE customer_sales_orders SET customer_id = ${t}::UUID, content_authors = approval_add_author(content_authors, ${by}::UUID)
+  const orders = await tx`UPDATE customer_sales_orders SET customer_id = ${t}::UUID, content_authors = approval_add_author(content_authors, ${by})
     WHERE customer_id = ${s}::UUID AND company_id = ${c}::UUID RETURNING id`;
   await tx`UPDATE delivery_notes SET customer_id = ${t}::UUID WHERE customer_id = ${s}::UUID AND company_id = ${c}::UUID`;
   await tx`UPDATE projects SET client_id = ${t}::UUID WHERE client_id = ${s}::UUID AND company_id = ${c}::UUID`;

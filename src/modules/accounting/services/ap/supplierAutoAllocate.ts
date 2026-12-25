@@ -49,7 +49,6 @@
 import { sql } from '@/lib/neon';
 import type { DbRow } from '@/lib/neon';
 import { log } from '@/lib/logger';
-import { resolveUserUuid } from '../gl/journalEntryCrudService';
 import {
   planSupplierPaymentApplication,
   applySupplierPaymentPlan,
@@ -134,10 +133,6 @@ export async function recordSupplierBankPayment(args: {
   } = args;
   const autoApply = args.autoApply ?? DEFAULT_AUTO_APPLY;
 
-  // `created_by` is uuid-typed and NOT NULL, and a GoTrue user id is not always
-  // uuid-shaped — the same trap the customer_payments insert works around.
-  const createdBy = await resolveUserUuid(userId);
-
   // R-035 PR5 (Q4, D2): exempt from the payment backstop only when the line is bank evidence — the wrapper checks.
   const paymentRows = (await withApprovalGateExemptBankFeed(companyId, bankTxId, () => sql`
     INSERT INTO supplier_payments (
@@ -149,7 +144,7 @@ export async function recordSupplierBankPayment(args: {
       ${amount}, 'eft',
       ${bankAccountId}::UUID, ${bankTxId}, ${description}, 'processed',
       ${journalEntryId}::UUID,
-      ${createdBy}, ${createdBy}, NOW(), NOW()
+      ${userId}, ${userId}, NOW(), NOW()
     )
     RETURNING id
   `)) as DbRow[];

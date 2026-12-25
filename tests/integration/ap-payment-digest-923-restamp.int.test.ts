@@ -6,7 +6,7 @@
  * approved) and supplier_payment_batches.approved_digest (922). The counts are reported by RAISE NOTICE.
  *
  * The old definitions are put back (committed) for the setup, the approvals taken through the real routes, then the
- * migration file is run as the deploy runs it; afterAll runs it again so the new definitions are live whatever failed.
+ * migration file is run as the deploy runs it; afterAll puts every function it replaced back as it was, whatever failed.
  * Disposable fixture DB only; one file at a time (it replaces two functions database-wide while it runs).
  */
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -31,29 +31,35 @@ const u = { a: '', b: '' };
 const { r, eft, fixture, approve, changeBank, storedDigest } = digestKit(pool, u, tokens, companies);
 
 const SQL_DIR = 'scripts/migrations/sql';
-const MIGRATION = readFileSync(`${SQL_DIR}/923_payment_digest_payee_name_originator.sql`, 'utf8');
-/** One CREATE OR REPLACE FUNCTION statement, as a migration file defines it. */
+/**
+ * 1065 (wave 7 AAb) turned the author arrays to text[], so an authors function declared uuid[] (867's, 923's) no longer
+ * replaces the live one (42P13) nor compiles against the columns. Their bodies run verbatim; only the result type
+ * follows the columns.
+ */
+const onText = (statement: string) => {
+  if (statement.split(') RETURNS pg_catalog.uuid[]').length !== 2) throw new Error('expected one uuid[] authors function');
+  return statement.replace(') RETURNS pg_catalog.uuid[]', ') RETURNS pg_catalog.text[]');
+};
+const MIGRATION = onText(readFileSync(`${SQL_DIR}/923_payment_digest_payee_name_originator.sql`, 'utf8'));
+/** One function statement, as a migration file defines it, as a CREATE OR REPLACE (1065 DROPs and CREATEs some). */
 function definition(file: string, fn: string): string {
   const text = readFileSync(`${SQL_DIR}/${file}`, 'utf8');
-  const from = text.indexOf(`CREATE OR REPLACE FUNCTION public.${fn}(`);
+  const replace = text.indexOf(`CREATE OR REPLACE FUNCTION public.${fn}(`);
+  const from = replace >= 0 ? replace : text.indexOf(`CREATE FUNCTION public.${fn}(`);
   const to = text.indexOf('\n$$;', from);
   if (from < 0 || to < 0) throw new Error(`${fn} not found in ${file}`);
-  return text.slice(from, to + 4);
+  return text.slice(from, to + 4).replace(/^CREATE FUNCTION /, 'CREATE OR REPLACE FUNCTION ');
 }
 const OLD_CONTENT = definition('867_supplier_payment_approval_enforcement.sql', 'approval_supplier_payment_content');
 const OLD_DIGEST = definition('874_customer_invoice_line_revenue_coding.sql', 'approval_document_digest');
-const OLD_AUTHORS = definition('867_supplier_payment_approval_enforcement.sql', 'approval_supplier_payment_authors');
-/**
- * The pay_run wrappers as they stand today: only these three functions, never the rest of their migrations (951 stamps
- * payroll rows database-wide). approval_document_authors was last re-created by 999w (prepared_by is TEXT there, and
- * 951's body no longer compiles against it); approval_request_document_facts by 999x (an off-cycle run's reference
- * names its kind and pay date, wave 6 OC).
- */
-const CURRENT_APPROVAL_WRAPPERS = ([
-  ['951_pay_run_approval.sql', 'approval_document_digest'],
-  ['999w_actor_ids_text.sql', 'approval_document_authors'],
-  ['999x_payroll_off_cycle_runs.sql', 'approval_request_document_facts'],
-] as const).map(([file, fn]) => definition(file, fn));
+const OLD_AUTHORS = onText(definition('867_supplier_payment_approval_enforcement.sql', 'approval_supplier_payment_authors'));
+/** Every function 923 or this suite replaces, as it stood before: put back afterwards, whatever failed in between. */
+const REPLACED = [...new Set([...`${MIGRATION}${OLD_CONTENT}${OLD_DIGEST}${OLD_AUTHORS}`
+  .matchAll(/CREATE (?:OR REPLACE )?FUNCTION public\.(\w+)\(/g)].map((m) => m[1]!))];
+let live: string[] = [];
+const definitions = async (): Promise<string[]> => (await pool.query(
+  `SELECT pg_get_functiondef(p.oid) AS def FROM pg_proc p
+    WHERE p.pronamespace = 'public'::regnamespace AND p.proname = ANY($1) ORDER BY p.oid`, [REPLACED])).rows.map((x) => x.def as string);
 
 /** The migration, in one transaction as apply-migrations runs it; returns its notices. */
 async function migrate(): Promise<string[]> {
@@ -91,6 +97,7 @@ const requestDigest = async (id: string) =>
   (await pool.query('SELECT document_digest FROM approval_requests WHERE id = $1', [id])).rows[0].document_digest as string;
 
 beforeAll(async () => {
+  live = await definitions();
   for (const k of Object.keys(u) as (keyof typeof u)[]) u[k] = await createUser(pool, tokens);
 });
 beforeEach(() => {
@@ -98,10 +105,8 @@ beforeEach(() => {
   submitEftBatch.mockResolvedValue({ success: true, batchReference: 'RESTAMP-SPY', mock: true });
 });
 afterAll(async () => {
-  await migrate();
-  // 923 replaces database-wide approval helpers. Put back only 951's three pay-run
-  // wrapper definitions (not the whole migration) so the next suite sees the current schema.
-  for (const wrapper of CURRENT_APPROVAL_WRAPPERS) await pool.query(wrapper);
+  for (const definition of live) await pool.query(definition);
+  expect(await definitions()).toEqual(live);
   await cleanupPr5(pool, companies, Object.values(u));
 });
 

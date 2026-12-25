@@ -37,7 +37,6 @@ import { fetchBankTransaction } from '../bank/bankMatchDbQueries';
 import { getBankTransactionStatus } from '../bank/bankTransactionLookupService';
 import { getPeriodStatusForDate } from '../gl/periodStatusService';
 import { allocateTransaction } from '../bank/bankAllocationService';
-import { resolveUserUuid } from '../gl/journalEntryCrudService';
 import { refuseLoanAccountPayment } from '../intercompany/loanAccountPaymentGuard';
 import {
   EPS,
@@ -229,11 +228,6 @@ export async function applyBankLineToSupplierInvoices(
   // processSupplierPayment would have left the payment in — and it carries that
   // journal so the pair can be reversed together. `payment_number` is left to
   // trg_sp_payment_number.
-  //
-  // `created_by` must be a real uuid: the column is uuid-typed and a GoTrue
-  // user id is not always one, which is the same trap allocateTransaction works
-  // around for customer_payments.
-  const createdBy = await resolveUserUuid(userId);
   const bankAccountRows = (await sql`
     SELECT bank_account_id FROM bank_transactions
     WHERE id = ${bankTxId}::UUID AND company_id = ${companyId}::UUID
@@ -253,7 +247,7 @@ export async function applyBankLineToSupplierInvoices(
       ${validation.paymentAmount}, 'eft',
       ${bankAccountId}::UUID, ${bankTxId}, ${description}, 'processed',
       ${journalEntryId}::UUID,
-      ${createdBy}, ${createdBy}, NOW(), NOW()
+      ${userId}, ${userId}, NOW(), NOW()
     )
     RETURNING id, payment_number
   `)) as DbRow[];
