@@ -154,6 +154,8 @@ describe('the rest of the rule', () => {
     type(km(), '250');
     await flush();
     expect(saved()).toBeNull();
+    // Not told off while someone is typing.
+    expect(reason()).toBeNull();
     expect(await held()).not.toBeNull();
   });
 
@@ -164,6 +166,24 @@ describe('the rest of the rule', () => {
     expect(reason()).toBeTruthy();
     expect(await held()).not.toBeNull();
     await enter(rate(), '');
+    expect(await held()).toBeNull();
+  });
+
+  it('a figure on its way is not called unsent; one typed over it that cannot go is, while the save still waits', async () => {
+    await open({ 'e-1': { km: 100, rate: 6 } });
+    await enter(km(), '200');
+    expect(reason()).toBeNull();
+    await enter(km(), 'abc');
+    expect(waiting).toHaveLength(1);
+    expect(reason()).toBeTruthy();
+  });
+
+  it('a rate emptied on a row whose km were cleared holds nothing', async () => {
+    await open({ 'e-1': { km: 100, rate: 6 } });
+    await enter(km(), '');
+    await answerAll();
+    await enter(rate(), '');
+    expect(reason()).toBeNull();
     expect(await held()).toBeNull();
   });
 
