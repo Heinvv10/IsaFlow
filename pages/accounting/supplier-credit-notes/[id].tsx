@@ -8,7 +8,7 @@ import { AppLayout } from '@/components/layout/AppLayout';
 import Link from 'next/link';
 import {
   ArrowLeft, FileText, Loader2, AlertCircle,
-  CheckCircle2, RotateCcw, Pencil, XCircle,
+  CheckCircle2, RotateCcw, XCircle,
 } from 'lucide-react';
 import { formatCurrency } from '@/utils/formatters';
 import { apiErrorMessage, apiFetch, assertOk } from '@/lib/apiFetch';
@@ -190,12 +190,6 @@ export default function SupplierCreditNoteDetailPage() {
                       {actionLoading === 'post' ? 'Posting...' : 'Post'}
                     </button>
                   )}
-                  <Link
-                    href={`/accounting/supplier-credit-notes/new?edit=${note.id}`}
-                    className="inline-flex items-center gap-1.5 px-3 py-2 border border-[var(--ff-border-light)] text-[var(--ff-text-secondary)] rounded-lg text-sm hover:bg-[var(--ff-bg-primary)]"
-                  >
-                    <Pencil className="h-4 w-4" /> Edit
-                  </Link>
                   <button
                     onClick={() => { void doCancelDraft(); }}
                     disabled={!!actionLoading}
