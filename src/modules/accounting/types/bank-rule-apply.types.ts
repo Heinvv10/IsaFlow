@@ -110,6 +110,8 @@ export interface RuleApplyResult {
    * table for a number nobody acts on. Non-zero means "re-run to continue".
    */
   autoPostTruncatedRules?: number;
+  /** Supplier lines this run did not post because it had already posted 100 that pay bills: run the rules again. */
+  autoPostLeftForNextRun?: number;
   /**
    * WP2 row 5: lines of a rule whose account is the swept bank ITSELF — a transfer to itself, a journal that moves
    * nothing. Remedy: point the rule at the other bank account (or the account the money went to).

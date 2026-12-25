@@ -91,7 +91,7 @@ export default function BankRulesPage() {
           )}
           {rules.applyResult && (
             <div className="p-3 rounded-lg bg-teal-500/10 text-teal-400 text-sm">
-              Rules applied: {rules.applyResult.applied} categorised, {rules.applyResult.skipped} skipped
+              Rules applied: {rules.applyResult.applied} categorised, {Math.max(0, rules.applyResult.skipped - (rules.applyResult.autoPostLeftForNextRun ?? 0))} skipped{rules.applyResult.autoPostLeftForNextRun ? `, ${rules.applyResult.autoPostLeftForNextRun} left: run the rules again` : ''}
             </div>
           )}
           {rules.applyResult?.autoPostSkippedClosedPeriod ? (

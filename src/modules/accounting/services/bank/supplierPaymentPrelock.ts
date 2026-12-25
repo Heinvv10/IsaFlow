@@ -152,10 +152,11 @@ async function holdWhatComes(companyId: string, ids: readonly string[], waitMs =
  * number for them.
  */
 export async function preLockSweepSupplierPayments(
-  companyId: string, lines: readonly (SupplierBillClaim & { id: string })[],
+  companyId: string, lines: readonly (SupplierBillClaim & { id: string })[], paying: Set<string> = new Set(),
 ): Promise<Set<string>> {
   const applying = await holdLines(companyId, lines);
   const bills = await openBillsOf(companyId, applying);
+  for (const l of applying) if (l.autoApply !== 'none' && bills.get(l.supplierId!.toLowerCase())?.length) paying.add(l.id.toLowerCase());
   const ids = [...new Set([...bills.values()].flat())];
   if (ids.length === 0) return new Set();
   const got = await holdWhatComes(companyId, [...ids].sort());

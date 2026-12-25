@@ -21,6 +21,7 @@ export interface ApplyResultParts {
   autoPostSkippedRaced?: number;
   autoPostSkippedLocked?: number;
   autoPostTruncatedRules?: number;
+  autoPostLeftForNextRun?: number;
   autoPostSkippedOwnBankContra?: number;
   autoPostSkippedDuplicateTransfer?: number;
   autoPostSkippedApprovalRequired?: number;
@@ -78,6 +79,7 @@ export function buildApplyToast(parts: ApplyResultParts): ApplyToast {
   const raced = parts.autoPostSkippedRaced ?? 0;
   const locked = parts.autoPostSkippedLocked ?? 0;
   const truncated = parts.autoPostTruncatedRules ?? 0;
+  const left = parts.autoPostLeftForNextRun ?? 0;
   const ownBank = parts.autoPostSkippedOwnBankContra ?? 0;
   const duplicate = parts.autoPostSkippedDuplicateTransfer ?? 0;
   const approval = parts.autoPostSkippedApprovalRequired ?? 0;
@@ -99,6 +101,7 @@ export function buildApplyToast(parts: ApplyResultParts): ApplyToast {
   if (approval > 0) bits.push(`${approval} skipped (an approval rule holds it, or you imported the statement — allocate it by hand or have another member run the rules)`);
   if (supplierMerged > 0) bits.push(...mergedRuleSentences(parts.autoPostSupplierMergedRules));
   if (truncated > 0) bits.push(`${truncated} rule${truncated > 1 ? 's' : ''} hit the 500-transaction cap — run again`);
+  if (left > 0) bits.push(`${left} line${left > 1 ? 's' : ''} left — run the rules again`);
   const message = bits.join(' · ');
   // Warn when something silently dropped: bank-not-GL-linked is always silent;
   // a no-op apply with any collateral skip (closed, no-period, no-bank-gl,
@@ -107,7 +110,7 @@ export function buildApplyToast(parts: ApplyResultParts): ApplyToast {
   // which simply means someone else got to the transaction first.
   const hasCollateral = skippedClosed > 0 || skippedNoPeriod > 0 || skippedVatLocked > 0 || skippedHeader > 0 || skippedRefund > 0 || skippedControl > 0 || skippedVatCode > 0
     || noBankGl > 0 || foreign > 0
-    || raced > 0 || locked > 0 || truncated > 0 || ownBank > 0 || duplicate > 0 || approval > 0 || supplierMerged > 0;
+    || raced > 0 || locked > 0 || truncated > 0 || left > 0 || ownBank > 0 || duplicate > 0 || approval > 0 || supplierMerged > 0;
   // A header, control-account, VAT-code, own-bank, foreign-contact or approval-held skip recurs on every run until it is dealt with: never a quiet success.
   const kind = noBankGl > 0 || skippedHeader > 0 || skippedControl > 0 || skippedVatCode > 0 || foreign > 0 || ownBank > 0 || approval > 0 || supplierMerged > 0
     || (applied === 0 && hasCollateral) ? 'warn' : 'success';
@@ -147,6 +150,7 @@ export function reportCreated(headline: string, data: Record<string, unknown> | 
     autoPostSkippedNoPeriod: n('autoPostSkippedNoPeriod'), autoPostSkippedVatLocked: n('autoPostSkippedVatLocked'),
     autoPostRulesSkippedNoBankGl: n('autoPostRulesSkippedNoBankGl'), autoPostSkippedRaced: n('autoPostSkippedRaced'),
     autoPostSkippedLocked: n('autoPostSkippedLocked'), autoPostTruncatedRules: n('autoPostTruncatedRules'),
+    autoPostLeftForNextRun: n('autoPostLeftForNextRun'),
     autoPostSkippedHeaderAccount: n('autoPostSkippedHeaderAccount'),
     autoPostSkippedRefundCeiling: n('autoPostSkippedRefundCeiling'),
     autoPostSkippedControlAccount: n('autoPostSkippedControlAccount'),

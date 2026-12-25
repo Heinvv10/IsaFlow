@@ -19,11 +19,13 @@ export interface RuleTransferPrelock {
   contended: Set<string>;
   /** Supplier lines whose bill another request holds (preLockSweepSupplierPayments): skipped, and named in the result. */
   busyBill: Set<string>;
+  /** Supplier lines whose supplier has an open bill they would be applied to: what the run's cap counts. */
+  payingLines: Set<string>;
 }
 
 /** The SUPPLIER rules' candidate lines and the bills they may settle (supplierPaymentPrelock). */
 async function preLockRuleSupplierPayments(
-  companyId: string, bankAccountId: string, rules: readonly Record<string, unknown>[], onlyBatch: BatchScope | null,
+  companyId: string, bankAccountId: string, rules: readonly Record<string, unknown>[], onlyBatch: BatchScope | null, paying: Set<string>,
 ): Promise<Set<string>> {
   const lines: { id: string; supplierId: string; autoApply?: AutoApplyMode }[] = [];
   for (const rule of rules) {
@@ -33,7 +35,7 @@ async function preLockRuleSupplierPayments(
       lines.push({ id: String(tx.id), supplierId: String(rule.supplier_id), autoApply: parseAutoApplyMode(rule.auto_apply) ?? undefined });
     }
   }
-  return preLockSweepSupplierPayments(companyId, lines);
+  return preLockSweepSupplierPayments(companyId, lines, paying);
 }
 
 export async function preLockRuleTransfers(
@@ -58,8 +60,9 @@ export async function preLockRuleTransfers(
     }
   }
   const { contended } = await preLockSweepTransfers(companyId, lines);
-  const busyBill = await preLockRuleSupplierPayments(companyId, bankAccountId, rules, onlyBatch);
-  return { matches, contended, busyBill };
+  const payingLines = new Set<string>();
+  const busyBill = await preLockRuleSupplierPayments(companyId, bankAccountId, rules, onlyBatch, payingLines);
+  return { matches, contended, busyBill, payingLines };
 }
 
 export const busyBillSkip = (bankTransactionId: string) => ({
