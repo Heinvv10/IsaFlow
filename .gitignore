@@ -100,3 +100,6 @@ scripts/**/[Aa]uth.json
 # Python bytecode (the budget fixture generator under tests/fixtures/budgets/freeform)
 __pycache__/
 *.pyc
+
+# Lane job logs (heavy.sh / light.sh): local evidence, never in git.
+.heavy*
