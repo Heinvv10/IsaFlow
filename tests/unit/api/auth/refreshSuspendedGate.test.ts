@@ -16,6 +16,8 @@ vi.mock('@/lib/rateLimit', () => ({
   getClientIp: () => '127.0.0.1',
 }));
 vi.mock('@/lib/logger', () => ({ log: { info: vi.fn(), warn: vi.fn(), error: vi.fn() } }));
+const endRefusedSession = vi.hoisted(() => vi.fn(async () => undefined));
+vi.mock('@/lib/auth/endRefusedSession', () => ({ endRefusedSession: (...a: unknown[]) => endRefusedSession(...a) }));
 
 const refreshFn = vi.hoisted(() => vi.fn());
 vi.mock('@/lib/auth/gotrue', () => ({ refresh: (...a: unknown[]) => refreshFn(...a) }));
@@ -66,6 +68,7 @@ describe('POST /api/auth/refresh — suspended account gate', () => {
     await (refreshHandler as unknown as Handler)(req, res);
     expect(res.statusCode).toBe(200);
     expect(setAuthCookies).toHaveBeenCalled();
+    expect(endRefusedSession).not.toHaveBeenCalled();
   });
 
   it('SECURITY: refuses to rotate cookies for a suspended user, and clears them', async () => {
@@ -79,6 +82,8 @@ describe('POST /api/auth/refresh — suspended account gate', () => {
     // must go so the browser stops retrying forever.
     expect(setAuthCookies).not.toHaveBeenCalled();
     expect(clearAuthCookies).toHaveBeenCalled();
+    // The renewed session is never handed out, and is ended at GoTrue.
+    expect(endRefusedSession).toHaveBeenCalledExactlyOnceWith('a', 'auth refresh', { userId: 'user-1' });
   });
 
   it('checks standing for the user the refresh token resolved to', async () => {

@@ -8,6 +8,8 @@
  *   - /invite/<t>: handleAccept sets pageState 'accepting' (pages/invite/[token].tsx:86), the button is
  *     disabled={pageState === 'accepting'} (:243), and on success the card with the button is gone (:196).
  * The POST is held open here while the second click lands; then it answers success, and the success is what shows.
+ * After the success, /accept-invite keeps its button disabled until the navigation has happened (a click in that
+ * moment would send an accept the server now refuses), and /invite/<t> shows the welcome card without the button.
  */
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import React from 'react';
@@ -91,5 +93,31 @@ describe('a double click on Accept', () => {
     await waitFor(() => expect(push).toHaveBeenCalledWith('/accounting'));
     expect(container.querySelector('[role="alert"]')).toBeNull();
     expect(f.posts).toHaveLength(1);
+  });
+});
+
+describe('after a successful accept', () => {
+  it('/accept-invite: the button stays disabled while the page navigates away; a click sends nothing', async () => {
+    query = { token: 'after-ok-token' };
+    let arrive: (v: boolean) => void = () => undefined;
+    push.mockImplementationOnce(() => new Promise<boolean>((resolve) => { arrive = resolve; }));
+    const f = stubFetch(() => json({ success: true, data: { email: 'i***@test.local', role: 'viewer', company_name: 'Probe Co' } }));
+
+    const { findByText, container } = render(<AcceptInvitePage />);
+    await findByText(/Join Probe Co/);
+    fireEvent.change(container.querySelector('input[type="password"]')!, { target: { value: 'a-new-password-2026' } });
+    const button = container.querySelector('button[type="submit"]') as HTMLButtonElement;
+    fireEvent.click(button);
+    await waitFor(() => expect(f.posts).toHaveLength(1));
+    f.answer(json({ success: true, data: { userId: 'u-1', companyId: 'co-1' } }));
+    await waitFor(() => expect(push).toHaveBeenCalledWith('/accounting'));
+
+    // Accepted, the navigation still on its way: the button is not offered again.
+    expect(button.disabled).toBe(true);
+    expect(button.textContent).toBe('Accepting…');
+    fireEvent.click(button);
+    expect(f.posts).toHaveLength(1);
+    expect(container.querySelector('[role="alert"]')).toBeNull();
+    arrive(true);
   });
 });

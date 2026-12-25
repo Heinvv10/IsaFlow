@@ -23,6 +23,7 @@ import type { PoolClient } from 'pg';
 import { migrationAdminPool, migrationAdminTx } from './migrationAdminPool';
 import { assertNotImpersonating } from './impersonationGuard';
 import { messageOf } from '@/lib/thrownValue';
+import { granteeIsActive } from './oauthGranteeStatus';
 
 type Row = Record<string, unknown>;
 
@@ -342,6 +343,7 @@ export async function exchangeCode(args: {
     if (rows.length === 0) throw invalidCode();
 
     const r = rows[0]!;
+    if (!(await granteeIsActive(client, r.user_id as string))) throw inactiveGrantee();
     return issueTokens(client, {
       oauthAppId: args.oauthAppId,
       userId: r.user_id as string,
@@ -351,6 +353,8 @@ export async function exchangeCode(args: {
   });
 }
 
+/** oauthGranteeStatus.ts: an account read and found switched off. */
+const inactiveGrantee = () => new OauthExchangeError('invalid_grant', 'The account this grant belongs to is not active');
 const invalidCode = () => new OauthExchangeError(
   'invalid_grant',
   'Authorisation code is invalid, expired, used, redirect_uri mismatched, or PKCE verifier wrong',
@@ -455,23 +459,27 @@ export async function refreshAccessToken(args: {
   // Atomic rotation: WHERE checks current hash + expiry; UPDATE writes the new
   // hash and stashes the old one as previous_refresh_token_hash. Returns the
   // user/company/scopes for the caller. A concurrent replay sees 0 rows.
-  const rotated = (await migrationAdminPool().query(
-    `UPDATE oauth_authorisations
-        SET access_token_hash = $1,
-            access_token_prefix = $2,
-            access_token_expires_at = $3,
-            previous_refresh_token_hash = refresh_token_hash,
-            refresh_token_hash = $4,
-            refresh_token_prefix = $5,
-            refresh_token_expires_at = $6
-      WHERE refresh_token_hash = $7
-        AND oauth_app_id = $8::uuid
-        AND revoked_at IS NULL
-        AND refresh_token_expires_at > NOW()
-      RETURNING id, user_id, company_id, scopes`,
-    [newAccess.hash, newAccess.prefix12, newAccessExpiresAt, newRefresh.hash, newRefresh.prefix12,
-      newRefreshExpiresAt, presentedHash, oauthAppId],
-  )).rows as Row[];
+  const rotated = await migrationAdminTx('oauth refresh rotation', async (client) => {
+    const rows = (await client.query(
+      `UPDATE oauth_authorisations
+          SET access_token_hash = $1,
+              access_token_prefix = $2,
+              access_token_expires_at = $3,
+              previous_refresh_token_hash = refresh_token_hash,
+              refresh_token_hash = $4,
+              refresh_token_prefix = $5,
+              refresh_token_expires_at = $6
+        WHERE refresh_token_hash = $7
+          AND oauth_app_id = $8::uuid
+          AND revoked_at IS NULL
+          AND refresh_token_expires_at > NOW()
+        RETURNING id, user_id, company_id, scopes`,
+      [newAccess.hash, newAccess.prefix12, newAccessExpiresAt, newRefresh.hash, newRefresh.prefix12,
+        newRefreshExpiresAt, presentedHash, oauthAppId],
+    )).rows as Row[];
+    if (rows.length === 1 && !(await granteeIsActive(client, rows[0]!.user_id as string))) throw inactiveGrantee();
+    return rows;
+  });
 
   if (rotated.length === 1) {
     const r = rotated[0]!;

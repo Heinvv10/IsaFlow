@@ -16,6 +16,13 @@ export const h = {
   adminCreateUser: vi.fn(),
   adminUpdateUser: vi.fn(),
   signIn: vi.fn(),
+  logout: vi.fn(),
+  /** The users standing row requireActiveAccount reads on the migration_admin client; null: no row (allowed). */
+  standing: null as null | { is_active: boolean; status: string; suspended_at: Date | null },
+  /** Thrown by the membership INSERT (INSERT INTO company_users), as Postgres would; null: it succeeds. */
+  membershipInsertFailure: null as null | Error,
+  /** Thrown by the profile INSERT (INSERT INTO users), as Postgres would; null: it succeeds. */
+  profileInsertFailure: null as null | Error,
   listFactors: vi.fn(),
   adminListUserFactors: vi.fn(),
   setAuthCookies: vi.fn(),
@@ -44,6 +51,7 @@ vi.mock('@/lib/auth/gotrue', () => ({
   adminCreateUser: h.adminCreateUser,
   adminUpdateUser: h.adminUpdateUser,
   signIn: h.signIn,
+  logout: h.logout,
 }));
 vi.mock('@/lib/auth/gotrueAdminUser', () => ({ adminGetUser: h.adminGetUser }));
 vi.mock('@/lib/auth/gotrue-mfa', async (orig) => ({
@@ -64,6 +72,11 @@ vi.mock('@/lib/auth/migrationAdminPool', () => ({
     connect: async () => ({
       async query(text: string, params: unknown[] = []) {
         h.queries.push({ text, params });
+        if (h.membershipInsertFailure && /INSERT INTO company_users/.test(text)) throw h.membershipInsertFailure;
+        if (h.profileInsertFailure && /INSERT INTO users \(/.test(text)) throw h.profileInsertFailure;
+        if (/SELECT is_active, status, suspended_at FROM public\.users/.test(text)) {
+          return { rows: h.standing ? [h.standing] : [], rowCount: h.standing ? 1 : 0 };
+        }
         if (/FROM users WHERE id/.test(text)) {
           const hit = h.establishedIds.has(params[0] as string);
           return { rows: hit ? [{ id: params[0] }] : [], rowCount: hit ? 1 : 0 };
@@ -108,6 +121,10 @@ beforeEach(() => {
   h.queries.length = 0;
   h.establishedIds.clear();
   h.invitationStillPending = true;
+  h.standing = null;
+  h.membershipInsertFailure = null;
+  h.profileInsertFailure = null;
+  h.logout.mockResolvedValue(undefined);
   h.findUserByEmail.mockResolvedValue(null);
   // By default every account holds the invited address and was created for this invitation (invite_id).
   h.adminGetUser.mockImplementation(async (id: string) => ({ id, email: 'invitee@example.test', user_metadata: { invite_id: 'inv-1' } }));

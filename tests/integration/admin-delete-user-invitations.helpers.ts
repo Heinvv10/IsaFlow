@@ -56,12 +56,24 @@ const signedIn = new Set<string>();
 const confirmed = new Set<string>();
 /** GoTrue confirms `id`'s address (email_confirmed_at) without a sign-in. */
 export function confirmEmail(id: string): void { confirmed.add(id); }
+/** Sessions the password grant opened, in order: /logout (scope local) revokes one, the refresh grant refuses it then.
+ *  The access token is a signed aal1 JWT (signSession), as GoTrue's is. */
+export const sessions: Array<{ userId: string; access: string; refresh: string; revoked: boolean }> = [];
+/** Accounts with a verified TOTP factor (GET /user lists it). */
+export const mfaUsers = new Set<string>();
 /** GoTrue users whose password an accept route set (PUT /admin/users/<id>). */
 export const passwordSets: string[] = [];
 let ipSeq = 0;
 
 type Route = (req: never, res: never) => Promise<unknown>;
-export type Answer = { status: number; body: { success?: boolean; error?: { code?: string; message?: string } } };
+export type Answer = {
+  status: number; body: { success?: boolean; error?: { code?: string; message?: string } };
+  /** The Set-Cookie headers the route wrote (the accept routes only). */
+  setCookie?: string[];
+};
+/** Every Set-Cookie value a route wrote on the stub response. */
+const setCookies = (state: { getHeader(name: string): unknown }): string[] =>
+  ([] as unknown[]).concat(state.getHeader('set-cookie') ?? []).map(String);
 
 /** A user with a GoTrue account, member (viewer) of each company in `memberOf`. Email defaults to `<id>@test.local`. */
 export async function seedUser(opts: { memberOf?: readonly string[]; email?: string } = {}): Promise<{ id: string; email: string }> {
@@ -116,7 +128,7 @@ export async function legacyAccept(userId: string, raw: string): Promise<Answer>
   req.body = {};
   const result = response();
   await (route as unknown as Route)(req as never, result.res as never);
-  return { status: result.state.statusCode, body: result.state.body as Answer['body'] };
+  return { status: result.state.statusCode, body: result.state.body as Answer['body'], setCookie: setCookies(result.state) };
 }
 
 /** POST /api/invitations/<token>/accept with a password (anonymous; GoTrue is the stub below). */
@@ -132,7 +144,7 @@ export async function newAccept(raw: string): Promise<Answer> {
   } as unknown as NextApiRequest;
   const result = response();
   await (route as unknown as Route)(req as never, result.res as never);
-  return { status: result.state.statusCode, body: result.state.body as Answer['body'] };
+  return { status: result.state.statusCode, body: result.state.body as Answer['body'], setCookie: setCookies(result.state) };
 }
 
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
@@ -144,7 +156,12 @@ function gotrueStub(input: Parameters<typeof fetch>[0], init?: Parameters<typeof
   const path = gotruePath(url);
   const method = init?.method ?? 'GET';
   const body = init?.body ? JSON.parse(String(init.body)) as Record<string, unknown> : {};
-  if (path === '/user') return Promise.resolve(json({ id: 'disposable', factors: [] }));
+  if (path === '/user') {
+    const bearer = new Headers(init?.headers).get('authorization')?.replace(/^Bearer /, '');
+    const owner = sessions.find((s) => s.access === bearer)?.userId;
+    const factors = owner && mfaUsers.has(owner) ? [{ id: `f-${owner}`, factor_type: 'totp', status: 'verified' }] : [];
+    return Promise.resolve(json({ id: owner ?? 'disposable', factors }));
+  }
   if (path === '/admin/users' && method === 'GET') {
     // findUserByEmail: GoTrue's free-text filter over addresses; the caller exact-matches.
     const filter = (url.searchParams.get('filter') ?? '').toLowerCase();
@@ -178,14 +195,31 @@ function gotrueStub(input: Parameters<typeof fetch>[0], init?: Parameters<typeof
     passwordSets.push(id);
     return Promise.resolve(json({ id }));
   }
+  if (path === '/token' && url.searchParams.get('grant_type') === 'refresh_token') {
+    const live = sessions.find((s) => s.refresh === body.refresh_token && !s.revoked);
+    return Promise.resolve(live ? json({ access_token: live.access, refresh_token: live.refresh, expires_in: 3600, token_type: 'bearer', user: { id: live.userId } })
+      : json({ error_code: 'refresh_token_not_found', msg: 'Invalid Refresh Token' }, 400));
+  }
   if (path === '/token') {
     const id = accounts.get(String(body.email).trim().toLowerCase());
     if (!id) return Promise.resolve(json({ error: 'invalid_grant' }, 400));
     signedIn.add(id);
-    return Promise.resolve(json({
-      access_token: 'disposable-access', refresh_token: 'disposable-refresh', expires_in: 3600, token_type: 'bearer',
-      user: { id, email: body.email },
-    }));
+    return signSession(id, crypto.randomUUID(), 'aal1').then((access) => {
+      const session = { userId: id, access, refresh: `refresh-${crypto.randomUUID()}`, revoked: false };
+      sessions.push(session);
+      return json({ access_token: access, refresh_token: session.refresh, expires_in: 3600, token_type: 'bearer', user: { id, email: body.email } });
+    });
+  }
+  if (path === '/logout') {
+    const bearer = new Headers(init?.headers).get('authorization')?.replace(/^Bearer /, '');
+    const session = sessions.find((s) => s.access === bearer && !s.revoked);
+    if (!session) return Promise.resolve(json({ error_code: 'session_not_found', msg: 'Session not found' }, 403));
+    // As GoTrue: local ends this session, others every other one of the person's, global (the default) all of them.
+    const scope = url.searchParams.get('scope') ?? 'global';
+    for (const s of sessions) {
+      if (s.userId === session.userId && (scope === 'global' || (scope === 'local') === (s === session))) s.revoked = true;
+    }
+    return Promise.resolve(new Response(null, { status: 204 }));
   }
   throw new Error(`delinv: unexpected GoTrue call ${method} ${path}`);
 }

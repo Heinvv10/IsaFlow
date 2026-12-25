@@ -1,4 +1,3 @@
-import { IMPERSONATION_PROOF_COOKIE } from '@/lib/auth/impersonation-cookies';
 /**
  * /oauth/authorize — OAuth 2.0 consent screen (PRD-10 Layer 2).
  *
@@ -23,13 +22,12 @@ import { ConsentRejected } from '@/components/oauth/ConsentRejected';
 import { ConsentRedirectTarget } from '@/components/oauth/ConsentRedirectTarget';
 import { partitionRequestedScopes } from '@/lib/auth/consentScopes';
 import { apiErrorMessage, apiFetch, assertOk } from '@/lib/apiFetch';
-import { parseCookies, ACCESS_COOKIE, ACTIVE_COMPANY_COOKIE } from '@/lib/auth/cookies';
+import { parseCookies, ACTIVE_COMPANY_COOKIE } from '@/lib/auth/cookies';
+import { authorizeSessionUser } from '@/lib/auth/authorizeSessionUser';
 import { resolveConsentCompany } from '@/lib/auth/consentCompany';
 import { connectorEnabledMemberships, MCP_SETTINGS_PATH, NO_CONNECTOR_COMPANY_MESSAGE } from '@/lib/auth/connectorCompanies';
 import { readAuthorizeQuery } from '@/lib/auth/authorizeQuery';
 import { getUserCompanies } from '@/modules/accounting/services/core/companyService';
-import { verifyToken } from '@/lib/auth/gotrue';
-import { AuthUpstreamUnavailableError } from '@/lib/auth/authUpstream';
 import { consentAppView } from '@/lib/auth/consentAppView';
 import { rejectionForUnknownScope } from '@/lib/auth/consentRejection';
 import { log } from '@/lib/logger';
@@ -204,17 +202,14 @@ export const getServerSideProps: GetServerSideProps<Props | ErrorProps> = async 
   // Auth gate — if the user has no valid session cookie, bounce to /login
   // with a returnTo so they come straight back here after signing in.
   const cookies = parseCookies(ctx.req as unknown as Parameters<typeof parseCookies>[0]);
-  const accessToken = cookies[ACCESS_COOKIE];
-  let userId = '';
-  if (accessToken) {
-    try {
-      userId = (await verifyToken(accessToken, cookies[IMPERSONATION_PROOF_COOKIE])).sub;
-    } catch (err) { if (err instanceof AuthUpstreamUnavailableError) throw err; /* else: login redirect */ }
-  }
-  if (!userId) {
+  const session = await authorizeSessionUser(cookies);
+  if (session === null) {
     const url = ctx.resolvedUrl ?? '/oauth/authorize';
     return { redirect: { destination: `/login?returnTo=${encodeURIComponent(url)}`, permanent: false } };
   }
+  // A switched-off account sees the refusal and nothing of the account (authorizeSessionUser.ts).
+  if ('refusal' in session) return { props: { ok: false, error: session.refusal } };
+  const { userId } = session;
 
   const q = ctx.query;
   const { clientId, redirectUri, scopeStr, state, codeChallenge, codeChallengeMethod, responseType } = readAuthorizeQuery(q);

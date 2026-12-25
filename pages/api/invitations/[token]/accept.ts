@@ -3,6 +3,7 @@ import type { NextApiHandler } from 'next';
 import { withInviteToken, type InviteTokenRequest } from '@/lib/auth/withInviteToken';
 import { withErrorHandler } from '@/lib/api-error-handler';
 import { adminUpdateUser, signIn, type GoTrueTokenResponse } from '@/lib/auth/gotrue';
+import { endRefusedSession } from '@/lib/auth/endRefusedSession';
 import { AuthUpstreamUnavailableError, respondToAuthOutage } from '@/lib/auth/authUpstream';
 import { sql } from '@/lib/neon';
 import { chargeRateLimit, refundRateLimit, withRateLimit } from '@/lib/rateLimit';
@@ -10,6 +11,7 @@ import { log } from '@/lib/logger';
 import { rollbackFailed } from '@/lib/rollbackFailed';
 import { issueInviteSession } from '@/lib/auth/inviteAcceptSession';
 import { migrationAdminPool } from '@/lib/auth/migrationAdminPool';
+import { requireActiveAccount } from '@/lib/auth/requireActiveAccount';
 import {
   accountHasVerifiedFactor, invitationAccountRole, isEstablishedAccount, MIN_NEW_PASSWORD_LENGTH, resolveInvitationAccount,
 } from '@/lib/auth/inviteAccount';
@@ -189,13 +191,28 @@ const handler: NextApiHandler = async (req, res) => {
       // reachable after signIn already succeeded. It is also permanent — an
       // administrator has to repair the invitation — so charging it only
       // locks the rightful invitee out of their own link for an hour.
+      await endRefusedSession(tok.access_token, 'invite accept', { inviteId: inv.id });
       await refund();
       return res.status(409).json({ success: false, error: { code: 'IDENTITY_MISMATCH', message: 'Invitation does not match this account' } });
+    }
+    // An account a platform admin has switched off (users standing: is_active, status, suspended_at) is refused
+    // as /api/auth/login refuses it, after the password proved who this is and before anything is written or a
+    // session issued: the invitation stays pending, usable if the account is switched on again. Read on `client`
+    // (migration_admin), not `sql`: withInviteToken's transaction cannot see the users row (requireActiveAccount).
+    // Refunded like the verdicts around it: reachable only after signIn.
+    const standing = await requireActiveAccount(tok.user.id, client);
+    if (standing) {
+      log.warn('invite accept refused: account not in good standing', { inviteId: inv.id, companyId: inv.company_id }, 'auth');
+      // The session signIn just opened was never handed out: end it (that session only; endRefusedSession.ts).
+      await endRefusedSession(tok.access_token, 'invite accept', { inviteId: inv.id });
+      await refund();
+      return res.status(403).json({ success: false, error: standing });
     }
     // /api/auth/login withholds the session from an account with a verified
     // second factor until the code is given; a password here must not skip
     // that. Refunded like the verdict above: reachable only after signIn.
     if (isEstablished && await accountHasVerifiedFactor({ accessToken: tok.access_token })) {
+      await endRefusedSession(tok.access_token, 'invite accept', { inviteId: inv.id });
       await refund();
       return res.status(401).json({ success: false, error: MFA_REQUIRED });
     }
@@ -227,6 +244,7 @@ const handler: NextApiHandler = async (req, res) => {
         inviteId: inv.id,
         companyId: inv.company_id,
       }, 'auth');
+      await endRefusedSession(tok.access_token, 'invite accept', { inviteId: inv.id });
       await refund();
       return res.status(409).json({ success: false, error: { code: 'EMAIL_IN_USE', message: EMAIL_IN_USE_MESSAGE } });
     }
@@ -243,6 +261,8 @@ const handler: NextApiHandler = async (req, res) => {
     if (marked.rowCount !== 1) {
       unusable = await rollbackFailed(client, 'invite accept');
       opened = false;
+      // Only this attempt's session: a competing accept that won keeps its own (endRefusedSession.ts, scope local).
+      await endRefusedSession(tok.access_token, 'invite accept', { inviteId: inv.id });
       return res.status(410).json({ success: false, error: { code: 'INVALID_OR_EXPIRED', message: 'Invitation not found, expired, or already accepted' } });
     }
     await client.query('COMMIT');
