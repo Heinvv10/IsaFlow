@@ -27,6 +27,16 @@ export async function heldAtMonthEnd(companyId: string, lockId: string): Promise
   return new Set(rows.map((r) => `${String(r.employee_id)}|${String(r.date)}`));
 }
 
+/**
+ * What the banner says of a held day now: the reason stored at the push says how the runs stood then. `ownRunOpen`: the
+ * day is before the run looked at, and its own month's run is still open (the only place it can then be added).
+ */
+export function heldNowReason(date: string, added: boolean, ownRunOpen: boolean): string {
+  if (added) return 'Held at the month end. FibreFlow has since sent other hours for this day.';
+  const todo = ownRunOpen ? `the ${monthName(date)} pay run is still open, so add it there, or dismiss it` : 'add it to this run, or dismiss it';
+  return `Held at the month end: ${todo}. A later push never writes it.`;
+}
+
 export interface MonthEndArgs {
   lockId: string;
   periodStart: string;

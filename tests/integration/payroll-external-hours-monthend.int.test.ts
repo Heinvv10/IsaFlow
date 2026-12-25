@@ -19,11 +19,13 @@ const { state, line, body, post, held } = h;
 
 const ok = (res: Awaited<ReturnType<typeof post>>) => { expect(res.statusCode, JSON.stringify(res.body)).toBe(200); return res.body.data!; };
 type Banner = {
-  held: Array<{ lines: Array<{ workDate: string; hours: number; monthEnd?: boolean; addedHours?: number; currentRate?: { amount: number; unit: string } }> }>;
+  held: Array<{ lines: Array<{ workDate: string; hours: number; reason: string; monthEnd?: boolean; addedHours?: number; currentRate?: { amount: number; unit: string } }> }>;
   dismissed: Array<{ workDate: string; hours: number; reason: string }>;
 };
 const bannerOf = async (run: string) => (await held(run)).body.data as unknown as Banner;
 const daysOn = async (run: string) => (await bannerOf(run)).held.flatMap((w) => w.lines.filter((l) => l.monthEnd).map((l) => [l.workDate, l.hours]));
+const reasonsOn = async (run: string) => (await bannerOf(run)).held.flatMap((w) => w.lines.filter((l) => l.monthEnd).map((l) => [l.workDate, l.reason]));
+const TAKE_IT = 'Held at the month end: add it to this run, or dismiss it. A later push never writes it.';
 type Shown = { version: number; hours: number; reason?: string };
 /** A button as the banner sends it: with the version and hours it showed. */
 const act = (run: string, workDate: string, action: 'add' | 'dismiss' | 'restore', lockId: string, shown: Shown) => h.fx.call(runHeld as Route, 'POST',
@@ -181,6 +183,29 @@ describe.each([
     expect(said(await press(second, after, 'add'))[0]).toBe(409);
     expect(said(await press(second, after, 'dismiss', { reason: 'late' }))[0]).toBe(409);
     expect(await overtimeOn(secondMonth)).toEqual([]);
+  });
+
+  // The reason stored at the push says how the runs stood then; the banner says how they stand now.
+  it('says what can be done with the day now, not that its month had no run when the week arrived', async () => {
+    const { second } = await heldForSecond();
+    expect(await reasonsOn(second)).toEqual([[after, TAKE_IT]]);
+  });
+
+  it('sends an earlier day to its own month\'s run while that run is open', async () => {
+    const second = await calculatedRun(y2!, m2!);
+    ok(await push(1));
+    const first = await calculatedRun(y1!, m1!);
+    expect(await reasonsOn(second)).toEqual([[before, expect.stringMatching(/^Held at the month end: the \w+ \d{4} pay run is still open, so add it there, or dismiss it\. /)]]);
+    expect(await reasonsOn(first)).toEqual([[before, TAKE_IT]]);
+    ok(await approve(first));
+    expect(await reasonsOn(second)).toEqual([[before, TAKE_IT]]);
+  });
+
+  it('does not say to add a day that was already added at other hours', async () => {
+    const { second } = await heldForSecond();
+    expect((await press(second, after, 'add')).statusCode).toBe(200);
+    ok(await push(2, 3));
+    expect(await reasonsOn(second)).toEqual([[after, 'Held at the month end. FibreFlow has since sent other hours for this day.']]);
   });
 
   it('adds a day of the approved month to the open one', async () => {

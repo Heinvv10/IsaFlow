@@ -14,7 +14,9 @@ import { getPayrollEmployee } from '../payrollEmployeeService';
 import { rateOf } from '../payrollRunHours';
 import { overtimeHourlyRate } from '../payrollRunInputUnits';
 import { dayKey, dayStates, isOpenDay, monthEndDays, type DayState, type HeldDayRef } from './externalHoursHeldDays';
+import { heldNowReason } from './externalHoursMonthEnd';
 import { withHolidayProposals, type ProposedLine } from './externalHoursProposal';
+import { OPEN_STATUSES, regularRuns } from './externalHoursRuns';
 import { uncheckedWorkersOf, type UncheckedWorker } from './externalHoursUnchecked';
 import { EXTERNAL_HOURS_SOURCE, type HeldLine } from './externalHoursTypes';
 
@@ -47,8 +49,16 @@ export interface RunHeldHours {
   idNotChecked: UncheckedWorker[];
 }
 
+/** Whether an earlier month's monthly run holding `date` is still open. */
+async function openEarlierMonth(companyId: string, runStart: string): Promise<(date: string) => boolean> {
+  const open = (await regularRuns(companyId, '1900-01-01', runStart))
+    .filter((r) => r.payFrequency === 'monthly' && OPEN_STATUSES.has(r.status) && r.periodEnd < runStart);
+  return (date) => open.some((r) => r.periodStart <= date && r.periodEnd >= date);
+}
+
 /** A worker's month-end lines still open on this run, one per date and type, noting hours already added for one. */
-function openMonthEnd(lines: readonly HeldLine[], lockId: string, employeeId: string, states: ReadonlyMap<string, DayState>, runEnd: string): HeldLine[] {
+function openMonthEnd(lines: readonly HeldLine[], lockId: string, employeeId: string, states: ReadonlyMap<string, DayState>, runEnd: string,
+  ownRunOpen: (date: string) => boolean): HeldLine[] {
   const byDay = new Map<string, HeldLine>();
   for (const l of lines) {
     if (!l.monthEnd || l.workDate > runEnd) continue;
@@ -59,7 +69,9 @@ function openMonthEnd(lines: readonly HeldLine[], lockId: string, employeeId: st
   return [...byDay.values()].flatMap((l) => {
     const state = states.get(dayKey({ lockId, employeeId, workDate: l.workDate, hourType: l.hourType }));
     if (!isOpenDay(state, Math.round(l.hours * 100))) return [];
-    return [state?.added == null ? l : { ...l, addedHours: state.added / 100 }];
+    const added = state?.added ?? null;
+    const now = { ...l, reason: heldNowReason(l.workDate, added !== null, ownRunOpen(l.workDate)) };
+    return [added === null ? now : { ...now, addedHours: added / 100 }];
   });
 }
 
@@ -147,11 +159,12 @@ export async function heldWorkersForRun(companyId: string, runId: string): Promi
     });
   }
   const states = await dayStates(companyId);
+  const ownRunOpen = await openEarlierMonth(companyId, runStart);
   const held = rows.filter((r) => r.status === 'held' || (r.held_lines as HeldLine[]).length > 0).flatMap((r) => {
     const all = r.held_lines as HeldLine[];
     const lines = [
       ...all.filter((l) => !l.monthEnd && inRun(r)),
-      ...openMonthEnd(all, String(r.external_lock_id), String(r.employee_id), states, runEnd),
+      ...openMonthEnd(all, String(r.external_lock_id), String(r.employee_id), states, runEnd, ownRunOpen),
     ];
     // An earlier week is here only for its month-end days; a worker whose every line has been dealt with is gone.
     if (lines.length === 0 && (!inRun(r) || (all.length > 0 && all.every((l) => l.monthEnd)))) return [];
