@@ -50,9 +50,6 @@ export async function setRunUnits(companyId: string, runId: string, employeeId: 
   if (travel && quantity !== null && (ratePerKm == null || !twoDecimals(ratePerKm) || ratePerKm <= 0 || ratePerKm > MAX_RATE_PER_KM)) {
     throw refuse(`Enter the rate a km the employee is reimbursed, above 0 and at most ${formatMoney(MAX_RATE_PER_KM)}, to the cent.`);
   }
-  // Required, never skipped: a page that does not send it would put back a rate someone else has changed.
-  const shownRate = entry.expectedRatePerKm;
-  if (travel && shownRate === undefined) throw refuse('Reload the page, then enter the travel km again.');
   await lockCompanyPayrollApprovals(runId, companyId);
   const run = await lockPayrollRunHeader(runId, companyId);
   if (!run) throw new PayrollRunInputRefusedError(404, 'Payroll run not found');
@@ -80,7 +77,9 @@ export async function setRunUnits(companyId: string, runId: string, employeeId: 
   }
   // The km can match while someone else has changed the rate.
   const storedRate = row ? travelRateCents(Number(row.quantity), Number(row.amount)) : null;
-  if (travel && storedRate !== (shownRate == null ? null : hundredths(shownRate))) {
+  // The rate the cell showed (null: none). A caller that does not say (a page opened before this field) is checked on km only.
+  const shownRate = entry.expectedRatePerKm;
+  if (travel && shownRate !== undefined && storedRate !== (shownRate === null ? null : hundredths(shownRate))) {
     throw new PayrollRunInputRefusedError(409, CHANGED);
   }
   if (quantity === null && !row) return await stateOf(companyId, runId);

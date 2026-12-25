@@ -1,24 +1,24 @@
 /**
- * RunUnitCell — one employee's overtime hours, or travel km and the rate a km, on the pay-run review grid (wave 6 RI).
- * Parsed once, on blur or Enter (useParsedField), as RunHoursCell: whole or to two decimals, "7,5" read as 7.5. The cell
- * sends the quantity (and, for travel, the rate a km); the server prices it and the echo under the cell is what it stored.
- * Hundredths in, hundredths out. A travel row commits only with both its km and its rate, and sends what the two boxes show:
- * a box the stored row does not differ from follows it, and a failed save puts both back. Emptying the km or entering 0
- * keeps the rate for the next km; km with no rate say so and hold approval.
+ * RunUnitCell — one employee's overtime hours, or travel km and the rate a km, on the pay-run review grid (wave 6 RI). Entered
+ * on blur or Enter: whole or to two decimals, "7,5" read as 7.5; the server prices it and the echo under the cell is what it
+ * stored. ONE RULE: approval opens only when what the boxes show is what is stored. Anything else holds it with a reason on the
+ * row (`onHold`). A box shows the stored figure until something is typed in it; typed text stays until it is what is stored or
+ * a save fails (both boxes go back). A stored rate the row no longer has (km emptied or 0) stays in the box for the next km.
  */
 import { useEffect, useState } from 'react';
 import { Input } from '@/components/ui/Input';
-import { MoneyField } from '@/components/ui/MoneyField';
-import { useParsedField, type FieldValidity, type ParseOutcome } from '@/components/ui/useParsedField';
+import { formatCents } from '@/lib/money/formatMoney';
+import { parseSaAmount } from '@/lib/money/saAmountParser';
 import { formatCurrency } from '@/utils/formatters';
 import { travelRateCents } from '@/modules/accounting/services/payroll/payrollTravelRate';
+import type { ParseOutcome } from '@/components/ui/useParsedField';
 import type { CellHold } from '@/components/payroll/useRunInputs';
 
-type Code = 'unreadable' | 'above-max';
+type Code = 'unreadable' | 'above-max' | 'negative';
 type Kind = 'overtime' | 'travel';
-/** What an input last gave: a figure, empty, or text the field refused (nothing is sent with that one). */
-type Entry = number | null | 'refused';
-interface Entered { km?: Entry; rate?: Entry }
+/** Text typed in a box; a box with none shows the stored figure. */
+interface Draft { km?: string; rate?: string }
+interface Pair { km: number | null; rate: number | null }
 const MAX: Record<Kind, number> = { overtime: 744, travel: 99_999.99 };
 const NOUN: Record<Kind, string> = { overtime: 'hours', travel: 'km' };
 
@@ -30,6 +30,15 @@ function parseQuantity(text: string, kind: Kind): ParseOutcome<number, Code> {
   if (hundredths > Math.round(MAX[kind] * 100)) return { ok: false, code: 'above-max', reason: `At most ${MAX[kind]} ${NOUN[kind]}.` };
   return { ok: true, value: hundredths };
 }
+
+function parseRate(text: string): ParseOutcome<number, Code> {
+  if (text.trim() === '') return { ok: true, value: null };
+  const r = parseSaAmount(text, { currency: 'ZAR' });
+  if (!r.ok) return { ok: false, code: 'unreadable', reason: r.reason };
+  return r.cents < 0 ? { ok: false, code: 'negative', reason: 'A negative amount is not allowed here.' } : { ok: true, value: r.cents };
+}
+
+const figure = <T,>(parsed: ParseOutcome<T, Code>) => (parsed.ok ? parsed.value : undefined);
 
 interface Props {
   id: string;
@@ -43,7 +52,7 @@ interface Props {
   hourlyRate?: number | null;
   multiplier?: number;
   resetKey: number;
-  /** A save of this cell is running or queued: what was typed stays until it is answered. */
+  /** A save of this cell is running or queued. */
   saving: boolean;
   /** Travel: km recorded this tax year to this month (shown only; tax does not turn on distance). */
   kmThisTaxYear?: number | null;
@@ -55,45 +64,78 @@ interface Props {
 }
 
 export function RunUnitCell({ id, kind, label, quantity, amount, hourlyRate, multiplier, resetKey, saving, kmThisTaxYear, onCommit, holdKey, onHold }: Props) {
+  const travel = kind === 'travel';
   const stored = quantity == null ? null : Math.round(quantity * 100);
-  const storedRate = quantity != null && amount != null ? travelRateCents(quantity, amount) : null;
-  // What was typed and the stored row does not carry yet: km waiting for its rate, or a save not yet answered.
-  const [entered, setEntered] = useState<Entered>({});
+  const storedRate = travel && quantity != null && amount != null ? travelRateCents(quantity, amount) : null;
+  const [draft, setDraft] = useState<Draft>({});
+  // False from a keystroke until blur or Enter: the row is not told off while someone is typing.
+  const [entered, setEntered] = useState(true);
+  // What the last save of this cell carried: nothing typed differs while it is on its way there.
+  const [sent, setSent] = useState<Pair | null>(null);
+  const [lastRate, setLastRate] = useState(storedRate);
   const [seen, setSeen] = useState({ stored, storedRate, resetKey, saving });
   if (seen.stored !== stored || seen.storedRate !== storedRate || seen.resetKey !== resetKey || seen.saving !== saving) {
     setSeen({ stored, storedRate, resetKey, saving });
-    if (seen.resetKey !== resetKey) setEntered({});
-    else if (!saving) {
-      setEntered((e) => {
-        const next = { ...e };
-        // The km box is rewritten when the stored figure changes, so what was typed there is no longer on screen.
-        if (seen.stored !== stored) delete next.km;
-        // As the km: a stored rate that changes takes the box. With no stored rate (row cleared, 0 km) the box keeps it.
-        if (next.rate === storedRate || (storedRate != null && seen.storedRate !== storedRate)) delete next.rate;
+    if (storedRate != null) setLastRate(storedRate);
+    if (seen.resetKey !== resetKey) {
+      setDraft({});
+      setSent(null);
+      setEntered(true);
+    } else if (!saving) {
+      // A box that now holds the stored figure, or what an answered save wrote, goes back to showing what is stored.
+      setDraft((d) => {
+        const next = { ...d };
+        const km = d.km === undefined ? undefined : figure(parseQuantity(d.km, kind));
+        const rate = d.rate === undefined ? undefined : figure(parseRate(d.rate));
+        if (km !== undefined && (km === stored || (sent && km === sent.km))) delete next.km;
+        if (rate !== undefined && ((storedRate != null && rate === storedRate) || (sent && rate === sent.rate))) delete next.rate;
         return next;
       });
+      if (sent && sent.rate != null && storedRate == null) setLastRate(sent.rate);
+      setSent(null);
     }
   }
-  const km = entered.km !== undefined ? entered.km : stored;
-  const rate = entered.rate !== undefined ? entered.rate : storedRate;
-  const field = useParsedField<number, Code>({
-    value: stored, format: (h) => String(h / 100), parse: (text) => parseQuantity(text, kind), resetKey,
-    onChange: (hundredths: number | null, validity: FieldValidity<Code>) => {
-      if (!validity.valid) { setEntered((e) => ({ ...e, km: 'refused' })); return; }
-      // Emptied or 0 km: the stored row loses its rate, so the box's own is kept.
-      setEntered((e) => ({ ...e, km: hundredths, ...(!hundredths && typeof rate === 'number' ? { rate } : {}) }));
-      if (kind === 'overtime') onCommit(hundredths, null);
-      else if (hundredths == null) onCommit(null, rate === 'refused' ? null : rate);
-      else if (rate != null && rate !== 'refused') onCommit(hundredths, rate);
-    },
-  });
-  const noRate = kind === 'travel' && typeof km === 'number' && rate === null && (entered.km !== undefined || entered.rate !== undefined);
-  const held: CellHold | null = entered.km === 'refused' || entered.rate === 'refused' ? 'refused' : noRate ? 'rate' : null;
+  const base = storedRate ?? lastRate;
+  const kmText = draft.km ?? (stored == null ? '' : String(stored / 100));
+  const rateText = draft.rate ?? (base == null ? '' : formatCents(base, { symbol: false }));
+  const km = parseQuantity(kmText, kind);
+  const rate = travel ? parseRate(rateText) : ({ ok: true, value: null } as const);
+  const differs = (from: Pair) => !km.ok || !rate.ok || km.value !== from.km
+    || (travel && rate.value !== from.rate && (Boolean(km.value) || rate.value !== null));
+  const pending = saving && sent != null && !differs(sent);
+  const why: CellHold | null = pending || !differs({ km: stored, rate: base }) ? null
+    : !entered ? 'typing'
+      : !km.ok || !rate.ok ? 'refused'
+        : travel && km.value != null && rate.value === null ? 'rate'
+          : travel && km.value == null && rate.value !== base ? 'km' : 'unsent';
   useEffect(() => {
-    if (!held) return undefined;
-    onHold(holdKey, held);
+    if (!why) return undefined;
+    onHold(holdKey, why);
     return () => onHold(holdKey, null);
-  }, [held, holdKey, onHold]);
+  }, [why, holdKey, onHold]);
+
+  const type = (box: keyof Draft, text: string) => {
+    setEntered(false);
+    setDraft((d) => ({ ...d, [box]: text }));
+  };
+  const enter = () => {
+    setEntered(true);
+    if (!km.ok || (!rate.ok && km.value != null)) return;
+    const to: Pair = saving && sent ? sent : { km: stored, rate: base };
+    if (!differs(to)) {
+      // "7,5" is rewritten as stored. An emptied rate on a row with no km stays emptied.
+      if (!saving) setDraft((d) => (rate.ok && rate.value !== to.rate && travel ? (d.rate === undefined ? {} : { rate: d.rate }) : {}));
+      return;
+    }
+    // Km go with their rate; emptied km clear the row, whatever the rate box holds.
+    if (travel && km.value != null && (!rate.ok || rate.value === null)) return;
+    if (km.value == null && to.km == null) return;
+    const pair: Pair = { km: km.value, rate: rate.ok ? rate.value : null };
+    setSent(pair);
+    onCommit(pair.km, pair.rate);
+  };
+  const enterKey = (e: React.KeyboardEvent) => { if (e.key === 'Enter') enter(); };
+
   // A stored overtime row whose employee has since lost the hourly rate stays editable, so it can be cleared (empty the cell);
   // a new figure is refused by the server until the rate is set (post-merge review of #1580, L1).
   const helper = amount != null && quantity != null
@@ -103,19 +145,16 @@ export function RunUnitCell({ id, kind, label, quantity, amount, hourlyRate, mul
   return (
     <div className="w-40 min-w-40 space-y-1 [&_label]:sr-only">
       <Input id={id} label={label} type="text" inputMode="decimal" autoComplete="off" spellCheck={false}
-        value={field.text} placeholder="0" error={field.error ?? undefined} helperText={helper} className="text-right tabular-nums"
-        onChange={(e) => field.onTextChange(e.target.value)} onBlur={() => field.commit()}
-        onKeyDown={(e) => { if (e.key === 'Enter') field.commit(); }} />
-      {kind === 'travel' && (
-        <MoneyField id={`${id}-rate`} label={`Rate a km, ${label}`} value={rate === 'refused' ? null : rate} resetKey={resetKey} placeholder="Rate a km" echoSuffix=" a km"
-          error={noRate ? 'Enter the rate a km' : undefined}
-          onChange={(cents, validity) => {
-            if (!validity.valid) { setEntered((e) => ({ ...e, rate: 'refused' })); return; }
-            setEntered((e) => ({ ...e, rate: cents }));
-            if (cents != null && km != null && km !== 'refused') onCommit(km, cents);
-          }} />
+        value={kmText} placeholder="0" error={entered && !km.ok ? km.reason : undefined} helperText={helper} className="text-right tabular-nums"
+        onChange={(e) => type('km', e.target.value)} onBlur={enter} onKeyDown={enterKey} />
+      {travel && (
+        <Input id={`${id}-rate`} label={`Rate a km, ${label}`} type="text" inputMode="decimal" autoComplete="off" spellCheck={false}
+          value={rateText} placeholder="Rate a km" className="text-right tabular-nums"
+          error={entered && !rate.ok ? rate.reason : why === 'rate' ? 'Enter the rate a km' : undefined}
+          helperText={rate.ok && rate.value != null ? `${formatCents(rate.value)} a km` : undefined}
+          onChange={(e) => type('rate', e.target.value)} onBlur={enter} onKeyDown={enterKey} />
       )}
-      {kind === 'travel' && kmThisTaxYear != null && (
+      {travel && kmThisTaxYear != null && (
         <p className="text-xs text-[var(--ff-text-secondary)] tabular-nums">{kmThisTaxYear.toLocaleString('en-ZA')} km this tax year</p>
       )}
     </div>

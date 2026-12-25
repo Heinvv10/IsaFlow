@@ -17,7 +17,7 @@ const { state, put, line } = fx;
 const ctx = { travel: '' };
 
 const units = (run: string, u: Record<string, unknown>, employeeId = state.employee) =>
-  put(run, { employeeId, units: { multiplier: null, ratePerKm: null, expectedQuantity: null, ...(u.kind === 'travel' ? { expectedRatePerKm: null } : {}), ...u } });
+  put(run, { employeeId, units: { multiplier: null, ratePerKm: null, expectedQuantity: null, ...u } });
 const stored = async () => (await pool.query(
   `SELECT c.sars_source_code AS code, pec.amount::float8 AS amount, pec.quantity::float8 AS quantity, pec.quantity_unit AS unit,
           pec.rate_multiplier::float8 AS multiplier
@@ -153,25 +153,31 @@ describe('travel: km x the rate a km, split at the prescribed R4.95 (tax year 20
     expect((await listRunAllowanceFiling(fx.coB, year)).size).toBe(0);
   });
 
-  it('travel names the rate it showed: left out is 400, a changed one is 409 with nothing written, a match is saved', async () => {
-    const km = (quantity: number | null, ratePerKm: number | null, expectedQuantity: number | null, expectedRatePerKm: number | string | null) =>
-      units(state.nov, { kind: 'travel', quantity, ratePerKm, expectedQuantity, expectedRatePerKm });
-    expect((await km(100, 6, null, null)).statusCode).toBe(200);
-    const without = await put(state.nov, { employeeId: state.employee, units: { kind: 'travel', multiplier: null, quantity: 200, ratePerKm: 6, expectedQuantity: 100 } });
-    expect(without.statusCode, JSON.stringify(without.body)).toBe(400);
-    // A colleague changes the rate alone: the km still match what the first screen shows.
-    expect((await km(100, 7, 100, 6)).statusCode).toBe(200);
+  it('travel may name the rate it showed: left out saves as before, the stored one saves, another is 409 with nothing written', async () => {
+    const km = (quantity: number | null, ratePerKm: number | null, expectedQuantity: number | null, expectedRatePerKm?: number | string | null) =>
+      units(state.nov, { kind: 'travel', quantity, ratePerKm, expectedQuantity, ...(expectedRatePerKm === undefined ? {} : { expectedRatePerKm }) });
+    // Missing: a page opened before the release, a script.
+    expect((await km(100, 6, null)).statusCode).toBe(200);
+    expect((await km(100, 7, 100)).statusCode).toBe(200);
+    expect(await stored()).toMatchObject([{ quantity: 100, amount: 700 }]);
+    // Different: a colleague changed the rate alone, so the km still match what the first screen shows.
     for (const stale of [await km(200, 6, 100, 6), await km(null, null, 100, 6), await km(200, 6, 100, null)]) {
       expect(stale.statusCode, JSON.stringify(stale.body)).toBe(409);
+      expect((stale.body as { error: { message: string } }).error.message).toMatch(/changed/i);
     }
     expect(await stored()).toMatchObject([{ quantity: 100, amount: 700 }]);
+    // Equal. A row of 0 km shows no rate, and no row shows none.
     expect((await km(200, 7, 100, 7)).statusCode).toBe(200);
     expect(await stored()).toMatchObject([{ quantity: 200, amount: 1400 }]);
-    // A row of 0 km shows no rate, and no row shows none.
     expect((await km(0, 5, 200, 7)).statusCode).toBe(200);
     expect((await km(10, 5, 0, 5)).statusCode).toBe(409);
     expect((await km(10, 5, 0, null)).statusCode).toBe(200);
-    expect((await km(10, 5, 10, '5')).statusCode).toBe(400);
+    // Malformed: never read as missing.
+    for (const bad of ['5', -5, 5.005, true as unknown as number]) {
+      const res = await km(10, 5, 10, bad);
+      expect(res.statusCode, `${String(bad)} ${JSON.stringify(res.body)}`).toBe(400);
+    }
+    expect(await stored()).toMatchObject([{ quantity: 10, amount: 50 }]);
     expect((await km(null, null, 10, 5)).statusCode).toBe(200);
     expect((await km(10, 5, null, 5)).statusCode).toBe(409);
     expect(await stored()).toEqual([]);

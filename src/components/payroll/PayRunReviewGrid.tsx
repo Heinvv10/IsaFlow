@@ -35,7 +35,8 @@ interface Props {
   forgetRefused: (componentId: string) => void;
   hold: (key: string, why: CellHold | null) => void;
   /** The travel cells (by unitsKey) with km and no rate a km. */
-  noRate: Record<string, boolean>;
+  /** Cells that show something other than what is stored, and why. */
+  holding: Record<string, CellHold>;
   onPayslip?: (line: RunLineAmounts) => void;
   /** "How was this calculated?" on each statutory cell (EX-core). */
   onExplain?: OnExplain;
@@ -66,6 +67,26 @@ function rowSave(saves: Record<string, RowSave>, employeeId: string): RowSave | 
     ?? mine.reduce<RowSave | undefined>((latest, s) => ((s.savedAt ?? 0) >= (latest?.savedAt ?? 0) ? s : latest), undefined);
 }
 
+const HELD_ON_ROW: Record<Exclude<CellHold, 'typing'>, string> = {
+  refused: 'Not saved: a figure could not be read',
+  rate: 'Travel km not saved: enter the rate a km',
+  km: 'Travel rate not saved: enter the km',
+  unsent: 'Not saved: press Enter in the box',
+};
+
+/**
+ * A cell showing what is not stored means the row is not saved, whatever else was: a failed save says so first, then the
+ * cell's reason; while a figure is being typed the row says nothing.
+ */
+function rowStatus(employeeId: string, saves: Record<string, RowSave>, holding: Record<string, CellHold>): RowSave | undefined {
+  const last = rowSave(saves, employeeId);
+  const whys = Object.entries(holding).filter(([key]) => key.startsWith(`${employeeId}:`)).map(([, why]) => why);
+  const why = whys.find((w) => w !== 'typing') ?? whys[0];
+  if (!why || last?.state === 'error') return last;
+  if (why === 'typing') return last?.state === 'saving' ? last : undefined;
+  return { state: 'error', message: HELD_ON_ROW[why] };
+}
+
 const defaultEarning = (earnings: RunInputComponent[]) =>
   earnings.find((c) => c.sarsSourceCode === '3607') ?? earnings.find((c) => c.sarsSourceCode === '3606');
 
@@ -85,7 +106,7 @@ function ComponentPicker({ column, options, value, onChange }: {
 const hasOvertimeOrCommission = (earnings: RunInputComponent[]) =>
   earnings.some((c) => c.sarsSourceCode === '3606' || c.sarsSourceCode === '3607');
 
-export function PayRunReviewGrid({ runId, lines, inputs, saves, resets, commit, commitHours, commitUnits, refuse, forgetRefused, hold, noRate, onPayslip, onExplain }: Props) {
+export function PayRunReviewGrid({ runId, lines, inputs, saves, resets, commit, commitHours, commitUnits, refuse, forgetRefused, hold, holding, onPayslip, onExplain }: Props) {
   const earnings = inputs.components.filter((c) => c.componentType === 'earning');
   const deductions = inputs.components.filter((c) => c.componentType === 'deduction');
   const [pickedEarning, setEarningId] = useState('');
@@ -178,10 +199,8 @@ export function PayRunReviewGrid({ runId, lines, inputs, saves, resets, commit, 
   ];
 
   const save = (l: RunLineAmounts) => {
-    const last = rowSave(saves, l.employeeId);
-    // Km with no rate are not sent, so the row is not saved whatever else was.
-    const s: RowSave | undefined = last?.state !== 'error' && noRate[unitsKey(l.employeeId, 'travel', null)]
-      ? { state: 'error', message: 'Travel km not saved: enter the rate a km' } : last;
+    // A cell showing what is not stored means the row is not saved, whatever else was; a save that failed says so first.
+    const s = rowStatus(l.employeeId, saves, holding);
     return s ? <AutosaveStatus state={s.state} savedAt={s.savedAt} errorMessage={s.message} className="flex max-w-44" /> : null;
   };
 

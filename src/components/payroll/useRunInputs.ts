@@ -15,8 +15,9 @@
  * would pass the check that just stopped the one before them.
  *
  * `drained` waits for the queue. `settled` waits too, then says what must stop
- * the approval preview: refused text still in a cell, a failed re-read, km with
- * no rate a km, or a failed save nobody has been told about yet. A failure is reported once: the
+ * the approval preview: a cell that shows something other than what is stored
+ * (`hold`), refused text, a failed re-read, or a failed save nobody has been told
+ * about yet. A failure is reported once: the
  * cell is back on the stored amount and the row says why, so a second press
  * goes ahead on figures that are on screen.
  */
@@ -37,14 +38,18 @@ export interface RowSave {
   message?: string;
 }
 
-/** Why a box holds approval: text it could not read, or km with no rate a km. */
-export type CellHold = 'refused' | 'rate';
+/**
+ * Why a cell holds approval, because what it shows is not what is stored: text it could not read; km with no rate a km; a rate
+ * with no km; a figure not sent; or one still being typed.
+ */
+export type CellHold = 'refused' | 'rate' | 'km' | 'unsent' | 'typing';
 
 const SAVE_FAILED = 'Could not save this amount - try again';
 export const HELD_REFUSED = 'An amount in the grid could not be read. Correct or clear it before you approve.';
 export const HELD_FAILED = 'A save failed: see the row. The grid shows what is stored. Review & approve again to go on without it.';
 export const HELD_STALE = 'This run could not be re-read after a failed save. Reload the page before you approve.';
 export const HELD_RATE = 'A travel row has km and no rate a km. Enter the rate, or empty the km, before you approve.';
+export const HELD_UNSENT = 'A figure in the grid is not saved. Press Enter in its box, or put the stored figure back, before you approve.';
 
 export const hoursKey = (employeeId: string) => `${employeeId}:hours`;
 export const unitsKey = (employeeId: string, kind: string, multiplier: number | null) => `${employeeId}:${kind}${multiplier ?? ''}`;
@@ -72,7 +77,7 @@ export function useRunInputs(runId: string, active: boolean, onRun: (run: RunDet
   const failed = useRef(new Set<string>());
   const stale = useRef(false);
   const holds = useRef(new Map<string, CellHold>());
-  const [noRate, setNoRate] = useState<Record<string, boolean>>({});
+  const [holding, setHolding] = useState<Record<string, CellHold>>({});
   // Per cell: bumped when a commit fails, so what was queued behind it can tell.
   const lapsed = useRef(new Map<string, { turn: number; message: string }>());
   // The commits not yet finished, each with what it writes and, once answered, the answer.
@@ -113,7 +118,6 @@ export function useRunInputs(runId: string, active: boolean, onRun: (run: RunDet
     refused.current.clear();
     failed.current.clear();
     lapsed.current.clear();
-    unanswered.current.clear();
     stale.current = false;
     if (active && runId) void reload(false);
   }, [active, runId, reload, adopt]);
@@ -207,11 +211,15 @@ export function useRunInputs(runId: string, active: boolean, onRun: (run: RunDet
     refused.current.add(cellKey(employeeId, componentId));
   }, []);
 
-  /** What a hours, overtime or travel box says it holds now (null: nothing, or the box is gone). */
+  /** What an hours, overtime or travel cell says holds approval now (null: nothing, or the cell is gone). */
   const hold = useCallback((key: string, why: CellHold | null) => {
     if (why) holds.current.set(key, why);
     else holds.current.delete(key);
-    setNoRate((n) => (Boolean(n[key]) === (why === 'rate') ? n : { ...n, [key]: why === 'rate' }));
+    setHolding((h) => {
+      if ((h[key] ?? null) === why) return h;
+      const { [key]: _gone, ...rest } = h;
+      return why ? { ...rest, [key]: why } : rest;
+    });
   }, []);
 
   /** The column moved off this component: its cells, and any refused text in them, are gone. */
@@ -229,9 +237,11 @@ export function useRunInputs(runId: string, active: boolean, onRun: (run: RunDet
 
   const settled = useCallback(async (): Promise<string | null> => {
     await drained();
-    if (refused.current.size > 0 || [...holds.current.values()].includes('refused')) return HELD_REFUSED;
+    const whys = [...holds.current.values()];
+    if (refused.current.size > 0 || whys.includes('refused')) return HELD_REFUSED;
     if (stale.current) return HELD_STALE;
-    if (holds.current.size > 0) return HELD_RATE;
+    if (whys.includes('rate')) return HELD_RATE;
+    if (whys.length > 0) return HELD_UNSENT;
     if (failed.current.size > 0) {
       failed.current.clear();
       return HELD_FAILED;
@@ -239,5 +249,5 @@ export function useRunInputs(runId: string, active: boolean, onRun: (run: RunDet
     return null;
   }, [drained]);
 
-  return { inputs, loadError, saves, resets, commit, commitHours, commitUnits, refuse, hold, noRate, forgetRefused, drained, settled };
+  return { inputs, loadError, saves, resets, commit, commitHours, commitUnits, refuse, hold, holding, forgetRefused, drained, settled };
 }

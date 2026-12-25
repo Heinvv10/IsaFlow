@@ -107,6 +107,11 @@ function parseUnits(v: unknown): UnitEntry | string {
     || !numOrNull(u.expectedRatePerKm ?? null)) {
     return 'units.multiplier, quantity, ratePerKm, expectedQuantity and expectedRatePerKm must be numbers or null';
   }
+  // Left out, the stored rate is not compared; sent, it must be a rate to the cent: nothing else is read as left out.
+  const shown = u.expectedRatePerKm as number | null | undefined;
+  if (shown != null && (shown < 0 || Math.abs(shown * 100 - Math.round(shown * 100)) > 1e-6)) {
+    return 'units.expectedRatePerKm must be a rate of zero or more, to the cent, or null';
+  }
   return {
     kind: u.kind, multiplier: u.multiplier, quantity: u.quantity, ratePerKm: (u.ratePerKm ?? null) as number | null,
     expectedQuantity: u.expectedQuantity, ...(u.expectedRatePerKm === undefined ? {} : { expectedRatePerKm: u.expectedRatePerKm as number | null }),

@@ -41,6 +41,20 @@ async function open(rows: Array<Record<string, unknown>>, put: Parameters<typeof
 beforeEach(() => { fetchMock.mockReset(); vi.stubGlobal('fetch', fetchMock); });
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 
+describe('travel: what a save names', () => {
+  it.each([
+    ['a new row', [], null],
+    ['a stored row', [row(100, 6)], 6],
+  ])('the page always sends the rate %s showed, as a figure or null', async (_which, rows, shown) => {
+    const input = await open(rows, () => ok(inputsBody(run, units([row(200, 6)]))));
+    enter(input, '200');
+    enter(rateInput(), '6');
+    await waitFor(() => expect(puts()).toHaveLength(1));
+    expect(Object.keys(sent(0))).toContain('expectedRatePerKm');
+    expect(sent(0).expectedRatePerKm).toBe(shown);
+  });
+});
+
 describe('travel after a failed save', () => {
   it('a new rate is sent with the stored km, not with the km that failed', async () => {
     const stored = [row(100, 6)];
@@ -98,16 +112,21 @@ describe('travel when a box holds refused text', () => {
 });
 
 describe('travel when the stored row changes under the cell', () => {
-  it('km waiting for a rate are dropped when a stored figure takes their place in the box', async () => {
-    const input = await open([], () => ok(inputsBody(run, units([row(300, 6)]))));
+  it('km waiting for a rate stay in the box when another stored figure arrives, and go when a rate is entered over it', async () => {
+    let n = 0;
+    const input = await open([], () => ok(inputsBody(run, units([n++ === 0 ? row(300, 6) : row(1000, 7)]))));
     enter(input, '1000');
     // Another cell's save brings the row another session stored.
     enter(await cell('Thandi Nkosi', 'Travel km'), '10');
     enter(screen.getByLabelText('Rate a km, Travel km, Thandi Nkosi') as HTMLInputElement, '6');
-    await waitFor(() => expect(input.value).toBe('300'));
+    await waitFor(() => expect(shownRate()).toMatch(/^6(\.00)?$/));
+    expect(input.value).toBe('1000');
+    pressApprove();
+    expect(await screen.findByText(/is not saved/)).toBeTruthy();
+    expect(screen.queryByRole('dialog')).toBeNull();
     enter(rateInput(), '7');
     await waitFor(() => expect(puts()).toHaveLength(2));
-    expect(sent(1)).toMatchObject({ quantity: 300, ratePerKm: 7 });
+    expect(sent(1)).toMatchObject({ quantity: 1000, ratePerKm: 7, expectedQuantity: 300, expectedRatePerKm: 6 });
   });
 
   it('a new rate is sent with the km the box now shows', async () => {
@@ -207,9 +226,9 @@ describe('travel km with no rate a km', () => {
   };
 
   it.each([
-    ['typed on a new row', [], (input: HTMLInputElement) => enter(input, '200')],
-    ['whose rate is emptied', [row(100, 6)], () => enter(rateInput(), '')],
-  ])('km %s say so on the row, show no Saved and hold approval until the rate is entered', async (_how, rows, act) => {
+    ['typed on a new row', [], (input: HTMLInputElement) => enter(input, '200'), 1],
+    ['whose rate is emptied', [row(100, 6)], () => enter(rateInput(), ''), 0],
+  ])('km %s say so on the row, show no Saved and hold approval until the rate is there', async (_how, rows, act, saves) => {
     const input = await open(rows, () => ok(inputsBody(run, units([row(200, 6)]))));
     act(input);
     expect(await within(rowOf('Riaan Smit')).findByText(MESSAGE)).toBeTruthy();
@@ -219,7 +238,10 @@ describe('travel km with no rate a km', () => {
     await held();
     await held();
     enter(rateInput(), '6');
-    await savedOn();
+    // The stored rate put back is no change: only a new figure is sent.
+    if (saves) await savedOn();
+    await settle();
+    expect(puts()).toHaveLength(saves);
     expect(within(rowOf('Riaan Smit')).queryByText(MESSAGE)).toBeNull();
     expect(rateInput().getAttribute('aria-invalid')).toBe('false');
     pressApprove();
@@ -238,17 +260,21 @@ describe('travel km with no rate a km', () => {
   });
 });
 
-describe('travel: refused text that has left the box', () => {
-  it('holds approval while in the box, and not once a stored figure has taken its place', async () => {
+describe('travel: refused text and a stored figure that arrives', () => {
+  it('stays in the box and holds approval until it is put right', async () => {
     const input = await open([row(100, 6)], () => ok(inputsBody(run, units([row(150, 6), { ...row(10, 6), employeeId: 'e-2' }]))));
     enter(input, 'abc');
     await waitFor(() => expect(input.getAttribute('aria-invalid')).toBe('true'));
+    await other();
+    await waitFor(() => expect(puts()).toHaveLength(1));
+    await settle();
+    expect(input.value).toBe('abc');
     pressApprove();
     expect(await screen.findByText(/could not be read/)).toBeTruthy();
     expect(screen.queryByRole('dialog')).toBeNull();
-    await other();
-    await waitFor(() => expect(input.value).toBe('150'));
+    enter(input, '150');
     await settle();
+    expect(puts()).toHaveLength(1);
     pressApprove();
     expect(await screen.findByRole('dialog')).toBeTruthy();
   });
