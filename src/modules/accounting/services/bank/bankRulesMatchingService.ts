@@ -14,7 +14,7 @@ import { MergedRuleSkips } from './bankRuleSupplierMerged';
 import { autoPostRuleLine } from './bankRuleAutoPostLine';
 import { autoPostRuleTransferLine } from './bankRuleTransferLine';
 import { sweepLineSkip } from './bankRuleSweepSkips';
-import { preLockRuleTransfers } from './bankRuleTransferPrelock';
+import { busyBillSkip, preLockRuleTransfers } from './bankRuleTransferPrelock';
 import { recordAutoPosted } from './codingDecisionLog';
 import { BANK_SUBTYPES } from '../gl/accountSubtypes';
 import { fetchRuleAccountFacts } from './bankRuleAccountFacts';
@@ -69,7 +69,6 @@ export async function applyRules(
       entries.push(...suggested);
       totalApplied += suggested.length;
     }
-
     // Auto-create JE mode — sequential (each transaction needs its own JE)
     const autoPostRulesSkippedNoBankGl = (autoCreateRules.length > 0 && !bankGlAccountId)
       ? autoCreateRules.length
@@ -120,8 +119,8 @@ export async function applyRules(
 
     // WP2 row 5: the transfer rules' matched lines, then their pairs, before the sweep's first journal (bankRuleTransferPrelock).
     const transferLocks = bankGlAccountId ? await preLockRuleTransfers(companyId, bankAccountId, bankGlAccountId, autoCreateRules,
-      ruleAccountIsBank, ruleAccountIsControl, onlyBatch) : { matches: new Map<string, Record<string, unknown>[]>(), contended: new Set<string>() };
-    const postedThisRun = new Set<string>(); // #1494 rev 2: this sweep's own posts, kept out of later transfer rules
+      ruleAccountIsBank, ruleAccountIsControl, onlyBatch) : { matches: new Map<string, Record<string, unknown>[]>(), contended: new Set<string>(), busyBill: new Set<string>() };
+    const postedThisRun = new Set<string>(), busyBillLines = new Set<string>(); // #1494 rev 2: this sweep's own posts, kept out of later transfer rules
     let autoPostSkippedOwnBankContra = 0, autoPostSkippedDuplicateTransfer = 0; const merged = new MergedRuleSkips(); // own bank; in ledger; merged supplier (#1882 M1)
 
     for (const rule of (bankGlAccountId ? autoCreateRules : [])) {
@@ -211,6 +210,7 @@ export async function applyRules(
         const cents = Math.round(Math.abs(Number(tx.amount)) * 100);
         if (!Number.isFinite(cents) || cents === 0) continue;
         if (transferTo && transferLocks.contended.has(String(tx.id))) { autoPostSkippedLocked++; continue; } // line or pair held
+        if (allocType === 'supplier' && transferLocks.busyBill.has(String(tx.id))) { if (!busyBillLines.has(String(tx.id))) autoPostSkippedLocked++; busyBillLines.add(String(tx.id)); continue; }
         let outcome;
         try {
           // Savepoint per line: a lock timeout is a REAL 55P03, which aborts
@@ -287,7 +287,7 @@ export async function applyRules(
     const counts = {
       autoPostRulesSkippedNoBankGl, autoPostSkippedClosedPeriod, autoPostSkippedNoPeriod, autoPostSkippedVatLocked,
       autoPostSkippedHeaderAccount, autoPostSkippedControlAccount, autoPostSkippedUnknownVatCode, autoPostSkippedRefundCeiling, autoPostSkippedApprovalRequired, autoPostSkippedRaced,
-      autoPostSkippedLocked, autoPostRulesSkippedForeignContact,
+      autoPostSkippedLocked, autoPostBusyBillLines: busyBillLines.size > 0 ? [...busyBillLines].map(busyBillSkip) : undefined, autoPostRulesSkippedForeignContact,
       autoPostTruncatedRules, autoPostVatDenied, autoPostNonSupply,
       autoPostSkippedOwnBankContra, autoPostSkippedDuplicateTransfer, autoPostSkippedSupplierMerged: merged.count, autoPostSupplierMergedRules: await merged.describe(companyId),
     };

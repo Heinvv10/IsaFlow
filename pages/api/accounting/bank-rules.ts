@@ -10,7 +10,6 @@
  * Finding 4 — make rule effects explicit, default to suggest-only.
  */
 
-import { respondIfLockTimeout } from '@/lib/apiDocumentLock';
 import type { NextApiRequest, NextApiResponse } from 'next';
 import { z } from 'zod';
 import { withErrorHandler } from '@/lib/api-error-handler';
@@ -104,13 +103,7 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
     let skips: Record<string, number> = {};
     // #1656 (round 3): the auto-apply allocates (posts) the lines the rule matches: only a person with Banking Approve gets it; the rule itself is saved either way.
     if (input.bankAccountId && mayApproveBanking) {
-      let result;
-      try {
-        result = await applyRules(companyId, input.bankAccountId, userId, [rule.id]);
-      } catch (err) {
-        if (respondIfLockTimeout(res, err)) return; // a busy bill: 503, and the rule is not saved either
-        throw err;
-      }
+      const result = await applyRules(companyId, input.bankAccountId, userId, [rule.id]);
       applied = result.applied;
       // The run's autoPost* skip counts too, which the create toast reads (applyToast.reportCreated): a rule
       // pointed at a header account skips every line, and `applied: 0` alone would not say why.

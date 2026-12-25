@@ -9,7 +9,7 @@ import { fmtDate } from '@/lib/fmtDate';
 import { findMatchingTxs, getPeriodStatusForDate, MAX_RULE_CANDIDATES, type BatchScope } from './bankRulesMatchingHelpers';
 import { rulePattern } from './bankRulesSuggestionPass';
 import { preLockSweepTransfers } from './transferSweepPrelock';
-import { preLockSupplierPayments } from './supplierPaymentPrelock';
+import { preLockSweepSupplierPayments } from './supplierPaymentPrelock';
 import { parseAutoApplyMode, type AutoApplyMode } from '../shared/autoAllocateStrategy';
 
 export interface RuleTransferPrelock {
@@ -17,12 +17,14 @@ export interface RuleTransferPrelock {
   matches: Map<string, Record<string, unknown>[]>;
   /** Candidate lines whose line or pair another request holds: skipped as locked. */
   contended: Set<string>;
+  /** Supplier lines whose bill another request holds (preLockSweepSupplierPayments): skipped, and named in the result. */
+  busyBill: Set<string>;
 }
 
 /** The SUPPLIER rules' candidate lines and the bills they may settle (supplierPaymentPrelock). */
 async function preLockRuleSupplierPayments(
   companyId: string, bankAccountId: string, rules: readonly Record<string, unknown>[], onlyBatch: BatchScope | null,
-): Promise<void> {
+): Promise<Set<string>> {
   const lines: { id: string; supplierId: string; autoApply?: AutoApplyMode }[] = [];
   for (const rule of rules) {
     if (!rule.supplier_id) continue;
@@ -31,7 +33,7 @@ async function preLockRuleSupplierPayments(
       lines.push({ id: String(tx.id), supplierId: String(rule.supplier_id), autoApply: parseAutoApplyMode(rule.auto_apply) ?? undefined });
     }
   }
-  await preLockSupplierPayments(companyId, lines);
+  return preLockSweepSupplierPayments(companyId, lines);
 }
 
 export async function preLockRuleTransfers(
@@ -56,6 +58,10 @@ export async function preLockRuleTransfers(
     }
   }
   const { contended } = await preLockSweepTransfers(companyId, lines);
-  await preLockRuleSupplierPayments(companyId, bankAccountId, rules, onlyBatch);
-  return { matches, contended };
+  const busyBill = await preLockRuleSupplierPayments(companyId, bankAccountId, rules, onlyBatch);
+  return { matches, contended, busyBill };
 }
+
+export const busyBillSkip = (bankTransactionId: string) => ({
+  bankTransactionId, reason: 'Another request holds a bill this payment would settle; the next run of the rules picks the line up.',
+});

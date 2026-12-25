@@ -313,27 +313,42 @@ describeIfDisposable('supplier payments from bank lines against supplier credit 
     expect(number).toBe('free');
   }, 40_000);
 
-  it.each([
-    ['applying the rules', '../../pages/api/accounting/bank-rules-action', 'apply'],
-    ['saving a rule that runs at once', '../../pages/api/accounting/bank-rules', 'create'],
-  ])('a busy bill while %s answers 503 and leaves nothing behind', async (_n, path, kind) => {
-    const supplier = await seedSupplier(fx, `503 ${kind}`);
-    const busy = await bill(supplier);
-    const pattern = (await asUser(async () => description(await line()))).split(' ')[0]!;
-    const rule = { ruleName: `r ${pattern}`, matchField: 'description', matchType: 'contains', matchPattern: pattern,
-      supplierId: supplier, autoCreateEntry: true, bankAccountId: fx.bankAccountId };
-    if (kind === 'apply') {
+  // A rule run skips only the lines of a supplier with a busy bill: no journal for them, the rest posts, the next run takes them.
+  it('a rule run skips the lines of busy bills after one short wait, names them, and the next run posts them', async () => {
+    const suppliers = [await seedSupplier(fx, 'sweep free'), await seedSupplier(fx, 'sweep busy 1'), await seedSupplier(fx, 'sweep busy 2'), await seedSupplier(fx, 'sweep busy 3')];
+    const bills: string[] = [];
+    const lines: string[] = [];
+    const patterns: string[] = [];
+    for (const supplier of suppliers) {
+      bills.push(await bill(supplier));
+      const tx = await lineInTx();
+      lines.push(tx);
+      const pattern = (await asUser(() => description(tx))).split(' ')[0]!;
+      patterns.push(pattern);
       await asUser(() => sql`INSERT INTO bank_categorisation_rules (company_id, rule_name, match_field, match_type, match_pattern, supplier_id, auto_create_entry, created_by)
-        VALUES (${fx.companyId}::UUID, ${rule.ruleName}, 'description', 'contains', ${pattern}, ${supplier}::UUID, true, ${fx.userId}::UUID)`);
+        VALUES (${fx.companyId}::UUID, ${`rule ${pattern}`}, 'description', 'contains', ${pattern}, ${supplier}::UUID, true, ${fx.userId}::UUID)`);
     }
     const before = await asUser(ledger);
-    const out = await withBillHeld(busy, () => route(path, kind === 'apply' ? { action: 'apply', bankAccountId: fx.bankAccountId } : rule, ledger));
-    expect(out.status, JSON.stringify(out.body)).toBe(503);
-    // Refused before anything was numbered or booked, and the rollback takes the rest.
-    expect((out.seen as Row[])[0]).toMatchObject({ journals: before[0]!.journals, booked: before[0]!.booked });
-    expect(await asUser(ledger)).toEqual(before);
-    await asUser(() => sql`DELETE FROM bank_categorisation_rules WHERE company_id = ${fx.companyId}::UUID AND rule_name = ${rule.ruleName}`);
-  }, 30_000);
+    const holder = await fx.pool.connect();
+    let out: Awaited<ReturnType<typeof applyRules>>;
+    try {
+      await holder.query('BEGIN');
+      await holder.query('SELECT 1 FROM supplier_invoices WHERE id = ANY($1::uuid[]) FOR UPDATE', [bills.slice(1)]);
+      const started = Date.now();
+      out = await asUser(() => applyRules(fx.companyId, fx.bankAccountId, fx.userId));
+      expect(Date.now() - started).toBeLessThan(5000); // one wait for the set, not one per busy bill
+    } finally {
+      await holder.query('ROLLBACK').catch(() => undefined);
+      holder.release();
+    }
+    expect(out).toMatchObject({ applied: 1, autoPostSkippedLocked: 3 });
+    expect(out.autoPostBusyBillLines!.map((l) => l.bankTransactionId).sort()).toEqual(lines.slice(1).sort());
+    expect(out.autoPostBusyBillLines![0]!.reason).toMatch(/next run/);
+    expect(Number((await asUser(ledger))[0]!.journals)).toBe(Number(before[0]!.journals) + 1);
+    const next = await asUser(() => applyRules(fx.companyId, fx.bankAccountId, fx.userId));
+    expect(next).toMatchObject({ applied: 3, autoPostSkippedLocked: 0 });
+    for (const p of patterns) await asUser(() => sql`DELETE FROM bank_categorisation_rules WHERE company_id = ${fx.companyId}::UUID AND rule_name = ${`rule ${p}`}`);
+  }, 40_000);
 
   it('a bulk cancel answers per bill: the busy one as busy, the rest cancelled, no number held while it waits', async () => {
     const [supplier, other] = [await seedSupplier(fx, 'bulk cancel'), await seedSupplier(fx, 'bulk cancel other')];

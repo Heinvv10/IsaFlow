@@ -101,6 +101,8 @@ export interface RuleApplyResult {
    * was posted for these, and a re-run picks them up.
    */
   autoPostSkippedLocked?: number;
+  /** The lines among those skipped because a supplier bill they would settle was busy, and why. */
+  autoPostBusyBillLines?: { bankTransactionId: string; reason: string }[];
   /**
    * Number of RULES whose candidate set hit the 500-row cap, so this run left
    * matching transactions unprocessed. Deliberately a rule count and not a row
