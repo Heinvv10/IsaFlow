@@ -28,6 +28,8 @@ interface Props {
   inputs: RunInputs;
   saves: Record<string, RowSave>;
   resets: Record<string, number>;
+  /** Overtime and travel cells whose save was refused over someone else's change. */
+  conflicts: Record<string, number>;
   commit: (employeeId: string, componentId: string, cents: number) => void;
   commitHours: (employeeId: string, hundredths: number | null) => void;
   commitUnits: (employeeId: string, kind: 'overtime' | 'travel', multiplier: number | null, hundredths: number | null, rateCents: number | null) => void;
@@ -110,7 +112,7 @@ function ComponentPicker({ column, options, value, onChange }: {
 const hasOvertimeOrCommission = (earnings: RunInputComponent[]) =>
   earnings.some((c) => c.sarsSourceCode === '3606' || c.sarsSourceCode === '3607');
 
-export function PayRunReviewGrid({ runId, lines, inputs, saves, resets, commit, commitHours, commitUnits, refuse, forgetRefused, hold, holding, judge, touched, onPayslip, onExplain }: Props) {
+export function PayRunReviewGrid({ runId, lines, inputs, saves, resets, conflicts, commit, commitHours, commitUnits, refuse, forgetRefused, hold, holding, judge, touched, onPayslip, onExplain }: Props) {
   const earnings = inputs.components.filter((c) => c.componentType === 'earning');
   const deductions = inputs.components.filter((c) => c.componentType === 'deduction');
   const [pickedEarning, setEarningId] = useState('');
@@ -192,7 +194,7 @@ export function PayRunReviewGrid({ runId, lines, inputs, saves, resets, commit, 
     return (
       <RunUnitCell key={`${kind}${m ?? ''}`} id={`run-${runId}-${kind}-${row}`} kind={kind} label={label} quantity={held?.quantity ?? null} amount={held?.amount ?? null}
         hourlyRate={hourlyRate} multiplier={multiplier}
-        resetKey={resets[unitsKey(l.employeeId, kind, m)] ?? 0} saving={saves[unitsKey(l.employeeId, kind, m)]?.state === 'saving'}
+        resetKey={resets[unitsKey(l.employeeId, kind, m)] ?? 0} conflict={conflicts[unitsKey(l.employeeId, kind, m)] ?? 0} saving={saves[unitsKey(l.employeeId, kind, m)]?.state === 'saving'}
         kmThisTaxYear={kind === 'travel' ? runUnits.kmToDate.find((k) => k.employeeId === l.employeeId)?.km ?? null : null}
         onCommit={(h, rate) => commitUnits(l.employeeId, kind, m, h, rate)} holdKey={unitsKey(l.employeeId, kind, m)} onHold={hold} onJudge={judge}
         rowIn={(i) => i.units.rows.find((r) => r.employeeId === l.employeeId && r.kind === kind && r.multiplier === m)} />

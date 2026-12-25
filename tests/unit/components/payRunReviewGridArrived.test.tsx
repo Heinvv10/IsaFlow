@@ -3,10 +3,10 @@
  * Discard. The user's own save landing is not such an arrival.
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { fireEvent, cleanup } from '@testing-library/react';
+import { fireEvent, cleanup, act } from '@testing-library/react';
 import { fetchMock, puts, type } from './payroll/payRunGridHarness';
 import {
-  answerAll, button, colleague, enter, flush, held, km, note, open, press, rate, reason, row, sent, stored,
+  answerAll, api, button, colleague, enter, flush, held, km, note, open, press, rate, reason, row, sent, stored, waiting,
 } from './payroll/travelServerHarness';
 
 beforeEach(() => { fetchMock.mockReset(); vi.stubGlobal('fetch', fetchMock); });
@@ -130,3 +130,54 @@ describe('after Save under an arrived figure', () => {
     expect(stored['e-1']).toEqual({ km: 350, rate: 6 });
   });
 });
+
+describe('the server refuses a save because someone else changed the row', () => {
+  /** The page shows 150 km at 6; another session has since stored `theirs`, and 175 km are entered here. */
+  const conflict = async (theirs: { km: number; rate: number }) => {
+    await open({ 'e-1': { km: 150, rate: 6 } });
+    stored['e-1'] = theirs;
+    await enter(km(), '175');
+  };
+
+  it('keeps what was typed beside what is stored now, sends nothing by itself, and Save sends it', async () => {
+    await conflict({ km: 150, rate: 8 });
+    await answerAll();
+    expect(km().value).toBe('175');
+    expect(note()!.textContent).toMatch(/Yours: 175 km at 8\.00 a km\. Stored now: 150 km at 8\.00 a km\./);
+    expect(row().getByText('Someone else changed this row')).toBeTruthy();
+    // The very first press names the unsent figure: the grid does not show what is stored.
+    let first: string | null = null;
+    await act(async () => { first = await api.settled(); });
+    expect(first).toMatch(/A figure in the grid is not saved/);
+    fireEvent.blur(km());
+    await flush();
+    expect(waiting).toHaveLength(0);
+    await press('Save');
+    await answerAll();
+    expect(stored['e-1']).toEqual({ km: 175, rate: 8 });
+    expect(note()).toBeNull();
+    expect(await held()).toBeNull();
+  });
+
+  it('Discard puts the stored figure back', async () => {
+    await conflict({ km: 160, rate: 6 });
+    await answerAll();
+    await press('Discard');
+    expect(km().value).toBe('160');
+    expect(note()).toBeNull();
+    expect(await held()).toBeNull();
+    expect(stored['e-1']).toEqual({ km: 160, rate: 6 });
+  });
+
+  it('an approve pressed while that save was under way does not go through, even where their km are the km typed', async () => {
+    await conflict({ km: 175, rate: 8 });
+    let why!: Promise<string | null>;
+    act(() => { why = api.settled(); });
+    await answerAll();
+    expect(await why).toMatch(/A save failed/);
+    expect(km().value).toBe('175');
+    expect(rate().value).toBe('8.00');
+    expect(note()).toBeNull();
+  });
+});
+

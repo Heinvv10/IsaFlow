@@ -20,10 +20,13 @@ import { hoursAmountCents } from './payrollRunHours';
 import { OVERTIME_MULTIPLIERS, overtimeAmountCents, overtimeHourlyRate } from './payrollRunInputUnits';
 import { PayrollRunInputRefusedError } from './payrollRunInputRefused';
 import { lockCompanyPayrollApprovals, lockPayrollRunHeader, withBoundedLockWait } from './payrollRunLock';
-import { assertRunEditable, CHANGED, CONFLICTING_ROWS, getRunInputs, type RunInputsState } from './payrollRunPeriodInputs';
+import { assertRunEditable, CONFLICTING_ROWS, getRunInputs, type RunInputsState } from './payrollRunPeriodInputs';
 import { writeRunRow } from './payrollRunRowWrite';
 import { travelRateCents } from './payrollTravelRate';
 import { kindOf, monthlyBasicOf, unitComponents, unitRows, type UnitKind } from './payrollRunUnitsRead';
+
+/** The cell keeps what was typed and shows what is stored beside it, so this does not say the stored figure is back. */
+const ROW_CHANGED = 'Someone else changed this row, so your figure was not saved. Check what is stored now, then save yours or discard it.';
 
 const MAX_HOURS = 744;
 const MAX_KM = 99_999.99; // NUMERIC(8,2)
@@ -73,14 +76,14 @@ export async function setRunUnits(companyId: string, runId: string, employeeId: 
   const row = rows[0];
   if (rows.length > 1 || (row && row.on_key !== true)) throw new PayrollRunInputRefusedError(409, CONFLICTING_ROWS);
   if ((row ? hundredths(Number(row.quantity)) : null) !== (entry.expectedQuantity == null ? null : hundredths(entry.expectedQuantity))) {
-    throw new PayrollRunInputRefusedError(409, CHANGED);
+    throw new PayrollRunInputRefusedError(409, ROW_CHANGED);
   }
   // The km can match while someone else has changed the rate.
   const storedRate = row ? travelRateCents(Number(row.quantity), Number(row.amount)) : null;
   // The rate the cell showed (null: none). A caller that does not say (a page opened before this field) is checked on km only.
   const shownRate = entry.expectedRatePerKm;
   if (travel && shownRate !== undefined && storedRate !== (shownRate === null ? null : hundredths(shownRate))) {
-    throw new PayrollRunInputRefusedError(409, CHANGED);
+    throw new PayrollRunInputRefusedError(409, ROW_CHANGED);
   }
   if (quantity === null && !row) return await stateOf(companyId, runId);
   await writeRunRow({

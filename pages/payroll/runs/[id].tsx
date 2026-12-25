@@ -177,7 +177,7 @@ export default function PayrollRunDetailPage() {
                     This run could not be re-read after a failed save. Reload the page to see what is stored.
                   </p>
                 )}
-                <PayRunReviewGrid runId={runId} lines={run.lines} inputs={grid.inputs} saves={grid.saves} resets={grid.resets}
+                <PayRunReviewGrid runId={runId} lines={run.lines} inputs={grid.inputs} saves={grid.saves} resets={grid.resets} conflicts={grid.conflicts}
                   commit={grid.commit} commitHours={grid.commitHours} commitUnits={grid.commitUnits} refuse={grid.refuse} forgetRefused={grid.forgetRefused} hold={grid.hold} holding={grid.holding} judge={grid.judge} touched={grid.touched} onPayslip={openPayslip} onExplain={explain} />
               </>
             ) : (

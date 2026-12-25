@@ -3,7 +3,7 @@
  * on blur or Enter: whole or to two decimals, "7,5" read as 7.5; the server prices it and the echo under the cell is what it
  * stored. ONE RULE: approval opens only when what the boxes show is what is stored. Anything else holds it with a reason on the
  * row (`onHold`). A box shows the stored figure until something is typed in it; typed text stays until it is what is stored or
- * a save fails (both boxes go back). A stored rate the row no longer has (km emptied or 0) stays in the box for the next km.
+ * a save fails (both boxes go back), except when someone else changed the row: that is a figure arriving under typed text. A stored rate the row no longer has (km emptied or 0) stays in the box for the next km.
  * When a stored figure arrives under typed text that is not this cell's own save landing, both are shown and leaving a box
  * sends nothing: Save (or Enter) sends the typed figure, Discard puts the stored one back.
  */
@@ -99,6 +99,8 @@ interface Props {
   hourlyRate?: number | null;
   multiplier?: number;
   resetKey: number;
+  /** Bumped when a save of this cell was refused because someone else changed the row: what was typed stays. */
+  conflict: number;
   /** A save of this cell is running or queued. */
   saving: boolean;
   /** Travel: km recorded this tax year to this month (shown only; tax does not turn on distance). */
@@ -110,7 +112,7 @@ interface Props {
   onHold: (key: string, why: CellHold | null) => void;
 }
 
-export function RunUnitCell({ id, kind, label, quantity, amount, hourlyRate, multiplier, resetKey, saving, kmThisTaxYear, onCommit, holdKey, onHold, rowIn, onJudge }: Props) {
+export function RunUnitCell({ id, kind, label, quantity, amount, hourlyRate, multiplier, resetKey, conflict, saving, kmThisTaxYear, onCommit, holdKey, onHold, rowIn, onJudge }: Props) {
   const travel = kind === 'travel';
   const row = quantity != null && amount != null ? { quantity, amount } : undefined;
   const [draft, setDraft] = useState<Draft>({});
@@ -126,21 +128,25 @@ export function RunUnitCell({ id, kind, label, quantity, amount, hourlyRate, mul
   const stored = quantity == null ? null : Math.round(quantity * 100);
   const storedRate = storedPair(row, travel, [exact, ...mine]).centsPerKm;
   const [lastRate, setLastRate] = useState(storedRate);
-  const [seen, setSeen] = useState({ stored, storedRate, resetKey, saving });
+  const [seen, setSeen] = useState({ stored, storedRate, resetKey, conflict, saving });
   const now: Pair = { km: stored, centsPerKm: storedRate };
   const landed = mine.some((p) => wrote(p, row, travel));
-  if (seen.stored !== stored || seen.storedRate !== storedRate || seen.resetKey !== resetKey || seen.saving !== saving) {
-    setSeen({ stored, storedRate, resetKey, saving });
+  if (seen.stored !== stored || seen.storedRate !== storedRate || seen.resetKey !== resetKey || seen.conflict !== conflict || seen.saving !== saving) {
+    setSeen({ stored, storedRate, resetKey, conflict, saving });
     if (storedRate != null) setLastRate(storedRate);
     if (seen.resetKey !== resetKey) {
       setDraft({});
+      setMine([]);
+      setEntered(true);
+    } else if (seen.conflict !== conflict) {
+      // Nothing was written: the text stays, and the arrival of the other figure under it shows both.
       setMine([]);
       setEntered(true);
     } else if (landed) {
       setBasis(now);
       setExact(now);
     }
-    if (seen.resetKey === resetKey && !saving) {
+    if (seen.resetKey === resetKey && seen.conflict === conflict && !saving) {
       // A box that now holds the stored figure, or what an answered save wrote, goes back to showing what is stored.
       setDraft((d) => {
         const next = { ...d };
