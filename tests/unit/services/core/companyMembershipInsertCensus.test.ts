@@ -10,9 +10,10 @@
  *
  * Scope: src/, pages/ and the top-level code files (middleware.ts and friends), on disk, untracked files included
  * (sourceCensus). Out of scope, named: scripts/ (migrations, seed and provisioning scripts write as the owner, outside
- * any request), SQL functions (create_company_with_owner inserts the first member of the company it has just created
- * in the same statement's transaction, so nothing can race it), and a statement or table name assembled at run time
- * (companyMemberWriteCensus.test.ts refuses the table named as a string).
+ * any request); SQL functions: create_company_with_owner inserts the first member of a company it created a statement
+ * earlier in the same transaction, under an id nobody else knows until commit, so nothing can race that insert, and
+ * routing it through a retry would cost a migration and a definer-registry row for a race that cannot happen; and a
+ * statement or table name assembled at run time (companyMemberWriteCensus.test.ts refuses the table named as a string).
  */
 import { describe, expect, it } from 'vitest';
 import ts from 'typescript';
