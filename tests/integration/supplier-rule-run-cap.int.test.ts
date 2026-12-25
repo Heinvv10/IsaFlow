@@ -89,7 +89,7 @@ describeIfDisposable('a rule run posts at most 100 lines that can pay a supplier
 
   it('does not count a line it cannot post, so such lines never hold the others back', async () => {
     const bill = await supplierRule('CAPSKIP');
-    await lines('CAPSKIP', 1, '2035-06-15', '0000'); // no fiscal period; first in id order
+    await lines('CAPSKIP', 1, '2001-06-15'); // no fiscal period, and the oldest: tried first
     await lines('CAPSKIP', 100);
     expect(await sweep()).toMatchObject({ applied: 100, autoPostSkippedNoPeriod: 1, autoPostLeftForNextRun: 0 });
     expect(await paid(bill)).toBe(1000);
