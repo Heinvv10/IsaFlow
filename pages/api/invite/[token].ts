@@ -17,7 +17,8 @@ import { rollbackFailed } from '@/lib/rollbackFailed';
 import { migrationAdminPool } from '@/lib/auth/migrationAdminPool';
 import { maskInviteEmail } from '@/lib/auth/maskInviteEmail';
 import { adminGetUser } from '@/lib/auth/gotrueAdminUser';
-import { EMAIL_IN_USE_MESSAGE, upsertInviteeProfile, upsertMembershipRetryingRace } from '@/lib/auth/inviteeProfile';
+import { EMAIL_IN_USE_MESSAGE, upsertInviteeProfile } from '@/lib/auth/inviteeProfile';
+import { insertCompanyMembership } from '@/lib/companyMembershipInsert';
 type Row = Record<string, unknown>;
 
 /**
@@ -167,8 +168,8 @@ async function handlePost(req: NextApiRequest, res: NextApiResponse) {
     // test, so `Owner ` too): an admin may invite any address at a lesser role, the
     // owner's own included, and accepting that demoted the company's last owner
     // (PR #691 review round 5). The invitation is still accepted.
-    // A competing insert of the same membership at the same instant is retried, not a 500 (inviteeProfile.ts).
-    await upsertMembershipRetryingRace(client, () => client.query(
+    // A competing insert of the same membership at the same instant is retried, not a 500 (companyMembershipInsert.ts).
+    await insertCompanyMembership(client, () => client.query(
       `INSERT INTO company_users (company_id, user_id, role)
        VALUES ($1::UUID, $2::UUID, $3)
        ON CONFLICT (company_id, user_id) DO UPDATE SET role = EXCLUDED.role

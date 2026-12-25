@@ -22,6 +22,7 @@
  */
 
 import { sql } from '@/lib/neon';
+import { insertCompanyMembership } from '@/lib/companyMembershipInsert';
 import type { ModulePermission } from '@/lib/auth/permissionService';
 import { log } from '@/lib/logger';
 import { ErrorCode } from '@/lib/apiResponse';
@@ -120,7 +121,9 @@ export async function addUserToCompany(userId: string, companyId: string, role: 
   // weakest row lock: it conflicts only with a DELETE or key change of the user, never with an UPDATE of the row.
   const user = await sql`SELECT 1 FROM users WHERE id = ${userId} FOR KEY SHARE`;
   if (user.length === 0) throw new CompanyMembershipError('NOT_FOUND', 'That user does not exist');
-  const rows = await sql<{ id: string }>`
+  // A competing insert of the same link at the same instant is retried, not a 500: the retry sees it and inserts
+  // nothing, the ALREADY_LINKED below, as a moment later (companyMembershipInsert.ts).
+  const rows = await insertCompanyMembership(null, () => sql<{ id: string }>`
     INSERT INTO company_users (user_id, company_id, role, created_at)
     SELECT ${userId}, ${companyId}::uuid, ${role}, NOW()
     WHERE NOT EXISTS (
@@ -129,9 +132,9 @@ export async function addUserToCompany(userId: string, companyId: string, role: 
     )
     ON CONFLICT (user_id, company_id) DO NOTHING
     RETURNING id
-  `.catch((err: unknown) => {
-    // A missing company (company_users_company_id_fkey). The failed statement has
-    // aborted the transaction, so the 404's COMMIT writes nothing.
+  `).catch((err: unknown) => {
+    // A missing company (company_users_company_id_fkey). The failed insert was rolled
+    // back to its savepoint, so the 404's COMMIT writes nothing.
     if (isPgError(err, '23503', 'company_users_company_id_fkey')) {
       throw new CompanyMembershipError('NOT_FOUND', 'That company does not exist');
     }
