@@ -21,7 +21,8 @@ type Kind = 'overtime' | 'travel';
 type Read = { valid: true; value: number | null } | { valid: false; reason: string };
 /** Text typed in a box; a box with none shows the stored figure. */
 interface Draft { km?: string; rate?: string }
-interface Pair { km: number | null; rate: number | null }
+/** Km in hundredths and the cents a km. */
+interface Pair { km: number | null; centsPerKm: number | null }
 const MAX: Record<Kind, number> = { overtime: 744, travel: 99_999.99 };
 const NOUN: Record<Kind, string> = { overtime: 'hours', travel: 'km' };
 
@@ -52,27 +53,27 @@ interface Row { quantity: number; amount: number }
 function wrote(sent: Pair, row: Row | undefined, travel: boolean): boolean {
   if (!row) return sent.km === null;
   if (sent.km !== Math.round(row.quantity * 100)) return false;
-  return !travel || (sent.rate !== null && hoursAmountCents(sent.km / 100, sent.rate / 100) === Math.round(row.amount * 100));
+  return !travel || (sent.centsPerKm !== null && hoursAmountCents(sent.km / 100, sent.centsPerKm / 100) === Math.round(row.amount * 100));
 }
 
 /** What a row stores, as the boxes count it: the rate is the one sent when the row is this cell's own, else amount over km. */
 function storedPair(row: Row | undefined, travel: boolean, sends: ReadonlyArray<Pair | null>): Pair {
   const km = row ? Math.round(row.quantity * 100) : null;
-  if (!travel || !row || !km) return { km, rate: null };
+  if (!travel || !row || !km) return { km, centsPerKm: null };
   const own = [...sends].reverse().find((p) => p != null && wrote(p, row, travel));
-  return { km, rate: own?.rate ?? travelRateCents(row.quantity, row.amount) };
+  return { km, centsPerKm: own?.centsPerKm ?? travelRateCents(row.quantity, row.amount) };
 }
 
 /** The boxes' text: what was typed, else the figure in `from`. */
 function boxes(draft: Draft, from: Pair, kind: Kind) {
   const kmText = draft.km ?? (from.km == null ? '' : String(from.km / 100));
-  const rateText = draft.rate ?? (from.rate == null ? '' : formatCents(from.rate, { symbol: false }));
+  const rateText = draft.rate ?? (from.centsPerKm == null ? '' : formatCents(from.centsPerKm, { symbol: false }));
   return { kmText, rateText, km: parseQuantity(kmText, kind), rate: kind === 'travel' ? parseRate(rateText) : ({ valid: true, value: null } as const) };
 }
 
 type Boxes = ReturnType<typeof boxes>;
 const differs = ({ km, rate }: Boxes, from: Pair, travel: boolean) => !km.valid || !rate.valid || km.value !== from.km
-  || (travel && rate.value !== from.rate && (Boolean(km.value) || rate.value !== null));
+  || (travel && rate.value !== from.centsPerKm && (Boolean(km.value) || rate.value !== null));
 
 /** The one rule: why boxes that are not `from` hold approval, or null. `base`: the rate the rate box shows untouched. */
 function judgeBoxes(shown: Boxes, from: Pair, base: number | null, travel: boolean): CellHold | null {
@@ -123,10 +124,10 @@ export function RunUnitCell({ id, kind, label, quantity, amount, hourlyRate, mul
   // The last send of this cell's own that the stored row answered: its rate is the one the person typed.
   const [exact, setExact] = useState<Pair | null>(null);
   const stored = quantity == null ? null : Math.round(quantity * 100);
-  const storedRate = storedPair(row, travel, [exact, ...mine]).rate;
+  const storedRate = storedPair(row, travel, [exact, ...mine]).centsPerKm;
   const [lastRate, setLastRate] = useState(storedRate);
   const [seen, setSeen] = useState({ stored, storedRate, resetKey, saving });
-  const now: Pair = { km: stored, rate: storedRate };
+  const now: Pair = { km: stored, centsPerKm: storedRate };
   const landed = mine.some((p) => wrote(p, row, travel));
   if (seen.stored !== stored || seen.storedRate !== storedRate || seen.resetKey !== resetKey || seen.saving !== saving) {
     setSeen({ stored, storedRate, resetKey, saving });
@@ -146,26 +147,26 @@ export function RunUnitCell({ id, kind, label, quantity, amount, hourlyRate, mul
         const km = d.km === undefined ? undefined : figure(parseQuantity(d.km, kind));
         const rate = d.rate === undefined ? undefined : figure(parseRate(d.rate));
         if (km !== undefined && (km === stored || (sent && km === sent.km))) delete next.km;
-        if (rate !== undefined && ((storedRate != null && rate === storedRate) || (sent && rate === sent.rate))) delete next.rate;
+        if (rate !== undefined && ((storedRate != null && rate === storedRate) || (sent && rate === sent.centsPerKm))) delete next.rate;
         return next;
       });
-      if (sent && sent.rate != null && storedRate == null) setLastRate(sent.rate);
+      if (sent && sent.centsPerKm != null && storedRate == null) setLastRate(sent.centsPerKm);
       setMine([]);
     }
   }
   const base = storedRate ?? lastRate;
-  const shown = boxes(draft, { km: stored, rate: base }, kind);
+  const shown = boxes(draft, { km: stored, centsPerKm: base }, kind);
   const { kmText, rateText, km, rate } = shown;
   // While a save is under way the boxes are held to what it carried, which is what will be stored, not to the old figure.
-  const found = judgeBoxes(shown, saving && sent ? sent : { km: stored, rate: base }, base, travel);
+  const found = judgeBoxes(shown, saving && sent ? sent : { km: stored, centsPerKm: base }, base, travel);
   const why: CellHold | null = found && !entered ? 'typing' : found;
   // What the hook asks at the moment of approving: against the answer itself, which can be in before this cell has redrawn.
   const ask = useRef<CellJudge>(() => null);
   useLayoutEffect(() => {
     ask.current = (inputs) => {
       const at = storedPair(rowIn(inputs), travel, [exact, ...mine]);
-      const from = { km: at.km, rate: at.rate ?? lastRate };
-      return judgeBoxes(boxes(draft, from, kind), from, from.rate, travel);
+      const from = { km: at.km, centsPerKm: at.centsPerKm ?? lastRate };
+      return judgeBoxes(boxes(draft, from, kind), from, from.centsPerKm, travel);
     };
   });
   useEffect(() => {
@@ -179,7 +180,7 @@ export function RunUnitCell({ id, kind, label, quantity, amount, hourlyRate, mul
   }, [why, holdKey, onHold]);
 
   const typed = draft.km !== undefined || draft.rate !== undefined;
-  const arrived = typed && basis != null && (basis.km !== stored || basis.rate !== storedRate);
+  const arrived = typed && basis != null && (basis.km !== stored || basis.centsPerKm !== storedRate);
   const sendable = km.valid && (km.value == null ? stored != null : !travel || (rate.valid && rate.value !== null));
 
   const type = (box: keyof Draft, text: string) => {
@@ -191,19 +192,19 @@ export function RunUnitCell({ id, kind, label, quantity, amount, hourlyRate, mul
   const enter = (asked: boolean) => {
     setEntered(true);
     if ((arrived && !asked) || !km.valid || (!rate.valid && km.value != null)) return;
-    const to: Pair = saving && sent ? sent : { km: stored, rate: base };
+    const to: Pair = saving && sent ? sent : { km: stored, centsPerKm: base };
     if (!differs(shown, to, travel)) {
       // "7,5" is rewritten as stored. An emptied rate on a row with no km stays emptied.
-      if (!saving) setDraft((d) => (rate.valid && rate.value !== to.rate && travel ? (d.rate === undefined ? {} : { rate: d.rate }) : {}));
+      if (!saving) setDraft((d) => (rate.valid && rate.value !== to.centsPerKm && travel ? (d.rate === undefined ? {} : { rate: d.rate }) : {}));
       return;
     }
     // Km go with their rate; emptied km clear the row, whatever the rate box holds.
     if (travel && km.value != null && (!rate.valid || rate.value === null)) return;
     if (km.value == null && to.km == null) return;
-    const pair: Pair = { km: km.value, rate: rate.valid ? rate.value : null };
+    const pair: Pair = { km: km.value, centsPerKm: rate.valid ? rate.value : null };
     setBasis(now);
     setMine((m) => [...m, pair]);
-    onCommit(pair.km, pair.rate);
+    onCommit(pair.km, pair.centsPerKm);
   };
   const enterKey = (e: React.KeyboardEvent) => { if (e.key === 'Enter') enter(true); };
   const leave = () => enter(false);
