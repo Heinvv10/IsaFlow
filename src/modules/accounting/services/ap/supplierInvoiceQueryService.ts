@@ -90,6 +90,9 @@ const INVOICE_COLUMNS = `
       AND dup.invoice_number = si.invoice_number
       AND dup.id <> si.id
       AND dup.deleted_at IS NULL
+      -- Migration 1074: a cancelled bill that freed its number is no duplicate of its replacement.
+      AND NOT (dup.status IS NOT DISTINCT FROM 'cancelled' AND COALESCE(dup.external_ref, '') = '')
+      AND NOT (si.status IS NOT DISTINCT FROM 'cancelled' AND COALESCE(si.external_ref, '') = '')
   ) AS is_possible_duplicate,
   (
     si.status IN ('approved', 'partially_paid')

@@ -146,6 +146,7 @@ export async function findDuplicate(companyId: string, side: AcceptSide, payload
       SELECT id, invoice_number FROM supplier_invoices
        WHERE company_id = ${companyId}::UUID AND supplier_id = ${side.supplierId}::UUID AND deleted_at IS NULL
          AND invoice_number = ${payload.number}
+         AND NOT (status IS NOT DISTINCT FROM 'cancelled' AND COALESCE(external_ref, '') = '')
        LIMIT 1
     `) as Row[];
     return rows[0] ? { id: String(rows[0].id), number: String(rows[0].invoice_number) } : null;

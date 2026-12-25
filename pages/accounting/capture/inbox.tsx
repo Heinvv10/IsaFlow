@@ -81,11 +81,11 @@ export default function CaptureInboxPage() {
     try {
       const res = await apiFetch(`/api/accounting/capture/${id}/post`, { method: 'POST', body: '{}' });
       await assertOk(res, 'Could not post the document - try again');
-      const json = await res.json() as { data?: { invoice?: { invoiceNumber?: string }; reason?: string } };
+      const json = await res.json() as { data?: { invoice?: { invoiceNumber?: string }; reason?: string; cancelledMatch?: string } };
       const inv = json.data?.invoice?.invoiceNumber ?? '';
       const reason = json.data?.reason;
       const note = inv ? `Invoice ${inv} created` : (reason ? `Routed to review: ${reason}` : 'Posted successfully');
-      showToast(note, true);
+      showToast(json.data?.cancelledMatch ?? note, true);
       setSelected(null);
       void loadEvents();
     } catch (err) { showToast(apiErrorMessage(err, 'Could not post the document - try again'), false); }
