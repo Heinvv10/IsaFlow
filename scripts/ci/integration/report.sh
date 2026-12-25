@@ -111,7 +111,8 @@ bound_from_env() {
 # Every failed shard is named, even one that left nothing behind. For each of
 # its databases: the last CI_INT_FAILURE_LOG_LINES lines (default 400) of its
 # log, each cut to CI_INT_FAILURE_LOG_COLUMNS characters (default 400; a JSON
-# log line can be far longer). A database stays quiet only when its shard
+# log line can be far longer), then the server's error-level lines, masked and
+# capped (error-lines.ts). A database stays quiet only when its shard
 # summary says it passed (exit 0); one with no log, or no summary line, is
 # named as such.
 report_integration_failure_logs() {
@@ -146,6 +147,8 @@ report_integration_failure_logs() {
       else
         echo "(log empty)"
       fi
+      echo "----- [integration] shard $i/$shards, $db: error lines, masked -----"
+      bun scripts/ci/integration/error-lines.ts "$log" | cut_columns "$columns"
     done
   done
   return 0
