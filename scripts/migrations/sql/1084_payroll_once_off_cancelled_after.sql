@@ -2,7 +2,8 @@
 --
 -- WHAT. payroll_employee_components.cancelled_after / cancelled_by / cancelled_at: all NULL, or all filled
 -- (CHECK). A cancelled row is read for dates up to cancelled_after, as before, and for none after. The code reads
--- it through one rule (payrollCancelledOnceOff). Additive: nullable columns without a default, so no row is
+-- it through one rule (payrollCancelledOnceOff). cancelled_by is TEXT like every actor column on the payroll
+-- tables (999w refuses a uuid one). Additive: nullable columns without a default, so no row is
 -- rewritten; the constraint check scans the table once. Safe to re-run.
 --
 -- ROLLBACK. Code from before this migration does not know the columns and would pay a cancelled row again. Before
@@ -20,7 +21,7 @@ SET LOCAL lock_timeout = '5s';
 
 ALTER TABLE payroll_employee_components
   ADD COLUMN IF NOT EXISTS cancelled_after DATE NULL,
-  ADD COLUMN IF NOT EXISTS cancelled_by UUID NULL,
+  ADD COLUMN IF NOT EXISTS cancelled_by TEXT NULL,
   ADD COLUMN IF NOT EXISTS cancelled_at TIMESTAMPTZ NULL;
 
 DO $$

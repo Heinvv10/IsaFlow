@@ -70,7 +70,7 @@ export async function cancelUnclearOnceOff(
     if (!confirmed) throw new UnclearCancelNeedsConfirm(cancelConsequence(formatMoney(Number(row.amount)), dates.length - 1, paid));
     await tx`
       UPDATE payroll_employee_components
-         SET cancelled_after = ${newest.end}::date, cancelled_by = ${actor.userId}::uuid, cancelled_at = clock_timestamp()
+         SET cancelled_after = ${newest.end}::date, cancelled_by = ${actor.userId}::text, cancelled_at = clock_timestamp()
        WHERE id = ${assignmentId}::uuid
     `;
     const window = { from: fmtDate(row.effective_from), to: row.effective_to ? fmtDate(row.effective_to) : null, recurring: false };
