@@ -15,7 +15,7 @@ import { useDateGate } from '@/hooks/useDateGate';
 import { useIdempotencyKey } from '@/hooks/useIdempotencyKey';
 import { KEY_ANSWERS_MS } from '@/lib/idempotency/keyLifetime';
 import { GoodsReceivedNotices } from '@/components/accounting/goods-received/GoodsReceivedNotices';
-import { TOO_OLD, sendFailure, type GoodsReceivedNotice } from '@/components/accounting/goods-received/goodsReceivedNotice';
+import { TOO_OLD, savedNumber, sendFailure, type GoodsReceivedNotice } from '@/components/accounting/goods-received/goodsReceivedNotice';
 
 interface PurchaseOrder {
   id: string;
@@ -56,6 +56,7 @@ export default function NewGRNPage() {
   const dates = useDateGate();
   const idempotency = useIdempotencyKey();
   const firstSentAt = useRef<number | null>(null);
+  const unanswered = useRef(new Set<string>()); // bodies sent whose outcome is not known
 
   useEffect(() => {
     Promise.all(['approved', 'partially_received'].map(async (status) => {
@@ -111,23 +112,29 @@ export default function NewGRNPage() {
     firstSentAt.current ??= Date.now();
     const age = Date.now() - firstSentAt.current;
     if (age < 0 || age >= KEY_ANSWERS_MS) { fail({ unconfirmed: TOO_OLD }); return; } // below 0: the clock was set back
+    const body = JSON.stringify({ purchaseOrderId: selectedPO, receivedDate, notes: [deliveryNote && `Delivery note: ${deliveryNote}`, notes].filter(Boolean).join(' — ') || null, items });
     setSaving(true);
     try {
       const res = await apiFetch('/api/accounting/goods-received', {
         method: 'POST',
         // One key for the form, not one per body: a form changed after a lost answer must not book a second receipt.
         headers: { 'Content-Type': 'application/json', 'Idempotency-Key': idempotency.keyFor('goods-received') },
-        body: JSON.stringify({ purchaseOrderId: selectedPO, receivedDate, notes: [deliveryNote && `Delivery note: ${deliveryNote}`, notes].filter(Boolean).join(' — ') || null, items }),
+        body,
       });
       await assertOk(res, 'Could not create the goods received note - try again');
+      const grn = await savedNumber(res);
       if (res.headers.get('Idempotent-Replayed')) { // the answer to an earlier send: what is on the screen may be another delivery
-        const json = await res.json().catch(() => null) as { data?: { grn_number?: string } } | null;
-        setNotice({ saved: `This form was already saved as ${json?.data?.grn_number ?? 'a goods received note'}, so nothing was added now. Start a new note for anything still to receive.` });
+        setNotice({ saved: `This form was already saved as ${grn}, so nothing was added now. Start a new note for anything still to receive.` });
+        return;
+      }
+      if ([...unanswered.current].some((earlier) => earlier !== body)) { // a first answer: the key was free, so no other version had been booked
+        setNotice({ saved: `This version was saved as ${grn}. What was sent before from this form was not booked. Start a new note if it is still to be received.` });
         return;
       }
       setNotice({ saved: 'The goods received note was saved.' });
       try { await router.push('/accounting/goods-received'); } catch (e) { log.warn('navigation failed', { error: e }, 'goods-received-new'); }
     } catch (err) {
+      if (sendFailure(err).unconfirmed) unanswered.current.add(body);
       fail(sendFailure(err, unconfirmed));
     } finally {
       setSaving(false);

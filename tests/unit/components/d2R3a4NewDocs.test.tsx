@@ -164,7 +164,7 @@ describe('goods-received/new', () => {
   });
 
   it('a successful create redirects to the list', async () => {
-    script(() => ok([PO]), () => ok({ id: 'g1' }));
+    script(() => ok([PO]), () => ok({ id: 'g1', grn_number: 'GRN-00001' }));
     render(<GoodsReceivedNewPage />);
     await pick();
     fireEvent.click(screen.getByRole('button', { name: /Create GRN/ }));

@@ -12,7 +12,7 @@ vi.mock('@/lib/logger', () => ({ log: { error: vi.fn(), warn: vi.fn(), info: vi.
 vi.mock('@/lib/apiFetch', async () => (await import('../helpers/apiJsonOverMock')).mockedApiFetchModule());
 useApiJsonOverMock();
 
-import { ALREADY_SAVED, UNCONFIRMED, button, lostAnswer, openForm, pickAgain, quantity, refusal, server, submit, useGoodsReceivedServer } from '../helpers/goodsReceivedForm';
+import { ALREADY_SAVED, UNCONFIRMED, bookings, button, lostAnswer, openForm, pickAgain, pickOther, quantity, refusal, server, submit, useGoodsReceivedServer } from '../helpers/goodsReceivedForm';
 
 useGoodsReceivedServer();
 beforeEach(() => { push.mockReset().mockResolvedValue(true); reload.mockReset(); });
@@ -110,4 +110,44 @@ describe('the messages of the new goods received note form', () => {
     expect(screen.getByRole('alert').textContent).toBe('Enter at least one received quantity');
     expect(screen.getByRole('alert')).not.toBe(first);
   });
+
+  it.each([['at once', 1], ['after the first was also refused', 2]])(
+    'another version saved while an earlier one was never answered says that one was not booked, and stays: %s', async (_when, failed) => {
+      server.before = (n) => (n === 1 ? lostAnswer() : n <= failed ? refusal(400, 'A valid receipt date is required') : null);
+      await openForm();
+      for (let i = 0; i < failed; i += 1) await submit();
+      await pickOther();
+      await submit();
+      expect(bookings.map((b) => JSON.parse(b.body).purchaseOrderId)).toEqual(['po2']);
+      expect(push).not.toHaveBeenCalled();
+      expect(screen.getByRole('status').textContent).toMatch(/this version was saved as GRN-00012.*sent before.*was not booked.*new note/i);
+      expect(screen.queryAllByRole('alert')).toHaveLength(0);
+    });
+
+  it('the unanswered version sent again and saved for the first time goes to the list, whatever was refused in between', async () => {
+    server.before = (n) => (n === 1 ? lostAnswer() : n === 2 ? refusal(400, 'A valid receipt date is required') : null);
+    await openForm();
+    quantity('5');
+    await submit();
+    quantity('2');
+    await submit();
+    quantity('5');
+    await submit();
+    expect(bookings.map((b) => JSON.parse(b.body).items[0].quantityReceived)).toEqual([5]);
+    expect(push).toHaveBeenCalledWith('/accounting/goods-received');
+  });
+
+  it.each([['a page of something in front of the app', '<html>Sign in</html>', undefined], ['an answer with no note number', '{"success":true,"data":{}}', undefined],
+    ['a repeated answer with no note number', '{"success":true,"data":null}', { 'Idempotent-Replayed': 'true' }]])(
+    'a 200 that is %s is not a saved note: not confirmed, and the form stays', async (_what, body, headers) => {
+      server.before = (n) => (n === 1 ? new Response(body, { status: 200, headers }) : null);
+      await openForm();
+      await submit();
+      expect(screen.getByRole('alert').textContent).toMatch(UNCONFIRMED);
+      expect(screen.getByRole('status').textContent).toBe('');
+      expect(push).not.toHaveBeenCalled();
+      await submit();
+      expect(push).toHaveBeenCalledTimes(1);
+      expect(bookings).toHaveLength(1);
+    });
 });

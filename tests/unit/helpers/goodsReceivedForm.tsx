@@ -36,9 +36,10 @@ export function useGoodsReceivedServer(): void {
     Object.assign(server, { before: () => null, after: () => null, received: 0 });
     vi.mocked(apiFetch).mockReset().mockImplementation(async (url: unknown, init?: unknown) => {
       const u = String(url);
-      if (u.includes('/purchase-orders?status=approved')) return ok([{ id: 'po1', po_number: 'PO-1', supplier_name: 'Acme' }]);
+      if (u.includes('/purchase-orders?status=approved')) return ok([{ id: 'po1', po_number: 'PO-1', supplier_name: 'Acme' }, { id: 'po2', po_number: 'PO-2', supplier_name: 'Beta' }]);
       if (u.includes('/purchase-orders?status=')) return ok([]);
       if (u.includes('/purchase-orders/po1')) return ok({ items: [{ id: 'pi1', description: 'Bolts', quantity: 10, quantity_received: server.received }] });
+      if (u.includes('/purchase-orders/po2')) return ok({ items: [{ id: 'pi2', description: 'Nuts', quantity: 4, quantity_received: 0 }] });
       return answer(init as RequestInit);
     });
   });
@@ -56,6 +57,10 @@ export async function pickAgain() {
   await waitFor(() => expect(screen.queryByText('Bolts')).toBeNull());
   fireEvent.change(screen.getByLabelText(/Purchase order/), { target: { value: 'po1' } });
   await waitFor(() => expect(screen.getByText('Bolts')).toBeTruthy());
+}
+export async function pickOther() {
+  fireEvent.change(screen.getByLabelText(/Purchase order/), { target: { value: 'po2' } });
+  await waitFor(() => expect(screen.getByText('Nuts')).toBeTruthy());
 }
 export const button = () => screen.getByRole('button', { name: /Create GRN|Saving/ }) as HTMLButtonElement;
 export const quantity = (value: string) => fireEvent.change(screen.getByRole('spinbutton'), { target: { value } });

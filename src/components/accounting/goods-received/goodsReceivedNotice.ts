@@ -22,3 +22,11 @@ export function sendFailure(err: unknown, earlier?: string): GoodsReceivedNotice
   // Any other refusal booked nothing, but does not settle an earlier send: that one can still be on its way, not yet at its key.
   return { error: err.message, unconfirmed: earlier };
 }
+
+/** The number of the note a 2xx says is saved. Without one it is not the app's answer (a sign-in page of a network, say), so it throws and the send stays unconfirmed. */
+export async function savedNumber(res: Response): Promise<string> {
+  const json = await res.json() as { data?: { grn_number?: unknown } | null } | null;
+  const grn = json?.data?.grn_number;
+  if (typeof grn !== 'string' || !grn) throw new Error('the answer has no goods received note number');
+  return grn;
+}
