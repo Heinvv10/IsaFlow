@@ -52,6 +52,7 @@ export default function NewGRNPage() {
   const [loadingItems, setLoadingItems] = useState(false);
   const [saving, setSaving] = useState(false);
   const [notice, setNotice] = useState<GoodsReceivedNotice>({});
+  const [failures, setFailures] = useState(0); // presses that did not save
   const dates = useDateGate();
   const idempotency = useIdempotencyKey();
   const firstSentAt = useRef<number | null>(null);
@@ -96,18 +97,20 @@ export default function NewGRNPage() {
 
   const totalItems = Object.values(receivedQtys).reduce((s, q) => s + q, 0);
 
+  const fail = (why: GoodsReceivedNotice) => { setNotice(why); setFailures((n) => n + 1); };
+
   const handleSubmit = async () => {
     const { unconfirmed } = notice;
     setNotice({ unconfirmed });
     if (dates.blocked) return;
-    if (!selectedPO) { setNotice({ unconfirmed, error: 'Please select a purchase order' }); return; }
+    if (!selectedPO) { fail({ unconfirmed, error: 'Please select a purchase order' }); return; }
     const items = poItems
       .filter((item) => (receivedQtys[item.id] ?? 0) > 0)
       .map((item) => ({ poItemId: item.id, quantityReceived: receivedQtys[item.id] ?? 0, quantityRejected: 0 }));
-    if (items.length === 0) { setNotice({ unconfirmed, error: 'Enter at least one received quantity' }); return; }
+    if (items.length === 0) { fail({ unconfirmed, error: 'Enter at least one received quantity' }); return; }
     firstSentAt.current ??= Date.now();
     const age = Date.now() - firstSentAt.current;
-    if (age < 0 || age >= KEY_ANSWERS_MS) { setNotice({ unconfirmed: TOO_OLD }); return; } // below 0: the clock was set back
+    if (age < 0 || age >= KEY_ANSWERS_MS) { fail({ unconfirmed: TOO_OLD }); return; } // below 0: the clock was set back
     setSaving(true);
     try {
       const res = await apiFetch('/api/accounting/goods-received', {
@@ -125,7 +128,7 @@ export default function NewGRNPage() {
       setNotice({ saved: 'The goods received note was saved.' });
       try { await router.push('/accounting/goods-received'); } catch (e) { log.warn('navigation failed', { error: e }, 'goods-received-new'); }
     } catch (err) {
-      setNotice(sendFailure(err, unconfirmed));
+      fail(sendFailure(err, unconfirmed));
     } finally {
       setSaving(false);
     }
@@ -146,7 +149,7 @@ export default function NewGRNPage() {
             {/* Left column */}
             <div className="flex-1 min-w-0 space-y-5">
               {/* A reload, not a link: a link to this same page keeps the form, and its key. */}
-              <GoodsReceivedNotices notice={notice} onNewNote={() => router.reload()} />
+              <GoodsReceivedNotices notice={notice} failures={failures} onNewNote={() => router.reload()} />
 
               {/* Details card */}
               <div className={`${card} p-5`}>
