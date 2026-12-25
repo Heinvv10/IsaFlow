@@ -2,7 +2,7 @@
 import type { NextApiHandler } from 'next';
 import { withInviteToken, type InviteTokenRequest } from '@/lib/auth/withInviteToken';
 import { withErrorHandler } from '@/lib/api-error-handler';
-import { adminUpdateUser, signIn, type GoTrueTokenResponse } from '@/lib/auth/gotrue';
+import { adminUpdateUser, logout, signIn, type GoTrueTokenResponse } from '@/lib/auth/gotrue';
 import { AuthUpstreamUnavailableError, respondToAuthOutage } from '@/lib/auth/authUpstream';
 import { sql } from '@/lib/neon';
 import { chargeRateLimit, refundRateLimit, withRateLimit } from '@/lib/rateLimit';
@@ -201,6 +201,11 @@ const handler: NextApiHandler = async (req, res) => {
     const standing = await requireActiveAccount(tok.user.id, client);
     if (standing) {
       log.warn('invite accept refused: account not in good standing', { inviteId: inv.id, companyId: inv.company_id }, 'auth');
+      // The session signIn just opened was never handed out: end it, so no token of it outlives the refusal. A
+      // failure is logged and the refusal stands (a retry would only open another session).
+      await logout(tok.access_token, 'local').catch((err: unknown) => {
+        log.warn('invite accept: ending the refused session failed', { inviteId: inv.id, error: String(err) }, 'auth');
+      });
       await refund();
       return res.status(403).json({ success: false, error: standing });
     }

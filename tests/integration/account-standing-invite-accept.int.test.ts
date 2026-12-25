@@ -2,7 +2,8 @@
  * An account a platform admin has switched off (users standing: is_active false, a status other than 'active', or
  * suspended_at set; userAccountStatus.ts) gets nothing from an invitation link or the OAuth consent page:
  *   - POST /api/invitations/<t>/accept: 403 ACCOUNT_SUSPENDED after the password, no session cookie, no membership,
- *     and the invitation still pending, so it works once the account is switched on again;
+ *     the GoTrue session its sign-in opened ended (its refresh token refused), and the invitation still pending, so
+ *     it works once the account is switched on again;
  *   - POST /api/invite/<t> (signed in): the same 403 (withUserAuth), pinned here beside it;
  *   - /oauth/authorize: the refusal message, no company names, no consent form;
  *   - GET /api/auth/2fa-status: 403.
@@ -13,8 +14,9 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { NextApiRequest, NextApiResponse } from 'next';
 import {
-  companies, invitationRow, invite, legacyAccept, memberships, newAccept, pool, seedUser, setup, teardown,
+  companies, invitationRow, invite, legacyAccept, memberships, newAccept, pool, seedUser, sessions, setup, teardown,
 } from './admin-delete-user-invitations.helpers';
+import { refresh } from '@/lib/auth/gotrue';
 import { signSession } from './r-032-fake-gotrue.helpers';
 import { SUSPENDED_ACCOUNT_ERROR } from '@/lib/auth/userAccountStatus';
 
@@ -31,6 +33,9 @@ const SWITCHED_OFF = [
 const switchOn = (id: string) =>
   pool.query(`UPDATE users SET is_active = true, status = 'active', suspended_at = NULL WHERE id = $1`, [id]);
 const sessionCookies = (setCookie: string[] | undefined) => (setCookie ?? []).filter((c) => /^sb-/.test(c));
+/** The GoTrue sessions `userId`'s sign-ins opened, and whether each one's refresh token still renews. */
+const renewable = async (userId: string) => Promise.all(sessions.filter((s) => s.userId === userId)
+  .map((s) => refresh(s.refresh).then(() => true, () => false)));
 
 /** /oauth/authorize's getServerSideProps for `userId`'s session, with no OAuth query at all. */
 async function authorizePage(userId: string): Promise<{ props?: { ok: boolean; error?: string; companies?: unknown } }> {
@@ -71,6 +76,7 @@ describe('POST /api/invitations/<token>/accept', () => {
     expect(sessionCookies(refused.setCookie)).toEqual([]);
     expect(await memberships(u.id)).toBe(1);
     expect(await invitationRow(token)).toEqual({ accepted_at: null });
+    expect(await renewable(u.id)).toEqual([false]);
 
     await switchOn(u.id);
     const accepted = await newAccept(token);
@@ -78,6 +84,7 @@ describe('POST /api/invitations/<token>/accept', () => {
     expect(sessionCookies(accepted.setCookie)).not.toEqual([]);
     expect(await memberships(u.id)).toBe(2);
     expect(await invitationRow(token)).toEqual({ accepted_at: expect.any(Date) });
+    expect(await renewable(u.id)).toEqual([false, true]);
   }, 20000);
 
   it('an active account: 200, a session, the membership', async () => {

@@ -56,6 +56,8 @@ const signedIn = new Set<string>();
 const confirmed = new Set<string>();
 /** GoTrue confirms `id`'s address (email_confirmed_at) without a sign-in. */
 export function confirmEmail(id: string): void { confirmed.add(id); }
+/** Sessions the password grant opened, in order: /logout (scope local) revokes one, the refresh grant refuses it then. */
+export const sessions: Array<{ userId: string; access: string; refresh: string; revoked: boolean }> = [];
 /** GoTrue users whose password an accept route set (PUT /admin/users/<id>). */
 export const passwordSets: string[] = [];
 let ipSeq = 0;
@@ -185,14 +187,28 @@ function gotrueStub(input: Parameters<typeof fetch>[0], init?: Parameters<typeof
     passwordSets.push(id);
     return Promise.resolve(json({ id }));
   }
+  if (path === '/token' && url.searchParams.get('grant_type') === 'refresh_token') {
+    const live = sessions.find((s) => s.refresh === body.refresh_token && !s.revoked);
+    return Promise.resolve(live ? json({ access_token: live.access, refresh_token: live.refresh, expires_in: 3600, token_type: 'bearer', user: { id: live.userId } })
+      : json({ error_code: 'refresh_token_not_found', msg: 'Invalid Refresh Token' }, 400));
+  }
   if (path === '/token') {
     const id = accounts.get(String(body.email).trim().toLowerCase());
     if (!id) return Promise.resolve(json({ error: 'invalid_grant' }, 400));
     signedIn.add(id);
+    const session = { userId: id, access: `access-${crypto.randomUUID()}`, refresh: `refresh-${crypto.randomUUID()}`, revoked: false };
+    sessions.push(session);
     return Promise.resolve(json({
-      access_token: 'disposable-access', refresh_token: 'disposable-refresh', expires_in: 3600, token_type: 'bearer',
+      access_token: session.access, refresh_token: session.refresh, expires_in: 3600, token_type: 'bearer',
       user: { id, email: body.email },
     }));
+  }
+  if (path === '/logout') {
+    const bearer = new Headers(init?.headers).get('authorization')?.replace(/^Bearer /, '');
+    const session = sessions.find((s) => s.access === bearer && !s.revoked);
+    if (!session) return Promise.resolve(json({ error_code: 'session_not_found', msg: 'Session not found' }, 403));
+    session.revoked = true;
+    return Promise.resolve(new Response(null, { status: 204 }));
   }
   throw new Error(`delinv: unexpected GoTrue call ${method} ${path}`);
 }
