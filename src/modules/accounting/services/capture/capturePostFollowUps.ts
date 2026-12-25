@@ -20,7 +20,7 @@ import { performThreeWayMatch } from '@/modules/accounting/services/ap/supplierI
 
 export type PublishedDecision =
   | { outcome: 'auto_publish'; reason: string; rule: SupplierRule }
-  | { outcome: 'route_review'; reasons: string[]; rule: SupplierRule | null };
+  | { outcome: 'route_review'; reasons: string[]; rule: SupplierRule | null; cancelledWarning?: string };
 
 export interface CapturePostFollowUpInput {
   companyId: string;
