@@ -160,19 +160,31 @@ describe('the key of the new goods received note form', () => {
       expect(bookings).toHaveLength(1);
     });
 
-  it('"not confirmed" stays through another order and a refusal that never reached the receipt, and goes once a send is answered', async () => {
-    before = (n) => (n === 2 ? refusal(403, 'CSRF token mismatch') : n === 3 ? refusal(400, 'A valid receipt date is required') : null);
-    after = (n) => (n === 1 ? lostAnswer() : null);
+  // A refusal says the key was free when it was judged, not that the lost send will not still arrive.
+  it.each([[400, 'A valid receipt date is required'], [403, 'CSRF token mismatch'], [404, 'Purchase order not found'],
+    [409, 'This request is still being processed'], [503, 'Another request is changing this record']])(
+    '"not confirmed" stays through another order and a %i, and goes once a send is answered', async (status, message) => {
+      before = (n) => (n === 2 ? refusal(status, message) : null);
+      after = (n) => (n === 1 ? lostAnswer() : null);
+      await openForm();
+      await submit();
+      await pickAgain();
+      expect(screen.getByText(UNCONFIRMED)).toBeTruthy();
+      await submit();
+      expect(screen.getByText(status === 503 ? /wait a moment/i : message)).toBeTruthy();
+      expect(screen.getByText(UNCONFIRMED)).toBeTruthy();
+      await pickAgain();
+      expect(screen.queryAllByRole('alert').map((a) => a.textContent)).toEqual([expect.stringMatching(UNCONFIRMED)]);
+      await submit();
+      expect(screen.queryAllByRole('alert')).toHaveLength(0);
+      expect(screen.getByRole('status').textContent).toMatch(ALREADY_SAVED);
+    });
+
+  it('a refusal with no lost answer before it is only that refusal', async () => {
+    before = () => refusal(400, 'A valid receipt date is required');
     await openForm();
     await submit();
-    await pickAgain();
-    expect(screen.getByText(UNCONFIRMED)).toBeTruthy();
-    await submit();
-    expect(screen.getByText('CSRF token mismatch')).toBeTruthy();
-    expect(screen.getByText(UNCONFIRMED)).toBeTruthy();
-    await submit();
-    expect(screen.getByText('A valid receipt date is required')).toBeTruthy();
-    expect(screen.queryByText(UNCONFIRMED)).toBeNull();
+    expect(screen.queryAllByRole('alert').map((a) => a.textContent)).toEqual(['A valid receipt date is required']);
   });
 
   it('a form changed after a lost answer does not book a second receipt, and says to check the list', async () => {
@@ -231,6 +243,18 @@ describe('the key of the new goods received note form', () => {
     expect(button().disabled).toBe(false);
     expect(sent).toHaveLength(2);
     expect(bookings).toHaveLength(1);
+    await pickAgain();
+    expect(screen.getByText(/check the goods received list.*new note/i)).toBeTruthy(); // the earlier send is still unanswered
+  });
+
+  it('sends nothing once the clock was set back: how old the key is cannot be told', async () => {
+    after = () => lostAnswer();
+    await openForm();
+    await submit();
+    vi.spyOn(Date, 'now').mockReturnValue(Date.now() - 60 * 60 * 1000);
+    fireEvent.click(button());
+    expect(await screen.findByText(/clock.*check the goods received list.*new note/i)).toBeTruthy();
+    expect(sent).toHaveLength(1);
   });
 
   it('a saved message does not stand beside the next error', async () => {
@@ -241,6 +265,15 @@ describe('the key of the new goods received note form', () => {
     quantity('0');
     fireEvent.click(button());
     expect(screen.getByRole('alert').textContent).toBe('Enter at least one received quantity');
+    expect(screen.getByRole('status').textContent).toBe('');
+  });
+
+  it('a saved message goes when another order is picked: it is not about that one', async () => {
+    push.mockRejectedValue(new Error('chunk not found'));
+    await openForm();
+    await submit();
+    expect(screen.getByRole('status').textContent).toMatch(/was saved/);
+    fireEvent.change(screen.getByLabelText(/Purchase order/), { target: { value: '' } });
     expect(screen.getByRole('status').textContent).toBe('');
   });
 

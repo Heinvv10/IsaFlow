@@ -7,14 +7,15 @@ import { useRouter } from 'next/router';
 import { AppLayout } from '@/components/layout/AppLayout';
 import Link from 'next/link';
 import { PackageCheck, Loader2, Receipt } from 'lucide-react';
-import { ApiRequestError, apiErrorMessage, apiFetch, assertOk } from '@/lib/apiFetch';
+import { apiErrorMessage, apiFetch, assertOk } from '@/lib/apiFetch';
 import { log } from '@/lib/logger';
 import { localISODate } from '@/lib/dateUtils';
 import { PageHeader, DateField } from '@/components/ui';
 import { useDateGate } from '@/hooks/useDateGate';
 import { useIdempotencyKey } from '@/hooks/useIdempotencyKey';
 import { KEY_ANSWERS_MS } from '@/lib/idempotency/keyLifetime';
-import { GoodsReceivedNotices, type GoodsReceivedNotice } from '@/components/accounting/goods-received/GoodsReceivedNotices';
+import { GoodsReceivedNotices } from '@/components/accounting/goods-received/GoodsReceivedNotices';
+import { TOO_OLD, sendFailure, type GoodsReceivedNotice } from '@/components/accounting/goods-received/goodsReceivedNotice';
 
 interface PurchaseOrder {
   id: string;
@@ -32,19 +33,6 @@ interface POItem {
 
 function remainingQuantity(item: POItem): number {
   return Math.max(0, Math.round(Number(item.quantity) * 100) - Math.round(Number(item.quantity_received || 0) * 100)) / 100;
-}
-
-/**
- * What to say when a send did not save. No answer, or a 5xx, does not say what became of the receipt: a 500 can be a COMMIT of unknown
- * outcome, and a 503 (nothing saved by this send, try again in a moment) can come while an earlier send of the form is still running.
- */
-function sendFailure(err: unknown, unconfirmed?: boolean): GoodsReceivedNotice {
-  if (!(err instanceof ApiRequestError)) return { unconfirmed: true };
-  if (err.status >= 500) return { unconfirmed: true, error: err.status === 503 ? 'The server could not do this right now. Wait a moment before you try again.' : undefined };
-  // 422 is the key's refusal only: this form's receipt is booked, and what is on the screen now differs from it.
-  if (err.status === 422) return { error: 'This form was already saved, so the changed version was not. Check the goods received list, and open a new note for anything still to receive.' };
-  // A 400 or 404 is the receipt refused on its key, which was free: no earlier send was booked. A 401, 403 or 429 comes before the key.
-  return { error: err.message, unconfirmed: unconfirmed && err.status !== 400 && err.status !== 404 };
 }
 
 const inp = 'w-full px-3 py-2 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg text-sm text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-amber-500/30 focus:border-amber-500 transition-colors';
@@ -82,13 +70,13 @@ export default function NewGRNPage() {
   }, []);
 
   useEffect(() => {
+    setNotice((n) => (n.error || n.saved ? { unconfirmed: n.unconfirmed } : n)); // those were about the order before
     if (!selectedPO) {
       setPoItems([]);
       setReceivedQtys({});
       return;
     }
     setLoadingItems(true);
-    setNotice((n) => (n.error ? { ...n, error: undefined } : n));
     apiFetch(`/api/accounting/purchase-orders/${selectedPO}`)
       .then(async (r) => { await assertOk(r, 'Could not load the purchase order - try again'); return r.json(); })
       .then((json) => {
@@ -118,10 +106,8 @@ export default function NewGRNPage() {
       .map((item) => ({ poItemId: item.id, quantityReceived: receivedQtys[item.id] ?? 0, quantityRejected: 0 }));
     if (items.length === 0) { setNotice({ unconfirmed, error: 'Enter at least one received quantity' }); return; }
     firstSentAt.current ??= Date.now();
-    if (Date.now() - firstSentAt.current >= KEY_ANSWERS_MS) { // the server soon forgets the key, and would book it as a new receipt
-      setNotice({ error: 'This form was first sent too long ago to be sent again. Check the goods received list, and if the note is not there, reload this page to open a new note.' });
-      return;
-    }
+    const age = Date.now() - firstSentAt.current;
+    if (age < 0 || age >= KEY_ANSWERS_MS) { setNotice({ unconfirmed: TOO_OLD }); return; } // below 0: the clock was set back
     setSaving(true);
     try {
       const res = await apiFetch('/api/accounting/goods-received', {
