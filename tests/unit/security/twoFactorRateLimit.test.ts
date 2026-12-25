@@ -14,6 +14,11 @@ vi.mock('@/lib/auth/withCsrf', () => ({
   withCsrf: (h: any) => h,
 }));
 vi.mock('@/lib/logger', () => ({ log: { info: vi.fn(), warn: vi.fn(), error: vi.fn() } }));
+// The account-standing gate is tested in tests/unit/api/auth/twoFactorRoutesStandingGate.test.ts; these tokens are not signed.
+vi.mock('@/lib/auth/requireActiveAccount', async (orig) => ({
+  ...(await orig<Record<string, unknown>>()),
+  refuseInactiveTokenAccount: async () => false,
+}));
 vi.mock('@/lib/auth/cookies', () => ({
   parseCookies: vi.fn().mockReturnValue({ sb_access: 'tok' }),
   setAuthCookies: vi.fn(),

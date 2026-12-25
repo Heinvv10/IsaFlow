@@ -44,7 +44,11 @@ vi.mock('@/lib/auth/impersonationGuard', () => ({
   refuseImpersonatedSession: vi.fn(async () => false),
   respondIfImpersonationForbidden: () => false,
 }));
-vi.mock('@/lib/auth/requireActiveAccount', () => ({ requireActiveAccount: vi.fn(async () => null) }));
+vi.mock('@/lib/auth/requireActiveAccount', () => ({
+  requireActiveAccount: vi.fn(async () => null),
+  // The 2fa routes' standing gate: tests/unit/api/auth/twoFactorRoutesStandingGate.test.ts.
+  refuseInactiveTokenAccount: vi.fn(async () => false),
+}));
 vi.mock('@/lib/auth/accountLockout', () => ({
   checkLockout: vi.fn(async () => ({ locked: false })),
   recordFailure: vi.fn(async () => ({ locked: false })),
