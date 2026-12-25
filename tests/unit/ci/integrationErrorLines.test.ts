@@ -206,13 +206,31 @@ describe('further shapes', () => {
     expect(run.status).toBe(1);
   }, 30_000);
 
-  it.each(['eyJ', 'eyJ.', 'cookie:', ')=(', '$1 =', 'pwd=', 'Key (a)=('])('stays fast on a very long run of %s', (piece) => {
+  it.each(['eyJ', 'eyJ.', 'cookie:', ')=(', '$1 =', 'pwd=', 'Key (a)=(', ')=()', 'Failing row contains ('])('stays fast on a very long run of %s', (piece) => {
     const text = piece.repeat(Math.ceil(400_000 / piece.length));
     const start = performance.now();
     mask(text);
     // Linear work takes milliseconds; a quadratic rule takes tens of seconds at this length.
     expect(performance.now() - start).toBeLessThan(3000);
   }, 120_000);
+});
+
+describe('database rows and lines that hold a web token', () => {
+  const both = (text: string) => [report([text]).stdout, errorLines([entry(text), failed(FILE), ' Test Files  1 failed (1)']).join('\n')];
+
+  it.each([
+    ['a token as the first cookie value', `cookie: ${jwt}; theme=afterjwtword`, 'afterjwtword'],
+    ['a token as the first column of a key', `Key (token, code)=(${jwt}, secondcolword) already exists.`, 'secondcolword'],
+    ['a failing row', 'DETAIL:  Failing row contains (12, rowvalueword, null, otherword).', 'rowvalueword'],
+    ['a failing row that starts with a token', `Failing row contains (${jwt}, secondrowword).`, 'secondrowword'],
+    ['a key value with no closing bracket', 'Key (email_address)=(cutoffvalueword, more', 'cutoffvalueword'],
+  ])('masks every value after %s', (_what, text, value) => {
+    for (const out of both(text)) {
+      expect(out).toContain('[masked]');
+      expect(out).not.toContain(value);
+      expect(out).not.toContain(jwt);
+    }
+  });
 });
 
 describe('a failed test\'s excerpt', () => {

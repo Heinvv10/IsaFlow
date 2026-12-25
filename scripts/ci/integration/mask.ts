@@ -34,14 +34,18 @@ const webTokens = (text: string): string => text.replace(/[\w.-]+/g, (run) => {
   return at >= 0 && /\.[\w-]+\./.test(run.slice(at)) ? `${run.slice(0, at)}[masked]` : run;
 });
 
-// Each rule starts where a run starts, or takes the rest of the line: a very long line stays linear.
+// Each rule starts where a run starts, or takes the rest of the line: a very long line stays linear. The rules that take a
+// whole value or line run first, before another rule's "[masked]" can stand where their match starts; masking twice is harmless.
 const RULES: Array<(text: string) => string> = [
-  webTokens,
   // A cookie line holds several values: everything after its name.
-  (t) => t.replace(/(cookies?(?:\\*["'])?\s*[=:]\s*)(?!\[masked\]).+/gi, '$1[masked]'),
-  // What a database says of a row, "Key (column)=(value)", and of a statement's parameters, "$1 = value": the value only.
-  (t) => t.replace(/(\)=\()(?!\[masked\])(?:(?!\)=\().)*\)(?!=\()/g, '$1[masked])'),
-  (t) => t.replace(/(\$\d+\s*=\s*)(?!\[masked)(?:'[^']*(?:''[^']*)*'?|[^\s,'"]+)/g, '$1[masked]'),
+  (t) => t.replace(/(cookies?(?:\\*["'])?\s*[=:]\s*).+/gi, '$1[masked]'),
+  // A database's refusal of a whole row.
+  (t) => t.replace(/(Failing row contains \().*/gi, '$1[masked])'),
+  // What it says of a key, "(column)=(value)": the value only, or the rest of a line cut short.
+  (t) => t.replace(/(\)=\()(?:(?:(?!\)=\().)*\)(?!=\()|.*)/g, '$1[masked])'),
+  // A statement's parameters, "$1 = value".
+  (t) => t.replace(/(\$\d+\s*=\s*)(?:'[^']*(?:''[^']*)*'?|[^\s,'"]+)/g, '$1[masked]'),
+  webTokens,
   // Whatever follows "authorization:", its scheme included.
   (t) => t.replace(new RegExp(`(${named('authorization')}(?:\\\\*["'])?)(?:(?:bearer|basic|token|apikey)\\s+)?${VALUE}`, 'gi'), '$1[masked]'),
   // A bare scheme: only a short lowercase word is prose, and "Basic Salary" is the earning's name.
