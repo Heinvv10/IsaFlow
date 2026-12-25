@@ -32,6 +32,8 @@ export interface Assignment {
   effectiveTo: string | null;
   isRecurring: boolean;
   isTaxable: boolean;
+  /** A cancelled once-off: nothing more is paid of it. */
+  cancelled?: boolean;
 }
 
 interface Props {
@@ -46,10 +48,13 @@ interface Props {
   onNewFrom: (v: string) => void;
   onNewIsRecurring: (v: boolean) => void;
   onAssign: () => void;
-  onEnd: (assignmentId: string) => void;
+  /** `cancel`: a once-off is taken off altogether (refused once a run has paid it); a recurring row is ended today. */
+  onEnd: (assignmentId: string, cancel?: boolean) => void;
   /** Edit an assignment's dates, open or ended (PATCH …/components?aid=). Without it the card offers no Edit dates. */
   onEditDates?: (assignmentId: string, effectiveFrom: string, effectiveTo: string | null) => Promise<void> | void;
   adding: boolean;
+  /** What the last Cancel did. */
+  notice?: string;
 }
 
 const field = 'w-full px-3 py-2 rounded-lg bg-[var(--ff-bg-tertiary)] border border-[var(--ff-border-primary)] text-[var(--ff-text-primary)] text-sm focus:outline-none focus:ring-1 focus:ring-teal-500';
@@ -84,6 +89,7 @@ export function EmployeeComponentsCard({
   onEnd,
   onEditDates,
   adding,
+  notice,
 }: Props) {
   const [editingId, setEditingId] = useState<string | null>(null);
   // A refused date is reported as null: hold Assign until it is fixed rather than post an empty effective date.
@@ -91,6 +97,7 @@ export function EmployeeComponentsCard({
   return (
     <section id="pay-components" className="rounded-lg border border-[var(--ff-border-primary)] bg-[var(--ff-surface-primary)] p-4">
       <h2 className="text-sm font-semibold text-[var(--ff-text-primary)] mb-4">Pay Components</h2>
+      <p role="status" className={notice ? 'mb-3 text-sm text-[var(--ff-text-primary)]' : 'sr-only'}>{notice}</p>
 
       <div className="mb-4 pb-4 border-b border-[var(--ff-border-primary)] space-y-3">
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:flex lg:items-end">
@@ -168,6 +175,7 @@ export function EmployeeComponentsCard({
                   {!a.componentActive && (
                     <span className="ml-2 text-xs text-amber-800 dark:text-amber-300">Inactive, not paid</span>
                   )}
+                  {a.cancelled && <span className="ml-2 text-xs text-amber-800 dark:text-amber-300">Cancelled</span>}
                 </td>
                 <td className="py-2 pr-4 text-[var(--ff-text-secondary)] capitalize">{a.componentType}</td>
                 <td className="py-2 pr-4">
@@ -185,15 +193,18 @@ export function EmployeeComponentsCard({
                 <td className="py-2 pl-6 text-[var(--ff-text-secondary)]">{formatDisplayDate(a.effectiveFrom)}</td>
                 <td className="py-2 pl-4 text-[var(--ff-text-secondary)]">{formatDisplayDate(a.effectiveTo)}</td>
                 <td className="py-2 text-right">
-                  {onEditDates && (
+                  {onEditDates && !a.cancelled && (
                     <button onClick={() => setEditingId(editingId === a.id ? null : a.id)} aria-label={`Edit dates for ${a.componentName}`}
                       title="Edit dates"
                       className="p-1 rounded hover:bg-[var(--ff-bg-tertiary)] text-[var(--ff-text-tertiary)] hover:text-teal-400">
                       <CalendarRange className="h-4 w-4" />
                     </button>
                   )}
-                  {!a.effectiveTo && (
-                    <button onClick={() => onEnd(a.id)} aria-label={`End ${a.componentName}`}
+                  {/* A once-off has an end date from the day it is entered; one ending before it starts is cancelled already. */}
+                  {!a.cancelled && (!a.effectiveTo || (!a.isRecurring && a.effectiveTo >= a.effectiveFrom)) && (
+                    <button onClick={() => onEnd(a.id, !a.isRecurring)}
+                      aria-label={a.isRecurring ? `End ${a.componentName}` : `Cancel once-off ${a.componentName}`}
+                      title={a.isRecurring ? 'End' : 'Cancel once-off'}
                       className="p-1 rounded hover:bg-[var(--ff-bg-tertiary)] text-[var(--ff-text-tertiary)] hover:text-red-400">
                       <X className="h-4 w-4" />
                     </button>

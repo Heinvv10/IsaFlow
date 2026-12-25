@@ -40,6 +40,8 @@ vi.mock('@/modules/accounting/services/payroll/payrollRunDirectiveClaim', () => 
   judgeRunDirectives: vi.fn(async () => null), claimRunSeveranceDirectives: vi.fn(async () => undefined),
   unpaidLeaverDirectiveNotes: vi.fn(async () => []),
 }));
+// The once-off list reads the database; its own tests are payroll-once-off-rules.int.
+vi.mock('@/modules/accounting/services/payroll/payrollOnceOffUnpaid', () => ({ unpaidOnceOffAdvisories: vi.fn(async () => []) }));
 // Every sql call answers this row: the approve path's FOR UPDATE, and the posted journal's
 // head (a live journal with no lines, matching the empty plans below).
 const headerRow = vi.hoisted(() => ({ current: {} as Record<string, unknown> }));

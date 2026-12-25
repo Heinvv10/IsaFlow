@@ -5,6 +5,8 @@ import { fmtDate } from '@/lib/fmtDate';
 import { LEAVER_ROW_HAS_SUCCESSOR_SQL, onceOffSuccessorApportionedSql } from './payrollLeaverSuccessor';
 import type { PayrollComponent, EmployeeComponent, QuantityUnit } from './payrollTypes';
 import { paidOutsidePayrollRefusal } from './retirementFund';
+import { onceOffsHeldFromRun } from './payrollOnceOffHold';
+import { stillReadAt } from './payrollCancelledOnceOff';
 
 type Row = DbRow;
 
@@ -46,18 +48,27 @@ export async function listComponents(companyId: string): Promise<PayrollComponen
  * month pays in full, Hein), unless a live row of the same component follows it the next day that is recurring, or
  * any such row when a package cut the leaver row (superseded_at) or both rows are pre-953 (supersede_inferred: the old
  * neighbour rule; a package apply that later removes that successor records superseded_at on the leaver row). A
- * voided row (ends before it starts) is never read.
+ * voided row (ends before it starts) is never read. On a weekly or fortnightly run (`periodStart`) a once-off is read
+ * when its window overlaps the run's days and no other run holds it (payrollOnceOffOwner, payrollOnceOffHold).
  */
 export async function getEmployeeComponents(
   employeeId: string,
   companyId: string,
   asOf: string,
-  /**
-   * The run's first day (wave 6 FQc): a once-off dated from it to `asOf` is the run's. Absent = the first of `asOf`'s
-   * month, which is a monthly run's first day, so a monthly run reads as it always did. A weekly or fortnightly run
-   * passes its own start, so each run of a month pays only the once-offs dated in its own period, each once.
-   */
+  /** A weekly or fortnightly run's first day (wave 6 FQc). Absent: a monthly run, whose once-offs are read by its month. */
   periodStart?: string,
+): Promise<EmployeeComponent[]> {
+  const read = await componentsBeforeHolds(employeeId, companyId, asOf, periodStart);
+  // A once-off another run holds is that run's (payrollOnceOffHold); a monthly run yields to weekly and fortnightly ones.
+  const onceOffs = read.filter((c) => !c.isRecurring).map((c) => c.assignmentId!);
+  const self = periodStart === undefined ? null : { start: periodStart, end: asOf };
+  const held = await onceOffsHeldFromRun(companyId, employeeId, self, onceOffs, undefined, asOf);
+  return read.filter((c) => !held.has(c.assignmentId!));
+}
+
+/** The same rows by their windows alone, the once-offs other runs hold included: what a run could read. */
+export async function componentsBeforeHolds(
+  employeeId: string, companyId: string, asOf: string, periodStart?: string,
 ): Promise<EmployeeComponent[]> {
   // The run's first day and read date: a replaced once-off is read only when its successor is apportioned in this run (R8).
   const replacedApportioned = onceOffSuccessorApportionedSql(periodStart ?? `${asOf.slice(0, 8)}01`, asOf);
@@ -73,6 +84,7 @@ export async function getEmployeeComponents(
     WHERE pec.employee_id = ${employeeId}::uuid
       AND pe.company_id = ${companyId}::uuid
       AND pec.effective_from <= ${asOf}::date
+      AND ${stillReadAt('pec', asOf)}
       AND (pec.effective_to IS NULL OR pec.effective_to >= pec.effective_from)
       AND (
         pec.effective_to IS NULL OR pec.effective_to >= ${asOf}::date
@@ -91,7 +103,9 @@ export async function getEmployeeComponents(
         )
         OR (
           pec.is_recurring = FALSE
-          AND pec.effective_from >= COALESCE(${periodStart ?? null}::date, date_trunc('month', ${asOf}::date)::date)
+          -- Monthly (no run start): dated in the month. Weekly and fortnightly: the window overlaps the run's days.
+          AND ((${periodStart ?? null}::date IS NULL AND pec.effective_from >= date_trunc('month', ${asOf}::date)::date)
+               OR pec.effective_to >= ${periodStart ?? null}::date)
           -- A once-off a recurring successor replaces is still read when that successor is apportioned (it pays only its share
           -- of the month; review #1901 R6-M2).
           AND (pec.superseded_at IS NULL OR ${sql.unsafe(replacedApportioned)})

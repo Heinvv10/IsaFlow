@@ -49,6 +49,15 @@ describe('PayrollRunWarnings', () => {
     expect(screen.getAllByText(/About Zanele/)).toHaveLength(1); // her own row, not the heading too
   });
 
+  it('a warning about another employee is shown under their name, not the line\'s', () => {
+    render(<PayrollRunWarnings lines={[
+      line('e1', 'Zanele Grid', [{ ...result('ONCE_OFF_NOT_PAID', 'Bonus, R 500.00, dated 24 Mar 2026'), subject: { id: 'e9', name: 'Lindiwe Left' } }]),
+    ]} />);
+    expect(screen.getByText('Lindiwe Left').closest('li')!.textContent).toContain('dated 24 Mar 2026');
+    expect(screen.queryByText('Zanele Grid')).toBeNull();
+    expect(screen.getByText(/Once-off not paid by any run/)).toBeTruthy();
+  });
+
   it('a blocking result: the panel says it blocks approval, and does not count it as a warning', () => {
     render(<PayrollRunWarnings lines={[
       line('e1', 'Zanele Grid', [result('LOAN_DEDUCTION_MISSING', LOAN_A, 'error'), result('MISSING_TAX_NUMBER', 'No tax number', 'error')]),

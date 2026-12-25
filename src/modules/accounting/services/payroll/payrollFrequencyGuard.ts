@@ -28,6 +28,7 @@ import { dateColumnOf, payFrequencyOf, runPeriodOf } from './payrollFrequency';
 import { payrollRunReadDate } from './payrollRunReadDate';
 import { employeeName, frequencyStraddles, straddleReasons } from './payrollFrequencyStraddle';
 import { formatDayRange } from './payrollPayWeek';
+import { stillReadAt } from './payrollCancelledOnceOff';
 
 export class PayFrequencyRefusedError extends Error {
   constructor(
@@ -65,7 +66,7 @@ export async function unsupportedTerms(companyId: string, employeeIds: string[],
       (SELECT array_agg(DISTINCT p.employee_number) FROM people p WHERE EXISTS (
          SELECT 1 FROM payroll_employee_components c
            JOIN payroll_components pc ON pc.id = c.component_id AND pc.company_id = ${companyId}::uuid
-          WHERE c.employee_id = p.id AND c.superseded_at IS NULL
+          WHERE c.employee_id = p.id AND c.superseded_at IS NULL AND ${stillReadAt('c', to)}
             AND c.effective_from <= ${to}::date AND (c.effective_to IS NULL OR c.effective_to >= ${from}::date)
             AND regexp_replace(pc.sars_source_code, '\\s', '', 'g') = '3801')
       ) AS loan_benefit,

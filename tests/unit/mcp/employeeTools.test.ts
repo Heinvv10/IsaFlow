@@ -28,6 +28,12 @@ vi.mock('@/modules/accounting/services/payroll/payrollEmployeeService', () => ({
 vi.mock('@/modules/accounting/services/payroll/payrollEmployeeComponentService', () => ({
   assignComponentToEmployee: vi.fn(),
   endEmployeeComponent: vi.fn(),
+  cancelledOnceOff: vi.fn(async () => null),
+}));
+// The end tool asks this first; null is "not a once-off a run may have paid", so the ordinary End applies.
+vi.mock('@/modules/accounting/services/payroll/payrollOnceOffUnclearCancel', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/modules/accounting/services/payroll/payrollOnceOffUnclearCancel')>()),
+  cancelUnclearOnceOff: vi.fn(async () => null),
 }));
 vi.mock('@/modules/accounting/services/payroll/payrollComponentService', () => ({
   listComponents: vi.fn(),
@@ -43,6 +49,7 @@ import {
   endEmployeeComponent,
 } from '@/modules/accounting/services/payroll/payrollEmployeeComponentService';
 import { listComponents } from '@/modules/accounting/services/payroll/payrollComponentService';
+import { cancelUnclearOnceOff } from '@/modules/accounting/services/payroll/payrollOnceOffUnclearCancel';
 import {
   asDate,
   assignEmployeeComponentTool,
@@ -342,6 +349,20 @@ describe('end_employee_component', () => {
     expect(date).toBe('2025-12-31');
     // The audit trail names the MCP caller (payrollComponentDateEdit).
     expect(actor).toEqual({ userId: ctx().userId, channel: 'mcp' });
+    // Asked first, for this company and caller, without the confirm the caller did not send.
+    expect(cancelUnclearOnceOff).toHaveBeenCalledWith(COMPANY, ASSIGNMENT, false, actor);
+  });
+
+  it('a once-off a run may have paid is cancelled by that call: the ordinary End does not also run', async () => {
+    vi.mocked(cancelUnclearOnceOff).mockResolvedValueOnce({ componentName: 'Bonus', amount: 1500 });
+    const out = parseOk(await endEmployeeComponentTool.handler(
+      { assignment_id: ASSIGNMENT, effective_to: '2025-12-31', confirm_unclear: true, ...KEY }, ctx(),
+    ));
+    expect(out).toEqual({
+      assignment_id: ASSIGNMENT, effective_to: '2025-12-31', ended: true, cancelled: true, component_name: 'Bonus', amount: 1500,
+    });
+    expect(cancelUnclearOnceOff).toHaveBeenCalledWith(COMPANY, ASSIGNMENT, true, { userId: ctx().userId, channel: 'mcp' });
+    expect(endEmployeeComponent).not.toHaveBeenCalled();
   });
 
   it('refuses a malformed id or date before the write', async () => {

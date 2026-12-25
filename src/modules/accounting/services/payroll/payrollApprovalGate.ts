@@ -59,6 +59,7 @@ import { runProRataBlocker } from './payrollRecurringProRata';
 import { recalculateRequiredRefusal, runLinesRefusal } from './payrollRunRecalcGate';
 import { regularDirectiveRefusal } from './payrollRunRegularDirective';
 import { hashOf } from './payrollApprovalHash';
+import { unpaidOnceOffAdvisories } from './payrollOnceOffUnpaid';
 import { earlierUnapprovedRefusal, laterEtiJournalRefusal } from './etiPeriodGuard';
 import {
   buildPayrollJournalPlan,
@@ -196,7 +197,7 @@ export async function judgePayrollApproval(companyId: string, runId: string): Pr
   const plan = {
     ...dated,
     advisories: [
-      ...dated.advisories, ...await unpaidLeaverDirectiveNotes(companyId, runId), ...yearToDate.advisories,
+      ...dated.advisories, ...await unpaidLeaverDirectiveNotes(companyId, runId), ...yearToDate.advisories, ...await unpaidOnceOffAdvisories(companyId, runId),
       ...(replaces && read ? netPayReplacementAdvisories(dated.lines, read.current, replaces) : []),
     ],
   };
