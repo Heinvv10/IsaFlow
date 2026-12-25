@@ -2,7 +2,8 @@
  * Supplier Transaction Ledger API
  * GET /api/accounting/reports-supplier-ledger?supplierId=&dateFrom=&dateTo=
  *
- * Returns all invoices + payments for a single supplier with a running balance.
+ * Returns a single supplier's invoices, credit notes, payments and reversals with a running balance, by the one rule of
+ * ap/supplierLedgerRule. A date range opens with what was owed before it.
  */
 
 import type { NextApiRequest, NextApiResponse } from 'next';
@@ -12,7 +13,10 @@ import { apiResponse } from '@/lib/apiResponse';
 import { withAuth, type CompanyAuthedRequest } from '@/lib/auth';
 import { log } from '@/lib/logger';
 import { fmtDate } from '@/lib/fmtDate';
-import { documentInLedgerAsAtFragment } from '@/modules/accounting/services/shared/softDeleteLedgerPresence';
+import { isRealCalendarDate } from '@/lib/validation';
+import {
+  approvedNotPaidCents, fetchSupplierDocuments, movementColumns, supplierMovements,
+} from '@/modules/accounting/services/ap/supplierLedgerRule';
 
 interface LedgerRow {
   type: string;
@@ -29,22 +33,9 @@ interface LedgerResult {
   supplier_name: string;
   opening_balance: number;
   closing_balance: number;
+  /** Approved payments not yet processed, dated up to dateTo: not taken off the balance. */
+  approved_not_paid: number;
   transactions: LedgerRow[];
-}
-
-type DbRow = {
-  type: string;
-  transaction_id: string;
-  reference: string | null;
-  transaction_date: Date | string;
-  debit: string | number;
-  credit: string | number;
-  status: string;
-};
-
-function toDateStr(d: Date | string): string {
-  const raw = d instanceof Date ? d.toISOString() : String(d);
-  return raw.split('T')[0] ?? raw;
 }
 
 async function handler(req: NextApiRequest, res: NextApiResponse) {
@@ -59,8 +50,18 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
     return apiResponse.badRequest(res, 'supplierId is required');
   }
 
+  // The opening balance is split off by comparing these as text, so only a real YYYY-MM-DD may pass.
+  for (const [name, value] of [['dateFrom', dateFrom], ['dateTo', dateTo]] as const) {
+    if (value !== undefined && value !== '' && (typeof value !== 'string' || !isRealCalendarDate(value))) {
+      return apiResponse.badRequest(res, `${name} must be a real date (YYYY-MM-DD)`);
+    }
+  }
+
   const dateFromVal = typeof dateFrom === 'string' && dateFrom ? dateFrom : null;
   const dateToVal = typeof dateTo === 'string' && dateTo ? dateTo : null;
+  if (dateFromVal !== null && dateToVal !== null && dateFromVal > dateToVal) {
+    return apiResponse.badRequest(res, 'The start date must be on or before the end date.');
+  }
 
   try {
     // Resolve supplier name
@@ -79,90 +80,38 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
 
     const supplierName = (supplierRows[0] as { name: string }).name;
 
-    // Union of invoices + payments
-    const rows = (await sql`
-      SELECT
-        'invoice'                                         AS type,
-        si.id                                             AS transaction_id,
-        si.invoice_number                                 AS reference,
-        si.invoice_date                                   AS transaction_date,
-        si.total_amount                                   AS debit,
-        0                                                 AS credit,
-        si.status
-      FROM supplier_invoices si
-      WHERE si.company_id = ${companyId}
-        AND si.supplier_id = ${supplierId}
-        -- The supplier NAME lookup above already filters deleted_at; the
-        -- invoice leg did not, so a soft-deleted bill stayed in the ledger
-        -- and in its running balance.
-        --
-        -- Dated to the window's upper bound, like every other as-at surface:
-        -- the delete's reversal is dated to the DELETE, so a bill deleted after
-        -- dateTo is still on the AP control account at that date and belongs
-        -- in a running balance drawn to it. dateTo is optional, and an absent
-        -- one means up to now, hence the fallback to today rather than a NULL
-        -- that would make the fragment return NULL and drop every deleted bill
-        -- unconditionally.
-        --
-        -- The DELETED predicate only, deliberately. The payment leg below lists
-        -- whole supplier_payments rows rather than allocations, so anything
-        -- dropped here leaves its payment behind with no matching debit and
-        -- drives the running balance negative. A bill that is out of the ledger
-        -- at dateTo cannot carry a live one — assertInvoiceDeletable refuses
-        -- to delete a bill with any allocation from a non-cancelled payment —
-        -- so this filter is safe; a draft/cancelled status filter would NOT be,
-        -- and excluding draft and cancelled bills from a supplier ledger is a
-        -- contract change to a report outside K-053's scope in any case.
-        -- Round 3 added one; it is reverted here.
-        AND ${documentInLedgerAsAtFragment('si', dateToVal ?? fmtDate(new Date()), companyId)}
-        AND (${dateFromVal}::date IS NULL OR si.invoice_date >= ${dateFromVal}::date)
-        AND (${dateToVal}::date IS NULL OR si.invoice_date <= ${dateToVal}::date)
+    // Everything up to dateTo (today without one); what falls before dateFrom is the opening balance.
+    const asAt = dateToVal ?? fmtDate(new Date());
+    const documents = await fetchSupplierDocuments(companyId, asAt, supplierId);
 
-      UNION ALL
-
-      SELECT
-        'payment'                                         AS type,
-        sp.id                                             AS transaction_id,
-        COALESCE(sp.reference, sp.payment_number)         AS reference,
-        sp.payment_date                                   AS transaction_date,
-        0                                                 AS debit,
-        sp.total_amount                                   AS credit,
-        'paid'                                            AS status
-      FROM supplier_payments sp
-      WHERE sp.company_id = ${companyId}
-        AND sp.supplier_id = ${supplierId}
-        AND sp.status != 'cancelled'
-        AND (${dateFromVal}::date IS NULL OR sp.payment_date >= ${dateFromVal}::date)
-        AND (${dateToVal}::date IS NULL OR sp.payment_date <= ${dateToVal}::date)
-
-      ORDER BY transaction_date ASC, type ASC
-    `) as DbRow[];
-
-    // Compute running balance
-    let balance = 0;
-    const transactions: LedgerRow[] = rows.map((row) => {
-      const debit = Number(row.debit) || 0;
-      const credit = Number(row.credit) || 0;
-      balance = balance + debit - credit;
-      return {
-        type: row.type,
-        transaction_id: row.transaction_id,
-        reference: row.reference,
-        transaction_date: toDateStr(row.transaction_date),
-        debit,
-        credit,
-        status: row.status,
-        running_balance: balance,
-      };
-    });
-
-    const openingBalance = 0;
-    const closingBalance = balance;
+    // In cents, so a long ledger does not drift.
+    let cents = 0;
+    let openingCents = 0;
+    const transactions: LedgerRow[] = [];
+    for (const m of supplierMovements(documents)) {
+      cents += m.cents;
+      if (dateFromVal !== null && m.date < dateFromVal) {
+        openingCents = cents;
+        continue;
+      }
+      const { up, down } = movementColumns(m);
+      transactions.push({
+        type: m.reversal ? 'reversal' : m.document.kind,
+        transaction_id: m.document.id,
+        reference: m.document.reference,
+        transaction_date: m.date,
+        debit: up,
+        credit: down,
+        status: m.document.kind === 'payment' ? 'paid' : m.document.status,
+        running_balance: cents / 100,
+      });
+    }
 
     const result: LedgerResult = {
       supplier_name: supplierName,
-      opening_balance: openingBalance,
-      closing_balance: closingBalance,
+      opening_balance: openingCents / 100,
+      closing_balance: cents / 100,
+      approved_not_paid: approvedNotPaidCents(documents) / 100,
       transactions,
     };
 

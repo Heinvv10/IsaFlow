@@ -355,8 +355,8 @@ describeIfDb('K-053 every AR/AP figure surface ties to the GL at the same as-at 
     const after = await callRoute<Body>(supplierStatementDetailRoute, {
       supplier_id: supplier, as_at_date: TODAY,
     });
-    // The reversed delete has gone; the legacy one the GL still carries has not.
-    expect(after.transactions.map((t) => t.reference)).toEqual([TAG + '-AP-LEGACY']);
+    // The reversed delete shows with its reversal; the legacy one the GL still carries has not moved.
+    expect(after.transactions.map((t) => t.reference).sort()).toEqual([TAG + '-AP', TAG + '-AP', TAG + '-AP-LEGACY']);
     expect(after.summary.totalInvoiced).toBeCloseTo(LEG_GROSS, 2);
     expect(after.summary.balance).toBeCloseTo(-(await controlBalance(payable, TODAY)), 2);
   });

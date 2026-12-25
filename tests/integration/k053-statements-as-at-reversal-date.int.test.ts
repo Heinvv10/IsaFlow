@@ -230,6 +230,8 @@ describeIfDb('K-053 the as-at statement surfaces are dated to the reversal', () 
     await sql`
       INSERT INTO payment_allocations (payment_id, invoice_id, amount_allocated)
       VALUES (${payment}::UUID, ${creditBill}::UUID, ${ON_ACCOUNT})`;
+    // As processing a payment does: the bill records what was paid on it.
+    await sql`UPDATE supplier_invoices SET amount_paid = ${ON_ACCOUNT} WHERE id = ${creditBill}::UUID AND company_id = ${COMPANY}::UUID`;
   }, 120000);
 
   afterAll(async () => {
@@ -303,7 +305,8 @@ describeIfDb('K-053 the as-at statement surfaces are dated to the reversal', () 
     expect(await controlBalance(payable, AS_AT_BEFORE)).toBeCloseTo(-2 * GROSS, 2);
 
     const after = await fetchSupplierStatementData(COMPANY, supplier, TODAY);
-    expect(after!.transactions).toHaveLength(0);
+    // The bill and its reversal both show; together they come to nothing.
+    expect(after!.transactions.map((t) => t.type)).toEqual(['invoice', 'reversal']);
     expect(after!.summary.totalInvoiced).toBeCloseTo(0, 2);
     expect(await controlBalance(payable, TODAY)).toBeCloseTo(0, 2);
   });
@@ -328,9 +331,9 @@ describeIfDb('K-053 the as-at statement surfaces are dated to the reversal', () 
     // sitting on account and once as R400 off the net balance.
     const before = (await getSupplierStatementBalances(COMPANY, AS_AT_BEFORE))
       .find((r) => r.entityId === creditSupplier);
-    expect(before?.total).toBeCloseTo(GROSS, 2);
+    expect(before?.total).toBeCloseTo(GROSS - ON_ACCOUNT, 2);
     expect(before?.onAccount ?? 0).toBeCloseTo(0, 2);
-    expect(before?.netBalance).toBeCloseTo(GROSS, 2);
+    expect(before?.netBalance).toBeCloseTo(GROSS - ON_ACCOUNT, 2);
 
     // As at today the bill IS out of the ledger on both sides, so the payment
     // really is unallocated funds.
@@ -430,7 +433,7 @@ describeIfDb('K-053 the as-at statement surfaces are dated to the reversal', () 
     expect(before.closing_balance).toBeCloseTo(GROSS, 2);
 
     const after = await supplierLedger(TODAY);
-    expect(after.transactions).toHaveLength(0);
+    expect(after.transactions.map((t) => (t as { type?: string }).type)).toEqual(['invoice', 'reversal']);
     expect(after.closing_balance).toBeCloseTo(0, 2);
 
     // dateTo is optional. An absent one means "up to now", NOT a NULL that
@@ -438,7 +441,7 @@ describeIfDb('K-053 the as-at statement surfaces are dated to the reversal', () 
     // which happens to look the same here, so assert the shape that separates
     // them: an unbounded run answers exactly as a run bounded by today.
     const unbounded = await supplierLedger();
-    expect(unbounded.transactions).toHaveLength(0);
+    expect(unbounded.transactions).toHaveLength(after.transactions.length);
     expect(unbounded.closing_balance).toBeCloseTo(after.closing_balance, 2);
   });
 });

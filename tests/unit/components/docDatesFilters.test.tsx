@@ -45,6 +45,17 @@ describe('reports/supplier-ledger', () => {
     return screen.getByRole('button', { name: /run report/i }) as HTMLButtonElement;
   };
 
+  it('shows the sentence the report answers when From is after To', async () => {
+    const run = setUp();
+    vi.mocked(apiFetch).mockImplementation(async (url: unknown) => (String(url).includes('reports-supplier-ledger')
+      ? new Response(JSON.stringify({ success: false, error: { code: 'BAD_REQUEST', message: 'The start date must be on or before the end date.' } }), { status: 400 })
+      : ok([])));
+    typeDate(box('From'), '6 Oct 2031');
+    typeDate(box('To'), '5 Oct 2031');
+    fireEvent.click(run);
+    expect(await screen.findByText('The start date must be on or before the end date.')).toBeTruthy();
+  });
+
   it.each(['From', 'To'])('blocks Run Report with a message while %s is refused, and runs once it is fixed', async (label) => {
     const run = setUp();
     typeDate(box(label), '5 Oct 2031');

@@ -1,6 +1,6 @@
 /**
  * Supplier Transaction Ledger Page
- * Shows all invoices + payments for a selected supplier with running balance.
+ * Shows invoices, credit notes and payments for a selected supplier with running balance.
  */
 
 import { useState, useCallback } from 'react';
@@ -119,7 +119,7 @@ export default function SupplierLedgerPage() {
             </div>
             <button
               onClick={() => ledger && exportCsv(ledger, ranOn.dateFrom, ranOn.dateTo)}
-              disabled={!ledger || ledger.transactions.length === 0 || dates.blocked}
+              disabled={!ledger || dates.blocked}
               className="inline-flex items-center gap-2 px-4 py-2 bg-brand-600 text-white rounded-lg hover:bg-brand-700 text-sm font-medium disabled:opacity-50 max-lg:min-h-11"
             >
               <Download className="h-4 w-4" /> Export CSV

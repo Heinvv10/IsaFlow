@@ -40,6 +40,7 @@ import type { AgingBucket } from '../../types/ap.types';
 import type { CreditNoteSide } from './creditNoteFifo';
 import { EPS, round2 } from './autoAllocateStrategy';
 import { getUnappliedDocuments, type UnappliedDocument } from './unappliedDocuments';
+import { onAccountExpr } from '../ap/supplierLedgerRule';
 
 export type AgedSide = 'ar' | 'ap';
 
@@ -166,26 +167,29 @@ export interface UnappliedCreditNotesSummary {
 const SAMPLE_LIMIT = 10;
 
 /**
- * On-account credit: the face value a live note has NOT consumed, as at a date.
+ * On-account credit: the face value a note has NOT consumed, as at a date. The same notes the aged report's rows deduct
+ * (shared/unappliedDocuments), so the footer and the rows cannot disagree.
  *
- * 'applied' is excluded deliberately, and it is not the same statement as
- * "applied_amount equals total_amount". A note capped against a settled invoice
- * before migration 677 sits at 'applied' with a remainder that CANNOT be
- * applied again — it is stranded, not available — and the statement services
- * credit exactly `applied_amount` for it. Counting that remainder here would
- * put the aged report and the statement on different numbers.
+ * On the customer side 'applied' is excluded deliberately, and it is not the same statement as "applied_amount equals
+ * total_amount": a note capped against a settled invoice before migration 677 sits at 'applied' with a remainder that
+ * CANNOT be applied again, and the customer statement credits exactly `applied_amount` for it. A supplier note's journal
+ * takes all of it off the creditors account, so there the rest counts, and one cancelled since counts where its journal
+ * still stood.
  */
 export async function getUnappliedCreditNotes(
   companyId: string,
   side: CreditNoteSide,
   asAt: string,
 ): Promise<UnappliedCreditNotesSummary> {
+  // Built once per query: a supplier note counts where it is on the account as at the date, by the statement's own rule.
+  const counted = () => (side === 'supplier'
+    ? onAccountExpr('cn', companyId, asAt) : sql.unsafe("cn.status IN ('approved', 'partially_applied')"));
   const totals = (await sql`
     SELECT COUNT(*)::INT AS count, COALESCE(SUM(cn.total_amount - cn.applied_amount), 0) AS amount
     FROM credit_notes cn
     WHERE cn.company_id = ${companyId}::UUID
       AND cn.type = ${side}
-      AND cn.status IN ('approved', 'partially_applied')
+      AND ${counted()}
       AND cn.credit_date <= ${asAt}::DATE
       AND (cn.total_amount - cn.applied_amount) > ${EPS}
   `) as DbRow[];
@@ -197,7 +201,7 @@ export async function getUnappliedCreditNotes(
     FROM credit_notes cn
     WHERE cn.company_id = ${companyId}::UUID
       AND cn.type = ${side}
-      AND cn.status IN ('approved', 'partially_applied')
+      AND ${counted()}
       AND cn.credit_date <= ${asAt}::DATE
       AND (cn.total_amount - cn.applied_amount) > ${EPS}
     ORDER BY cn.credit_date ASC, cn.id ASC

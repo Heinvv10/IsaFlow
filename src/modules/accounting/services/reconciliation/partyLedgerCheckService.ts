@@ -24,6 +24,7 @@ import { sql } from '@/lib/neon';
 import { fmtDate } from '@/lib/fmtDate';
 import { fetchARAgingInvoices } from '../ar/arAgingInvoices';
 import { fetchAPAgingInvoices } from '../ap/apAgingInvoices';
+import { LIVE_NOTE, PROCESSED } from '../ap/supplierLedgerRule';
 import { getControlAccountBalances } from '../gl/controlAccountService';
 import { getLedgerPostedThroughOrNull } from '../reports/postedThroughService';
 import { buildDocument, type DocumentInput } from './partyLedgerClassify';
@@ -110,6 +111,8 @@ export async function partyLedgerCheck(
     const own = (id: string) => shared.get(id)!;
 
     const base = { asAt: asAtDate, glAvailable };
+    // Supplier documents only: a customer statement still counts them by status, so theirs shows as a difference.
+    const active = (statuses: readonly string[], status: string | null) => side === 'ap' && statuses.includes(status ?? '');
     const inputs: DocumentInput[] = [];
     for (const r of invoices) {
       inputs.push({
@@ -117,7 +120,7 @@ export async function partyLedgerCheck(
         total: r.total, journal: own(r.id).journal, attribution: own(r.id).attribution, sharedWith: own(r.id).sharedWith,
         ...statementFields(view, r.id, 'not_in_statement'),
         settled: r.effectivePaid, outstanding: agedById.get(r.id) ?? 0,
-        allocated: r.allocated, unapplied: null, checkTrail: r.inPopulation,
+        allocated: r.allocated, unapplied: null, checkTrail: r.inPopulation, active: side === 'ap' && r.inPopulation,
       });
     }
     const settlement = (kind: PartyDocKind, r: RawSettlement, noStatement: string): DocumentInput => {
@@ -132,6 +135,7 @@ export async function partyLedgerCheck(
         allocated: kind === 'write_off' ? null : r.allocated,
         trailAllocated: kind === 'credit_note' ? r.trailAllocated : undefined,
         unapplied, checkTrail: kind === 'credit_note',
+        active: active(kind === 'payment' ? PROCESSED : kind === 'credit_note' ? LIVE_NOTE : [], r.status),
       };
     };
     for (const r of notes) inputs.push(settlement('credit_note', r, 'not_in_statement'));
