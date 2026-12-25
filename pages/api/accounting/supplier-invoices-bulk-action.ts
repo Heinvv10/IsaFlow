@@ -20,6 +20,7 @@
  * per-id failure reporting.
  */
 
+import { BILL_BUSY, holdBillsOneByOne } from '@/modules/accounting/services/bank/supplierPaymentPrelock';
 import { z } from 'zod';
 import type { NextApiResponse } from 'next';
 import { withErrorHandler } from '@/lib/api-error-handler';
@@ -163,7 +164,15 @@ async function handler(req: AuthenticatedNextApiRequest, res: NextApiResponse) {
   // POs closed by billing after the batch's start are not in the up-front set (docs/design/mcp-po-bill-links.md).
   const heldPos = action === 'cancel' ? await lockPosClosedByBilling(companyId, ordered) : undefined;
 
+  // Every bill a cancel can get, before the first one numbers its journal (supplierPaymentPrelock).
+  const busy = action === 'cancel' ? await holdBillsOneByOne(companyId, ordered) : new Set<string>();
+
   for (const invoiceId of ordered) {
+    if (busy.has(invoiceId)) {
+      held += 1;
+      results.push({ invoiceId, invoiceNumber: numberOf.get(invoiceId) ?? null, ok: false, error: BILL_BUSY });
+      continue;
+    }
     try {
       // A person's bulk APPROVE opts in to the s16(3) late claim. Post to GL does
       // not: its bill was already approved, so already in the filed figures.

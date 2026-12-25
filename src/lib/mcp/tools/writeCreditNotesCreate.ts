@@ -8,6 +8,7 @@
  * `writeCreditNotes` re-exports this tool, so the registry and every test keep
  * one import surface.
  */
+import { NEEDS_BILL_OR_ACCOUNT, billCreditRefusal, settledNoteVat } from '@/modules/accounting/services/ap/supplierCreditNoteRules';
 import type { McpTool } from '../types';
 import { createCreditNote } from '@/modules/accounting/services/ar/creditNoteService';
 import { creditNoteVatAndTotal, storedCreditNoteRate, typedCreditNoteVat } from '@/modules/accounting/services/ar/creditNoteTypedVat';
@@ -30,7 +31,7 @@ export const createCreditNoteTool: McpTool = {
     'Create a DRAFT credit note. Posts nothing to the ledger — use approve_credit_note (needs write:post) to post it. ' +
     'type "customer" credits a customer and needs client_id (from list_customers); type "supplier" credits a supplier bill and needs supplier_id (from list_suppliers). ' +
     'subtotal is NET of VAT and must be positive — tax_rate (default: the linked invoice\'s or bill\'s rate, else the standard rate on credit_date) is applied on top, and total = subtotal + VAT. ' +
-    'Optionally link the note to the invoice it corrects with customer_invoice_id / supplier_invoice_id; a LINKED note is AUTO-APPLIED at approve, reducing that invoice\'s outstanding balance by up to its outstanding amount. Leave the link out to raise standalone credit. ' +
+    'Optionally link the note to the invoice it corrects with customer_invoice_id / supplier_invoice_id; a LINKED note is AUTO-APPLIED at approve, reducing that invoice\'s outstanding balance by up to its outstanding amount. Leave the link out to raise standalone credit. A supplier note needs supplier_invoice_id or gl_account_id (both refused if absent); a bill that is reverse-charge, in a foreign currency or without a posted journal is refused; a supplier note that names a bill is applied to that bill only, and the rest stays on the supplier\'s account. All notes naming a bill together never exceed its total: record what the supplier credits beyond that as a note without a bill. ' +
     'An identical open draft (same counterparty, linked invoice, date and amount) is REFUSED and its id returned — retrying with a new idempotency_key will not create a second one. ' +
     'When it is genuinely a SECOND credit (two returns on one day for one amount), call again with duplicate_of set to the id the refusal named. ' +
     'A customer note linked to an invoice with a VAT type per line must carry that invoice\'s remaining VAT in proportion to the net it credits (not the rate on its subtotal): leave tax_rate and tax_amount out and it defaults to that figure; a tax_rate that misses it is refused, naming it, and approve_credit_note refuses any other tax_amount. ' +
@@ -45,11 +46,11 @@ export const createCreditNoteTool: McpTool = {
       client_id: { type: 'string', description: 'Customer UUID — required when type is "customer"' },
       supplier_id: { type: 'string', description: 'Supplier UUID — required when type is "supplier"' },
       customer_invoice_id: { type: 'string', description: 'Invoice this note credits; auto-applied at approve' },
-      supplier_invoice_id: { type: 'string', description: 'Supplier invoice this note credits; auto-applied at approve' },
+      supplier_invoice_id: { type: 'string', description: 'Supplier invoice this note credits; auto-applied at approve. A bill taken on as an opening balance also needs gl_account_id and tax_amount or tax_rate (the VAT on the supplier\'s credit note; 0 if it was never claimed)' },
       gl_account_id: {
         type: 'string',
-        description: 'Supplier notes only: the GL account credited when the note is not linked to a bill, or for what the '
-          + 'expense lines of the linked bill can no longer take (a linked note reverses the accounts and CC1/CC2/BU of that bill first). '
+        description: 'Supplier notes only: the GL account credited when the note is not linked to a bill, or for a part of a linked note '
+          + 'that the bill\'s own expense lines cannot take (a linked note reverses the accounts and CC1/CC2/BU of that bill first). '
           + 'Omitted: the default expense account.',
       },
       credit_date: { type: 'string', format: 'date', description: 'YYYY-MM-DD' },
@@ -180,12 +181,14 @@ export const createCreditNoteTool: McpTool = {
     // mirror_bill, an unlinked or supplier note), so a linked customer note with no figure or rate compares no total.
     const typedCandidate = type === 'customer' && !mirrored && !!customerInvoiceId && taxAmountArg === undefined;
     // Before the duplicate-draft check: re-sending the same source note returns it, rather than a refusal.
+    // A supplier note on a bill may store a cent less or more VAT than its rate gives (the bill's last cents).
+    const onBill = type === 'supplier' && !!supplierInvoiceId && !mirrored;
     const replay = await createReplayOrLock(ctx, 'credit_note', xref, {
       creditNoteType: type as (typeof TYPES)[number],
       expect: {
         date: creditDate,
         subtotal,
-        totalAmount: typedCandidate && taxRate === undefined ? null : await totalOf(mirrored?.taxAmount ?? taxAmountArg),
+        totalAmount: (typedCandidate && taxRate === undefined) || onBill ? null : await totalOf(mirrored?.taxAmount ?? taxAmountArg),
         // The same note only for the same party and linked document (round 9): a reused reference is refused.
         identity: type === 'customer'
           ? { client_id: clientId ?? null, customer_invoice_id: customerInvoiceId ?? null }
@@ -193,6 +196,13 @@ export const createCreditNoteTool: McpTool = {
       },
     });
     if (replay) return replay;
+    // After the replay: a note raised before the rule, sent again, is returned rather than refused.
+    if (type === 'supplier') {
+      if (!supplierInvoiceId && !glAccountId) return toolError(NEEDS_BILL_OR_ACCOUNT);
+      const billRefusal = supplierInvoiceId ? await billCreditRefusal(ctx.companyId, supplierInvoiceId, { glAccountId: glAccountId ?? null,
+        vatGiven: taxRate !== undefined || taxAmountArg !== undefined, mirror: mirrorArgs.mirror }) : null;
+      if (billRefusal) return toolError(billRefusal);
+    }
     // The required VAT against a typed invoice (reads only); a tax_rate missing it is refused here, a registered refusal, pre-write.
     const typed = typedCandidate ? await typedCreditNoteVat(ctx.companyId, { type: 'customer', customerInvoiceId, subtotal, taxRate }) : null;
     const figure = typed?.taxAmount ?? taxAmountArg;
@@ -200,15 +210,18 @@ export const createCreditNoteTool: McpTool = {
     const totalProblem = creditNoteTotalProblem(total);
     if (totalProblem) return toolError(totalProblem);
 
-    const duplicate = await findOpenDuplicateDraft(
+    const sameDraft = (amount: number) => findOpenDuplicateDraft(
       ctx.companyId,
-      {
-        type: type as (typeof TYPES)[number],
-        clientId, supplierId, customerInvoiceId, supplierInvoiceId,
-        creditDate,
-      },
-      total,
+      { type: type as (typeof TYPES)[number], clientId, supplierId, customerInvoiceId, supplierInvoiceId, creditDate },
+      amount,
     );
+    let duplicate = await sameDraft(total);
+    if (!duplicate && onBill) {
+      const { vat } = await settledNoteVat(ctx.companyId, supplierInvoiceId!,
+        { net: subtotal, vat: Math.round((total - subtotal) * 100) / 100, creditDate }, null, 1);
+      const settled = Math.round((subtotal + vat) * 100) / 100;
+      if (settled !== total) duplicate = await sameDraft(settled);
+    }
     if (duplicateOf && !duplicate) {
       // The named draft is no longer an open draft — most likely approved or
       // cancelled since the refusal. The dedupe only sees drafts, so a note

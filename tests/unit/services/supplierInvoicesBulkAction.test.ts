@@ -23,6 +23,8 @@ vi.mock('@/lib/logger', () => ({
   log: { info: vi.fn(), error: vi.fn(), warn: vi.fn(), debug: vi.fn() },
 }));
 
+// The up-front bill locks need a real transaction: tests/integration/supplier-credit-note-bank-pairs.
+vi.mock('@/modules/accounting/services/bank/supplierPaymentPrelock', () => ({ BILL_BUSY: 'busy', holdBillsOneByOne: vi.fn(async () => new Set<string>()) }));
 vi.mock('@/lib/auth', () => ({
   withAuth: (fn: unknown) => fn,
   withWriteAccess: (fn: unknown) => fn,

@@ -83,6 +83,13 @@ vi.mock('@/modules/accounting/services/ar/customerInvoiceLock', () => ({
 }));
 vi.mock('@/modules/accounting/services/ap/supplierInvoiceLock', () => ({
   withSupplierInvoiceLock: <T>(_fn: string, _s: string, run: () => Promise<T>) => run(),
+  lockSupplierInvoiceForUpdate: vi.fn(async () => null),
+}));
+
+// The bill held and judged at posting is its own rule, against a real database (supplier-credit-note-bill-choice.int).
+vi.mock('@/modules/accounting/services/ap/supplierCreditNoteRules', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/modules/accounting/services/ap/supplierCreditNoteRules')>()),
+  holdBillForSupplierNote: vi.fn(async () => undefined),
 }));
 
 import { sql } from '@/lib/neon';

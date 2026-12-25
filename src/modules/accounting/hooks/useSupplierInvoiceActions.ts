@@ -5,7 +5,7 @@
 
 import { createElement } from 'react';
 import { useRouter } from 'next/router';
-import { Download, Pencil, Save, Link2, CheckCircle2, CreditCard, FileText, XCircle } from 'lucide-react';
+import { Undo2, Download, Pencil, Save, Link2, CheckCircle2, CreditCard, FileText, XCircle } from 'lucide-react';
 import type { InvoiceActionGroup } from '@/components/invoices/InvoiceActionBar';
 import type { ActionMenuItem } from '@/components/ui/ActionMenu';
 import type { SupplierInvoice, SupplierInvoiceItem } from '@/modules/accounting/types/ap.types';
@@ -47,6 +47,9 @@ export function useSupplierInvoiceActions(opts: Options | null): {
   // A bill linked to several purchase orders has no header PO (migration 1006) but its lines name PO lines.
   const canMatch = !!invoice.purchaseOrderId || (invoice.items ?? []).some((i) => !!i.poItemId);
   const canRecordPayment = ['approved', 'partially_paid'].includes(invoice.status) && invoice.balance > 0;
+
+  // A credit note can name a posted bill, open or paid.
+  const canCredit = !!invoice.glJournalEntryId && ['approved', 'partially_paid', 'paid'].includes(invoice.status);
 
   const documentsGroup: InvoiceActionGroup = {
     label: 'Documents',
@@ -105,6 +108,16 @@ export function useSupplierInvoiceActions(opts: Options | null): {
             disabled: !!actionLoading,
             loading: actionLoading === 'approve',
             variant: 'primary' as const,
+          }]
+        : []),
+      ...(canCredit
+        ? [{
+            label: 'Credit this bill',
+            icon: createElement(Undo2, { className: 'h-4 w-4' }),
+            onClick: () => {
+              void router.push(`/accounting/supplier-credit-notes/new?supplierId=${invoice.supplierId}&billId=${invoiceId}`);
+            },
+            variant: 'secondary' as const,
           }]
         : []),
       ...(canRecordPayment

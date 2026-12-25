@@ -122,15 +122,15 @@ async function validateSupplierLinks(
   if (!supplierInvoiceId) return null;
 
   const invoice = (await sql`
-    SELECT supplier_id, status, currency_code, currency FROM supplier_invoices
+    SELECT supplier_id, status FROM supplier_invoices
     WHERE id = ${supplierInvoiceId}::UUID AND company_id = ${companyId}::UUID
   `) as Row[];
   if (invoice.length === 0) return 'Not found';
   if (String(invoice[0]!.supplier_id) !== supplierId) {
     return 'supplier_invoice_id belongs to a different supplier than supplier_id';
   }
-  return invoiceStatusRefusal(String(invoice[0]!.status))
-    ?? await foreignInvoiceRefusal(companyId, [invoice[0]!.currency_code, invoice[0]!.currency], 'bill');
+  // The bill's currency and VAT are ap/supplierCreditNoteRules', which refuses a foreign bill whatever the switch.
+  return invoiceStatusRefusal(String(invoice[0]!.status));
 }
 
 /**

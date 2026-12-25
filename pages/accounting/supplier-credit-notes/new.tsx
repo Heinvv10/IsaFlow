@@ -1,34 +1,34 @@
 /**
  * New Supplier Credit Note Page
  */
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useRouter } from 'next/router';
+import { v4 as uuid, v5 as uuidOf } from 'uuid';
 import { AppLayout } from '@/components/layout/AppLayout';
-import { Plus, Trash2, Loader2, Receipt, FileText } from 'lucide-react';
+import { Loader2, Receipt, FileText } from 'lucide-react';
 import { formatCurrency } from '@/utils/formatters';
 import { apiFetch, assertOk, apiErrorMessage } from '@/lib/apiFetch';
 import { log } from '@/lib/logger';
 import { SupplierSelect } from '@/components/accounting/supplier-invoices/SupplierSelect';
+import { SupplierCreditLines, type CreditLine } from '@/components/accounting/ap/SupplierCreditLines';
+import { SupplierCreditTarget } from '@/components/accounting/ap/SupplierCreditTarget';
+import { useSupplierCreditPreview } from '@/components/accounting/ap/useSupplierCreditPreview';
 import { localISODate } from '@/lib/dateUtils';
 import { PageHeader, DateField } from '@/components/ui';
 import { useDateGate } from '@/hooks/useDateGate';
-import { AmountInput } from '@/components/ui/AmountInput';
 import { isRatedDate } from '@/lib/vat/standardRate';
-import { DOCUMENT_LINE_VAT_TYPES, vatTypeLabel } from '@/modules/accounting/services/shared/vatTypes';
 import { lineAmount, vatDocumentTotals, vatLineAmounts } from '@/modules/accounting/services/shared/vatLineAmounts';
-
-interface LineItem { description: string; quantity: number; unitPrice: number; vatType: (typeof DOCUMENT_LINE_VAT_TYPES)[number] }
 
 const inp = 'w-full px-3 py-2 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg text-sm text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-amber-500/30 focus:border-amber-500 transition-colors';
 const lbl = 'block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1.5';
 const card = 'bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-sm';
 
 /** The line's amount as the server prices it; 0 while a field is mid-edit (empty, NaN, absurd). */
-const pricedAmount = (li: LineItem): number =>
+const pricedAmount = (li: CreditLine): number =>
   (Number.isFinite(li.quantity) && Number.isFinite(li.unitPrice) && Math.abs(li.quantity * li.unitPrice) < 1e13
     ? lineAmount(li.quantity, li.unitPrice) : 0);
 
-const emptyLine = (): LineItem => ({ description: '', quantity: 1, unitPrice: 0, vatType: 'standard' });
+const emptyLine = (chooseVat = false): CreditLine => ({ description: '', quantity: 1, unitPrice: 0, vatType: chooseVat ? '' : 'standard' });
 
 export default function NewSupplierCreditNotePage() {
   const router = useRouter();
@@ -39,6 +39,7 @@ export default function NewSupplierCreditNotePage() {
   // R-035: the draft a refused create-and-post kept. Posting again opens it —
   // a second POST would create a second draft.
   const [keptDraftId, setKeptDraftId] = useState<string | null>(null);
+  const [formId] = useState<string>(() => uuid());
   const [form, setForm] = useState({
     supplierId: '',
     creditDate: localISODate(),
@@ -46,24 +47,58 @@ export default function NewSupplierCreditNotePage() {
     description: '',
     notes: '',
   });
-  const [lineItems, setLineItems] = useState<LineItem[]>([emptyLine()]);
+  const [lineItems, setLineItems] = useState<CreditLine[]>([emptyLine()]);
 
   // As the server prices it (shared/vatLineAmounts): VAT per line, by its type, at the rate of the credit date.
   // A date mid-edit has no rate to read and must not throw in render: preview at today's until it is whole.
   const vatDate = isRatedDate(form.creditDate) ? form.creditDate : localISODate();
   const { subtotal, vat: vatAmount, total } = vatDocumentTotals(lineItems.map((li) => {
-    return vatLineAmounts(pricedAmount(li), li.vatType, vatDate);
+    return vatLineAmounts(pricedAmount(li), li.vatType || 'zero_rated', vatDate);
   }));
 
-  const updateLine = (idx: number, patch: Partial<LineItem>) =>
+  const [billId, setBillId] = useState('');
+  const [accountId, setAccountId] = useState('');
+  const [keep, setKeep] = useState(false);
+  // Only a note naming no bill has the choice; it is always sent with a posting.
+  const keepOnAccount = keep && !billId;
+  // ONE account for the preview and the save: the chosen one when the note needs it, else none. Whether it needs one is read
+  // from the last preview, so it is held beside it.
+  const [accountNeeded, setAccountNeeded] = useState(true);
+  const noteAccount = accountNeeded ? accountId : '';
+  const target = useSupplierCreditPreview(form.supplierId, billId, total, keepOnAccount,
+    { net: subtotal, vat: vatAmount, glAccountId: noteAccount, creditDate: vatDate, lines: lineItems.length });
+  // "Credit this bill" on a bill page arrives with both.
+  const { supplierId: fromSupplier, billId: fromBill } = router.query;
+  useEffect(() => {
+    if (typeof fromSupplier !== 'string' || typeof fromBill !== 'string') return;
+    setForm(f => ({ ...f, supplierId: fromSupplier }));
+    setBillId(fromBill);
+  }, [fromSupplier, fromBill]);
+
+  const needsAccount = !billId || target.openingBalance || !!target.inactiveAccount;
+  useEffect(() => { setAccountNeeded(needsAccount); }, [needsAccount]);
+
+  // The bill's own VAT type, not the standard one, once it is chosen ('' when its lines differ: the person chooses).
+  useEffect(() => {
+    if (target.billVat === null) return;
+    setLineItems(prev => prev.map(li => ({ ...li, vatType: target.billVat as CreditLine['vatType'] })));
+  }, [target.billVat]);
+
+  // Choosing an opening balance empties every line's VAT type for the person to choose; leaving it restores the usual one.
+  useEffect(() => {
+    setLineItems(prev => prev.map(li => ({ ...li, vatType: target.openingBalance ? '' : li.vatType === 'no_vat' && !target.billVat ? 'standard' : li.vatType || (target.billVat === '' ? '' : 'standard') })));
+  }, [target.openingBalance, target.billVat]);
+
+  const updateLine = (idx: number, patch: Partial<CreditLine>) =>
     setLineItems(prev => prev.map((li, i) => i === idx ? { ...li, ...patch } : li));
   const removeLine = (idx: number) => {
     if (lineItems.length === 1) return;
     setLineItems(prev => prev.filter((_, i) => i !== idx));
   };
 
+  // A kept draft cannot hold the keep-on-account choice; its page says to make it again.
   const openDraft = async (id: string) => {
-    try { await router.push(`/accounting/supplier-credit-notes/${id}`); } catch (e) { log.warn('navigation failed', { error: e }, 'supplier-credit-notes-new'); }
+    try { await router.push(`/accounting/supplier-credit-notes/${id}${keepOnAccount ? '?keepNotSaved=1' : ''}`); } catch (e) { log.warn('navigation failed', { error: e }, 'supplier-credit-notes-new'); }
   };
 
   const handleSubmit = async (e: React.FormEvent<HTMLFormElement>) => {
@@ -71,6 +106,12 @@ export default function NewSupplierCreditNotePage() {
     if (dates.blocked) return;
     if (keptDraftId) { await openDraft(keptDraftId); return; }
     if (!form.supplierId) { setError('Please select a supplier'); return; }
+    if (submitAction === 'draft' && keepOnAccount) { setError('A draft cannot keep the credit on account. Post it now, or choose to lower open bills.'); return; }
+    if (!billId && !accountId) { setError('Choose the bill being credited, or the account to credit'); return; }
+    if (needsAccount && !accountId) { setError('Choose the account to credit'); return; }
+    if (billId && target.preview?.overBill) { setError('Lower the amounts to what the bill can still take, or record the rest without a bill'); return; }
+    if (lineItems.some(li => !li.vatType)) { setError('Choose the VAT type on every line'); return; }
+    if (submitAction === 'post' && !target.preview) { setError('Wait for the list of bills this will lower, then post'); return; }
     if (lineItems.some(li => !li.description.trim())) { setError('All line items need a description'); return; }
     if (lineItems.some(li => li.quantity <= 0 || li.unitPrice <= 0)) {
       setError('All line items need a positive quantity and unit price');
@@ -79,23 +120,31 @@ export default function NewSupplierCreditNotePage() {
     setError('');
     setIsSubmitting(true);
     try {
+      const note = {
+        supplierId: form.supplierId,
+        ...(billId ? { supplierInvoiceId: billId } : {}),
+        ...(needsAccount ? { glAccountId: accountId } : {}),
+        ...(submitAction === 'post' ? { expectedApplication: target.preview!.application, journalFingerprint: target.preview!.journalFingerprint ?? undefined, autoApply: keepOnAccount ? 'none' : 'fifo' } : {}),
+        creditDate: form.creditDate,
+        reference: form.reference || undefined,
+        description: form.description || undefined,
+        lineItems,
+        notes: form.notes || undefined,
+        submitAction,
+      };
+      // The key is this form and what it asks to book (not the list it was shown): sent again, it is the same request.
+      const { expectedApplication: _shown, journalFingerprint: _journal, ...asked } = note as typeof note & { expectedApplication?: unknown; journalFingerprint?: string };
       const res = await apiFetch('/api/accounting/supplier-credit-notes', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          supplierId: form.supplierId,
-          creditDate: form.creditDate,
-          reference: form.reference || undefined,
-          description: form.description || undefined,
-          lineItems,
-          notes: form.notes || undefined,
-          submitAction,
-        }),
+        headers: { 'Content-Type': 'application/json', 'Idempotency-Key': uuidOf(JSON.stringify(asked), formId) },
+        body: JSON.stringify(note),
       });
       // R-035: approval refused the post AFTER the draft was created, and the
       // server kept it (409 naming it). Go to it — its page offers Submit for approval.
       if (res.status === 409) {
-        const body = await res.clone().json() as { error?: { message?: string; details?: { creditNoteId?: string } } };
+        const body = await res.clone().json() as { error?: { message?: string; details?: { creditNoteId?: string; reason?: string } } };
+        // Nothing was saved: show the bills as they are now.
+        if (body.error?.details?.reason === 'OPEN_BILLS_CHANGED') target.reload();
         const keptId = body.error?.details?.creditNoteId;
         if (keptId) {
           setKeptDraftId(keptId);
@@ -141,7 +190,7 @@ export default function NewSupplierCreditNotePage() {
                 <div className="grid grid-cols-2 gap-4">
                   <div>
                     <label className={lbl}>Supplier *</label>
-                    <SupplierSelect companyFirst required value={form.supplierId} inputClassName={inp} onChange={id => setForm(f => ({ ...f, supplierId: id }))} />
+                    <SupplierSelect companyFirst required value={form.supplierId} inputClassName={inp} onChange={id => { setForm(f => ({ ...f, supplierId: id })); setBillId(''); }} />
                   </div>
                   <div>
                     <DateField label="Credit Note Date" required postingDate="draft" name="creditDate" value={form.creditDate || null}
@@ -158,54 +207,13 @@ export default function NewSupplierCreditNotePage() {
                 </div>
               </div>
 
-              {/* Section 2 — Line Items */}
-              <div className={`${card} overflow-hidden`}>
-                <div className="px-5 py-4 border-b border-slate-100 dark:border-slate-800 flex items-center justify-between">
-                  <h3 className="text-sm font-semibold text-slate-900 dark:text-white flex items-center gap-2">
-                    <span className="w-5 h-5 rounded bg-amber-500/10 flex items-center justify-center text-amber-500 text-xs font-bold">2</span>
-                    Line Items
-                  </h3>
-                  <button type="button" onClick={() => setLineItems(prev => [...prev, emptyLine()])} className="inline-flex items-center gap-1 text-xs px-2.5 py-1.5 rounded-lg bg-brand-600 hover:bg-brand-700 text-white font-semibold transition-colors">
-                    <Plus className="h-3 w-3" /> Add Line
-                  </button>
-                </div>
-                <div className="rounded-xl border border-slate-200 dark:border-slate-800 overflow-hidden max-lg:overflow-x-auto m-3">
-                  <table className="w-full text-sm">
-                    <thead className="bg-slate-50 dark:bg-slate-800/60">
-                      <tr>
-                        <th className="px-3 py-2 text-left text-xs font-semibold text-slate-500 dark:text-slate-400">Description</th>
-                        <th className="px-3 py-2 text-right text-xs font-semibold text-slate-500 dark:text-slate-400 w-20">Qty</th>
-                        <th className="px-3 py-2 text-right text-xs font-semibold text-slate-500 dark:text-slate-400 w-28">Unit Price</th>
-                        <th className="px-3 py-2 text-left text-xs font-semibold text-slate-500 dark:text-slate-400 w-36">VAT Type</th>
-                        <th className="px-3 py-2 text-right text-xs font-semibold text-slate-500 dark:text-slate-400 w-28">Total</th>
-                        <th className="w-9" />
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
-                      {lineItems.map((li, idx) => (
-                        <tr key={idx} className="group hover:bg-slate-50/50 dark:hover:bg-slate-800/20 transition-colors">
-                          <td className="px-2 py-2"><input type="text" value={li.description} onChange={e => updateLine(idx, { description: e.target.value })} placeholder="Item description" className={inp} required /></td>
-                          <td className="px-2 py-2"><AmountInput aria-label={`Line ${idx + 1} quantity`} min={0.001} decimals={3} value={li.quantity} onValueChange={n => updateLine(idx, { quantity: n })} className={`${inp} text-right`} /></td>
-                          <td className="px-2 py-2"><AmountInput aria-label={`Line ${idx + 1} unit price`} placeholder="0.00" min={0} decimals={6} value={li.unitPrice} onValueChange={n => updateLine(idx, { unitPrice: n })} className={`${inp} text-right`} /></td>
-                          <td className="px-2 py-2">
-                            <select name="vatType" aria-label={`Line ${idx + 1} VAT type`} value={li.vatType} onChange={e => updateLine(idx, { vatType: e.target.value as LineItem['vatType'] })} className={inp}>
-                              {DOCUMENT_LINE_VAT_TYPES.map(v => <option key={v} value={v}>{vatTypeLabel(v, vatDate)}</option>)}
-                            </select>
-                          </td>
-                          <td className="px-3 py-2 text-right tabular-nums text-xs font-semibold text-slate-700 dark:text-slate-300">
-                            {formatCurrency(pricedAmount(li))}
-                          </td>
-                          <td className="px-2 py-2">
-                            <button type="button" aria-label={`Remove line ${idx + 1}`} onClick={() => removeLine(idx)} disabled={lineItems.length === 1} className="p-1.5 rounded-lg text-slate-700 dark:text-slate-300 hover:text-red-500 hover:bg-red-50 dark:hover:bg-red-900/20 transition-colors opacity-0 group-hover:opacity-100 disabled:opacity-20">
-                              <Trash2 className="h-3.5 w-3.5" />
-                            </button>
-                          </td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
+              <div className={`${card} p-5`}>
+                <SupplierCreditTarget vat={vatAmount} bills={target.bills} preview={target.preview} error={target.error}
+                  billId={billId} accountId={accountId} openingBalance={target.openingBalance} keep={keep} onKeep={setKeep} onBillId={setBillId} onAccountId={setAccountId} />
               </div>
+
+              <SupplierCreditLines noVat={target.openingBalance || target.billVat === 'no_vat'} lines={lineItems} vatDate={vatDate} amountOf={pricedAmount} className={card} inputClassName={inp}
+                onAdd={() => setLineItems(prev => [...prev, { ...emptyLine(target.openingBalance), ...(target.billVat ? { vatType: target.billVat as CreditLine['vatType'] } : {}) }])} onChange={updateLine} onRemove={removeLine} />
 
               {/* Section 3 — Notes */}
               <div className={`${card} p-5`}>
@@ -246,7 +254,7 @@ export default function NewSupplierCreditNotePage() {
                       {isSubmitting && submitAction === 'post' ? <Loader2 className="h-4 w-4 animate-spin" /> : null}
                       Post Credit Note
                     </button>
-                    <button type="submit" onClick={() => setSubmitAction('draft')} disabled={isSubmitting} className="w-full py-2.5 border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-400 hover:bg-slate-50 dark:hover:bg-slate-800 font-medium rounded-xl transition-colors disabled:opacity-50 flex items-center justify-center gap-2 text-sm">
+                    <button type="submit" onClick={() => setSubmitAction('draft')} disabled={isSubmitting || keepOnAccount} className="w-full py-2.5 border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-400 hover:bg-slate-50 dark:hover:bg-slate-800 font-medium rounded-xl transition-colors disabled:opacity-50 flex items-center justify-center gap-2 text-sm">
                       {isSubmitting && submitAction === 'draft' ? <Loader2 className="h-4 w-4 animate-spin" /> : null}
                       Save as Draft
                     </button>

@@ -4,12 +4,22 @@
 // i.e. beyond the route's 25-row default page, so the picker can only reach it by
 // searching. Shared setup: supplierFormHarness.tsx.
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { describe, expect, it } from 'vitest';
-import { SA, SB, S26, scan, supplierId, pick, writesTo, submit, settle, supplierDelay } from './supplierFormHarness';
+import { describe, expect, it, vi } from 'vitest';
+import { SA, SB, S26, scan, supplierId, pick, writesTo, submit, settle, supplierDelay, router } from './supplierFormHarness';
 import NewSupplierInvoice from '../../../pages/accounting/supplier-invoices/new';
 import NewSupplierPayment from '../../../pages/accounting/supplier-payments/new';
 import NewCreditNote from '../../../pages/accounting/credit-notes/new';
 import NewSupplierCreditNote from '../../../pages/accounting/supplier-credit-notes/new';
+
+// The choice of bill or account has its own test (supplierCreditNoteTarget.test.tsx).
+vi.mock('@/components/accounting/ap/useSupplierCreditPreview', () => ({
+  useSupplierCreditPreview: () => ({ preview: { application: [], remainder: 0, billRefusal: null }, bills: [], error: '', openingBalance: false, reload: () => {} }),
+}));
+vi.mock('@/components/accounting/ap/SupplierCreditTarget', () => ({
+  SupplierCreditTarget: ({ onAccountId }: { onAccountId: (id: string) => void }) => (
+    <button type="button" onClick={() => onAccountId('acc-1')}>pick-account</button>
+  ),
+}));
 
 describe('supplier-invoices/new', () => {
   it('an OCR supplier replace drops the PO, GRN and copy-lines that belonged to the previous supplier', async () => {
@@ -137,20 +147,12 @@ describe('supplier-payments/new', () => {
 });
 
 describe('credit-notes/new (supplier)', () => {
-  const asSupplier = (c: HTMLElement) => fireEvent.change(c.querySelector('select[name="type"]')!, { target: { value: 'supplier' } });
-  it('does not POST without a supplier', async () => {
+  it('leaves a supplier credit note to the supplier page, and posts nothing', async () => {
     const { container } = render(<NewCreditNote />);
-    asSupplier(container);
-    submit(container);
+    fireEvent.change(container.querySelector('select[name="type"]')!, { target: { value: 'supplier' } });
     await settle();
+    expect(router.push).toHaveBeenCalledWith('/accounting/supplier-credit-notes/new');
     expect(writesTo('/credit-notes')).toEqual([]);
-  });
-  it('POSTs the picked supplier id', async () => {
-    const { container } = render(<NewCreditNote />);
-    asSupplier(container);
-    await pick(container);
-    submit(container);
-    await waitFor(() => expect(writesTo('/credit-notes')[0]?.body.supplierId).toBe(S26));
   });
 });
 
@@ -164,6 +166,7 @@ describe('supplier-credit-notes/new', () => {
   it('POSTs the picked supplier id, labelled by company name', async () => {
     const { container } = render(<NewSupplierCreditNote />);
     await pick(container, 'Supplier One Holdings');
+    fireEvent.click(screen.getByText('pick-account'));
     fireEvent.change(screen.getByPlaceholderText('Item description'), { target: { value: 'Return' } });
     fireEvent.change(document.querySelectorAll<HTMLInputElement>('input[inputmode="decimal"]')[1]!, { target: { value: '10' } });
     submit(container);

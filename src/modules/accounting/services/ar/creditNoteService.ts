@@ -7,6 +7,7 @@
  * remains the single import surface every caller and test mock already uses.
  */
 
+import { NEEDS_BILL_OR_ACCOUNT, assertBillCanBeCredited, assertWithinBill, holdSupplierBill } from '../ap/supplierCreditNoteRules';
 import { sql } from '@/lib/neon';
 import { log } from '@/lib/logger';
 import type { CreditNote, CreditNoteCreateInput, CreditNoteStatus } from '../../types/ar.types';
@@ -94,6 +95,8 @@ export async function createCreditNote(companyId: string,
   input: CreditNoteCreateInput,
   userId: string,
   actor?: PostingActorOpts,
+  /** How many rounded lines the VAT is made of, counted by the caller that priced them; never from a request body. */
+  vatLines = 1,
 ): Promise<CreditNote> {
   try {
     // The tenant + counterparty fence lives HERE, not in a caller. None of
@@ -128,6 +131,11 @@ export async function createCreditNote(companyId: string,
     }
     const ackMatches = vatBasis === 'mirror_bill_ack' ? JSON.stringify(input.vatAckMatches ?? []) : null;
     if (input.type === 'supplier') {
+      if (!input.supplierInvoiceId && !glAccountId) throw new CreditNoteLinkError(NEEDS_BILL_OR_ACCOUNT);
+      if (input.supplierInvoiceId) {
+        await assertBillCanBeCredited(companyId, input.supplierInvoiceId, { glAccountId,
+          vatGiven: input.taxRate !== undefined || input.taxAmount !== undefined, mirror: vatBasis !== 'rate' });
+      }
       // 892: the note's own account follows the bill-line rule; header tags are refused on a linked note.
       if (glAccountId) await assertBillLineAccounts(companyId, [glAccountId]);
       assertSupplierNoteHeaderTags({ supplierInvoiceId: input.supplierInvoiceId || null,
@@ -146,9 +154,16 @@ export async function createCreditNote(companyId: string,
     // No rate named: one rule (storedCreditNoteRate), so the stored rate never contradicts the stored VAT.
     const taxRate = typed?.taxRate ?? await storedCreditNoteRate(companyId, input, input.taxAmount ?? null);
     // Exact cents (creditNoteVatAndTotal): the float product stored 4.99 on 33.30 at 15% (#1701 round 3).
-    const { taxAmount, totalAmount } = creditNoteVatAndTotal(input.subtotal, taxRate, typed ? typed.taxAmount : input.taxAmount);
+    let { taxAmount, totalAmount } = creditNoteVatAndTotal(input.subtotal, taxRate, typed ? typed.taxAmount : input.taxAmount);
     const totalProblem = creditNoteTotalProblem(totalAmount);
     if (totalProblem) throw new CreditNoteLinkError(totalProblem);
+    if (input.type === 'supplier' && input.supplierInvoiceId) {
+      await holdSupplierBill(companyId, input.supplierInvoiceId);
+      // A cent of rounding on the lines' VAT: the note takes exactly what the bill has left (a mirrored VAT stays as it is).
+      taxAmount = await assertWithinBill(companyId, input.supplierInvoiceId,
+        { net: input.subtotal, vat: taxAmount, creditDate: input.creditDate }, null, vatBasis === 'rate' ? vatLines : 0);
+      totalAmount = Math.round((input.subtotal + taxAmount) * 100) / 100;
+    }
 
     // supplier_id is a UUID column (migration 202) referencing suppliers(id),
     // NOT an integer. The previous `Number(input.supplierId)` turned every real

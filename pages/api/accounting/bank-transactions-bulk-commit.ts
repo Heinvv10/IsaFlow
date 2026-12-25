@@ -239,7 +239,7 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
     // The optional rule pass, in its own savepoint; a failure is logged and the import still lands (bankBulkCommitRules).
     const rules = applyBankRules === true && mayPost && !parseResult.unchecked && result.batchId
       ? await applyRulesAfterBulkFile(companyId, bankAccountId, authReq.user.id, filename, result.batchId, result.heldIds)
-      : { applied: 0, skippedLocked: 0 };
+      : { applied: 0, skippedLocked: 0, notes: [] };
     const appliedRuleCount = rules.applied;
     const ruleLinesSkippedLocked = rules.skippedLocked;
 
@@ -265,7 +265,7 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
       // Non-fatal problems the import swallowed (a failed transfer link or auto-post),
       // reported so the user is not told the import was clean.
       warnings: unreadLineErrors(result.errors, parseResult.csvRead).map((e) => e.error),
-      notes: parseResult.checkNote ? [parseResult.checkNote] : [], // for the user, not a problem with the import
+      notes: [...(parseResult.checkNote ? [parseResult.checkNote] : []), ...(rules.notes ?? [])], // for the user, not problems
       autoPost: { warnings: result.autoPostWarnings ?? [] }, // dropped cost-centre picks, per bank line
     });
   } catch (insertErr) {

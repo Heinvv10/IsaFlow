@@ -33,6 +33,8 @@ const USER_ID   = '00000000-0000-0000-b142-000000000001';
 
 let customerA: string;
 let supplierA: string;
+/** A supplier note names a bill or an account. */
+let expenseA: string;
 let createdIds: string[] = [];
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
@@ -85,6 +87,11 @@ beforeAll(async () => {
   await ensureTestCompany(COMPANY_A, 'BL42 Test Company A');
   customerA = await createCustomer(COMPANY_A);
   supplierA = await createSupplier(COMPANY_A);
+  expenseA = ((await sql`
+    INSERT INTO gl_accounts (company_id, account_code, account_name, account_type, normal_balance, is_active)
+    VALUES (${COMPANY_A}::UUID, 'BL42X', 'BL42 Expense', 'expense', 'debit', true)
+    ON CONFLICT (company_id, account_code) DO UPDATE SET is_active = true
+    RETURNING id`) as Array<{ id: string }>)[0]!.id;
 });
 
 afterAll(async () => {
@@ -185,6 +192,7 @@ describe('createCreditNote — supplier credit notes reach the table with their 
       {
         type: 'supplier',
         supplierId: supplierA,
+        glAccountId: expenseA,
         creditDate: '2026-04-15',
         reason: 'supplier uuid regression',
         subtotal: 200,
@@ -256,7 +264,7 @@ describe('createCreditNote — the tenant fence is in the service, so every call
   it('refuses a supplier belonging to another company', async () => {
     await expect(inTx(() => createCreditNote(
       OTHER_COMPANY,
-      { type: 'supplier', supplierId: supplierA, creditDate: '2026-04-15', subtotal: 100 },
+      { type: 'supplier', supplierId: supplierA, glAccountId: expenseA, creditDate: '2026-04-15', subtotal: 100 },
       USER_ID,
     ))).rejects.toThrow('Not found');
   });
@@ -316,7 +324,7 @@ describe('findOpenDuplicateDraft', () => {
   it('matches a supplier draft, whose customer columns are NULL', async () => {
     const cn = await inTx(() => createCreditNote(
       COMPANY_A,
-      { type: 'supplier', supplierId: supplierA, creditDate: '2026-05-04', subtotal: 300, taxRate: 15 },
+      { type: 'supplier', supplierId: supplierA, glAccountId: expenseA, creditDate: '2026-05-04', subtotal: 300, taxRate: 15 },
       USER_ID,
     ));
     createdIds.push(cn.id);

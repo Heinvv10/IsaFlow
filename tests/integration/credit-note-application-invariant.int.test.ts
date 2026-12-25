@@ -36,6 +36,8 @@ const DATABASE_URL = process.env.DATABASE_URL;
 const describeIfDb = DATABASE_URL ? describe : describe.skip;
 
 let fx: Fixture;
+/** The fixture's expense account: a supplier note names a bill or an account. */
+let expenseId = '';
 let fn: string;
 
 /** Plant the cent rule on `table` for this company only, run `body`, always remove it. */
@@ -91,6 +93,7 @@ describeIfDb('CN-388: a document never moves apart from the note that credits it
       INSERT INTO gl_accounts (company_id, account_code, account_name, account_type, account_subtype,
                                normal_balance, is_active, is_system_account)
       VALUES (${fx.companyId}::UUID, '4000', ${`Revenue ${fx.tag}`}, 'revenue', 'default_revenue', 'credit', true, true)`;
+    expenseId = String(((await sql`SELECT id FROM gl_accounts WHERE company_id = ${fx.companyId}::UUID AND account_code = '6000'`) as { id: string }[])[0]!.id);
   }, 120000);
 
   afterAll(async () => {
@@ -140,7 +143,7 @@ describeIfDb('CN-388: a document never moves apart from the note that credits it
     const sup = await seedSupplier(fx, 'CNI-AP');
     const bill = await seedBill(fx, { number: 'D388', date: '2026-02-04', total: 490.45, supplierId: sup });
     const created = await inTx(fx, () => createCreditNote(fx.companyId, {
-      type: 'supplier', supplierId: sup, creditDate: '2026-03-01', subtotal: 490.44, taxRate: 0,
+      type: 'supplier', supplierId: sup, glAccountId: expenseId, creditDate: '2026-03-01', subtotal: 490.44, taxRate: 0,
     }, fx.userId));
 
     await withCentRule('supplier_invoices', () => refusedAsDrift(
@@ -181,7 +184,7 @@ describeIfDb('CN-388: a document never moves apart from the note that credits it
     const bill = await seedBill(fx, { number: 'H388', date: '2026-02-08', total: 500, supplierId: sup });
     await sql`UPDATE supplier_invoices SET amount_paid = 0.01 WHERE id = ${bill}::UUID`;
     const created = await inTx(fx, () => createCreditNote(fx.companyId, {
-      type: 'supplier', supplierId: sup, creditDate: '2026-03-01', subtotal: 100, taxRate: 0,
+      type: 'supplier', supplierId: sup, glAccountId: expenseId, creditDate: '2026-03-01', subtotal: 100, taxRate: 0,
     }, fx.userId));
     await inTx(fx, () => approveCreditNote(fx.companyId, created.id, fx.userId, { autoApply: 'none' }));
     await inTx(fx, () => adjustCreditNoteApplication(

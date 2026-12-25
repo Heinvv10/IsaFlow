@@ -17,6 +17,7 @@
  * reduce a customer's outstanding balance — which is why it sits behind
  * `write:post` and is stamped for `list_agent_postings`.
  */
+import { billCreditRefusal } from '@/modules/accounting/services/ap/supplierCreditNoteRules';
 import type { McpTool, McpToolContext, McpToolResult } from '../types';
 import type { CreditNote } from '@/modules/accounting/types/ar.types';
 import { MUTATION_ARG_SCHEMA } from '@/lib/mcp/contracts';
@@ -55,10 +56,11 @@ export const approveCreditNoteTool: McpTool = {
   description:
     'Approve a DRAFT credit note and POST it to the ledger. Requires the write:post permission. ' +
     'Customer note: DR Revenue + DR VAT Output / CR Accounts Receivable. Supplier note: DR Accounts Payable / CR Expense + CR VAT Input. ' +
-    'Approving also APPLIES the note. A linked invoice is settled first, capped at its outstanding balance; the REMAINDER is then applied FIFO to that same customer\'s or supplier\'s other open documents, oldest first. '
-    + 'Pass auto_apply "linked" to skip the FIFO walk and apply only to the linked document (nothing, if there is no link), or "none" to apply NOTHING, not even to the linked document: the note posts and the whole credit stays on account for apply_credit_note. '
+    'Approving also APPLIES the note. A linked invoice is settled first, capped at its outstanding balance; the REMAINDER is then applied FIFO to that same customer\'s or supplier\'s other open documents, oldest first (except a supplier note that names a bill, below). '
+    + 'A supplier note that names a bill is applied to that bill only (the rest stays on the supplier\'s account), whatever auto_apply says short of "none". Pass auto_apply "linked" to skip the FIFO walk and apply only to the linked document (nothing, if there is no link), or "none" to apply NOTHING, not even to the linked document: the note posts and the whole credit stays on account for apply_credit_note. '
     + 'The resulting status is DERIVED: "approved" when nothing was applied, "partially_applied" when some of the face value is still on account, "applied" when all of it was consumed. '
-    + 'applied_amount is what was consumed and applied_to_invoice_ids names every document it settled. Whatever is left is on-account credit, which aged_debtors / aged_creditors report as unapplied and net off. Reverse the whole thing with cancel_credit_note.',
+    + 'applied_amount is what was consumed and applied_to_invoice_ids names every document it settled. Whatever is left is on-account credit, which aged_debtors / aged_creditors report as unapplied and net off. Reverse the whole thing with cancel_credit_note. '
+    + 'This tool takes no expected list of bills: it applies to what is open when it posts (the page, and REST with expectedApplication, check against the list shown; over REST it is optional).',
   scope: 'write:invoices',
   write: true,
   requiresPost: true,
@@ -70,7 +72,7 @@ export const approveCreditNoteTool: McpTool = {
         type: 'string',
         enum: [...CREDIT_NOTE_AUTO_APPLY],
         description:
-          '"fifo" (default) applies the remainder to the entity\'s open documents oldest first; "linked" applies only to the linked document; "none" applies nothing (the credit stays on account).',
+          '"fifo" (default) applies the remainder to the entity\'s open documents oldest first (not for a supplier note that names a bill: that bill only); "linked" applies only to the linked document; "none" applies nothing (the credit stays on account). A draft does not store a keep-on-account choice: pass "none" here, or fifo applies.',
       },
       idempotency_key: { type: 'string' },
     },
@@ -112,6 +114,12 @@ export const approveCreditNoteTool: McpTool = {
     const approveModule = APPROVE_MODULE_BY_DOCUMENT[creditNoteApprovalType(note.type)]!;
     if (!(await mayApprove(ctx.companyId, ctx.userId, approveModule))) {
       return toolError(approveRefusedMessage(approveModule, `${note.type} credit notes`));
+    }
+
+    // Answered from a read like the refusals above: a bill the note can no longer be posted against.
+    if (note.type === 'supplier' && note.supplierInvoiceId) {
+      const billRefusal = await billCreditRefusal(ctx.companyId, note.supplierInvoiceId, { noteId: id });
+      if (billRefusal) return toolError(billRefusal);
     }
 
     // A missing system account is the likeliest reason an approve fails, and it

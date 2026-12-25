@@ -43,8 +43,9 @@ let codedAtApproval: (string | null)[] = [];
 
 async function approvedCreditNote(type: 'supplier' | 'customer', date: string, subtotal: number): Promise<string> {
   return inTx(fx, async () => {
+    const [expense] = (await sql`SELECT id FROM gl_accounts WHERE company_id = ${fx.companyId}::UUID AND account_code = '6000'`) as { id: string }[];
     const cn = await createCreditNote(fx.companyId, type === 'supplier'
-      ? { type, supplierId: fx.supplierId, creditDate: date, subtotal, taxRate: 15 }
+      ? { type, supplierId: fx.supplierId, glAccountId: expense!.id, creditDate: date, subtotal, taxRate: 15 }
       : { type, clientId: fx.customerId, creditDate: date, subtotal, taxRate: 15 }, fx.userId);
     return (await approveCreditNote(fx.companyId, cn.id, fx.userId)).glJournalEntryId!;
   });

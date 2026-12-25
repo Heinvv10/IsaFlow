@@ -8,7 +8,6 @@ import { FileText, Loader2, Receipt } from 'lucide-react';
 import { formatCurrency } from '@/utils/formatters';
 import { apiErrorMessage, apiFetch, assertOk } from '@/lib/apiFetch';
 import { log } from '@/lib/logger';
-import { SupplierSelect } from '@/components/accounting/supplier-invoices/SupplierSelect';
 import { localISODate } from '@/lib/dateUtils';
 import { PageHeader, DateField } from '@/components/ui';
 import { useDateGate } from '@/hooks/useDateGate';
@@ -31,9 +30,7 @@ export default function NewCreditNotePage() {
   const dates = useDateGate();
 
   const [form, setForm] = useState({
-    type: 'customer' as 'customer' | 'supplier',
     clientId: '',
-    supplierId: '',
     creditDate: localISODate(),
     reason: '',
     subtotal: 0,
@@ -60,7 +57,6 @@ export default function NewCreditNotePage() {
   const handleSubmit = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     if (dates.blocked) return;
-    if (form.type === 'supplier' && !form.supplierId) { setError('Please select a supplier'); return; }
     setError(''); setIsSubmitting(true);
     try {
       const res = await apiFetch('/api/accounting/credit-notes', {
@@ -68,9 +64,8 @@ export default function NewCreditNotePage() {
         headers: { 'Content-Type': 'application/json' },
         credentials: 'include',
         body: JSON.stringify({
-          type: form.type,
-          clientId: form.type === 'customer' ? form.clientId : undefined,
-          supplierId: form.type === 'supplier' ? form.supplierId : undefined,
+          type: 'customer',
+          clientId: form.clientId,
           creditDate: form.creditDate,
           reason: form.reason || undefined,
           subtotal: form.subtotal,
@@ -107,26 +102,21 @@ export default function NewCreditNotePage() {
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                   <div>
                     <label htmlFor="credit-notes-new-type" className={lbl}>Type *</label>
-                    <select id="credit-notes-new-type" name="type" value={form.type} onChange={e => setForm(f => ({ ...f, type: e.target.value as 'customer' | 'supplier', clientId: '', supplierId: '' }))} className={inp}>
+                    <select id="credit-notes-new-type" name="type" value="customer" className={inp}
+                      // A supplier's note names a bill or an account, which its own page asks for.
+                      onChange={e => { if (e.target.value === 'supplier') void router.push('/accounting/supplier-credit-notes/new'); }}>
                       <option value="customer">Customer Credit Note</option>
                       <option value="supplier">Supplier Credit Note</option>
                     </select>
                   </div>
 
-                  {form.type === 'customer' ? (
-                    <div>
-                      <label htmlFor="credit-notes-new-client-id" className={lbl}>Client *</label>
-                      <select id="credit-notes-new-client-id" name="clientId" value={form.clientId} onChange={e => setForm(f => ({ ...f, clientId: e.target.value }))} className={inp} required>
-                        <option value="">Select client…</option>
-                        {clients.map(c => <option key={c.id} value={c.id}>{c.company_name}</option>)}
-                      </select>
-                    </div>
-                  ) : (
-                    <div>
-                      <label htmlFor="credit-notes-new-supplier" className={lbl}>Supplier *</label>
-                      <SupplierSelect id="credit-notes-new-supplier" required value={form.supplierId} inputClassName={inp} onChange={id => setForm(f => ({ ...f, supplierId: id }))} />
-                    </div>
-                  )}
+                  <div>
+                    <label htmlFor="credit-notes-new-client-id" className={lbl}>Client *</label>
+                    <select id="credit-notes-new-client-id" name="clientId" value={form.clientId} onChange={e => setForm(f => ({ ...f, clientId: e.target.value }))} className={inp} required>
+                      <option value="">Select client…</option>
+                      {clients.map(c => <option key={c.id} value={c.id}>{c.company_name}</option>)}
+                    </select>
+                  </div>
 
                   <div>
                     <DateField label="Credit Date" required postingDate="draft" name="creditDate" value={form.creditDate || null} className={PHONE_TAP}

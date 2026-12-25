@@ -101,6 +101,8 @@ export interface RuleApplyResult {
    * was posted for these, and a re-run picks them up.
    */
   autoPostSkippedLocked?: number;
+  /** The lines among those skipped because a supplier bill they would settle was busy, and why. */
+  autoPostBusyBillLines?: { bankTransactionId: string; reason: string }[];
   /**
    * Number of RULES whose candidate set hit the 500-row cap, so this run left
    * matching transactions unprocessed. Deliberately a rule count and not a row
@@ -108,6 +110,8 @@ export interface RuleApplyResult {
    * table for a number nobody acts on. Non-zero means "re-run to continue".
    */
   autoPostTruncatedRules?: number;
+  /** Supplier lines this run did not post because it had already posted 100 that pay bills: run the rules again. */
+  autoPostLeftForNextRun?: number;
   /**
    * WP2 row 5: lines of a rule whose account is the swept bank ITSELF — a transfer to itself, a journal that moves
    * nothing. Remedy: point the rule at the other bank account (or the account the money went to).

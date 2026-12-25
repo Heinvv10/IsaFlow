@@ -178,9 +178,9 @@ async function linkedNote(n: string, invoiceId: string): Promise<string> {
   return ((await sql`
     INSERT INTO credit_notes (company_id, type, supplier_id, supplier_invoice_id,
       credit_note_number, credit_date, subtotal, tax_amount, total_amount, status,
-      applied_amount, created_by)
+      applied_amount, created_by, gl_account_id)
     VALUES (${COMPANY}::UUID, 'supplier', ${supplier}::UUID, ${invoiceId}::UUID,
-      ${TAG + n}, ${SETTLE_DATE}::date, ${SUB}, ${VAT}, ${GROSS}, 'draft', 0, ${USER}::UUID)
+      ${TAG + n}, ${SETTLE_DATE}::date, ${SUB}, ${VAT}, ${GROSS}, 'draft', 0, ${USER}::UUID, ${expense}::UUID)
     RETURNING id`) as { id: string }[])[0]!.id;
 }
 
@@ -287,7 +287,12 @@ describeIfDb('L3 — control account by subtype, and one definition of unapplied
     const noteA = await linkedNote('-CNA', doubleNotedBill);
     await inTx(() => approveCreditNote(COMPANY, noteA, USER, { autoApply: 'linked' }));
     const noteB = await linkedNote('-CNB', doubleNotedBill);
-    await inTx(() => approveCreditNote(COMPANY, noteB, USER, { autoApply: 'linked' }));
+    // Over-credited as older code left it: the second note posts with no bill on it, and is put on the bill afterwards.
+    await sql`UPDATE credit_notes SET supplier_invoice_id = NULL,
+      gl_account_id = (SELECT id FROM gl_accounts WHERE company_id = ${COMPANY}::UUID AND account_code = '5000')
+      WHERE id = ${noteB}::UUID AND company_id = ${COMPANY}::UUID`;
+    await inTx(() => approveCreditNote(COMPANY, noteB, USER, { autoApply: 'none' }));
+    await sql`UPDATE credit_notes SET supplier_invoice_id = ${doubleNotedBill}::UUID WHERE id = ${noteB}::UUID AND company_id = ${COMPANY}::UUID`;
     // approveCreditNote marks a linked note 'applied' and sets applied_amount,
     // but applyCreditNoteToInvoice refuses supplier notes, so on AP it never
     // moves the bill's amount_paid. The production rows carry the relief on the

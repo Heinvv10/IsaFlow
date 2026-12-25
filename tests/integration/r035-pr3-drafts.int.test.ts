@@ -97,13 +97,14 @@ describe('drafts-only creators are not gated, and post nothing', () => {
   it('MCP create_credit_note creates a draft', async () => {
     const { c, supplier } = await enforcedCompany();
     const registry = new McpRegistry();
+    const expense = String((await pool.query("SELECT id FROM gl_accounts WHERE company_id = $1 AND account_subtype = 'default_expense'", [c])).rows[0].id);
     registry.register(createCreditNoteTool);
     const client = await pool.connect();
     try {
       await client.query('BEGIN');
       const res = await als.run({ client, userId: u.a, companyId: c, claims: { sub: u.a } } as never, () => registry.call(
         'create_credit_note',
-        { type: 'supplier', supplier_id: supplier, credit_date: '2026-09-02', subtotal: 200, idempotency_key: `r035-pr3-create-${c}` },
+        { type: 'supplier', supplier_id: supplier, gl_account_id: expense, credit_date: '2026-09-02', subtotal: 200, idempotency_key: `r035-pr3-create-${c}` },
         { userId: u.a, companyId: c, scopes: ['write:invoices'], companyRole: 'owner', tokenJti: 'r035-pr3', oauthAppId: null }));
       await client.query('COMMIT');
       expect(res.isError, res.content[0]!.text).toBeFalsy();

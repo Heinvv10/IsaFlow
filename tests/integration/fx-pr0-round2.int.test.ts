@@ -165,7 +165,7 @@ describe('the supplier legacy `currency` column alone makes a bill foreign', () 
       lineItems: [{ description: 'Returned', quantity: 1, unitPrice: 100, vatType: 'standard' }], submitAction: 'draft',
     }, '/api/accounting/supplier-credit-notes');
     expect(res.state.statusCode, JSON.stringify(res.state.body)).toBe(400);
-    expect(messageOf(res)).toMatch(/linked bill cannot be credited: USD bills are not enabled/);
+    expect(messageOf(res)).toMatch(/in USD, and a supplier credit note cannot be raised in that currency/);
   });
 
   it('a stored blank code is the functional currency: that invoice approves and posts', async () => {
