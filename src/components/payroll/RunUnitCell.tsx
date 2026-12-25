@@ -46,6 +46,9 @@ const figure = (parsed: Read) => (parsed.valid ? parsed.value : undefined);
 
 interface Row { quantity: number; amount: number }
 
+/** What km (in hundredths) at a number of cents a km pays, in cents: the server's own rounding. */
+const paysCents = (km: number, centsPerKm: number) => hoursAmountCents(km / 100, centsPerKm / 100);
+
 /**
  * Whether the stored row is what this send wrote. The server keeps km and amount and no rate a km: both are compared to the
  * cent, and no rate is worked back from them (0.5 km at 4.55 is stored as 2.28, which over 0.5 km says 4.56).
@@ -53,7 +56,7 @@ interface Row { quantity: number; amount: number }
 function wrote(sent: Pair, row: Row | undefined, travel: boolean): boolean {
   if (!row) return sent.km === null;
   if (sent.km !== Math.round(row.quantity * 100)) return false;
-  return !travel || (sent.centsPerKm !== null && hoursAmountCents(sent.km / 100, sent.centsPerKm / 100) === Math.round(row.amount * 100));
+  return !travel || (sent.centsPerKm !== null && paysCents(sent.km, sent.centsPerKm) === Math.round(row.amount * 100));
 }
 
 /** What a row stores, as the boxes count it: the rate is the one sent when the row is this cell's own, else amount over km. */
@@ -220,7 +223,9 @@ export function RunUnitCell({ id, kind, label, quantity, amount, hourlyRate, mul
   };
   const figures = (quantityText: string, rateShown: string) => (travel ? `${quantityText} ${rateShown}` : quantityText);
   const yours = figures(kmText === '' ? `no ${NOUN[kind]}` : km.valid ? `${kmText} ${NOUN[kind]}` : `"${kmText}"`,
-    rateText === '' ? 'and no rate' : `at ${rate.valid && rate.value != null ? formatCents(rate.value, { symbol: false }) : `"${rateText}"`} a km`);
+    rateText === '' ? 'and no rate' : `at ${rate.valid && rate.value != null ? formatCents(rate.value, { symbol: false }) : `"${rateText}"`} a km`)
+    // What Save will pay: a rate someone else changed is under the typed km without their having typed it.
+    + (travel && km.valid && km.value != null && rate.valid && rate.value != null ? `, which pays ${formatCents(paysCents(km.value, rate.value))}` : '');
   const theirs = stored == null ? 'nothing'
     : figures(`${stored / 100} ${NOUN[kind]}`, storedRate == null ? '' : `at ${formatCents(storedRate, { symbol: false })} a km`).trim();
 

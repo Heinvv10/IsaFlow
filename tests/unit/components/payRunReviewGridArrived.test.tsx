@@ -143,7 +143,7 @@ describe('the server refuses a save because someone else changed the row', () =>
     await conflict({ km: 150, rate: 8 });
     await answerAll();
     expect(km().value).toBe('175');
-    expect(note()!.textContent).toMatch(/Yours: 175 km at 8\.00 a km\. Stored now: 150 km at 8\.00 a km\./);
+    expect(note()!.textContent).toMatch(/Yours: 175 km at 8\.00 a km.*Stored now: 150 km at 8\.00 a km\./);
     expect(row().getByText('Someone else changed this row')).toBeTruthy();
     // The very first press names the unsent figure: the grid does not show what is stored.
     let first: string | null = null;
@@ -157,6 +157,29 @@ describe('the server refuses a save because someone else changed the row', () =>
     expect(stored['e-1']).toEqual({ km: 175, rate: 8 });
     expect(note()).toBeNull();
     expect(await held()).toBeNull();
+  });
+
+  it('a change of the rate alone shows the new rate and what Save will pay beside the typed km', async () => {
+    await conflict({ km: 150, rate: 8 });
+    await answerAll();
+    expect(rate().value).toBe('8.00');
+    expect(note()!.textContent).toMatch(/Yours: 175 km at 8\.00 a km, which pays R\D*1\D?400\.00\./);
+  });
+
+  it('Save compares with the figure now on screen: a further change by someone else is refused again, never overwritten', async () => {
+    await conflict({ km: 150, rate: 8 });
+    await answerAll();
+    stored['e-1'] = { km: 160, rate: 9 };
+    await press('Save');
+    expect(sent(1)).toMatchObject({ quantity: 175, expectedQuantity: 150, expectedRatePerKm: 8 });
+    await answerAll();
+    expect(stored['e-1']).toEqual({ km: 160, rate: 9 });
+    expect(km().value).toBe('175');
+    expect(note()!.textContent).toMatch(/175 km at 9\.00 a km, which pays R\D*1\D?575\.00\. Stored now: 160 km at 9\.00 a km/);
+    await press('Save');
+    await answerAll();
+    expect(stored['e-1']).toEqual({ km: 175, rate: 9 });
+    expect(note()).toBeNull();
   });
 
   it('Discard puts the stored figure back', async () => {
