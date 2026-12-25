@@ -23,13 +23,25 @@ const long = (run: string): string => {
 
 /** A secret's name and its separator, quoted or not (the quotes escaped too, as inside a JSON log line). */
 const named = (names: string): string => `(?:${names})(?:\\\\*["'])?\\s*[=:]\\s*`;
-const NAME = 'password|passwd|secret|token|api[_-]?key|cookie';
+// "pass" and "pwd" only where no letter comes before: SMTP_PASS, not "bypass".
+const NAME = 'password|passwd|(?<![A-Za-z])(?:pass|pwd)|secret|token_hash|token|api[_-]?key';
 /** An unquoted value: not one already masked, and not a quote (the quoted rule's). */
 const VALUE = '(?!\\\\*["\']|\\[masked)[^\\s"\',&;}]+';
 
-// Each rule starts where a run starts (the lookbehinds): a very long line stays linear.
+/** A JSON web token in a run of its characters: from "eyJ", with two dots later. Each run is read once, however long. */
+const webTokens = (text: string): string => text.replace(/[\w.-]+/g, (run) => {
+  const at = run.indexOf('eyJ');
+  return at >= 0 && /\.[\w-]+\./.test(run.slice(at)) ? `${run.slice(0, at)}[masked]` : run;
+});
+
+// Each rule starts where a run starts, or takes the rest of the line: a very long line stays linear.
 const RULES: Array<(text: string) => string> = [
-  (t) => t.replace(/eyJ[\w-]*\.[\w-]+\.[\w-]*/g, '[masked]'),
+  webTokens,
+  // A cookie line holds several values: everything after its name.
+  (t) => t.replace(/(cookies?(?:\\*["'])?\s*[=:]\s*)(?!\[masked\]).+/gi, '$1[masked]'),
+  // What a database says of a row, "Key (column)=(value)", and of a statement's parameters, "$1 = value": the value only.
+  (t) => t.replace(/(\)=\()(?!\[masked\])(?:(?!\)=\().)*\)(?!=\()/g, '$1[masked])'),
+  (t) => t.replace(/(\$\d+\s*=\s*)(?!\[masked)(?:'[^']*(?:''[^']*)*'?|[^\s,'"]+)/g, '$1[masked]'),
   // Whatever follows "authorization:", its scheme included.
   (t) => t.replace(new RegExp(`(${named('authorization')}(?:\\\\*["'])?)(?:(?:bearer|basic|token|apikey)\\s+)?${VALUE}`, 'gi'), '$1[masked]'),
   // A bare scheme: only a short lowercase word is prose, and "Basic Salary" is the earning's name.

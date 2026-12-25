@@ -27,18 +27,28 @@ report_shard_results() {
       [ -f "$log" ] || continue
       echo ""
       echo "----- [integration] shard $i/$shards, $db -----"
-      grep -E '^ +(Test Files|Tests) ' "$log"
+      print_masked "shard $i/$shards $db: the totals" 100000 masked_lines '^ +(Test Files|Tests) ' "$log"
       bun scripts/ci/integration/result-lines.ts failed "$log" "$work/c$i/$db.started"
       print_masked "shard $i/$shards $db: the failure excerpt" 100000 masked_excerpt "$log"
-      grep -E '^\[integration\]' "$log"
+      print_masked "shard $i/$shards $db: the gate's notes" 100000 masked_lines '^\[integration\]' "$log"
     done
   done
   return 0
 }
 
+# masker <script> [args]: a masking script under a time limit (CI_INT_MASK_SECONDS, default 60); past it, a failure.
+masker() {
+  timeout -k 5 "$(bound_from_env CI_INT_MASK_SECONDS 60)" bun "$@"
+}
+
+# masked_lines <pattern> <log>: the log's matching lines, masked. No match is not a failure.
+masked_lines() {
+  { grep -E "$1" "$2" || true; } | masker scripts/ci/integration/mask-log.ts
+}
+
 # masked_excerpt <log>: vitest's failure section (capped at 300 lines), masked.
 masked_excerpt() {
-  awk '/⎯ Failed (Tests|Suites) /{on=1} on && n < 300 {print; n++} /^ +Test Files /{on=0}' "$1" | bun scripts/ci/integration/mask-log.ts
+  awk '/⎯ Failed (Tests|Suites) /{on=1} on && n < 300 {print; n++} /^ +Test Files /{on=0}' "$1" | masker scripts/ci/integration/mask-log.ts
 }
 
 # database_logs <work dir> <shard count>: each database's vitest log, as
@@ -129,7 +139,7 @@ print_masked() {
 
 # masked_tail <lines> <log>: the log's last lines, masked.
 masked_tail() {
-  tail -n "$1" "$2" | bun scripts/ci/integration/mask-log.ts
+  tail -n "$1" "$2" | masker scripts/ci/integration/mask-log.ts
 }
 
 # report_integration_failure_logs <work dir> <shard count> <failed shard ids>
@@ -173,7 +183,7 @@ report_integration_failure_logs() {
         echo "(log empty)"
       fi
       echo "----- [integration] shard $i/$shards, $db: error lines, masked -----"
-      print_masked "shard $i/$shards $db: the error lines" "$columns" bun scripts/ci/integration/error-lines.ts "$log"
+      print_masked "shard $i/$shards $db: the error lines" "$columns" masker scripts/ci/integration/error-lines.ts "$log"
     done
   done
   return 0

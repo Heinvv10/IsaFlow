@@ -7,6 +7,7 @@ import { chmodSync, mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:f
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
+import { mask } from '../../../scripts/ci/integration/mask';
 
 const REPORT = join(process.cwd(), 'scripts/ci/integration/report.sh');
 const made: string[] = [];
@@ -39,6 +40,11 @@ const GROUPED = ['ab12-cd34-ef56-gh78', 'q1w2_e3r4_t5y6_u7i8', 'abcd1234-efgh567
 const WORDED = 'password:sesameword and api_key: plainapikey and secret = spacedvalue and token: swordfish and cookie: chocolatechip'
   + ' and passwd": openbarley';
 const SCHEMED = 'Bearer lowercaselongtokn and Basic Zm9vYmFy and bearer MixedCase and authorization: letmein and authorization=Bearer zzq';
+// Other names, a database's own refusal text and statement parameters, and everything after the first pair of a cookie line.
+const MORE = ['mailpassword', 'shortpwdword', 'hashedthing', 'rowsecret', 'otherrowsecret', 'paramsecret', "quoted param''s end", 'laterpairword', 'arraypairword'];
+const MORE_TEXT = `SMTP_PASS=mailpassword pwd: shortpwdword token_hash=hashedthing Key (token_hash)=(rowsecret) already exists.`
+  + ` Key (company_id, code)=(7, otherrowsecret (pty)) is not present in table "x". parameters: $1 = 'paramsecret', $2 = 'quoted param''s end'`;
+const COOKIE_LINES = ['cookie: sid=a1; theme=laterpairword', 'set-cookie: [ "sid=a1; Path=/", "other=arraypairword" ]'];
 const PLANTED = [long, jwt, brief, 'hunter2', 'zq9x', 'opaque-value', 'person@example.test', 'two words', 'k7Qp2', '8f14e45fceea167a',
   ...WORDS, ...SCHEMES, ...GROUPED];
 const PLANTED_TEXT = `${long} and ${jwt} and ${brief} and ${url} and password=zq9x and Bearer opaque-value for person@example.test`
@@ -165,6 +171,48 @@ describe('a failed shard\'s log tail', () => {
     expect(out).toContain('[integration] shard 1/1 isaflow_test: the failure excerpt NOT PRINTED: the masker failed');
     expect(run.status).toBe(1);
   });
+});
+
+describe('further shapes', () => {
+  it('lets none of them through, in the tail and in the error lines, and keeps the column names', () => {
+    const lines = [MORE_TEXT, ...COOKIE_LINES];
+    const tail = report(lines).stdout;
+    const errors = errorLines([entry(MORE_TEXT), ...COOKIE_LINES.map((l) => entry(l)), failed(FILE), ' Test Files  1 failed (1)']).join('\n');
+    for (const out of [tail, errors]) {
+      for (const secret of MORE) expect(out, secret).not.toContain(secret);
+      expect(out).toContain('Key (token_hash)=([masked]) already exists.');
+      expect(out).toContain('Key (company_id, code)=([masked]) is not present');
+      expect(out).toContain('$1 = [masked]');
+    }
+  });
+
+  it('masks the totals and the gate\'s own notes too, and a passing match is not a failed masker', () => {
+    const run = report(['      Tests  1 failed (1) password=rawtotalsecret', '[integration] note: password=rawnotesecret', ' Test Files  1 failed (1)']);
+    expect(run.stdout).not.toContain('rawtotalsecret');
+    expect(run.stdout).not.toContain('rawnotesecret');
+    expect(run.stdout).toContain('[integration] note: password=[masked]');
+    expect(run.stdout).toContain('Test Files  1 failed (1)');
+    expect(report(['no totals, no notes']).stdout).not.toContain('the totals NOT PRINTED');
+  });
+
+  it('gives the masker a time limit, says so and prints nothing of the log', () => {
+    const bin = mkdtempSync(join(tmpdir(), 'isaflow-error-lines-slow-'));
+    made.push(bin);
+    writeFileSync(join(bin, 'bun'), '#!/bin/sh\ncase "$1" in *mask-log.ts|*error-lines.ts) exec sleep 30 ;; esac\n');
+    chmodSync(join(bin, 'bun'), 0o755);
+    const run = report(['a line never masked', ' Test Files  1 failed (1)'], { ...process.env, PATH: `${bin}:${process.env.PATH}`, CI_INT_MASK_SECONDS: '1' });
+    expect(run.stdout).toContain('[integration] shard 1/1 isaflow_test: the log tail NOT PRINTED: the masker failed');
+    expect(run.stdout).not.toContain('a line never masked');
+    expect(run.status).toBe(1);
+  }, 30_000);
+
+  it.each(['eyJ', 'eyJ.', 'cookie:', ')=(', '$1 =', 'pwd=', 'Key (a)=('])('stays fast on a very long run of %s', (piece) => {
+    const text = piece.repeat(Math.ceil(400_000 / piece.length));
+    const start = performance.now();
+    mask(text);
+    // Linear work takes milliseconds; a quadratic rule takes tens of seconds at this length.
+    expect(performance.now() - start).toBeLessThan(3000);
+  }, 120_000);
 });
 
 describe('a failed test\'s excerpt', () => {
