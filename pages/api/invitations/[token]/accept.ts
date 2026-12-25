@@ -10,6 +10,7 @@ import { log } from '@/lib/logger';
 import { rollbackFailed } from '@/lib/rollbackFailed';
 import { issueInviteSession } from '@/lib/auth/inviteAcceptSession';
 import { migrationAdminPool } from '@/lib/auth/migrationAdminPool';
+import { requireActiveAccount } from '@/lib/auth/requireActiveAccount';
 import {
   accountHasVerifiedFactor, invitationAccountRole, isEstablishedAccount, MIN_NEW_PASSWORD_LENGTH, resolveInvitationAccount,
 } from '@/lib/auth/inviteAccount';
@@ -191,6 +192,17 @@ const handler: NextApiHandler = async (req, res) => {
       // locks the rightful invitee out of their own link for an hour.
       await refund();
       return res.status(409).json({ success: false, error: { code: 'IDENTITY_MISMATCH', message: 'Invitation does not match this account' } });
+    }
+    // An account a platform admin has switched off (users standing: is_active, status, suspended_at) is refused
+    // as /api/auth/login refuses it, after the password proved who this is and before anything is written or a
+    // session issued: the invitation stays pending, usable if the account is switched on again. Read on `client`
+    // (migration_admin), not `sql`: withInviteToken's transaction cannot see the users row (requireActiveAccount).
+    // Refunded like the verdicts around it: reachable only after signIn.
+    const standing = await requireActiveAccount(tok.user.id, client);
+    if (standing) {
+      log.warn('invite accept refused: account not in good standing', { inviteId: inv.id, companyId: inv.company_id }, 'auth');
+      await refund();
+      return res.status(403).json({ success: false, error: standing });
     }
     // /api/auth/login withholds the session from an account with a verified
     // second factor until the code is given; a password here must not skip

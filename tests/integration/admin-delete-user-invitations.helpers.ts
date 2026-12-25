@@ -61,7 +61,14 @@ export const passwordSets: string[] = [];
 let ipSeq = 0;
 
 type Route = (req: never, res: never) => Promise<unknown>;
-export type Answer = { status: number; body: { success?: boolean; error?: { code?: string; message?: string } } };
+export type Answer = {
+  status: number; body: { success?: boolean; error?: { code?: string; message?: string } };
+  /** The Set-Cookie headers the route wrote (the accept routes only). */
+  setCookie?: string[];
+};
+/** Every Set-Cookie value a route wrote on the stub response. */
+const setCookies = (state: { getHeader(name: string): unknown }): string[] =>
+  ([] as unknown[]).concat(state.getHeader('set-cookie') ?? []).map(String);
 
 /** A user with a GoTrue account, member (viewer) of each company in `memberOf`. Email defaults to `<id>@test.local`. */
 export async function seedUser(opts: { memberOf?: readonly string[]; email?: string } = {}): Promise<{ id: string; email: string }> {
@@ -116,7 +123,7 @@ export async function legacyAccept(userId: string, raw: string): Promise<Answer>
   req.body = {};
   const result = response();
   await (route as unknown as Route)(req as never, result.res as never);
-  return { status: result.state.statusCode, body: result.state.body as Answer['body'] };
+  return { status: result.state.statusCode, body: result.state.body as Answer['body'], setCookie: setCookies(result.state) };
 }
 
 /** POST /api/invitations/<token>/accept with a password (anonymous; GoTrue is the stub below). */
@@ -132,7 +139,7 @@ export async function newAccept(raw: string): Promise<Answer> {
   } as unknown as NextApiRequest;
   const result = response();
   await (route as unknown as Route)(req as never, result.res as never);
-  return { status: result.state.statusCode, body: result.state.body as Answer['body'] };
+  return { status: result.state.statusCode, body: result.state.body as Answer['body'], setCookie: setCookies(result.state) };
 }
 
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
