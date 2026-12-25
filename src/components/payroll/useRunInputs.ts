@@ -3,8 +3,11 @@
  *
  * Commits run one at a time, in the order they were made: the server answers
  * each with the whole run, so a slower earlier answer landing last would put
- * old figures over newer ones. Each PUT carries the amount the cell last held,
- * read when it is sent, so a queued second edit of a cell expects the first.
+ * old figures over newer ones. Each PUT says what the grid showed when the user acted,
+ * not when the queue gets to it: an answer in between can bring a colleague's
+ * change, which the edit must be refused over, not sent as expected. The one
+ * exception is the user's own saves still in the queue: what each of them wrote,
+ * and only that, is taken from its answer.
  * A 4xx wrote nothing; anything else may have, so every failure re-reads the
  * run and its amounts and that one cell shows what is stored. Other cells keep
  * what is typed in them, and the grid stays up if the re-read fails too. Edits
@@ -12,8 +15,8 @@
  * would pass the check that just stopped the one before them.
  *
  * `drained` waits for the queue. `settled` waits too, then says what must stop
- * the approval preview: refused text still in a cell, a failed re-read, or a
- * failed save nobody has been told about yet. A failure is reported once: the
+ * the approval preview: refused text still in a cell, a failed re-read, km with
+ * no rate a km, or a failed save nobody has been told about yet. A failure is reported once: the
  * cell is back on the stored amount and the row says why, so a second press
  * goes ahead on figures that are on screen.
  */
@@ -21,6 +24,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { apiErrorMessage, apiJson } from '@/lib/apiFetch';
 import type { ResponseFor } from '@/lib/apiRoutes';
 import { log } from '@/lib/logger';
+import { travelRateCents } from '@/modules/accounting/services/payroll/payrollTravelRate';
 import type { RunDetail } from '@/components/payroll/useRunDetail';
 
 type State = ResponseFor<'/api/payroll/runs/{}/inputs'>;
@@ -33,15 +37,27 @@ export interface RowSave {
   message?: string;
 }
 
+/** Why a box holds approval: text it could not read, or km with no rate a km. */
+export type CellHold = 'refused' | 'rate';
+
 const SAVE_FAILED = 'Could not save this amount - try again';
 export const HELD_REFUSED = 'An amount in the grid could not be read. Correct or clear it before you approve.';
 export const HELD_FAILED = 'A save failed: see the row. The grid shows what is stored. Review & approve again to go on without it.';
 export const HELD_STALE = 'This run could not be re-read after a failed save. Reload the page before you approve.';
+export const HELD_RATE = 'A travel row has km and no rate a km. Enter the rate, or empty the km, before you approve.';
 
 export const hoursKey = (employeeId: string) => `${employeeId}:hours`;
 export const unitsKey = (employeeId: string, kind: string, multiplier: number | null) => `${employeeId}:${kind}${multiplier ?? ''}`;
 export const cellKey = (employeeId: string, componentId: string) => `${employeeId}:${componentId}`;
 const amountAt = (inputs: RunInputs | null, key: string) => inputs?.amounts.find((a) => cellKey(a.employeeId, a.componentId) === key);
+const shownRate = (quantity: number, amount: number) => {
+  const cents = travelRateCents(quantity, amount);
+  return cents == null ? null : cents / 100;
+};
+/** What one save wrote, taken from its answer into what a later click saw. */
+type Take = (seen: RunInputs, answer: RunInputs) => RunInputs;
+const swap = <T,>(seen: T[], answer: T[], wrote: (row: T) => boolean): T[] => [...seen.filter((r) => !wrote(r)), ...answer.filter(wrote)];
+const takeAmount = (key: string): Take => (seen, answer) => ({ ...seen, amounts: swap(seen.amounts, answer.amounts, (a) => cellKey(a.employeeId, a.componentId) === key) });
 
 export function useRunInputs(runId: string, active: boolean, onRun: (run: RunDetail) => void) {
   const [inputs, setInputs] = useState<RunInputs | null>(null);
@@ -55,10 +71,12 @@ export function useRunInputs(runId: string, active: boolean, onRun: (run: RunDet
   const refused = useRef(new Set<string>());
   const failed = useRef(new Set<string>());
   const stale = useRef(false);
+  const holds = useRef(new Map<string, CellHold>());
+  const [noRate, setNoRate] = useState<Record<string, boolean>>({});
   // Per cell: bumped when a commit fails, so what was queued behind it can tell.
   const lapsed = useRef(new Map<string, { turn: number; message: string }>());
-  // The commits not yet finished, by the cell each writes.
-  const unanswered = useRef(new Set<{ key: string }>());
+  // The commits not yet finished, each with what it writes and, once answered, the answer.
+  const unanswered = useRef(new Set<{ key: string; take: Take; answer?: RunInputs }>());
 
   const adopt = useCallback((next: RunInputs | null) => {
     // MoneyField drops refused text for a different amount from the server, and a conflict has no field at all.
@@ -100,9 +118,11 @@ export function useRunInputs(runId: string, active: boolean, onRun: (run: RunDet
     if (active && runId) void reload(false);
   }, [active, runId, reload, adopt]);
 
-  /** One cell's commit, queued behind the others: `body` is read when it is sent, so it carries what the cell then held. */
-  const send = useCallback((key: string, body: () => Record<string, unknown>) => {
-    const mine = { key };
+  /** One cell's commit, queued behind the others: `body` is told what the grid showed at this moment; `take` is what it writes. */
+  const send = useCallback((key: string, take: Take, body: (seen: RunInputs | null) => Record<string, unknown>) => {
+    const shown = known.current;
+    const ahead = [...unanswered.current];
+    const mine: { key: string; take: Take; answer?: RunInputs } = { key, take };
     unanswered.current.add(mine);
     refused.current.delete(key);
     setSaves((s) => ({ ...s, [key]: { state: 'saving' } }));
@@ -115,8 +135,10 @@ export function useRunInputs(runId: string, active: boolean, onRun: (run: RunDet
         return;
       }
       try {
-        const state = await apiJson(`/api/payroll/runs/${runId}/inputs`, { method: 'PUT', body: JSON.stringify(body()) }, SAVE_FAILED);
+        const sent = JSON.stringify(body(shown && ahead.reduce((seen, own) => (own.answer ? own.take(seen, own.answer) : seen), shown)));
+        const state = await apiJson(`/api/payroll/runs/${runId}/inputs`, { method: 'PUT', body: sent }, SAVE_FAILED);
         if (currentRun.current !== runId) return;
+        mine.answer = state.inputs;
         adopt(state.inputs);
         onRun(state.run);
         failed.current.delete(key);
@@ -140,7 +162,7 @@ export function useRunInputs(runId: string, active: boolean, onRun: (run: RunDet
 
   const commit = useCallback((employeeId: string, componentId: string, cents: number) => {
     const key = cellKey(employeeId, componentId);
-    send(key, () => ({ employeeId, componentId, amount: cents / 100, expectedAmount: amountAt(known.current, key)?.amount ?? 0 }));
+    send(key, takeAmount(key), (seen) => ({ employeeId, componentId, amount: cents / 100, expectedAmount: amountAt(seen, key)?.amount ?? 0 }));
   }, [send]);
 
   /**
@@ -148,9 +170,13 @@ export function useRunInputs(runId: string, active: boolean, onRun: (run: RunDet
    * and names the plain amount it replaces, if it showed one. `hundredths` null clears the row; 0 is an entered nil.
    */
   const commitHours = useCallback((employeeId: string, hundredths: number | null) => {
-    send(hoursKey(employeeId), () => {
-      const basic = known.current?.hours.employees.find((e) => e.employeeId === employeeId)?.componentId;
-      const held = basic ? amountAt(known.current, cellKey(employeeId, basic)) : undefined;
+    const take: Take = (seen, answer) => {
+      const basic = answer.hours.employees.find((e) => e.employeeId === employeeId)?.componentId;
+      return basic ? takeAmount(cellKey(employeeId, basic))(seen, answer) : seen;
+    };
+    send(hoursKey(employeeId), take, (seen) => {
+      const basic = seen?.hours.employees.find((e) => e.employeeId === employeeId)?.componentId;
+      const held = basic ? amountAt(seen, cellKey(employeeId, basic)) : undefined;
       return {
         employeeId, quantity: hundredths == null ? null : hundredths / 100, expectedQuantity: held?.quantity ?? null,
         ...(held && held.quantity == null && held.amount != null ? { expectedAmount: held.amount } : {}),
@@ -163,11 +189,15 @@ export function useRunInputs(runId: string, active: boolean, onRun: (run: RunDet
    * it last showed (null: none). `hundredths` null clears the row.
    */
   const commitUnits = useCallback((employeeId: string, kind: 'overtime' | 'travel', multiplier: number | null, hundredths: number | null, rateCents: number | null) => {
-    send(unitsKey(employeeId, kind, multiplier), () => {
-      const held = known.current?.units.rows.find((r) => r.employeeId === employeeId && r.kind === kind && r.multiplier === multiplier);
+    const own = (r: RunInputs['units']['rows'][number]) => r.employeeId === employeeId && r.kind === kind && r.multiplier === multiplier;
+    const take: Take = (seen, answer) => ({ ...seen, units: { ...seen.units, rows: swap(seen.units.rows, answer.units.rows, own) } });
+    send(unitsKey(employeeId, kind, multiplier), take, (seen) => {
+      const held = seen?.units.rows.find((r) => r.employeeId === employeeId && r.kind === kind && r.multiplier === multiplier);
       return { employeeId, units: {
         kind, multiplier, quantity: hundredths == null ? null : hundredths / 100, ratePerKm: rateCents == null ? null : rateCents / 100,
         expectedQuantity: held?.quantity ?? null,
+        // The rate shown too: the km alone do not show that someone else changed the rate.
+        ...(kind === 'travel' ? { expectedRatePerKm: held ? shownRate(held.quantity, held.amount) : null } : {}),
       } };
     });
   }, [send]);
@@ -175,6 +205,13 @@ export function useRunInputs(runId: string, active: boolean, onRun: (run: RunDet
   /** The cell holds text MoneyField refused: nothing was sent, and what is on screen is not what is stored. */
   const refuse = useCallback((employeeId: string, componentId: string) => {
     refused.current.add(cellKey(employeeId, componentId));
+  }, []);
+
+  /** What a hours, overtime or travel box says it holds now (null: nothing, or the box is gone). */
+  const hold = useCallback((key: string, why: CellHold | null) => {
+    if (why) holds.current.set(key, why);
+    else holds.current.delete(key);
+    setNoRate((n) => (Boolean(n[key]) === (why === 'rate') ? n : { ...n, [key]: why === 'rate' }));
   }, []);
 
   /** The column moved off this component: its cells, and any refused text in them, are gone. */
@@ -192,8 +229,9 @@ export function useRunInputs(runId: string, active: boolean, onRun: (run: RunDet
 
   const settled = useCallback(async (): Promise<string | null> => {
     await drained();
-    if (refused.current.size > 0) return HELD_REFUSED;
+    if (refused.current.size > 0 || [...holds.current.values()].includes('refused')) return HELD_REFUSED;
     if (stale.current) return HELD_STALE;
+    if (holds.current.size > 0) return HELD_RATE;
     if (failed.current.size > 0) {
       failed.current.clear();
       return HELD_FAILED;
@@ -201,5 +239,5 @@ export function useRunInputs(runId: string, active: boolean, onRun: (run: RunDet
     return null;
   }, [drained]);
 
-  return { inputs, loadError, saves, resets, commit, commitHours, commitUnits, refuse, forgetRefused, drained, settled };
+  return { inputs, loadError, saves, resets, commit, commitHours, commitUnits, refuse, hold, noRate, forgetRefused, drained, settled };
 }

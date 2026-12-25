@@ -6,7 +6,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import React from 'react';
 import { render, screen, fireEvent, waitFor, cleanup } from '@testing-library/react';
 import { inputsBody, ok, line, runBody } from './payroll/payrollRunFixtures';
-import { body, cell, fetchMock, puts, serve, settle, type } from './payroll/payRunGridHarness';
+import { body, cell, fetchMock, pressApprove, puts, serve, settle, type } from './payroll/payRunGridHarness';
 
 vi.mock('@/components/layout/AppLayout', () => ({
   AppLayout: ({ children }: { children: React.ReactNode }) => <div>{children}</div>,
@@ -130,3 +130,24 @@ describe('hours cell', () => {
   });
 });
 
+
+describe('hours box with refused text', () => {
+  it('holds approval while the text is in the box, and not once a stored figure has taken its place', async () => {
+    serve(() => ok(inputsBody(run, withHours([stored(160, 13680)]))), { run, inputs: withHours([stored(150, 12825)]) });
+    render(<PayrollRunDetailPage />);
+    const input = await cell('Riaan Smit', 'Hours');
+    type(input, 'abc');
+    fireEvent.blur(input);
+    await waitFor(() => expect(input.getAttribute('aria-invalid')).toBe('true'));
+    pressApprove();
+    expect(await screen.findByText(/could not be read/)).toBeTruthy();
+    expect(screen.queryByRole('dialog')).toBeNull();
+    // Another cell's save brings the hours another session stored.
+    const other = await cell('Thandi Nkosi');
+    type(other, '2');
+    fireEvent.blur(other);
+    await waitFor(() => expect(input.value).toBe('160'));
+    pressApprove();
+    expect(await screen.findByRole('dialog')).toBeTruthy();
+  });
+});

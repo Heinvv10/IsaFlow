@@ -4,9 +4,9 @@
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import React from 'react';
-import { render, screen, fireEvent, waitFor, cleanup } from '@testing-library/react';
+import { render, screen, fireEvent, waitFor, cleanup, within } from '@testing-library/react';
 import { inputsBody, ok, line, runBody } from './payroll/payrollRunFixtures';
-import { body, cell, fetchMock, puts, serve, settle, type } from './payroll/payRunGridHarness';
+import { body, cell, fetchMock, pressApprove, puts, rowOf, serve, settle, type } from './payroll/payRunGridHarness';
 
 vi.mock('@/components/layout/AppLayout', () => ({
   AppLayout: ({ children }: { children: React.ReactNode }) => <div>{children}</div>,
@@ -159,5 +159,115 @@ describe('travel when the stored row changes under the cell', () => {
     answers[2]!();
     await waitFor(() => expect(answers).toHaveLength(4));
     expect(sent(3)).toMatchObject({ quantity: 200, ratePerKm: 7 });
+  });
+});
+
+const other = async (rate = '6') => {
+  enter(await cell('Thandi Nkosi', 'Travel km'), '10');
+  enter(screen.getByLabelText('Rate a km, Travel km, Thandi Nkosi') as HTMLInputElement, rate);
+};
+const savedOn = () => within(rowOf('Riaan Smit')).findByText(/^Saved/);
+const shownRate = () => rateInput().value.replace(',', '.');
+
+describe('travel: the rate stays when the km are emptied or set to 0', () => {
+  it.each([
+    ['emptied', '', [], null],
+    ['set to 0', '0', [row(0, 6)], 0],
+  ])('km %s, then a new figure, is sent at the same rate', async (_how, text, after, expected) => {
+    const answers = [units(after), units([row(200, 6)])];
+    const input = await open([row(100, 6)], () => ok(inputsBody(run, answers.shift()!)));
+    enter(input, text);
+    await savedOn();
+    expect(shownRate()).toMatch(/^6(\.00)?$/);
+    enter(input, '200');
+    await waitFor(() => expect(puts()).toHaveLength(2));
+    expect(sent(1)).toMatchObject({ quantity: 200, ratePerKm: 6, expectedQuantity: expected, expectedRatePerKm: null });
+  });
+
+  it('a rate a colleague stored replaces the one the box kept', async () => {
+    const answers = [units([]), units([row(150, 7)]), units([row(200, 7)])];
+    const input = await open([row(100, 6)], () => ok(inputsBody(run, answers.shift()!)));
+    enter(input, '');
+    await savedOn();
+    await other();
+    await waitFor(() => expect(input.value).toBe('150'));
+    expect(shownRate()).toMatch(/^7(\.00)?$/);
+    enter(input, '200');
+    await waitFor(() => expect(puts()).toHaveLength(3));
+    expect(sent(2)).toMatchObject({ quantity: 200, ratePerKm: 7, expectedQuantity: 150, expectedRatePerKm: 7 });
+  });
+});
+
+describe('travel km with no rate a km', () => {
+  const MESSAGE = /not saved: enter the rate a km/i;
+  const held = async () => {
+    pressApprove();
+    expect(await screen.findByText(/has km and no rate a km/)).toBeTruthy();
+    expect(screen.queryByRole('dialog')).toBeNull();
+  };
+
+  it.each([
+    ['typed on a new row', [], (input: HTMLInputElement) => enter(input, '200')],
+    ['whose rate is emptied', [row(100, 6)], () => enter(rateInput(), '')],
+  ])('km %s say so on the row, show no Saved and hold approval until the rate is entered', async (_how, rows, act) => {
+    const input = await open(rows, () => ok(inputsBody(run, units([row(200, 6)]))));
+    act(input);
+    expect(await within(rowOf('Riaan Smit')).findByText(MESSAGE)).toBeTruthy();
+    expect(within(rowOf('Riaan Smit')).queryByText(/^Saved/)).toBeNull();
+    expect(rateInput().getAttribute('aria-invalid')).toBe('true');
+    expect(puts()).toHaveLength(0);
+    await held();
+    await held();
+    enter(rateInput(), '6');
+    await savedOn();
+    expect(within(rowOf('Riaan Smit')).queryByText(MESSAGE)).toBeNull();
+    expect(rateInput().getAttribute('aria-invalid')).toBe('false');
+    pressApprove();
+    expect(await screen.findByRole('dialog')).toBeTruthy();
+  });
+
+  it('an earlier save of the row does not show as Saved while km wait for a rate', async () => {
+    const answers = [units([]), units([row(200, 6)])];
+    const input = await open([row(100, 6)], () => ok(inputsBody(run, answers.shift()!)));
+    enter(input, '');
+    await savedOn();
+    enter(rateInput(), '');
+    enter(input, '200');
+    expect(await within(rowOf('Riaan Smit')).findByText(MESSAGE)).toBeTruthy();
+    expect(within(rowOf('Riaan Smit')).queryByText(/^Saved/)).toBeNull();
+  });
+});
+
+describe('travel: refused text that has left the box', () => {
+  it('holds approval while in the box, and not once a stored figure has taken its place', async () => {
+    const input = await open([row(100, 6)], () => ok(inputsBody(run, units([row(150, 6), { ...row(10, 6), employeeId: 'e-2' }]))));
+    enter(input, 'abc');
+    await waitFor(() => expect(input.getAttribute('aria-invalid')).toBe('true'));
+    pressApprove();
+    expect(await screen.findByText(/could not be read/)).toBeTruthy();
+    expect(screen.queryByRole('dialog')).toBeNull();
+    await other();
+    await waitFor(() => expect(input.value).toBe('150'));
+    await settle();
+    pressApprove();
+    expect(await screen.findByRole('dialog')).toBeTruthy();
+  });
+});
+
+describe('travel km queued behind another cell', () => {
+  const server = async (colleague: ReturnType<typeof row>) => {
+    const answers: Array<() => void> = [];
+    const stored = () => units([colleague, { ...row(10, 6), employeeId: 'e-2' }]);
+    const input = await open([row(100, 6)], () => new Promise<Response>((resolve) => { answers.push(() => resolve(ok(inputsBody(run, stored())))); }));
+    await other();
+    await waitFor(() => expect(answers).toHaveLength(1));
+    enter(input, '200');
+    answers[0]!();
+    await waitFor(() => expect(answers).toHaveLength(2));
+  };
+
+  it.each([['km', row(150, 6)], ['rate', row(100, 7)]])('expects what the row showed when typed, not a colleague\'s new %s', async (_what, colleague) => {
+    await server(colleague);
+    expect(sent(1)).toMatchObject({ quantity: 200, ratePerKm: 6, expectedQuantity: 100, expectedRatePerKm: 6 });
   });
 });

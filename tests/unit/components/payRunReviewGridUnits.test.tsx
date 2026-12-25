@@ -86,7 +86,7 @@ describe('travel km', () => {
     type(rate, '6');
     fireEvent.blur(rate);
     await waitFor(() => expect(puts()).toHaveLength(1));
-    expect(body(0)).toEqual({ employeeId: 'e-1', units: { kind: 'travel', multiplier: null, quantity: 1000, ratePerKm: 6, expectedQuantity: null } });
+    expect(body(0)).toEqual({ employeeId: 'e-1', units: { kind: 'travel', multiplier: null, quantity: 1000, ratePerKm: 6, expectedQuantity: null, expectedRatePerKm: null } });
     expect(screen.getByText(/^R\s6\.00 a km$/)).toBeTruthy();
   });
 

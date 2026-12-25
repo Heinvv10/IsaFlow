@@ -19,7 +19,7 @@ import { RunHoursCell } from '@/components/payroll/RunHoursCell';
 import { Select } from '@/components/ui/Select';
 import { PayrollRunLinesTable, type OnExplain, type RunLineAmounts } from '@/components/payroll/PayrollRunLinesTable';
 import { RunUnitCell } from '@/components/payroll/RunUnitCell';
-import { cellKey, hoursKey, unitsKey, type RowSave, type RunInputComponent, type RunInputs } from '@/components/payroll/useRunInputs';
+import { cellKey, hoursKey, unitsKey, type CellHold, type RowSave, type RunInputComponent, type RunInputs } from '@/components/payroll/useRunInputs';
 import { formatCurrency } from '@/utils/formatters';
 
 interface Props {
@@ -33,6 +33,9 @@ interface Props {
   commitUnits: (employeeId: string, kind: 'overtime' | 'travel', multiplier: number | null, hundredths: number | null, rateCents: number | null) => void;
   refuse: (employeeId: string, componentId: string) => void;
   forgetRefused: (componentId: string) => void;
+  hold: (key: string, why: CellHold | null) => void;
+  /** The travel cells (by unitsKey) with km and no rate a km. */
+  noRate: Record<string, boolean>;
   onPayslip?: (line: RunLineAmounts) => void;
   /** "How was this calculated?" on each statutory cell (EX-core). */
   onExplain?: OnExplain;
@@ -82,7 +85,7 @@ function ComponentPicker({ column, options, value, onChange }: {
 const hasOvertimeOrCommission = (earnings: RunInputComponent[]) =>
   earnings.some((c) => c.sarsSourceCode === '3606' || c.sarsSourceCode === '3607');
 
-export function PayRunReviewGrid({ runId, lines, inputs, saves, resets, commit, commitHours, commitUnits, refuse, forgetRefused, onPayslip, onExplain }: Props) {
+export function PayRunReviewGrid({ runId, lines, inputs, saves, resets, commit, commitHours, commitUnits, refuse, forgetRefused, hold, noRate, onPayslip, onExplain }: Props) {
   const earnings = inputs.components.filter((c) => c.componentType === 'earning');
   const deductions = inputs.components.filter((c) => c.componentType === 'deduction');
   const [pickedEarning, setEarningId] = useState('');
@@ -138,7 +141,7 @@ export function PayRunReviewGrid({ runId, lines, inputs, saves, resets, commit, 
     return (
       <RunHoursCell id={`run-${runId}-hours-${row}`} employeeId={l.employeeId} employeeName={l.employeeName} unit={e.unit} rate={e.rate}
         quantity={captured?.quantity ?? null} amount={captured?.amount ?? null} replaces={replaces} resetKey={resets[hoursKey(l.employeeId)] ?? 0}
-        onCommit={(h) => commitHours(l.employeeId, h)} onRefuse={() => refuse(l.employeeId, 'hours')} />
+        onCommit={(h) => commitHours(l.employeeId, h)} holdKey={hoursKey(l.employeeId)} onHold={hold} />
     );
   };
 
@@ -166,7 +169,7 @@ export function PayRunReviewGrid({ runId, lines, inputs, saves, resets, commit, 
         hourlyRate={hourlyRate} multiplier={multiplier}
         resetKey={resets[unitsKey(l.employeeId, kind, m)] ?? 0} saving={saves[unitsKey(l.employeeId, kind, m)]?.state === 'saving'}
         kmThisTaxYear={kind === 'travel' ? runUnits.kmToDate.find((k) => k.employeeId === l.employeeId)?.km ?? null : null}
-        onCommit={(h, rate) => commitUnits(l.employeeId, kind, m, h, rate)} onRefuse={() => refuse(l.employeeId, `${kind}${m ?? ''}`)} />
+        onCommit={(h, rate) => commitUnits(l.employeeId, kind, m, h, rate)} holdKey={unitsKey(l.employeeId, kind, m)} onHold={hold} />
     );
   };
   const unitColumns = [
@@ -175,7 +178,10 @@ export function PayRunReviewGrid({ runId, lines, inputs, saves, resets, commit, 
   ];
 
   const save = (l: RunLineAmounts) => {
-    const s = rowSave(saves, l.employeeId);
+    const last = rowSave(saves, l.employeeId);
+    // Km with no rate are not sent, so the row is not saved whatever else was.
+    const s: RowSave | undefined = last?.state !== 'error' && noRate[unitsKey(l.employeeId, 'travel', null)]
+      ? { state: 'error', message: 'Travel km not saved: enter the rate a km' } : last;
     return s ? <AutosaveStatus state={s.state} savedAt={s.savedAt} errorMessage={s.message} className="flex max-w-44" /> : null;
   };
 
