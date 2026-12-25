@@ -6,7 +6,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { fireEvent, cleanup, act } from '@testing-library/react';
 import { fetchMock, puts, type } from './payroll/payRunGridHarness';
 import {
-  answerAll, api, button, colleague, enter, flush, held, km, note, open, press, rate, reason, row, sent, stored, waiting,
+  answer, answerAll, api, button, colleague, enter, flush, held, holdReads, km, note, open, press, rate, reason, row, sent, stored, waiting,
 } from './payroll/travelServerHarness';
 
 beforeEach(() => { fetchMock.mockReset(); vi.stubGlobal('fetch', fetchMock); });
@@ -180,6 +180,35 @@ describe('the server refuses a save because someone else changed the row', () =>
     await answerAll();
     expect(stored['e-1']).toEqual({ km: 175, rate: 9 });
     expect(note()).toBeNull();
+  });
+
+  it('a refused save is not the cell\'s own: the same figure stored by someone else still shows under what is typed next', async () => {
+    await open({ 'e-1': { km: 150, rate: 8 } });
+    stored['e-1'] = { km: 175, rate: 8 }; // someone else, with the same km; this page has not heard
+    await enter(km(), '175');
+    const release = holdReads();
+    await answer(); // refused; the page is still reading the row again
+    type(km(), '190');
+    await release();
+    expect(note()!.textContent).toMatch(/Yours: 190 km.*Stored now: 175 km/);
+    fireEvent.blur(km());
+    await flush();
+    await answerAll();
+    expect(mine()).toHaveLength(1);
+    expect(stored['e-1']).toEqual({ km: 175, rate: 8 });
+  });
+
+  it('nor is one queued behind a failed save, which is never sent', async () => {
+    await open({ 'e-1': { km: 150, rate: 8 } });
+    await enter(km(), '160');
+    const release = holdReads();
+    await answer(false);
+    await enter(km(), '175');
+    await release();
+    expect(mine()).toHaveLength(1);
+    type(km(), '190');
+    await arrives({ km: 175, rate: 8 });
+    expect(note()!.textContent).toMatch(/Yours: 190 km.*Stored now: 175 km/);
   });
 
   it('Discard puts the stored figure back', async () => {

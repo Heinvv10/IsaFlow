@@ -41,6 +41,14 @@ function save(init: RequestInit): Response {
 
 const ignore = () => undefined;
 
+let gate: Promise<void> | null = null;
+/** The page's next re-reads of the rows wait until the returned function is called. */
+export function holdReads(): () => Promise<void> {
+  let release!: () => void;
+  gate = new Promise<void>((resolve) => { release = resolve; });
+  return async () => { gate = null; release(); await flush(); };
+}
+
 function Page() {
   const grid = useRunInputs(RUN_ID, true, ignore);
   api = grid;
@@ -51,9 +59,10 @@ function Page() {
 export async function open(rows: Record<string, Row | null>) {
   stored = { ...rows };
   waiting = [];
+  gate = null;
   serve((init) => new Promise<Response>((resolve) => {
     waiting.push({ answer: (works) => resolve(works ? save(init) : refusal(500, 'The server is down')) });
-  }), { run, read: () => ok(state()) });
+  }), { run, read: () => (gate ? gate.then(() => ok(state())) : ok(state())) as Response });
   render(<Page />);
   await screen.findByLabelText('Travel km, Riaan Smit');
 }
