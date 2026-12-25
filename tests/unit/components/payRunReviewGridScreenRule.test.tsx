@@ -4,78 +4,11 @@
  * `fetch` is stubbed with a server that keeps rows and refuses a save that expected something else.
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import React from 'react';
-import { render, screen, fireEvent, cleanup, within, act } from '@testing-library/react';
-import { inputsBody, ok, line, runBody, RUN_ID } from './payroll/payrollRunFixtures';
-import { fetchMock, puts, rowOf, serve, type } from './payroll/payRunGridHarness';
-import { PayRunReviewGrid } from '@/components/payroll/PayRunReviewGrid';
-import { useRunInputs } from '@/components/payroll/useRunInputs';
-
-const run = runBody({ lines: [line('1', 'Riaan Smit'), line('2', 'Thandi Nkosi')] });
-interface Row { km: number; rate: number }
-let stored: Record<string, Row | null>;
-/** What the page last received for Riaan: the figures it can call stored. */
-let delivered: Row | null;
-let waiting: Array<{ answer: (works: boolean) => void }>;
-let api: ReturnType<typeof useRunInputs>;
-
-const state = () => {
-  delivered = stored['e-1'] ?? null;
-  const rows = Object.entries(stored).flatMap(([employeeId, r]) => (r
-    ? [{ employeeId, kind: 'travel', multiplier: null, quantity: r.km, amount: Math.round(r.km * r.rate * 100) / 100 }] : []));
-  return inputsBody(run, { units: { overtimeComponentId: null, travelComponentId: 'c-travel', rows, conflicts: [], kmToDate: [], rates: [] } });
-};
-const refusal = (status: number, message: string) => new Response(JSON.stringify({ success: false, error: { message } }), { status });
-
-function save(init: RequestInit): Response {
-  const { employeeId, units } = JSON.parse(String(init.body)) as { employeeId: string; units: Record<string, number | null> };
-  const row = stored[employeeId] ?? null;
-  const rate = row && row.km > 0 ? row.rate : null;
-  if ((row?.km ?? null) !== units.expectedQuantity || (units.expectedRatePerKm !== undefined && units.expectedRatePerKm !== rate)) {
-    return refusal(409, 'Someone else changed this row');
-  }
-  stored[employeeId] = units.quantity == null ? null : { km: units.quantity, rate: units.ratePerKm ?? 0 };
-  return ok(state());
-}
-
-const ignore = () => undefined;
-
-function Page() {
-  const grid = useRunInputs(RUN_ID, true, ignore);
-  api = grid;
-  if (!grid.inputs) return null;
-  return <PayRunReviewGrid {...grid} inputs={grid.inputs} runId={RUN_ID} lines={run.lines as never} onPayslip={() => undefined} onExplain={() => undefined} />;
-}
-
-async function open(rows: Record<string, Row | null>) {
-  stored = { ...rows };
-  waiting = [];
-  serve((init) => new Promise<Response>((resolve) => {
-    waiting.push({ answer: (works) => resolve(works ? save(init) : refusal(500, 'The server is down')) });
-  }), { run, read: () => ok(state()) });
-  render(<Page />);
-  await screen.findByLabelText('Travel km, Riaan Smit');
-}
-
-const flush = () => act(async () => { for (let i = 0; i < 4; i += 1) await new Promise((r) => setTimeout(r, 0)); });
-const km = (name = 'Riaan Smit') => screen.getByLabelText(`Travel km, ${name}`) as HTMLInputElement;
-const rate = () => screen.getByLabelText('Rate a km, Travel km, Riaan Smit') as HTMLInputElement;
-const enter = async (input: HTMLInputElement, text: string) => { type(input, text); fireEvent.blur(input); await flush(); };
-const answer = async (works = true) => { waiting.shift()!.answer(works); await flush(); };
-const answerAll = async () => { while (waiting.length > 0) await answer(); };
-/** Another session changes Riaan's row; the page learns it from the answer to a save of another row. */
-const colleague = async (row: Row | null) => {
-  stored['e-1'] = row;
-  const held = stored['e-2']?.km ?? 0;
-  act(() => api.commitUnits('e-2', 'travel', null, held === 10 ? 1100 : 1000, 600));
-  await flush();
-};
-const row = () => within(rowOf('Riaan Smit'));
-const sent = (n: number) => (JSON.parse(String(puts()[n]![1].body)) as { units: Record<string, unknown> }).units;
-const reason = () => row().queryByText(/not saved/i);
-const saved = () => row().queryByText(/^Saved/);
-/** Whether approval is held, a failure reported once already set aside. */
-const held = async () => { let why: string | null = null; await act(async () => { await api.settled(); why = await api.settled(); }); return why as string | null; };
+import { fireEvent, cleanup } from '@testing-library/react';
+import { fetchMock, type } from './payroll/payRunGridHarness';
+import {
+  answer, answerAll, button, colleague, delivered, enter, flush, held, km, note, open, press, rate, reason, row, saved, sent, stored, waiting, type Row,
+} from './payroll/travelServerHarness';
 
 beforeEach(() => { fetchMock.mockReset(); vi.stubGlobal('fetch', fetchMock); });
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
@@ -92,6 +25,7 @@ describe('km typed with no rate, then a stored rate arrives', () => {
     expect(reason()).toBeTruthy();
     expect(saved()).toBeNull();
     await enter(rate(), '8');
+    await press('Save');
     await answerAll();
     expect(stored['e-1']).toEqual({ km: 300, rate: 8 });
     expect(await held()).toBeNull();
@@ -250,6 +184,7 @@ async function check(log: string, typing: boolean) {
     expect(saved(), seen).toBeNull();
   }
   const marked = [km(), rate()].some((i) => i.getAttribute('aria-invalid') === 'true');
+  if (note()) expect(why, seen).not.toBeNull();
   if (why && !typing) expect(Boolean(reason()) || marked || Boolean(row().queryByText(/server is down|changed this row/)), seen).toBe(true);
 }
 
@@ -262,7 +197,7 @@ async function sequence(seed: number, steps: number) {
   // Text typed and not entered: the row says nothing about it until a box is entered.
   let typing = false;
   for (let i = 0; i < steps; i += 1) {
-    const what = pick(10);
+    const what = pick(12);
     if (what <= 1) { const v = KM[pick(KM.length)]!; log += `\n  km "${v}" entered`; await enter(km(), v); typing = false; }
     else if (what <= 3) { const v = RATE[pick(RATE.length)]!; log += `\n  rate "${v}" entered`; await enter(rate(), v); typing = false; }
     else if (what === 4) {
@@ -277,6 +212,12 @@ async function sequence(seed: number, steps: number) {
       const works = what !== 7;
       log += `\n  answer ${works ? 'ok' : 'fails'}`;
       await answer(works);
+    } else if (what === 10 || what === 11) {
+      const name = what === 10 ? 'Save' : 'Discard';
+      if (!button(name)) continue;
+      log += `\n  ${name} pressed`;
+      await press(name);
+      typing = false;
     } else if (what === 8) { const other = OTHERS[pick(OTHERS.length)]!; log += `\n  colleague: ${JSON.stringify(other)}`; await colleague(other); }
     else { log += '\n  all answered'; await answerAll(); }
     await check(log, typing);

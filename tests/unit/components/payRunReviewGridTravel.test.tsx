@@ -125,6 +125,7 @@ describe('travel when the stored row changes under the cell', () => {
     expect(await screen.findByText(/is not saved/)).toBeTruthy();
     expect(screen.queryByRole('dialog')).toBeNull();
     enter(rateInput(), '7');
+    fireEvent.click(screen.getByRole('button', { name: /^Save my figure, Travel km, Riaan Smit/ }));
     await waitFor(() => expect(puts()).toHaveLength(2));
     expect(sent(1)).toMatchObject({ quantity: 1000, ratePerKm: 7, expectedQuantity: 300, expectedRatePerKm: 6 });
   });

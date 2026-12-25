@@ -1,0 +1,116 @@
+/**
+ * A stored figure arrives under text the cell has not sent: the row shows both, sends nothing by itself, and offers Save or
+ * Discard. The user's own save landing is not such an arrival.
+ */
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { fireEvent, cleanup } from '@testing-library/react';
+import { fetchMock, puts, type } from './payroll/payRunGridHarness';
+import {
+  answerAll, button, colleague, enter, flush, held, km, note, open, press, rate, reason, row, sent, stored,
+} from './payroll/travelServerHarness';
+
+beforeEach(() => { fetchMock.mockReset(); vi.stubGlobal('fetch', fetchMock); });
+afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
+
+/** The saves of Riaan's row; the colleague's change reaches the page through a save of another row. */
+const mine = () => puts().map((_, n) => sent(n)).filter((u) => u.expectedQuantity !== null && u.quantity !== 1000 && u.quantity !== 1100);
+const arrives = async (row: { km: number; rate: number } | null) => { await colleague(row); await answerAll(); };
+
+describe('typed text, then a stored figure arrives under it', () => {
+  it('shows what was typed and what is stored, holds approval, and sends nothing when the box is left', async () => {
+    await open({ 'e-1': { km: 100, rate: 6 } });
+    type(km(), '300');
+    await arrives({ km: 150, rate: 8 });
+    // The rate box was never typed in, so it shows the stored rate of the moment and that is what goes with the typed km.
+    expect(note()!.textContent).toMatch(/300 km at 8\.00 a km/);
+    expect(note()!.textContent).toMatch(/Stored now: 150 km at 8\.00 a km/);
+    fireEvent.blur(km());
+    await flush();
+    expect(mine()).toEqual([]);
+    expect(km().value).toBe('300');
+    expect(await held()).not.toBeNull();
+    expect(reason()).toBeTruthy();
+  });
+
+  it('Save sends the typed figure over the stored one, naming the stored one as expected', async () => {
+    await open({ 'e-1': { km: 100, rate: 6 } });
+    type(km(), '300');
+    await arrives({ km: 150, rate: 8 });
+    await press('Save');
+    await answerAll();
+    expect(mine()).toEqual([expect.objectContaining({ quantity: 300, ratePerKm: 8, expectedQuantity: 150, expectedRatePerKm: 8 })]);
+    expect(stored['e-1']).toEqual({ km: 300, rate: 8 });
+    expect(note()).toBeNull();
+    expect(await held()).toBeNull();
+  });
+
+  it('Enter in the box sends it too', async () => {
+    await open({ 'e-1': { km: 100, rate: 6 } });
+    type(km(), '300');
+    await arrives({ km: 150, rate: 6 });
+    fireEvent.keyDown(km(), { key: 'Enter' });
+    await flush();
+    await answerAll();
+    expect(stored['e-1']).toEqual({ km: 300, rate: 6 });
+  });
+
+  it('Discard puts the stored figure back, sends nothing and releases approval', async () => {
+    await open({ 'e-1': { km: 100, rate: 6 } });
+    type(km(), '300');
+    await arrives({ km: 150, rate: 8 });
+    await press('Discard');
+    expect(mine()).toEqual([]);
+    expect(km().value).toBe('150');
+    expect(rate().value).toMatch(/^8(\.00)?$/);
+    expect(note()).toBeNull();
+    expect(reason()).toBeNull();
+    expect(await held()).toBeNull();
+  });
+
+  it('with no rate there is nothing to save: only Discard, and the typed km are still named', async () => {
+    await open({ 'e-1': { km: 100, rate: 6 } });
+    await enter(rate(), '');
+    await enter(km(), '300');
+    await arrives({ km: 150, rate: 8 });
+    expect(note()!.textContent).toMatch(/300 km and no rate/);
+    expect(button('Save')).toBeNull();
+    expect(button('Discard')).toBeTruthy();
+    await enter(rate(), '9');
+    expect(mine()).toEqual([]);
+    expect(button('Save')).toBeTruthy();
+  });
+
+  it('refused text stays named beside a row that was cleared', async () => {
+    await open({ 'e-1': { km: 100, rate: 6 } });
+    await enter(km(), 'abc');
+    await arrives(null);
+    expect(note()!.textContent).toMatch(/abc/);
+    expect(note()!.textContent).toMatch(/Stored now: nothing/);
+    expect(button('Save')).toBeNull();
+    await press('Discard');
+    expect(km().value).toBe('');
+    expect(await held()).toBeNull();
+  });
+
+  it('the cell\'s own save landing while the next figure is typed is no such arrival: leaving the box sends it', async () => {
+    await open({ 'e-1': { km: 100, rate: 6 } });
+    await enter(km(), '200');
+    type(rate(), '7');
+    await answerAll();
+    expect(note()).toBeNull();
+    fireEvent.blur(rate());
+    await flush();
+    await answerAll();
+    expect(stored['e-1']).toEqual({ km: 200, rate: 7 });
+    expect(row().queryByText(/Stored now:/)).toBeNull();
+  });
+
+  it('the same with two of its own saves still on their way', async () => {
+    await open({ 'e-1': { km: 100, rate: 6 } });
+    await enter(km(), '200');
+    await enter(km(), '250');
+    type(rate(), '7');
+    await answerAll();
+    expect(note()).toBeNull();
+  });
+});

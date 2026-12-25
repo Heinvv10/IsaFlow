@@ -4,8 +4,11 @@
  * stored. ONE RULE: approval opens only when what the boxes show is what is stored. Anything else holds it with a reason on the
  * row (`onHold`). A box shows the stored figure until something is typed in it; typed text stays until it is what is stored or
  * a save fails (both boxes go back). A stored rate the row no longer has (km emptied or 0) stays in the box for the next km.
+ * When a stored figure arrives under typed text that is not this cell's own save landing, both are shown and leaving a box
+ * sends nothing: Save (or Enter) sends the typed figure, Discard puts the stored one back.
  */
 import { useEffect, useState } from 'react';
+import { Button } from '@/components/ui/Button';
 import { Input } from '@/components/ui/Input';
 import { formatCents } from '@/lib/money/formatMoney';
 import { parseSaAmount } from '@/lib/money/saAmountParser';
@@ -70,18 +73,24 @@ export function RunUnitCell({ id, kind, label, quantity, amount, hourlyRate, mul
   const [draft, setDraft] = useState<Draft>({});
   // False from a keystroke until blur or Enter: the row is not told off while someone is typing.
   const [entered, setEntered] = useState(true);
-  // What the last save of this cell carried: nothing typed differs while it is on its way there.
-  const [sent, setSent] = useState<Pair | null>(null);
+  // What this cell's unanswered saves carried, the last one last: nothing typed differs while it is on its way there.
+  const [mine, setMine] = useState<Pair[]>([]);
+  const sent = mine.at(-1) ?? null;
+  // The stored figures the typed text was typed over.
+  const [basis, setBasis] = useState<Pair | null>(null);
   const [lastRate, setLastRate] = useState(storedRate);
   const [seen, setSeen] = useState({ stored, storedRate, resetKey, saving });
+  const now: Pair = { km: stored, rate: storedRate };
+  const landed = mine.some((p) => p.km === stored && (storedRate == null || p.rate === storedRate));
   if (seen.stored !== stored || seen.storedRate !== storedRate || seen.resetKey !== resetKey || seen.saving !== saving) {
     setSeen({ stored, storedRate, resetKey, saving });
     if (storedRate != null) setLastRate(storedRate);
     if (seen.resetKey !== resetKey) {
       setDraft({});
-      setSent(null);
+      setMine([]);
       setEntered(true);
-    } else if (!saving) {
+    } else if (landed) setBasis(now);
+    if (seen.resetKey === resetKey && !saving) {
       // A box that now holds the stored figure, or what an answered save wrote, goes back to showing what is stored.
       setDraft((d) => {
         const next = { ...d };
@@ -92,7 +101,7 @@ export function RunUnitCell({ id, kind, label, quantity, amount, hourlyRate, mul
         return next;
       });
       if (sent && sent.rate != null && storedRate == null) setLastRate(sent.rate);
-      setSent(null);
+      setMine([]);
     }
   }
   const base = storedRate ?? lastRate;
@@ -114,13 +123,19 @@ export function RunUnitCell({ id, kind, label, quantity, amount, hourlyRate, mul
     return () => onHold(holdKey, null);
   }, [why, holdKey, onHold]);
 
+  const typed = draft.km !== undefined || draft.rate !== undefined;
+  const arrived = typed && !landed && basis != null && (basis.km !== stored || basis.rate !== storedRate);
+  const sendable = km.ok && (km.value == null ? stored != null : !travel || (rate.ok && rate.value !== null));
+
   const type = (box: keyof Draft, text: string) => {
+    if (!typed) setBasis(now);
     setEntered(false);
     setDraft((d) => ({ ...d, [box]: text }));
   };
-  const enter = () => {
+  /** `asked`: Save or Enter, not just leaving the box. */
+  const enter = (asked: boolean) => {
     setEntered(true);
-    if (!km.ok || (!rate.ok && km.value != null)) return;
+    if ((arrived && !asked) || !km.ok || (!rate.ok && km.value != null)) return;
     const to: Pair = saving && sent ? sent : { km: stored, rate: base };
     if (!differs(to)) {
       // "7,5" is rewritten as stored. An emptied rate on a row with no km stays emptied.
@@ -131,10 +146,21 @@ export function RunUnitCell({ id, kind, label, quantity, amount, hourlyRate, mul
     if (travel && km.value != null && (!rate.ok || rate.value === null)) return;
     if (km.value == null && to.km == null) return;
     const pair: Pair = { km: km.value, rate: rate.ok ? rate.value : null };
-    setSent(pair);
+    setBasis(now);
+    setMine((m) => [...m, pair]);
     onCommit(pair.km, pair.rate);
   };
-  const enterKey = (e: React.KeyboardEvent) => { if (e.key === 'Enter') enter(); };
+  const enterKey = (e: React.KeyboardEvent) => { if (e.key === 'Enter') enter(true); };
+  const leave = () => enter(false);
+  const discard = () => {
+    setDraft({});
+    setEntered(true);
+  };
+  const figures = (quantityText: string, rateShown: string) => (travel ? `${quantityText} ${rateShown}` : quantityText);
+  const yours = figures(kmText === '' ? `no ${NOUN[kind]}` : km.ok ? `${kmText} ${NOUN[kind]}` : `"${kmText}"`,
+    rateText === '' ? 'and no rate' : `at ${rate.ok && rate.value != null ? formatCents(rate.value, { symbol: false }) : `"${rateText}"`} a km`);
+  const theirs = stored == null ? 'nothing'
+    : figures(`${stored / 100} ${NOUN[kind]}`, storedRate == null ? '' : `at ${formatCents(storedRate, { symbol: false })} a km`).trim();
 
   // A stored overtime row whose employee has since lost the hourly rate stays editable, so it can be cleared (empty the cell);
   // a new figure is refused by the server until the rate is set (post-merge review of #1580, L1).
@@ -146,13 +172,22 @@ export function RunUnitCell({ id, kind, label, quantity, amount, hourlyRate, mul
     <div className="w-40 min-w-40 space-y-1 [&_label]:sr-only">
       <Input id={id} label={label} type="text" inputMode="decimal" autoComplete="off" spellCheck={false}
         value={kmText} placeholder="0" error={entered && !km.ok ? km.reason : undefined} helperText={helper} className="text-right tabular-nums"
-        onChange={(e) => type('km', e.target.value)} onBlur={enter} onKeyDown={enterKey} />
+        onChange={(e) => type('km', e.target.value)} onBlur={leave} onKeyDown={enterKey} />
       {travel && (
         <Input id={`${id}-rate`} label={`Rate a km, ${label}`} type="text" inputMode="decimal" autoComplete="off" spellCheck={false}
           value={rateText} placeholder="Rate a km" className="text-right tabular-nums"
           error={entered && !rate.ok ? rate.reason : why === 'rate' ? 'Enter the rate a km' : undefined}
           helperText={rate.ok && rate.value != null ? `${formatCents(rate.value)} a km` : undefined}
-          onChange={(e) => type('rate', e.target.value)} onBlur={enter} onKeyDown={enterKey} />
+          onChange={(e) => type('rate', e.target.value)} onBlur={leave} onKeyDown={enterKey} />
+      )}
+      {arrived && why && (
+        <div role="status" className="space-y-1 text-xs text-[var(--ff-text-primary)] tabular-nums">
+          <p>Yours: {yours}. Stored now: {theirs}.</p>
+          <div className="flex gap-2">
+            {sendable && <Button type="button" size="sm" variant="secondary" aria-label={`Save my figure, ${label}`} onClick={() => enter(true)}>Save</Button>}
+            <Button type="button" size="sm" variant="secondary" aria-label={`Discard my figure, ${label}`} onClick={discard}>Discard</Button>
+          </div>
+        </div>
       )}
       {travel && kmThisTaxYear != null && (
         <p className="text-xs text-[var(--ff-text-secondary)] tabular-nums">{kmThisTaxYear.toLocaleString('en-ZA')} km this tax year</p>
