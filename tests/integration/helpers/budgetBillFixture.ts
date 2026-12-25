@@ -131,17 +131,18 @@ async function tokenFor(user: string): Promise<string> {
 }
 
 type Route = (req: never, res: never) => unknown;
-/** POSTs `body` (or `opts.method`, with `opts.id` as the `[id]` query and `opts.query` added) to a route through withAuth, as `user` of the fixture's company. */
+/** POSTs `body` (or `opts.method`, with `opts.id` as the `[id]` query, `opts.query` and `opts.headers` added) to a route through withAuth, as `user` of the fixture's company. */
 export async function callRoute(
-  route: Route, f: BillFixture, user: string, url: string, body: unknown, opts: { method?: string; id?: string; query?: Record<string, string> } = {},
+  route: Route, f: BillFixture, user: string, url: string, body: unknown, opts: { method?: string; id?: string; query?: Record<string, string>; headers?: Record<string, string> } = {},
 ) {
   const req = request({ 'sb-access-token': await tokenFor(user), active_company_id: f.co }, opts.method ?? 'POST', opts.id);
   req.url = url;
   if (opts.query) req.query = { ...req.query, ...opts.query };
+  Object.assign(req.headers, opts.headers);
   req.body = body;
   const result = response();
   await route(req as never, result.res as never);
-  return result.state as { statusCode: number; body: { data?: unknown; error?: { message?: string; details?: Record<string, unknown> } } & Record<string, unknown> };
+  return result.state as { statusCode: number; getHeader: (name: string) => unknown; body: { data?: unknown; error?: { message?: string; details?: Record<string, unknown> } } & Record<string, unknown> };
 }
 
 export async function billState(pool: Pool, billId: string) {
@@ -174,7 +175,7 @@ export async function dropBillFixture(pool: Pool, f: BillFixture | undefined): P
     await c.query('DELETE FROM gl_account_balances WHERE gl_account_id IN (SELECT id FROM gl_accounts WHERE company_id = $1)', [f.co]);
     await c.query('DELETE FROM payment_allocations WHERE payment_id IN (SELECT id FROM supplier_payments WHERE company_id = $1)', [f.co]);
     await c.query('DELETE FROM po_items WHERE purchase_order_id IN (SELECT id FROM purchase_orders WHERE company_id = $1)', [f.co]);
-    for (const t of ['purchase_order_bill_links', 'budget_check_events', 'audit_log', 'mcp_tool_calls', 'supplier_payments', 'bank_transactions', 'purchase_orders', 'vat_period_locks',
+    for (const t of ['purchase_order_bill_links', 'budget_check_events', 'audit_log', 'mcp_tool_calls', 'http_idempotency_keys', 'supplier_payments', 'bank_transactions', 'purchase_orders', 'vat_period_locks',
       'recurring_transaction_templates', 'company_document_numbers', 'capture_events', 'captured_documents',
       'supplier_invoices', 'gl_journal_lines', 'gl_journal_entries',
       'budget_month_amounts', 'budget_versions', 'budget_control_settings', 'fiscal_periods', 'fiscal_years', 'suppliers', 'cost_centres',

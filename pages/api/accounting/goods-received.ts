@@ -1,5 +1,5 @@
 /**
- * Goods Received Notes (GRN) API
+ * Goods Received Notes (GRN) API. POST requires an `Idempotency-Key` (withHttpIdempotency): one key is one receipt.
  */
 import type { NextApiResponse } from 'next';
 import { withErrorHandler } from '@/lib/api-error-handler';
@@ -8,11 +8,27 @@ import { withAuth, type AuthenticatedNextApiRequest, withWriteAccess} from '@/li
 import { withCsrf } from '@/lib/auth/withCsrf';
 import { sql } from '@/lib/neon';
 import { log } from '@/lib/logger';
+import { withHttpIdempotency } from '@/lib/idempotency/withHttpIdempotency';
 import { attachReceiverNames } from '@/modules/accounting/services/ap/grnReceiverNames';
 import { createGoodsReceived, GoodsReceivedError } from '@/modules/accounting/services/ap/goodsReceivedService';
 import type { CompanyAuthedRequest } from '@/lib/auth/withAuth';
 
 type Row = Record<string, unknown>;
+
+// Safe under the wrapper: receiveGoods decides every refusal before its first write, inside a savepoint.
+const receive = withHttpIdempotency('goods-received', async (req: AuthenticatedNextApiRequest, res: NextApiResponse) => {
+  const companyId = (req as CompanyAuthedRequest).companyId;
+  try {
+    const receipt = await createGoodsReceived(companyId, String(req.user.id), req.body);
+    log.info('GRN created', { grn: receipt.grn_number, companyId }, 'accounting');
+    return apiResponse.created(res, receipt);
+  } catch (error) {
+    if (error instanceof GoodsReceivedError) {
+      return error.notFound ? apiResponse.notFound(res, 'Purchase order') : apiResponse.badRequest(res, error.message);
+    }
+    throw error;
+  }
+}, { required: true });
 
 async function handler(req: AuthenticatedNextApiRequest, res: NextApiResponse) {
   const companyId = (req as CompanyAuthedRequest).companyId;
@@ -28,18 +44,7 @@ async function handler(req: AuthenticatedNextApiRequest, res: NextApiResponse) {
     return apiResponse.success(res, await attachReceiverNames(companyId, rows));
   }
 
-  if (req.method === 'POST') {
-    try {
-      const receipt = await createGoodsReceived(companyId, String(req.user.id), req.body);
-      log.info('GRN created', { grn: receipt.grn_number, companyId }, 'accounting');
-      return apiResponse.created(res, receipt);
-    } catch (error) {
-      if (error instanceof GoodsReceivedError) {
-        return error.notFound ? apiResponse.notFound(res, 'Purchase order') : apiResponse.badRequest(res, error.message);
-      }
-      throw error;
-    }
-  }
+  if (req.method === 'POST') return receive(req, res);
 
   return apiResponse.methodNotAllowed(res, req.method!, ['GET', 'POST']);
 }

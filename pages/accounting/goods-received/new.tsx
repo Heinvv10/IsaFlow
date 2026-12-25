@@ -2,7 +2,7 @@
  * New Goods Received Note Page — select a confirmed PO and record receipt
  */
 
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { useRouter } from 'next/router';
 import { AppLayout } from '@/components/layout/AppLayout';
 import Link from 'next/link';
@@ -12,6 +12,10 @@ import { log } from '@/lib/logger';
 import { localISODate } from '@/lib/dateUtils';
 import { PageHeader, DateField } from '@/components/ui';
 import { useDateGate } from '@/hooks/useDateGate';
+import { useIdempotencyKey } from '@/hooks/useIdempotencyKey';
+import { KEY_ANSWERS_MS } from '@/lib/idempotency/keyLifetime';
+import { GoodsReceivedNotices } from '@/components/accounting/goods-received/GoodsReceivedNotices';
+import { TOO_OLD, savedNumber, sendFailure, type GoodsReceivedNotice } from '@/components/accounting/goods-received/goodsReceivedNotice';
 
 interface PurchaseOrder {
   id: string;
@@ -47,8 +51,12 @@ export default function NewGRNPage() {
   const [loadingPOs, setLoadingPOs] = useState(true);
   const [loadingItems, setLoadingItems] = useState(false);
   const [saving, setSaving] = useState(false);
-  const [error, setError] = useState('');
+  const [notice, setNotice] = useState<GoodsReceivedNotice>({});
+  const [failures, setFailures] = useState(0); // presses that did not save
   const dates = useDateGate();
+  const idempotency = useIdempotencyKey();
+  const firstSentAt = useRef<number | null>(null);
+  const unanswered = useRef(new Set<string>()); // bodies sent whose outcome is not known
 
   useEffect(() => {
     Promise.all(['approved', 'partially_received'].map(async (status) => {
@@ -59,18 +67,18 @@ export default function NewGRNPage() {
       return Array.isArray(data) ? data as PurchaseOrder[] : [];
     }))
       .then((orders) => setPos(orders.flat()))
-      .catch((err) => { setPos([]); setError(apiErrorMessage(err, 'Could not load the purchase orders - try again')); })
+      .catch((err) => { setPos([]); setNotice((n) => ({ ...n, error: apiErrorMessage(err, 'Could not load the purchase orders - try again') })); })
       .finally(() => setLoadingPOs(false));
   }, []);
 
   useEffect(() => {
+    setNotice((n) => (n.error || n.saved ? { unconfirmed: n.unconfirmed } : n)); // those were about the order before
     if (!selectedPO) {
       setPoItems([]);
       setReceivedQtys({});
       return;
     }
     setLoadingItems(true);
-    setError('');
     apiFetch(`/api/accounting/purchase-orders/${selectedPO}`)
       .then(async (r) => { await assertOk(r, 'Could not load the purchase order - try again'); return r.json(); })
       .then((json) => {
@@ -84,31 +92,51 @@ export default function NewGRNPage() {
         }
         setReceivedQtys(qtys);
       })
-      .catch((err) => { setPoItems([]); setError(apiErrorMessage(err, 'Could not load the purchase order - try again')); })
+      .catch((err) => { setPoItems([]); setNotice((n) => ({ ...n, error: apiErrorMessage(err, 'Could not load the purchase order - try again') })); })
       .finally(() => setLoadingItems(false));
   }, [selectedPO]);
 
   const totalItems = Object.values(receivedQtys).reduce((s, q) => s + q, 0);
 
+  const fail = (why: GoodsReceivedNotice) => { setNotice(why); setFailures((n) => n + 1); };
+
   const handleSubmit = async () => {
+    const { unconfirmed } = notice;
+    setNotice({ unconfirmed });
     if (dates.blocked) return;
-    if (!selectedPO) { setError('Please select a purchase order'); return; }
+    if (!selectedPO) { fail({ unconfirmed, error: 'Please select a purchase order' }); return; }
     const items = poItems
       .filter((item) => (receivedQtys[item.id] ?? 0) > 0)
       .map((item) => ({ poItemId: item.id, quantityReceived: receivedQtys[item.id] ?? 0, quantityRejected: 0 }));
-    if (items.length === 0) { setError('Enter at least one received quantity'); return; }
+    if (items.length === 0) { fail({ unconfirmed, error: 'Enter at least one received quantity' }); return; }
+    firstSentAt.current ??= Date.now();
+    const age = Date.now() - firstSentAt.current;
+    if (age < 0 || age >= KEY_ANSWERS_MS) { fail({ unconfirmed: TOO_OLD }); return; } // below 0: the clock was set back
+    const body = JSON.stringify({ purchaseOrderId: selectedPO, receivedDate, notes: [deliveryNote && `Delivery note: ${deliveryNote}`, notes].filter(Boolean).join(' — ') || null, items });
     setSaving(true);
-    setError('');
     try {
       const res = await apiFetch('/api/accounting/goods-received', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ purchaseOrderId: selectedPO, receivedDate, notes: [deliveryNote && `Delivery note: ${deliveryNote}`, notes].filter(Boolean).join(' — ') || null, items }),
+        // One key for the form, not one per body: a form changed after a lost answer must not book a second receipt.
+        headers: { 'Content-Type': 'application/json', 'Idempotency-Key': idempotency.keyFor('goods-received') },
+        body,
       });
       await assertOk(res, 'Could not create the goods received note - try again');
+      const grn = savedNumber(await res.json());
+      const others = [...unanswered.current].some((sentBody) => sentBody !== body); // one key books one version, so not these
+      if (res.headers.get('Idempotent-Replayed')) { // the answer to an earlier send: what is on the screen may be another delivery
+        setNotice({ saved: `This form was already saved as ${grn}, so nothing was added now. Start a new note for anything still to receive.${others ? ' What else was sent from this form was not booked under it: check the goods received list before you enter it again.' : ''}` });
+        return;
+      }
+      if (others) {
+        setNotice({ saved: `This version was saved as ${grn}. What was sent before from this form was not booked. Check the goods received list before you enter it again in a new note.` });
+        return;
+      }
+      setNotice({ saved: 'The goods received note was saved.' });
       try { await router.push('/accounting/goods-received'); } catch (e) { log.warn('navigation failed', { error: e }, 'goods-received-new'); }
     } catch (err) {
-      setError(apiErrorMessage(err, 'Could not create the goods received note - try again'));
+      if (sendFailure(err).unconfirmed) unanswered.current.add(body);
+      fail(sendFailure(err, unconfirmed));
     } finally {
       setSaving(false);
     }
@@ -128,11 +156,8 @@ export default function NewGRNPage() {
           <div className="max-w-6xl mx-auto flex flex-col lg:flex-row gap-6 items-stretch lg:items-start">
             {/* Left column */}
             <div className="flex-1 min-w-0 space-y-5">
-              {error && (
-                <div className="p-3 bg-red-50 dark:bg-red-900/20 rounded-xl border border-red-200 dark:border-red-800 text-red-700 dark:text-red-400 text-sm">
-                  {error}
-                </div>
-              )}
+              {/* A reload, not a link: a link to this same page keeps the form, and its key. */}
+              <GoodsReceivedNotices notice={notice} failures={failures} onNewNote={() => router.reload()} />
 
               {/* Details card */}
               <div className={`${card} p-5`}>

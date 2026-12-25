@@ -4,7 +4,8 @@
  */
 import { act, cleanup, render, renderHook, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { KEY_ANSWERS_MS, useSentCreates } from '@/components/accounting/customer-invoices/useSentCreates';
+import { useSentCreates } from '@/components/accounting/customer-invoices/useSentCreates';
+import { KEY_ANSWERS_MS } from '@/lib/idempotency/keyLifetime';
 import { UnansweredCreateNotice } from '@/components/accounting/customer-invoices/NewInvoiceParts';
 import { clearInvoiceDrafts, invoiceDraftGeneration, invoiceDraftKey, sentCreatePrefix } from '@/lib/invoiceDrafts';
 
