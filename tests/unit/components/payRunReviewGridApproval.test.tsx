@@ -36,7 +36,7 @@ describe('what holds the approval preview', () => {
     expect(await screen.findByRole('dialog')).toBeTruthy();
   });
 
-  it('a commit made while it waits is waited for too', async () => {
+  it('a commit made while it waits, of a figure typed before the press, is waited for too', async () => {
     const answers: Array<(r: Response) => void> = [];
     serve(() => new Promise<Response>((resolve) => { answers.push(resolve); }));
     render(<PayrollRunDetailPage />);
@@ -44,8 +44,8 @@ describe('what holds the approval preview', () => {
     type(a, '1');
     fireEvent.blur(a);
     await waitFor(() => expect(puts()).toHaveLength(1));
-    pressApprove();
     type(b, '2');
+    pressApprove();
     fireEvent.blur(b);
     answers[0]!(ok(inputsBody(twoRuns())));
     await waitFor(() => expect(puts()).toHaveLength(2));
@@ -53,6 +53,24 @@ describe('what holds the approval preview', () => {
     expect(previews()).toHaveLength(0);
     answers[1]!(ok(inputsBody(twoRuns())));
     await waitFor(() => expect(previews()).toHaveLength(1));
+  });
+
+  it('a figure typed while it waits: nothing opens by itself, and a second press does', async () => {
+    let answer: (r: Response) => void = () => undefined;
+    serve(() => new Promise<Response>((resolve) => { answer = resolve; }));
+    render(<PayrollRunDetailPage />);
+    const [a, b] = [await cell('Riaan Smit'), await cell('Thandi Nkosi')];
+    type(a, '1');
+    fireEvent.blur(a);
+    await waitFor(() => expect(puts()).toHaveLength(1));
+    pressApprove();
+    type(b, '2');
+    answer(ok(inputsBody(twoRuns())));
+    expect(await screen.findByText(/You typed while a figure was being saved/)).toBeTruthy();
+    expect(screen.queryByRole('dialog')).toBeNull();
+    type(b, '');
+    pressApprove();
+    expect(await screen.findByRole('dialog')).toBeTruthy();
   });
 
   it('a save that fails while it waits: the dialog stays closed and says why; a second press goes on', async () => {

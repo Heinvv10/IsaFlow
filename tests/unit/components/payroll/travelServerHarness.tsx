@@ -11,16 +11,18 @@ import { useRunInputs } from '@/components/payroll/useRunInputs';
 
 const run = runBody({ lines: [line('1', 'Riaan Smit'), line('2', 'Thandi Nkosi')] });
 export interface Row { km: number; rate: number }
+const cents = (r: Row) => Math.round((Math.round(r.km * 100) * Math.round(r.rate * 100)) / 100);
+const derived = (r: Row) => (r.km > 0 ? Math.round(cents(r) / r.km) / 100 : null);
 export let stored: Record<string, Row | null>;
 /** What the page last received for Riaan: the figures it can call stored. */
 export let delivered: Row | null;
 export let waiting: Array<{ answer: (works: boolean) => void }>;
-let api: ReturnType<typeof useRunInputs>;
+export let api: ReturnType<typeof useRunInputs>;
 
 const state = () => {
   delivered = stored['e-1'] ?? null;
   const rows = Object.entries(stored).flatMap(([employeeId, r]) => (r
-    ? [{ employeeId, kind: 'travel', multiplier: null, quantity: r.km, amount: Math.round(r.km * r.rate * 100) / 100 }] : []));
+    ? [{ employeeId, kind: 'travel', multiplier: null, quantity: r.km, amount: cents(r) / 100 }] : []));
   return inputsBody(run, { units: { overtimeComponentId: null, travelComponentId: 'c-travel', rows, conflicts: [], kmToDate: [], rates: [] } });
 };
 const refusal = (status: number, message: string) => new Response(JSON.stringify({ success: false, error: { message } }), { status });
@@ -28,7 +30,7 @@ const refusal = (status: number, message: string) => new Response(JSON.stringify
 function save(init: RequestInit): Response {
   const { employeeId, units } = JSON.parse(String(init.body)) as { employeeId: string; units: Record<string, number | null> };
   const row = stored[employeeId] ?? null;
-  const rate = row && row.km > 0 ? row.rate : null;
+  const rate = row ? derived(row) : null;
   if ((row?.km ?? null) !== units.expectedQuantity || (units.expectedRatePerKm !== undefined && units.expectedRatePerKm !== rate)) {
     return refusal(409, 'Someone else changed this row');
   }

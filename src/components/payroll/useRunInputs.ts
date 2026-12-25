@@ -49,6 +49,8 @@ export const HELD_REFUSED = 'An amount in the grid could not be read. Correct or
 export const HELD_FAILED = 'A save failed: see the row. The grid shows what is stored. Review & approve again to go on without it.';
 export const HELD_STALE = 'This run could not be re-read after a failed save. Reload the page before you approve.';
 export const HELD_RATE = 'A travel row has km and no rate a km. Enter the rate, or empty the km, before you approve.';
+export const HELD_KM = 'A travel row has a rate a km and no km. Enter the km, or clear the rate, before you approve.';
+export const HELD_TYPED = 'You typed while a figure was being saved. Check the grid, then press Review & approve again.';
 export const HELD_UNSENT = 'A figure in the grid is not saved. Press Enter in its box, or put the stored figure back, before you approve.';
 
 export const hoursKey = (employeeId: string) => `${employeeId}:hours`;
@@ -59,6 +61,8 @@ const shownRate = (quantity: number, amount: number) => {
   const cents = travelRateCents(quantity, amount);
   return cents == null ? null : cents / 100;
 };
+/** What a cell holds now that is not stored, asked at the moment of approving: its current text against the stored answer. */
+export type CellJudge = (stored: RunInputs) => CellHold | null;
 /** What one save wrote, taken from its answer into what a later click saw. */
 type Take = (seen: RunInputs, answer: RunInputs) => RunInputs;
 const swap = <T,>(seen: T[], answer: T[], wrote: (row: T) => boolean): T[] => [...seen.filter((r) => !wrote(r)), ...answer.filter(wrote)];
@@ -76,6 +80,8 @@ export function useRunInputs(runId: string, active: boolean, onRun: (run: RunDet
   const refused = useRef(new Set<string>());
   const failed = useRef(new Set<string>());
   const stale = useRef(false);
+  const judges = useRef(new Map<string, CellJudge>());
+  const typed = useRef(0);
   const holds = useRef(new Map<string, CellHold>());
   const [holding, setHolding] = useState<Record<string, CellHold>>({});
   // Per cell: bumped when a commit fails, so what was queued behind it can tell.
@@ -211,7 +217,7 @@ export function useRunInputs(runId: string, active: boolean, onRun: (run: RunDet
     refused.current.add(cellKey(employeeId, componentId));
   }, []);
 
-  /** What an hours, overtime or travel cell says holds approval now (null: nothing, or the cell is gone). */
+  /** What an hours, overtime or travel cell shows as held now (null: nothing, or the cell is gone). */
   const hold = useCallback((key: string, why: CellHold | null) => {
     if (why) holds.current.set(key, why);
     else holds.current.delete(key);
@@ -221,6 +227,14 @@ export function useRunInputs(runId: string, active: boolean, onRun: (run: RunDet
       return why ? { ...rest, [key]: why } : rest;
     });
   }, []);
+
+  const judge = useCallback((key: string, ask: CellJudge | null) => {
+    if (ask) judges.current.set(key, ask);
+    else judges.current.delete(key);
+  }, []);
+
+  /** Something in the grid was typed in. */
+  const touched = useCallback(() => { typed.current += 1; }, []);
 
   /** The column moved off this component: its cells, and any refused text in them, are gone. */
   const forgetRefused = useCallback((componentId: string) => {
@@ -236,11 +250,20 @@ export function useRunInputs(runId: string, active: boolean, onRun: (run: RunDet
   }, []);
 
   const settled = useCallback(async (): Promise<string | null> => {
+    const at = typed.current;
     await drained();
-    const whys = [...holds.current.values()];
+    // Typed in since the press: what was approved is no longer what was looked at.
+    if (typed.current !== at) return HELD_TYPED;
+    // Asked of the cells, not read off the last redraw, which may not have happened yet. A failed cell goes back to what is stored.
+    const stored = known.current;
+    // An hours cell has nothing to be asked: what it last showed as held stands.
+    const judged = stored ? [...judges.current].filter(([key]) => !failed.current.has(key)).map(([, ask]) => ask(stored)) : [];
+    const shown = [...holds.current].filter(([key]) => !judges.current.has(key)).map(([, why]) => why);
+    const whys = [...judged, ...shown].filter((w) => w !== null);
     if (refused.current.size > 0 || whys.includes('refused')) return HELD_REFUSED;
     if (stale.current) return HELD_STALE;
     if (whys.includes('rate')) return HELD_RATE;
+    if (whys.includes('km')) return HELD_KM;
     if (whys.length > 0) return HELD_UNSENT;
     if (failed.current.size > 0) {
       failed.current.clear();
@@ -249,5 +272,5 @@ export function useRunInputs(runId: string, active: boolean, onRun: (run: RunDet
     return null;
   }, [drained]);
 
-  return { inputs, loadError, saves, resets, commit, commitHours, commitUnits, refuse, hold, holding, forgetRefused, drained, settled };
+  return { inputs, loadError, saves, resets, commit, commitHours, commitUnits, refuse, hold, holding, judge, touched, forgetRefused, drained, settled };
 }

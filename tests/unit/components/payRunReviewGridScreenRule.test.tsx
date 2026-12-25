@@ -4,10 +4,10 @@
  * `fetch` is stubbed with a server that keeps rows and refuses a save that expected something else.
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { fireEvent, cleanup } from '@testing-library/react';
+import { fireEvent, cleanup, act } from '@testing-library/react';
 import { fetchMock, type } from './payroll/payRunGridHarness';
 import {
-  answer, answerAll, button, colleague, delivered, enter, flush, held, km, note, open, press, rate, reason, row, saved, sent, stored, waiting, type Row,
+  answer, answerAll, api, button, colleague, delivered, enter, flush, held, km, note, open, press, rate, reason, row, saved, sent, stored, waiting, type Row,
 } from './payroll/travelServerHarness';
 
 beforeEach(() => { fetchMock.mockReset(); vi.stubGlobal('fetch', fetchMock); });
@@ -188,6 +188,20 @@ async function check(log: string, typing: boolean) {
   if (why && !typing) expect(Boolean(reason()) || marked || Boolean(row().queryByText(/server is down|changed this row/)), seen).toBe(true);
 }
 
+/** An approve pressed while a save is under way: what it answered, and whether anything was typed since. */
+type Press = { why: Promise<string | null>; typed: boolean } | null;
+
+async function resolved(asked: Press, log: string): Promise<Press> {
+  if (!asked || waiting.length > 0) return asked;
+  const why = await asked.why;
+  await flush();
+  if (why !== null) return null;
+  const seen = `${log}\napproval opened; screen km "${km().value}" rate "${rate().value}"; stored ${JSON.stringify(delivered)}`;
+  expect(asked.typed, seen).toBe(false);
+  expect(figure(km().value), seen).toBe(delivered?.km ?? null);
+  return null;
+}
+
 async function sequence(seed: number, steps: number) {
   const pick = randomly(seed);
   cleanup();
@@ -196,8 +210,11 @@ async function sequence(seed: number, steps: number) {
   let log = `seed ${seed}; start ${JSON.stringify(stored['e-1'])}`;
   // Text typed and not entered: the row says nothing about it until a box is entered.
   let typing = false;
+  let asked: Press = null;
   for (let i = 0; i < steps; i += 1) {
-    const what = pick(12);
+    const what = pick(15);
+    // Typed since the press means a box's text changed: the same text again is not typing.
+    const was = what <= 4 ? [km().value, rate().value] : null;
     if (what <= 1) { const v = KM[pick(KM.length)]!; log += `\n  km "${v}" entered`; await enter(km(), v); typing = false; }
     else if (what <= 3) { const v = RATE[pick(RATE.length)]!; log += `\n  rate "${v}" entered`; await enter(rate(), v); typing = false; }
     else if (what === 4) {
@@ -218,11 +235,18 @@ async function sequence(seed: number, steps: number) {
       log += `\n  ${name} pressed`;
       await press(name);
       typing = false;
+    } else if (what >= 12) {
+      if (asked || waiting.length === 0) continue;
+      log += '\n  approve pressed while saving';
+      act(() => { asked = { why: api.settled(), typed: false }; });
     } else if (what === 8) { const other = OTHERS[pick(OTHERS.length)]!; log += `\n  colleague: ${JSON.stringify(other)}`; await colleague(other); }
     else { log += '\n  all answered'; await answerAll(); }
+    if (asked && was && (km().value !== was[0] || rate().value !== was[1])) asked.typed = true;
+    asked = await resolved(asked, log);
     await check(log, typing);
   }
   await answerAll();
+  await resolved(asked, log);
   await check(`${log}\n  end`, typing);
 }
 

@@ -19,7 +19,7 @@ import { RunHoursCell } from '@/components/payroll/RunHoursCell';
 import { Select } from '@/components/ui/Select';
 import { PayrollRunLinesTable, type OnExplain, type RunLineAmounts } from '@/components/payroll/PayrollRunLinesTable';
 import { RunUnitCell } from '@/components/payroll/RunUnitCell';
-import { cellKey, hoursKey, unitsKey, type CellHold, type RowSave, type RunInputComponent, type RunInputs } from '@/components/payroll/useRunInputs';
+import { cellKey, hoursKey, unitsKey, type CellHold, type CellJudge, type RowSave, type RunInputComponent, type RunInputs } from '@/components/payroll/useRunInputs';
 import { formatCurrency } from '@/utils/formatters';
 
 interface Props {
@@ -37,6 +37,9 @@ interface Props {
   /** The travel cells (by unitsKey) with km and no rate a km. */
   /** Cells that show something other than what is stored, and why. */
   holding: Record<string, CellHold>;
+  /** Where a cell says how to ask it at the moment of approving, and that something was typed in the grid. */
+  judge: (key: string, ask: CellJudge | null) => void;
+  touched: () => void;
   onPayslip?: (line: RunLineAmounts) => void;
   /** "How was this calculated?" on each statutory cell (EX-core). */
   onExplain?: OnExplain;
@@ -70,21 +73,22 @@ function rowSave(saves: Record<string, RowSave>, employeeId: string): RowSave | 
 const HELD_ON_ROW: Record<Exclude<CellHold, 'typing'>, string> = {
   refused: 'Not saved: a figure could not be read',
   rate: 'Travel km not saved: enter the rate a km',
-  km: 'Travel rate not saved: enter the km',
+  km: 'Travel rate not saved: enter the km, or clear the rate',
   unsent: 'Not saved: press Enter in the box',
 };
 
 /**
- * A cell showing what is not stored means the row is not saved, whatever else was: a failed save says so first, then the
- * cell's reason; while a figure is being typed the row says nothing.
+ * A cell showing what is not stored means the row is not saved, whatever else was: a failed save says so first, and another
+ * cell's reason is said under it; while a figure is being typed the row says nothing.
  */
-function rowStatus(employeeId: string, saves: Record<string, RowSave>, holding: Record<string, CellHold>): RowSave | undefined {
+function rowStatus(employeeId: string, saves: Record<string, RowSave>, holding: Record<string, CellHold>): RowSave[] {
   const last = rowSave(saves, employeeId);
-  const whys = Object.entries(holding).filter(([key]) => key.startsWith(`${employeeId}:`)).map(([, why]) => why);
-  const why = whys.find((w) => w !== 'typing') ?? whys[0];
-  if (!why || last?.state === 'error') return last;
-  if (why === 'typing') return last?.state === 'saving' ? last : undefined;
-  return { state: 'error', message: HELD_ON_ROW[why] };
+  const mine = Object.entries(holding).filter(([key]) => key.startsWith(`${employeeId}:`));
+  const said = (why: CellHold | undefined): RowSave[] => (why && why !== 'typing' ? [{ state: 'error', message: HELD_ON_ROW[why] }] : []);
+  if (last?.state === 'error') return [last, ...said(mine.find(([key, why]) => why !== 'typing' && saves[key]?.state !== 'error')?.[1])];
+  const held = said(mine.find(([, why]) => why !== 'typing')?.[1]);
+  if (held.length > 0) return held;
+  return last && (mine.length === 0 || last.state === 'saving') ? [last] : [];
 }
 
 const defaultEarning = (earnings: RunInputComponent[]) =>
@@ -106,7 +110,7 @@ function ComponentPicker({ column, options, value, onChange }: {
 const hasOvertimeOrCommission = (earnings: RunInputComponent[]) =>
   earnings.some((c) => c.sarsSourceCode === '3606' || c.sarsSourceCode === '3607');
 
-export function PayRunReviewGrid({ runId, lines, inputs, saves, resets, commit, commitHours, commitUnits, refuse, forgetRefused, hold, holding, onPayslip, onExplain }: Props) {
+export function PayRunReviewGrid({ runId, lines, inputs, saves, resets, commit, commitHours, commitUnits, refuse, forgetRefused, hold, holding, judge, touched, onPayslip, onExplain }: Props) {
   const earnings = inputs.components.filter((c) => c.componentType === 'earning');
   const deductions = inputs.components.filter((c) => c.componentType === 'deduction');
   const [pickedEarning, setEarningId] = useState('');
@@ -190,7 +194,8 @@ export function PayRunReviewGrid({ runId, lines, inputs, saves, resets, commit, 
         hourlyRate={hourlyRate} multiplier={multiplier}
         resetKey={resets[unitsKey(l.employeeId, kind, m)] ?? 0} saving={saves[unitsKey(l.employeeId, kind, m)]?.state === 'saving'}
         kmThisTaxYear={kind === 'travel' ? runUnits.kmToDate.find((k) => k.employeeId === l.employeeId)?.km ?? null : null}
-        onCommit={(h, rate) => commitUnits(l.employeeId, kind, m, h, rate)} holdKey={unitsKey(l.employeeId, kind, m)} onHold={hold} />
+        onCommit={(h, rate) => commitUnits(l.employeeId, kind, m, h, rate)} holdKey={unitsKey(l.employeeId, kind, m)} onHold={hold} onJudge={judge}
+        rowIn={(i) => i.units.rows.find((r) => r.employeeId === l.employeeId && r.kind === kind && r.multiplier === m)} />
     );
   };
   const unitColumns = [
@@ -200,12 +205,12 @@ export function PayRunReviewGrid({ runId, lines, inputs, saves, resets, commit, 
 
   const save = (l: RunLineAmounts) => {
     // A cell showing what is not stored means the row is not saved, whatever else was; a save that failed says so first.
-    const s = rowStatus(l.employeeId, saves, holding);
-    return s ? <AutosaveStatus state={s.state} savedAt={s.savedAt} errorMessage={s.message} className="flex max-w-44" /> : null;
+    const said = rowStatus(l.employeeId, saves, holding);
+    return said.length === 0 ? null : <>{said.map((s, i) => <AutosaveStatus key={i} state={s.state} savedAt={s.savedAt} errorMessage={s.message} className="flex max-w-44" />)}</>;
   };
 
   return (
-    <>
+    <div className="contents" onChangeCapture={touched}>
       <div className="px-4 py-3 border-b border-[var(--ff-border-primary)] flex flex-wrap items-end gap-x-6 gap-y-2">
         {earnings.length > 0 ? <ComponentPicker column="earning" options={earnings} value={earningId} onChange={setEarningId} /> : (
           <p className="text-xs text-[var(--ff-text-secondary)]">No earning can be edited on a pay run. SARS-coded earnings are captured on the employee page.</p>
@@ -240,6 +245,6 @@ export function PayRunReviewGrid({ runId, lines, inputs, saves, resets, commit, 
           statusCell: save,
         }} onPayslip={onPayslip} onExplain={onExplain} />
       </div>
-    </>
+    </div>
   );
 }
