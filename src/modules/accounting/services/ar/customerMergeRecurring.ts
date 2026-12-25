@@ -16,7 +16,7 @@ export async function moveRecurring(tx: TxSql, c: string, s: string, t: string, 
     WHERE client_id = ${s}::UUID AND company_id = ${c}::UUID AND status = 'active'
     RETURNING id
   `;
-  await tx`UPDATE recurring_invoices SET client_id = ${t}::UUID, content_authors = approval_add_author(content_authors, ${by}::UUID)
+  await tx`UPDATE recurring_invoices SET client_id = ${t}::UUID, content_authors = approval_add_author(content_authors, ${by})
     WHERE client_id = ${s}::UUID AND company_id = ${c}::UUID`;
   const pausedTemplates = await tx`
     UPDATE recurring_transaction_templates SET is_active = false
@@ -27,7 +27,7 @@ export async function moveRecurring(tx: TxSql, c: string, s: string, t: string, 
   await tx`
     UPDATE recurring_transaction_templates
     SET template_data = jsonb_set(template_data, '{clientId}', to_jsonb(${t}::TEXT)),
-      content_authors = approval_add_author(content_authors, ${by}::UUID)
+      content_authors = approval_add_author(content_authors, ${by})
     WHERE company_id = ${c}::UUID AND entity_type = 'customer_invoice'
       AND lower(template_data->>'clientId') = ${s}
   `;
