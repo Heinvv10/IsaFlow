@@ -46,14 +46,20 @@ const figure = <T,>(parsed: ParseOutcome<T, Code>) => (parsed.ok ? parsed.value 
 interface Row { quantity: number; amount: number }
 
 /**
- * What a row stores, as the boxes count it. The server keeps no rate a km, and amount over km does not always give back the
- * one sent (0.5 km at 4.55 is stored as 2.28): a rate this cell sent stands while it gives the stored amount for the stored km.
+ * Whether the stored row is what this send wrote. The server keeps km and amount and no rate a km: both are compared to the
+ * cent, and no rate is worked back from them (0.5 km at 4.55 is stored as 2.28, which over 0.5 km says 4.56).
  */
+function wrote(sent: Pair, row: Row | undefined, travel: boolean): boolean {
+  if (!row) return sent.km === null;
+  if (sent.km !== Math.round(row.quantity * 100)) return false;
+  return !travel || (sent.rate !== null && hoursAmountCents(sent.km / 100, sent.rate / 100) === Math.round(row.amount * 100));
+}
+
+/** What a row stores, as the boxes count it: the rate is the one sent when the row is this cell's own, else amount over km. */
 function storedPair(row: Row | undefined, travel: boolean, sends: ReadonlyArray<Pair | null>): Pair {
   const km = row ? Math.round(row.quantity * 100) : null;
   if (!travel || !row || !km) return { km, rate: null };
-  const cents = Math.round(row.amount * 100);
-  const own = [...sends].reverse().find((p) => p != null && p.km === km && p.rate != null && hoursAmountCents(km / 100, p.rate / 100) === cents);
+  const own = [...sends].reverse().find((p) => p != null && wrote(p, row, travel));
   return { km, rate: own?.rate ?? travelRateCents(row.quantity, row.amount) };
 }
 
@@ -121,7 +127,7 @@ export function RunUnitCell({ id, kind, label, quantity, amount, hourlyRate, mul
   const [lastRate, setLastRate] = useState(storedRate);
   const [seen, setSeen] = useState({ stored, storedRate, resetKey, saving });
   const now: Pair = { km: stored, rate: storedRate };
-  const landed = mine.some((p) => p.km === stored && (storedRate == null || p.rate === storedRate));
+  const landed = mine.some((p) => wrote(p, row, travel));
   if (seen.stored !== stored || seen.storedRate !== storedRate || seen.resetKey !== resetKey || seen.saving !== saving) {
     setSeen({ stored, storedRate, resetKey, saving });
     if (storedRate != null) setLastRate(storedRate);

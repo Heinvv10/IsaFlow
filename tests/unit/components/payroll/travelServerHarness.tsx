@@ -10,8 +10,9 @@ import { PayRunReviewGrid } from '@/components/payroll/PayRunReviewGrid';
 import { useRunInputs } from '@/components/payroll/useRunInputs';
 
 const run = runBody({ lines: [line('1', 'Riaan Smit'), line('2', 'Thandi Nkosi')] });
-export interface Row { km: number; rate: number }
-const cents = (r: Row) => Math.round((Math.round(r.km * 100) * Math.round(r.rate * 100)) / 100);
+/** `amount`: set as the employee page can set it, apart from the km and rate. */
+export interface Row { km: number; rate: number; amount?: number }
+const cents = (r: Row) => Math.round(r.amount != null ? r.amount * 100 : (Math.round(r.km * 100) * Math.round(r.rate * 100)) / 100);
 const derived = (r: Row) => (r.km > 0 ? Math.round(cents(r) / r.km) / 100 : null);
 export let stored: Record<string, Row | null>;
 /** What the page last received for Riaan: the figures it can call stored. */

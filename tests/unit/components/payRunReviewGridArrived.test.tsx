@@ -114,3 +114,19 @@ describe('typed text, then a stored figure arrives under it', () => {
     expect(note()).toBeNull();
   });
 });
+
+describe('after Save under an arrived figure', () => {
+  it('the typed text counts as typed over what is stored now: km typed during that save go on leaving the box', async () => {
+    await open({ 'e-1': { km: 100, rate: 6 } });
+    type(km(), '300');
+    await arrives({ km: 160, rate: 6 });
+    expect(note()).not.toBeNull();
+    await press('Save');
+    type(km(), '350');
+    fireEvent.blur(km());
+    await flush();
+    expect(note()).toBeNull();
+    await answerAll();
+    expect(stored['e-1']).toEqual({ km: 350, rate: 6 });
+  });
+});
