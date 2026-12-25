@@ -187,7 +187,7 @@ export default function PayrollRunDetailPage() {
                   </p>
                 )}
                 <PayRunReviewGrid runId={runId} lines={run.lines} inputs={grid.inputs} saves={grid.saves} resets={grid.resets} conflicts={grid.conflicts}
-                  commit={grid.commit} commitHours={grid.commitHours} commitUnits={grid.commitUnits} commitHoliday={grid.commitHoliday} refuse={grid.refuse} forgetRefused={grid.forgetRefused} hold={grid.hold} holding={grid.holding} judge={grid.judge} touched={grid.touched} onPayslip={openPayslip} onExplain={explain} />
+                  commit={grid.commit} commitHours={grid.commitHours} commitUnits={grid.commitUnits} commitHoliday={grid.commitHoliday} refuse={grid.refuse} forgetRefused={grid.forgetRefused} hold={grid.hold} holding={grid.holding} judge={grid.judge} resolve={grid.resolve} touched={grid.touched} onPayslip={openPayslip} onExplain={explain} />
               </>
             ) : (
               <>

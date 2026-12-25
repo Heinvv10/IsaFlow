@@ -115,9 +115,11 @@ interface Props {
   /** The hook's `hold`, and this cell's key there: what the boxes hold that is not sent. */
   holdKey: string;
   onHold: (key: string, why: CellHold | null) => void;
+  /** A refusal over someone else's change is over: the figure was given up, or the other person stored it. */
+  onSettled: (key: string) => void;
 }
 
-export function RunUnitCell({ id, kind, label, quantity, amount, hourlyRate, multiplier, note, resetKey, conflict, saving, kmThisTaxYear, onCommit, holdKey, onHold, rowIn, onJudge }: Props) {
+export function RunUnitCell({ id, kind, label, quantity, amount, hourlyRate, multiplier, note, resetKey, conflict, saving, kmThisTaxYear, onCommit, holdKey, onHold, onSettled, rowIn, onJudge }: Props) {
   const travel = kind === 'travel';
   const row = quantity != null && amount != null ? { quantity, amount } : undefined;
   const [draft, setDraft] = useState<Draft>({});
@@ -126,6 +128,8 @@ export function RunUnitCell({ id, kind, label, quantity, amount, hourlyRate, mul
   // What this cell's unanswered saves carried, the last one last: nothing typed differs while it is on its way there.
   const [mine, setMine] = useState<Pair[]>([]);
   const sent = mine.at(-1) ?? null;
+  // What a save carried when it was refused over someone else's change.
+  const [turned, setTurned] = useState<Pair | null>(null);
   // The stored figures the typed text was typed over.
   const [basis, setBasis] = useState<Pair | null>(null);
   // The last send of this cell's own that the stored row answered: its rate is the one the person typed.
@@ -142,9 +146,11 @@ export function RunUnitCell({ id, kind, label, quantity, amount, hourlyRate, mul
     if (seen.resetKey !== resetKey) {
       setDraft({});
       setMine([]);
+      setTurned(null);
       setEntered(true);
     } else if (seen.conflict !== conflict) {
       // Nothing was written: the text stays, and the arrival of the other figure under it shows both.
+      setTurned(sent);
       setMine([]);
       setEntered(true);
     } else if (landed) {
@@ -157,7 +163,7 @@ export function RunUnitCell({ id, kind, label, quantity, amount, hourlyRate, mul
         const next = { ...d };
         const km = d.km === undefined ? undefined : figure(parseQuantity(d.km, kind));
         const rate = d.rate === undefined ? undefined : figure(parseRate(d.rate));
-        if (km !== undefined && (km === stored || (sent && km === sent.km))) delete next.km;
+        if (km !== undefined && km === stored) delete next.km;
         if (rate !== undefined && ((storedRate != null && rate === storedRate) || (sent && rate === sent.centsPerKm))) delete next.rate;
         return next;
       });
@@ -190,6 +196,13 @@ export function RunUnitCell({ id, kind, label, quantity, amount, hourlyRate, mul
     return () => onHold(holdKey, null);
   }, [why, holdKey, onHold]);
 
+  // A refusal over someone else's change is over once the boxes hold what is stored: discarded, or the other figure was the same.
+  // The other person stored what this cell had sent: the refusal has nothing left to say.
+  const sameAsTheirs = turned != null && !saving && wrote(turned, row, travel);
+  useEffect(() => {
+    if (sameAsTheirs) onSettled(holdKey);
+  }, [sameAsTheirs, holdKey, onSettled]);
+
   const typed = draft.km !== undefined || draft.rate !== undefined;
   const arrived = typed && basis != null && (basis.km !== stored || basis.centsPerKm !== storedRate);
   const sendable = km.valid && (km.value == null ? stored != null : !travel || (rate.valid && rate.value !== null));
@@ -202,6 +215,8 @@ export function RunUnitCell({ id, kind, label, quantity, amount, hourlyRate, mul
   /** `asked`: Save or Enter, not just leaving the box. */
   const enter = (asked: boolean) => {
     setEntered(true);
+    // The stored figure typed back over one that arrived: the same as discarding.
+    if (arrived && !saving && !differs(shown, { km: stored, centsPerKm: base }, travel)) return discard();
     if ((arrived && !asked) || !km.valid || (!rate.valid && km.value != null)) return;
     const to: Pair = saving && sent ? sent : { km: stored, centsPerKm: base };
     if (!differs(shown, to, travel)) {
@@ -222,6 +237,7 @@ export function RunUnitCell({ id, kind, label, quantity, amount, hourlyRate, mul
   const discard = () => {
     setDraft({});
     setEntered(true);
+    onSettled(holdKey);
   };
   const figures = (quantityText: string, rateShown: string) => (travel ? `${quantityText} ${rateShown}` : quantityText);
   const yours = figures(kmText === '' ? `no ${NOUN[kind]}` : km.valid ? `${kmText} ${NOUN[kind]}` : `"${kmText}"`,

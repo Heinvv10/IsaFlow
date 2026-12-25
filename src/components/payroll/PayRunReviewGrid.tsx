@@ -45,6 +45,7 @@ interface Props {
   /** Where a cell says how to ask it at the moment of approving, and that something was typed in the grid. */
   judge: (key: string, ask: CellJudge | null) => void;
   touched: () => void;
+  resolve: (key: string) => void;
   onPayslip?: (line: RunLineAmounts) => void;
   /** "How was this calculated?" on each statutory cell (EX-core). */
   onExplain?: OnExplain;
@@ -115,7 +116,7 @@ function ComponentPicker({ column, options, value, onChange }: {
 const hasOvertimeOrCommission = (earnings: RunInputComponent[]) =>
   earnings.some((c) => c.sarsSourceCode === '3606' || c.sarsSourceCode === '3607');
 
-export function PayRunReviewGrid({ runId, lines, inputs, saves, resets, conflicts, commit, commitHours, commitUnits, commitHoliday, refuse, forgetRefused, hold, holding, judge, touched, onPayslip, onExplain }: Props) {
+export function PayRunReviewGrid({ runId, lines, inputs, saves, resets, conflicts, commit, commitHours, commitUnits, commitHoliday, refuse, forgetRefused, hold, holding, judge, resolve, touched, onPayslip, onExplain }: Props) {
   const earnings = inputs.components.filter((c) => c.componentType === 'earning');
   const deductions = inputs.components.filter((c) => c.componentType === 'deduction');
   const [pickedEarning, setEarningId] = useState('');
@@ -204,7 +205,7 @@ export function PayRunReviewGrid({ runId, lines, inputs, saves, resets, conflict
         hourlyRate={hourlyRate} multiplier={multiplier} note={multiplier === 2 && salaried.has(l.employeeId) ? 'Sunday only' : undefined}
         resetKey={resets[unitsKey(l.employeeId, kind, m)] ?? 0} conflict={conflicts[unitsKey(l.employeeId, kind, m)] ?? 0} saving={saves[unitsKey(l.employeeId, kind, m)]?.state === 'saving'}
         kmThisTaxYear={kind === 'travel' ? runUnits.kmToDate.find((k) => k.employeeId === l.employeeId)?.km ?? null : null}
-        onCommit={(h, rate) => commitUnits(l.employeeId, kind, m, h, rate)} holdKey={unitsKey(l.employeeId, kind, m)} onHold={hold} onJudge={judge}
+        onCommit={(h, rate) => commitUnits(l.employeeId, kind, m, h, rate)} holdKey={unitsKey(l.employeeId, kind, m)} onHold={hold} onJudge={judge} onSettled={resolve}
         rowIn={(i) => i.units.rows.find((r) => r.employeeId === l.employeeId && r.kind === kind && r.multiplier === m)} />
     );
   };
