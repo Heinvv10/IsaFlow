@@ -19,6 +19,10 @@ export const h = {
   logout: vi.fn(),
   /** The users standing row requireActiveAccount reads on the migration_admin client; null: no row (allowed). */
   standing: null as null | { is_active: boolean; status: string; suspended_at: Date | null },
+  /** Thrown by the membership INSERT (INSERT INTO company_users), as Postgres would; null: it succeeds. */
+  membershipInsertFailure: null as null | Error,
+  /** Thrown by the profile INSERT (INSERT INTO users), as Postgres would; null: it succeeds. */
+  profileInsertFailure: null as null | Error,
   listFactors: vi.fn(),
   adminListUserFactors: vi.fn(),
   setAuthCookies: vi.fn(),
@@ -68,6 +72,8 @@ vi.mock('@/lib/auth/migrationAdminPool', () => ({
     connect: async () => ({
       async query(text: string, params: unknown[] = []) {
         h.queries.push({ text, params });
+        if (h.membershipInsertFailure && /INSERT INTO company_users/.test(text)) throw h.membershipInsertFailure;
+        if (h.profileInsertFailure && /INSERT INTO users \(/.test(text)) throw h.profileInsertFailure;
         if (/SELECT is_active, status, suspended_at FROM public\.users/.test(text)) {
           return { rows: h.standing ? [h.standing] : [], rowCount: h.standing ? 1 : 0 };
         }
@@ -116,6 +122,8 @@ beforeEach(() => {
   h.establishedIds.clear();
   h.invitationStillPending = true;
   h.standing = null;
+  h.membershipInsertFailure = null;
+  h.profileInsertFailure = null;
   h.logout.mockResolvedValue(undefined);
   h.findUserByEmail.mockResolvedValue(null);
   // By default every account holds the invited address and was created for this invitation (invite_id).

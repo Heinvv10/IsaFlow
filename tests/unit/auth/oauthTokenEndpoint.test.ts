@@ -84,7 +84,9 @@ function mockAdminOnce(rows: unknown[]): void {
 beforeEach(() => {
   resetSqlMock();
   adminQueryMock.mockReset();
-  adminQueryMock.mockResolvedValue({ rows: [], rowCount: 0 });
+  // The grantee's account-status read (oauthGranteeStatus.test.ts) finds an account in good standing.
+  adminQueryMock.mockImplementation(async (text: string) => (text.includes('FROM public.users')
+    ? { rows: [{ is_active: true, status: 'active', suspended_at: null }], rowCount: 1 } : { rows: [], rowCount: 0 }));
 });
 
 describe('POST /api/oauth/token — the request log', () => {

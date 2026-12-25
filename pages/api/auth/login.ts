@@ -109,6 +109,8 @@ const handler: NextApiHandler = async (req, res) => {
     verified = factors.totp.filter((f) => f.status === 'verified');
   } catch (err) {
     log.error('login: listFactors failed — failing closed', { message: isInstance(err, Error) ? messageProp(err) : 'unknown' }, 'Auth');
+    // The session signIn opened is never handed out: end it (that session only; endRefusedSession.ts).
+    await endRefusedSession(token.access_token, 'login', { userId: token.user.id });
     if (isInstance(err, GotrueMfaError)) {
       return res.status(503).json({ success: false, error: { code: 'MFA_CHECK_UNAVAILABLE', message: 'Sign-in temporarily unavailable. Please try again.' } });
     }

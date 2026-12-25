@@ -3,7 +3,7 @@
  * ACCOUNT_SUSPENDED, the session the sign-in opened logged out (scope local), no session cookie, nothing written,
  * the rate-limit charge handed back. When that logout fails the refusal stands unchanged and the failure goes to the
  * logger without the token (never the console). The other refusals after the sign-in (identity mismatch, a second
- * factor owed) end that session too. An account in good standing that is let in is not logged out. The
+ * factor owed, the address held by another profile, the invitation gone meanwhile) end that session too. An account in good standing that is let in is not logged out. The
  * real-database path: tests/integration/account-standing-invite-accept.int.test.ts.
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
@@ -73,6 +73,27 @@ describe('the other refusals after the sign-in end that session too', () => {
     expect(h.logout).toHaveBeenCalledExactlyOnceWith('issued-access', 'local');
     expect(h.setAuthCookies).not.toHaveBeenCalled();
     expect(ran(/INSERT INTO company_users/)).toBe(false);
+  });
+});
+
+describe('a refusal inside the transaction ends the sign-in session too', () => {
+  it('the address is held by another profile: 409 EMAIL_IN_USE, rolled back, that session logged out', async () => {
+    h.profileInsertFailure = Object.assign(new Error('duplicate key'), { code: '23505', constraint: 'users_email_lower_key' });
+    const answer = await accept('their-own-password');
+    expect([answer.status, answer.body.error?.code]).toEqual([409, 'EMAIL_IN_USE']);
+    expect(ran(/^ROLLBACK$/)).toBe(true);
+    expect(h.logout).toHaveBeenCalledExactlyOnceWith('issued-access', 'local');
+    expect(h.setAuthCookies).not.toHaveBeenCalled();
+  });
+
+  it('the invitation was accepted, revoked or re-sent meanwhile: 410, rolled back, that session logged out', async () => {
+    h.invitationStillPending = false;
+    const answer = await accept('their-own-password');
+    expect([answer.status, answer.body.error?.code]).toEqual([410, 'INVALID_OR_EXPIRED']);
+    expect(ran(/^ROLLBACK$/)).toBe(true);
+    expect(ran(/^COMMIT$/)).toBe(false);
+    expect(h.logout).toHaveBeenCalledExactlyOnceWith('issued-access', 'local');
+    expect(h.setAuthCookies).not.toHaveBeenCalled();
   });
 });
 

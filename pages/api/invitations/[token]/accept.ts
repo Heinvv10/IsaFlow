@@ -244,6 +244,7 @@ const handler: NextApiHandler = async (req, res) => {
         inviteId: inv.id,
         companyId: inv.company_id,
       }, 'auth');
+      await endRefusedSession(tok.access_token, 'invite accept', { inviteId: inv.id });
       await refund();
       return res.status(409).json({ success: false, error: { code: 'EMAIL_IN_USE', message: EMAIL_IN_USE_MESSAGE } });
     }
@@ -260,6 +261,8 @@ const handler: NextApiHandler = async (req, res) => {
     if (marked.rowCount !== 1) {
       unusable = await rollbackFailed(client, 'invite accept');
       opened = false;
+      // Only this attempt's session: a competing accept that won keeps its own (endRefusedSession.ts, scope local).
+      await endRefusedSession(tok.access_token, 'invite accept', { inviteId: inv.id });
       return res.status(410).json({ success: false, error: { code: 'INVALID_OR_EXPIRED', message: 'Invitation not found, expired, or already accepted' } });
     }
     await client.query('COMMIT');

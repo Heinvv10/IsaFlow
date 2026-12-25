@@ -64,6 +64,7 @@ function allAdminValues(): unknown[] {
 
 const APP_ID = '44444444-4444-4444-4444-444444444444';
 const KNOWN = [{ '?column?': 1 }];
+const ACTIVE_ACCOUNT = { is_active: true, status: 'active', suspended_at: null };
 const AUTH_ID = '55555555-5555-5555-5555-555555555555';
 const USER_ID = 'user-gotrue-1';
 const COMPANY_ID = '22222222-2222-2222-2222-222222222222';
@@ -82,7 +83,9 @@ function s256Challenge(verifier: string): string {
 beforeEach(() => {
   resetSqlMock();
   adminQueryMock.mockReset();
-  adminQueryMock.mockResolvedValue({ rows: [], rowCount: 0 });
+  // The grantee's account-status read finds an account in good standing unless a test says otherwise.
+  adminQueryMock.mockImplementation(async (text: string) =>
+    (text.includes('FROM public.users') ? { rows: [ACTIVE_ACCOUNT], rowCount: 1 } : { rows: [], rowCount: 0 }));
   vi.mocked(log.warn).mockClear();
 });
 
@@ -116,7 +119,8 @@ describe('exchangeCode (auth-code grant)', () => {
     expect(consumeValues).toContain(APP_ID);
 
     // Re-consent semantics: one authorisation per (app,user,company), un-revoked on upsert.
-    const insertText = adminText(1);
+    // calls: 0=consume, 1=the grantee's account status (oauth-token-account-status.int.test.ts), 2=token insert
+    const insertText = adminText(2);
     expect(insertText).toContain('ON CONFLICT');
     expect(insertText).toContain('revoked_at = NULL');
 
@@ -170,7 +174,7 @@ describe('exchangeCode (auth-code grant)', () => {
     await expect(
       exchangeCode({ code: CODE, redirectUri: REDIRECT, codeVerifier: VERIFIER, oauthAppId: APP_ID }),
     ).rejects.toThrowError(expect.objectContaining({ code: 'invalid_grant' }));
-    const secondConsume = adminText(2); // calls: 0=first consume, 1=token insert, 2=second consume
+    const secondConsume = adminText(3); // calls: 0=first consume, 1=account status, 2=token insert, 3=second consume
     expect(secondConsume).toContain('used_at IS NULL');
     expect(secondConsume).toContain('SET used_at = NOW()');
   });
@@ -182,8 +186,8 @@ describe('exchangeCode (auth-code grant)', () => {
       code: CODE, redirectUri: REDIRECT, codeVerifier: VERIFIER, oauthAppId: APP_ID,
     });
     expect(result.scopes).toEqual(['read:invoices']);
-    // consented scopes flow into the authorisation insert unchanged
-    expect(adminValues(1)).toEqual(expect.arrayContaining([['read:invoices']]));
+    // consented scopes flow into the authorisation insert unchanged (call 1 is the account-status read)
+    expect(adminValues(2)).toEqual(expect.arrayContaining([['read:invoices']]));
     // no offline_access consented → no refresh token minted
     expect(result.refreshToken).toBe('');
   });

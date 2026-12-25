@@ -152,3 +152,19 @@ describe('POST /api/auth/login — suspended account gate', () => {
     expect(res.body.error?.code).toBe('INVALID_CREDENTIALS');
   });
 });
+
+describe('POST /api/auth/login — the second-factor check fails', () => {
+  it.each([
+    ['GoTrue answers the factor list with an error', () => new (class GotrueMfaError extends Error {})('mfa 500')],
+    ['the factor list throws anything else', () => new TypeError('fetch failed')],
+  ])('%s: 503, no cookies, the session signIn opened is ended', async (_, failure) => {
+    listFactors.mockRejectedValueOnce(failure());
+    const { req, res } = mockReqRes();
+    await (loginHandler as unknown as Handler)(req, res);
+    expect(res.statusCode).toBe(503);
+    expect(res.body.error?.code).toBe('MFA_CHECK_UNAVAILABLE');
+    expect(setAuthCookies).not.toHaveBeenCalled();
+    expect(setPendingMfaCookie).not.toHaveBeenCalled();
+    expect(endRefusedSession).toHaveBeenCalledExactlyOnceWith('a', 'login', { userId: 'user-1' });
+  });
+});

@@ -1,7 +1,7 @@
 /**
  * POST /api/invitations/<t>/accept, continued from inviteAcceptUnlinkedAccount.test.ts (split for size): an account
  * the invitation did not create, an invitation revoked mid-accept, a GoTrue outage while resolving the account, and
- * an invited company that no longer exists.
+ * an invited company that no longer exists, and a membership INSERT that fails (never answered as a success).
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { accept, h, ran, tokens } from './inviteAccept.harness';
@@ -123,5 +123,27 @@ describe('an invited company that no longer exists', () => {
 
     expect((await accept('a-new-password-1')).status).toBe(200);
     expect(h.setOnboardingDoneCookie).not.toHaveBeenCalled();
+  });
+});
+
+describe('the membership INSERT fails', () => {
+  it.each([
+    ['a foreign key refuses it (the company is gone)', Object.assign(new Error('insert or update on table "company_users" violates foreign key constraint'), { code: '23503', constraint: 'company_users_company_id_fkey' })],
+    ['a duplicate on another constraint', Object.assign(new Error('duplicate key value violates unique constraint'), { code: '23505', constraint: 'company_users_pkey' })],
+    ['the connection drops', new Error('Connection terminated unexpectedly')],
+  ])('%s: never a success: 500, rolled back, the invitation not marked, no session', async (_, failure) => {
+    h.invitation = { ...h.invitation!, gotrue_user_id: 'gt-held' };
+    h.adminGetUser.mockResolvedValue({ id: 'gt-held', email: 'invitee@example.test', user_metadata: {}, email_confirmed_at: '2026-10-01T00:00:00Z' });
+    h.signIn.mockResolvedValue(tokens('gt-held'));
+    h.membershipInsertFailure = failure;
+    const answer = await accept('their-own-password');
+    expect(answer.status).toBe(500);
+    expect((answer.body as { success?: boolean }).success).not.toBe(true);
+    expect(ran(/INSERT INTO company_users/)).toBe(true);
+    expect(ran(/SET accepted_at = now\(\)/)).toBe(false);
+    expect(ran(/^ROLLBACK$/)).toBe(true);
+    expect(ran(/^COMMIT$/)).toBe(false);
+    expect(h.setAuthCookies).not.toHaveBeenCalled();
+    expect(h.recordSignInSafely).not.toHaveBeenCalled();
   });
 });
