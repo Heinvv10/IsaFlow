@@ -153,15 +153,13 @@ export function RunUnitCell({ id, kind, label, quantity, amount, hourlyRate, mul
   // While a save is under way the boxes are held to what it carried, which is what will be stored, not to the old figure.
   const found = judgeBoxes(shown, saving && sent ? sent : { km: stored, rate: base }, base, travel);
   const why: CellHold | null = found && !entered ? 'typing' : found;
-  // What the hook asks at the moment of approving. Refs, because an answer can be in before this cell has redrawn.
-  const draftRef = useRef(draft);
+  // What the hook asks at the moment of approving: against the answer itself, which can be in before this cell has redrawn.
   const ask = useRef<CellJudge>(() => null);
   useLayoutEffect(() => {
-    draftRef.current = draft;
     ask.current = (inputs) => {
       const at = storedPair(rowIn(inputs), travel, [exact, ...mine]);
       const from = { km: at.km, rate: at.rate ?? lastRate };
-      return judgeBoxes(boxes(draftRef.current, from, kind), from, from.rate, travel);
+      return judgeBoxes(boxes(draft, from, kind), from, from.rate, travel);
     };
   });
   useEffect(() => {
@@ -181,8 +179,7 @@ export function RunUnitCell({ id, kind, label, quantity, amount, hourlyRate, mul
   const type = (box: keyof Draft, text: string) => {
     if (!typed) setBasis(now);
     setEntered(false);
-    draftRef.current = { ...draftRef.current, [box]: text };
-    setDraft(draftRef.current);
+    setDraft((d) => ({ ...d, [box]: text }));
   };
   /** `asked`: Save or Enter, not just leaving the box. */
   const enter = (asked: boolean) => {
