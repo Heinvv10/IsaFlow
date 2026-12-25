@@ -23,10 +23,9 @@ export function sendFailure(err: unknown, earlier?: string): GoodsReceivedNotice
   return { error: err.message, unconfirmed: earlier };
 }
 
-/** The number of the note a 2xx says is saved. Without one it is not the app's answer (a sign-in page of a network, say), so it throws and the send stays unconfirmed. */
-export async function savedNumber(res: Response): Promise<string> {
-  const json = await res.json() as { data?: { grn_number?: unknown } | null } | null;
-  const grn = json?.data?.grn_number;
+/** The number of the note that the body of a 2xx says is saved. Without one it is not the app's answer (a sign-in page of a network, say), so it throws and the send stays unconfirmed. */
+export function savedNumber(body: unknown): string {
+  const grn = (body as { data?: { grn_number?: unknown } | null } | null)?.data?.grn_number;
   if (typeof grn !== 'string' || !grn) throw new Error('the answer has no goods received note number');
   return grn;
 }
