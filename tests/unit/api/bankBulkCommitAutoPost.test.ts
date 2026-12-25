@@ -73,4 +73,10 @@ describe('bank-transactions-bulk-commit', () => {
     await commit();
     expect(applyRulesAfterBulkFile).not.toHaveBeenCalled();
   });
+  it("passes on the rule pass's note of lines left for the next run", async () => {
+    vi.mocked(mayApprove).mockResolvedValue(true);
+    vi.mocked(applyRulesAfterBulkFile).mockResolvedValueOnce({ applied: 100, skippedLocked: 0, notes: ['34 left'] });
+    const res = await commit({ applyBankRules: true });
+    expect((res.sent as { data: { notes: string[] } }).data.notes).toContain('34 left');
+  });
 });
