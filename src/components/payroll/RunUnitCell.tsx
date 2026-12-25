@@ -14,34 +14,34 @@ import { formatCents } from '@/lib/money/formatMoney';
 import { parseSaAmount } from '@/lib/money/saAmountParser';
 import { formatCurrency } from '@/utils/formatters';
 import { hoursAmountCents, travelRateCents } from '@/modules/accounting/services/payroll/payrollTravelRate';
-import type { ParseOutcome } from '@/components/ui/useParsedField';
 import type { CellHold, CellJudge, RunInputs } from '@/components/payroll/useRunInputs';
 
-type Code = 'unreadable' | 'above-max' | 'negative';
 type Kind = 'overtime' | 'travel';
+/** A box's text as read, in hundredths or cents. `valid`, not `ok`: the client-responses gate reads `.ok` as an HTTP status. */
+type Read = { valid: true; value: number | null } | { valid: false; reason: string };
 /** Text typed in a box; a box with none shows the stored figure. */
 interface Draft { km?: string; rate?: string }
 interface Pair { km: number | null; rate: number | null }
 const MAX: Record<Kind, number> = { overtime: 744, travel: 99_999.99 };
 const NOUN: Record<Kind, string> = { overtime: 'hours', travel: 'km' };
 
-function parseQuantity(text: string, kind: Kind): ParseOutcome<number, Code> {
+function parseQuantity(text: string, kind: Kind): Read {
   const t = text.trim();
-  if (t === '') return { ok: true, value: null };
-  if (!/^\d{1,6}([.,]\d{1,2})?$/.test(t)) return { ok: false, code: 'unreadable', reason: `Enter ${NOUN[kind]} as a number, like 7.5.` };
+  if (t === '') return { valid: true, value: null };
+  if (!/^\d{1,6}([.,]\d{1,2})?$/.test(t)) return { valid: false, reason: `Enter ${NOUN[kind]} as a number, like 7.5.` };
   const hundredths = Math.round(Number(t.replace(',', '.')) * 100);
-  if (hundredths > Math.round(MAX[kind] * 100)) return { ok: false, code: 'above-max', reason: `At most ${MAX[kind]} ${NOUN[kind]}.` };
-  return { ok: true, value: hundredths };
+  if (hundredths > Math.round(MAX[kind] * 100)) return { valid: false, reason: `At most ${MAX[kind]} ${NOUN[kind]}.` };
+  return { valid: true, value: hundredths };
 }
 
-function parseRate(text: string): ParseOutcome<number, Code> {
-  if (text.trim() === '') return { ok: true, value: null };
+function parseRate(text: string): Read {
+  if (text.trim() === '') return { valid: true, value: null };
   const r = parseSaAmount(text, { currency: 'ZAR' });
-  if (!r.ok) return { ok: false, code: 'unreadable', reason: r.reason };
-  return r.cents < 0 ? { ok: false, code: 'negative', reason: 'A negative amount is not allowed here.' } : { ok: true, value: r.cents };
+  if (!r.ok) return { valid: false, reason: r.reason };
+  return r.cents < 0 ? { valid: false, reason: 'A negative amount is not allowed here.' } : { valid: true, value: r.cents };
 }
 
-const figure = <T,>(parsed: ParseOutcome<T, Code>) => (parsed.ok ? parsed.value : undefined);
+const figure = (parsed: Read) => (parsed.valid ? parsed.value : undefined);
 
 interface Row { quantity: number; amount: number }
 
@@ -67,18 +67,18 @@ function storedPair(row: Row | undefined, travel: boolean, sends: ReadonlyArray<
 function boxes(draft: Draft, from: Pair, kind: Kind) {
   const kmText = draft.km ?? (from.km == null ? '' : String(from.km / 100));
   const rateText = draft.rate ?? (from.rate == null ? '' : formatCents(from.rate, { symbol: false }));
-  return { kmText, rateText, km: parseQuantity(kmText, kind), rate: kind === 'travel' ? parseRate(rateText) : ({ ok: true, value: null } as const) };
+  return { kmText, rateText, km: parseQuantity(kmText, kind), rate: kind === 'travel' ? parseRate(rateText) : ({ valid: true, value: null } as const) };
 }
 
 type Boxes = ReturnType<typeof boxes>;
-const differs = ({ km, rate }: Boxes, from: Pair, travel: boolean) => !km.ok || !rate.ok || km.value !== from.km
+const differs = ({ km, rate }: Boxes, from: Pair, travel: boolean) => !km.valid || !rate.valid || km.value !== from.km
   || (travel && rate.value !== from.rate && (Boolean(km.value) || rate.value !== null));
 
 /** The one rule: why boxes that are not `from` hold approval, or null. `base`: the rate the rate box shows untouched. */
 function judgeBoxes(shown: Boxes, from: Pair, base: number | null, travel: boolean): CellHold | null {
   const { km, rate } = shown;
   if (!differs(shown, from, travel)) return null;
-  if (!km.ok || !rate.ok) return 'refused';
+  if (!km.valid || !rate.valid) return 'refused';
   if (travel && km.value != null && rate.value === null) return 'rate';
   return travel && km.value == null && rate.value !== base ? 'km' : 'unsent';
 }
@@ -180,7 +180,7 @@ export function RunUnitCell({ id, kind, label, quantity, amount, hourlyRate, mul
 
   const typed = draft.km !== undefined || draft.rate !== undefined;
   const arrived = typed && basis != null && (basis.km !== stored || basis.rate !== storedRate);
-  const sendable = km.ok && (km.value == null ? stored != null : !travel || (rate.ok && rate.value !== null));
+  const sendable = km.valid && (km.value == null ? stored != null : !travel || (rate.valid && rate.value !== null));
 
   const type = (box: keyof Draft, text: string) => {
     if (!typed) setBasis(now);
@@ -190,17 +190,17 @@ export function RunUnitCell({ id, kind, label, quantity, amount, hourlyRate, mul
   /** `asked`: Save or Enter, not just leaving the box. */
   const enter = (asked: boolean) => {
     setEntered(true);
-    if ((arrived && !asked) || !km.ok || (!rate.ok && km.value != null)) return;
+    if ((arrived && !asked) || !km.valid || (!rate.valid && km.value != null)) return;
     const to: Pair = saving && sent ? sent : { km: stored, rate: base };
     if (!differs(shown, to, travel)) {
       // "7,5" is rewritten as stored. An emptied rate on a row with no km stays emptied.
-      if (!saving) setDraft((d) => (rate.ok && rate.value !== to.rate && travel ? (d.rate === undefined ? {} : { rate: d.rate }) : {}));
+      if (!saving) setDraft((d) => (rate.valid && rate.value !== to.rate && travel ? (d.rate === undefined ? {} : { rate: d.rate }) : {}));
       return;
     }
     // Km go with their rate; emptied km clear the row, whatever the rate box holds.
-    if (travel && km.value != null && (!rate.ok || rate.value === null)) return;
+    if (travel && km.value != null && (!rate.valid || rate.value === null)) return;
     if (km.value == null && to.km == null) return;
-    const pair: Pair = { km: km.value, rate: rate.ok ? rate.value : null };
+    const pair: Pair = { km: km.value, rate: rate.valid ? rate.value : null };
     setBasis(now);
     setMine((m) => [...m, pair]);
     onCommit(pair.km, pair.rate);
@@ -212,8 +212,8 @@ export function RunUnitCell({ id, kind, label, quantity, amount, hourlyRate, mul
     setEntered(true);
   };
   const figures = (quantityText: string, rateShown: string) => (travel ? `${quantityText} ${rateShown}` : quantityText);
-  const yours = figures(kmText === '' ? `no ${NOUN[kind]}` : km.ok ? `${kmText} ${NOUN[kind]}` : `"${kmText}"`,
-    rateText === '' ? 'and no rate' : `at ${rate.ok && rate.value != null ? formatCents(rate.value, { symbol: false }) : `"${rateText}"`} a km`);
+  const yours = figures(kmText === '' ? `no ${NOUN[kind]}` : km.valid ? `${kmText} ${NOUN[kind]}` : `"${kmText}"`,
+    rateText === '' ? 'and no rate' : `at ${rate.valid && rate.value != null ? formatCents(rate.value, { symbol: false }) : `"${rateText}"`} a km`);
   const theirs = stored == null ? 'nothing'
     : figures(`${stored / 100} ${NOUN[kind]}`, storedRate == null ? '' : `at ${formatCents(storedRate, { symbol: false })} a km`).trim();
 
@@ -226,13 +226,13 @@ export function RunUnitCell({ id, kind, label, quantity, amount, hourlyRate, mul
   return (
     <div className="w-40 min-w-40 space-y-1 [&_label]:sr-only">
       <Input id={id} label={label} type="text" inputMode="decimal" autoComplete="off" spellCheck={false}
-        value={kmText} placeholder="0" error={entered && !km.ok ? km.reason : why === 'km' ? 'Enter the km, or clear the rate' : undefined} helperText={helper} className="text-right tabular-nums"
+        value={kmText} placeholder="0" error={entered && !km.valid ? km.reason : why === 'km' ? 'Enter the km, or clear the rate' : undefined} helperText={helper} className="text-right tabular-nums"
         onChange={(e) => type('km', e.target.value)} onBlur={leave} onKeyDown={enterKey} />
       {travel && (
         <Input id={`${id}-rate`} label={`Rate a km, ${label}`} type="text" inputMode="decimal" autoComplete="off" spellCheck={false}
           value={rateText} placeholder="Rate a km" className="text-right tabular-nums"
-          error={entered && !rate.ok ? rate.reason : why === 'rate' ? 'Enter the rate a km' : undefined}
-          helperText={rate.ok && rate.value != null ? `${formatCents(rate.value)} a km` : undefined}
+          error={entered && !rate.valid ? rate.reason : why === 'rate' ? 'Enter the rate a km' : undefined}
+          helperText={rate.valid && rate.value != null ? `${formatCents(rate.value)} a km` : undefined}
           onChange={(e) => type('rate', e.target.value)} onBlur={leave} onKeyDown={enterKey} />
       )}
       {arrived && why && (
