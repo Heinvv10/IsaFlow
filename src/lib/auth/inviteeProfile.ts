@@ -10,7 +10,40 @@
  * user's rows keeps (admin .claude.md, "Lock order for a user's rows").
  */
 import type { PoolClient } from 'pg';
+import { once } from '@/lib/thrownValue';
 import { isUsersEmailTaken } from './usersEmailUnique';
+
+/**
+ * company_users' second unique key on the pair (migration 1065), which the routes' ON CONFLICT (company_id, user_id)
+ * does not arbitrate on.
+ */
+const MEMBERSHIP_CASE_KEY = 'company_users_company_id_lower_user_id_key';
+
+/**
+ * Runs `insert`, the caller's membership upsert (INSERT INTO company_users ... ON CONFLICT (company_id, user_id) DO
+ * UPDATE), under a savepoint, and runs it once more if it raised 23505 on MEMBERSHIP_CASE_KEY.
+ *
+ * Why: ON CONFLICT arbitrates only on the index it names. When another transaction inserts the same membership at the
+ * same instant, and both pass that index's pre-check before either entry lands, the second insert meets the first in
+ * MEMBERSHIP_CASE_KEY, which checks normally: it waits for the first to commit and raises 23505 instead of taking DO
+ * UPDATE. By then the competing row is committed, so the retry takes DO UPDATE, as an insert arriving a moment later
+ * would have, and the caller goes on as in that serial order (a competing accept of the same token then leaves no
+ * invitation to mark, and the caller answers its usual refusal). One retry: a second 23505 there means a committed
+ * row whose user_id differs only in letter case, not a race, and is thrown. Any other error is thrown at once. A throw
+ * leaves the transaction aborted for the caller's ROLLBACK.
+ */
+export async function upsertMembershipRetryingRace(client: PoolClient, insert: () => Promise<unknown>): Promise<void> {
+  await client.query('SAVEPOINT invitee_membership');
+  try {
+    await insert();
+  } catch (err) {
+    const pgErr = err as { code?: string; constraint?: string } | null | undefined;
+    if (once(() => pgErr?.code === '23505' && pgErr.constraint === MEMBERSHIP_CASE_KEY) !== true) throw err;
+    await client.query('ROLLBACK TO SAVEPOINT invitee_membership');
+    await insert();
+  }
+  await client.query('RELEASE SAVEPOINT invitee_membership');
+}
 
 /** What the routes answer for EMAIL_IN_USE (409). */
 export const EMAIL_IN_USE_MESSAGE =
