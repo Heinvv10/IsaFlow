@@ -1,6 +1,6 @@
 /**
- * What a failed shard prints of its server log in the public CI log (report.sh): the tail and the error-level lines,
- * both masked (mask.ts), and nothing at all when the masker fails. Driven through report.sh, as the gate prints them.
+ * What the report prints of the shard logs in the public CI log (report.sh): the failure excerpt, the tail and the
+ * error-level lines, all masked (mask.ts), and nothing at all when the masker fails. Driven through report.sh.
  */
 import { execFileSync, spawnSync } from 'node:child_process';
 import { chmodSync, mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
@@ -32,9 +32,17 @@ const jwt = ['eyJhbGciOiJIUzI1NiJ9', 'eyJzdWIiOiJmYWtlIn0', 'c2lnbmF0dXJl'].join
 // Short enough that only its own rule catches each: a token of brief parts, a brief value after a secret's name.
 const brief = ['eyJab', 'cdefgh', 'ijklm'].join('.');
 const url = ['postgresql://app', 'hunter2@db/x'].join(':');
-const PLANTED = [long, jwt, brief, 'hunter2', 'zq9x', 'opaque-value', 'person@example.test', 'two words', 'k7Qp2', '8f14e45fceea167a'];
+// Plain words after a secret's name, bare and authorization schemes, and keys grouped into short parts.
+const WORDS = ['sesameword', 'plainapikey', 'spacedvalue', 'swordfish', 'chocolatechip', 'openbarley'];
+const SCHEMES = ['lowercaselongtokn', 'Zm9vYmFy', 'MixedCase', 'letmein', 'zzq'];
+const GROUPED = ['ab12-cd34-ef56-gh78', 'q1w2_e3r4_t5y6_u7i8', 'abcd1234-efgh5678-ij90', 'wxyz9876-mnop5432', 'kl12-mn34-op56-red-green-blue-grey'];
+const WORDED = 'password:sesameword and api_key: plainapikey and secret = spacedvalue and token: swordfish and cookie: chocolatechip'
+  + ' and passwd": openbarley';
+const SCHEMED = 'Bearer lowercaselongtokn and Basic Zm9vYmFy and bearer MixedCase and authorization: letmein and authorization=Bearer zzq';
+const PLANTED = [long, jwt, brief, 'hunter2', 'zq9x', 'opaque-value', 'person@example.test', 'two words', 'k7Qp2', '8f14e45fceea167a',
+  ...WORDS, ...SCHEMES, ...GROUPED];
 const PLANTED_TEXT = `${long} and ${jwt} and ${brief} and ${url} and password=zq9x and Bearer opaque-value for person@example.test`
-  + ' and "secret":"two words" and Authorization: Bearer k7Qp2 and 8f14e45fceea167a';
+  + ` and "secret":"two words" and Authorization: Bearer k7Qp2 and 8f14e45fceea167a and ${WORDED} and ${SCHEMED} and ${GROUPED.join(' and ')}`;
 
 /** What report.sh prints after the failed database's error-line heading; the raw tail is kept to one line. */
 function errorLines(log: string[]): string[] {
@@ -106,7 +114,7 @@ describe('a failed shard\'s error-level server log lines', () => {
 
 /** The whole report of one failed database, under the shell options finish_run prints with (no errexit) and its verdict already red. */
 function report(log: string[], env: NodeJS.ProcessEnv = process.env) {
-  return spawnSync('bash', ['-c', 'set -uo pipefail; source "$1"; FAILED=1; report_integration_failure_logs "$2" 1 "1"; exit "$FAILED"',
+  return spawnSync('bash', ['-c', 'set -uo pipefail; source "$1"; FAILED=1; report_shard_results "$2" 1; report_integration_failure_logs "$2" 1 "1"; exit "$FAILED"',
     'bash', REPORT, workDir(log)], { encoding: 'utf8', cwd: process.cwd(), env });
 }
 
@@ -127,7 +135,9 @@ describe('a failed shard\'s log tail', () => {
       '{"code":"23505","constraint":"company_users_company_id_user_id_key","table":"payroll_s18a_certificates_2026"}',
       'duplicate key value violates unique constraint "uq_payroll_1086_overtime_days_v2" (SQLSTATE 40P01)',
       '\tat emp201DeclarationRoute (node_modules/.bun/next@14.2.35/server.js:12:5)',
-      ' ✓ tests/integration/brk684r2-settlement-void.int.test.ts (3 tests) 12ms, set BANK_TABLE_LOCK_E2E=1, an unknown token: 404',
+      ' ✓ tests/integration/brk684r2-settlement-void.int.test.ts (3 tests) 12ms, set BANK_TABLE_LOCK_E2E=1, a token: expired, token: invalid or token: missing',
+      ' ❯ pays on the Basic Salary (3601), refuses a bearer token, a basic salary and a Basic Salary that starts later',
+      'constraint "uq_payroll_1086_overtime_days_v2" of p4fu_r2_reopen_race and payroll_s18a_certificates_2026: refused 409 SDL_EMP201_FILED, then EMP501_NOT_READY',
       'Test Files  1 failed | 141 passed (142) 2026-12-24T23:14:23.670Z part 5/5 shard c3',
     ];
     const out = report(readable).stdout.split('\n');
@@ -146,11 +156,24 @@ describe('a failed shard\'s log tail', () => {
     made.push(bin);
     writeFileSync(join(bin, 'bun'), '#!/bin/sh\nif [ -n "$2" ]; then cat "$2"; cat "$2" >&2; else tee /dev/stderr; fi\nexit 70\n');
     chmodSync(join(bin, 'bun'), 0o755);
-    const run = report([PLANTED_TEXT, entry('a server error')], { ...process.env, PATH: `${bin}:${process.env.PATH}` });
+    const run = report(['⎯⎯⎯ Failed Tests 1 ⎯⎯⎯', PLANTED_TEXT, entry('a server error'), ' Test Files  1 failed (1)'],
+      { ...process.env, PATH: `${bin}:${process.env.PATH}` });
     const out = `${run.stdout}${run.stderr}`;
     expect(out).toContain('[integration] shard 1/1 isaflow_test: the log tail NOT PRINTED: the masker failed');
     expect(out).toContain('[integration] shard 1/1 isaflow_test: the error lines NOT PRINTED: the masker failed');
     for (const secret of [...PLANTED, 'a server error']) expect(out, secret).not.toContain(secret);
+    expect(out).toContain('[integration] shard 1/1 isaflow_test: the failure excerpt NOT PRINTED: the masker failed');
     expect(run.status).toBe(1);
+  });
+});
+
+describe('a failed test\'s excerpt', () => {
+  it('lets no planted token through and keeps the failing test\'s name', () => {
+    const work = workDir(['⎯⎯⎯ Failed Tests 1 ⎯⎯⎯', ' FAIL  tests/integration/b.int.test.ts > pays on the Basic Salary > run 3',
+      `AssertionError: ${PLANTED_TEXT}`, ' Test Files  1 failed (1)']);
+    const out = spawnSync('bash', ['-c', 'source "$1"; report_shard_results "$2" 1', 'bash', REPORT, work], { encoding: 'utf8', cwd: process.cwd() }).stdout;
+    expect(out).toContain(' FAIL  tests/integration/b.int.test.ts > pays on the Basic Salary > run 3');
+    expect(out).toContain('AssertionError: ');
+    for (const secret of PLANTED) expect(out, secret).not.toContain(secret);
   });
 });

@@ -6,8 +6,8 @@
 # stdout is all there is on GitHub: the job uploads nothing. So the report is
 # compact for a passing database and specific for a failing one:
 #   - every database: vitest's totals, its failing files (result-lines.ts, the
-#     reader shard.sh uses), vitest's failure section (capped) and the gate's
-#     own [integration] notes (report_shard_results);
+#     reader shard.sh uses), vitest's failure section (capped, masked) and the
+#     gate's own [integration] notes (report_shard_results);
 #   - a failed shard: named, always; then the bounded tail of each of its
 #     databases' logs that did not pass (a hang, or an error before vitest's
 #     summary, is in no excerpt), and a database with no log or no summary
@@ -29,11 +29,16 @@ report_shard_results() {
       echo "----- [integration] shard $i/$shards, $db -----"
       grep -E '^ +(Test Files|Tests) ' "$log"
       bun scripts/ci/integration/result-lines.ts failed "$log" "$work/c$i/$db.started"
-      awk '/⎯ Failed (Tests|Suites) /{on=1} on && n < 300 {print; n++} /^ +Test Files /{on=0}' "$log"
+      print_masked "shard $i/$shards $db: the failure excerpt" 100000 masked_excerpt "$log"
       grep -E '^\[integration\]' "$log"
     done
   done
   return 0
+}
+
+# masked_excerpt <log>: vitest's failure section (capped at 300 lines), masked.
+masked_excerpt() {
+  awk '/⎯ Failed (Tests|Suites) /{on=1} on && n < 300 {print; n++} /^ +Test Files /{on=0}' "$1" | bun scripts/ci/integration/mask-log.ts
 }
 
 # database_logs <work dir> <shard count>: each database's vitest log, as
@@ -115,7 +120,7 @@ print_masked() {
   local what=$1 columns=$2 out
   shift 2
   if out=$("$@" 2> /dev/null); then
-    printf '%s\n' "$out" | cut_columns "$columns"
+    [ -z "$out" ] || printf '%s\n' "$out" | cut_columns "$columns"
   else
     echo "[integration] $what NOT PRINTED: the masker failed"
   fi

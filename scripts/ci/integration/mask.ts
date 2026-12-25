@@ -3,28 +3,44 @@
  * error lines: error-lines.ts). Test names, assertion lines, SQL error codes and constraint names stay readable.
  */
 
-/** A part of an identifier: a word (camelCase too) with at most one short number, a short number, or a short code (r2, b1b2). */
-const WORD = /^(?:[a-z]*(?:[A-Z][a-z]+)*\d{0,4}(?:[A-Z][a-z]+)*[a-z]?|[A-Z]+\d{0,4}|\d{1,4}[a-z]?|[a-z0-9]{1,8}|[A-Z0-9]{1,8})$/;
+/** A part of an identifier that is a word (camelCase too), capitals, or a short number. */
+const PLAIN = /^(?:[a-z]*(?:[A-Z][a-z]+)*|[A-Z]+|\d{1,4})$/;
+/** A short code (r2, b1b2, E2E), or words with one short number among them (s18a, emp201Declaration). */
+const CODE = /^(?:[A-Za-z0-9]{1,4}|[A-Z]+\d{1,4}|[a-z]*(?:[A-Z][a-z]+)*\d{1,4}(?:[A-Z][a-z]+)*[a-z]?)$/;
+const mixed = (part: string): boolean => /\d/.test(part) && /[A-Za-z]/.test(part);
 
-/** A long run with a digit that is not made of words: keys, hashes, ids. */
-const long = (run: string): string =>
-  !/\d/.test(run) || run.split(/[-_+=]/).every((part) => WORD.test(part)) ? run : '[masked]';
+/**
+ * A long run with a digit that is not an identifier: keys, hashes, ids. An identifier is words and short numbers with at
+ * most two codes, and codes are not most of its parts, so a key written in short groups is masked.
+ */
+const long = (run: string): string => {
+  if (!/\d/.test(run)) return run;
+  const parts = run.split(/[-_+=]/).filter((p) => p !== '');
+  const codes = parts.filter(mixed).length;
+  const identifier = parts.every((p) => PLAIN.test(p) || CODE.test(p)) && codes <= 2 && (parts.length < 2 || codes * 2 <= parts.length);
+  return identifier ? run : '[masked]';
+};
 
-const NAME = '(?:password|passwd|secret|token|api[_-]?key|authorization|cookie)';
+/** A secret's name and its separator, quoted or not (the quotes escaped too, as inside a JSON log line). */
+const named = (names: string): string => `(?:${names})(?:\\\\*["'])?\\s*[=:]\\s*`;
+const NAME = 'password|passwd|secret|token|api[_-]?key|cookie';
+/** An unquoted value: not one already masked, and not a quote (the quoted rule's). */
+const VALUE = '(?!\\\\*["\']|\\[masked)[^\\s"\',&;}]+';
 
 // Each rule starts where a run starts (the lookbehinds): a very long line stays linear.
 const RULES: Array<(text: string) => string> = [
   (t) => t.replace(/eyJ[\w-]*\.[\w-]+\.[\w-]*/g, '[masked]'),
-  // Eight or more that are not one plain word, so "a basic overtime day" stays.
-  (t) => t.replace(/\b(bearer|basic)\s+(?![A-Za-z]+(?![^\s"',;:)\]]))[^\s"']{8,}/gi, '$1 [masked]'),
+  // Whatever follows "authorization:", its scheme included.
+  (t) => t.replace(new RegExp(`(${named('authorization')}(?:\\\\*["'])?)(?:(?:bearer|basic|token|apikey)\\s+)?${VALUE}`, 'gi'), '$1[masked]'),
+  // A bare scheme: only a short lowercase word is prose, and "Basic Salary" is the earning's name.
+  (t) => t.replace(/\b([Bb]earer|BEARER|[Bb]asic|BASIC)\s+(?![a-z]{1,10}(?![^\s"',;:)\]}])|Salary\b|\[masked)[^\s"',;)\]}]+/g, '$1 [masked]'),
   (t) => t.replace(/(?<![a-z0-9+.-])([a-z][a-z0-9+.-]*:\/\/)[^\s/"']+@/gi, '$1[masked]@'),
   // The last label is letters, so a package path (name@1.2.3) stays.
   (t) => t.replace(/(?<![\w.+-])[\w.+-]+@(?:[\w-]+\.)+[A-Za-z]{2,}/g, '[email]'),
-  // A secret's name, then a quoted value (the quotes escaped too, as inside a JSON log line), or one after "=".
-  (t) => t.replace(new RegExp(`(${NAME}(?:\\\\*["'])?\\s*[=:]\\s*(\\\\*["']))(?:(?!\\2).)+`, 'gi'), '$1[masked]'),
-  (t) => t.replace(new RegExp(`(${NAME}=)(?!\\\\*["']|\\[masked)[^\\s"',&;}]+`, 'gi'), '$1[masked]'),
-  // After ":" without quotes, one plain word is prose ("token: expired").
-  (t) => t.replace(new RegExp(`(${NAME}:\\s*(?:(?:bearer|basic)\\s+)?)(?!\\d{3}\\b)(?![A-Za-z]+(?![\\w+/=.-]))[^\\s"',&;}\\[]+`, 'gi'), '$1[masked]'),
+  // A secret's name, then a quoted value.
+  (t) => t.replace(new RegExp(`(${named(NAME)}(\\\\*["']))(?:(?!\\2).)+`, 'gi'), '$1[masked]'),
+  // Or an unquoted one. Only "token:" may be followed by a word of prose.
+  (t) => t.replace(new RegExp(`((?!token:\\s*(?:expired|invalid|missing)\\b)${named(NAME)})${VALUE}`, 'gi'), '$1[masked]'),
   // A test file's own name is from the repository and stays.
   (t) => t.replace(/(?<![A-Za-z0-9+_=-])[A-Za-z0-9+_=-]{16,}(?![A-Za-z0-9+_=-])(?!(?:\.int)?\.test\.tsx?)/g, long),
 ];
