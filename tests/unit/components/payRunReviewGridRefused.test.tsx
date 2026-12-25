@@ -60,13 +60,29 @@ describe('a refusal with nothing left to save', () => {
     expect(await approve()).toBeNull();
   });
 
-  it('is gone from the row when the other person stored the same figure', async () => {
-    await refused({ km: 200, rate: 6 });
-    await flush();
+  it.each([['with the refusal', false], ['after the refusal is on the row', true]])(
+    'is gone from the row when the other person stored the same figure, read back %s', async (_when, later) => {
+      await open({ 'e-1': { km: 100, rate: 6 } });
+      stored['e-1'] = { km: 200, rate: 6 };
+      await enter(km(), '200');
+      const release = later ? holdReads() : null;
+      await answer();
+      await release?.();
+      await flush();
+      expect(km().value).toBe('200');
+      expect(note()).toBeNull();
+      expect(refusalSaid()).toBeNull();
+      expect(await approve()).toBeNull();
+    });
+
+  it('is not taken for a save that failed otherwise, even where what that carried is what is stored', async () => {
+    await refused({ km: 160, rate: 6 });
+    await press('Save');
+    stored['e-1'] = { km: 200, rate: 6 };
+    await answer(false);
     expect(km().value).toBe('200');
-    expect(note()).toBeNull();
-    expect(refusalSaid()).toBeNull();
-    expect(await approve()).toBeNull();
+    expect(row().getByText('The server is down')).toBeTruthy();
+    expect(await approve()).toMatch(/A save failed/);
   });
 
   it('stays said while the stored figure is only being typed, and goes when the box is left', async () => {
@@ -78,6 +94,21 @@ describe('a refusal with nothing left to save', () => {
     fireEvent.blur(km());
     await flush();
     expect(refusalSaid()).toBeNull();
+  });
+
+  it('goes when the stored figure was typed back while the refused save was still waiting', async () => {
+    await open({ 'e-1': { km: 100, rate: 6 }, 'e-2': null });
+    // Another row's save is ahead, and its answer brings the other person's change under the km typed here.
+    act(() => api.commitUnits('e-2', 'travel', null, 1000, 600));
+    await flush();
+    await enter(km(), '200');
+    stored['e-1'] = { km: 160, rate: 6 };
+    await answer();
+    await enter(km(), '160');
+    await answerAll();
+    expect(km().value).toBe('160');
+    expect(refusalSaid()).toBeNull();
+    expect(await approve()).toBeNull();
   });
 
   it('stays said while the typed figure differs', async () => {

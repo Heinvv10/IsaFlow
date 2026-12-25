@@ -139,7 +139,6 @@ export function useRunInputs(runId: string, active: boolean, onRun: (run: RunDet
         setSaves((s) => ({ ...s, [key]: { state: 'error', message: lapse.message } }));
         // Dropped behind a refusal over someone else's change: what it carried stays in the box like the refused figure.
         if (lapse.conflict) {
-          kept.current.add(key);
           setConflicts((c) => ({ ...c, [key]: (c[key] ?? 0) + 1 }));
         }
         return;

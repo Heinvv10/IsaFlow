@@ -146,7 +146,6 @@ export function RunUnitCell({ id, kind, label, quantity, amount, hourlyRate, mul
     if (seen.resetKey !== resetKey) {
       setDraft({});
       setMine([]);
-      setTurned(null);
       setEntered(true);
     } else if (seen.conflict !== conflict) {
       // Nothing was written: the text stays, and the arrival of the other figure under it shows both.
@@ -197,13 +196,12 @@ export function RunUnitCell({ id, kind, label, quantity, amount, hourlyRate, mul
   }, [why, holdKey, onHold]);
 
   // A refusal over someone else's change is over once the boxes hold what is stored: discarded, or the other figure was the same.
-  // The other person stored what this cell had sent: the refusal has nothing left to say.
-  const sameAsTheirs = turned != null && !saving && wrote(turned, row, travel);
-  useEffect(() => {
-    if (sameAsTheirs) onSettled(holdKey);
-  }, [sameAsTheirs, holdKey, onSettled]);
-
   const typed = draft.km !== undefined || draft.rate !== undefined;
+  // A refusal has nothing left to say once the stored figure was typed back, or the other person stored what this cell sent.
+  const moot = entered && !saving && ((typed && !why) || (turned != null && wrote(turned, row, travel)));
+  useEffect(() => {
+    if (moot) onSettled(holdKey);
+  }, [moot, holdKey, onSettled]);
   const arrived = typed && basis != null && (basis.km !== stored || basis.centsPerKm !== storedRate);
   const sendable = km.valid && (km.value == null ? stored != null : !travel || (rate.valid && rate.value !== null));
 
@@ -215,8 +213,6 @@ export function RunUnitCell({ id, kind, label, quantity, amount, hourlyRate, mul
   /** `asked`: Save or Enter, not just leaving the box. */
   const enter = (asked: boolean) => {
     setEntered(true);
-    // The stored figure typed back over one that arrived: the same as discarding.
-    if (arrived && !saving && !differs(shown, { km: stored, centsPerKm: base }, travel)) return discard();
     if ((arrived && !asked) || !km.valid || (!rate.valid && km.value != null)) return;
     const to: Pair = saving && sent ? sent : { km: stored, centsPerKm: base };
     if (!differs(shown, to, travel)) {
