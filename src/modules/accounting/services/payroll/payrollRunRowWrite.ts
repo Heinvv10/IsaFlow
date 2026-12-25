@@ -10,6 +10,7 @@ import { refuseAssignmentWrite } from './payrollAssignmentWriteGuard';
 import { EmployeeComponentRefused } from './payrollEmployeeComponentRefused';
 import { PayrollRunInputRefusedError } from './payrollRunInputRefused';
 import { findOverdrawnLines } from './payrollRunLines';
+import { refuseUnclearChange } from './payrollOnceOffUnclearCancel';
 import { calculatePayrollRun } from './payrollRunService';
 import { monthBounds, type RunPeriod } from './payrollRunPeriodInputsRead';
 import type { QuantityUnit } from './payrollTypes';
@@ -52,6 +53,14 @@ export async function writeRunRow(w: RunRowWrite): Promise<void> {
     await calculatePayrollRun(runId, companyId, actor.userId);
     const shortfallBefore = await shortfallOf(companyId, runId, employeeId);
     const window = { from, to, recurring: false };
+    if (rowId) {
+      try {
+        await refuseUnclearChange(tx, companyId, employeeId, [rowId]);
+      } catch (err) {
+        if (err instanceof EmployeeComponentRefused) throw new PayrollRunInputRefusedError(400, err.message);
+        throw err;
+      }
+    }
     if (rowId && clear) {
       await tx`DELETE FROM payroll_employee_components WHERE id = ${rowId}::uuid AND employee_id = ${employeeId}::uuid`;
       await auditComponentChange(tx, companyId, rowId, window, window, 'run_input_remove', actor, { removed: { employeeId } });

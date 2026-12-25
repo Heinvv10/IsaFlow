@@ -1,3 +1,4 @@
+import { mockUnsafe } from '../../helpers/sqlFragmentMock';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 
 const sqlCalls: Array<{ sql: string; values: unknown[]; viaTx?: boolean }> = [];
@@ -27,10 +28,10 @@ vi.mock('@/lib/neon', () => ({
       return rows;
     },
   ),
-  sql: (strings: TemplateStringsArray, ...values: unknown[]) => {
+  sql: Object.assign((strings: TemplateStringsArray, ...values: unknown[]) => {
     sqlCalls.push({ sql: strings.join('?'), values });
     return mockImpl(strings, ...values);
-  },
+  }, { unsafe: mockUnsafe }),
 }));
 
 vi.mock('@/modules/accounting/services/payroll/payrollRunLock', () => ({

@@ -93,4 +93,12 @@ describe('end_employee_component cancels what no approved run has paid (L1)', ()
     const after = (await pool.query('SELECT effective_to < effective_from AS voided FROM payroll_employee_components WHERE id=$1', [rows[0].id])).rows[0];
     expect(after.voided).toBe(true);
   });
+
+  it('a once-off cancelled through MCP is answered with its name and amount', async () => {
+    await tool(assignEmployeeComponentTool, { employee_id: employee, component_id: bonus, amount: 700, effective_from: '2027-03-10', is_recurring: false });
+    const { rows } = await pool.query("SELECT id FROM payroll_employee_components WHERE employee_id=$1 AND effective_from='2027-03-10'", [employee]);
+    const out = await tool(endEmployeeComponentTool, { assignment_id: rows[0].id, effective_to: '2027-03-10', cancel: true });
+    expect(out.isError, out.body).toBe(false);
+    expect(JSON.parse(out.body)).toMatchObject({ cancelled: true, component_name: 'Bonus', amount: 700 });
+  });
 });

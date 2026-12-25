@@ -116,7 +116,8 @@ export async function postPayrollRunJournal(
   }
 
   for (const advisory of plan.advisories) {
-    log.warn('Payroll journal advisory', { runId, ...advisory }, 'payrollJournal');
+    // The code only: a detail can name employees and amounts, which belong to the permission-checked approval response.
+    log.warn('Payroll journal advisory', { runId, code: advisory.code }, 'payrollJournal');
   }
 
   const lines: JournalLineInput[] = plan.lines.map((l) => ({

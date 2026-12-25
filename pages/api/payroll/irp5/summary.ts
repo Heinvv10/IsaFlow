@@ -33,6 +33,8 @@ import { withPayrollModule } from '@/lib/auth/withPayrollModule';
 import { listRetiredMemberWith4001, retiredMember4001Message } from '@/modules/accounting/services/payroll/definedBenefitReadiness';
 import { pspLineFlag } from '@/modules/accounting/services/payroll/payrollOutsideTables';
 import { listPspFilingTotals, pspFilingWarning } from '@/modules/accounting/services/payroll/pspFiling';
+import { stillReadAt } from '@/modules/accounting/services/payroll/payrollCancelledOnceOff';
+import { localISODate } from '@/lib/dateUtils';
 
 type Row = DbRow;
 
@@ -131,6 +133,7 @@ async function handler(req: AuthenticatedNextApiRequest, res: NextApiResponse): 
       WHERE  pe.company_id = ${companyId}::uuid
         AND  pc.is_active = TRUE
         AND  (pec.effective_to IS NULL OR pec.effective_to >= CURRENT_DATE)
+        AND  ${stillReadAt('pec', localISODate())}
     ` as Promise<Row[]>,
 
     sql`

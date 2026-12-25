@@ -97,6 +97,8 @@ export interface EmployeeComponent {
   isRecurring?: boolean;
   /** The payroll_employee_components row it was read from (the pro-rata guard asks which rows the reader paid). */
   assignmentId?: string;
+  /** A once-off on a weekly or fortnightly run: the line records `assignmentId` (payrollOnceOffHold). */
+  storeAssignmentId?: true;
   /** Hours or days this row pays (HD, migration 967): amount = quantity x the rate at entry. Absent on a plain amount. */
   quantity?: number | null;
   quantityUnit?: QuantityUnit | null;
@@ -146,6 +148,8 @@ export interface ValidationResult {
   message: string;
   field?: string;
   deepLink?: string;
+  /** ONCE_OFF_NOT_PAID only: the employee it is about, who may have no line on the run that carries it. */
+  subject?: { id: string; name: string };
   /** PAYE_LATER_PERIODS_APPROVED only: the later periods it names, for people (YYYY-MM; a weekly run's YYYY-MM-DD start). */
   periods?: string[];
   /** PAYE_LATER_PERIODS_APPROVED only (wave 6 FQc): the later runs' ids. The approval gate matches on these. */

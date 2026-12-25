@@ -52,7 +52,7 @@ export async function refuseAssignmentWrite(
     await refuseComponentAtFrequency(tx, companyId, a.employeeId, a.componentId);
     if (!a.recurring) {
       refuseOnceOffSpan(a.from, a.to);
-      await refuseOnceOffInPaidMonth(tx, companyId, a.from, a.to, null, opts.paid);
+      await refuseOnceOffInPaidMonth(tx, companyId, a.employeeId, a.from, a.to, null, opts.paid);
       return;
     }
     // Overlap first: the paid-month refusal names a date, and a date named there must not then be refused for an overlap.
