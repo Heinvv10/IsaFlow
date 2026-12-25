@@ -30,6 +30,11 @@ vi.mock('@/modules/accounting/services/payroll/payrollEmployeeComponentService',
   endEmployeeComponent: vi.fn(),
   cancelledOnceOff: vi.fn(async () => null),
 }));
+// The end tool asks this first; null is "not a once-off a run may have paid", so the ordinary End applies.
+vi.mock('@/modules/accounting/services/payroll/payrollOnceOffUnclearCancel', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/modules/accounting/services/payroll/payrollOnceOffUnclearCancel')>()),
+  cancelUnclearOnceOff: vi.fn(async () => null),
+}));
 vi.mock('@/modules/accounting/services/payroll/payrollComponentService', () => ({
   listComponents: vi.fn(),
 }));
@@ -44,6 +49,7 @@ import {
   endEmployeeComponent,
 } from '@/modules/accounting/services/payroll/payrollEmployeeComponentService';
 import { listComponents } from '@/modules/accounting/services/payroll/payrollComponentService';
+import { cancelUnclearOnceOff } from '@/modules/accounting/services/payroll/payrollOnceOffUnclearCancel';
 import {
   asDate,
   assignEmployeeComponentTool,
@@ -343,6 +349,8 @@ describe('end_employee_component', () => {
     expect(date).toBe('2025-12-31');
     // The audit trail names the MCP caller (payrollComponentDateEdit).
     expect(actor).toEqual({ userId: ctx().userId, channel: 'mcp' });
+    // Asked first, for this company and caller, without the confirm the caller did not send.
+    expect(cancelUnclearOnceOff).toHaveBeenCalledWith(COMPANY, ASSIGNMENT, false, actor);
   });
 
   it('refuses a malformed id or date before the write', async () => {
