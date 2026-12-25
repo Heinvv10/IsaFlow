@@ -120,8 +120,23 @@ describe('the messages of the new goods received note form', () => {
       await submit();
       expect(bookings.map((b) => JSON.parse(b.body).purchaseOrderId)).toEqual(['po2']);
       expect(push).not.toHaveBeenCalled();
-      expect(screen.getByRole('status').textContent).toMatch(/this version was saved as GRN-00012.*sent before.*was not booked.*new note/i);
+      expect(screen.getByRole('status').textContent).toMatch(
+        /This version was saved as GRN-00012\. What was sent before from this form was not booked\. Check the goods received list before you enter it again in a new note/);
       expect(screen.queryAllByRole('alert')).toHaveLength(0);
+    });
+
+  it.each([['another version was never answered', true], ['nothing else was sent', false]])(
+    'a repeated answer says to check the list for the rest only when there is a rest: %s', async (_when, other) => {
+      server.before = (n) => (other && n === 1 ? lostAnswer() : null);
+      server.after = (n) => (n === (other ? 2 : 1) ? lostAnswer() : null);
+      await openForm();
+      if (other) { await submit(); await pickOther(); }
+      await submit();
+      await submit();
+      expect(bookings).toHaveLength(1);
+      const said = screen.getByRole('status').textContent ?? '';
+      expect(said).toContain('already saved as GRN-00012, so nothing was added now');
+      expect(/What else was sent from this form was not booked under it: check the goods received list before you enter it again/.test(said)).toBe(other);
     });
 
   it('the unanswered version sent again and saved for the first time goes to the list, whatever was refused in between', async () => {

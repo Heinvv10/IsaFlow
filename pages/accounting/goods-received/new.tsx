@@ -123,12 +123,13 @@ export default function NewGRNPage() {
       });
       await assertOk(res, 'Could not create the goods received note - try again');
       const grn = await savedNumber(res);
+      const others = [...unanswered.current].some((sentBody) => sentBody !== body); // one key books one version, so not these
       if (res.headers.get('Idempotent-Replayed')) { // the answer to an earlier send: what is on the screen may be another delivery
-        setNotice({ saved: `This form was already saved as ${grn}, so nothing was added now. Start a new note for anything still to receive.` });
+        setNotice({ saved: `This form was already saved as ${grn}, so nothing was added now. Start a new note for anything still to receive.${others ? ' What else was sent from this form was not booked under it: check the goods received list before you enter it again.' : ''}` });
         return;
       }
-      if ([...unanswered.current].some((earlier) => earlier !== body)) { // a first answer: the key was free, so no other version had been booked
-        setNotice({ saved: `This version was saved as ${grn}. What was sent before from this form was not booked. Start a new note if it is still to be received.` });
+      if (others) {
+        setNotice({ saved: `This version was saved as ${grn}. What was sent before from this form was not booked. Check the goods received list before you enter it again in a new note.` });
         return;
       }
       setNotice({ saved: 'The goods received note was saved.' });
