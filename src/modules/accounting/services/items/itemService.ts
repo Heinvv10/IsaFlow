@@ -3,13 +3,12 @@
  * All queries are scoped to company_id for multi-tenant safety.
  */
 
-import { sql } from '@/lib/neon';
-import type { DbRow } from '@/lib/neon';
+import { sql, type DbRow } from '@/lib/neon';
 import { log } from '@/lib/logger';
 import { ITEM_CODE_SEED, takeCompanyNumberLock } from '@/modules/accounting/services/core/numberLock';
 import { ITEM_CODE_WHITESPACE } from './itemCodeWhitespace';
+import { prepareItemStockEdit, type QuantityByUser } from './typedQuantityEdit';
 type Row = DbRow;
-
 
 export interface ItemFilters {
   q?: string;
@@ -61,7 +60,8 @@ export interface UpdateItemInput {
   opening_qty?: number;
   opening_cost?: number;
   opening_date?: string;
-  current_qty?: number;
+  current_qty?: QuantityByUser;
+  clear_typed_quantity?: QuantityByUser; // the quantity typed by hand to clear, and who asks
   notes?: string;
   image_url?: string;
 }
@@ -243,8 +243,10 @@ export async function createItem(companyId: string, input: CreateItemInput): Pro
   return inserted[0]!;
 }
 
+/** Throws `ItemStockRefusal` before any write: a tracked item's quantity is the stock ledger's, and one with movements stays tracked. */
 export async function updateItem(companyId: string, input: UpdateItemInput): Promise<Row> {
   const { id } = input;
+  await prepareItemStockEdit(companyId, id, input);
 
   const updated = await sql`
     UPDATE items SET
@@ -267,7 +269,7 @@ export async function updateItem(companyId: string, input: UpdateItemInput): Pro
       opening_qty        = COALESCE(${input.opening_qty !== undefined ? Number(input.opening_qty) : null}, opening_qty),
       opening_cost       = COALESCE(${input.opening_cost !== undefined ? Number(input.opening_cost) : null}, opening_cost),
       opening_date       = COALESCE(${input.opening_date !== undefined ? String(input.opening_date) : null}, opening_date),
-      current_qty        = COALESCE(${input.current_qty !== undefined ? Number(input.current_qty) : null}, current_qty),
+      current_qty        = COALESCE(${input.current_qty?.quantity ?? null}::numeric, current_qty),
       notes              = COALESCE(${input.notes !== undefined ? String(input.notes) : null}, notes),
       image_url          = COALESCE(${input.image_url !== undefined ? String(input.image_url) : null}, image_url),
       updated_at         = NOW()
@@ -279,6 +281,7 @@ export async function updateItem(companyId: string, input: UpdateItemInput): Pro
   return updated[0]!;
 }
 
+/** Makes the item inactive; `deleted_at` is POST /soft-delete's. An item with stock may be deactivated. */
 export async function softDeleteItem(companyId: string, itemId: string): Promise<void> {
   await sql`
     UPDATE items SET is_active = false, updated_at = NOW()

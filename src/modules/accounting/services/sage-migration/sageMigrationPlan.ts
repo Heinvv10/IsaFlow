@@ -135,13 +135,15 @@ export function planMigration(parsed: ParsedExport, suppliers: ReadonlyMap<strin
     }
     const conflict = itemConflict(item.id, item.code, index);
     if (conflict) { refusals.push({ entity: 'item', sageId: item.id, label: item.code, code: conflict.code, reasons: [conflict.reason] }); continue; }
-    // An owned item with stock movements keeps its type and tracking: the migration always sends untracked, and a Sage service is a service.
+    // An owned item with stock movements keeps its type, and a tracked one cannot become a service (the tool would refuse the whole
+    // batch). The import never sends inventory_tracked, so a tracked item is otherwise updated like any other and stays tracked.
     const found = index.byRef.get(item.id);
     const owned = found && !found.deleted ? found : undefined;
-    if (owned?.hasMovements && (owned.itemType !== (item.physical ? 'physical' : 'service') || owned.inventoryTracked)) {
+    const type = item.physical ? 'physical' : 'service';
+    if (owned && owned.itemType !== type && (owned.hasMovements || owned.inventoryTracked)) {
       refusals.push({
-        entity: 'item', sageId: item.id, label: item.code, code: 'item_has_stock_movements',
-        reasons: [`item ${owned.code} (id ${owned.id}) has stock movements and is ${owned.itemType}, ${owned.inventoryTracked ? 'tracked' : 'untracked'}; the export would make it ${item.physical ? 'physical' : 'service'} and untracked, which a book with stock cannot take`],
+        entity: 'item', sageId: item.id, label: item.code, code: owned.hasMovements ? 'item_has_stock_movements' : 'item_is_tracked',
+        reasons: [`item ${owned.code} (id ${owned.id}) is ${owned.itemType} and ${owned.hasMovements ? 'has stock movements' : 'its stock is tracked'}; the export would make it ${type}, which ${owned.hasMovements ? 'an item with stock movements' : 'a tracked item'} cannot become`],
       });
       continue;
     }

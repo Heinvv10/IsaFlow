@@ -16,6 +16,7 @@
 import type { ItemRefusal } from './itemCatalogTypes';
 import type { ItemFields } from './itemFieldValidation';
 import { refKey, type ExistingItem, type UpsertContext } from './itemUpsertContext';
+import { clearRefusal, typedQuantityMessage } from './typedQuantity';
 
 export type ItemOutcome = 'created' | 'updated' | 'unchanged';
 
@@ -49,6 +50,8 @@ export interface PlannedItemRow {
   /** Wire names of the fields that change (every named field, on a create). */
   changed: string[];
   values: ItemColumnValues;
+  /** The quantity typed by hand this row clears, which must still be the item's when it is written (`clearTypedQuantity`). */
+  clears?: string;
 }
 
 export interface PlanInputRow {
@@ -56,6 +59,8 @@ export interface PlanInputRow {
   fields: ItemFields;
   /** update_item: the item the caller named by id. Absent in a bulk upsert, which matches by reference then code. */
   targetId?: string;
+  /** update_item: the quantity typed by hand the caller asks to clear. Refused in anything but a call for one item named by id. */
+  clearTypedQuantity?: string;
 }
 
 export interface ItemPlan {
@@ -143,8 +148,9 @@ export function planItemRows(rows: PlanInputRow[], ctx: UpsertContext): ItemPlan
   const seenRefs = new Map<string, number>();
   const targeted = new Map<string, number>();
 
-  for (const { index, fields: f, targetId } of rows) {
+  for (const { index, fields: f, targetId, clearTypedQuantity: asked } of rows) {
     const refuse = (code: string, reason: string): void => { refusals.push({ index, code, reason }); };
+    if (asked !== undefined && (!targetId || rows.length > 1)) { refuse('clear_one_item_only', 'a quantity entered on an item is cleared one item at a time, with update_item'); continue; }
     const key = f.externalSystem && f.externalRef ? refKey(f.externalSystem, f.externalRef) : null;
 
     if (!targetId && !f.code) { refuse('code_required', 'code is required'); continue; }
@@ -227,10 +233,13 @@ export function planItemRows(rows: PlanInputRow[], ctx: UpsertContext): ItemPlan
       continue;
     }
 
+    const keep = asked === undefined ? null : clearRefusal(match, ctx.itemsInLedger.has(match.id), asked);
+    if (keep) { refuse(keep.code, keep.reason); continue; }
+    const clears = asked !== undefined && asked !== '0' ? asked : undefined;
     const diff = named.filter((fl) => !same(fl, match));
     const values: ItemColumnValues = {};
     for (const fl of diff) (values as Record<string, unknown>)[fl.column] = fl.next;
-    if (diff.length === 0) {
+    if (diff.length === 0 && clears === undefined) {
       planned.push({ index, outcome: 'unchanged', itemId: match.id, code: match.code, changed: [], values });
       continue;
     }
@@ -240,14 +249,21 @@ export function planItemRows(rows: PlanInputRow[], ctx: UpsertContext): ItemPlan
     if (values.item_type === 'service' && match.itemType !== 'service' && ctx.itemsWithMovements.has(match.id)) {
       refuse('has_stock_movements', 'an item with stock movements cannot become a service'); continue;
     }
+    if (values.inventory_tracked === false && ctx.itemsWithMovements.has(match.id)) {
+      refuse('has_stock_movements', 'an item with stock movements stays tracked'); continue;
+    }
     const typeOrTrackedChanged = values.item_type !== undefined || values.inventory_tracked !== undefined;
     const bad = accountRefusal(values, ctx)
       ?? (typeOrTrackedChanged ? trackedRefusal(values.item_type ?? match.itemType, values.inventory_tracked ?? match.inventoryTracked) : null);
     if (bad) { refuse(bad.code, bad.reason); continue; }
+    // Tracked from here on, the item's quantity is the ledger's: one typed by hand is never replaced without being cleared by name.
+    if (values.inventory_tracked && match.quantity !== '0' && clears === undefined) {
+      refuse('typed_quantity', typedQuantityMessage([match])); continue;
+    }
     if (!match.externalRef && !values.external_ref && values.external_document_number !== undefined) {
       refuse('invalid_field', 'external_document_number needs an external_ref (send external_system and external_ref)'); continue;
     }
-    planned.push({ index, outcome: 'updated', itemId: match.id, code: values.code ?? match.code, changed: diff.map((x) => x.wire), values });
+    planned.push({ index, outcome: 'updated', itemId: match.id, code: values.code ?? match.code, changed: [...diff.map((x) => x.wire), ...(clears === undefined ? [] : ['quantity_on_hand'])], values, clears });
   }
   return { planned, refusals };
 }

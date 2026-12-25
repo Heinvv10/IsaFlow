@@ -36,6 +36,8 @@ export interface CatalogItem {
   salesAccountId: string | null;
   purchasesAccountId: string | null;
   inventoryTracked: boolean;
+  /** A tracked item's stock over all warehouses, exact decimal text; null for an untracked item, whose number is typed and counts nothing. */
+  quantityOnHand: string | null;
   externalSystem: string | null;
   externalRef: string | null;
   externalDocumentNumber: string | null;
@@ -75,6 +77,7 @@ export function mapItemRow(r: DbRow): CatalogItem {
     salesAccountId: str(r.sales_account_id),
     purchasesAccountId: str(r.purchases_account_id),
     inventoryTracked: r.inventory_tracked === true,
+    quantityOnHand: r.inventory_tracked === true ? String(r.quantity_text) : null,
     externalSystem: str(r.external_system),
     externalRef: str(r.external_ref),
     externalDocumentNumber: str(r.external_document_number),

@@ -13,6 +13,7 @@ import { SoftDeleteRefusalError } from './softDeleteErrors';
 import { underFlowLockBudget } from './rowLockBudget';
 import { isLockTimeoutError } from '@/lib/lockTimeout';
 import { log } from '@/lib/logger';
+import { assertItemHasNoStock } from '../items/itemStockGuards';
 import { guardBillGone, noReopen, type BillGoneReopen } from '../ap/purchaseOrderBillingClose';
 
 // Allowlist of entity types that support soft-delete
@@ -112,6 +113,8 @@ async function softDeleteInner(
     if (entityType === 'customer' || entityType === 'supplier') {
       await assertNoOpenDocuments(companyId, entityType, entityId);
     }
+
+    if (entityType === 'item') await assertItemHasNoStock(companyId, entityId);
 
     const deleted = await softDeleteRow(entityType, entityId, companyId);
     if (!deleted) {

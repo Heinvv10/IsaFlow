@@ -17,6 +17,7 @@ vi.mock('@/modules/accounting/services/items/itemUpsertContext', async (orig) =>
 
 import { McpRegistry } from '@/lib/mcp/registry';
 import { loadUpsertContext } from '@/modules/accounting/services/items/itemUpsertContext';
+import { MCP_TOOLS } from '@/lib/mcp/toolIndex';
 import { ITEM_WRITE_TOOLS } from '@/lib/mcp/tools/itemToolSet';
 import { ACC, CAT, COMPANY, OTHER, ctxOf, installFakeSql, sqlMock, stored, unscopedCatalogueStatements, upsertCtx, type FakeDb } from './itemToolsHarness';
 
@@ -402,5 +403,47 @@ describe('account locks (review round 2)', () => {
     expect(vi.mocked(loadUpsertContext).mock.calls.at(-1)![3]).toEqual({ lock: false });
     await call('update_item', { item_id: ID, description: 'Newer', idempotency_key: 'k-l4' });
     expect(vi.mocked(loadUpsertContext).mock.calls.at(-1)![3]).toEqual({ lock: true });
+  });
+});
+
+describe('a quantity (design rule 11)', () => {
+  const ID = '33333333-3333-4333-8333-333333333333';
+  it('no item tool can set one: whatever its value, blank included, the field is refused by name and nothing is written', async () => {
+    let n = 0;
+    for (const field of ['current_qty', 'opening_qty', 'quantity_on_hand', 'opening_cost']) {
+      for (const value of [25, 0, '', null, 'abc', false]) {
+        const key = () => ({ idempotency_key: `q${++n}` });
+        const one = await call('update_item', { item_id: ID, [field]: value, ...key() });
+        const batch = await call('bulk_upsert_items', { items: [{ code: 'A', description: 'a', [field]: value }], ...key() });
+        for (const r of [one, batch]) {
+          expect(r.isError, `${field} ${JSON.stringify(value)}`).toBe(true);
+          expect(r.content[0]!.text).toContain('unknown_field');
+          expect(r.content[0]!.text).toContain(`${field} is not an item field`);
+        }
+      }
+    }
+    expect(itemWrites()).toEqual([]);
+    for (const t of ITEM_WRITE_TOOLS) expect(JSON.stringify(t.inputSchema), t.name).not.toMatch(/current_qty|opening_qty/);
+  });
+
+  it('a blank or non-numeric clear_typed_quantity is refused by name', async () => {
+    for (const [i, value] of ['', ' ', null, 'abc', false].entries()) {
+      const r = await call('update_item', { item_id: ID, clear_typed_quantity: value, idempotency_key: `c${i}` });
+      expect(r.isError, JSON.stringify(value)).toBe(true);
+      expect(r.content[0]!.text).toContain('clear_typed_quantity');
+    }
+    expect(itemWrites()).toEqual([]);
+  });
+});
+
+describe('what a tracked quantity counts', () => {
+  it('is said where tracking can be switched on, and by the reads that return the quantity', () => {
+    const NOTE = 'Counts goods received only; sales are not taken off yet.';
+    const tool = (name: string) => MCP_TOOLS.find((t) => t.name === name)!;
+    const field = (schema: unknown) => (schema as { properties: Record<string, { description?: string }> }).properties.inventory_tracked!.description;
+    expect(field(tool('update_item').inputSchema)).toContain(NOTE);
+    expect(field((tool('bulk_upsert_items').inputSchema.properties as { items: { items: unknown } }).items.items)).toContain(NOTE);
+    expect(tool('create_goods_received').description).toContain(NOTE);
+    for (const name of ['list_items', 'get_item']) expect(tool(name).description, name).toContain(NOTE);
   });
 });

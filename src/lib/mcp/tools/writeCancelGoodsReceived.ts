@@ -5,7 +5,7 @@
  * already_cancelled, po_not_receivable (a cancelled PO, which carries only cancelled notes), grn_on_bill (a bill that is neither
  * deleted nor cancelled carries the note; the bills are named; cancelling or deleting them frees it), receipts_disagree (a PO line
  * would keep less than the PO's other live notes account for), items_not_on_po (an item names a line of another PO: a legacy row),
- * not_found. Row-lock waits are bounded (5 s, a typed retryable lock timeout); no number lock. Managers and above (the write fence). dry_run runs the real service in a rolled-back
+ * insufficient_stock (Phase C1: the stock this receipt put in for a tracked item has since been issued), not_found. Row-lock waits are bounded (5 s, a typed retryable lock timeout); no number lock. Managers and above (the write fence). dry_run runs the real service in a rolled-back
  * savepoint and leaves the key free. Free (purchaseOrderFlow).
  */
 import type { McpTool } from '../types';
@@ -27,7 +27,9 @@ export const cancelGoodsReceivedTool: McpTool = {
     + 'Refused (JSON {refused, code, message}): already_cancelled; po_not_receivable when the PO is cancelled (a cancelled PO should hold no live notes; only IsaFlow support can repair one that does); '
     + 'grn_on_bill when a bill that is neither deleted nor cancelled carries this note (the bills are named: cancel or delete those bills first); '
     + 'receipts_disagree when taking this note off would leave a PO line with less than the PO\'s other live notes still account for (the lines are named; IsaFlow support repairs it); '
-    + 'items_not_on_po when an item of the note names a line of another purchase order (an old record; the lines are named; IsaFlow support repairs it); not_found. '
+    + 'items_not_on_po when an item of the note names a line of another purchase order (an old record; the lines are named; IsaFlow support repairs it); '
+    + 'insufficient_stock when the note put a tracked item into stock and taking it back would leave that item below zero on the received date or a later day (items[] names them); not_found. '
+    + 'The stock movements the note wrote are reversed with it (stock_movements_reversed). '
     + 'Billed quantity above received quantity is allowed after a cancel, as when a bill arrives before the goods. dry_run runs every check and writes nothing.',
   scope: 'write:invoices',
   write: true,
@@ -61,6 +63,7 @@ export const cancelGoodsReceivedTool: McpTool = {
       grn_id: r.grnId, grn_number: r.grnNumber, status: 'cancelled', purchase_order_id: r.poId, po_number: r.poNumber,
       po_status_before: r.poStatusBefore, po_status: r.poStatusAfter, receipt_status: r.receiptStatus,
       lines: r.items.map((l) => ({ po_item_id: l.poItemId, quantity_received: l.quantityReceived, quantity_rejected: l.quantityRejected })),
+      ...(r.stockReversed ? { stock_movements_reversed: r.stockReversed } : {}),
       posted_to_ledger: false,
     };
     return dryRun ? grnDryRunResult({ would_cancel: true, ...body }) : ok({ cancelled: true, ...body });

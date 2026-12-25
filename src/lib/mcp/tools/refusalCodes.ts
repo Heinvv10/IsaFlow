@@ -189,6 +189,9 @@ export const REFUSAL_CODES: ReadonlySet<string> = new Set([
   // items/itemLineDefaults (migration 1005): a document line names an item that is not this company's, or is inactive.
   // Names only the caller's own line position; raised before the document's first write.
   'ITEM_LINE_REFUSED',
+  // items/itemStockGuards (migration 1070): what the item master may not do to a tracked item (set its quantity, make it a service, delete
+  // it while it has stock, merge its stock away). Names only the caller's own item codes and quantity; raised before any write.
+  'ITEM_STOCK_REFUSED',
   // Engagement Budget out of range (normaliseBudgetAmount): one fixed sentence, raised before any write.
   // No MCP tool reaches it today (no tool writes a job); registered so the census holds.
   'JOB_BUDGET_INVALID',
@@ -283,6 +286,10 @@ export const REFUSAL_CODES: ReadonlySet<string> = new Set([
   // Step 6 (gl/shareUndoReversalGuard): reversing a share journal that live undo-share journals point at. Names the
   // caller's own journal numbers; raised read-only before the reversal writes anything.
   'SHARE_HAS_LIVE_UNDOS',
+  // items/stockLedgerErrors (migration 1070): a stock movement refused (not enough stock, a future date, a deleted item, a quantity
+  // entered on the item, no usable warehouse). Names only the caller's own item codes, dates, quantities and balances; raised before any write. Goods receipts answer it as
+  // GOODS_RECEIVED_REFUSED.
+  'STOCK_LEDGER_REFUSED',
   // Supplier bank verification (forensic-controls step 1): a bank file or
   // Netcash submission paying a supplier whose bank details are unverified;
   // names the caller's own suppliers, raised before anything is sent. Listed

@@ -39,6 +39,7 @@ import {
   ClosedFiscalPeriodError,
   ReversalPeriodError,
 } from '@/modules/accounting/services/gl/journalEntryPostingService';
+import { ItemStockRefusal } from '@/modules/accounting/services/items/itemStockGuards';
 import { VatPeriodLockedError } from '@/modules/accounting/services/gl/journalVatLockGuard';
 import { respondIfJournalHasLiveBankLine } from '@/lib/apiJournalLiveBankLine';
 
@@ -68,7 +69,9 @@ function isUserFixable(err: unknown): err is Error {
     err instanceof ClosedFiscalPeriodError ||
     err instanceof ReversalPeriodError ||
     // A reversal that cannot be dated out of a locked (filed) VAT period.
-    err instanceof VatPeriodLockedError
+    err instanceof VatPeriodLockedError ||
+    // A tracked item that still has stock.
+    err instanceof ItemStockRefusal
   );
 }
 

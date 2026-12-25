@@ -19,6 +19,18 @@ export async function waitUntilBlocked(observer: Pool, pid: number, ms = 10000):
   }
 }
 
+/** Resolves once a backend other than `pids` waits for a lock one of `pids` holds or is queued for: a call that opens its own connection. */
+export async function waitUntilAnotherBlockedBy(observer: Pool, pids: number[], ms = 10000): Promise<void> {
+  const until = Date.now() + ms;
+  for (;;) {
+    const r = await observer.query(
+      "SELECT 1 FROM pg_stat_activity WHERE wait_event_type = 'Lock' AND pid <> ALL($1::int[]) AND pg_blocking_pids(pid) && $1::int[]", [pids]);
+    if (r.rowCount) return;
+    if (Date.now() > until) throw new Error(`no other backend was blocked by ${pids.join(', ')} within ${ms}ms`);
+    await new Promise((res) => setTimeout(res, 20));
+  }
+}
+
 /** Settles a pending query into its SQLSTATE (or 'ok'). */
 export async function outcome(p: Promise<unknown>): Promise<string> {
   try {

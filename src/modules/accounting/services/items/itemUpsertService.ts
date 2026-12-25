@@ -11,6 +11,9 @@ import { sql, withSavepoint } from '@/lib/neon';
 import type { DbRow } from '@/lib/neon';
 import { log } from '@/lib/logger';
 import { loadUpsertContext } from './itemUpsertContext';
+import { lockStockItems, type LockedItem } from './stockLedgerService';
+import { typedQuantityMessage } from './typedQuantity';
+import { clearTypedQuantity, type ClearActor } from './typedQuantityClear';
 import { planItemRows, type ItemPlan, type PlanInputRow, type PlannedItemRow } from './itemUpsertPlan';
 
 /** `dryRun` plans without row locks on the accounts it inspects (a preview must not queue behind, or block, an account merge). */
@@ -81,8 +84,13 @@ export class ItemWriteConflict extends Error {
   }
 }
 
-function conflictOf(err: unknown, index: number): ItemWriteConflict | null {
+/** `item` is the item as locked: null on a create. The quantity rule is migration 1070's trigger, met when the quantity was typed since the plan read it. */
+function conflictOf(err: unknown, index: number, item: LockedItem | null): ItemWriteConflict | null {
   const e = err as { code?: string; constraint?: string };
+  if (e?.constraint === 'items_keep_tracking_with_stock') {
+    return new ItemWriteConflict(index, 'has_stock_movements', 'an item with stock movements stays tracked');
+  }
+  if (e?.constraint === 'items_typed_quantity_kept' && item) return new ItemWriteConflict(index, 'typed_quantity', typedQuantityMessage([item]));
   if (e?.code !== '23505') return null;
   if (e.constraint === 'items_company_external_ref_key') {
     return new ItemWriteConflict(index, 'external_ref_in_use', 'another item took this external reference while the batch was running');
@@ -96,20 +104,32 @@ function conflictOf(err: unknown, index: number): ItemWriteConflict | null {
 /**
  * Write a refusal-free plan. Returns the id of every row that was created or updated, by row index. Runs in a savepoint of
  * its own, so a unique violation (a race the plan could not see) undoes the whole batch and surfaces as `ItemWriteConflict`
- * instead of a poisoned transaction.
+ * instead of a poisoned transaction. `actor` is needed only to clear a typed quantity: a batch passes none and so cannot.
  */
-export async function applyItemPlan(companyId: string, planned: PlannedItemRow[]): Promise<Map<number, string>> {
+export async function applyItemPlan(companyId: string, planned: PlannedItemRow[], actor?: ClearActor): Promise<Map<number, string>> {
   const ids = new Map<number, string>();
   await withSavepoint('items_apply', async () => {
+    // Every item it will update, in id order, as the stock ledger locks them: two writers of the same items never wait on each other.
+    // The plan read them before the lock, so an item deleted since is refused here.
+    const updates = planned.filter((p) => p.outcome === 'updated');
+    const locked = await lockStockItems(companyId, updates.map((p) => p.itemId as string), { trackedOnly: false });
+    updates.forEach((p, i) => {
+      if (!locked[i] || locked[i]!.deleted) throw new ItemWriteConflict(p.index, 'item_deleted', 'this item was deleted while the batch was running');
+    });
     for (const p of planned) {
       try {
         if (p.outcome === 'created') ids.set(p.index, await insertItem(companyId, p));
         else if (p.outcome === 'updated') {
+          if (p.clears !== undefined) {
+            if (!actor) throw new Error('items: a typed quantity is cleared for a named user only');
+            const kept = await clearTypedQuantity(companyId, p.itemId as string, p.clears, actor);
+            if (kept) throw new ItemWriteConflict(p.index, kept.code, kept.reason);
+          }
           await updateItemRow(companyId, p);
           ids.set(p.index, p.itemId as string);
         }
       } catch (err) {
-        throw conflictOf(err, p.index) ?? err;
+        throw conflictOf(err, p.index, locked[updates.indexOf(p)] ?? null) ?? err;
       }
     }
   });

@@ -10,7 +10,7 @@
  *   - every refusal happens before the first write and is returned as a result, never thrown after a write;
  *   - the audit row is the registry's own (mcp_tool_calls).
  * The tools cannot clear a field: a field left out keeps its value, so a call that forgot `purchases_account_id` does not
- * wipe it.
+ * wipe it. A quantity entered on an item (its opening quantity) is the exception: `update_item` clears it when the caller names the number (`clear_typed_quantity`).
  */
 import type { McpTool, McpToolResult } from '../types';
 import { ItemWriteConflict, applyItemPlan, deactivateCatalogItem, planItemBatch } from '@/modules/accounting/services/items/itemUpsertService';
@@ -18,6 +18,7 @@ import {
   applyCategoryPlan, planCategoryUpsert, validateCategoryInput,
 } from '@/modules/accounting/services/items/itemCategoryService';
 import { MAX_UPSERT_ROWS } from '@/modules/accounting/services/items/itemCatalogTypes';
+import { quantityText } from '@/modules/accounting/services/items/typedQuantity';
 import { NOT_FOUND, guardCastableArgs, ok, strArg, toolError } from './toolHelpers';
 import {
   ITEM_FIELD_PROPERTIES, ITEM_ROW_SCHEMA, batchRefusal, itemFieldsFromArgs, parseItemRows, rowRefusal,
@@ -38,7 +39,7 @@ export const bulkUpsertItemsTool: McpTool = {
   description:
     `Create or update up to ${MAX_UPSERT_ROWS} catalogue items in ONE call, ALL OR NOTHING: if any row is refused, nothing is written and every refusal is returned with its row index and a reason code. `
     + 'A row matches an existing item by (external_system, external_ref) first, then by code. A row whose reference and code belong to two DIFFERENT items is refused (ref_code_conflict); so is a code that already carries another reference, '
-    + 'a code or reference repeated in the batch, a service marked inventory_tracked, an unknown or inactive category, and a GL account that is not an active account of this company. '
+    + 'a code or reference repeated in the batch, a service marked inventory_tracked, a tracked item made a service or untracked once it has stock movements (has_stock_movements), turning inventory_tracked on for an item that shows a quantity entered on it, such as its opening quantity (typed_quantity; it is cleared one item at a time, with update_item, never here), an unknown or inactive category, and a GL account that is not an active account of this company. '
     + 'Each row comes back created, updated or unchanged (with the fields that changed): a re-run of identical input reports every row unchanged and writes nothing. '
     + 'A field a row leaves out keeps its stored value (a new item takes defaults: type physical, unit each, VAT standard, prices 0, inventory_tracked false), so no row can clear a field. '
     + 'Category by category_id, category_code or category_name (never created implicitly: use upsert_item_category first). This tool records no stock: quantities on hand are not imported here. '
@@ -95,8 +96,10 @@ export const bulkUpsertItemsTool: McpTool = {
 export const updateItemTool: McpTool = {
   name: 'update_item',
   description:
-    'Change one catalogue item (item_id from list_items / get_item). Send only the fields that change; anything left out KEEPS its value, so this tool cannot clear a field. '
-    + 'code renames the item (document lines follow it by id). Same fields and the same refusals as a bulk_upsert_items row, plus: an item with stock movements cannot become a service (has_stock_movements; nothing writes item-linked movements until the inventory phase, so today this guard cannot fire). '
+    'Change one catalogue item (item_id from list_items / get_item). Send only the fields that change; anything left out KEEPS its value, so this tool cannot clear a field, except a typed quantity (clear_typed_quantity). '
+    + 'code renames the item (document lines follow it by id). Same fields and the same refusals as a bulk_upsert_items row, plus: an item with stock movements cannot become a service or stop being tracked (has_stock_movements; a goods receipt of a tracked item writes one). '
+    + 'Turning inventory_tracked on starts its quantity on hand at 0. If the item shows a quantity that was entered on it, such as its opening quantity, that is refused (typed_quantity, naming it): tracked stock does not count it yet, so either leave tracking off or clear it. '
+    + 'To clear it: show the user the number, ask them to write it down (it has to be entered again when opening stock can be counted) and to agree, then send clear_typed_quantity with that number, in the same call as inventory_tracked if wanted. It sets 0 and is refused when the item now has another number (typed_quantity_mismatch, naming it) or has stock movements (has_stock_movements). The number to send is the quantity on hand, which can differ from the opening quantity; the opening quantity, cost and date stay as they are. The old number is kept in the audit log. No other quantity can be set here. '
     + 'A change that changes nothing succeeds as unchanged. Posts nothing to the ledger. dry_run previews the same result without writing.',
   scope: SCOPE,
   write: true,
@@ -106,6 +109,7 @@ export const updateItemTool: McpTool = {
       item_id: { type: 'string' },
       code: { type: 'string', maxLength: 50, description: 'The new code.' },
       ...ITEM_FIELD_PROPERTIES,
+      clear_typed_quantity: { type: ['number', 'string'], description: 'The quantity on hand to clear to 0, exactly as the refusal names it, e.g. 25 (a decimal string is accepted too). Only after the user has seen the number and agreed. dry_run shows it.' },
       dry_run: { type: 'boolean' },
       idempotency_key: { type: 'string' },
     },
@@ -119,17 +123,24 @@ export const updateItemTool: McpTool = {
     if (!itemId) return toolError('item_id is required');
     const checked = itemFieldsFromArgs(args);
     if (!checked.ok) return rowRefusal(checked.code, checked.reason);
-    if (Object.keys(checked.fields).length === 0) return toolError('send at least one field to change');
+    const clear = args.clear_typed_quantity === undefined ? undefined : quantityText(args.clear_typed_quantity);
+    if (clear === null) return rowRefusal('invalid_field', 'clear_typed_quantity must be the number to clear, as the item has it (for example 25)');
+    if (Object.keys(checked.fields).length === 0 && clear === undefined) return toolError('send at least one field to change');
 
     const dryRun = args.dry_run === true;
-    const plan = await planItemBatch(ctx.companyId, [{ index: 0, fields: checked.fields, targetId: itemId }], { dryRun });
+    const plan = await planItemBatch(ctx.companyId, [{ index: 0, fields: checked.fields, targetId: itemId, clearTypedQuantity: clear }], { dryRun });
     const refusal = plan.refusals[0];
     if (refusal) return refusal.code === 'item_not_found' ? toolError(NOT_FOUND) : rowRefusal(refusal.code, refusal.reason);
     const planned = plan.planned[0]!;
-    const body = { dry_run: dryRun, id: planned.itemId, code: planned.code, outcome: planned.outcome, changed: planned.changed };
+    const body = { dry_run: dryRun, id: planned.itemId, code: planned.code, outcome: planned.outcome, changed: planned.changed,
+      ...(planned.clears === undefined ? {} : {
+        typed_quantity_cleared: planned.clears,
+        note: `The quantity ${planned.clears} was entered on the item and is set to 0. Write it down: it has to be entered again when opening stock can be counted.`,
+      }),
+    };
     if (planned.outcome === 'unchanged' || dryRun) return wroteNothing(body);
     try {
-      await applyItemPlan(ctx.companyId, plan.planned);
+      await applyItemPlan(ctx.companyId, plan.planned, { userId: ctx.userId, source: 'mcp:update_item' });
     } catch (err) {
       if (err instanceof ItemWriteConflict) return rowRefusal(err.code, err.reason);
       throw err;
@@ -141,7 +152,7 @@ export const updateItemTool: McpTool = {
 export const deactivateItemTool: McpTool = {
   name: 'deactivate_item',
   description:
-    'Retire a catalogue item: is_active = false. The item stays (documents that name it keep their link, history is untouched) but a new purchase-order, bill, invoice or quote line naming it is refused. '
+    'Retire a catalogue item: is_active = false. The item stays (documents that name it keep their link, history is untouched) but a new purchase-order, bill, invoice or quote line naming it is refused. Goods already on order are still received, into stock when it is tracked, and an item with stock may be retired. '
     + 'Idempotent: an item already inactive comes back changed: false. Cannot delete an item; reactivate with update_item is_active true. dry_run previews. Posts nothing to the ledger.',
   scope: SCOPE,
   write: true,

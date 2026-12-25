@@ -12,10 +12,12 @@ vi.mock('@/lib/neon', () => {
 vi.mock('@/lib/logger', () => ({ log: { info: vi.fn(), error: vi.fn(), warn: vi.fn(), debug: vi.fn() } }));
 
 import { listItemsTool, getItemTool, listItemCategoriesTool } from '@/lib/mcp/tools/itemReadTools';
+import { stockValuationTool } from '@/lib/mcp/tools/inventoryAndAp';
 import { decodeCursor, encodeCursor } from '@/lib/mcp/contracts';
 import { ACC, COMPANY, OTHER, ctxOf, installFakeSql, sqlMock, unscopedCatalogueStatements, type FakeDb } from './itemToolsHarness';
 
 let db: FakeDb;
+const NOTE = 'Counts goods received only; sales are not taken off yet.';
 const ctx = ctxOf(['read:items']);
 const json = (r: { content: Array<{ text: string }> }) => JSON.parse(r.content[0]!.text);
 const lastValues = (): unknown[] => (sqlMock as unknown as { mock: { calls: unknown[][] } }).mock.calls.flatMap((c) => c.slice(1));
@@ -24,7 +26,8 @@ const row = (n: number, over: Record<string, unknown> = {}) => ({
   id: `aaaaaaaa-0000-4000-8000-${String(n).padStart(12, '0')}`, code: `C${n}`, description: `Item ${n}`, item_type: 'physical', unit: 'each',
   category_id: null, category_code: null, category_name: null, is_active: true, cost_price: '10.00', selling_price_excl: '15.00',
   vat_on_sales: 'standard', vat_on_purchases: 'standard', sales_account_id: ACC, purchases_account_id: null, inventory_tracked: false,
-  external_system: 'sage', external_ref: String(n), external_document_number: null, notes: 'n', updated_at: new Date('2026-11-18T08:00:00Z'), ...over,
+  external_system: 'sage', external_ref: String(n), external_document_number: null, notes: 'n', updated_at: new Date('2026-11-18T08:00:00Z'),
+  quantity_text: '7', ...over,
 });
 
 beforeEach(() => { db = installFakeSql(); });
@@ -65,6 +68,14 @@ describe('list_items', () => {
     expect(env.truncated).toBe(false);
     expect(env.next_cursor).toBeNull();
     expect(env.completenessFault).toBeUndefined();
+  });
+
+  it('gives a tracked item its quantity as exact text, with what it counts; an untracked one gets neither', async () => {
+    db.reads.count = [{ n: 2 }];
+    db.reads.items = [row(1, { inventory_tracked: true, quantity_text: '123456789012345.1234' }), row(2)];
+    const [tracked, untracked] = json(await listItemsTool.handler({}, ctx)).rows;
+    expect(tracked).toMatchObject({ quantity_on_hand: '123456789012345.1234', quantity_note: NOTE });
+    expect(Object.keys(untracked).filter((k) => /quantity/.test(k))).toEqual([]);
   });
 
   it('pages by cursor: a full page names the last row served, and the cursor is sent back as (code, id)', async () => {
@@ -114,10 +125,12 @@ describe('list_items', () => {
     db.reads.count = [{ n: 5000 }];
     db.reads.items = Array.from({ length: 51 }, (_, i) => row(i, {
       description: 'D'.repeat(5000), code: 'K'.repeat(50), unit: 'u'.repeat(50), category_name: 'N'.repeat(255), external_ref: 'R'.repeat(128), external_document_number: 'X'.repeat(64),
+      inventory_tracked: true, quantity_text: '123456789012345.1234',
     }));
     const r = await listItemsTool.handler({ limit: 1000 }, ctx); // clamped to the maximum
     expect(json(r).rows).toHaveLength(50);
     expect(json(r).rows[0].description).toHaveLength(255);
+    expect(json(r).rows[49].quantity_note).toBe(NOTE);
     expect(Buffer.byteLength(r.content[0]!.text)).toBeLessThan(90_000);
   });
 });
@@ -128,6 +141,15 @@ describe('get_item', () => {
     for (const args of [{ item_id: row(1).id }, { code: 'C1' }, { external_system: 'sage', external_ref: '1' }]) {
       const r = json(await getItemTool.handler(args, ctx));
       expect(r.item).toMatchObject({ code: 'C1', notes: 'n', purchase_price: 10 });
+    }
+  });
+
+  it('gives a tracked item its quantity and what it counts, whichever way it is named; an untracked one gets neither', async () => {
+    for (const args of [{ item_id: row(1).id }, { code: 'C1' }, { external_system: 'sage', external_ref: '1' }]) {
+      db.reads.items = [row(1, { inventory_tracked: true, quantity_text: '0.5' })];
+      expect(json(await getItemTool.handler(args, ctx)).item).toMatchObject({ quantity_on_hand: '0.5', quantity_note: NOTE });
+      db.reads.items = [row(1)];
+      expect(Object.keys(json(await getItemTool.handler(args, ctx)).item).filter((k) => /quantity/.test(k))).toEqual([]);
     }
   });
 
@@ -191,6 +213,14 @@ describe('list_items compatibility (one release)', () => {
   it('describes products as legacy, still written, and not read by these tools (not "retired")', () => {
     expect(listItemsTool.description).toMatch(/legacy/);
     expect(listItemsTool.description).not.toMatch(/retired/);
+  });
+
+  it('sends nobody to stock_valuation for the stock of an item: it reports legacy product stock only', () => {
+    expect(listItemsTool.description).not.toMatch(/use stock_valuation/);
+    expect(listItemsTool.description).toMatch(/stock_valuation reports the stock of those legacy products only/);
+    expect(stockValuationTool.description).toMatch(/reads the legacy products model only/);
+    expect(stockValuationTool.description).not.toMatch(/holds data/); // items hold stock too
+    for (const t of [listItemsTool, getItemTool, stockValuationTool]) expect(t.description, t.name).toContain('quantity_on_hand');
   });
 
   it('lower-cases category_id and item_id', async () => {

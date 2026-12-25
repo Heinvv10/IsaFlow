@@ -1,19 +1,24 @@
 /**
  * Stock on hand and what it is worth.
  *
- * THREE PARALLEL INVENTORY MODELS LIVE IN THIS SCHEMA, and only one of them
- * holds data. `items` (0 rows) and `stock_items` (0 rows) each carry their own
- * `company_id`; `products` (6 rows) with `stock_movements` (240 rows) is the one
- * that is actually used. This service reads the third, and says so, because a
- * valuation built on either of the empty two would confidently return zero.
+ * THREE PARALLEL INVENTORY MODELS LIVE IN THIS SCHEMA, and only one of them can
+ * be valued. `items` is the item catalogue; a tracked item has a quantity (see
+ * PRODUCT ROWS ONLY below) but its movements carry no cost. `stock_items` is an older table this
+ * report does not read. `products` with its rows in `stock_movements` has
+ * quantities and costs. This service reads the third, and says so, because a
+ * valuation built on either of the other two would confidently return a wrong figure.
  *
  * `stock_movements` and `stock_levels` gained their own `company_id` in migration 1005 (backfilled
  * from the product; legacy rows of a company-less product stay NULL). Every query here still
- * scopes by joining `products`, the model that holds data — the join is the tenant boundary, so it is an INNER join and the
+ * scopes by joining `products`, the model that is valued — the join is the tenant boundary, so it is an INNER join and the
  * predicate lives in WHERE. A row whose product carries a NULL `company_id`
  * (the column is nullable) belongs to no tenant and is DISCLOSED — outside the
  * completeness identity, since it is not in this company's universe — rather
  * than silently attributed to the caller.
+ *
+ * PRODUCT ROWS ONLY. Since migration 1070 `stock_movements` also holds rows for an ITEM (`item_id`, no `product_id`): the Phase C1
+ * stock ledger (`stockLedgerService`), quantities with no cost. They never reach this report: it joins on `product_id`, which they
+ * do not have. An item's stock is `items.current_qty`; its value waits for Phase C2.
  *
  * Movements are valued at the cost recorded ON THE MOVEMENT. All 240 production
  * movements are `purchase` with `total_cost` 0.00, so stock has been received
@@ -31,15 +36,16 @@ type Row = DbRow;
 // type is the inventory version of an unclassified account, and 'grn' —
 // a goods-received note, inbound by any reading — was silently subtracting
 // received stock because it was simply missing from the inbound list.
+// The item ledger (stockLedgerService) signs its rows by these same two lists.
 
 /** Movement types that ADD to quantity on hand. */
 export const INBOUND_MOVEMENT_TYPES = [
-  'purchase', 'return_in', 'adjustment_in', 'transfer_in', 'grn',
+  'purchase', 'return_in', 'adjustment_in', 'transfer_in', 'grn', 'issue_reversal',
 ] as const;
 
 /** Movement types that REDUCE quantity on hand. */
 export const OUTBOUND_MOVEMENT_TYPES = [
-  'sale', 'return_out', 'adjustment_out', 'transfer_out', 'write_off',
+  'sale', 'return_out', 'adjustment_out', 'transfer_out', 'write_off', 'issue', 'grn_reversal',
 ] as const;
 
 /**

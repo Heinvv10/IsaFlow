@@ -207,8 +207,8 @@ describe('stock_movements are company-scoped (migration 1005)', () => {
 
   it('each company reads only its own movements', async () => {
     const seen = async (company: string) => asAppUser(company, async (q) => (await q('SELECT company_id, quantity FROM stock_movements')).rows);
-    expect(await seen(w.a.u.homeCompanyId)).toEqual([{ company_id: w.a.u.homeCompanyId, quantity: '5.00' }]);
-    expect(await seen(w.b.u.homeCompanyId)).toEqual([{ company_id: w.b.u.homeCompanyId, quantity: '7.00' }]);
+    expect(await seen(w.a.u.homeCompanyId)).toEqual([{ company_id: w.a.u.homeCompanyId, quantity: '5.0000' }]);
+    expect(await seen(w.b.u.homeCompanyId)).toEqual([{ company_id: w.b.u.homeCompanyId, quantity: '7.0000' }]);
   });
 
   it('a movement naming another company is refused; one naming none takes its product\'s company (trigger)', async () => {

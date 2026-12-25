@@ -8,6 +8,7 @@
  *   - a PO line naming a catalogue ITEM only (po_items.item_id, product_id NULL: update_purchase_order and the import write these) is
  *     shown under the item's code and description, unfiltered and filtered by the item's id, and keeps its own balance beside a
  *     product line (Codex gate at 4840b1a6, major);
+ *   - a line naming both a product and a TRACKED item is shown under the item, where the stock is; with an untracked item, under the product;
  *   - the balance is summed as NUMERIC: 0.1 then 0.2 is 0.3, not 0.30000000000000004 (nit 1).
  * Fixture route: isaflow_schema_fixture (assertDisposable). Never skips.
  */
@@ -16,6 +17,7 @@ import { Pool } from 'pg';
 import { assertDisposable } from './mfa-impersonation-postgres.helpers';
 import { callRoute, dropBillFixture, seedBillFixture, type BillFixture } from './helpers/budgetBillFixture';
 import { callTool, dropGrnExtras, dropMaintExtras, grnArgs, seedQtyPo } from './helpers/grnHarness';
+import { dropStock } from './helpers/stockWorld';
 import { createGoodsReceivedTool as create } from '@/lib/mcp/tools/writeCreateGoodsReceived';
 import itemMovementRoute from '../../pages/api/accounting/reports/item-movement';
 
@@ -30,6 +32,7 @@ beforeAll(async () => { f = await seedBillFixture(pool, 'item-movement'); other 
 afterAll(async () => {
   try {
     await dropGrnExtras(pool, f);
+    await dropStock(pool, f);
     await dropMaintExtras(pool, f);
     await pool.query('UPDATE grn_items SET product_id = NULL WHERE product_id = ANY($1::UUID[])', [products]);
     await pool.query('UPDATE po_items SET product_id = NULL WHERE product_id = ANY($1::UUID[])', [products]);
@@ -164,7 +167,7 @@ describe('a PO line naming a catalogue item only (Codex gate at 4840b1a6, major)
     } finally { await pool.query('DELETE FROM company_users WHERE company_id = $1 AND user_id = $2', [other.co, f.owner]); }
   });
 
-  it('a line naming both a product and an item is keyed by the product', async () => {
+  it('a line naming both a product and an untracked item is keyed by the product', async () => {
     const tag = crypto.randomUUID().slice(0, 4);
     const prod = await product(`PB-${tag}`);
     const cat = await item(`IB-${tag}`);
@@ -174,6 +177,34 @@ describe('a PO line naming a catalogue item only (Codex gate at 4840b1a6, major)
     expect(r.isError, r.text).toBe(false);
     const rows = (await report()).filter((m) => m.reference === String(r.body.grn_number));
     expect(rows.map((m) => [m.kind, m.itemCode])).toEqual([['product', `PB-${tag}`]]);
+  });
+
+  it('a line naming both a product and a TRACKED item is keyed by the item, which holds the stock: the last balance is its quantity on hand', async () => {
+    const tag = crypto.randomUUID().slice(0, 4);
+    const prod = await product(`PT-${tag}`);
+    const cat = await item(`IT-${tag}`);
+    await pool.query('UPDATE items SET inventory_tracked = true WHERE id = $1', [cat]);
+    const po = await seedQtyPo(pool, f, { lines: [{ qty: 9, price: 1 }, { qty: 9, price: 1 }, { qty: 9, price: 1 }] });
+    await pool.query('UPDATE po_items SET product_id = $2, item_id = $3 WHERE id = $1', [po.items[0], prod, cat]);
+    await pool.query('UPDATE po_items SET item_id = $2 WHERE id = $1', [po.items[1], cat]); // the same item, named alone
+    await pool.query('UPDATE po_items SET product_id = $2 WHERE id = $1', [po.items[2], prod]); // the product, named alone
+    for (const lines of [[[0, 6], [1, 1.5]], [[0, 2], [2, 4]]] as Array<Array<[number, number]>>) {
+      const r = await callTool(pool, f, create, grnArgs(po, lines));
+      expect(r.isError, r.text).toBe(false);
+    }
+    const onHand = (await pool.query('SELECT trim_scale(current_qty)::text AS q FROM items WHERE id = $1', [cat])).rows[0].q;
+    expect(onHand).toBe('9.5');
+    const mine = (rows: Move[]) => rows.filter((m) => m.itemCode.endsWith(`T-${tag}`)).map((m) => [m.kind, m.itemCode, m.qtyIn]).sort();
+    const [ofItem, ofProduct] = [await report({ item_id: cat }), await report({ item_id: prod })];
+    expect(mine(ofItem)).toEqual([['item', `IT-${tag}`, 1.5], ['item', `IT-${tag}`, 2], ['item', `IT-${tag}`, 6]]);
+    expect(mine(ofProduct)).toEqual([['product', `PT-${tag}`, 4]]);
+    expect([ofItem.at(-1)!.balance, ofProduct.at(-1)!.balance]).toEqual([Number(onHand), 4]);
+    expect(ofItem.at(-1)!.itemName).toBe(`Catalogue IT-${tag}`);
+    expect(mine(await report())).toEqual([...mine(ofItem), ...mine(ofProduct)]);
+    const csv = await callRoute(itemMovementRoute as never, f, f.owner, '/api/accounting/reports/item-movement', undefined,
+      { method: 'GET', query: { from: '2026-06-01', to: '2026-06-30', format: 'csv', item_id: cat } });
+    const csvRows = String((csv as unknown as { body: unknown }).body ?? '').split('\n').slice(1).map((l) => l.split(','));
+    expect(csvRows.map((c) => [c[3], c[4]!.replaceAll('"', ''), Number(c.at(-1))])).toEqual(ofItem.map((m) => ['item', `IT-${tag}`, m.balance]));
   });
 });
 

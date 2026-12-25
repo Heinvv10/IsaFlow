@@ -27,7 +27,7 @@ A page whose `$totalResults` is not the number of rows read across ALL pages (ab
 | `TaxTypeIdSales`, `TaxTypeIdPurchases` | optional; 1 standard, 2 zero, 3 exempt, any other id is refused | `vat_on_sales`, `vat_on_purchases` |
 | `Category` | null or `{ID, Description}` | the category (`upsert_item_category`, Sage `ID` as reference), then `category_name` |
 | `QuantityOnHand` | **never imported** (Hein): not on the typed row, not on any mapped row, no stock movement written | |
-| (always) | | `inventory_tracked` false |
+| (never sent) | | `inventory_tracked`: false on a new item (the default), unchanged on an update |
 
 A Sage service code (`Physical` false) with a work-unit counter in `QuantityOnHand` imports as a service; the counter is dropped.
 
@@ -86,7 +86,7 @@ A row is refused with a code and every reason:
   supplier), `supplier_inactive`.
 - What the company already holds: `code_held_by_existing_item` (an item the migration did not import, or another Sage item, holds the
   code: the migration only ever updates an item it owns), `ref_code_conflict`, `item_deleted`, `item_has_stock_movements` (an owned item
-  with stock movements would change type or tracking), `category_name_in_use` (an IsaFlow category the migration did not import holds the
+  with stock movements would change type), `item_is_tracked` (an owned tracked item would become a service), `category_name_in_use` (an IsaFlow category the migration did not import holds the
   name, case-insensitively; it is never renamed or adopted) with its items `category_refused`, `po_number_taken` (another PO carries the
   number), `accountless_under_block_policy`, `po_ref_ambiguous` (the Sage PO reference is carried by more than one IsaFlow PO: none is picked), `booked_supplier_deleted` (a booked PO whose Sage supplier no longer resolves and whose booked supplier is deleted: the PO tool cannot replay it), `deleted_in_books` (a Sage PO this company booked through the PO tool before, by its own `create` audit row, whose PO has since been deleted in IsaFlow while Sage still has it open: it is not re-created; remedies: cancel it in Sage, after which it is skipped, or remove it from the export; `--run-tag` imports it again on purpose; in IsaFlow, cancel a stale imported draft instead of deleting it). Such a PO that Sage has Cancelled or Invoiced is settled in both systems: it is not refused and not re-created, but listed in the report's `notRecreated` and the summary as skipped (the exit code is unaffected). `--expect-pos` (and the purchase-order reconciliation) counts only POs SENT, so a skipped (not re-created) PO is excluded from it, as a refused one is.
 - The tools' own validators: `tool_refuses` (the item or PO tool's own validator).
@@ -214,7 +214,7 @@ to one IsaFlow supplier are both refused).
   once a person has changed an owned item in IsaFlow the batch is not replayed from the stored answer of the run that wrote it (that would
   write nothing and leave the item as the person left it, while the dry run said it would be put back). With no owned row (a first run, or
   rows deleted) the key is the plain one, so a failed batch still resumes under its key. After the items phase the books are also checked
-  against what was sent (code, active flag, type, tracking); on a mismatch the PO phase is not started. The report's differences list
+  against what was sent (code, active flag, type); on a mismatch the PO phase is not started. The report's differences list
   combines the dry run's findings with the live run's.
 - **One run per company.** A session advisory lock is held on its own connection for the whole run, dry runs included. A second run for the
   same company is refused at its start ("another Sage migration is running for this company", exit 2) and writes nothing; other companies

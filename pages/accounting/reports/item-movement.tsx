@@ -11,6 +11,7 @@ import { apiFetch, assertOk, apiErrorMessage } from '@/lib/apiFetch';
 import { localISODate } from '@/lib/dateUtils';
 import { formatDisplayDate } from '@/utils/dateFormat';
 import { useGatedReportLoad, type ReportLoad } from '@/components/reports/useGatedReportLoad';
+import { STOCK_COUNTS_RECEIPTS_ONLY } from '@/modules/accounting/services/items/stockQuantityNote';
 
 interface Row { date: string; type: string; reference: string; itemCode: string; itemName: string; qtyIn: number; qtyOut: number; balance: number; }
 
@@ -56,7 +57,8 @@ export default function ItemMovementReport() {
               <div className="p-2 rounded-lg bg-cyan-500/10"><ArrowLeftRight className="h-6 w-6 text-cyan-500" /></div>
               <div>
                 <h1 className="text-2xl font-bold text-[var(--ff-text-primary)]">Item Movement</h1>
-                <p className="text-sm text-[var(--ff-text-secondary)]">Stock in/out log with running balance</p>
+                <p className="text-sm text-[var(--ff-text-secondary)]">Goods received, with a running balance</p>
+                <p className="text-sm text-[var(--ff-text-secondary)]">{STOCK_COUNTS_RECEIPTS_ONLY}</p>
               </div>
             </div>
             <div className="flex items-center gap-3 max-lg:flex-wrap">

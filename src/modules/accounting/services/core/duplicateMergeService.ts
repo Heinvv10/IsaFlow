@@ -10,6 +10,7 @@ import { sql, withSavepoint } from '@/lib/neon';
 import { SupplierMergeRefusal } from './supplierMergeRefusal';
 import { assertSupplierMergeMovesNoNotedBill, refuseIfMovedNotedBills } from './supplierMergeNotedBills';
 import { log } from '@/lib/logger';
+import { assertActiveCompany, assertItemMergeKeepsStock, assertNothingNamesDuplicate, mergedItemGone } from '../items/itemStockGuards';
 import { mergeCustomers } from '../ar/customerMergeService';
 import type { RuleWriteGuard } from '../bank/bankRuleChangeControl';
 import { lockBatchesPayingSupplier, stampBatchesOfMovedPayments } from '../ap/supplierPaymentAuthors';
@@ -103,7 +104,8 @@ export async function mergeEntities(
     };
   }
   if (entityType === 'supplier') return mergeSuppliers(companyId, primaryId, duplicateId, userId, companyRole);
-  return mergeItems(companyId, primaryId, duplicateId);
+  // One savepoint: a refusal after the lines have moved must take them back, because withAuth commits a 4xx answer.
+  return withSavepoint('merge_items', () => mergeItems(companyId, primaryId, duplicateId));
 }
 
 // ── Supplier merge ────────────────────────────────────────────────────────────
@@ -193,13 +195,18 @@ async function mergeSuppliers(
 // ── Item merge ────────────────────────────────────────────────────────────────
 
 async function mergeItems(companyId: string, primaryId: string, duplicateId: string): Promise<MergeResult> {
+  await assertActiveCompany(companyId, 'item merge');
   const check = await sql`
     SELECT id FROM items
     WHERE id IN (${primaryId}::UUID, ${duplicateId}::UUID)
       AND company_id = ${companyId}::UUID
       AND deleted_at IS NULL
   `;
-  if ((check as unknown[]).length !== 2) throw new Error('One or both items not found for this company');
+  if ((check as unknown[]).length !== 2) throw mergedItemGone();
+  // An item's own stock rows are append-only (migration 1070) and stay with it; only legacy product rows are re-pointed below. It also
+  // locks the document lines naming the duplicate, before the items, as a receipt and a GL merge do. A line added after that can still
+  // deadlock with a receipt of it: PostgreSQL ends one side with nothing written, a 503 that can be sent again.
+  await assertItemMergeKeepsStock(companyId, primaryId, duplicateId);
 
   let count = 0;
 
@@ -246,12 +253,13 @@ async function mergeItems(companyId: string, primaryId: string, duplicateId: str
   // duplicate: left behind, it would keep the duplicate from ever being purged.
   const r7 = await sql`
     UPDATE stock_movements SET item_id = ${primaryId}::UUID
-    WHERE item_id = ${duplicateId}::UUID
+    WHERE item_id = ${duplicateId}::UUID AND product_id IS NOT NULL
       AND (company_id = ${companyId}::UUID
            OR (company_id IS NULL AND NOT EXISTS (SELECT 1 FROM products p WHERE p.id = stock_movements.product_id AND p.company_id <> ${companyId}::UUID)))
     RETURNING id
   `;
   count += r4.length + r5.length + r6.length + r7.length;
+  await assertNothingNamesDuplicate(companyId, duplicateId);
 
   // The duplicate's external identity (migration 1005): left on the soft-deleted row it would refuse every re-sync of that
   // reference (item_deleted / external_ref_in_use) for good. Free it first (the unique index counts deleted rows), then give it to

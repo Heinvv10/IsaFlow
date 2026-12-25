@@ -11,6 +11,7 @@ import { apiFetch, assertOk, apiErrorMessage } from '@/lib/apiFetch';
 import { useCompany } from '@/contexts/CompanyContext';
 import { log } from '@/lib/logger';
 import { formatMoney } from '@/lib/money/formatMoney';
+import { STOCK_COUNTS_RECEIPTS_ONLY } from '@/modules/accounting/services/items/stockQuantityNote';
 
 interface ItemCategory {
   id: string;
@@ -27,6 +28,7 @@ interface Item {
   selling_price_excl: number;
   cost_price: number;
   current_qty: number;
+  inventory_tracked: boolean;
   is_active: boolean;
   unit: string;
 }
@@ -235,9 +237,14 @@ export default function ItemsListPage() {
                       {fmt(Number(item.cost_price))}
                     </td>
                     <td data-label="Qty on Hand" className="px-4 py-3 text-right text-[var(--ff-text-primary)]">
-                      {item.item_type === 'physical'
-                        ? `${Number(item.current_qty)} ${item.unit || ''}`
-                        : '-'}
+                      <div>
+                        {item.item_type === 'physical'
+                          ? `${Number(item.current_qty)} ${item.unit || ''}`
+                          : '-'}
+                        {item.inventory_tracked && (
+                          <p className="mt-0.5 ml-auto max-w-48 text-xs text-[var(--ff-text-secondary)]">{STOCK_COUNTS_RECEIPTS_ONLY}</p>
+                        )}
+                      </div>
                     </td>
                     <td data-label="Active" className="px-4 py-3 text-center">
                       {item.is_active ? (

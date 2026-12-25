@@ -56,9 +56,30 @@ A GRN does not post to the general ledger. It records quantities only: there is 
 
 Decided: a typed check under a row lock, and the trigger behind it, not a foreign key. Adding the FK means validating whatever production holds (dangling ids are possible after 201) and still would not see the note's status; the trigger judges only rows that become live on a note, so a stored dangling id is untouched until then.
 
+## Stock (Phase C1, migration 1070)
+
+Applies only to a line whose PO line names an item with `inventory_tracked = true`; quantities only, no cost and no journal. The rules
+are in `items-inventory-po-mcp.md`, "Phase C ruling and split".
+
+- Create writes one `grn` movement per such line for the quantity received (a line with everything rejected writes none), dated the
+  received date, in `warehouse_id` or the company's default warehouse. It refuses a future received date (`future_stock_date`) and a
+  warehouse that is not an active one of this company (`warehouse_not_found`, judged even when no line is tracked), a tracked item that
+  has been deleted (`item_deleted`: leave that line out, or restore the item with `PUT /api/accounting/soft-delete`, which has no time limit and no
+  screen for items; while the PO has no receipt, `update_purchase_order` can name another item, over MCP only. An inactive item is still received), and an inactive default warehouse when none is named (`default_warehouse_inactive`: name an active one, over MCP or
+  the API; no screen or tool makes a warehouse active again). A tracked item that holds a quantity entered on the item and has no movements is
+  refused (`typed_quantity`, rule 11 there: `update_item` clears it when given the number, then receive again). A received date before 1900 is refused for every receipt (`invalid`).
+- Cancel writes one reversing movement for each movement the note wrote, on the original's date. It refuses (`insufficient_stock`, with the
+  items, days and balances) when that would take an item below zero in that warehouse on that day or a later one. Stock received
+  later does not help: what was issued before it came out of this receipt. A note taken before its items were tracked reverses none.
+- Dry runs run the same code and roll it back, so they refuse the same things.
+- `goods_received_note_cancel` refuses (`stock_not_reversed`, after every other refusal) while a movement of the note is not reversed, so
+  the service writes the reversal first, in the same savepoint. After a code-only rollback the previous release therefore cannot cancel a
+  note that moved stock: it answers "Goods received note not found" and writes nothing.
+- Named limit: a receipt TAKEN by that release writes no movement. The repair is in `items-inventory-po-mcp.md`, "Phase C ruling and split".
+
 ## Lock order
 
-Create takes number lock 620, then the PO `FOR UPDATE`, then `po_items FOR UPDATE` (the app's POST order). Cancel takes NO number lock (merge-gate finding 5): the PO `FOR UPDATE`, then `po_items FOR UPDATE`, then the note `FOR UPDATE` inside the function, every wait under one 5 s `withRowLockBudget` deadline (`PURCHASE_ORDER_LOCK_TIMEOUT` for the PO rows, `ROW_LOCK_TIMEOUT` for the note; typed, retryable, nothing written). Holding 620 while blocked on a PO row stalled every create of the company. The cancel assigns no number, and it only ever frees an external reference (live -> cancelled): a create that reads the note as live while its cancel is uncommitted refuses `duplicate_external_ref` (retry once it commits), and the partial unique index `goods_received_notes_external_ref_uq` is behind that check, so a create racing a cancel never leaves two live notes with one reference (`mcp-goods-received-cancel-locks.int.test.ts`, deterministic and raced). A bill takes the note after the note's PO: the create and a draft edit naming a new note take that PO `FOR KEY SHARE` (`lockNotePo`) before the statement whose grn-live trigger takes the note, the undo takes the note after the bill row. Holding the note before the note's PO deadlocked against a cancel when the bill named that PO (reproduced in `mcp-goods-received-bills.int.test.ts`; `mcp-goods-received-bill-grn-guard.int.test.ts` pins the order for the create and the edit), and a running cancel now makes a bill wait at the PO rather than at the note; the ranks are bill < PO < note for everyone, and 620 is held only by creates, which take it first, so no cycle (census in `mcp-po-bill-links.md`).
+Create takes number lock 620, then the PO `FOR UPDATE`, then `po_items FOR UPDATE` (the app's POST order). Cancel takes NO number lock (merge-gate finding 5): the PO `FOR UPDATE`, then `po_items FOR UPDATE`, then the note `FOR UPDATE` inside the function, every wait under one 5 s `withRowLockBudget` deadline (`PURCHASE_ORDER_LOCK_TIMEOUT` for the PO rows, `ROW_LOCK_TIMEOUT` for the note; typed, retryable, nothing written). Holding 620 while blocked on a PO row stalled every create of the company. The cancel assigns no number, and it only ever frees an external reference (live -> cancelled): a create that reads the note as live while its cancel is uncommitted refuses `duplicate_external_ref` (retry once it commits), and the partial unique index `goods_received_notes_external_ref_uq` is behind that check, so a create racing a cancel never leaves two live notes with one reference (`mcp-goods-received-cancel-locks.int.test.ts`, deterministic and raced). A bill takes the note after the note's PO: the create and a draft edit naming a new note take that PO `FOR KEY SHARE` (`lockNotePo`) before the statement whose grn-live trigger takes the note, the undo takes the note after the bill row. Holding the note before the note's PO deadlocked against a cancel when the bill named that PO (reproduced in `mcp-goods-received-bills.int.test.ts`; `mcp-goods-received-bill-grn-guard.int.test.ts` pins the order for the create and the edit), and a running cancel now makes a bill wait at the PO rather than at the note; the ranks are bill < PO < note for everyone, and 620 is held only by creates, which take it first, so no cycle (census in `mcp-po-bill-links.md`). Both then lock the tracked items they move `FOR NO KEY UPDATE` in id order (Phase C1): create before its first write, under a 5 s budget of its own; cancel before the note, under its one deadline.
 
 ## Migration
 

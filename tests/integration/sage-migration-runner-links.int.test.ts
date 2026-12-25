@@ -85,11 +85,11 @@ describe('item links (#1740): a line the plan is not sure of goes without item_c
   });
 });
 
-describe('an owned item that is present but not sent (it has stock movements, so the export cannot change it)', () => {
+describe('an owned item that is present but not sent (it has stock movements, so the export cannot change its type)', () => {
   const ownedWithStock = async (active: boolean) => {
     const item = String((await pool.query(
       `INSERT INTO items (company_id, code, description, item_type, inventory_tracked, is_active, external_system, external_ref)
-       VALUES ($1, 'FIB-0001', 'x', 'physical', true, $2, 'sage', '50001') RETURNING id`, [s.companyId, active])).rows[0].id);
+       VALUES ($1, 'FIB-0001', 'x', 'service', false, $2, 'sage', '50001') RETURNING id`, [s.companyId, active])).rows[0].id);
     const product = String((await pool.query(`INSERT INTO products (company_id, code, name) VALUES ($1, 'P-1', 'P') RETURNING id`, [s.companyId])).rows[0].id);
     await pool.query(`INSERT INTO stock_movements (company_id, product_id, item_id, movement_type, quantity) VALUES ($1, $2, $3, 'purchase', 5)`, [s.companyId, product, item]);
     return item;

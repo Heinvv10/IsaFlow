@@ -12,7 +12,8 @@
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 
-vi.mock('@/modules/accounting/services/items/stockValuationService', () => ({
+vi.mock('@/modules/accounting/services/items/stockValuationService', async (orig) => ({
+  ...(await orig<typeof import('@/modules/accounting/services/items/stockValuationService')>()), // the stock ledger reads its type lists
   getStockValuation: vi.fn(),
 }));
 vi.mock('@/modules/accounting/services/ap/supplierStatementService', () => ({

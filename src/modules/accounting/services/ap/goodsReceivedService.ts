@@ -2,13 +2,15 @@
  * Goods receipts: the app's POST /api/accounting/goods-received and MCP create_goods_received run the same `receiveGoods`.
  * Posts nothing: a receipt records quantities (grn_items, po_items.quantity_received) and moves the PO status; the ledger moves
  * when the bill is approved. Locks, first first: number lock 620 (the GRN-NNNNN sequence, scope the company), the PO row
- * `FOR UPDATE`, its po_items `FOR UPDATE`. Nothing takes 620 after a PO row (the cancel takes no 620 at all: PO -> po_items -> note). Every refusal is a
+ * `FOR UPDATE`, its po_items `FOR UPDATE`, then the tracked items its lines name (goodsReceivedStock). Nothing takes 620 after a PO row (the cancel takes no 620 at all: PO -> po_items -> note). Every refusal is a
  * typed `GoodsReceivedError` raised before the first write, every refused line listed: all or nothing. Audited.
  */
+import { randomUUID } from 'node:crypto';
 import { sql, withTransaction } from '@/lib/neon';
 import type { DbRow } from '@/lib/neon';
 import { requireCtx } from '@/lib/als';
 import { logAuditOrThrow } from '../core/auditTrailService';
+import { prepareReceiptStock, writeReceiptStock, type ReceiptStock } from './goodsReceivedStock';
 import { GoodsReceivedError, parseGoodsReceived, type GoodsReceivedLineRefusal } from './goodsReceivedValidation';
 export { GoodsReceivedError } from './goodsReceivedValidation';
 
@@ -29,6 +31,8 @@ export interface ReceivedGoods {
   poStatusBefore: string;
   poStatusAfter: string;
   items: Array<{ poItemId: string; quantityReceived: number; quantityRejected: number }>;
+  /** What it put into stock; null when no received line names a tracked item. */
+  stock: ReceiptStock | null;
 }
 
 /** Number lock 620, then the PO row and its lines, company-scoped. Null when the PO is not this company's. */
@@ -40,7 +44,7 @@ export async function lockPoForReceipt(companyId: string, poId: string): Promise
   `) as DbRow[])[0];
   if (!po) return null;
   const items = (await sql`
-    SELECT pi.id, pi.quantity, pi.quantity_received FROM po_items pi
+    SELECT pi.id, pi.quantity, pi.quantity_received, pi.item_id FROM po_items pi
       JOIN purchase_orders po ON po.id = pi.purchase_order_id
      WHERE po.company_id = ${companyId}::uuid AND po.id = ${poId}::uuid ORDER BY pi.id FOR UPDATE OF pi
   `) as DbRow[];
@@ -116,6 +120,9 @@ export async function receiveGoods(companyId: string, userId: string, input: unk
     if (status === 'received') {
       throw new GoodsReceivedError('Only approved or partially received orders accept receipts', 'po_not_receivable', { poStatus: status });
     }
+    const noteLineIds = new Map(body.items.map((l) => [l.poItemId, randomUUID() as string]));
+    const prepared = await prepareReceiptStock(companyId, body, items, noteLineIds);
+    // Every refusal is above this line: withAuth commits a 4xx.
     const sequence = (await sql`
       SELECT (COALESCE(MAX(substring(grn_number from 5)::numeric), 0) + 1)::text AS next
         FROM goods_received_notes WHERE company_id = ${companyId}::uuid AND grn_number ~ '^GRN-[0-9]+$'
@@ -128,10 +135,10 @@ export async function receiveGoods(companyId: string, userId: string, input: unk
     `) as DbRow[])[0]!;
     for (const line of body.items) {
       await sql`
-        INSERT INTO grn_items (grn_id, po_item_id, product_id, quantity_received, quantity_rejected, notes)
+        INSERT INTO grn_items (id, grn_id, po_item_id, product_id, quantity_received, quantity_rejected, notes)
         -- The PO line's product, if it is one of this company's (po_items.product_id's FK is tenant-agnostic): the item-movement
         -- report reads grn_items.product_id (Codex gate at 1cf5bdc1, 1).
-        SELECT g.id, pi.id, (SELECT p.id FROM products p WHERE p.id = pi.product_id AND p.company_id = ${companyId}::uuid),
+        SELECT ${noteLineIds.get(line.poItemId)!}::uuid, g.id, pi.id, (SELECT p.id FROM products p WHERE p.id = pi.product_id AND p.company_id = ${companyId}::uuid),
                ${line.quantityReceived}, ${line.quantityRejected}, ${line.notes ?? null}
           FROM goods_received_notes g JOIN purchase_orders po ON po.id = g.purchase_order_id AND po.company_id = g.company_id
           JOIN po_items pi ON pi.purchase_order_id = po.id
@@ -143,6 +150,7 @@ export async function receiveGoods(companyId: string, userId: string, input: unk
            AND po.id = ${body.purchaseOrderId}::uuid AND pi.id = ${line.poItemId}::uuid
       `;
     }
+    const stock = prepared && await writeReceiptStock(prepared, String(receipt.id), userId);
     const after = await recomputePoReceiptStatus(companyId, body.purchaseOrderId);
     await logAuditOrThrow({
       companyId, userId, action: 'create', entityType: 'goods_received_note', entityId: String(receipt.id), entityRef: number,
@@ -152,12 +160,14 @@ export async function receiveGoods(companyId: string, userId: string, input: unk
           source: opts.via ?? 'app', purchase_order_id: body.purchaseOrderId, po_number: String(po.po_number).slice(0, 100),
           po_status_before: status, po_status_after: after, lines: String(body.items.length),
           ...(external ? { external_system: external.system, external_ref: external.ref.slice(0, 128) } : {}),
+          ...(stock ? { stock_movements: String(stock.movements), warehouse_id: stock.warehouseId } : {}),
         },
       },
     });
     return {
       receipt, poNumber: String(po.po_number), poStatusBefore: status, poStatusAfter: after,
       items: body.items.map((l) => ({ poItemId: l.poItemId, quantityReceived: l.quantityReceived, quantityRejected: l.quantityRejected })),
+      stock,
     };
   });
 }

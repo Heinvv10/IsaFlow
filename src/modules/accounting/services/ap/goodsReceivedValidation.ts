@@ -1,9 +1,11 @@
+import type { StockRefusalCode, StockShortfall } from '../items/stockLedgerErrors';
 import type { GRNInput } from './procurementService';
 
 /** What a goods receipt (create or cancel) was refused for. The MCP tools answer with it; the app route with the message. */
 export type GoodsReceivedRefusalCode =
   | 'invalid' | 'not_found' | 'po_not_receivable' | 'over_receipt' | 'line_not_on_po' | 'duplicate_line'
-  | 'duplicate_external_ref' | 'already_cancelled' | 'grn_on_bill' | 'receipts_disagree' | 'items_not_on_po' | 'role_not_allowed';
+  | 'duplicate_external_ref' | 'already_cancelled' | 'grn_on_bill' | 'receipts_disagree' | 'items_not_on_po' | 'role_not_allowed'
+  | StockRefusalCode;
 
 /** One refused receipt line: its position in the request, its PO line, and (over_receipt) the quantities. */
 export interface GoodsReceivedLineRefusal {
@@ -29,6 +31,8 @@ export interface GoodsReceivedRefusalDetails {
   disagreeing?: Array<{ poItemId: string; lineReceived: number; noteReceived: number; otherNotesReceived: number }>;
   /** items_not_on_po: the PO lines the note's items name that are not lines of the note's PO. */
   notOnPo?: string[];
+  /** insufficient_stock: the tracked items the cancel would take below zero, each at the first day it would. */
+  shortfalls?: StockShortfall[];
 }
 
 /**
@@ -71,6 +75,12 @@ function quantity(value: unknown): number {
   if (number > GRN_QUANTITY_MAX) throw new GoodsReceivedError(`Quantities must be at most ${GRN_QUANTITY_MAX.toFixed(2)}`);
   return number;
 }
+/** Optional; an id that is not a UUID is refused, never read as "the default". */
+function warehouse(value: unknown): string | undefined {
+  if (value === undefined || value === null || value === '') return undefined;
+  if (typeof value !== 'string' || !uuid.test(value)) throw new GoodsReceivedError('warehouseId must be a warehouse ID');
+  return value.toLowerCase();
+}
 function text(value: unknown): string | undefined {
   if (value === undefined || value === null || value === '') return undefined;
   if (typeof value !== 'string') throw new GoodsReceivedError('Receipt text fields must be strings');
@@ -87,6 +97,7 @@ export function parseGoodsReceived(input: unknown, userId: string): GRNInput & {
     || !Number.isFinite(Date.parse(date)) || new Date(date).toISOString().slice(0, 10) !== date) {
     throw new GoodsReceivedError('A valid receipt date is required');
   }
+  if (date < '1900-01-01') throw new GoodsReceivedError('The receipt date must be 1900-01-01 or later'); // stock_movements_item_row's bound
   if (!Array.isArray(body.items) || body.items.length === 0) throw new GoodsReceivedError('At least one receipt line is required');
   const items = body.items.map(value => {
     const item = record(value);
@@ -107,6 +118,6 @@ export function parseGoodsReceived(input: unknown, userId: string): GRNInput & {
   });
   return {
     purchaseOrderId: id(body.purchaseOrderId), receivedDate: date, receivedBy: text(body.receivedBy) ?? userId, notes: text(body.notes), items,
-    duplicates: repeats,
+    warehouseId: warehouse(body.warehouseId), duplicates: repeats,
   };
 }
