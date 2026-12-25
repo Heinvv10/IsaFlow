@@ -455,4 +455,121 @@ describeIfDisposable('supplier payments from bank lines against supplier credit 
       holder.release();
     }
   });
+
+  /** `count` suppliers, each with one bill, one line and one rule; bills in id order. */
+  async function sweepSet(tag: string, count: number) {
+    const made: { bill: string; line: string; pattern: string }[] = [];
+    for (let i = 0; i < count; i += 1) {
+      const supplier = await seedSupplier(fx, `${tag} ${++seq}`);
+      const billId = await bill(supplier);
+      const tx = await lineInTx();
+      const pattern = (await asUser(() => description(tx))).split(' ')[0]!;
+      await asUser(() => sql`INSERT INTO bank_categorisation_rules (company_id, rule_name, match_field, match_type, match_pattern, supplier_id, auto_create_entry, created_by)
+        VALUES (${fx.companyId}::UUID, ${`rule ${pattern}`}, 'description', 'contains', ${pattern}, ${supplier}::UUID, true, ${fx.userId}::UUID)`);
+      made.push({ bill: billId, line: tx, pattern });
+    }
+    return made.sort((a, b) => (a.bill < b.bill ? -1 : 1));
+  }
+  const sweep = () => asUser(() => applyRules(fx.companyId, fx.bankAccountId, fx.userId));
+  const skippedLines = (out: Awaited<ReturnType<typeof applyRules>>) => (out.autoPostBusyBillLines ?? []).map((l) => l.bankTransactionId).sort();
+  const paid = async (ids: string[]) => ((await asUser(() => sql`SELECT amount_paid FROM supplier_invoices WHERE id = ANY(${ids}::UUID[])`)) as Row[])
+    .map((r) => Number(r.amount_paid));
+  const dropRules = (made: { pattern: string }[]) => asUser(async () => {
+    for (const m of made) await sql`DELETE FROM bank_categorisation_rules WHERE company_id = ${fx.companyId}::UUID AND rule_name = ${`rule ${m.pattern}`}`;
+  });
+  /** Another connection holding one bill until it is told to let go. */
+  async function holding(billId: string) {
+    const client = await fx.pool.connect();
+    await client.query('BEGIN');
+    await client.query('SELECT 1 FROM supplier_invoices WHERE id = $1 FOR UPDATE', [billId]);
+    return async () => { await client.query('ROLLBACK'); client.release(); };
+  }
+
+  it('with one busy bill and no other request, a rule run skips exactly that line', async () => {
+    const made = await sweepSet('one busy', 3);
+    const release = await holding(made[1]!.bill);
+    const out = await sweep().finally(release);
+    expect(out).toMatchObject({ applied: 2, autoPostSkippedLocked: 1 });
+    expect(skippedLines(out)).toEqual([made[1]!.line]);
+    await asUser(() => sql`UPDATE bank_transactions SET status = 'excluded' WHERE id = ${made[1]!.line}::UUID`);
+    await dropRules(made);
+  }, 40_000);
+
+  it('the next rule run posts every skipped line once, whether its bill was busy or a peer took it late', async () => {
+    const made = await sweepSet('both kinds', 3);
+    // The lowest bill uses up the wait, so the highest, held by a peer when the run reaches it, is left too.
+    const releases = [await holding(made[0]!.bill), await holding(made[2]!.bill)];
+    const first = await sweep().finally(async () => { for (const r of releases) await r(); });
+    expect(first).toMatchObject({ applied: 1, autoPostSkippedLocked: 2 });
+    expect(skippedLines(first)).toEqual([made[0]!.line, made[2]!.line].sort());
+    expect(await sweep()).toMatchObject({ applied: 2, autoPostSkippedLocked: 0 });
+    expect(await sweep()).toMatchObject({ applied: 0 });
+    expect(await paid(made.map((m) => m.bill))).toEqual([10, 10, 10]);
+    await dropRules(made);
+  }, 40_000);
+
+  it('a rule run keeps a bill it has taken while it waits for a busy one, so a peer queued on it cannot take it away', async () => {
+    const made = await sweepSet('keeps', 2);
+    const [free, busy] = [made[0]!, made[1]!];
+    const holder = await fx.pool.connect();
+    const peer = await fx.pool.connect();
+    const blockedBy = async (client: typeof holder) => {
+      const pid = (await client.query('SELECT pg_backend_pid() AS pid')).rows[0].pid as number;
+      return () => vi.waitFor(async () => expect((await fx.pool.query(
+        'SELECT 1 FROM pg_stat_activity WHERE $1::INT = ANY(pg_blocking_pids(pid))', [pid])).rowCount).toBeGreaterThan(0), { timeout: 1500, interval: 20 });
+    };
+    let queued: Promise<unknown> = Promise.resolve();
+    try {
+      await holder.query('BEGIN');
+      await holder.query('SELECT 1 FROM supplier_invoices WHERE id = $1 FOR UPDATE', [busy.bill]);
+      const sweepWaits = await blockedBy(holder);
+      const running = sweep();
+      running.catch(() => undefined);
+      await sweepWaits();
+      await peer.query('BEGIN');
+      // Keeps the bill, as a note or a payment does until it commits.
+      queued = peer.query('SELECT 1 FROM supplier_invoices WHERE id = $1 FOR UPDATE', [free.bill]);
+      queued.catch(() => undefined);
+      const out = await running;
+      expect(out).toMatchObject({ applied: 1, autoPostSkippedLocked: 1 });
+      expect(skippedLines(out)).toEqual([busy.line]);
+    } finally {
+      await queued.catch(() => undefined);
+      await peer.query('ROLLBACK').catch(() => undefined);
+      peer.release();
+      await holder.query('ROLLBACK').catch(() => undefined);
+      holder.release();
+    }
+    await asUser(() => sql`UPDATE bank_transactions SET status = 'excluded' WHERE id = ${busy.line}::UUID`);
+    await dropRules(made);
+  }, 40_000);
+
+  it.each([
+    ['drafting a note on', async (s: string, b: string) => () => draft(s, b)],
+    ['posting a note on', async (s: string, b: string) => { const saved = await draft(s, b); return () => post(saved!.id); }],
+    ['paying', async (s: string) => { const tx = await asUser(() => seedBankTx(fx, { date: '2026-06-15', amount: -5, description: `OTHER${++seq}Z` }));
+      return () => asUser(() => allocateTransaction(fx.companyId, tx, '', fx.userId, undefined, 'supplier', s)); }],
+  ])('a user %s a bill a waiting rule run holds is made to wait, then succeeds', async (_name, prepare) => {
+    const made = await sweepSet('held', 2);
+    const [free, busy] = [made[0]!, made[1]!];
+    const supplier = String(((await asUser(() => sql`SELECT supplier_id::TEXT AS id FROM supplier_invoices WHERE id = ${free.bill}::UUID`)) as Row[])[0]!.id);
+    const act = await prepare(supplier, free.bill);
+    const release = await holding(busy.bill);
+    try {
+      const running = sweep();
+      running.catch(() => undefined);
+      await vi.waitFor(async () => expect(await billIsFree(free.bill)).toBe(false), { timeout: 1500, interval: 20 });
+      const started = Date.now();
+      await act();
+      const waited = Date.now() - started;
+      process.stdout.write(`PEERWAIT ${_name} waited ${waited} ms and succeeded\n`);
+      expect(waited).toBeGreaterThan(1000);
+      expect(waited).toBeLessThan(5000);
+      expect(skippedLines(await running)).toEqual([busy.line]);
+    } finally {
+      await release();
+    }
+    await asUser(() => sql`UPDATE bank_transactions SET status = 'excluded' WHERE id = ${busy.line}::UUID`);
+    await dropRules(made);
+  }, 40_000);
 });
