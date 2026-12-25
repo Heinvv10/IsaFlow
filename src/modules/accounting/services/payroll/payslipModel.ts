@@ -46,6 +46,8 @@ export interface Payslip extends PayslipLines {
   /** Hours or days stamped on the line's stored breakdown for basic pay (3601) and overtime (3607); null when none. */
   workedOrdinary: WorkedQuantity | null;
   workedOvertime: WorkedQuantity | null;
+  /** Hours worked on public holidays on a salary (s33(1)(g)(iii)); absent or null: none. */
+  workedHoliday?: WorkedQuantity | null;
   /** BCEA s33(1)(b): the employee's occupation as captured on the profile; null when none. */
   occupation: string | null;
   payBasis: string;
@@ -99,9 +101,9 @@ interface LineRow extends Omit<DetailsRow, 'details_frozen'> {
 }
 
 /** Hours or days stamped on the stored breakdown at calculation time (payslipQuantities). */
-function workedOf(breakdown: unknown): { workedOrdinary: WorkedQuantity | null; workedOvertime: WorkedQuantity | null } {
+function workedOf(breakdown: unknown): Pick<Payslip, 'workedOrdinary' | 'workedOvertime' | 'workedHoliday'> {
   const q = quantitiesFromBreakdown(breakdown);
-  return { workedOrdinary: q.ordinary, workedOvertime: q.overtime };
+  return { workedOrdinary: q.ordinary, workedOvertime: q.overtime, workedHoliday: q.publicHoliday };
 }
 
 const numOrNull = (v: string | number | null): number | null => (v == null ? null : Number(v));

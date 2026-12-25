@@ -184,6 +184,11 @@ describe('PS2: BCEA s33(1) particulars, formats, payment line', () => {
     expect(text).toContain('Overtime hours: 12.5 hours');
   });
 
+  it('hours worked on a public holiday print as their own line, only when there are some (BCEA s33(1)(g)(iii))', async () => {
+    expect(await textOf({ ...base(), workedHoliday: { quantity: 10, unit: 'hour' as const } })).toContain('Public holiday hours worked: 10 hours');
+    expect(await textOf(base())).not.toContain('Public holiday hours worked');
+  });
+
   it('days captured print as days, and 1 is singular', async () => {
     const text = await textOf({ ...base(), workedOrdinary: { quantity: 1, unit: 'day' as const } });
     expect(text).toContain('Ordinary hours: 1 day worked');

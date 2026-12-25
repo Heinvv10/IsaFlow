@@ -24,6 +24,7 @@ export const PAT_SCOPES = [
   'write:practice',
   'read:payroll',
   'write:payroll',
+  'write:payroll-inputs',
   'write:post',
 ] as const;
 

@@ -138,7 +138,8 @@ export async function createPayrollEmployee(
       company_id, employee_number, first_name, last_name,
       id_number, tax_number, employment_type, start_date, end_date,
       date_of_birth, uif_excluded, medical_aid_main_member, medical_aid_dependants_count, s18a_receipt_held,
-      tax_status, pay_basis, hours_per_week, hours_per_day, hourly_rate, daily_rate, occupation, eti_id_document, psp_entity_type
+      tax_status, pay_basis, hours_per_week, hours_per_day, hourly_rate, daily_rate, occupation, eti_id_document, psp_entity_type,
+      ordinarily_works_sundays
     ) VALUES (
       ${companyId}::uuid, ${data.employeeNumber}, ${data.firstName}, ${data.lastName},
       ${data.idNumber ?? null}, ${data.taxNumber ?? null},
@@ -147,7 +148,8 @@ export async function createPayrollEmployee(
       ${data.dateOfBirth ? fmtDate(data.dateOfBirth) : null},
       ${data.uifExcluded}, ${data.medicalAidMainMember}, ${data.medicalAidDependantsCount}, ${data.s18aReceiptHeld},
       ${data.taxStatus ?? 'employee'}, ${data.payBasis ?? 'monthly'}, ${data.hoursPerWeek ?? null}, ${data.hoursPerDay ?? null},
-      ${data.hourlyRate ?? null}, ${data.dailyRate ?? null}, ${data.occupation ?? null}, ${data.etiIdDocument ?? null}, ${data.pspEntityType ?? null}
+      ${data.hourlyRate ?? null}, ${data.dailyRate ?? null}, ${data.occupation ?? null}, ${data.etiIdDocument ?? null}, ${data.pspEntityType ?? null},
+      ${data.ordinarilyWorksSundays ?? false}
     )
     RETURNING *
   `) as Row[];
@@ -183,7 +185,7 @@ export async function updatePayrollEmployee(
   // The date of birth and the ID number decide ETI (age, ETI Act s6(a); the document, s6(b); wave 5 ET): they take the lock too.
   const needsCompanyLock = endIso !== null || data.s18aReceiptHeld !== undefined || data.employmentType !== undefined
     || dobIso !== null || data.idNumber !== undefined
-    || (['taxStatus', 'payBasis', 'hoursPerWeek', 'hoursPerDay', 'hourlyRate', 'dailyRate', 'etiIdDocument', 'pspEntityType'] as const).some(has);
+    || (['taxStatus', 'payBasis', 'hoursPerWeek', 'hoursPerDay', 'hourlyRate', 'dailyRate', 'etiIdDocument', 'pspEntityType', 'ordinarilyWorksSundays'] as const).some(has);
   // PSP-H (1015): the entity particulars, judged against the row as locked (its status and entity after this patch).
   const particularsOf = (now: Row) => {
     const status = has('taxStatus') ? data.taxStatus : termsFromRow(now).taxStatus;
@@ -219,6 +221,7 @@ export async function updatePayrollEmployee(
       occupation                   = CASE WHEN ${has('occupation')} THEN ${data.occupation ?? null} ELSE occupation END,
       eti_id_document              = CASE WHEN ${has('etiIdDocument')} THEN ${data.etiIdDocument ?? null} ELSE eti_id_document END,
       psp_entity_type              = CASE WHEN ${has('pspEntityType')} THEN ${data.pspEntityType ?? null} ELSE psp_entity_type END,
+      ordinarily_works_sundays     = CASE WHEN ${has('ordinarilyWorksSundays')} THEN ${data.ordinarilyWorksSundays ?? false} ELSE ordinarily_works_sundays END,
       psp_entity_name              = CASE WHEN ${pp.pspEntityName !== undefined} THEN ${pp.pspEntityName ?? null} ELSE psp_entity_name END,
       psp_registration_number      = CASE WHEN ${pp.pspRegistrationNumber !== undefined} THEN ${pp.pspRegistrationNumber ?? null} ELSE psp_registration_number END,
       psp_tax_reference            = CASE WHEN ${pp.pspTaxReference !== undefined} THEN ${pp.pspTaxReference ?? null} ELSE psp_tax_reference END,

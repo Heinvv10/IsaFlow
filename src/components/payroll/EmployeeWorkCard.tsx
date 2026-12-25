@@ -30,13 +30,13 @@ const PAY_BASIS = [
   { value: 'daily', label: 'Daily' },
 ];
 
-interface Draft { taxStatus: string; pspEntityType: string; payBasis: string; hoursPerWeek: string; hoursPerDay: string; hourlyRate: string; dailyRate: string; occupation: string; etiIdDocument: string }
+interface Draft { taxStatus: string; pspEntityType: string; payBasis: string; hoursPerWeek: string; hoursPerDay: string; hourlyRate: string; dailyRate: string; occupation: string; etiIdDocument: string; ordinarilyWorksSundays: string }
 
 const text = (n: number | null | undefined) => (n == null ? '' : String(n));
 const draftOf = (e: Employee): Draft => ({
   taxStatus: e.taxStatus ?? 'employee', pspEntityType: e.pspEntityType ?? '', payBasis: e.payBasis ?? 'monthly', hoursPerWeek: text(e.hoursPerWeek),
   hoursPerDay: text(e.hoursPerDay), hourlyRate: text(e.hourlyRate), dailyRate: text(e.dailyRate), occupation: e.occupation ?? '',
-  etiIdDocument: e.etiIdDocument ?? 'sa_id',
+  etiIdDocument: e.etiIdDocument ?? 'sa_id', ordinarilyWorksSundays: e.ordinarilyWorksSundays ? 'true' : 'false',
 });
 /** Blank clears; anything else goes as a number, and the server judges it. */
 const numberOrNull = (v: string) => (v.trim() === '' ? null : Number(v));
@@ -73,6 +73,7 @@ export function EmployeeWorkCard({ employee, onSaved, canEditPriced }: Props) {
         hoursPerDay: numberOrNull(draft.hoursPerDay), hourlyRate: numberOrNull(draft.hourlyRate),
         dailyRate: numberOrNull(draft.dailyRate), occupation: draft.occupation.trim() || null,
         etiIdDocument: draft.etiIdDocument === 'sa_id' ? null : draft.etiIdDocument,
+        ordinarilyWorksSundays: draft.ordinarilyWorksSundays === 'true',
       };
       // Only what changed: an occupation-only edit must not take the payroll lock or touch the priced terms.
       const saved = draftOf(employee);
@@ -106,10 +107,19 @@ export function EmployeeWorkCard({ employee, onSaved, canEditPriced }: Props) {
         <Input label="Daily rate (R)" type="number" min={0} step="0.01" disabled={!canEditPriced} value={draft.dailyRate} onChange={e => set('dailyRate')(e.target.value)} />
         <Input label="Occupation" maxLength={100} value={draft.occupation} onChange={e => set('occupation')(e.target.value)} />
         <Select label="Identity document (ETI)" options={ETI_ID_DOCUMENT} value={draft.etiIdDocument} disabled={!canEditPriced} onChange={v => v && set('etiIdDocument')(v)} />
+        {/* BCEA s16 (#1662): FibreFlow's Sunday hours are paid 1.5x when ticked, 2x when not. */}
+        <label className="flex items-start gap-2 text-sm text-[var(--ff-text-primary)] sm:col-span-2">
+          <input type="checkbox" className="mt-1" checked={draft.ordinarilyWorksSundays === 'true'} disabled={!canEditPriced}
+            onChange={e => set('ordinarilyWorksSundays')(e.target.checked ? 'true' : 'false')} />
+          <span>
+            Ordinarily works on Sundays
+            <span className="block text-[var(--ff-text-secondary)]">Sunday hours from FibreFlow are paid at 1.5 times the rate when ticked, 2 times when not (BCEA s16).</span>
+          </span>
+        </label>
       </div>
       {!canEditPriced && (
         <p className="mt-3 text-sm text-[var(--ff-text-secondary)]" data-testid="priced-terms-hint">
-          Only an owner or admin can change the tax status, pay basis and rates. Hours and occupation you can edit.
+          Only an owner or admin can change the tax status, pay basis, rates and Sunday work. Hours and occupation you can edit.
         </p>
       )}
       {prompt && canEditPriced && (

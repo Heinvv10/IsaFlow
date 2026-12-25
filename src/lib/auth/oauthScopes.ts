@@ -24,6 +24,7 @@ export const OAUTH_SCOPES = [
   'write:practice',
   'read:payroll',
   'write:payroll',
+  'write:payroll-inputs',
   'write:post',
   'offline_access',
 ] as const;

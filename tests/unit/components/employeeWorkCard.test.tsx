@@ -84,6 +84,21 @@ describe('EmployeeWorkCard', () => {
     expect(JSON.parse(fetchMock.mock.calls[0]![1].body)).toEqual({ occupation: 'Clerk' });
   });
 
+  it('the Sunday-work tick (#1662) sends only that flag, and only an owner or admin may tick it', async () => {
+    const onSaved = vi.fn();
+    render(<EmployeeWorkCard employee={{ ...base, employmentType: 'permanent' }} onSaved={onSaved} canEditPriced />);
+    const box = screen.getByRole('checkbox', { name: /Ordinarily works on Sundays/ }) as HTMLInputElement;
+    expect(box.checked).toBe(false);
+    fireEvent.click(box);
+    fireEvent.click(screen.getByRole('button', { name: /save work terms/i }));
+    await waitFor(() => expect(onSaved).toHaveBeenCalled());
+    expect(JSON.parse(fetchMock.mock.calls[0]![1].body)).toEqual({ ordinarilyWorksSundays: true });
+    cleanup();
+    render(<EmployeeWorkCard employee={{ ...base, ordinarilyWorksSundays: true }} onSaved={vi.fn()} canEditPriced={false} />);
+    const stored = screen.getByRole('checkbox', { name: /Ordinarily works on Sundays/ }) as HTMLInputElement;
+    expect([stored.checked, stored.disabled]).toEqual([true, true]);
+  });
+
   it('loads non-default stored terms into the fields', () => {
     render(<EmployeeWorkCard employee={{
       ...base, employmentType: 'permanent', taxStatus: 'independent_contractor', payBasis: 'hourly', hoursPerWeek: 45, hoursPerDay: 9,

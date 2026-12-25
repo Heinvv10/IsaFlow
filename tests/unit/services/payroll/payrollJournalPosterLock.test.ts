@@ -28,6 +28,7 @@ vi.mock('@/modules/accounting/services/payroll/payrollApprovedPlan', () => ({ re
 vi.mock('@/modules/accounting/services/gl/journalEntryCrudService', () => ({ createJournalEntry: vi.fn(async () => ({ id: 'je-new' })) }));
 vi.mock('@/modules/accounting/services/gl/journalEntryPostingService', () => ({ postJournalEntry: vi.fn(), reverseJournalEntry: vi.fn() }));
 
+import { log } from '@/lib/logger';
 import { lockPayrollRunHeader } from '@/modules/accounting/services/payroll/payrollRunLock';
 import { assertPayRunApproved } from '@/modules/accounting/services/payroll/payRunApprovalControl';
 import { readApprovedPlan } from '@/modules/accounting/services/payroll/payrollApprovedPlan';
@@ -78,6 +79,14 @@ describe('postPayrollRunJournal under the header lock', () => {
     vi.mocked(lockPayrollRunHeader).mockResolvedValue({ id: RUN, journal_entry_id: 'je-1' });
     await expect(postPayrollRunJournal(COMPANY, RUN, 'u1', { plan: plan('je-1') })).resolves.toBe('je-1');
     expect(createJournalEntry).not.toHaveBeenCalled();
+  });
+
+  it('logs an advisory by its code only: a detail can name employees and their days', async () => {
+    const named = { ...plan(null), advisories: [{ code: 'fibreflow_days_held', detail: 'FibreFlow days are still held (Wanda Test: 30 Dec 2026).' }] };
+    await postPayrollRunJournal(COMPANY, RUN, 'u1', { plan: named });
+    const logged = JSON.stringify([log.warn, log.info, log.error].flatMap((f) => vi.mocked(f).mock.calls));
+    expect(logged).toContain('fibreflow_days_held');
+    expect(logged).not.toContain('Wanda');
   });
 
   it('answers a run not in the company as not found', async () => {

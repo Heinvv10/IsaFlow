@@ -11,6 +11,7 @@ import {
   getPayrollRun,
   type PayrollRunSummary,
 } from '@/modules/accounting/services/payroll/payrollRunService';
+import { getPayrollRunLines } from '@/modules/accounting/services/payroll/payrollRunLineRows';
 import { previewPayrollApproval } from '@/modules/accounting/services/payroll/payrollApprovalService';
 import { isPayrollRunLocked, PayrollRunLockedError, PayrollRunNotFoundError } from '@/modules/accounting/services/payroll/payrollRunLock';
 import {
@@ -71,7 +72,8 @@ export const calculatePayRunTool: McpTool = {
     + 'Re-runnable: it rebuilds the lines from the CURRENT employees and components, so after '
     + 'fixing a salary you call it again. It is refused once the run is locked. '
     + 'An employee with no pay components costs to ZERO without erroring, so check '
-    + 'employee_count and total_gross against what you expect before approving.',
+    + 'employee_count and total_gross against what you expect before approving. '
+    + 'line_warnings holds every line\'s errors and warnings: tell the user about them before approving.',
   scope: 'write:payroll',
   requiresWriteRole: true,
   write: true,
@@ -155,8 +157,12 @@ export const calculatePayRunTool: McpTool = {
 
     try {
       const costed = await calculatePayrollRun(runId, ctx.companyId, ctx.userId);
+      // The run page shows each line's errors and warnings; over MCP this answer is the only place they are seen.
+      const lineWarnings = (await getPayrollRunLines(runId, ctx.companyId)).flatMap((line) => line.validationResults.map((v) => (
+        { employee_number: line.employeeNumber, employee_name: line.employeeName, severity: v.severity, code: v.code, message: v.message })));
       return ok({
         ...runPayload(costed),
+        line_warnings: lineWarnings,
         withheld_loans: costed.runKind === 'off_cycle' ? [] : await withheldLoans(ctx.companyId, costed), approval_blocker: (await previewPayrollApproval(ctx.companyId, runId))?.blocker ?? null,
         next_step: costed.employeeCount === 0
           ? 'No employees were costed — create_employee and assign_employee_component first.'

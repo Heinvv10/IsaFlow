@@ -12,6 +12,8 @@ const TERM_ARGS = [
   'psp_entity_type',
   // wave 6 PSP-H: the entity particulars of its H certificate.
   'psp_entity_name', 'psp_registration_number', 'psp_tax_reference',
+  // #1662: whether FibreFlow's Sunday hours are paid 1.5x or 2x.
+  'ordinarily_works_sundays',
 ] as const;
 /** Either spelling: the REST body's camelCase is refused as well as the tool's snake_case. */
 const camel = (k: string) => k.replace(/_([a-z])/g, (_m, c: string) => c.toUpperCase());

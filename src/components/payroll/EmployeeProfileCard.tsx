@@ -36,6 +36,7 @@ export interface Employee {
   pspTaxReference?: string | null;
   payBasis?: 'monthly' | 'hourly' | 'daily';
   hoursPerWeek?: number | null;
+  ordinarilyWorksSundays?: boolean;
   hoursPerDay?: number | null;
   hourlyRate?: number | null;
   dailyRate?: number | null;

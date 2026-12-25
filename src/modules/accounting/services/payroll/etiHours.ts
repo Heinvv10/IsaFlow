@@ -17,6 +17,7 @@ import { normaliseSarsCode } from './payeAnnualPayment';
 import { effectiveInclusionRate, includedInPaye } from './fringeBenefits';
 import { employedShareOfMonth } from './employmentTerms';
 import { unitOf } from './payrollRunHours';
+import { holidayExtraHoursWorked } from './payrollHolidayPay';
 import type { EmployeeComponent, EtiMonthParts, PayrollEmployee, PayrollPeriod } from './payrollTypes';
 
 /** ETI Act s7(5): the full month for ETI. */
@@ -47,7 +48,8 @@ const UNKNOWN: EtiHours = { hours: null, ordinaryHours: null, assumed: false };
 export function overtimeHours(components: EmployeeComponent[], ordinaryRate: number): number {
   return components
     .filter((c) => c.component.componentType === 'earning' && normaliseSarsCode(c.component.sarsSourceCode) === '3607')
-    .reduce((h, c) => h + (c.quantity != null && c.quantityUnit === 'hour'
+    // A public holiday row pays hours on top of a salary; only those worked beyond the day are extra hours employed and paid.
+    .reduce((h, c) => h + (c.holiday ? holidayExtraHoursWorked(c.holiday) : c.quantity != null && c.quantityUnit === 'hour'
       ? Number(c.quantity)
       : ordinaryRate > 0 ? c.amount / (1.5 * ordinaryRate) : 0), 0);
 }

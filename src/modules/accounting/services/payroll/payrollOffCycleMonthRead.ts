@@ -39,6 +39,7 @@ export function earningsOfBreakdown(items: Array<ComponentBreakdownItem & { isEa
     ...(i.onceOff ? { isRecurring: false } : {}), // a once-off is not time-worked pay (timeWorkedEarnings)
     ...(i.payeInclusionRate !== undefined ? { payeInclusionRate: i.payeInclusionRate } : {}),
     ...(i.quantity !== undefined ? { quantity: i.quantity, quantityUnit: i.quantityUnit ?? null } : {}),
+    ...(i.holiday ? { holiday: i.holiday } : {}), // ETI counts only the hours worked beyond the day
   }));
 }
 
