@@ -22,6 +22,7 @@ import { PayrollRunInputRefusedError } from './payrollRunInputRefused';
 import { lockCompanyPayrollApprovals, lockPayrollRunHeader, withBoundedLockWait } from './payrollRunLock';
 import { assertRunEditable, CHANGED, CONFLICTING_ROWS, getRunInputs, type RunInputsState } from './payrollRunPeriodInputs';
 import { writeRunRow } from './payrollRunRowWrite';
+import { travelRateCents } from './payrollTravelRate';
 import { kindOf, monthlyBasicOf, unitComponents, unitRows, type UnitKind } from './payrollRunUnitsRead';
 
 const MAX_HOURS = 744;
@@ -31,8 +32,11 @@ const refuse = (message: string) => new PayrollRunInputRefusedError(400, message
 const hundredths = (n: number) => Math.round(n * 100);
 const twoDecimals = (n: number) => Number.isFinite(n) && n >= 0 && Math.abs(n * 100 - hundredths(n)) <= 1e-6;
 
-/** What the cell last showed: the quantity (null: no row). */
-export interface UnitEntry { kind: UnitKind; multiplier: number | null; quantity: number | null; ratePerKm: number | null; expectedQuantity: number | null }
+/** What the cell last showed: the quantity (null: no row), and for travel, always, the rate a km (null: no row, or 0 km). */
+export interface UnitEntry {
+  kind: UnitKind; multiplier: number | null; quantity: number | null; ratePerKm: number | null;
+  expectedQuantity: number | null; expectedRatePerKm?: number | null;
+}
 
 /** Set, change or clear (quantity null) one employee's overtime hours at a multiplier, or their travel km at a rate a km. */
 export async function setRunUnits(companyId: string, runId: string, employeeId: string, entry: UnitEntry, actor: ComponentChangeActor): Promise<RunInputsState> {
@@ -46,6 +50,9 @@ export async function setRunUnits(companyId: string, runId: string, employeeId: 
   if (travel && quantity !== null && (ratePerKm == null || !twoDecimals(ratePerKm) || ratePerKm <= 0 || ratePerKm > MAX_RATE_PER_KM)) {
     throw refuse(`Enter the rate a km the employee is reimbursed, above 0 and at most ${formatMoney(MAX_RATE_PER_KM)}, to the cent.`);
   }
+  // Required, never skipped: a page that does not send it would put back a rate someone else has changed.
+  const shownRate = entry.expectedRatePerKm;
+  if (travel && shownRate === undefined) throw refuse('Reload the page, then enter the travel km again.');
   await lockCompanyPayrollApprovals(runId, companyId);
   const run = await lockPayrollRunHeader(runId, companyId);
   if (!run) throw new PayrollRunInputRefusedError(404, 'Payroll run not found');
@@ -69,6 +76,11 @@ export async function setRunUnits(companyId: string, runId: string, employeeId: 
   const row = rows[0];
   if (rows.length > 1 || (row && row.on_key !== true)) throw new PayrollRunInputRefusedError(409, CONFLICTING_ROWS);
   if ((row ? hundredths(Number(row.quantity)) : null) !== (entry.expectedQuantity == null ? null : hundredths(entry.expectedQuantity))) {
+    throw new PayrollRunInputRefusedError(409, CHANGED);
+  }
+  // The km can match while someone else has changed the rate.
+  const storedRate = row ? travelRateCents(Number(row.quantity), Number(row.amount)) : null;
+  if (travel && storedRate !== (shownRate == null ? null : hundredths(shownRate))) {
     throw new PayrollRunInputRefusedError(409, CHANGED);
   }
   if (quantity === null && !row) return await stateOf(companyId, runId);
