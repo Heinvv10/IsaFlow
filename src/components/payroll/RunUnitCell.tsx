@@ -124,7 +124,7 @@ export function RunUnitCell({ id, kind, label, quantity, amount, hourlyRate, mul
   }, [why, holdKey, onHold]);
 
   const typed = draft.km !== undefined || draft.rate !== undefined;
-  const arrived = typed && !landed && basis != null && (basis.km !== stored || basis.rate !== storedRate);
+  const arrived = typed && basis != null && (basis.km !== stored || basis.rate !== storedRate);
   const sendable = km.ok && (km.value == null ? stored != null : !travel || (rate.ok && rate.value !== null));
 
   const type = (box: keyof Draft, text: string) => {
