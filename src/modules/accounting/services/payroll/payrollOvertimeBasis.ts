@@ -34,7 +34,7 @@ export const SET_RATE_FIRST = 'Set the employee\'s hourly rate, or their hours a
 /** After SEVERAL_BASICS, which names the way out: what is left to do with the hours. */
 const THEN_THE_HOURS = 'Then recalculate. If the salary starts or ends inside this pay period, split the hours over its parts on the pay run.';
 
-const one = (rate: number | null, problem: string | null = null, blocks = problem != null): OvertimeBasis =>
+const one = (rate: number | null, problem: string | null = null, blocks = problem != null): Extract<OvertimeBasis, { split: false }> =>
   ({ split: false, rate, problem, blocks });
 
 const stretchOf = (employee: PayrollEmployee, from: string, to: string, cents: number | null): OvertimeStretch => ({
