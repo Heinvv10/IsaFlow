@@ -20,6 +20,7 @@ import { sql, type DbRow } from '@/lib/neon';
 import { approveSupplierInvoice } from '@/modules/accounting/services/ap/supplierInvoiceWorkflowService';
 import { validateSystemAccounts } from '@/modules/accounting/services/gl/systemAccountResolver';
 import { invoiceVatRefusals } from '@/modules/accounting/services/capture/capturedVatEvidence';
+import { billHeaderRefusals } from '@/modules/accounting/services/ap/billHeaderAdds';
 import { supplierInvoiceLineAccountRefusals } from '@/modules/accounting/services/ap/billLineAccountGuard';
 import { mcpPostingOpts } from '../mcpActor';
 import { SUPPLIER_INVOICE_APPROVE_REFUSED, mayApproveSupplierInvoices } from '@/modules/accounting/services/ap/billApprovePermission';
@@ -204,6 +205,7 @@ export const bulkApproveSupplierInvoicesTool: McpTool = {
     const refusals = new Map([
       ...await supplierInvoiceLineAccountRefusals(ctx.companyId, candidateIds),
       ...await invoiceVatRefusals(ctx.companyId, candidateIds),
+      ...await billHeaderRefusals(ctx.companyId, candidateIds),
       // R-035 (Q6): gated by an enforced approval rule — skipped, never submitted.
       ...await agentApprovalRefusals(ctx.companyId, 'supplier_invoice', candidateIds),
     ]);

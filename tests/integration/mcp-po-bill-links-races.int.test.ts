@@ -219,7 +219,7 @@ describe('races', () => {
           ['unlink', callTool(pool, f, unlink, { po_id: po.po, bill_id: linkedBill.id, reason: 'race' })],
           ['cancel PO', inRequest(() => cancelApprovedPurchaseOrder(f.co, po.po, f.owner, 'race'))],
           ['approve', inRequest(() => approveSupplierInvoice(f.co, draft.id, f.owner))],
-          ['draft edit', callTool(pool, f, updateBill, { invoice_id: editing.id, lines: [{ description: 'edited', quantity: 1, unit_price: 40 + i, tax_rate: 0, gl_account_id: f.acc.opex }] })],
+          ['draft edit', callTool(pool, f, updateBill, { invoice_id: editing.id, lines: [{ description: 'edited', quantity: 1, unit_price: 40 + i, tax_rate: 0, gl_account_id: f.acc.opex }], change_total: true })],
           [i % 2 === 0 ? 'cancel bill' : 'cancel linked bill', inRequest(() => cancelSupplierInvoice(f.co, i % 2 === 0 ? racing.id : linkedBill.id, f.owner))],
         ];
         const settled = await Promise.allSettled(ops.map(([, p]) => p));

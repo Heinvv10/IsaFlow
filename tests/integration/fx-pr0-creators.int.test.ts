@@ -189,7 +189,7 @@ describe('the supplier invoice services (the MCP tools call these with no route 
       currencyCode: 'USD', exchangeRate: 18.333, items: line(account, 1000),
     }, owner));
     await inTx(c, async () => {
-      const plan = await lockAndPlanSupplierInvoiceDraftUpdate(c, bill.id, { items: line(account, 2000) });
+      const plan = await lockAndPlanSupplierInvoiceDraftUpdate(c, bill.id, { items: line(account, 2000), changeTotal: true });
       await applySupplierInvoiceDraftUpdate(c, plan, owner);
     });
     const { rows } = await pool.query('SELECT total_amount::text AS t, functional_total::text AS f FROM supplier_invoices WHERE id = $1', [bill.id]);

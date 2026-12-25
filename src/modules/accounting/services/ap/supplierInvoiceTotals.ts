@@ -18,6 +18,8 @@ export interface ComputedSupplierInvoiceItem extends SupplierInvoiceItemInput {
   lineTotal: number;
   taxAmount: number;
   taxRate: number;
+  /** An edit of a stored line that has no VAT class: it keeps none (keepStoredCents). */
+  unclassed?: boolean;
 }
 
 export interface SupplierInvoiceTotals {

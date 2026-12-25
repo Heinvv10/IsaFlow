@@ -21,6 +21,7 @@ import { recordBudgetRefusal } from '@/modules/accounting/services/budgets/budge
 import { BudgetExceededError } from '@/modules/accounting/services/budgets/budgetCheckTypes';
 import { mayReadBudgetFigures } from './budgetFigures';
 import { invoiceVatRefusals } from '@/modules/accounting/services/capture/capturedVatEvidence';
+import { headerMiss } from '@/modules/accounting/services/ap/billHeaderAdds';
 import { supplierBelongsToCompany } from '@/modules/accounting/services/core/contactDirectoryService';
 import { billLineAccountRefusal } from '@/modules/accounting/services/ap/billLineAccountGuard';
 import { mcpPostingOpts } from '../mcpActor';
@@ -211,6 +212,8 @@ export const approveSupplierInvoiceTool: McpTool = {
     // K-072 r30–r36: a VAT the captured document never showed, or a meals merchant's VAT, is not an agent's to post.
     const vatRefusal = (await invoiceVatRefusals(ctx.companyId, [invoiceId])).get(invoiceId);
     if (vatRefusal) return toolError(`Cannot approve invoice: ${vatRefusal}.`);
+    const miss = headerMiss(invoice.subtotal, invoice.taxAmount, invoice.totalAmount);
+    if (miss) return toolError(`Cannot approve invoice: ${miss}`);
 
     // No catch: a missing system account, a closed period or a database
     // failure must reach the registry's savepoint rather than being flattened
