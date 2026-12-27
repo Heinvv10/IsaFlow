@@ -16,6 +16,7 @@ import {
   type LoanCreateInput,
   type ListLoansFilter,
 } from '@/modules/accounting/services/loans/loanService';
+import { RateCurveNotUsableError } from '@/modules/accounting/services/loans/loanRateCurveService';
 
 async function handler(req: NextApiRequest, res: NextApiResponse) {
   const { companyId } = req as CompanyAuthedRequest;
@@ -30,8 +31,13 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
 
   if (req.method === 'POST') {
     const body = req.body as LoanCreateInput;
-    const loan = await createLoan(companyId, body);
-    return apiResponse.created(res, loan);
+    try {
+      const loan = await createLoan(companyId, body);
+      return apiResponse.created(res, loan);
+    } catch (err) {
+      if (err instanceof RateCurveNotUsableError) return apiResponse.badRequest(res, err.message);
+      throw err;
+    }
   }
 
   return apiResponse.badRequest(res, 'Method not allowed');

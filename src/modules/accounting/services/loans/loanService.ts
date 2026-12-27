@@ -3,6 +3,7 @@ import { fmtDate } from '@/lib/fmtDate';
 import type { DbRow } from '@/lib/neon';
 import { log } from '@/lib/logger';
 import { validateCreate, validateEventInput, assertSkipScheduleRepayable } from './loanValidation';
+import { assertRateCurveUsable } from './loanRateCurveService';
 
 type Row = DbRow;
 
@@ -103,6 +104,7 @@ export async function getLoanById(companyId: string, loanId: string): Promise<Lo
 
 export async function createLoan(companyId: string, input: LoanCreateInput): Promise<Loan> {
   validateCreate(input);
+  await assertRateCurveUsable(companyId, input.curveId);
   const rows = (await sql`
     INSERT INTO loans (
       company_id, curve_id, counterparty_id, gl_account_id,

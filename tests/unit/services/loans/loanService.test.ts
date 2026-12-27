@@ -22,6 +22,7 @@ import {
   addLoanEvent,
   getLoanEvents,
 } from '@/modules/accounting/services/loans/loanService';
+import { RateCurveNotUsableError } from '@/modules/accounting/services/loans/loanRateCurveService';
 import type { LoanCreateInput } from '@/modules/accounting/services/loans/loanService';
 
 const sqlMock = sql as unknown as ReturnType<typeof vi.fn>;
@@ -160,6 +161,7 @@ describe('getLoanById', () => {
 
 describe('createLoan', () => {
   it('inserts and returns new loan', async () => {
+    sqlMock.mockResolvedValueOnce([{ ok: 1 }]); // the rate curve is this company's
     sqlMock.mockResolvedValueOnce([makeLoanRow()]);
     const loan = await createLoan(COMPANY_ID, VALID_CREATE);
     expect(loan).toMatchObject({ companyId: COMPANY_ID, principal: 224_873.49 });
@@ -184,12 +186,14 @@ describe('createLoan', () => {
   });
 
   it('maps recurringSkipMonths array correctly', async () => {
+    sqlMock.mockResolvedValueOnce([{ ok: 1 }]); // the rate curve is this company's
     sqlMock.mockResolvedValueOnce([makeLoanRow()]);
     const loan = await createLoan(COMPANY_ID, VALID_CREATE);
     expect(loan.recurringSkipMonths).toEqual([12, 1]);
   });
 
   it('stores and maps origination fee + VAT type (IFRS / VAT compliance)', async () => {
+    sqlMock.mockResolvedValueOnce([{ ok: 1 }]); // the rate curve is this company's
     sqlMock.mockResolvedValueOnce([
       makeLoanRow({ origination_fee: '2500.00', origination_fee_vat_type: 'standard' }),
     ]);
@@ -203,6 +207,7 @@ describe('createLoan', () => {
   });
 
   it('defaults origination fee to 0 and VAT type to standard', async () => {
+    sqlMock.mockResolvedValueOnce([{ ok: 1 }]); // the rate curve is this company's
     sqlMock.mockResolvedValueOnce([
       makeLoanRow({ origination_fee: '0.00', origination_fee_vat_type: 'standard' }),
     ]);
@@ -215,6 +220,21 @@ describe('createLoan', () => {
     await expect(
       createLoan(COMPANY_ID, { ...VALID_CREATE, originationFee: -100 }),
     ).rejects.toThrow('originationFee');
+  });
+
+  it('refuses a rate curve that is neither this company\'s nor a system curve, before the INSERT', async () => {
+    sqlMock.mockResolvedValueOnce([]);
+    await expect(createLoan(COMPANY_ID, VALID_CREATE)).rejects.toBeInstanceOf(RateCurveNotUsableError);
+    expect(sqlMock).toHaveBeenCalledTimes(1);
+    const [text, ...bindings] = sqlMock.mock.calls[0] as [string[], ...unknown[]];
+    expect(text.join('?')).toMatch(/FROM loan_rate_curves\s+WHERE id = \?\s+AND \(company_id = \? OR \(is_system = true AND company_id IS NULL\)\)/);
+    expect(bindings).toEqual([CURVE_ID, COMPANY_ID]);
+  });
+
+  it('reads no curve when the loan names none', async () => {
+    sqlMock.mockResolvedValueOnce([makeLoanRow({ curve_id: null })]);
+    await createLoan(COMPANY_ID, { ...VALID_CREATE, curveId: undefined });
+    expect(sqlMock).toHaveBeenCalledTimes(1);
   });
 });
 
