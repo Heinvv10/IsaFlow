@@ -19,7 +19,8 @@ import { RunHoursCell } from '@/components/payroll/RunHoursCell';
 import { Select } from '@/components/ui/Select';
 import { PayrollRunLinesTable, type OnExplain, type RunLineAmounts } from '@/components/payroll/PayrollRunLinesTable';
 import { RunUnitCell } from '@/components/payroll/RunUnitCell';
-import { cellKey, hoursKey, unitsKey, type RowSave, type RunInputComponent, type RunInputs } from '@/components/payroll/useRunInputs';
+import { RunHolidayPanel } from '@/components/payroll/RunHolidayPanel';
+import { cellKey, hoursKey, unitsKey, type CellHold, type CellJudge, type RowSave, type RunInputComponent, type RunInputs } from '@/components/payroll/useRunInputs';
 import { formatCurrency } from '@/utils/formatters';
 
 interface Props {
@@ -28,11 +29,23 @@ interface Props {
   inputs: RunInputs;
   saves: Record<string, RowSave>;
   resets: Record<string, number>;
+  /** Overtime and travel cells whose save was refused over someone else's change. */
+  conflicts: Record<string, number>;
   commit: (employeeId: string, componentId: string, cents: number) => void;
   commitHours: (employeeId: string, hundredths: number | null) => void;
   commitUnits: (employeeId: string, kind: 'overtime' | 'travel', multiplier: number | null, hundredths: number | null, rateCents: number | null) => void;
+  /** A salaried employee's work on a public holiday (RunHolidayPanel). */
+  commitHoliday: (employeeId: string, date: string, hoursWorked: number | null, ordinaryDay: boolean) => void;
   refuse: (employeeId: string, componentId: string) => void;
   forgetRefused: (componentId: string) => void;
+  hold: (key: string, why: CellHold | null) => void;
+  /** The travel cells (by unitsKey) with km and no rate a km. */
+  /** Cells that show something other than what is stored, and why. */
+  holding: Record<string, CellHold>;
+  /** Where a cell says how to ask it at the moment of approving, and that something was typed in the grid. */
+  judge: (key: string, ask: CellJudge | null) => void;
+  touched: () => void;
+  resolve: (key: string) => void;
   onPayslip?: (line: RunLineAmounts) => void;
   /** "How was this calculated?" on each statutory cell (EX-core). */
   onExplain?: OnExplain;
@@ -63,6 +76,27 @@ function rowSave(saves: Record<string, RowSave>, employeeId: string): RowSave | 
     ?? mine.reduce<RowSave | undefined>((latest, s) => ((s.savedAt ?? 0) >= (latest?.savedAt ?? 0) ? s : latest), undefined);
 }
 
+const HELD_ON_ROW: Record<Exclude<CellHold, 'typing'>, string> = {
+  refused: 'Not saved: a figure could not be read',
+  rate: 'Travel km not saved: enter the rate a km',
+  km: 'Travel rate not saved: enter the km, or clear the rate',
+  unsent: 'Not saved: press Enter in the box',
+};
+
+/**
+ * A cell showing what is not stored means the row is not saved, whatever else was: a failed save says so first, and another
+ * cell's reason is said under it; while a figure is being typed the row says nothing.
+ */
+function rowStatus(employeeId: string, saves: Record<string, RowSave>, holding: Record<string, CellHold>): RowSave[] {
+  const last = rowSave(saves, employeeId);
+  const mine = Object.entries(holding).filter(([key]) => key.startsWith(`${employeeId}:`));
+  const said = (why: CellHold | undefined): RowSave[] => (why && why !== 'typing' ? [{ state: 'error', message: HELD_ON_ROW[why] }] : []);
+  if (last?.state === 'error') return [last, ...said(mine.find(([key, why]) => why !== 'typing' && saves[key]?.state !== 'error')?.[1])];
+  const held = said(mine.find(([, why]) => why !== 'typing')?.[1]);
+  if (held.length > 0) return held;
+  return last && (mine.length === 0 || last.state === 'saving') ? [last] : [];
+}
+
 const defaultEarning = (earnings: RunInputComponent[]) =>
   earnings.find((c) => c.sarsSourceCode === '3607') ?? earnings.find((c) => c.sarsSourceCode === '3606');
 
@@ -82,7 +116,7 @@ function ComponentPicker({ column, options, value, onChange }: {
 const hasOvertimeOrCommission = (earnings: RunInputComponent[]) =>
   earnings.some((c) => c.sarsSourceCode === '3606' || c.sarsSourceCode === '3607');
 
-export function PayRunReviewGrid({ runId, lines, inputs, saves, resets, commit, commitHours, commitUnits, refuse, forgetRefused, onPayslip, onExplain }: Props) {
+export function PayRunReviewGrid({ runId, lines, inputs, saves, resets, conflicts, commit, commitHours, commitUnits, commitHoliday, refuse, forgetRefused, hold, holding, judge, resolve, touched, onPayslip, onExplain }: Props) {
   const earnings = inputs.components.filter((c) => c.componentType === 'earning');
   const deductions = inputs.components.filter((c) => c.componentType === 'deduction');
   const [pickedEarning, setEarningId] = useState('');
@@ -138,11 +172,16 @@ export function PayRunReviewGrid({ runId, lines, inputs, saves, resets, commit, 
     return (
       <RunHoursCell id={`run-${runId}-hours-${row}`} employeeId={l.employeeId} employeeName={l.employeeName} unit={e.unit} rate={e.rate}
         quantity={captured?.quantity ?? null} amount={captured?.amount ?? null} replaces={replaces} resetKey={resets[hoursKey(l.employeeId)] ?? 0}
-        onCommit={(h) => commitHours(l.employeeId, h)} onRefuse={() => refuse(l.employeeId, 'hours')} />
+        onCommit={(h) => commitHours(l.employeeId, h)} holdKey={hoursKey(l.employeeId)} onHold={hold} />
     );
   };
 
   const runUnits = inputs.units;
+  // Everyone not paid by the hour or day is on a fixed salary, whose 2x is Sunday work only where holiday work has its own
+  // entry: on monthly runs.
+  const salaried = new Set(inputs.employeeIds.filter((id) => !byUnit.some((e) => e.employeeId === id)));
+  const doubleTime = salaried.size === 0 || inputs.holiday?.offered === false ? '2x: Sunday or public holiday (s16, s18)'
+    : salaried.size === inputs.employeeIds.length ? '2x: Sunday (s16)' : '2x: Sunday (salaried); Sunday or public holiday (hourly, daily)';
   const unitCell = (kind: 'overtime' | 'travel') => function UnitCell(l: RunLineAmounts, row: number) {
     const m = kind === 'overtime' ? multiplier : null;
     if (!inputs.employeeIds.includes(l.employeeId)) return <span className="text-[var(--ff-text-tertiary)]">—</span>;
@@ -163,10 +202,11 @@ export function PayRunReviewGrid({ runId, lines, inputs, saves, resets, commit, 
     const label = kind === 'overtime' ? `Overtime hours at ${multiplier}x, ${l.employeeName}` : `Travel km, ${l.employeeName}`;
     return (
       <RunUnitCell key={`${kind}${m ?? ''}`} id={`run-${runId}-${kind}-${row}`} kind={kind} label={label} quantity={held?.quantity ?? null} amount={held?.amount ?? null}
-        hourlyRate={hourlyRate} multiplier={multiplier}
-        resetKey={resets[unitsKey(l.employeeId, kind, m)] ?? 0}
+        hourlyRate={hourlyRate} multiplier={multiplier} note={multiplier === 2 && salaried.has(l.employeeId) ? 'Sunday only' : undefined}
+        resetKey={resets[unitsKey(l.employeeId, kind, m)] ?? 0} conflict={conflicts[unitsKey(l.employeeId, kind, m)] ?? 0} saving={saves[unitsKey(l.employeeId, kind, m)]?.state === 'saving'}
         kmThisTaxYear={kind === 'travel' ? runUnits.kmToDate.find((k) => k.employeeId === l.employeeId)?.km ?? null : null}
-        onCommit={(h, rate) => commitUnits(l.employeeId, kind, m, h, rate)} onRefuse={() => refuse(l.employeeId, `${kind}${m ?? ''}`)} />
+        onCommit={(h, rate) => commitUnits(l.employeeId, kind, m, h, rate)} holdKey={unitsKey(l.employeeId, kind, m)} onHold={hold} onJudge={judge} onSettled={resolve}
+        rowIn={(i) => i.units.rows.find((r) => r.employeeId === l.employeeId && r.kind === kind && r.multiplier === m)} />
     );
   };
   const unitColumns = [
@@ -175,12 +215,13 @@ export function PayRunReviewGrid({ runId, lines, inputs, saves, resets, commit, 
   ];
 
   const save = (l: RunLineAmounts) => {
-    const s = rowSave(saves, l.employeeId);
-    return s ? <AutosaveStatus state={s.state} savedAt={s.savedAt} errorMessage={s.message} className="flex max-w-44" /> : null;
+    // A cell showing what is not stored means the row is not saved, whatever else was; a save that failed says so first.
+    const said = rowStatus(l.employeeId, saves, holding);
+    return said.length === 0 ? null : <>{said.map((s, i) => <AutosaveStatus key={i} state={s.state} savedAt={s.savedAt} errorMessage={s.message} className="flex max-w-44" />)}</>;
   };
 
   return (
-    <>
+    <div className="contents" onChangeCapture={touched}>
       <div className="px-4 py-3 border-b border-[var(--ff-border-primary)] flex flex-wrap items-end gap-x-6 gap-y-2">
         {earnings.length > 0 ? <ComponentPicker column="earning" options={earnings} value={earningId} onChange={setEarningId} /> : (
           <p className="text-xs text-[var(--ff-text-secondary)]">No earning can be edited on a pay run. SARS-coded earnings are captured on the employee page.</p>
@@ -190,7 +231,7 @@ export function PayRunReviewGrid({ runId, lines, inputs, saves, resets, commit, 
           <div className="w-64">
             <Select label="Overtime rate" labelClassName="mb-1 text-xs font-normal text-[var(--ff-text-secondary)]" value={String(multiplier)}
               onChange={(v) => { if (v) setMultiplier(Number(v)); }}
-              options={[{ value: '1.5', label: '1.5x: overtime (BCEA s10)' }, { value: '2', label: '2x: Sunday or public holiday (s16, s18)' }]} />
+              options={[{ value: '1.5', label: '1.5x: overtime (BCEA s10)' }, { value: '2', label: doubleTime }]} />
           </div>
         )}
         {byUnit.some((e) => !e.componentId) && (
@@ -206,6 +247,9 @@ export function PayRunReviewGrid({ runId, lines, inputs, saves, resets, commit, 
           </p>
         )}
       </div>
+      {(inputs.holiday?.employees.length > 0 || inputs.holiday?.rows.length > 0) && (
+        <RunHolidayPanel holiday={inputs.holiday} names={new Map(lines.map((l) => [l.employeeId, l.employeeName]))} saves={saves} resets={resets} onCommit={commitHoliday} />
+      )}
       <div className="overflow-x-auto" role="region" aria-label="Pay run lines, scrolls sideways" tabIndex={0}>
         <PayrollRunLinesTable lines={lines} edit={{
           hours: byUnit.some((e) => e.componentId) || inputs.hours.duplicates.length > 0 ? { head: hoursHead, cell: hoursCell } : undefined,
@@ -215,6 +259,6 @@ export function PayRunReviewGrid({ runId, lines, inputs, saves, resets, commit, 
           statusCell: save,
         }} onPayslip={onPayslip} onExplain={onExplain} />
       </div>
-    </>
+    </div>
   );
 }

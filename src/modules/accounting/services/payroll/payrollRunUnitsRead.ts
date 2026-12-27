@@ -50,7 +50,7 @@ export async function unitRows(db: TxSql, companyId: string, period: RunPeriod, 
       FROM payroll_employee_components pec
       JOIN payroll_employees e ON e.id = pec.employee_id AND e.company_id = ${companyId}::uuid
      WHERE pec.employee_id = ANY(${employeeIds}::uuid[]) AND pec.superseded_at IS NULL
-       AND (pec.rate_multiplier IS NOT NULL OR pec.quantity_unit = 'km')
+       AND (pec.rate_multiplier IS NOT NULL OR pec.quantity_unit = 'km') AND pec.holiday_date IS NULL
        AND pec.effective_from <= ${to}::date AND (pec.effective_to IS NULL OR pec.effective_to >= ${from}::date)
      ORDER BY pec.employee_id, pec.quantity_unit, pec.rate_multiplier, pec.id
   `) as DbRow[];
