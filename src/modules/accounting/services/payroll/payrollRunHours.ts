@@ -8,6 +8,7 @@
  */
 import { normaliseSarsCode } from './payeAnnualPayment';
 import { isRunInputUnitRow } from './payrollRunInputUnits';
+import { hoursAmountCents } from './payrollTravelRate';
 import type { EmployeeComponent, PayrollEmployee, QuantityUnit, ValidationResult } from './payrollTypes';
 
 /** The units a pay basis is paid in (km is RI's travel, never a pay basis). */
@@ -26,9 +27,7 @@ export function rateOf(employee: Pick<PayrollEmployee, 'payBasis' | 'hourlyRate'
   return rate == null ? null : Number(rate);
 }
 
-/** quantity x rate in cents: both taken to hundredths first, so the product is exact (no 0.1 x 3 float noise). */
-export const hoursAmountCents = (quantity: number, unitPrice: number): number =>
-  Math.round((Math.round(quantity * 100) * Math.round(unitPrice * 100)) / 100);
+export { hoursAmountCents };
 
 const withQuantity = (c: EmployeeComponent) => c.quantity != null && c.quantityUnit != null;
 
