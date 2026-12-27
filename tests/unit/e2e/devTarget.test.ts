@@ -251,6 +251,13 @@ describe('the server\'s database', () => {
     expect(asked).toHaveLength(2);
   });
 
+  it.each([404, 500, 503])('refuses a yes that comes with HTTP %i, and does not remember it', async (status) => {
+    const fetched = vi.fn(async () => Response.json({ testDatabase: true }, { status }));
+    vi.stubGlobal('fetch', fetched);
+    for (let i = 0; i < 2; i++) await expect(assertDevServer('http://localhost:3614')).rejects.toThrow(`successfully (HTTP ${status})`);
+    expect(fetched).toHaveBeenCalledTimes(2);
+  });
+
   it('refuses a server that cannot be reached or answers no JSON', async () => {
     vi.stubGlobal('fetch', async () => { throw new Error('ECONNREFUSED'); });
     await expect(assertDevServer('http://localhost:3613')).rejects.toThrow(/did not answer .*ECONNREFUSED/);

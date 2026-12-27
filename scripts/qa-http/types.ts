@@ -15,7 +15,8 @@ export class HttpFindings {
   private items: Finding[] = [];
 
   record(f: Finding): void {
-    this.items.push(f);
+    // Status and body only: callers pass the whole HttpResponse, and its setCookies would put the session in the report.
+    this.items.push({ ...f, response: { status: f.response.status, body: f.response.body } });
     const icon = f.verdict === 'PASS' ? 'OK ' : f.verdict === 'FAIL' ? 'FAIL' : f.verdict === 'BLOCKED' ? 'BLK' : 'i  ';
     console.log(`  [${icon}] ${f.step}  HTTP ${f.response.status} — ${f.actual}`);
   }

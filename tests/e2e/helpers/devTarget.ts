@@ -81,6 +81,21 @@ export function assertDevOrCiBaseUrl(raw: string | undefined, what = 'base URL')
   return raw;
 }
 
+/**
+ * For a script that appends its own `/api/...` paths. The text itself must be `http://host:port`, plus at most one "/".
+ * Anything else is refused, not dropped: URL turns "/app/..", a tab or a backslash into a clean origin, and the script's
+ * writes would then go to a different application than the one named.
+ * @returns the origin, without a trailing slash.
+ */
+export function assertDevOrCiOrigin(raw: string | undefined, what = 'base URL'): string {
+  const checked = assertDevOrCiBaseUrl(raw, what);
+  const { origin } = new URL(checked);
+  if (checked !== origin && checked !== `${origin}/`) {
+    throw new DevTargetError(what, `must name the server only, written exactly as ${origin}`);
+  }
+  return origin;
+}
+
 /** @returns `raw` when it is dev's isaflow_dev, or (GITHUB_ACTIONS=true) a loopback isaflow_golden. */
 export function assertDevOrCiDatabaseUrl(raw: string | undefined, env: Env, what = 'DATABASE_URL'): string {
   // The message never echoes the url: it carries a password.
@@ -181,12 +196,19 @@ export async function assertDevServer(baseUrl: string): Promise<void> {
   const url = new URL(TEST_DATABASE_PATH, assertDevOrCiBaseUrl(baseUrl)).href;
   if (confirmed.has(url)) return;
   const refuse = (why: string): never => { throw new DevTargetError(`the server at ${new URL(url).origin}`, why); };
-  let answer: { testDatabase?: unknown } | null;
+  let res: Response;
   try {
-    const res = await fetch(url, { redirect: 'error', signal: AbortSignal.timeout(ANSWER_MS) });
-    answer = (await res.json()) as { testDatabase?: unknown } | null;
+    res = await fetch(url, { redirect: 'error', signal: AbortSignal.timeout(ANSWER_MS) });
   } catch (e) {
     return refuse(`did not answer ${TEST_DATABASE_PATH} (${e instanceof Error ? e.message : String(e)})`);
+  }
+  if (!res.ok) return refuse(`did not answer ${TEST_DATABASE_PATH} successfully (HTTP ${res.status})`);
+  let answer: { testDatabase?: unknown } | null;
+  try {
+    answer = (await res.json()) as { testDatabase?: unknown } | null;
+  } catch {
+    // The parser's message is not reported: it quotes the body, which may be another application's.
+    return refuse(`did not answer ${TEST_DATABASE_PATH} with readable JSON`);
   }
   if (answer?.testDatabase !== true) return refuse(`does not report a dev or CI database at ${TEST_DATABASE_PATH}`);
   confirmed.add(url);
