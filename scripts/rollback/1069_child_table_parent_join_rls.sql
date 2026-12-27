@@ -2,8 +2,13 @@
 --
 -- Drops 1069's policies on exactly its 28 tables, disables and un-forces row security on all of them, then drops its one
 -- function and the indexes it built. app_user can again read and write every company's rows in these tables. That is
--- their state before 1069: the migration refuses a table that had row security or a policy. A policy something else added
--- after 1069 is not dropped, but is no longer enforced; check pg_policies for these tables before running this.
+-- their state before 1069: the migration refuses a table that had row security or a policy.
+--
+-- REFUSES, before changing anything, if any of the 28 tables has a policy that is not 1069's own: disabling row security
+-- would leave it in the catalog but stop enforcing it. 1069's own are tenant_isolation_via_parent_select, _insert,
+-- _update and _delete, the first draft's tenant_isolation_via_parent, the app_service_select, _insert, _update and
+-- _delete mirrors, and system_curve_points_read on loan_rate_points, each permissive, for its own command and role.
+-- The error names each table and policy: decide what protects the table without 1069, remove the policy, run again.
 -- No data is touched, and no application code depends on the policies, so no code rollback is needed.
 --
 -- Run as postgres, in one transaction:
@@ -13,15 +18,10 @@
 
 SET LOCAL lock_timeout = '5s';
 
--- 1069 creates this one on loan_rate_points only.
-DROP POLICY IF EXISTS system_curve_points_read ON public.loan_rate_points;
-
+-- Refuse first (see REFUSES above), then drop. The exception aborts the transaction, or stops psql under ON_ERROR_STOP.
 DO $$
 DECLARE
-  t text;
-  p text;
-BEGIN
-  FOREACH t IN ARRAY ARRAY[
+  tables text[] := ARRAY[
     'account_reporting_group_members', 'analytics_events', 'analytics_sessions', 'asset_depreciation_schedule',
     'asset_disposals', 'bank_feed_sync_log', 'customer_invoice_items', 'customer_payment_allocations',
     'customer_quote_lines', 'customer_sales_order_items', 'delivery_note_lines', 'document_links',
@@ -29,7 +29,39 @@ BEGIN
     'payroll_employee_components', 'payroll_loan_payments', 'payroll_loan_schedule', 'po_items', 'project_expenses',
     'project_tasks', 'supplier_invoice_items', 'supplier_payment_allocations', 'supplier_purchase_order_items',
     'supplier_statement_lines', 'webhook_deliveries'
-  ] LOOP
+  ];
+  t text;
+  p text;
+  v text;
+BEGIN
+  SELECT string_agg(format('%s on %s', pol.polname, c.relname), ', ' ORDER BY c.relname, pol.polname) INTO v
+    FROM pg_catalog.pg_policy pol
+    JOIN pg_catalog.pg_class c ON c.oid = pol.polrelid
+   WHERE c.relnamespace = 'public'::regnamespace AND c.relname = ANY (tables)
+     AND NOT EXISTS (
+       SELECT 1 FROM (VALUES
+         ('tenant_isolation_via_parent',        '*', 'app_user'),
+         ('tenant_isolation_via_parent_select', 'r', 'app_user'),
+         ('tenant_isolation_via_parent_insert', 'a', 'app_user'),
+         ('tenant_isolation_via_parent_update', 'w', 'app_user'),
+         ('tenant_isolation_via_parent_delete', 'd', 'app_user'),
+         ('app_service_select',                 'r', 'app_service'),
+         ('app_service_insert',                 'a', 'app_service'),
+         ('app_service_update',                 'w', 'app_service'),
+         ('app_service_delete',                 'd', 'app_service'),
+         ('system_curve_points_read',           'r', 'app_user')
+       ) AS own(name, cmd, role_name)
+        WHERE pol.polname = own.name AND pol.polcmd = own.cmd::"char" AND pol.polpermissive
+          AND pol.polroles = ARRAY[own.role_name::regrole::oid]
+          AND (own.name <> 'system_curve_points_read' OR c.relname = 'loan_rate_points'));
+  IF v IS NOT NULL THEN
+    RAISE EXCEPTION '1069 rollback: policies 1069 did not create: %', v;
+  END IF;
+
+  -- 1069 creates this one on loan_rate_points only.
+  DROP POLICY IF EXISTS system_curve_points_read ON public.loan_rate_points;
+
+  FOREACH t IN ARRAY tables LOOP
     FOREACH p IN ARRAY ARRAY[
       'tenant_isolation_via_parent_select', 'tenant_isolation_via_parent_insert', 'tenant_isolation_via_parent_update',
       'tenant_isolation_via_parent_delete',

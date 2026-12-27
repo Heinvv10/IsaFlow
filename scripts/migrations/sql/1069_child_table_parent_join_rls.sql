@@ -59,7 +59,7 @@
 --   same id. No application code reads or writes the table.
 --
 -- Who is affected: only sessions in role app_user. The service pool (app_service) does NOT bypass RLS, so its USING (true)
--- mirrors are created by app_service_sync_policies() in this same transaction. postgres, migration_admin and
+-- mirrors are synced on these 28 tables, and no other, in this same transaction. postgres, migration_admin and
 -- platform_admin bypass RLS.
 --
 -- STARTING STATE. A child table must have no row security (neither ENABLE nor FORCE) and no policy for any role, or
@@ -265,7 +265,32 @@ CREATE POLICY system_curve_points_read ON public.loan_rate_points
 
 -- ── the service pool's mirrors, in this transaction ──────────────────────────
 
-SELECT public.app_service_sync_policies();
+-- What app_service_sync_policies() (915) does, restricted to the 28 tables: it would also create or drop mirrors on any
+-- other table that had drifted, which this file's rollback could not put back. app_service_policy_drift() compares what
+-- is there with app_service_wanted_policies(): a missing mirror replaces any same-named policy, an extra one is dropped.
+
+DO $$
+DECLARE
+  r record;
+BEGIN
+  FOR r IN SELECT * FROM public.app_service_policy_drift() WHERE why IN ('missing', 'extra') AND tbl = ANY (ARRAY[
+    'public.account_reporting_group_members', 'public.analytics_events', 'public.analytics_sessions',
+    'public.asset_depreciation_schedule', 'public.asset_disposals', 'public.bank_feed_sync_log',
+    'public.customer_invoice_items', 'public.customer_payment_allocations', 'public.customer_quote_lines',
+    'public.customer_sales_order_items', 'public.delivery_note_lines', 'public.document_links',
+    'public.gl_account_balances', 'public.loan_rate_points', 'public.loan_schedule_rows',
+    'public.pay_package_components', 'public.payment_allocations', 'public.payroll_employee_components',
+    'public.payroll_loan_payments', 'public.payroll_loan_schedule', 'public.po_items', 'public.project_expenses',
+    'public.project_tasks', 'public.supplier_invoice_items', 'public.supplier_payment_allocations',
+    'public.supplier_purchase_order_items', 'public.supplier_statement_lines', 'public.webhook_deliveries'
+  ]::regclass[]) LOOP
+    EXECUTE format('DROP POLICY IF EXISTS %I ON %s', 'app_service_' || r.what, r.tbl);
+    CONTINUE WHEN r.why = 'extra';
+    EXECUTE format('CREATE POLICY %I ON %s FOR %s TO app_service %s', 'app_service_' || r.what, r.tbl, r.what,
+      CASE r.what WHEN 'insert' THEN 'WITH CHECK (true)' WHEN 'update' THEN 'USING (true) WITH CHECK (true)'
+                  ELSE 'USING (true)' END);
+  END LOOP;
+END $$;
 
 -- ── the halt ─────────────────────────────────────────────────────────────────
 -- A policy is only as strong as its parent's row security, and a stray permissive policy beside it would OR it away.

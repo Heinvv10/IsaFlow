@@ -1,5 +1,5 @@
 /**
- * Migration 1069's halts. A child table in a state 1069 did not create is refused before it is touched: a policy counts as
+ * Migration 1069's halts, what it leaves alone, and its rollback's refusal. A child table in a state 1069 did not create is refused before it is touched: a policy counts as
  * 1069's own by name, command, permissiveness and role, and nothing else may sit beside it. The final check
  * allows system_curve_points_read on loan_rate_points for SELECT and nowhere else, and requires that each parent keeps a
  * conditional app_user SELECT policy.
@@ -32,6 +32,12 @@ afterEach(async () => {
   c.release();
 });
 
+/** Row security flags and every policy. */
+const state = async () => ({
+  flags: (await c.query(`SELECT relname, relrowsecurity, relforcerowsecurity FROM pg_class
+    WHERE relnamespace = 'public'::regnamespace AND relkind = 'r' ORDER BY 1`)).rows,
+  policies: (await c.query('SELECT * FROM pg_policies ORDER BY schemaname, tablename, policyname')).rows,
+});
 const stray = (table: string, command: string, role = 'app_user') =>
   c.query(`CREATE POLICY system_curve_points_read ON public.${table} FOR ${command} TO ${role} USING (true)`);
 const command = async () => (await c.query(`SELECT cmd FROM pg_policies
@@ -109,11 +115,6 @@ describe('1069: a child table in a state it did not create', () => {
   const refused = '1069: customer_invoice_items already has row security or a policy that 1069 did not create';
   const otherRole = `CREATE ROLE zz_1069_reader NOLOGIN;
     CREATE POLICY zz_earlier ON ${T} FOR SELECT TO zz_1069_reader USING (true)`;
-  const state = async () => ({
-    flags: (await c.query(`SELECT relname, relrowsecurity, relforcerowsecurity FROM pg_class
-      WHERE relnamespace = 'public'::regnamespace AND relkind = 'r' ORDER BY 1`)).rows,
-    policies: (await c.query('SELECT * FROM pg_policies ORDER BY schemaname, tablename, policyname')).rows,
-  });
   const expectRefusal = async () => {
     const before = await state();
     await c.query('SAVEPOINT s');
@@ -182,5 +183,62 @@ describe('1069: a child table in a state it did not create', () => {
       WHERE tablename = 'customer_invoice_items' AND policyname LIKE 'tenant\\_%' ORDER BY 1`);
     expect(r.rows.map((x) => x.policyname)).toEqual(['delete', 'insert', 'select', 'update']
       .map((cmd) => `tenant_isolation_via_parent_${cmd}`));
+  });
+});
+
+describe('1069: the service mirrors', () => {
+  /** The 28 tables, as the rollback lists them. */
+  const tables = [...new Set([...ROLLBACK.matchAll(/'([a-z_]+)'/g)].map((m) => m[1]!))];
+  const policies = async (names: string[], inside: boolean) => (await c.query(`SELECT * FROM pg_policies
+    WHERE (schemaname = 'public' AND tablename = ANY($1)) = $2 ORDER BY schemaname, tablename, policyname`,
+  [names, inside])).rows;
+  const drift = async () => (await c.query(`SELECT why, tbl::text, what FROM public.app_service_policy_drift()
+    ORDER BY 1, 2, 3`)).rows;
+
+  it('are synced on the 28 tables only: drift on another table stays as it was', async () => {
+    const children = (await c.query(`SELECT DISTINCT tablename FROM pg_policies WHERE schemaname = 'public'
+      AND policyname = 'tenant_isolation_via_parent_select' AND tablename = ANY($1)`, [tables])).rows
+      .map((r) => r.tablename as string);
+    expect(children).toHaveLength(28);
+    const migrated = await policies(children, true);
+    await c.query(ROLLBACK);
+    // One mirror missing on a real table, and one the global sync would drop as extra.
+    await c.query(`DROP POLICY app_service_select ON public.purchase_orders;
+      CREATE TABLE public.zz_1069_unrelated (id int);
+      CREATE POLICY app_service_delete ON public.zz_1069_unrelated FOR DELETE TO app_service USING (true)`);
+    const planted = [{ why: 'extra', tbl: 'zz_1069_unrelated', what: 'delete' },
+      { why: 'missing', tbl: 'purchase_orders', what: 'select' }];
+    expect(await drift()).toEqual(planted);
+    const others = await policies(children, false);
+    await c.query(MIGRATION);
+    expect(await policies(children, false)).toEqual(others);
+    expect(await policies(children, true)).toEqual(migrated);
+    expect(await drift()).toEqual(planted);
+  });
+
+  it('on a child table: a same-named one of another shape is replaced, an extra one is dropped', async () => {
+    await c.query(`ALTER POLICY app_service_select ON public.po_items USING (false);
+      REVOKE DELETE ON public.po_items FROM app_user`);
+    await c.query(MIGRATION);
+    const r = await c.query(`SELECT policyname, qual FROM pg_policies
+      WHERE tablename = 'po_items' AND policyname IN ('app_service_select', 'app_service_delete')`);
+    expect(r.rows).toEqual([{ policyname: 'app_service_select', qual: 'true' }]);
+  });
+});
+
+describe('1069: the rollback beside a policy 1069 did not create', () => {
+  it.each([
+    ['a later policy', 'zz_later', 'customer_invoice_items', 'FOR SELECT TO app_user'],
+    ['a restrictive one', 'zz_restrict', 'webhook_deliveries', 'AS RESTRICTIVE FOR SELECT TO app_user'],
+    ['the system curve name on another child', 'system_curve_points_read', 'po_items', 'FOR SELECT TO app_user'],
+    ['a mirror name for another role', 'app_service_select', 'document_links', 'FOR SELECT TO zz_1069_reader'],
+  ])('%s: aborts, leaving row security, FORCE and every policy', async (_name, policy, table, shape) => {
+    await c.query(`CREATE ROLE zz_1069_reader NOLOGIN; DROP POLICY IF EXISTS ${policy} ON public.${table};
+      CREATE POLICY ${policy} ON public.${table} ${shape} USING (true)`);
+    const before = await state();
+    await c.query('SAVEPOINT s');
+    await expect(c.query(ROLLBACK)).rejects.toThrow(`1069 rollback: policies 1069 did not create: ${policy} on ${table}`);
+    await c.query('ROLLBACK TO SAVEPOINT s');
+    expect(await state()).toEqual(before);
   });
 });
