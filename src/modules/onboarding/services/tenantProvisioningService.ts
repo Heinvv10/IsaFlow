@@ -20,6 +20,7 @@ import { log } from '@/lib/logger';
 import { enableMcpConnectorDefault } from '@/lib/mcp/connectorDefault';
 import { generateFiscalYearForDate } from '@/modules/accounting/services/gl/fiscalYearGenerator';
 import { trialEndsAt } from './trialPeriod';
+import { insertCompanyMembership } from '@/lib/companyMembershipInsert';
 
 /** R1 000 000 in cents. Below this, a declared turnover qualifies for PAYG. */
 export const TURNOVER_THRESHOLD_CENTS = 100_000_000;
@@ -144,11 +145,13 @@ export async function provisionTenant(
     subscriptionId = sub.rows[0]!.id;
   }
 
-  await client.query(
+  // Through the one membership writer (companyMembershipInsert.ts). The company was created just above in this
+  // transaction, so no other transaction can be inserting this membership: the retry there never runs here.
+  await insertCompanyMembership(client, () => client.query(
     `INSERT INTO company_users (company_id, user_id, role, is_default)
      VALUES ($1::uuid, $2, 'owner', true)`,
     [companyId, input.ownerUserId],
-  );
+  ));
 
   // The MCP connector is on by default for a new company (migration 1058), in this transaction, before an
   // accountant sign-up's bureau setup runs (its SAVEPOINT cannot roll this back).

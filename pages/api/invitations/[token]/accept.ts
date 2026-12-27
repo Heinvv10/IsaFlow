@@ -14,6 +14,7 @@ import {
   accountHasVerifiedFactor, invitationAccountRole, isEstablishedAccount, MIN_NEW_PASSWORD_LENGTH, resolveInvitationAccount,
 } from '@/lib/auth/inviteAccount';
 import { EMAIL_IN_USE_MESSAGE, upsertInviteeProfile } from '@/lib/auth/inviteeProfile';
+import { insertCompanyMembership } from '@/lib/companyMembershipInsert';
 
 /**
  * `firstName` / `lastName` arrive in an anonymous request body. Neither type
@@ -202,7 +203,8 @@ const handler: NextApiHandler = async (req, res) => {
     // 4. Attach the membership + profile row.
     opened = true; // before BEGIN (R-176): a BEGIN that reached the server but failed here is rolled back too
     await client.query('BEGIN');
-    await client.query(
+    // A competing insert of the same membership at the same instant is retried, not a 500 (companyMembershipInsert.ts).
+    await insertCompanyMembership(client, () => client.query(
       // DO UPDATE, not DO NOTHING: POST /api/invitations rewrites `role` on the
       // invitation row when the same address is re-invited, so an existing
       // member kept their old role while the invitation claimed the new one.
@@ -214,7 +216,7 @@ const handler: NextApiHandler = async (req, res) => {
        ON CONFLICT (company_id, user_id) DO UPDATE SET role = EXCLUDED.role
          WHERE public.company_member_role_is_owner(company_users.role) IS NOT TRUE`,
       [inv.company_id, tok.user.id, inv.role]
-    );
+    ));
     // The profile row, after the membership (lock order); inviteeProfile.ts.
     const profile = await upsertInviteeProfile(client, { userId: tok.user.id, email: inv.email, firstName, lastName });
     if (profile === 'email_in_use') {
