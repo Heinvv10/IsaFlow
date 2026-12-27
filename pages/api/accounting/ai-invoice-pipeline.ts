@@ -150,7 +150,7 @@ async function handler(req: CompanyAuthedRequest, res: NextApiResponse) {
     invoiceInput.invoiceDate,
     supplierVatNumber,
   );
-  if (dupHit) {
+  if (dupHit && !dupHit.cancelledWarning) {
     await sql`
       UPDATE captured_documents
       SET status = 'matched', matched_invoice_id = ${dupHit.supplierInvoiceId}::uuid
@@ -173,7 +173,7 @@ async function handler(req: CompanyAuthedRequest, res: NextApiResponse) {
 
   const fingerprint = computeFingerprint(supplierVatNumber, invoiceInput.invoiceNumber, invoiceInput.totalAmount);
   // R-035 (B2): under an enforced approval rule an auto-approval becomes a draft plus a request.
-  const approval = await unattendedBillStatus(companyId, approvalRoute === 'auto_approve', invoiceInput.totalAmount);
+  const approval = await unattendedBillStatus(companyId, !dupHit && approvalRoute === 'auto_approve', invoiceInput.totalAmount); // a dupHit left is a cancelled one (1074)
   // R-160: R-131's lines or a refusal, before the claim so a 4xx commits nothing. No capture event account: this
   // route reads no event, and an event gets one only when posted as an expense, which claims the document first.
   const codingRule = await getRule(companyId, supplierMatch.supplierId);
@@ -290,8 +290,8 @@ async function handler(req: CompanyAuthedRequest, res: NextApiResponse) {
     invoice: { id: invoice.id, invoiceNumber: invoice.invoice_number, status: provisionalAttach.settlementRefused ? 'draft' : invoice.status },
     supplierMatch: { name: supplierMatch.supplierName, confidence: supplierMatch.confidence },
     pipelineConfidence,
-    approvalRoute: provisionalAttach.settlementRefused ? 'manual_review' : approvalRoute,
-    warnings: approveWithheld ? [...validation.warnings, APPROVE_WITHHELD_WARNING] : validation.warnings,
+    approvalRoute: provisionalAttach.settlementRefused || dupHit ? 'manual_review' : approvalRoute,
+    warnings: [...validation.warnings, ...(approveWithheld ? [APPROVE_WITHHELD_WARNING] : []), ...(dupHit?.cancelledWarning ? [dupHit.cancelledWarning] : [])],
     threeWayMatch,
     provisionalAttach, approvalRequired: approval.gated, approvalRequest,
   });

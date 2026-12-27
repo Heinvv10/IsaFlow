@@ -141,6 +141,12 @@ export async function restoreRow(
           throw new SoftDeleteRefusalError('This bill names a goods received note that is cancelled, or that is not one of this company\'s, so it '
             + 'cannot be restored; enter the bill again as a new one (naming a live note, or none)');
         }
+        // The number index (987, 1074): a bill entered since this one was deleted holds the number.
+        const e = err as { code?: string; constraint?: string };
+        if (e?.code === '23505' && e.constraint === 'uq_supplier_invoices_supplier_number') {
+          throw new SoftDeleteRefusalError('This supplier has another bill with this invoice number, so the deleted one cannot be restored; '
+            + 'cancel or renumber that bill first, or leave this one deleted');
+        }
         throw err;
       }
       break;

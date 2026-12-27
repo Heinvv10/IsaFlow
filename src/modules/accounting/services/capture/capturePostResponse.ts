@@ -24,12 +24,16 @@ export interface CapturePostBodyInput {
 }
 
 export function capturePostBody(i: CapturePostBodyInput): Record<string, unknown> {
+  // Migration 1074: the scan matched a cancelled bill. The draft is saved; the reader is told why it is one.
+  const cancelledMatch = i.decision.outcome === 'route_review' ? i.decision.cancelledWarning : undefined;
+  const warnings = [...i.warnings, ...(i.approveWithheld ? [APPROVE_WITHHELD_WARNING] : []), ...(cancelledMatch ? [cancelledMatch] : [])];
   const common = {
     invoice: { id: i.invoice.id, invoiceNumber: i.invoice.invoice_number, status: i.status },
     supplierMatch: { name: i.supplierMatch.supplierName, confidence: i.supplierMatch.confidence },
     pipelineConfidence: i.pipelineConfidence,
     approvalRoute: i.approvalRoute,
-    warnings: i.approveWithheld ? [...i.warnings, APPROVE_WITHHELD_WARNING] : i.warnings,
+    warnings,
+    ...(cancelledMatch ? { cancelledMatch } : {}),
   };
   const tail = {
     threeWayMatch: i.followUps.threeWayMatch,

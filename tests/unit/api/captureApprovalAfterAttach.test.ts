@@ -38,6 +38,9 @@ vi.mock('@/modules/accounting/services/core/aiInvoicePipelineService', () => ({
 vi.mock('@/modules/accounting/services/capture/autoPublishGateService', () => ({
   decide: vi.fn(async () => ({ outcome: 'auto_publish', reason: 'rule', rule: null })),
 }));
+// Nothing else holds these bills back, so only the cancelled match can (1074).
+vi.mock('@/modules/accounting/services/core/unattendedPostingGate', () => ({ refusesUnattendedApproval: vi.fn(() => false) }));
+vi.mock('@/modules/accounting/services/ap/billApprovePermission', () => ({ mayApproveSupplierInvoices: vi.fn(async () => true), SUPPLIER_INVOICE_APPROVE_REFUSED: 'x' }));
 vi.mock('@/modules/accounting/services/capture/supplierRulesService', () => ({ recordCoding: vi.fn(async () => undefined), getRule: vi.fn(async () => null) }));
 vi.mock('@/modules/accounting/services/capture/captureDeduplicationService', async (orig) => ({
   ...await orig<typeof import('@/modules/accounting/services/capture/captureDeduplicationService')>(), findDuplicate: vi.fn(async () => null),
@@ -67,6 +70,10 @@ vi.mock('@/modules/accounting/services/capture/captureRowLock', async (orig) => 
   markCaptureEventsPosted: vi.fn(async () => undefined),
 }));
 
+import { apiResponse } from '@/lib/apiResponse';
+import { unattendedBillStatus } from '@/modules/accounting/services/gl/approvalUnattended';
+import { decide } from '@/modules/accounting/services/capture/autoPublishGateService';
+import { findDuplicate } from '@/modules/accounting/services/capture/captureDeduplicationService';
 import { runCapturePostFollowUps } from '@/modules/accounting/services/capture/capturePostFollowUps';
 import { attachEvidenceAndSettleApproved } from '@/modules/accounting/services/capture/provisionalAttachSettle';
 import capturePost from '../../../pages/api/accounting/capture/[id]/post';
@@ -107,3 +114,37 @@ describe('a gated capture bill: the approval request is raised after the attach,
   });
 });
 
+
+// Migration 1074: a scan matching only a cancelled bill is saved, as a draft, and says why. Same two routes.
+describe('a scan that matches a cancelled bill is not blocked and is never auto-approved', () => {
+  const cancelledWarning = 'This document matches bill INV-1, which was cancelled. It is saved as a draft for you to check.';
+  const hit = { supplierInvoiceId: 'old', invoiceNumber: 'INV-1', totalAmount: 920, invoiceDate: '2026-08-13', confidence: 1, cancelledWarning };
+  const reply = () => vi.mocked(apiResponse.success).mock.calls[0]![1] as Record<string, unknown>;
+
+  it('capture/[id]/post', async () => {
+    vi.mocked(decide).mockResolvedValueOnce({ outcome: 'route_review', reasons: [cancelledWarning], rule: null, cancelledWarning });
+    await capturePost({ method: 'POST', companyId: 'co', user: { id: 'u' }, query: { id: EVENT_ID }, body: {} } as never, res());
+    expect(vi.mocked(unattendedBillStatus).mock.calls[0]![1]).toBe(false);
+    expect(reply()).toMatchObject({ approvalRoute: 'manual_review', cancelledMatch: cancelledWarning, warnings: [cancelledWarning] });
+  });
+
+  it('ai-invoice-pipeline', async () => {
+    vi.mocked(findDuplicate).mockResolvedValueOnce(hit);
+    await pipeline({ method: 'POST', companyId: 'co', user: { id: 'u' }, body: { documentId: DOC_ID } } as never, res());
+    expect(apiResponse.error).not.toHaveBeenCalled();
+    expect(vi.mocked(unattendedBillStatus).mock.calls[0]![1]).toBe(false);
+    expect(reply()).toMatchObject({ approvalRoute: 'manual_review', warnings: [cancelledWarning] });
+  });
+
+  it('without the cancelled match the same scan is auto-approved, so the draft above is the match\'s doing', async () => {
+    await pipeline({ method: 'POST', companyId: 'co', user: { id: 'u' }, body: { documentId: DOC_ID } } as never, res());
+    expect(vi.mocked(unattendedBillStatus).mock.calls[0]![1]).toBe(true);
+  });
+
+  it('ai-invoice-pipeline still blocks a match on a live bill', async () => {
+    vi.mocked(findDuplicate).mockResolvedValueOnce({ ...hit, cancelledWarning: undefined });
+    await pipeline({ method: 'POST', companyId: 'co', user: { id: 'u' }, body: { documentId: DOC_ID } } as never, res());
+    expect(apiResponse.error).toHaveBeenCalled();
+    expect(apiResponse.success).not.toHaveBeenCalled();
+  });
+});
