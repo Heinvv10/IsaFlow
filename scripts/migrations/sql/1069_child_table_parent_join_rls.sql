@@ -36,6 +36,7 @@
 -- Most of the hold at dev's size is the policy DDL, whose ACCESS EXCLUSIVE locks block reads too, so building the indexes
 -- elsewhere would not remove it. These figures exclude time spent waiting for a lock another session holds: each wait is
 -- capped by the 5 s lock_timeout below, and the locks already taken stay held during it.
+-- The figures also predate locking all 28 tables before the first check, so reads of each now wait from that point to commit.
 --
 -- PARENTS THAT WERE A CHOICE
 --   gl_account_balances            gl_accounts (the trigger that writes the row works per account), not fiscal_periods.
@@ -141,6 +142,8 @@ DECLARE
   v_active text;
   v_policy text;
 BEGIN
+  -- Pass 1 locks all 28 tables ACCESS EXCLUSIVE in name order, as the rollback does; pass 2 checks and changes them.
+  -- Without the lock the STARTING STATE check could miss a policy that another transaction has not committed yet.
   FOR r IN SELECT * FROM (VALUES
     ('account_reporting_group_members', 'group_id',            'account_reporting_groups'),
     ('analytics_events',                'website_id',          'analytics_websites'),
@@ -170,7 +173,11 @@ BEGIN
     ('supplier_statement_lines',        'reconciliation_id',   'supplier_statement_reconciliations'),
     ('webhook_deliveries',              'webhook_id',          'webhook_endpoints'),
     ('document_links',                  'document_id',         'procurement_documents')
-  ) AS v(child, fk, parent) LOOP
+  ) AS v(child, fk, parent) CROSS JOIN generate_series(1, 2) AS s(pass) ORDER BY s.pass, v.child LOOP
+    IF r.pass = 1 THEN
+      EXECUTE format('LOCK TABLE public.%I IN ACCESS EXCLUSIVE MODE', r.child);
+      CONTINUE;
+    END IF;
     IF r.child = 'document_links' THEN
       v_member := 'EXISTS (SELECT 1 FROM public.procurement_documents d WHERE d.id = document_links.document_id)';
       v_active := $predicate$EXISTS (

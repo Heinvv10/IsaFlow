@@ -243,8 +243,27 @@ describe('1069: the rollback beside a policy 1069 did not create', () => {
   });
 });
 
-describe('1069: the rollback beside a policy still being created', () => {
-  it('waits for the uncommitted CREATE POLICY, then refuses it', async () => {
+describe('1069: the rollback of the first draft\'s state', () => {
+  it('drops the draft policy and leaves row security off and un-forced', async () => {
+    const T = 'public.customer_invoice_items';
+    await c.query(ROLLBACK);
+    await c.query(`ALTER TABLE ${T} ENABLE ROW LEVEL SECURITY; ALTER TABLE ${T} FORCE ROW LEVEL SECURITY;
+      CREATE POLICY tenant_isolation_via_parent ON ${T} FOR ALL TO app_user USING (false)`);
+    await c.query(ROLLBACK);
+    const after = await state();
+    expect(after.policies.filter((p) => p.tablename === 'customer_invoice_items')).toEqual([]);
+    expect(after.flags.find((f) => f.relname === 'customer_invoice_items'))
+      .toMatchObject({ relrowsecurity: false, relforcerowsecurity: false });
+  });
+});
+
+describe('1069: a policy still being created', () => {
+  it.each([
+    ['the rollback', ROLLBACK, '1069 rollback: policies 1069 did not create: zz_concurrent on webhook_deliveries'],
+    // The starting-state message, not the final check's: the migration saw the policy before touching the table.
+    ['the migration', MIGRATION,
+      '1069: webhook_deliveries already has row security or a policy that 1069 did not create'],
+  ])('%s waits for the uncommitted CREATE POLICY, then refuses it', async (_name, sql, refusal) => {
     const two = new Pool({ connectionString: process.env.DATABASE_URL, max: 2 });
     const writer = await two.connect();
     const roller = await two.connect();
@@ -252,11 +271,11 @@ describe('1069: the rollback beside a policy still being created', () => {
       const { pid } = (await roller.query('SELECT pg_backend_pid() AS pid')).rows[0];
       await writer.query('BEGIN; CREATE POLICY zz_concurrent ON public.webhook_deliveries FOR SELECT TO app_user USING (true)');
       await roller.query('BEGIN');
-      const outcome = roller.query(ROLLBACK).then(() => 'rolled back', (e: Error) => e.message);
+      const outcome = roller.query(sql).then(() => 'committed', (e: Error) => e.message);
       await expect.poll(async () => (await writer.query('SELECT 1 FROM pg_locks WHERE pid = $1 AND NOT granted', [pid]))
         .rowCount, { timeout: 4000, interval: 20 }).toBe(1);
       await writer.query('COMMIT');
-      expect(await outcome).toBe('1069 rollback: policies 1069 did not create: zz_concurrent on webhook_deliveries');
+      expect(await outcome).toBe(refusal);
     } finally {
       await writer.query('ROLLBACK');
       await roller.query('ROLLBACK');

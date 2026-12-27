@@ -72,7 +72,7 @@ BEGIN
 
   FOREACH t IN ARRAY tables LOOP
     FOREACH p IN ARRAY ARRAY[
-      'tenant_isolation_via_parent_select', 'tenant_isolation_via_parent_insert', 'tenant_isolation_via_parent_update',
+      'tenant_isolation_via_parent', 'tenant_isolation_via_parent_select', 'tenant_isolation_via_parent_insert', 'tenant_isolation_via_parent_update',
       'tenant_isolation_via_parent_delete',
       'app_service_select', 'app_service_insert', 'app_service_update', 'app_service_delete'
     ] LOOP
