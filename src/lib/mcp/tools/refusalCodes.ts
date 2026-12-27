@@ -96,6 +96,7 @@ export const REFUSAL_CODES: ReadonlySet<string> = new Set([
   'BATCH_NOT_SENDABLE',
   'BATCH_NOT_PROCESSABLE',
   'BILL_LINE_ACCOUNT_REFUSED',
+  'SUPPLIER_CREDIT_NOTE_BILL_REFUSED',
   // Budgets P5-2 (budgets/budgetCheckTypes): a bill over its remaining budget under the block policy
   // (names account, slice, month, remaining and amount: the company's own figures); a UI approval over
   // budget without a reason; the company budget lock not held in time (retry). All raised before any write.

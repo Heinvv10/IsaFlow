@@ -55,6 +55,7 @@ vi.mock('@/modules/accounting/services/bank/bankTransactionQueryService', () => 
 vi.mock('@/modules/accounting/services/capture/fourWayMatchService', () => ({
   recordPaymentMatch: vi.fn(),
 }));
+vi.mock('@/modules/accounting/services/bank/supplierPaymentPrelock', () => ({ holdBillsForSupplierPayments: vi.fn() })); // bill locks: proven in supplier-credit-note-bank-pairs.int
 vi.mock('@/modules/accounting/services/ap/supplierAutoAllocate', () => ({
   recordSupplierBankPayment: vi.fn(async () => ({
     paymentId: 'payment-1', appliedLines: [], unappliedRemainder: 1150, strategy: 'off',

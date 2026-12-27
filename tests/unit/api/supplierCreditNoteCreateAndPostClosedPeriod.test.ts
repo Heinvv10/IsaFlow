@@ -18,6 +18,7 @@ vi.mock('@/modules/accounting/services/core/approvePermission', async (orig) => 
   ...(await orig<typeof import('@/modules/accounting/services/core/approvePermission')>()),
   assertMayApprove: vi.fn(), mayApprove: vi.fn(async () => true),
 }));
+vi.mock('@/modules/accounting/services/ap/supplierCreditNoteWalkLock', () => ({ holdOpenSupplierBills: vi.fn() }));
 vi.mock('@/modules/accounting/services/gl/periodStatusService', () => ({ getPeriodStatusForDate: vi.fn() }));
 vi.mock('@/modules/accounting/services/ar/creditNoteService', async (orig) => ({
   ...(await orig<typeof import('@/modules/accounting/services/ar/creditNoteService')>()),

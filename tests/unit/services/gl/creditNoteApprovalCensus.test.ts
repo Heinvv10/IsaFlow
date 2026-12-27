@@ -68,8 +68,9 @@ describe('credit-note writers', () => {
   it('createCreditNote (drafts only) is called by exactly the classified creators', () => {
     expect(matching(/\bcreateCreditNote\(/)).toEqual([
       'pages/api/accounting/credit-notes.ts', // POST: a draft
-      'pages/api/accounting/supplier-credit-notes.ts', // POST: a draft, then (submitAction 'post') approveCreditNote
+      'pages/api/accounting/supplier-credit-notes.ts', // POST save-as-draft
       'src/lib/mcp/tools/writeCreditNotesCreate.ts', // MCP create_credit_note: a draft
+      'src/modules/accounting/services/ap/supplierCreditNotePreview.ts', // create-and-post: a draft, then approveCreditNote
       'src/modules/accounting/services/ar/creditNoteService.ts', // the definition
       'src/modules/accounting/services/ar/disputeResolution.ts', // resolve_with_credit: a draft
       'src/modules/accounting/services/intercompany/acceptDocuments.ts', // intercompany accept: a DRAFT supplier note from a message
@@ -79,9 +80,10 @@ describe('credit-note writers', () => {
   it('approveCreditNote — the gated posting path — is called by exactly the classified callers', () => {
     expect(matching(/\bapproveCreditNote\(/)).toEqual([
       'pages/api/accounting/credit-notes-action.ts', // 409 via respondIfApprovalRequired
-      'pages/api/accounting/supplier-credit-notes.ts', // POST create-and-post: 409 naming the kept draft; PATCH post: 409
       'src/lib/mcp/tools/bulkApproveCreditNotesAdapter.ts', // bulk: pre-read skip + racedReason approval_required
       'src/lib/mcp/tools/writeCreditNotes.ts', // approve_credit_note: pre-read refusal (Q6)
+      // supplier-credit-notes route: POST create-and-post answers 409 naming the kept draft; PATCH post answers 409.
+      'src/modules/accounting/services/ap/supplierCreditNotePreview.ts',
       'src/modules/accounting/services/ar/creditNoteApproveService.ts', // the definition: assertApprovalCleared under the lock
     ]);
     expect(text('src/modules/accounting/services/ar/creditNoteApproveService.ts'))

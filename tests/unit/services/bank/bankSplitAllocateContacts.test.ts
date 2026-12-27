@@ -56,6 +56,7 @@ vi.mock('@/modules/accounting/services/bank/bankLineImporterGate', () => ({
 }));
 vi.mock('@/modules/accounting/services/ap/supplierRefundDocument', () => ({ planSupplierRefund: vi.fn(), recordSupplierRefund: vi.fn() }));
 vi.mock('@/modules/accounting/services/ar/customerRefundDocument', () => ({ planCustomerRefund: vi.fn(), recordCustomerRefund: vi.fn() }));
+vi.mock('@/modules/accounting/services/bank/supplierPaymentPrelock', () => ({ holdBillsForSupplierPayments: vi.fn() })); // bill locks: proven in supplier-credit-note-bank-pairs.int
 vi.mock('@/modules/accounting/services/ap/supplierAutoAllocate', () => ({ recordSupplierBankPayment: vi.fn() }));
 vi.mock('@/modules/accounting/services/ar/customerAutoAllocate', () => ({ autoApplyCustomerReceipt: vi.fn() }));
 

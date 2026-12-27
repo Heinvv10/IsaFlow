@@ -8,6 +8,7 @@
  * import surface every caller and test mock already uses.
  */
 
+import { holdBillForSupplierNote } from '../ap/supplierCreditNoteRules';
 import { sql } from '@/lib/neon';
 import { fmtDate } from '@/lib/fmtDate';
 import { log } from '@/lib/logger';
@@ -38,8 +39,10 @@ import { lockCustomerWalkKeys } from '../shared/creditNoteWalkKeys';
 import { assertStoredDocumentPostable, storedDocumentsSettleable } from '../shared/documentCurrency';
 import { POST_AS_STORED, assertPostsStoredDimensions } from '../gl/dimensions/dimensionStoredPosting';
 import {
-  assertSupplierNoteHeaderTags, creditNoteExpenseJournalLines, recordCreditNoteExpenseAllocations,
+  assertSupplierNoteHeaderTags, recordCreditNoteExpenseAllocations,
 } from '../ap/supplierCreditNoteExpenseLines';
+import { holdOpenSupplierBills } from '../ap/supplierCreditNoteWalkLock';
+import { BillChangedError, journalFingerprint, supplierNoteJournalLines } from '../ap/supplierCreditNoteJournal';
 import { ackMatchesOf, assertMirroredNoteVatStands, isoOf } from '../ap/supplierCreditNoteMirrorApprove';
 import { mirrorApprovedCreditNote } from '../intercompany/outboxService';
 import { syncGroupRowFor } from '../intercompany/mirrorHooks';
@@ -50,7 +53,11 @@ import { syncGroupRowFor } from '../intercompany/mirrorHooks';
  * left credit sitting unconsumed while the same entity's oldest documents aged.
  * 'none' keeps the pre-FIFO behaviour — the linked document only.
  */
-export type ApproveCreditNoteOpts = PostingActorOpts & { autoApply?: CreditNoteAutoApply };
+export type ApproveCreditNoteOpts = PostingActorOpts & {
+  autoApply?: CreditNoteAutoApply;
+  /** A supplier note: the journal the person was shown; another one is refused (`BillChangedError`). */
+  journalFingerprint?: string;
+};
 
 export async function approveCreditNote(
   companyId: string,
@@ -86,6 +93,16 @@ export async function approveCreditNote(
     // R-035 PR3: under the lock and before any other read or write, so a
     // refusal (ApprovalRequiredError, answered 409) has written nothing.
     await assertApprovalCleared(companyId, creditNoteApprovalType(String(cn.type)), id);
+    // Before any write: a draft raised before the rule is refused here, with what to do.
+    if (String(cn.type) === 'supplier' && cn.supplier_invoice_id) {
+      Object.assign(cn, await holdBillForSupplierNote(companyId, String(cn.supplier_invoice_id), { id, net: Number(cn.subtotal),
+        vat: Number(cn.tax_amount ?? 0), creditDate: fmtDate(cn.credit_date)!,
+        lines: (cn.vat_basis ?? 'rate') === 'rate' ? 1 : 0 }));
+    }
+    // One lock order for linked and unlinked notes: the bills before the journal number, so two approvals cannot deadlock.
+    if (String(cn.type) === 'supplier' && !cn.supplier_invoice_id && cn.supplier_id && (opts?.autoApply ?? 'fifo') === 'fifo') {
+      await holdOpenSupplierBills(companyId, String(cn.supplier_id));
+    }
     // 988: a mirror_bill note is re-checked against the VAT its bill still carries (under the bill's key, pre-write).
     await assertMirroredNoteVatStands(companyId, {
       id, number: String(cn.credit_note_number), type: String(cn.type), subtotal: Number(cn.subtotal), taxAmount: Number(cn.tax_amount),
@@ -143,25 +160,15 @@ export async function approveCreditNote(
         description: `AR credit: ${cn.credit_note_number}` });
     } else {
       // Supplier CN: DR Accounts Payable, CR VAT Input, CR the bill's own expense legs (892)
-      const apAccount = await getSystemAccount('payable', companyId);
-      const expenseAccount = await getSystemAccount('default_expense', companyId);
-      const vatAccount = await getSystemAccount('vat_input', companyId);
-
-      lines = [
-        { glAccountId: apAccount.id, debit: Number(cn.total_amount), credit: 0,
-          description: `AP credit: ${cn.credit_note_number}` },
-      ];
-      if (Number(cn.tax_amount) > 0 && vatAccount) {
-        lines.push({ glAccountId: vatAccount.id, debit: 0, credit: Number(cn.tax_amount),
-          description: `VAT reversal: ${cn.credit_note_number}`, vatType: 'standard' });
-      }
-      const expense = await creditNoteExpenseJournalLines(companyId, {
+      ({ lines, allocations } = await supplierNoteJournalLines(companyId, {
         id, number: String(cn.credit_note_number), amount: Number(cn.subtotal),
+        vat: Number(cn.tax_amount ?? 0), total: Number(cn.total_amount),
         supplierInvoiceId: cn.supplier_invoice_id ? String(cn.supplier_invoice_id) : null,
         glAccountId: cn.gl_account_id ? String(cn.gl_account_id) : null, tags: supplierTags!,
-      }, { defaultExpenseAccountId: expenseAccount.id, payableAccountId: apAccount.id, vatInputAccountId: vatAccount?.id ?? null });
-      lines.push(...expense.lines);
-      allocations = expense.allocations;
+      }));
+      if (opts?.journalFingerprint && journalFingerprint(lines, !!cn.supplier_invoice_id) !== opts.journalFingerprint) {
+        throw new BillChangedError(); // nothing written yet: the person was shown another journal
+      }
     }
 
     // credit_date comes back from pg as a Date object (or a string on some
@@ -215,7 +222,9 @@ export async function approveCreditNote(
     const side = String(cn.type) === 'customer' ? 'customer' as const : 'supplier' as const;
     // auto_apply 'none' applies NOTHING — not even the linked document; the
     // credit stays on account for an explicit apply_credit_note. See creditNoteFifo.
-    const autoApply = opts?.autoApply ?? 'fifo';
+    // A supplier note that names a bill never walks to another one by itself: what the bill cannot take stays on account.
+    const requested = opts?.autoApply ?? 'fifo';
+    const autoApply = side === 'supplier' && cn.supplier_invoice_id && requested === 'fifo' ? 'linked' as const : requested;
     const application: CreditNoteApplication = !settles || autoApply === 'none'
       ? { appliedAmount: 0, lines: [], remainder: Number(cn.total_amount), paidMoved: 0 }
       : await afterJournalWritten(noteNumber, () => applyCreditNote({

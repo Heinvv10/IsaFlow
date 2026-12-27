@@ -7,6 +7,7 @@
  * decide (approval-requests).
  */
 import type { Pool } from 'pg';
+import { sql } from '../../src/lib/neon';
 import creditNotesAction from '../../pages/api/accounting/credit-notes-action';
 import creditNotes from '../../pages/api/accounting/credit-notes';
 import supplierCreditNotes from '../../pages/api/accounting/supplier-credit-notes';
@@ -110,8 +111,11 @@ export function noteRoutes(tokens: Tokens) {
       creditNotesAction, as(user), company, 'POST', { action: 'cancel', creditNoteId }, '/api/accounting/credit-notes-action'),
     postSupplier: (user: string, company: string, id: string) => callRoute(
       supplierCreditNotes, as(user), company, 'PATCH', { id, action: 'post' }, '/api/accounting/supplier-credit-notes'),
-    createSupplier: (user: string, company: string, supplierId: string, submitAction: 'draft' | 'post') => callRoute(
+    createSupplier: async (user: string, company: string, supplierId: string, submitAction: 'draft' | 'post') => callRoute(
       supplierCreditNotes, as(user), company, 'POST', {
+        // A supplier note names a bill or an account.
+        glAccountId: ((await sql`
+          SELECT id FROM gl_accounts WHERE company_id = ${company}::UUID AND account_subtype = 'default_expense'`) as { id: string }[])[0]!.id,
         supplierId, creditDate: '2026-09-01', description: 'R035 PR3',
         lineItems: [{ description: 'Returned goods', quantity: 1, unitPrice: 1000, vatType: 'standard' }], submitAction,
       }, '/api/accounting/supplier-credit-notes'),

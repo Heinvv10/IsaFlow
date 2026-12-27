@@ -6,15 +6,17 @@
 
 import { sql, withSavepoint } from '@/lib/neon';
 import { log } from '@/lib/logger';
+import { fmtDate } from '@/lib/fmtDate';
 import { getSystemAccountId } from '../gl/systemAccountResolver';
 import type { RuleApplyResult } from '../../types/bank.types';
 import { findMatchingTxs, MAX_RULE_CANDIDATES, type BatchScope, type RuleAllocType } from './bankRulesMatchingHelpers';
 import { applySuggestionRules, rulePattern } from './bankRulesSuggestionPass';
 import { MergedRuleSkips } from './bankRuleSupplierMerged';
 import { autoPostRuleLine } from './bankRuleAutoPostLine';
+import { billLineCap } from './bankRuleRunCap';
 import { autoPostRuleTransferLine } from './bankRuleTransferLine';
 import { sweepLineSkip } from './bankRuleSweepSkips';
-import { preLockRuleTransfers } from './bankRuleTransferPrelock';
+import { busyBillSkip, preLockRuleTransfers } from './bankRuleTransferPrelock';
 import { recordAutoPosted } from './codingDecisionLog';
 import { BANK_SUBTYPES } from '../gl/accountSubtypes';
 import { fetchRuleAccountFacts } from './bankRuleAccountFacts';
@@ -69,7 +71,6 @@ export async function applyRules(
       entries.push(...suggested);
       totalApplied += suggested.length;
     }
-
     // Auto-create JE mode — sequential (each transaction needs its own JE)
     const autoPostRulesSkippedNoBankGl = (autoCreateRules.length > 0 && !bankGlAccountId)
       ? autoCreateRules.length
@@ -105,13 +106,9 @@ export async function applyRules(
     let autoPostSkippedRaced = 0;
     let autoPostSkippedLocked = 0;
     let autoPostTruncatedRules = 0;
-    // Lines this sweep posted GROSS because the rule asked to claim input tax on
-    // an account flagged s17(2)(a). Reported, not silent: a rule set to claim on
-    // an entertainment account is a configuration mistake the user must see.
+    // Posted GROSS: the rule asked to claim input tax on a s17(2)(a) account. Reported: a mistake in the rule.
     let autoPostVatDenied = 0;
-    // Same shape as the line above: a rule that would have claimed VAT on an
-    // account where no supply can arise is a configuration mistake the user
-    // must see, not something to fix silently every sweep.
+    // Same, on an account where no supply can arise.
     let autoPostNonSupply = 0;
 
     // One read per sweep for every rule's target account (bankRuleAccountFacts).
@@ -120,8 +117,9 @@ export async function applyRules(
 
     // WP2 row 5: the transfer rules' matched lines, then their pairs, before the sweep's first journal (bankRuleTransferPrelock).
     const transferLocks = bankGlAccountId ? await preLockRuleTransfers(companyId, bankAccountId, bankGlAccountId, autoCreateRules,
-      ruleAccountIsBank, ruleAccountIsControl, onlyBatch) : { matches: new Map<string, Record<string, unknown>[]>(), contended: new Set<string>() };
-    const postedThisRun = new Set<string>(); // #1494 rev 2: this sweep's own posts, kept out of later transfer rules
+      ruleAccountIsBank, ruleAccountIsControl, onlyBatch) : { matches: new Map<string, Record<string, unknown>[]>(), contended: new Set<string>(), busyBill: new Set<string>(), payingLines: new Set<string>() };
+    const postedThisRun = new Set<string>(), busyBillLines = new Set<string>(); // #1494 rev 2: this sweep's own posts, kept out of later transfer rules
+    const billLines = billLineCap(transferLocks.payingLines);
     let autoPostSkippedOwnBankContra = 0, autoPostSkippedDuplicateTransfer = 0; const merged = new MergedRuleSkips(); // own bank; in ledger; merged supplier (#1882 M1)
 
     for (const rule of (bankGlAccountId ? autoCreateRules : [])) {
@@ -192,25 +190,24 @@ export async function applyRules(
         continue;
       }
 
-      // findMatchingTxs fetches one row past the cap; the extra row is the
-      // signal that this rule matched more than one run may take.
+      // findMatchingTxs fetches one row past the cap: the signal that this rule matched more than one run may take.
       const capped = matchingTxs.slice(0, MAX_RULE_CANDIDATES);
       if (matchingTxs.length > MAX_RULE_CANDIDATES) autoPostTruncatedRules++;
 
       // Locked in id order, not the candidate query's date order: every
       // allocation path holds its row lock to the end of the request, so two
       // runs touching the same rows in opposite orders deadlock (40P01).
-      const orderedTxs = [...capped].sort((a, b) => {
-        const x = String(a.id), y = String(b.id);
-        return x < y ? -1 : x > y ? 1 : 0;
-      });
+      // A supplier rule goes oldest first (the cap takes the oldest; the pre-lock already holds these lines in id order).
+      const at = (t: Record<string, unknown>) => (allocType === 'supplier' ? fmtDate(t.transaction_date as Date | string) : '') + String(t.id);
+      const orderedTxs = [...capped].sort((a, b) => (at(a) < at(b) ? -1 : at(a) > at(b) ? 1 : 0));
 
       for (const tx of orderedTxs) {
-        // A line that rounds to 0.00 (or has no usable amount) has nothing to post: every journal line would be 0/0 and
-        // createJournalEntry refuses it, failing the whole sweep. It stays imported for a person to allocate or ignore.
+        // A line that rounds to 0.00 has nothing to post (createJournalEntry would fail the whole sweep): it stays imported.
         const cents = Math.round(Math.abs(Number(tx.amount)) * 100);
         if (!Number.isFinite(cents) || cents === 0) continue;
         if (transferTo && transferLocks.contended.has(String(tx.id))) { autoPostSkippedLocked++; continue; } // line or pair held
+        if (allocType === 'supplier' && transferLocks.busyBill.has(String(tx.id))) { if (!busyBillLines.has(String(tx.id))) autoPostSkippedLocked++; busyBillLines.add(String(tx.id)); continue; }
+        if (billLines.leaves(String(tx.id))) continue;
         let outcome;
         try {
           // Savepoint per line: a lock timeout is a REAL 55P03, which aborts
@@ -267,6 +264,7 @@ export async function applyRules(
         if (outcome.vatDenied) autoPostVatDenied++;
         if (outcome.nonSupplyCoerced) autoPostNonSupply++;
         postedThisRun.add(String(tx.id));
+        billLines.count(String(tx.id));
         totalApplied++;
       }
     }
@@ -287,8 +285,8 @@ export async function applyRules(
     const counts = {
       autoPostRulesSkippedNoBankGl, autoPostSkippedClosedPeriod, autoPostSkippedNoPeriod, autoPostSkippedVatLocked,
       autoPostSkippedHeaderAccount, autoPostSkippedControlAccount, autoPostSkippedUnknownVatCode, autoPostSkippedRefundCeiling, autoPostSkippedApprovalRequired, autoPostSkippedRaced,
-      autoPostSkippedLocked, autoPostRulesSkippedForeignContact,
-      autoPostTruncatedRules, autoPostVatDenied, autoPostNonSupply,
+      autoPostSkippedLocked, autoPostBusyBillLines: busyBillLines.size > 0 ? [...busyBillLines].map(busyBillSkip) : undefined, autoPostRulesSkippedForeignContact,
+      autoPostTruncatedRules, autoPostVatDenied, autoPostNonSupply, autoPostLeftForNextRun: billLines.left,
       autoPostSkippedOwnBankContra, autoPostSkippedDuplicateTransfer, autoPostSkippedSupplierMerged: merged.count, autoPostSupplierMergedRules: await merged.describe(companyId),
     };
     log.info('Applied bank rules', { bankAccountId, applied: totalApplied, skipped, ...counts }, 'accounting');

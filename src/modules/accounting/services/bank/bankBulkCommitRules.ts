@@ -14,7 +14,7 @@ import { applyRules as applyBankRulesService } from './bankRulesService';
  */
 export async function applyRulesAfterBulkFile(
   companyId: string, bankAccountId: string, userId: string, filename: string, batchId: string, except: string[] = [],
-): Promise<{ applied: number; skippedLocked: number }> {
+): Promise<{ applied: number; skippedLocked: number; notes: string[] }> {
   try {
     // In a savepoint: this catch swallows a rule-pass failure so the import still lands, and withAuth COMMITs
     // the 200 — without it the lines the pass posted before it failed were committed behind `appliedRules: 0`.
@@ -27,11 +27,15 @@ export async function applyRulesAfterBulkFile(
       undefined,
       { batchId, except },
     ));
-    return { applied: ruleResult.applied, skippedLocked: ruleResult.autoPostSkippedLocked ?? 0 };
+    const left = ruleResult.autoPostLeftForNextRun ?? 0;
+    return {
+      applied: ruleResult.applied, skippedLocked: ruleResult.autoPostSkippedLocked ?? 0,
+      notes: left > 0 ? [`${ruleResult.applied} categorised by the bank rules, ${left} left: run the rules again on this account.`] : [],
+    };
   } catch (err) {
     log.warn('Failed to apply bank rules after bulk commit file', {
       error: err, filename,
     }, 'accounting-api');
-    return { applied: 0, skippedLocked: 0 };
+    return { applied: 0, skippedLocked: 0, notes: [] };
   }
 }

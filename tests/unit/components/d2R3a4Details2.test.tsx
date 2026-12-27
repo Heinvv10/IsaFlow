@@ -7,6 +7,9 @@ import { cleanup, configure, fireEvent, render, screen, waitFor } from '@testing
 import { useApiJsonOverMock } from '../helpers/apiJsonOverMock';
 import { MSG, PLAIN_BAD, empty500, envelope, ok } from '../helpers/d2R3a4';
 
+vi.mock('@/components/accounting/ap/useSupplierCreditPreview', () => ({
+  useSupplierCreditPreview: () => ({ preview: { application: [], remainder: 0, billRefusal: null }, bills: [], error: '', reload: () => {} }),
+}));
 vi.mock('@/lib/apiFetch', async () => (await import('../helpers/apiJsonOverMock')).mockedApiFetchModule());
 vi.mock('@/lib/logger', () => ({ log: { info: vi.fn(), error: vi.fn(), warn: vi.fn(), debug: vi.fn() } }));
 const route = vi.hoisted(() => ({ query: { id: 'x1', poId: 'po1' } as Record<string, string>, push: vi.fn(), isReady: true }));

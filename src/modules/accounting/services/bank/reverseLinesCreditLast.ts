@@ -29,6 +29,7 @@ import type { DbRow } from '@/lib/neon';
 import { assertVoidKeepsCredit, isVoidCreditRefusal } from '../ap/supplierVoidCredit';
 import { judgeReceiptCancellations, withReceiptCancellationsJudged } from '../ar/customerVoidCredit';
 import { findJournalChainRoot } from '../shared/journalChainHead';
+import { holdBillsOfReversals } from './supplierPaymentPrelock';
 
 /** Runs `reverse` over `ids` in the order given, retrying supplier-credit-refused ones once after the rest. */
 export async function reverseLinesCreditLast(ids: readonly string[], reverse: (id: string) => Promise<unknown>): Promise<void> {
@@ -96,7 +97,9 @@ export async function reverseLinesJudged(
   lines: readonly { id: string; journalEntryId: string | null }[],
   reverse: (id: string) => Promise<unknown>,
 ): Promise<void> {
-  const receipts = await receiptsOnRoots(companyId, await rootsOf(companyId, lines.map((l) => l.journalEntryId)));
+  const roots = await rootsOf(companyId, lines.map((l) => l.journalEntryId));
+  await holdBillsOfReversals(companyId, lines.map((l) => l.id), roots);
+  const receipts = await receiptsOnRoots(companyId, roots);
   await withReceiptCancellationsJudged(companyId, receipts,
     () => reverseLinesCreditLast(lines.map((l) => l.id), reverse));
 }

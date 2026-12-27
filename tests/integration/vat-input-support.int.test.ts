@@ -131,7 +131,7 @@ describeIfDb('pre-filing exceptions: input-VAT support', () => {
 
   it('credit notes (supplier and customer): still 0 blocking exceptions and the gate lets it through', async () => {
     await inTx(fx, async () => {
-      const scn = await createCreditNote(fx.companyId, { type: 'supplier', supplierId: fx.supplierId, creditDate: '2026-07-22', subtotal: 100, taxRate: 15 }, fx.userId);
+      const scn = await createCreditNote(fx.companyId, { type: 'supplier', supplierId: fx.supplierId, glAccountId: fx.expenseId, creditDate: '2026-07-22', subtotal: 100, taxRate: 15 }, fx.userId);
       const ccn = await createCreditNote(fx.companyId, { type: 'customer', clientId: fx.customerId, creditDate: '2026-07-23', subtotal: 200, taxRate: 15 }, fx.userId);
       await approveCreditNote(fx.companyId, scn.id, fx.userId);
       await approveCreditNote(fx.companyId, ccn.id, fx.userId);
@@ -155,7 +155,7 @@ describeIfDb('pre-filing exceptions: input-VAT support', () => {
     // query (findInputVatSupport looks only at non-bill chains); the credit
     // note's OWN chain is what is classified here.
     const pcn = await inTx(fx, () => createCreditNote(fx.companyId,
-      { type: 'supplier', supplierId: fx.supplierId, creditDate: '2026-07-24', subtotal: 333.33, taxRate: 15 },
+      { type: 'supplier', supplierId: fx.supplierId, glAccountId: fx.expenseId, creditDate: '2026-07-24', subtotal: 333.33, taxRate: 15 },
       fx.userId));
     await inTx(fx, () => approveCreditNote(fx.companyId, pcn.id, fx.userId));
     const r = await report();

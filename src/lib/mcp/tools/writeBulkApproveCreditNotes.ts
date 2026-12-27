@@ -25,6 +25,8 @@
  *
  * Free to call: `approve_credit_note` is `null` in TOOL_FLOW_OPERATIONS.
  */
+import { SupplierCreditNoteRefusal, billCapacityRefusals, billCreditRefusal } from '@/modules/accounting/services/ap/supplierCreditNoteRules';
+import { holdBulkSupplierBills } from '@/modules/accounting/services/ap/supplierCreditNoteWalkLock';
 import type { McpTool } from '../types';
 import { validateSystemAccounts } from '@/modules/accounting/services/gl/systemAccountResolver';
 import {
@@ -72,6 +74,7 @@ export function racedReason(err: unknown): string | null {
   if (err instanceof ApprovalRequiredError) return `approval_required: ${err.message}`;
   // 988: a mirror_bill note its bill can no longer carry, refused before any write — a skip.
   if (err instanceof MirroredNoteVatRefusal) return `vat_already_reversed: ${err.message}`;
+  if (err instanceof SupplierCreditNoteRefusal) return `bill_cannot_be_credited: ${err.message}`;
   // A note against a typed invoice whose VAT is not its proportional share (ar/creditNoteTypedSplit), refused before any write — a skip.
   if (err instanceof CreditNoteVatSplitRefusal) return `vat_split_refused: ${err.message}`;
   if (!(err instanceof Error)) return null;
@@ -119,7 +122,7 @@ export const bulkApproveCreditNotesTool: McpTool = {
   description:
     'Approve and POST up to 100 DRAFT credit notes in ONE call. Requires the write:post permission. '
     + 'Customer note: DR Revenue + DR VAT Output / CR Accounts Receivable. Supplier note: DR Accounts Payable / CR Expense + CR VAT Input. Both types may be mixed in one call. '
-    + 'Approving also APPLIES each note: its linked document first, capped at that document\'s outstanding balance, then the REMAINDER FIFO across the same entity\'s other open documents, oldest first. auto_apply "linked" applies only to the linked document; "none" applies nothing, not even to the linked document. '
+    + 'Approving also APPLIES each note: its linked document first, capped at that document\'s outstanding balance, then the REMAINDER FIFO across the same entity\'s other open documents, oldest first (a supplier note that names a bill goes to that bill only). auto_apply "linked" applies only to the linked document; "none" applies nothing, not even to the linked document. A draft does not store a keep-on-account choice: without auto_apply, fifo applies. '
     + 'The status is DERIVED — "approved", "partially_applied" or "applied" — and each row reports applied_amount and applied_to_invoice_ids; do NOT apply those documents again. '
     + 'A note that cannot be approved is SKIPPED, not a failure: not found, not a draft, dated in a CLOSED fiscal period, or one against an invoice with a VAT type per line whose VAT is not its proportional share — each is listed in "skipped" with its reason and the rest of the batch still posts. '
     + 'ALL OR NOTHING for real faults: if a note genuinely fails to post, the whole batch is rolled back, nothing is posted, and the error names the element. '
@@ -142,7 +145,7 @@ export const bulkApproveCreditNotesTool: McpTool = {
         type: 'string',
         enum: [...CREDIT_NOTE_AUTO_APPLY],
         description:
-          '"fifo" (default) applies each note\'s remainder to its entity\'s open documents oldest first; "linked" applies only to the linked document; "none" applies nothing (the credit stays on account).',
+          '"fifo" (default) applies each note\'s remainder to its entity\'s open documents oldest first (not for a supplier note that names a bill: that bill only); "linked" applies only to the linked document; "none" applies nothing (the credit stays on account).',
       },
       dry_run: {
         type: 'boolean',
@@ -175,6 +178,13 @@ export const bulkApproveCreditNotesTool: McpTool = {
     const unrefused = partitioned.postable.filter((p) => !approvalRefused.has(p.id));
     const vatRefused = await mirroredVatRefusals(ctx.companyId, liveOrder(unrefused, states).map((p) => p.id));
     const refusals = new Map([...approvalRefused, ...[...vatRefused].map(([id, why]) => [id, `vat_already_reversed: ${why}`] as const)]);
+    // A supplier draft whose bill can no longer be credited, read here so the dry run and the live call skip it alike.
+    for (const p of unrefused) {
+      const state = states.get(p.id);
+      if (refusals.has(p.id) || state?.documentType !== 'supplier' || !state.lockGroup) continue;
+      const why = await billCreditRefusal(ctx.companyId, state.lockGroup, { noteId: p.id });
+      if (why) refusals.set(p.id, `bill_cannot_be_credited: ${why}`);
+    }
     const postable = partitioned.postable.filter((p) => !refusals.has(p.id));
     const skipped = [...partitioned.skipped, ...partitioned.postable.filter((p) => refusals.has(p.id))
       .map((p) => ({ index: p.index, document_id: p.id, reason: refusals.get(p.id)! }))]
@@ -202,6 +212,9 @@ export const bulkApproveCreditNotesTool: McpTool = {
     if (args.dry_run === true) {
       // The live run meets the proportional-VAT refusal at approve (a skip); the dry run foresees it, in the live order.
       const split = await proportionalVatRefusals(ctx.companyId, liveOrder(postable, states).map((p) => p.id), autoApply);
+      // Several notes on one bill are counted together, as the live run meets them.
+      const full = await billCapacityRefusals(ctx.companyId, liveOrder(postable, states).map((p) => p.id).filter((id) => !split.has(id)));
+      for (const [id, why] of full) split.set(id, `bill_cannot_take_it: ${why}`);
       const wouldPost = postable.filter((p) => !split.has(p.id));
       const preview = ok({
         dry_run: true,
@@ -239,6 +252,9 @@ export const bulkApproveCreditNotesTool: McpTool = {
     // the note-to-first-document leg. Standalone notes sort under '' and are
     // mutually unconstrained.
     const ordered = liveOrder(postable, states).map((p) => ({ ...p, entryDate: states.get(p.id)?.entryDate }));
+    // Every supplier bill of the batch before the first journal number, or a bill's cancel and this call can deadlock.
+    const supplierNotes = ordered.filter((p) => states.get(p.id)?.documentType === 'supplier').map((p) => p.id);
+    if (supplierNotes.length > 0) await holdBulkSupplierBills(ctx.companyId, supplierNotes, autoApply === 'fifo');
     const { posted, raced } = await postPartitionedDocuments(ctx, ordered, adapter, racedReason);
 
     const byId = new Map(ordered.map((o) => [o.id, o.index]));

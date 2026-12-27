@@ -184,5 +184,13 @@ describe('the merged-rule banner heading, by cause (#1882 L-d)', () => {
     const { mergedRuleSentences } = await import('@/components/accounting/bank-rules/applyToast');
     expect(mergedRuleSentences([nameless])[0]).toContain('which was merged into another supplier');
   });
-});
 
+  it('a rule created with its run capped says what is left', async () => {
+    const { reportCreated } = await import('@/components/accounting/bank-rules/applyToast');
+    expect(reportCreated('Rule created', { applied: 100, autoPostLeftForNextRun: 34 })).toMatchObject({ applied: 100, autoPostLeftForNextRun: 34 });
+  });
+  it('says how many lines the run left for the next one', () => {
+    const r = buildApplyToast({ applied: 100, autoPostLeftForNextRun: 34 });
+    expect(r).toEqual({ kind: 'success', message: '100 categorised · 34 lines left — run the rules again' });
+  });
+});

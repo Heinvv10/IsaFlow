@@ -70,8 +70,9 @@ describeIfDb('credit-note applications are backed by the posted journal', () => 
 
   it('a note approved in IsaFlow posts its whole total and still applies in full', async () => {
     const bill = await seedBill(fx, { number: 'OK1', date: '2026-02-01', total: 500 });
+    const [expense] = (await sql`SELECT id FROM gl_accounts WHERE company_id = ${fx.companyId}::UUID AND account_code = '6000'`) as { id: string }[];
     const created = await inTx(fx, () => createCreditNote(fx.companyId, {
-      type: 'supplier', supplierId: fx.supplierId, creditDate: '2026-03-01', subtotal: 100, taxRate: 15,
+      type: 'supplier', supplierId: fx.supplierId, glAccountId: expense!.id, creditDate: '2026-03-01', subtotal: 100, taxRate: 15,
     }, fx.userId));
     await inTx(fx, () => approveCreditNote(fx.companyId, created.id, fx.userId, { autoApply: 'none' }));
 

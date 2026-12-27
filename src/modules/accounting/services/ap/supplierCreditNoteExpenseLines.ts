@@ -19,9 +19,9 @@
  *     earlier notes on the bill took, as `credit_note_expense_allocations`
  *     records it; notes approved before 892 recorded nothing and are REPLAYED
  *     in approval order. A leg whose account was deactivated since is credited
- *     on the fallback account, keeping its tags.
- *  2. What no leg can take (no bill, a bill with no journal, a bill already
- *     fully credited): the note's own `gl_account_id`, else default_expense —
+ *     on the note's own account, keeping its tags; without one the note is refused.
+ *  2. What no leg can take: the note's own `gl_account_id`. Without one a note
+ *     that names a bill is refused; an unlinked note falls to default_expense;
  *     untagged on a linked note; an unlinked note carries its header CC1 / CC2
  *     / BU there, as 870 posted them.
  *
@@ -30,6 +30,7 @@
  * a note on this bill can run between these reads and this note's rows.
  */
 import { sql } from '@/lib/neon';
+import { SupplierCreditNoteRefusal } from './supplierCreditNoteRules';
 import type { JournalLineInput } from '../../types/gl.types';
 import { canonicalSubtype } from '../gl/accountSubtypes';
 import { LATE_CLAIM_CLEARING_SUBTYPE } from '../gl/accountSubtypeVocabulary';
@@ -39,6 +40,7 @@ import {
 } from '../ar/invoiceRevenueLines';
 import { CreditNoteDimensionRefusal } from '../ar/creditNoteHeaderTags';
 import { assertBillLineAccounts } from './billLineAccountGuard';
+import { classifyBill, takeOnRoleIds, type BillKindRow } from './supplierOpeningBill';
 
 export interface SupplierCreditNotePosting {
   id: string;
@@ -56,6 +58,8 @@ export interface BillJournalLegRow {
   journal_line_id: string;
   gl_account_id: string;
   is_active: boolean;
+  account_code?: string | null;
+  account_name?: string | null;
   account_subtype: string | null;
   project_id: string | null;
   cc1_id: string | null;
@@ -115,15 +119,17 @@ export async function creditNoteExpenseJournalLines(
     return { lines, allocations: [] };
   }
   const billLegs = (await sql`
-    SELECT jl.id AS journal_line_id, jl.gl_account_id, a.is_active, a.account_subtype,
-           jl.project_id, jl.cc1_id, jl.cc2_id, jl.bu_id, jl.debit - jl.credit AS net
+    SELECT jl.id AS journal_line_id, jl.gl_account_id, a.is_active, a.account_code, a.account_name, a.account_subtype,
+           jl.project_id, jl.cc1_id, jl.cc2_id, jl.bu_id, jl.debit - jl.credit AS net, je.source, a.account_type,
+           EXISTS (SELECT 1 FROM supplier_invoice_items i WHERE i.supplier_invoice_id = si.id) AS has_items
     FROM supplier_invoices si
     JOIN gl_journal_lines jl
       ON jl.journal_entry_id = si.gl_journal_entry_id AND jl.company_id = si.company_id
+    JOIN gl_journal_entries je ON je.id = jl.journal_entry_id AND je.company_id = jl.company_id
     JOIN gl_accounts a ON a.id = jl.gl_account_id AND a.company_id = jl.company_id
     WHERE si.id = ${note.supplierInvoiceId}::UUID AND si.company_id = ${companyId}::UUID
     ORDER BY jl.created_at, jl.id
-  `) as BillJournalLegRow[];
+  `) as (BillJournalLegRow & BillKindRow)[];
   // What the live earlier notes took, per bill journal line.
   const taken = (await sql`
     SELECT a.journal_line_id, SUM(a.amount) AS amount
@@ -146,8 +152,27 @@ export async function creditNoteExpenseJournalLines(
   const roles = new Set([accounts.payableAccountId, accounts.vatInputAccountId]
     .filter((v): v is string => Boolean(v)).map((v) => v.toLowerCase()));
   const takenByLine = new Map(taken.map((r) => [String(r.journal_line_id), Number(r.amount)]));
-  const legs = billExpenseLegs(billLegs, roles, takenByLine, fallback);
+  // An opening balance has no expense to reverse: the note's own account takes the net, never opening balance equity.
+  const openingBalance = billLegs[0]?.source === 'auto_migration'
+    && classifyBill(billLegs, await takeOnRoleIds(companyId)) === 'opening';
+  const legs = openingBalance ? [] : billExpenseLegs(billLegs, roles, takenByLine, fallback);
   const out = allocateCreditNote(legs, note.amount, note.number, fallback, legacy.map((e) => Number(e.subtotal)), 'credit');
+  // A share of a deactivated account has no home but one the note names: never default expense.
+  const inactive = new Map(billLegs.filter((l) => l.is_active !== true)
+    .map((l) => [String(l.journal_line_id), `${l.account_code} ${l.account_name}`]));
+  const gone = note.glAccountId ? [] : [...new Set(out.allocations.filter((a) => !a.isExcess)
+    .flatMap((a) => inactive.get(String(a.journalLineId)) ?? []))];
+  if (gone.length > 0) {
+    const names = gone.join(', ');
+    throw new SupplierCreditNoteRefusal(`${names}, which this bill was booked to, is inactive now. Choose an account on the note `
+      + `(glAccountId, MCP gl_account_id) or reactivate ${names}. A saved draft cannot be edited: cancel it and raise it again `
+      + 'with that account, or reactivate the account and post it.');
+  }
+  // What no leg of the bill can take goes to the note's own account, never to default expense.
+  if (!note.glAccountId && out.allocations.some((a) => a.isExcess)) {
+    throw new SupplierCreditNoteRefusal(`Credit note ${note.number} is for more than this bill's lines still carry. `
+      + 'Lower it, or name the account for the rest (glAccountId, MCP gl_account_id).');
+  }
   return { lines: out.lines, allocations: out.allocations };
 }
 
