@@ -47,8 +47,9 @@ it('a peer holding the GRN key past 5 s: the POST answers 503 + Retry-After at ~
   await holder.query('BEGIN');
   await holder.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 620))', [company]);
   const req = request({ 'sb-access-token': token, active_company_id: company }, 'POST') as unknown as
-    { url: string; body: unknown };
+    { url: string; body: unknown; headers: Record<string, string> };
   req.url = '/api/accounting/goods-received';
+  req.headers['idempotency-key'] = crypto.randomUUID();
   req.body = { purchaseOrderId: po, receivedDate: '2026-09-08', receivedBy: 'NR',
     items: [{ poItemId: item, quantityReceived: 1, quantityRejected: 0 }] };
   const result = response();

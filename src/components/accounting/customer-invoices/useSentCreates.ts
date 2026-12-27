@@ -8,9 +8,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { v4 as uuid } from 'uuid';
 import { readSentCreates, removeInvoiceDraft, sentCreatePrefix, writeInvoiceDraft, type SentCreate } from '@/lib/invoiceDrafts';
-
-/** How long a key is taken to be answered with the same invoice: the server keeps it for 24 h (withHttpIdempotency). */
-export const KEY_ANSWERS_MS = 23 * 60 * 60 * 1000;
+import { KEY_ANSWERS_MS } from '@/lib/idempotency/keyLifetime';
 
 /** The app's own answer (`created`, `refused`: nothing was written), or none. */
 export type CreateOutcome = 'created' | 'refused' | 'unknown';
