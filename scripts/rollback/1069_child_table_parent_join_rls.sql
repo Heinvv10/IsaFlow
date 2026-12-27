@@ -1,11 +1,10 @@
 -- Rollback of scripts/migrations/sql/1069_child_table_parent_join_rls.sql.
 --
--- Drops 1069's policies on exactly its 28 tables, then its one function and the indexes it built. A table left with no
--- policy gets row security disabled and un-forced: app_user can again read and write every company's rows in it. A table
--- with a policy that predates 1069 (1069 accepts one that does not apply to app_user) keeps both row security flags as
--- they are, so that policy stays enforced; FORCE stays on there even if 1069 was what set it. A table that had row
--- security and no policy at all before 1069 cannot be told apart, and is disabled. No data is touched, and no
--- application code depends on the policies, so no code rollback is needed.
+-- Drops 1069's policies on exactly its 28 tables, disables and un-forces row security on all of them, then drops its one
+-- function and the indexes it built. app_user can again read and write every company's rows in these tables. That is
+-- their state before 1069: the migration refuses a table that had row security or a policy. A policy something else added
+-- after 1069 is not dropped, but is no longer enforced; check pg_policies for these tables before running this.
+-- No data is touched, and no application code depends on the policies, so no code rollback is needed.
 --
 -- Run as postgres, in one transaction:
 --   psql -v ON_ERROR_STOP=1 --single-transaction -f scripts/rollback/1069_child_table_parent_join_rls.sql
@@ -14,7 +13,7 @@
 
 SET LOCAL lock_timeout = '5s';
 
--- 1069 creates this one on loan_rate_points only. Dropped first: the loop below looks for policies that remain.
+-- 1069 creates this one on loan_rate_points only.
 DROP POLICY IF EXISTS system_curve_points_read ON public.loan_rate_points;
 
 DO $$
@@ -38,10 +37,8 @@ BEGIN
     ] LOOP
       EXECUTE format('DROP POLICY IF EXISTS %I ON public.%I', p, t);
     END LOOP;
-    IF NOT EXISTS (SELECT 1 FROM pg_catalog.pg_policy WHERE polrelid = format('public.%I', t)::regclass) THEN
-      EXECUTE format('ALTER TABLE public.%I NO FORCE ROW LEVEL SECURITY', t);
-      EXECUTE format('ALTER TABLE public.%I DISABLE ROW LEVEL SECURITY', t);
-    END IF;
+    EXECUTE format('ALTER TABLE public.%I NO FORCE ROW LEVEL SECURITY', t);
+    EXECUTE format('ALTER TABLE public.%I DISABLE ROW LEVEL SECURITY', t);
   END LOOP;
 END $$;
 

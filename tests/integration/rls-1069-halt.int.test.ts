@@ -1,6 +1,7 @@
 /**
- * Migration 1069's final check: system_curve_points_read is allowed on loan_rate_points for SELECT and nowhere else,
- * and each parent keeps a conditional app_user SELECT policy.
+ * Migration 1069's halts. A child table in a state 1069 did not create is refused before it is touched. The final check
+ * allows system_curve_points_read on loan_rate_points for SELECT and nowhere else, and requires that each parent keeps a
+ * conditional app_user SELECT policy.
  * PostgreSQL ORs permissive policies, so a stray one under that name would undo the tenant policies beside it.
  * Each test runs in one transaction that is rolled back.
  */
@@ -12,6 +13,7 @@ import { assertLocalFixtureDbUrl } from './fixtureDbGuard';
 assertLocalFixtureDbUrl('DATABASE_URL', process.env.DATABASE_URL, ['isaflow_schema_fixture']);
 
 const MIGRATION = readFileSync('scripts/migrations/sql/1069_child_table_parent_join_rls.sql', 'utf8');
+const ROLLBACK = readFileSync('scripts/rollback/1069_child_table_parent_join_rls.sql', 'utf8');
 /** The final check alone, for a state the statements before it would repair. */
 const HALT = MIGRATION.slice(MIGRATION.indexOf('-- ── the halt'));
 
@@ -98,5 +100,53 @@ describe('1069: the final check on a parent\'s own SELECT policy', () => {
     await c.query('CREATE POLICY zz_no_using ON public.purchase_orders FOR SELECT TO app_user');
     await expect(c.query(MIGRATION)).rejects.toThrow(refused);
     await expect(c.query('SELECT 1')).rejects.toThrow('current transaction is aborted');
+  });
+});
+
+describe('1069: a child table in a state it did not create', () => {
+  const T = 'public.customer_invoice_items';
+  const refused = '1069: customer_invoice_items already has row security or a policy that 1069 did not create';
+  const otherRole = `CREATE ROLE zz_1069_reader NOLOGIN;
+    CREATE POLICY zz_earlier ON ${T} FOR SELECT TO zz_1069_reader USING (true)`;
+  const state = async () => ({
+    flags: (await c.query(`SELECT relname, relrowsecurity, relforcerowsecurity FROM pg_class
+      WHERE relnamespace = 'public'::regnamespace AND relkind = 'r' ORDER BY 1`)).rows,
+    policies: (await c.query('SELECT * FROM pg_policies ORDER BY schemaname, tablename, policyname')).rows,
+  });
+  const expectRefusal = async () => {
+    const before = await state();
+    await c.query('SAVEPOINT s');
+    await expect(c.query(MIGRATION)).rejects.toThrow(refused);
+    await expect(c.query('SELECT 1')).rejects.toThrow('current transaction is aborted');
+    await c.query('ROLLBACK TO SAVEPOINT s');
+    expect(await state()).toEqual(before);
+  };
+
+  it.each([
+    ['row security on and no policy', `ALTER TABLE ${T} ENABLE ROW LEVEL SECURITY`],
+    ['FORCE alone', `ALTER TABLE ${T} FORCE ROW LEVEL SECURITY`],
+    ['row security on and a policy for another role', `ALTER TABLE ${T} ENABLE ROW LEVEL SECURITY; ${otherRole}`],
+    ['row security off and a dormant policy for another role', otherRole],
+    ['row security off and a dormant app_user policy', `CREATE POLICY zz_earlier ON ${T} FOR SELECT TO app_user USING (true)`],
+  ])('%s: refused, nothing changed', async (_name, setup) => {
+    await c.query(ROLLBACK);
+    await c.query(setup);
+    await expectRefusal();
+  });
+
+  it('only some of 1069\'s four policies: refused, nothing changed', async () => {
+    await c.query(`DROP POLICY tenant_isolation_via_parent_delete ON ${T}`);
+    await expectRefusal();
+  });
+
+  it('the first draft\'s single policy is 1069\'s own: replaced by the four', async () => {
+    await c.query(ROLLBACK);
+    await c.query(`ALTER TABLE ${T} ENABLE ROW LEVEL SECURITY;
+      CREATE POLICY tenant_isolation_via_parent ON ${T} TO app_user USING (false)`);
+    await c.query(MIGRATION);
+    const r = await c.query(`SELECT policyname FROM pg_policies
+      WHERE tablename = 'customer_invoice_items' AND policyname LIKE 'tenant\\_%' ORDER BY 1`);
+    expect(r.rows.map((x) => x.policyname)).toEqual(['delete', 'insert', 'select', 'update']
+      .map((cmd) => `tenant_isolation_via_parent_${cmd}`));
   });
 });

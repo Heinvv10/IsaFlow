@@ -62,6 +62,10 @@
 -- mirrors are created by app_service_sync_policies() in this same transaction. postgres, migration_admin and
 -- platform_admin bypass RLS.
 --
+-- STARTING STATE. A child table must have no row security (neither ENABLE nor FORCE) and no policy for any role, or
+-- already carry this migration's own policies (all four, or the first draft's one). Anything else stops the migration:
+-- the rollback does not record what was there, so it could not put it back. A second run finds its own policies.
+--
 -- Idempotent. Runs as the non-superuser owner, postgres. Rollback: scripts/rollback/1069_child_table_parent_join_rls.sql.
 
 -- ALTER TABLE takes ACCESS EXCLUSIVE on 28 live tables: give up rather than queue the application behind it.
@@ -197,6 +201,22 @@ BEGIN
         SELECT 1 FROM public.%3$I p
          WHERE p.id = %1$I.%2$I AND p.company_id = app.current_company_id()
       )$predicate$, r.child, r.fk, r.parent);
+    END IF;
+
+    -- See STARTING STATE. Before this table is touched; the exception undoes the whole transaction.
+    IF EXISTS (
+      SELECT 1 FROM pg_catalog.pg_class c
+       WHERE c.oid = format('public.%I', r.child)::regclass
+         AND (c.relrowsecurity OR c.relforcerowsecurity
+              OR EXISTS (SELECT 1 FROM pg_catalog.pg_policy p WHERE p.polrelid = c.oid))
+         AND NOT EXISTS (SELECT 1 FROM pg_catalog.pg_policy p
+                          WHERE p.polrelid = c.oid AND p.polname = 'tenant_isolation_via_parent')
+         AND (SELECT count(*) FROM pg_catalog.pg_policy p
+               WHERE p.polrelid = c.oid
+                 AND p.polname IN ('tenant_isolation_via_parent_select', 'tenant_isolation_via_parent_insert',
+                                   'tenant_isolation_via_parent_update', 'tenant_isolation_via_parent_delete')) < 4
+    ) THEN
+      RAISE EXCEPTION '1069: % already has row security or a policy that 1069 did not create', r.child;
     END IF;
 
     EXECUTE format('ALTER TABLE public.%I ENABLE ROW LEVEL SECURITY', r.child);
