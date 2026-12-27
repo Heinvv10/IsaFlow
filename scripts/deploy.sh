@@ -27,6 +27,9 @@ if ! flock -n 9; then
   exit 1
 fi
 
+source "$REPO_DIR/scripts/deploy/requireProdEnv.sh"
+require_prod_env_file "$DEPLOY_DIR"
+
 echo "=== Deploying IsaFlow ==="
 
 # Capture git SHA for Sentry release tagging
@@ -241,14 +244,8 @@ else
   echo "WARNING: $PROD_ENV not found — skipping migrations"
 fi
 
-# 3. Copy env file if not exists. The production file is velo:velo 0600, so
-# the deploy user cannot reliably stat it or copy into its directory without
-# sudo. Use root only for the file operation and preserve the least-privilege
-# owner/mode expected by the systemd service. Both colours read this one file.
-if ! sudo test -f "$DEPLOY_DIR/.env.local"; then
-  echo "Creating .env.local..."
-  sudo install -o velo -g velo -m 600 "$ENV_LOCAL" "$DEPLOY_DIR/.env.local"
-fi
+# 3. The production env file (both colours read it) was checked right after
+# the deploy lock: a release never creates it.
 
 # 4-7. Under the colour lock (rollback and restart-colours wait for it):
 # replace the idle colour with this build, install the unit template, start

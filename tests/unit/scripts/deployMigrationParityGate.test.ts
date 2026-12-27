@@ -45,15 +45,10 @@ describe('deploy.sh migration-parity gate', () => {
 });
 
 describe('deploy.sh protected production environment', () => {
-  it('checks the protected env file through sudo', () => {
-    expect(deploy).toContain('if ! sudo test -f "$DEPLOY_DIR/.env.local"; then');
-    expect(deploy).not.toContain('if [ ! -f "$DEPLOY_DIR/.env.local" ]; then');
-  });
-
-  it('installs a missing env file with production ownership and permissions', () => {
-    expect(deploy).toContain(
-      'sudo install -o velo -g velo -m 600 "$ENV_LOCAL" "$DEPLOY_DIR/.env.local"'
-    );
-    expect(deploy).not.toContain('sudo -u velo cp "$ENV_LOCAL" "$DEPLOY_DIR/.env.local"');
+  it('checks the protected env file through sudo and never creates it', () => {
+    const helper = readFileSync(join(process.cwd(), 'scripts', 'deploy', 'requireProdEnv.sh'), 'utf8');
+    expect(helper).toContain('if ! sudo -n test -f "$dir/.env.local"; then');
+    expect(deploy).toContain('require_prod_env_file "$DEPLOY_DIR"');
+    expect(deploy).not.toContain('sudo install -o velo -g velo -m 600 "$ENV_LOCAL"');
   });
 });
