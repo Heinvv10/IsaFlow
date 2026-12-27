@@ -12,6 +12,8 @@ import { Banknote, Save, Loader2 } from 'lucide-react';
 import { localISODate } from '@/lib/dateUtils';
 import { GatedDateField, useDateGate } from '@/components/forms/GatedDateField';
 import { fractionAsPercent, parseLoanRatePercent } from '@/modules/accounting/services/payroll/loanRateInput';
+import { LoanExemptionSelect } from '@/components/payroll/LoanExemptionSelect';
+import type { LoanExemption } from '@/modules/accounting/services/payroll/payrollLoanExemptionText';
 import { buildSchedule, type LoanMethod } from '@/modules/accounting/services/payroll/payrollLoanSchedule';
 
 interface Employee {
@@ -41,6 +43,7 @@ export default function NewLoanPage() {
   const [firstPeriodYear, setFirstPeriodYear] = useState<number>(nextMonth.getFullYear());
   const [firstPeriodMonth, setFirstPeriodMonth] = useState<number>(nextMonth.getMonth() + 1);
   const [startDate, setStartDate] = useState<string>(localISODate(now));
+  const [fringeExemption, setFringeExemption] = useState<LoanExemption | null>(null);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
 
@@ -85,7 +88,7 @@ export default function NewLoanPage() {
         body: JSON.stringify({
           employeeId, loanNumber: loanNumber.trim(), description: description.trim(),
           principal, annualInterestRate, termMonths, method,
-          startDate, firstPeriodYear, firstPeriodMonth,
+          startDate, firstPeriodYear, firstPeriodMonth, fringeExemption,
         }),
       });
       await assertOk(res, 'Could not create the loan - try again');
@@ -188,6 +191,8 @@ export default function NewLoanPage() {
                   className="w-full rounded-md bg-[var(--ff-surface-secondary)] border border-[var(--ff-border-primary)] text-sm px-3 py-2 text-[var(--ff-text-primary)] tabular-nums max-lg:min-h-11" />
               </div>
             </div>
+
+            <LoanExemptionSelect value={fringeExemption} onChange={setFringeExemption} />
 
             {error && <div className="text-sm text-red-400">{error}</div>}
 

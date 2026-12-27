@@ -5,7 +5,7 @@ import { withholdingFor, type LoanComponentsPresent, type WithheldLoan } from '.
 import { fringeOnlyLoanApplications } from './payrollRunLoanComponents';
 
 export interface RunLoanPayInput {
-  companyId: string; runId: string; periodYear: number; periodMonth: number; officialRate: number;
+  companyId: string; runId: string; periodYear: number; periodMonth: number; officialRate: number | null;
   employeeIds: ReadonlySet<string>;
   components: LoanComponentsPresent;
   onWithheld?: (withheld: WithheldLoan) => void;

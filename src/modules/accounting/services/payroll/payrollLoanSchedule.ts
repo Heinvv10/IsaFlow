@@ -1,4 +1,7 @@
 /** Employee loan types, errors and the amortisation schedule (moved out of payrollLoanService.ts, unchanged). */
+import { NoOfficialRateError } from './payrollLoanOfficialRate';
+
+import type { LoanExemption } from './payrollLoanExemptionText';
 
 export type LoanMethod = 'declining_balance' | 'straight_line' | 'interest_free';
 export type LoanStatus = 'active' | 'settled' | 'written_off' | 'cancelled';
@@ -21,6 +24,7 @@ export interface PayrollLoan {
   totalInterestCharged: number;
   totalPrincipalPaid: number;
   notes: string | null;
+  fringeExemption: LoanExemption | null;
   createdBy: string | null;
   createdAt: Date;
   updatedAt: Date;
@@ -55,10 +59,13 @@ export interface LoanPayment {
   createdAt: Date;
 }
 
-/** A first deduction before the loan's start month is skipped by every pay run, so creating one is refused. */
+/**
+ * Creating a loan whose first deduction is before its start month is refused. A pay run takes only its own month's instalment, so an
+ * earlier one is taken only if that month's run is still open and is recalculated; otherwise it is skipped.
+ */
 export class LoanFirstPeriodError extends Error {
   constructor() {
-    super("The first deduction can't be before the month the loan starts.");
+    super("The first deduction can't be before the month the loan starts. For an earlier pay run that is still open, use a start date in that month.");
     this.name = 'LoanFirstPeriodError';
   }
 }
@@ -83,9 +90,28 @@ export function round2(n: number): number {
   return Math.round(n * 100) / 100;
 }
 
-/** The month's low-interest-loan fringe benefit (Seventh Schedule §7): the rate shortfall on the opening balance. */
-export function fringeBenefitOf(officialRate: number, loanRate: number, opening: number): number {
+/** The rate a loan charges: an interest_free loan charges none, whatever rate its row holds. */
+export function chargedLoanRate(method: unknown, annualInterestRate: unknown): number {
+  return method === 'interest_free' ? 0 : Number(annualInterestRate);
+}
+
+/**
+ * The month's low-interest-loan fringe benefit (Seventh Schedule §7): the rate shortfall on the opening balance. With
+ * nothing outstanding there is none; otherwise a period with no official rate is refused.
+ */
+export function fringeBenefitOf(
+  officialRate: number | null, loanRate: number, opening: number, period: { periodYear: number; periodMonth: number },
+): number {
+  if (opening <= 0) return 0;
+  if (officialRate === null) throw new NoOfficialRateError(period.periodYear, period.periodMonth);
   return round2((Math.max(0, officialRate - loanRate) * opening) / 12);
+}
+
+/** As fringeBenefitOf, but nil for a loan the user marked exempt (payrollLoanExemption): asked first, so an exempt loan needs no rate. */
+export function loanBenefit(
+  exemption: unknown, officialRate: number | null, loanRate: number, opening: number, period: { periodYear: number; periodMonth: number },
+): number {
+  return exemption ? 0 : fringeBenefitOf(officialRate, loanRate, opening, period);
 }
 
 export interface BuildScheduleInput {

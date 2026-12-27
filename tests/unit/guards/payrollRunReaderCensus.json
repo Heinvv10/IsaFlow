@@ -317,6 +317,11 @@
    {"line":50,"text":"JOIN payroll_run_headers h ON h.id = l.run_id","class":"S","owner":"FQb1","why":"MIN over the company"},
    {"line":60,"text":"JOIN payroll_run_headers h ON h.id = l.run_id","class":"S","owner":"FQb1","why":"by run id"}
   ],
+  "src/modules/accounting/services/payroll/payrollCasualLimit.ts": [
+   {"line":55,"text":"(SELECT MAX(p.period_year * 12 + p.period_month) FROM payroll_loan_payments p WHERE p.loan_id = l.id)","class":"S","owner":"FQb1","why":"a loan's last repayment period: MAX over its payments, so several runs in a month do not change it"},
+   {"line":58,"text":"FROM payroll_loan_payments p WHERE p.loan_id = l.id), '[]'::jsonb) AS repaid","class":"S","owner":"FQb1","why":"what each run repaid, summed for months before the one judged: every run of a month counts"},
+   {"line":75,"text":"JOIN payroll_run_headers h ON h.id = l.run_id","class":"S","owner":"FQb1","why":"the run's own header, by run id"}
+  ],
   "src/modules/accounting/services/payroll/payrollLoanApply.ts": [
    {"line":54,"text":"FROM payroll_loan_schedule","class":"S","owner":"FQb1","why":"unpaid instalment of the due month; paid_flag stops a second run of the month taking it again"},
    {"line":79,"text":"INSERT INTO payroll_loan_payments (","class":"S","owner":"FQb1","why":"unique per loan-month: buildSchedule writes one instalment per due month and the unpaid-row read above (paid_flag) stops a second run of the month taking it, so the ON CONFLICT arm is only this run re-applying after a reversal; a schedule with two instalments in a month (weekly loans, refused by §0a.11) would overwrite the first"},
@@ -478,6 +483,7 @@
    {"line":68,"text":"LEFT JOIN payroll_employee_components pec ON pec.id = a.entity_id","class":"S","owner":"FQb1","why":"assignments named by audit rows"},
    {"line":80,"text":"FROM payroll_run_headers h","class":"S","owner":"FQb1","why":"by run id"},
    {"line":92,"text":"FROM payroll_run_headers h","class":"S","owner":"FQb1","why":"by run id"},
+   {"line":109,"text":"FROM payroll_run_headers h","class":"S","owner":"FQb1","why":"by run id (a loan exemption changed after calculation)"},
    {"line":128,"text":"JOIN payroll_run_headers h ON h.id = l.run_id","class":"S","owner":"FQb1","why":"by run id"},
    {"line":145,"text":"JOIN payroll_run_headers h ON h.id = l.run_id","class":"S","owner":"FQb1","why":"by run id"},
    {"line":164,"text":"JOIN payroll_run_headers h ON h.id = l.run_id","class":"S","owner":"FQb1","why":"by run id"},

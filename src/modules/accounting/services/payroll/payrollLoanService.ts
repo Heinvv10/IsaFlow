@@ -27,8 +27,13 @@ import {
   buildSchedule, LoanClosedError, LoanNotFoundError, assertFirstPeriodNotBeforeStart,
   type LoanMethod, type LoanPayment, type LoanScheduleRow, type LoanStatus, type PayrollLoan,
 } from './payrollLoanSchedule';
+import { monthOf } from './payrollCasualLimit';
+import { assertCasualRoomForNewLoan, recordExemption } from './payrollLoanExemption';
+import type { LoanExemption } from './payrollLoanExemptionText';
 
 export * from './payrollLoanSchedule';
+export * from './payrollLoanExemption';
+export * from './payrollLoanExemptionText';
 export * from './payrollLoanApply';
 export * from './payrollLoanDue';
 
@@ -53,6 +58,7 @@ function mapLoan(r: Row): PayrollLoan {
     totalInterestCharged: Number(r.total_interest_charged ?? 0),
     totalPrincipalPaid: Number(r.total_principal_paid ?? 0),
     notes: r.notes == null ? null : String(r.notes),
+    fringeExemption: (r.fringe_exemption ?? null) as LoanExemption | null,
     createdBy: r.created_by == null ? null : String(r.created_by),
     createdAt: r.created_at instanceof Date ? r.created_at : new Date(String(r.created_at)),
     updatedAt: r.updated_at instanceof Date ? r.updated_at : new Date(String(r.updated_at)),
@@ -84,6 +90,7 @@ export interface CreateLoanInput {
   firstPeriodYear: number;
   firstPeriodMonth: number;
   notes?: string;
+  fringeExemption?: LoanExemption | null;
   userId: string;
 }
 
@@ -109,12 +116,18 @@ export async function createLoan(input: CreateLoanInput): Promise<PayrollLoan> {
     'payrollLoanService',
   );
 
+  if (input.fringeExemption === 'casual_small') {
+    await lockCompanyPayrollApprovals(null, input.companyId);
+    await assertCasualRoomForNewLoan(input.companyId, input.employeeId, input.principal,
+      monthOf(input.startDate.getUTCFullYear(), input.startDate.getUTCMonth() + 1));
+  }
+
   const rows = (await sql`
     INSERT INTO payroll_loans (
       company_id, employee_id, loan_number, description, principal,
       annual_interest_rate, term_months, method, start_date,
       first_deduction_period_year, first_deduction_period_month,
-      outstanding_balance, notes, created_by
+      outstanding_balance, notes, created_by, fringe_exemption
     ) VALUES (
       ${input.companyId}::uuid,
       ${input.employeeId}::uuid,
@@ -129,12 +142,14 @@ export async function createLoan(input: CreateLoanInput): Promise<PayrollLoan> {
       ${input.firstPeriodMonth},
       ${input.principal},
       ${input.notes ?? null},
-      ${input.userId}
+      ${input.userId},
+      ${input.fringeExemption ?? null}
     )
     RETURNING *
   `) as Row[];
   if (!rows[0]) throw new Error('Loan INSERT returned no row');
   const loan = mapLoan(rows[0]);
+  if (input.fringeExemption) await recordExemption(input.companyId, loan.id, input.userId, 'create', null, input.fringeExemption);
 
   const schedule = buildSchedule({
     principal: input.principal,

@@ -137,7 +137,7 @@ describe('a fringe benefit', () => {
 
   it('an employee with a 3801 DEDUCTION assigned and no 3801 earning: blocked, and approved once the earning exists', async () => {
     const own = await addComponent(state.coA, 'Benefit recovery', '3801', 'deduction', false);
-    await addRow(own, 7.08, '2026-01-01', null, true);
+    await addRow(own, 6.88, '2026-01-01', null, true);
     await lowInterest();
     await recalculate(state.nov);
     await fringeBlocked();

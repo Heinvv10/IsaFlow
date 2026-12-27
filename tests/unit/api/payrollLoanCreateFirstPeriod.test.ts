@@ -51,7 +51,7 @@ describe('a loan created with a first deduction before its start month', () => {
   ])('start %s, first %i-%i: 400 in plain words and nothing written', async (start, year, month) => {
     const out = await post(start, year, month);
     expect(out.status).toBe(400);
-    expect(out.body.error?.message).toBe("The first deduction can't be before the month the loan starts.");
+    expect(out.body.error?.message).toBe("The first deduction can't be before the month the loan starts. For an earlier pay run that is still open, use a start date in that month.");
     expect(h.queries.filter((q) => q.includes('INSERT'))).toEqual([]);
   });
 
