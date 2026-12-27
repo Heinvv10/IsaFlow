@@ -25,6 +25,7 @@ const fmt = (n: number) => formatMoney(n);
 export function typeLabel(type: string): string {
   if (type === 'invoice') return 'Invoice';
   if (type === 'payment') return 'Payment';
+  if (type === 'credit_note') return 'Credit note';
   return type.charAt(0).toUpperCase() + type.slice(1);
 }
 
@@ -134,36 +135,34 @@ export function SupplierLedgerResults({ ledger }: { ledger: LedgerData }) {
         </table>
       </div>
 
-      {/* Summary strip */}
-      {ledger.transactions.length > 0 && (
-        <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-          {[
-            {
-              label: 'Opening Balance',
-              value: ledger.opening_balance,
-              color: 'text-[var(--ff-text-primary)]',
-            },
-            { label: 'Total Debits', value: totalDebits, color: 'text-red-700 dark:text-red-400' },
-            { label: 'Total Credits', value: totalCredits, color: 'text-teal-800 dark:text-teal-400' },
-            {
-              label: 'Closing Balance',
-              value: ledger.closing_balance,
-              color:
-                ledger.closing_balance > 0.005
-                  ? 'text-[var(--ff-text-primary)]'
-                  : 'text-teal-800 dark:text-teal-400',
-            },
-          ].map(({ label, value, color }) => (
-            <div
-              key={label}
-              className="bg-[var(--ff-bg-secondary)] rounded-lg border border-[var(--ff-border-light)] px-4 py-3"
-            >
-              <p className="text-xs text-[var(--ff-text-tertiary)] mb-1">{label}</p>
-              <p className={`tabular-nums font-semibold text-base ${color}`}>{fmt(value)}</p>
-            </div>
-          ))}
-        </div>
-      )}
+      {/* Summary strip: also for a period without movements, which still has a balance owed. */}
+      <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+        {[
+          {
+            label: 'Opening Balance',
+            value: ledger.opening_balance,
+            color: 'text-[var(--ff-text-primary)]',
+          },
+          { label: 'Total Debits', value: totalDebits, color: 'text-red-700 dark:text-red-400' },
+          { label: 'Total Credits', value: totalCredits, color: 'text-teal-800 dark:text-teal-400' },
+          {
+            label: 'Closing Balance',
+            value: ledger.closing_balance,
+            color:
+              ledger.closing_balance > 0.005
+                ? 'text-[var(--ff-text-primary)]'
+                : 'text-teal-800 dark:text-teal-400',
+          },
+        ].map(({ label, value, color }) => (
+          <div
+            key={label}
+            className="bg-[var(--ff-bg-secondary)] rounded-lg border border-[var(--ff-border-light)] px-4 py-3"
+          >
+            <p className="text-xs text-[var(--ff-text-tertiary)] mb-1">{label}</p>
+            <p className={`tabular-nums font-semibold text-base ${color}`}>{fmt(value)}</p>
+          </div>
+        ))}
+      </div>
     </>
   );
 }
