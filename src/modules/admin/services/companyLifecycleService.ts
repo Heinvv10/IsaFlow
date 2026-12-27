@@ -24,12 +24,10 @@
  * Accepted limits (same as the cancel-at-period-end void):
  * - money that later arrives against a voided charge is refused by
  *   settleSubscriptionCharge, which logs "no longer settleable" — a refund case.
- * - a charge the cron has already claimed when the delete runs is still
- *   debited, and stays 'cancelled': the cron's outcome writes
- *   (subscriptionChargeOutcome.ts) refuse to overwrite a voided charge, so the
- *   card is debited with nothing recording it. That is logged "Card debited
- *   for a charge that was voided mid-flight ... refund needed" and counted as
- *   refundNeeded in the runner result: a refund case, not a submission.
+ * - a charge the cron has claimed and has no answer for is NOT voided: the
+ *   money may have moved. If it was taken, the answer is recorded and logged
+ *   "... refund needed" (counted refundNeeded when it is the runner's own
+ *   call); if nothing was taken, the charge ends 'cancelled'.
  * - a subscription left on its old period because a charge was `submitted` at
  *   restore time: if that charge later FAILS, the cron retries it and then
  *   bills each missed cycle (the back-billing the restart avoids). Needs a long
@@ -60,7 +58,8 @@ export async function deleteCompany(companyId: string): Promise<boolean> {
       WHERE c.company_id = co.id
         AND s.id = c.subscription_id
         AND s.company_id = c.company_id
-        AND c.status IN ('queued','failed')
+        -- Never a claimed row with no answer yet (queued, attempt spent): the money may have moved.
+        AND (c.status = 'failed' OR (c.status = 'queued' AND c.attempt_count = 0))
         AND (s.current_period_end IS NULL
              OR c.period_start >= (s.current_period_end AT TIME ZONE 'UTC')::date)
       RETURNING c.id
@@ -112,7 +111,8 @@ export async function restoreCompany(companyId: string): Promise<boolean> {
       WHERE c.company_id = co.id
         AND s.id = c.subscription_id
         AND s.company_id = c.company_id
-        AND c.status IN ('queued','failed')
+        -- Never a claimed row with no answer yet (queued, attempt spent): the money may have moved.
+        AND (c.status = 'failed' OR (c.status = 'queued' AND c.attempt_count = 0))
         AND (s.current_period_end IS NULL
              OR c.period_start >= (s.current_period_end AT TIME ZONE 'UTC')::date)
       RETURNING c.id
@@ -132,7 +132,7 @@ export async function restoreCompany(companyId: string): Promise<boolean> {
           SELECT 1 FROM subscription_charges ic
           WHERE ic.subscription_id = s.id
             AND ic.company_id = s.company_id
-            AND ic.status = 'submitted'
+            AND (ic.status = 'submitted' OR (ic.status = 'queued' AND ic.attempt_count > 0))
         )
       RETURNING s.id
     )

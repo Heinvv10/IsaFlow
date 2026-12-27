@@ -205,6 +205,39 @@ describe('paystackClient — REST surface', () => {
     });
   });
 
+  // What the charge run may treat as "no money moved" (retry later) as against "unknown" (never resend).
+  it.each([
+    [400, 'Invalid authorization code', true],
+    [401, 'Invalid key', true],
+    [429, 'Too many requests', true],
+    [400, 'Duplicate Transaction Reference', false],
+    [408, 'Request timeout', false],
+    [500, 'Server error', false],
+    [502, 'Bad gateway', false],
+  ] as const)('a %i answer "%s" is a refusal: %s', async (status, message, refused) => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValueOnce(
+      new Response(JSON.stringify({ status: false, message }), { status })));
+    const { chargeAuthorization } = await import('@/modules/billing/services/paystackClient');
+    const { noMoneyMoved } = await import('@/modules/billing/services/paystackRefusal');
+    const err = await chargeAuthorization({ authorizationCode: 'a', email: 'a@b.co.za', amountCents: 1, reference: 'r' })
+      .then(() => null, (e: unknown) => e);
+    expect(err).toBeInstanceOf(Error);
+    expect(noMoneyMoved(err)).toBe(refused);
+  });
+
+  it('a missing secret key is a refusal: nothing was sent', async () => {
+    vi.stubEnv('PAYSTACK_SECRET_KEY', '');
+    const fetchMock = vi.fn();
+    vi.stubGlobal('fetch', fetchMock);
+    const { chargeAuthorization } = await import('@/modules/billing/services/paystackClient');
+    const { noMoneyMoved } = await import('@/modules/billing/services/paystackRefusal');
+    const err = await chargeAuthorization({ authorizationCode: 'a', email: 'a@b.co.za', amountCents: 1, reference: 'r' })
+      .then(() => null, (e: unknown) => e);
+    expect(noMoneyMoved(err)).toBe(true);
+    expect(fetchMock).not.toHaveBeenCalled();
+    vi.unstubAllEnvs();
+  });
+
   it('createPlan returns plan_code as planCode', async () => {
     const fetchMock = vi.fn().mockResolvedValueOnce(
       mockFetchOk({

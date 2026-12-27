@@ -59,6 +59,8 @@ export async function handleChargeFailed(
           updated_at = now()
       WHERE id = ${pr.subscription_charge_id}
         AND company_id = ${pr.company_id}
+        -- A late failure for a reference a retry has replaced says nothing about the retry.
+        AND (paystack_reference IS NULL OR paystack_reference = ${reference})
         AND status NOT IN ('failed', 'settled', 'cancelled')
     `);
   }

@@ -21,6 +21,10 @@
  * its status is reset by the 5-minute health pass, so it has no way to carry a
  * billing finding.
  *
+ * One subscription's error (subscriptionRunErrors) does not stop the run; any other error does. A run
+ * in which any subscription failed, or any debit went unanswered, answers 500 with the counts in
+ * error.details. A debit Paystack refused is an ordinary result and answers 200.
+ *
  * A lapsed subscription (period end more than one cycle ago) is charged once
  * for a period from today, never back-billed; the run returns it in
  * generated.resetLapsed, the dry run in resetLapsed (subscriptionChargePlan).
@@ -28,7 +32,7 @@
 
 import type { NextApiRequest, NextApiResponse } from 'next';
 import { withErrorHandler } from '@/lib/api-error-handler';
-import { apiResponse } from '@/lib/apiResponse';
+import { apiResponse, ErrorCode } from '@/lib/apiResponse';
 import { log } from '@/lib/logger';
 import { timingSafeEqualStr } from '@/lib/timingSafe';
 import {
@@ -37,6 +41,7 @@ import {
 } from '@/modules/billing/services/subscriptionBillingService';
 import { resolveStaleSubmittedCharges } from '@/modules/billing/services/subscriptionChargeVerify';
 import { planDueCharges, selectChargeableCharges } from '@/modules/billing/services/subscriptionChargePlan';
+import type { SubscriptionFailure } from '@/modules/billing/services/subscriptionRunErrors';
 
 /** Most rows listed per dry-run list; the counts are never capped. */
 const DRY_RUN_LIST_CAP = 200;
@@ -51,7 +56,8 @@ function isDryRun(req: NextApiRequest): boolean {
 }
 
 async function dryRun(res: NextApiResponse, started: number) {
-  const plan = await planDueCharges();
+  const failures: SubscriptionFailure[] = [];
+  const plan = await planDueCharges(new Date(), failures);
   const chargeable = await selectChargeableCharges();
   const view = ({ companyId, subscriptionId, periodStart, periodEnd, amountCents, currentPeriodEnd, daysOverdue, cyclesSkipped }:
     Awaited<ReturnType<typeof planDueCharges>>[number]) =>
@@ -76,6 +82,8 @@ async function dryRun(res: NextApiResponse, started: number) {
       zeroAmount: plan.filter((p) => p.outcome === 'skip_zero_amount').length,
     },
     wouldAttempt: chargeable.length,
+    failedCount: failures.length,
+    failed: failures.slice(0, DRY_RUN_LIST_CAP),
   };
   log.info('Cron dry run: subscription-charges', {
     durationMs: result.durationMs, wouldCreate: result.wouldCreateCount,
@@ -128,11 +136,16 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
       durationMs, created: generated.created, skippedGenerate: generated.skipped,
       unbilledNoMandate: generated.unbilledNoMandate, resetLapsed: generated.resetLapsedCount,
       cancelled: generated.cancelled,
-      voided: generated.voided, ...ran, staleVerified: verified,
+      voided: generated.voided, ...ran, planned: generated.planned, planFailed: generated.failed, staleVerified: verified,
     },
     'cron-subscription-charges',
   );
-  return apiResponse.success(res, { durationMs, verified, generated, ran });
+  const result = { durationMs, verified, generated, ran };
+  // 500, so the cron unit (curl --fail) goes red. Every write above is already committed.
+  if (generated.failed + ran.errored + ran.unknown + verified.errored > 0) {
+    return apiResponse.error(res, ErrorCode.INTERNAL_ERROR, 'Subscription charge run finished with failures', result);
+  }
+  return apiResponse.success(res, result);
 }
 
 export default withErrorHandler(handler as Parameters<typeof withErrorHandler>[0]);

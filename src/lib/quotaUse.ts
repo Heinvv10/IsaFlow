@@ -54,7 +54,7 @@ export function markQuotaUsed(kind: QuotaKind, units = 1): void {
  * Failures that prove a provider call never left this machine: the connection
  * was refused, the name did not resolve, or the connect itself timed out.
  */
-const NEVER_SENT = new Set(['ECONNREFUSED', 'ENOTFOUND', 'EAI_AGAIN', 'UND_ERR_CONNECT_TIMEOUT']);
+export const NEVER_SENT = new Set(['ECONNREFUSED', 'ENOTFOUND', 'EAI_AGAIN', 'UND_ERR_CONNECT_TIMEOUT']);
 
 /**
  * Called with the HTTP status of a provider answer that was not a success.

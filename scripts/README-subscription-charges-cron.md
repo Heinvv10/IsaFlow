@@ -63,6 +63,20 @@ whole system-health snapshot, not on a single finding. Find them with:
 journalctl -u isaflow-subscription-charges.service --no-pager | grep unbilled_no_mandate
 ```
 
+## When the run is not clean
+
+The route answers 500 (so the unit fails) when a subscription or charge failed
+on its own, or a debit got no answer. The others were still processed, and
+everything written is committed. `error.details` has `generated.failures`,
+`ran.failures` and `ran.unknown`. In Bugsink or the journal:
+
+- `billing.charge_run_subscription_failed`: ids and error code, one per failure;
+- `billing.debit_outcome_unknown`: the charge is `submitted` and is not retried.
+  The next runs ask Paystack. If Paystack has no transaction under the reference,
+  the verify fails every run until someone resolves the charge by hand.
+
+A 500 without those details is a run that stopped (database down, broken query).
+
 ## Dry run
 
 Same auth, nothing written, no Paystack call:

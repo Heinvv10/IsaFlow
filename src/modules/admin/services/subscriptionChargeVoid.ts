@@ -32,7 +32,8 @@ export async function voidOpenChargesForSubscription(subscriptionId: string): Pr
     WHERE s.id = ${subscriptionId}
       AND c.subscription_id = s.id
       AND c.company_id = s.company_id
-      AND c.status IN ('queued', 'failed')
+      -- Never a claimed row with no answer yet (queued, attempt spent): the money may have moved.
+      AND (c.status = 'failed' OR (c.status = 'queued' AND c.attempt_count = 0))
       AND (s.current_period_end IS NULL
            OR c.period_start >= (s.current_period_end AT TIME ZONE 'UTC')::date)
     RETURNING c.id
