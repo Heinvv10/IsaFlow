@@ -24,6 +24,8 @@ import { RunKindUnsupportedError } from '@/modules/accounting/services/payroll/p
 import { refreshCache } from '@/modules/accounting/services/payroll/sarsCodesService';
 
 let a: R;
+/** True when this suite added the 3601/2027 code row, so it removes that row and no other. */
+let addedCodeRow = false;
 type Res = { statusCode: number; body: { data?: Record<string, unknown>; error?: { message?: string; details?: { code?: string } } } };
 async function route(handler: unknown, method: string, url: string, query: Record<string, unknown>, body?: unknown): Promise<Res> {
   const req = request({ 'sb-access-token': a.tokens[a.admin]!, active_company_id: a.company }, method) as never as
@@ -45,8 +47,9 @@ beforeAll(async () => {
             sars_contact_first_name = 'Pat', sars_contact_last_name = 'Payroll', sars_contact_telephone = '0110000000',
             physical_address_line1 = '1 Main Road', physical_postal_code = '2000', physical_city = 'Johannesburg' WHERE id = $1`, [a.company]);
   // What IRP5 pre-validation needs to pass (as EFb's suites seed it): the year's source codes, the employee's identity.
-  await a.pool.query(`INSERT INTO sars_source_codes (code, effective_year, category, description, status)
-    VALUES ('3601', 2027, 'income', 'Income', 'active') ON CONFLICT DO NOTHING`);
+  // The table is shared by every suite on this database: a row already there is left alone, here and at the end.
+  addedCodeRow = (await a.pool.query(`INSERT INTO sars_source_codes (code, effective_year, category, description, status)
+    VALUES ('3601', 2027, 'income', 'Income', 'active') ON CONFLICT DO NOTHING RETURNING code`)).rows.length === 1;
   refreshCache();
   const { employee: monthly } = await a.employee(20000);
   await a.pool.query(`UPDATE payroll_employees SET date_of_birth = '1980-01-01', id_number = '8001015009087', tax_number = '0123456789'
@@ -70,6 +73,8 @@ beforeAll(async () => {
   expect((await a.api.approve(sep)).statusCode).toBe(200);
 }, 240_000);
 afterAll(async () => {
+  if (addedCodeRow) await a.pool.query(`DELETE FROM sars_source_codes WHERE code = '3601' AND effective_year = 2027`);
+  refreshCache();
   await dropReturnRows(a.pool, a.company);
   await cleanup(a);
 });
