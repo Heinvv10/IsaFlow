@@ -4,8 +4,8 @@
 -- disabled and un-forced only on a table that carried one of 1069's tenant policies (tenant_isolation_via_parent, or its
 -- _select, _insert, _update or _delete). app_user can again read and write every company's rows in those. That is their
 -- state before 1069: the migration refuses a table that had row security or a policy. A table with none of those policies
--- was not secured by 1069, so its row security and FORCE flags stay as they are: with row security on and no policy,
--- it goes on denying everything.
+-- was not secured by 1069, so its row security, FORCE flags and app_service mirrors stay as they are: with row security
+-- on and no app_user policy, it goes on denying app_user everything.
 --
 -- REFUSES, before changing anything, if any of the 28 tables has a policy that is not 1069's own: disabling row security
 -- would leave it in the catalog but stop enforcing it. 1069's own are tenant_isolation_via_parent_select, _insert,
@@ -81,6 +81,7 @@ BEGIN
        WHERE polrelid = format('public.%I', t)::regclass
          AND polname IN ('tenant_isolation_via_parent', 'tenant_isolation_via_parent_select', 'tenant_isolation_via_parent_insert',
                          'tenant_isolation_via_parent_update', 'tenant_isolation_via_parent_delete'));
+    CONTINUE WHEN NOT secured;
     FOREACH p IN ARRAY ARRAY[
       'tenant_isolation_via_parent', 'tenant_isolation_via_parent_select', 'tenant_isolation_via_parent_insert', 'tenant_isolation_via_parent_update',
       'tenant_isolation_via_parent_delete',
@@ -88,10 +89,8 @@ BEGIN
     ] LOOP
       EXECUTE format('DROP POLICY IF EXISTS %I ON public.%I', p, t);
     END LOOP;
-    IF secured THEN
-      EXECUTE format('ALTER TABLE public.%I NO FORCE ROW LEVEL SECURITY', t);
-      EXECUTE format('ALTER TABLE public.%I DISABLE ROW LEVEL SECURITY', t);
-    END IF;
+    EXECUTE format('ALTER TABLE public.%I NO FORCE ROW LEVEL SECURITY', t);
+    EXECUTE format('ALTER TABLE public.%I DISABLE ROW LEVEL SECURITY', t);
   END LOOP;
 END $$;
 

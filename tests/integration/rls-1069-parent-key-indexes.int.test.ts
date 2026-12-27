@@ -99,6 +99,25 @@ describe('1069: parent-key indexes', () => {
     expect(await leading()).toEqual([FROM_1069[0], 'zz_partial', FROM_1069[1], 'zz_invalid', FROM_1069[2], 'zz_hash']);
   });
 
+  it('every child table is locked ACCESS EXCLUSIVE before the first index is built (no lock upgrade)', async () => {
+    // A fresh transaction: beforeEach's rollback already holds all the locks this test looks for.
+    await c.query('ROLLBACK');
+    await c.query('BEGIN');
+    await c.query(`DROP INDEX IF EXISTS public.${FROM_1069[0]}, public.${FROM_311[0]}`);
+    await c.query(`CREATE TEMP TABLE zz_locked (name text) ON COMMIT DROP;
+      CREATE FUNCTION public.zz_1069_locks() RETURNS event_trigger LANGUAGE plpgsql AS $f$
+      BEGIN
+        IF NOT EXISTS (SELECT 1 FROM zz_locked) THEN
+          INSERT INTO zz_locked SELECT cl.relname FROM pg_locks l JOIN pg_class cl ON cl.oid = l.relation
+           WHERE l.pid = pg_backend_pid() AND l.mode = 'AccessExclusiveLock' AND l.granted AND cl.relkind = 'r';
+        END IF;
+      END $f$;
+      CREATE EVENT TRIGGER zz_1069_locks ON ddl_command_start WHEN TAG IN ('CREATE INDEX') EXECUTE FUNCTION public.zz_1069_locks()`);
+    await c.query(MIGRATION);
+    const r = await c.query('SELECT name FROM zz_locked WHERE name = ANY ($1)', [CHILDREN.map((ch) => ch.table)]);
+    expect(r.rows.map((x) => x.name).sort()).toEqual(CHILDREN.map((ch) => ch.table).sort());
+  });
+
   it('the all-table cost check reports a key whose only index is invalid, partial or not btree', async () => {
     const three = CHILDREN.filter((ch) => KEYS.some(([table]) => table === ch.table));
     await c.query(MIGRATION);

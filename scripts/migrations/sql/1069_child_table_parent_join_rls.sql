@@ -24,8 +24,8 @@
 -- the ledger trigger reads and updates gl_account_balances once per journal line, and 200 lines took 1,480 ms (20
 -- companies, 6,000 accounts) against 34 ms for EXISTS.
 --
--- LOCK HOLD. The CREATE INDEX statements (up to three) are plain, so writes to those tables wait from the first one until
--- this file commits. CONCURRENTLY is not available: the runner (applyOne in scripts/lib/migrationFiles.ts) wraps each
+-- LOCK HOLD. All 28 tables are locked ACCESS EXCLUSIVE, in name order, before anything on them is read or changed, the
+-- indexes included, so reads and writes of each wait from then until this file commits. CONCURRENTLY is not available: the runner (applyOne in scripts/lib/migrationFiles.ts) wraps each
 -- file in BEGIN/COMMIT, PostgreSQL refuses CREATE INDEX CONCURRENTLY inside a transaction, and the runner has no other mode.
 -- Measured on a throwaway PostgreSQL 16 (fsync on, busy machine, file cache warm), five runs per size through applyOne,
 -- with other sessions writing and reading in a loop:
@@ -36,7 +36,8 @@
 -- Most of the hold at dev's size is the policy DDL, whose ACCESS EXCLUSIVE locks block reads too, so building the indexes
 -- elsewhere would not remove it. These figures exclude time spent waiting for a lock another session holds: each wait is
 -- capped by the 5 s lock_timeout below, and the locks already taken stay held during it.
--- The figures also predate locking all 28 tables before the first check, so reads of each now wait from that point to commit.
+-- The figures also predate locking all 28 tables first (and building the indexes under those locks), so reads of each now
+-- wait from that point to commit.
 --
 -- PARENTS THAT WERE A CHOICE
 --   gl_account_balances            gl_accounts (the trigger that writes the row works per account), not fiscal_periods.
@@ -95,42 +96,6 @@ VALUES ('loan_system_rate_curve_ids()',
         'nothing; returns the ids of the shared system rate curves (is_system, no company), for the loan_rate_points read policy',
         public.app_definer_hash('public.loan_system_rate_curve_ids()'::regprocedure))
 ON CONFLICT (signature) DO UPDATE SET writes = EXCLUDED.writes, body_md5 = EXCLUDED.body_md5;
-
--- ── the missing parent-key indexes (see COST) ────────────────────────────────
-
--- Each is built only where no usable index (valid, not partial, btree) already leads with the parent key. Migration 311
--- has the same three under other names (idx_cii_invoice_id, idx_cql_quote_id, idx_csoi_sales_order_id): isaflow_dev and
--- the CI baseline record 311 as applied but lack them, and another database may still have them. A second run finds the
--- index the first one built. CREATE INDEX has no IF NOT EXISTS on purpose: an unusable index under one of these names
--- must stop the migration, not pass for the index. The rollback drops only an index built here, never one that was there before.
-
-DO $$
-DECLARE
-  r record;
-BEGIN
-  FOR r IN SELECT * FROM (VALUES
-    ('idx_customer_invoice_items_invoice',   'customer_invoice_items',     'invoice_id'),
-    ('idx_customer_quote_lines_quote',       'customer_quote_lines',       'quote_id'),
-    ('idx_customer_sales_order_items_order', 'customer_sales_order_items', 'sales_order_id')
-  ) AS v(index_name, child, fk) LOOP
-    IF NOT EXISTS (
-      SELECT 1
-        FROM pg_index i
-        JOIN pg_class ic ON ic.oid = i.indexrelid
-        JOIN pg_am am ON am.oid = ic.relam
-        JOIN pg_attribute a ON a.attrelid = i.indrelid AND a.attnum = i.indkey[0]
-       WHERE i.indrelid = format('public.%I', r.child)::regclass
-         AND a.attname = r.fk
-         AND am.amname = 'btree'
-         AND i.indisvalid
-         AND i.indpred IS NULL
-    ) THEN
-      EXECUTE format('CREATE INDEX %I ON public.%I (%I)', r.index_name, r.child, r.fk);
-      -- The rollback drops only an index that carries this comment.
-      EXECUTE format('COMMENT ON INDEX public.%I IS %L', r.index_name, 'built by migration 1069');
-    END IF;
-  END LOOP;
-END $$;
 
 -- ── the four policies on each table ──────────────────────────────────────────
 -- 27 parents carry company_id. document_links' parent does not: its two predicates are written out below.
@@ -269,6 +234,45 @@ DROP POLICY IF EXISTS system_curve_points_read ON public.loan_rate_points;
 CREATE POLICY system_curve_points_read ON public.loan_rate_points
   FOR SELECT TO app_user
   USING (curve_id IN (SELECT public.loan_system_rate_curve_ids()));
+
+-- ── the missing parent-key indexes (see COST) ────────────────────────────────
+
+-- After the block above on purpose: it holds ACCESS EXCLUSIVE on all three tables, so CREATE INDEX needs no lock
+-- upgrade. Before it, CREATE INDEX's SHARE lock was upgraded later, which deadlocks with a request that had read the table
+-- and then writes to it.
+-- Each is built only where no usable index (valid, not partial, btree) already leads with the parent key. Migration 311
+-- has the same three under other names (idx_cii_invoice_id, idx_cql_quote_id, idx_csoi_sales_order_id): isaflow_dev and
+-- the CI baseline record 311 as applied but lack them, and another database may still have them. A second run finds the
+-- index the first one built. CREATE INDEX has no IF NOT EXISTS on purpose: an unusable index under one of these names
+-- must stop the migration, not pass for the index. The rollback drops only an index built here, never one that was there before.
+
+DO $$
+DECLARE
+  r record;
+BEGIN
+  FOR r IN SELECT * FROM (VALUES
+    ('idx_customer_invoice_items_invoice',   'customer_invoice_items',     'invoice_id'),
+    ('idx_customer_quote_lines_quote',       'customer_quote_lines',       'quote_id'),
+    ('idx_customer_sales_order_items_order', 'customer_sales_order_items', 'sales_order_id')
+  ) AS v(index_name, child, fk) LOOP
+    IF NOT EXISTS (
+      SELECT 1
+        FROM pg_index i
+        JOIN pg_class ic ON ic.oid = i.indexrelid
+        JOIN pg_am am ON am.oid = ic.relam
+        JOIN pg_attribute a ON a.attrelid = i.indrelid AND a.attnum = i.indkey[0]
+       WHERE i.indrelid = format('public.%I', r.child)::regclass
+         AND a.attname = r.fk
+         AND am.amname = 'btree'
+         AND i.indisvalid
+         AND i.indpred IS NULL
+    ) THEN
+      EXECUTE format('CREATE INDEX %I ON public.%I (%I)', r.index_name, r.child, r.fk);
+      -- The rollback drops only an index that carries this comment.
+      EXECUTE format('COMMENT ON INDEX public.%I IS %L', r.index_name, 'built by migration 1069');
+    END IF;
+  END LOOP;
+END $$;
 
 -- ── the service pool's mirrors, in this transaction ──────────────────────────
 
