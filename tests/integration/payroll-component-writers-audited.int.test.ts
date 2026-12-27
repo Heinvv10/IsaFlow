@@ -24,7 +24,8 @@ assertDisposable();
 const pool = new Pool({ connectionString: process.env.DATABASE_URL, max: 3 });
 const company = crypto.randomUUID();
 const admin = crypto.randomUUID();
-const pkg = crypto.randomUUID();
+// The package's id is in a package row's audit entry. It always carries the amount's digits, so only the amount itself may match.
+const pkg = `00004321${crypto.randomUUID().slice(8)}`;
 let call: ReturnType<typeof routeCaller>;
 let employee = '';
 let salary = '';
@@ -106,7 +107,7 @@ describe('1. every writer is audited, and refuses a calculated run until it is r
     for (const a of audits) {
       expect(a.user_id).toBe(admin);
       expect(a.changes.metadata).toMatchObject({ channel: 'rest' });
-      expect(JSON.stringify(a.changes)).not.toMatch(/amount|4321/);
+      expect(JSON.stringify(a.changes)).not.toMatch(/amount|4321\.09/);
     }
     expect((await recalc(run)).statusCode).toBe(200);
     expect(await blocker(run)).toBeNull();
