@@ -94,7 +94,7 @@ ON CONFLICT (signature) DO UPDATE SET writes = EXCLUDED.writes, body_md5 = EXCLU
 -- has the same three under other names (idx_cii_invoice_id, idx_cql_quote_id, idx_csoi_sales_order_id): isaflow_dev and
 -- the CI baseline record 311 as applied but lack them, and another database may still have them. A second run finds the
 -- index the first one built. CREATE INDEX has no IF NOT EXISTS on purpose: an unusable index under one of these names
--- must stop the migration, not pass for the index. The rollback drops these three names only, so never 311's.
+-- must stop the migration, not pass for the index. The rollback drops only an index built here, never one that was there before.
 
 DO $$
 DECLARE
@@ -118,6 +118,8 @@ BEGIN
          AND i.indpred IS NULL
     ) THEN
       EXECUTE format('CREATE INDEX %I ON public.%I (%I)', r.index_name, r.child, r.fk);
+      -- The rollback drops only an index that carries this comment.
+      EXECUTE format('COMMENT ON INDEX public.%I IS %L', r.index_name, 'built by migration 1069');
     END IF;
   END LOOP;
 END $$;
@@ -226,7 +228,8 @@ SELECT public.app_service_sync_policies();
 
 -- ── the halt ─────────────────────────────────────────────────────────────────
 -- A policy is only as strong as its parent's row security, and a stray permissive policy beside it would OR it away.
--- pg_depend names every table a policy sits on or reads. system_curve_points_read is allowed only on loan_rate_points,
+-- pg_depend names every table a policy sits on or reads. Each table read must have a permissive app_user SELECT policy,
+-- and none that is plainly USING (true). That does not prove what a condition enforces. system_curve_points_read is allowed only on loan_rate_points,
 -- for SELECT: under that name anywhere else it stops the migration, for a person to judge, rather than being dropped.
 
 DO $$
@@ -258,6 +261,19 @@ BEGIN
                                  AND d.refclassid = 'pg_class'::regclass
       JOIN pg_catalog.pg_class c ON c.oid = d.refobjid AND c.relkind = 'r'
      WHERE NOT (c.relrowsecurity AND c.relforcerowsecurity)
+    UNION
+    SELECT format('%s needs app_user SELECT policies with a condition', c.relname)
+      FROM mine
+      JOIN pg_catalog.pg_depend d ON d.classid = 'pg_policy'::regclass AND d.objid = mine.oid
+                                 AND d.refclassid = 'pg_class'::regclass
+      JOIN pg_catalog.pg_class c ON c.oid = d.refobjid AND c.relkind = 'r'
+     CROSS JOIN LATERAL (
+       SELECT count(*) AS n, bool_or(pg_get_expr(p.polqual, p.polrelid) = 'true') AS open
+         FROM pg_catalog.pg_policy p
+        WHERE p.polrelid = c.oid AND p.polpermissive AND p.polcmd IN ('r', '*')
+          AND p.polroles && ARRAY[0::oid, 'app_user'::regrole::oid]
+     ) s
+     WHERE c.oid NOT IN (SELECT polrelid FROM mine) AND (s.n = 0 OR s.open)
     UNION
     SELECT format('unexpected policy %s on %s', p.polname, p.polrelid::regclass)
       FROM mine JOIN pg_catalog.pg_policy p ON p.polrelid = mine.polrelid

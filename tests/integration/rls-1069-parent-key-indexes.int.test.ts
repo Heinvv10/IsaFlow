@@ -72,6 +72,14 @@ describe('1069: parent-key indexes', () => {
     expect(await leading()).toEqual(FROM_311);
   });
 
+  it('one already there under a name 1069 uses is left by the rollback', async () => {
+    const [table, key, , name] = KEYS[0];
+    await c.query(`CREATE INDEX ${name} ON public.${table} (${key})`);
+    await c.query(MIGRATION);
+    await c.query(ROLLBACK);
+    expect(await leading()).toEqual([name]);
+  });
+
   it('each table is judged on its own: with one of 311\'s present, only the other two are built', async () => {
     const [table, key, name] = KEYS[1];
     await c.query(`CREATE INDEX ${name} ON public.${table} (${key})`);

@@ -1,5 +1,6 @@
 /**
- * Migration 1069's final check: system_curve_points_read is allowed on loan_rate_points for SELECT and nowhere else.
+ * Migration 1069's final check: system_curve_points_read is allowed on loan_rate_points for SELECT and nowhere else,
+ * and each parent keeps a conditional app_user SELECT policy.
  * PostgreSQL ORs permissive policies, so a stray one under that name would undo the tenant policies beside it.
  * Each test runs in one transaction that is rolled back.
  */
@@ -53,5 +54,22 @@ describe('1069: the final check on system_curve_points_read', () => {
     await stray('loan_rate_points', 'ALL');
     await c.query(MIGRATION);
     expect(await command()).toEqual([{ cmd: 'SELECT' }]);
+  });
+});
+
+describe('1069: the final check on a parent\'s own SELECT policy', () => {
+  const refused = '1069: purchase_orders needs app_user SELECT policies with a condition';
+
+  it('a permissive USING (true) on a parent stops the migration', async () => {
+    await c.query('CREATE POLICY zz_open ON public.purchase_orders FOR SELECT TO app_user USING (true)');
+    await expect(c.query(MIGRATION)).rejects.toThrow(refused);
+  });
+
+  it('a parent with no app_user SELECT policy stops the migration', async () => {
+    const r = await c.query(`SELECT policyname FROM pg_policies WHERE schemaname = 'public'
+      AND tablename = 'purchase_orders' AND cmd IN ('SELECT', 'ALL') AND roles && ARRAY['app_user', 'public']::name[]`);
+    expect(r.rows.length).toBeGreaterThan(0);
+    for (const { policyname } of r.rows) await c.query(`DROP POLICY "${policyname}" ON public.purchase_orders`);
+    await expect(c.query(MIGRATION)).rejects.toThrow(refused);
   });
 });

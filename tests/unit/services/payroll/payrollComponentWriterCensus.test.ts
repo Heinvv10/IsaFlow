@@ -40,6 +40,7 @@ const INDIRECT: Record<string, [number, string]> = {
   'scripts/lib/demoReseed/types.ts': [1, 'Demo reseed: the insert order names the table; rows are fixed-amount Basic Salary assignments of the fictional employees, inserted with them'],
   // (its DELETE FROM ${step.table} builder moved to wipeSql.ts, which never names the table, so it is no longer counted)
   'scripts/lib/demoReseed/wipePlan.ts': [1, 'Demo reseed: a Demo-scoped DELETE step (via payroll_employees.employee_id): the table name in the step list'],
+  'scripts/rollback/1069_child_table_parent_join_rls.sql': [1, 'rollback of 1069: the table name in the list whose row security is switched off, no row written'],
   // Wave 6 EF: read-only routes that read the table and splice the final-run fragment (sql.unsafe(payRunFinalSql(...))).
   'pages/api/payroll/irp5/summary.ts': [1, 'read-only: the one sql.unsafe is payRunFinalSql (final runs), no write'],
   // Wave 6 FQc: the weekly/fortnightly refusal reads which employees hold a 3810/3801/percent-of-RFI row.
