@@ -243,8 +243,8 @@ describe('1069: the rollback beside a policy 1069 did not create', () => {
   });
 });
 
-describe('1069: the rollback of the first draft\'s state', () => {
-  it('drops the draft policy and leaves row security off and un-forced', async () => {
+describe('1069: the rollback of other states', () => {
+  it('the first draft\'s policy is dropped and row security left off and un-forced', async () => {
     const T = 'public.customer_invoice_items';
     await c.query(ROLLBACK);
     await c.query(`ALTER TABLE ${T} ENABLE ROW LEVEL SECURITY; ALTER TABLE ${T} FORCE ROW LEVEL SECURITY;
@@ -254,6 +254,17 @@ describe('1069: the rollback of the first draft\'s state', () => {
     expect(after.policies.filter((p) => p.tablename === 'customer_invoice_items')).toEqual([]);
     expect(after.flags.find((f) => f.relname === 'customer_invoice_items'))
       .toMatchObject({ relrowsecurity: false, relforcerowsecurity: false });
+  });
+
+  it('a table 1069 did not secure, on and forced with no policy, stays so', async () => {
+    const T = 'public.customer_invoice_items';
+    await c.query(ROLLBACK);
+    await c.query(`ALTER TABLE ${T} ENABLE ROW LEVEL SECURITY; ALTER TABLE ${T} FORCE ROW LEVEL SECURITY`);
+    await c.query(ROLLBACK);
+    const after = await state();
+    expect(after.policies.filter((p) => p.tablename === 'customer_invoice_items')).toEqual([]);
+    expect(after.flags.find((f) => f.relname === 'customer_invoice_items'))
+      .toMatchObject({ relrowsecurity: true, relforcerowsecurity: true });
   });
 });
 

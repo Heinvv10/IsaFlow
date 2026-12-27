@@ -1,8 +1,11 @@
 -- Rollback of scripts/migrations/sql/1069_child_table_parent_join_rls.sql.
 --
--- Drops 1069's policies on exactly its 28 tables, disables and un-forces row security on all of them, then drops its one
--- function and the indexes it built. app_user can again read and write every company's rows in these tables. That is
--- their state before 1069: the migration refuses a table that had row security or a policy.
+-- Drops 1069's policies on exactly its 28 tables, then drops its one function and the indexes it built. Row security is
+-- disabled and un-forced only on a table that carried one of 1069's tenant policies (tenant_isolation_via_parent, or its
+-- _select, _insert, _update or _delete). app_user can again read and write every company's rows in those. That is their
+-- state before 1069: the migration refuses a table that had row security or a policy. A table with none of those policies
+-- was not secured by 1069, so its row security and FORCE flags stay as they are: with row security on and no policy,
+-- it goes on denying everything.
 --
 -- REFUSES, before changing anything, if any of the 28 tables has a policy that is not 1069's own: disabling row security
 -- would leave it in the catalog but stop enforcing it. 1069's own are tenant_isolation_via_parent_select, _insert,
@@ -37,6 +40,7 @@ DECLARE
   t text;
   p text;
   v text;
+  secured boolean;
 BEGIN
   -- Lock first (see LOCKS above): the check below cannot see an uncommitted policy.
   FOR t IN SELECT name FROM unnest(tables) AS name ORDER BY name LOOP
@@ -71,6 +75,12 @@ BEGIN
   DROP POLICY IF EXISTS system_curve_points_read ON public.loan_rate_points;
 
   FOREACH t IN ARRAY tables LOOP
+    -- Asked before the drops. Without a tenant policy, 1069 did not turn this table's row security on.
+    secured := EXISTS (
+      SELECT 1 FROM pg_catalog.pg_policy
+       WHERE polrelid = format('public.%I', t)::regclass
+         AND polname IN ('tenant_isolation_via_parent', 'tenant_isolation_via_parent_select', 'tenant_isolation_via_parent_insert',
+                         'tenant_isolation_via_parent_update', 'tenant_isolation_via_parent_delete'));
     FOREACH p IN ARRAY ARRAY[
       'tenant_isolation_via_parent', 'tenant_isolation_via_parent_select', 'tenant_isolation_via_parent_insert', 'tenant_isolation_via_parent_update',
       'tenant_isolation_via_parent_delete',
@@ -78,8 +88,10 @@ BEGIN
     ] LOOP
       EXECUTE format('DROP POLICY IF EXISTS %I ON public.%I', p, t);
     END LOOP;
-    EXECUTE format('ALTER TABLE public.%I NO FORCE ROW LEVEL SECURITY', t);
-    EXECUTE format('ALTER TABLE public.%I DISABLE ROW LEVEL SECURITY', t);
+    IF secured THEN
+      EXECUTE format('ALTER TABLE public.%I NO FORCE ROW LEVEL SECURITY', t);
+      EXECUTE format('ALTER TABLE public.%I DISABLE ROW LEVEL SECURITY', t);
+    END IF;
   END LOOP;
 END $$;
 
