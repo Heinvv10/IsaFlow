@@ -85,7 +85,7 @@ describe('rate-limit key census (R-175)', () => {
     expect(found.charges.length).toBeGreaterThan(100);
     expect(found.charges.map((s) => s.pattern)).toEqual(expect.arrayContaining([
       'portal-auth:*', 'afs-portal-magic-link:*', 'login:ip:*', 'login:email:*', 'invite-accept:*',
-      'ai:nl-query:co:*:day', 'send:invoice-email:ip:*', 'report:reports-pdf:co:*', 'statement-bulk-email:attempts:*:*',
+      'ai:ai-forecast:co:*:day', 'send:invoice-email:ip:*', 'report:reports-pdf:co:*', 'statement-bulk-email:attempts:*:*',
     ]));
   });
 

@@ -36,7 +36,7 @@ vi.mock('@/modules/accounting/services/reports/cashFlowForecastDataService', () 
   getRecurringTemplates: async () => [], toNum: (v: unknown) => Number(v ?? 0),
 }));
 
-// max_tokens 1024 -> 30 s; 512 -> 20 s (nl-query's bound for 512; ai-categorize uses 15 s for 256 tokens);
+// max_tokens 1024 -> 30 s; 512 -> 20 s (ai-categorize uses 15 s for 256 tokens);
 // the cash-flow forecast asks for 1000 -> 30 s.
 type Route = {
   name: string; handler: H; timeoutMs: number;

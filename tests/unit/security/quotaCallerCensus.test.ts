@@ -21,7 +21,7 @@
  *
  * This is reachability, read from source: it proves a path exists, not that
  * every success path takes it. The behaviour is tested where the use is
- * recorded (quotaUseChokepoints, aiRoutesQuotaUse, nlQueryQuotaRefund).
+ * recorded (quotaUseChokepoints, aiRoutesQuotaUse).
  * It reads `git ls-files`, so a new route counts once it is tracked.
  *
  * What it cannot see: a promise that is started and not awaited (it keeps the
@@ -39,7 +39,6 @@ const API = 'pages/api/';
 
 /** Routes whose unused daily unit comes back, and where their work records its use. */
 const REFUNDABLE: Record<string, { kind: 'ai' | 'send'; marksIn: string }> = {
-  'accounting/nl-query.ts': { kind: 'ai', marksIn: 'pages/api/accounting/nl-query.ts' },
   'accounting/ai-narrative.ts': { kind: 'ai', marksIn: 'pages/api/accounting/ai-narrative.ts' },
   'accounting/ai-forecast.ts': { kind: 'ai', marksIn: 'pages/api/accounting/ai-forecast.ts' },
   'onboarding/extract.ts': { kind: 'ai', marksIn: 'src/modules/accounting/services/bank/vlmCore.ts' },
