@@ -32,6 +32,8 @@ export interface BankLineInvoice {
   /** Still open after every live payment and applied credit note. */
   outstanding: number;
   paymentNumbers: string[];
+  /** The line amounts are proven to be before VAT. A scanned bill can hold the printed, VAT-inclusive price. */
+  linesExclVat: boolean;
   lines: BankLineInvoiceLine[];
 }
 
@@ -43,17 +45,30 @@ export interface BankLineInvoices {
   truncated: boolean;
 }
 
-type Head = { id: string; party_name: unknown; invoice_date: unknown; currency: unknown };
+type Head = {
+  id: string; party_name: unknown; invoice_date: unknown; currency: unknown;
+  subtotal: unknown; tax_amount: unknown; total_amount: unknown;
+};
+
+const cents = (v: unknown) => Math.round(Number(v ?? 0) * 100);
+/** Proven only when the header adds up with VAT on top of the subtotal, and the lines add up to that subtotal. */
+function provenExclVat(h: Head, lines: BankLineInvoiceLine[]): boolean {
+  const vat = cents(h.tax_amount);
+  return vat > 0 && cents(h.subtotal) + vat === cents(h.total_amount)
+    && lines.reduce((sum, l) => sum + cents(l.amount), 0) === cents(h.subtotal);
+}
 
 const supplierHeads = async (companyId: string, ids: string[]) => (await sql`
-  SELECT si.id, s.name AS party_name, si.invoice_date, COALESCE(si.currency_code, si.currency, 'ZAR') AS currency
+  SELECT si.id, s.name AS party_name, si.invoice_date, COALESCE(si.currency_code, si.currency, 'ZAR') AS currency,
+         si.subtotal, si.tax_amount, si.total_amount
     FROM supplier_invoices si
     LEFT JOIN suppliers s ON s.id = si.supplier_id AND s.company_id = si.company_id
    WHERE si.company_id = ${companyId}::UUID AND si.id = ANY(${ids}::UUID[])
 `) as Head[];
 
 const customerHeads = async (companyId: string, ids: string[]) => (await sql`
-  SELECT ci.id, c.name AS party_name, ci.invoice_date, COALESCE(ci.currency_code, 'ZAR') AS currency
+  SELECT ci.id, c.name AS party_name, ci.invoice_date, COALESCE(ci.currency_code, 'ZAR') AS currency,
+         ci.subtotal, ci.tax_amount, ci.total_amount
     FROM customer_invoices ci
     LEFT JOIN customers c ON c.id = COALESCE(ci.client_id, ci.customer_id) AND c.company_id = ci.company_id
    WHERE ci.company_id = ${companyId}::UUID AND ci.id = ANY(${ids}::UUID[])
@@ -97,16 +112,18 @@ export async function getBankLineInvoices(companyId: string, bankTxId: string): 
      CROSS JOIN LATERAL (${sql.unsafe(settledEntitiesSql('bt', true))}) se
      WHERE bt.id = ${bankTxId}::UUID AND bt.company_id = ${companyId}::UUID AND se.entity_type <> 'credit_note'
      ORDER BY se.entity_number, se.entity_id, se.payment_number
-     LIMIT ${SETTLED_DOCUMENTS_MAX}
+     LIMIT ${SETTLED_DOCUMENTS_MAX + 1}
   `) as DbRow[];
+  // One row past the maximum is what says more exist: exactly the maximum is the whole payment.
+  const truncated = rows.length > SETTLED_DOCUMENTS_MAX;
 
   const invoices = new Map<string, BankLineInvoice>();
-  for (const r of rows) {
+  for (const r of rows.slice(0, SETTLED_DOCUMENTS_MAX)) {
     const id = String(r.entity_id);
     const inv = invoices.get(id) ?? {
       type: String(r.entity_type) as BankLineInvoice['type'], id, number: String(r.entity_number ?? ''), partyName: null,
       invoiceDate: null, currency: 'ZAR', total: Number(r.entity_total ?? 0), applied: 0,
-      outstanding: Math.max(Number(r.outstanding ?? 0), 0), paymentNumbers: [], lines: [],
+      outstanding: Math.max(Number(r.outstanding ?? 0), 0), paymentNumbers: [], linesExclVat: false, lines: [],
     };
     inv.applied = Math.round((inv.applied + Number(r.applied ?? 0)) * 100) / 100;
     const payment = r.payment_number == null ? null : String(r.payment_number);
@@ -137,5 +154,9 @@ export async function getBankLineInvoices(companyId: string, bankTxId: string): 
       dimensions: mapLineDimensions(l),
     });
   }
-  return { lineAmount: Number(line.amount), invoices: [...invoices.values()], truncated: rows.length === SETTLED_DOCUMENTS_MAX };
+  for (const h of heads) {
+    const inv = invoices.get(String(h.id))!;
+    inv.linesExclVat = provenExclVat(h, inv.lines);
+  }
+  return { lineAmount: Number(line.amount), invoices: [...invoices.values()], truncated };
 }
