@@ -26,6 +26,7 @@ import { PayrollRunDirectiveUseError } from '@/modules/accounting/services/payro
 import { EtiLaterMonthPostedError } from '@/modules/accounting/services/payroll/etiPeriodGuard';
 import { PreparerIdNotSupportedError } from '@/modules/accounting/services/payroll/payrollPreparerGuard';
 import { withPayrollModule } from '@/lib/auth/withPayrollModule';
+import { NoOfficialRateError } from '@/modules/accounting/services/payroll/payrollLoanOfficialRate';
 import { SdlEmp201FiledError } from '@/modules/accounting/services/payroll/payrollSdlRecalcGate';
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -78,6 +79,8 @@ async function handler(
     // Raised before anything is written; the message says what is missing.
     // Wave 6 OC: an off-cycle run paid on or after its month's closing regular run; raised before any write.
     if (err instanceof OffCycleRunRefusedError) return apiResponse.conflict(res, err.message, { code: err.code, ...(err.refusal ? { refusal: err.refusal } : {}) });
+    // A loan needs the official rate of a period the table does not cover; the savepoint above undid every write.
+    if (err instanceof NoOfficialRateError) return apiResponse.badRequest(res, err.message, { code: err.code });
     if (err instanceof UnsupportedTaxYearError) {
       return apiResponse.badRequest(res, err.message, { code: 'UNSUPPORTED_TAX_YEAR', taxYear: err.taxYear });
     }

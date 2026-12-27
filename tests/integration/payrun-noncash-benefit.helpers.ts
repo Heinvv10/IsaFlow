@@ -1,7 +1,7 @@
 /**
  * History for the non-cash 3801 benefit suites: an employee on R41 000 cash with an interest-free
- * loan whose schedule holds the opening balance at R141 176.47, so 8.5% (the run's default official
- * rate) x 141 176.47 / 12 = R1 000.00 of benefit and a R100 instalment in every month of 2026, each
+ * loan whose schedule holds each month's opening balance where the month's official rate x balance / 12
+ * = R1 000.00 of benefit and a R100 instalment in every month of 2026, each
  * month calculated and APPROVED through the real routes.
  */
 import { expect } from 'vitest';
@@ -12,6 +12,8 @@ import { calculatedRun, type Route } from './w3-01-payroll.helpers';
 
 type Fixture = ReturnType<typeof inputsFixture>;
 const OPENING = 141_176.47;
+/** The opening balance that carries R1 000.00 of benefit at the month's official rate in 2026 (7.75%, 8%, 8.25%). */
+const openingFor = (month: number) => (month < 6 ? 154_838.71 : month < 10 ? 150_000 : 145_454.55);
 
 export const breakdownOf = async (pool: Pool, run: string) => (await pool.query(
   'SELECT component_breakdown FROM payroll_run_lines WHERE run_id = $1', [run])).rows[0]!.component_breakdown as Array<Record<string, unknown>>;
@@ -31,7 +33,7 @@ export async function benefitFromJanuary(pool: Pool, fx: Fixture): Promise<void>
   for (let month = 1; month <= 11; month += 1) {
     await pool.query(
       `INSERT INTO payroll_loan_schedule (loan_id, sequence, due_period_year, due_period_month, opening_balance, interest, principal, installment, closing_balance, paid_flag)
-       VALUES ($1, $2, 2026, $2, $3::numeric, 0, 100, 100, $3::numeric - 100, false)`, [loan, month, OPENING]);
+       VALUES ($1, $2, 2026, $2, $3::numeric, 0, 100, 100, $3::numeric - 100, false)`, [loan, month, openingFor(month)]);
   }
 }
 

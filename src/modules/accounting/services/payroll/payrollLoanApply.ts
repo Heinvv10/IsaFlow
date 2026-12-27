@@ -2,7 +2,7 @@
 import { sql } from '@/lib/neon';
 import type { DbRow, TxSql } from '@/lib/neon';
 import { log } from '@/lib/logger';
-import { fringeBenefitOf, round2, type LoanStatus } from './payrollLoanSchedule';
+import { chargedLoanRate, fringeBenefitOf, round2, type LoanStatus } from './payrollLoanSchedule';
 
 type Row = DbRow;
 
@@ -13,7 +13,7 @@ export interface ApplyLoanToRunInput {
   periodYear: number;
   periodMonth: number;
   /** SARS official rate (REPO+1%) used to compute fringe benefit. */
-  officialRate: number;
+  officialRate: number | null;
 }
 
 export interface ApplyLoanResult {
@@ -73,7 +73,7 @@ export async function applyLoanToRun(
   // opening/closing balances are not the loan's.
   const balanceBefore = Number(loanRow.outstanding_balance);
 
-  const fringeBenefit = fringeBenefitOf(input.officialRate, Number(loanRow.annual_interest_rate), opening);
+  const fringeBenefit = fringeBenefitOf(input.officialRate, chargedLoanRate(loanRow.method, loanRow.annual_interest_rate), opening, input);
 
   await db`
     INSERT INTO payroll_loan_payments (

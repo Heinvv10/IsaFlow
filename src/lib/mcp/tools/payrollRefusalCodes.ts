@@ -23,4 +23,5 @@ export const PAYROLL_REFUSAL_CODES = [
   'EMP201_FILED', // wave 7 EL payrollReopenFiledMonth: a reopen of a run whose month's EMP201 is filed, naming the EMP201's reference; before any write.
   'PAYROLL_MARK_PAID_REFUSED', // W7 MP payrollRunMarkPaidJudge: mark paid refused before any write (status, journal, bank file, reference or date); names the run's own figures and dates.
   'RUN_PAID', // W7 MP payrollRunReopen: a paid run is not reopened; names its payment date and the correction path.
+  'NO_OFFICIAL_RATE', // payrollLoanOfficialRate: a pay period before the official-rate table; names only the month, before any write.
 ] as const;

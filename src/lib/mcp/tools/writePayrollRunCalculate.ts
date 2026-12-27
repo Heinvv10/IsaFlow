@@ -19,6 +19,7 @@ import {
   runHasLoanWork,
 } from '@/modules/accounting/services/payroll/payrollRunLoanApplication';
 import { payrollJournalInForce } from '@/modules/accounting/services/payroll/payrollJournalChain';
+import { NoOfficialRateError } from '@/modules/accounting/services/payroll/payrollLoanOfficialRate';
 import { UnsupportedTaxYearError, unloadedTaxYearMessage } from '@/modules/accounting/services/payroll/taxTables';
 import { withheldLoansReport as withheldLoans } from '@/modules/accounting/services/payroll/payrollLoanWithholding';
 import { MUTATION_ARG_SCHEMA } from '../contracts';
@@ -176,6 +177,7 @@ export const calculatePayRunTool: McpTool = {
       if (err instanceof PayrollRunJournalPostedError
         || err instanceof PayrollLoanLockTimeoutError
         || err instanceof PayrollRunNotFoundError // a draft deleted while this call waited (wave 6 FQd)
+        || err instanceof NoOfficialRateError // raised by the loan preview, before any line is touched
         || err instanceof UnsupportedTaxYearError) {
         return toolError(err.message);
       }
