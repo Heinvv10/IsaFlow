@@ -16,7 +16,7 @@ import {
   writeStoredCompany, clearStoredCompany, type Company, type CompanyUser,
 } from './companyModel';
 import { recoverActiveCompany } from './companyRecovery';
-import { clearInvoiceDrafts } from '@/lib/invoiceDrafts';
+import { clearInvoiceDrafts, dropOtherSentCreates } from '@/lib/invoiceDrafts';
 import { clearTenantCacheStorage } from '@/lib/auth/clearTenantClientState';
 
 // The shapes and the two pure translations live in companyModel.ts (300-line
@@ -118,6 +118,8 @@ export function CompanyProvider({ children, skipFetch = false }: CompanyProvider
       }
 
       setLoading(true);
+      // A warning kept through a sign-out is its own user's and company's: any other session removes it.
+      if (userId) dropOtherSentCreates(userId);
 
       // Always fetch the user's actual memberships so the switcher has options,
       // even for super_admins. The previous short-circuit that trusted localStorage
@@ -166,6 +168,7 @@ export function CompanyProvider({ children, skipFetch = false }: CompanyProvider
       }
 
       if (storedId !== targetId) clearStoredCompany();
+      if (userId) dropOtherSentCreates(userId, targetId);
       // Drop the first-paint stub when it names another company, so a failed
       // details fetch below cannot leave it on screen.
       setActiveCompany(prev => (prev?.id === targetId ? prev : null));
@@ -181,7 +184,7 @@ export function CompanyProvider({ children, skipFetch = false }: CompanyProvider
     } finally {
       if (!authLoading) setLoading(false);   // while auth resolves the spinner stays up
     }
-  }, [authLoading, isAuthenticated, userRole, loadCompanyDetails, fetchUserCompanies]);
+  }, [authLoading, isAuthenticated, userId, userRole, loadCompanyDetails, fetchUserCompanies]);
 
   useEffect(() => {
     if (skipFetch) {

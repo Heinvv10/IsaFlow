@@ -3,7 +3,7 @@
 // log keeps no body), and the row then said "Sent". No email type can be rebuilt
 // from what email_log holds, so a failed row shows the reason instead of a Resend
 // button (review L2: no permanently disabled control).
-import { cleanup, configure, fireEvent, render, screen } from '@testing-library/react';
+import { cleanup, configure, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { ReactNode } from 'react';
 import { useApiJsonOverMock } from '../helpers/apiJsonOverMock';
@@ -36,5 +36,19 @@ describe('email log Resend', () => {
     fireEvent.click(note);
     await new Promise((r) => setTimeout(r, 50));
     expect(vi.mocked(apiFetch).mock.calls.filter(([, init]) => init?.method === 'POST')).toEqual([]);
+  });
+});
+
+describe('email log types', () => {
+  it('names a health alert row, and offers it as a type filter', async () => {
+    const alert = { ...failed, id: 'log-2', company_id: null, company_name: null, email_type: 'health_alert' };
+    vi.mocked(apiFetch).mockImplementation(async () => new Response(
+      JSON.stringify({ success: true, data: { ...page, items: [alert] } }), { status: 200 }));
+    render(<EmailLogPage />);
+    expect(await screen.findByRole('cell', { name: 'Health alert' })).toBeTruthy();
+    const option = screen.getByRole<HTMLOptionElement>('option', { name: 'Health alert' });
+    fireEvent.change(option.parentElement!, { target: { value: option.value } });
+    await waitFor(() => expect(vi.mocked(apiFetch).mock.calls.some(
+      ([url]) => String(url).includes('email_type=health_alert'))).toBe(true));
   });
 });

@@ -15,13 +15,16 @@ interface Props {
   onTab: (t: BankTxTab) => void;
   /** The account's provisional lines (summary counts.provisional); the tab shows while > 0 or while open. */
   provisionalCount?: number;
+  /** The compact allocation view (#1658). Desktop only: the card list below lg is the same either way. */
+  compact?: boolean;
+  onToggleCompact?: () => void;
 }
 
-export function BankTxTabs({ tab, onTab, provisionalCount = 0 }: Props) {
+export function BankTxTabs({ tab, onTab, provisionalCount = 0, compact = false, onToggleCompact }: Props) {
   const tabs: BankTxTab[] = ['new', 'reviewed', 'excluded'];
   if (provisionalCount > 0 || tab === 'provisional') tabs.push('provisional');
   return (
-    <div className="px-6 border-b border-[var(--ff-border-light)]">
+    <div className="flex items-center justify-between gap-2 px-6 border-b border-[var(--ff-border-light)]">
       <div className="flex gap-0" role="tablist" aria-label="Transaction status">
         {tabs.map(t => (
           <button key={t} onClick={() => onTab(t)} data-testid={`bank-tx-tab-${t}`} role="tab" aria-selected={tab === t}
@@ -30,6 +33,15 @@ export function BankTxTabs({ tab, onTab, provisionalCount = 0 }: Props) {
           </button>
         ))}
       </div>
+      {onToggleCompact && (
+        <button type="button" onClick={onToggleCompact} aria-pressed={compact}
+          title="One-line rows with the account, VAT and cost centre dropdowns inline. Accounts in a group (such as pay cards) open in this view by default."
+          className={`max-lg:hidden px-2 min-h-7 rounded text-xs font-medium transition-colors ${compact
+            ? 'bg-blue-500/20 text-blue-700 dark:text-blue-400'
+            : 'bg-[var(--ff-bg-primary)] text-[var(--ff-text-tertiary)] border border-[var(--ff-border-light)]'}`}>
+          Compact view
+        </button>
+      )}
     </div>
   );
 }

@@ -1,6 +1,6 @@
 /**
- * The bank line drawer: one line of the grid with what the grid has no room for, its attachments and the journal it
- * is matched to. Read-only. That journal is not always the line's own bank leg: a hand match names any journal line,
+ * The bank line drawer: one line of the grid with what the grid has no room for, the invoices it paid, its attachments
+ * and the journal it is matched to. Read-only. That journal is not always the line's own bank leg: a hand match names any journal line,
  * so this shows the journal as it stands and does not call any of its lines the contra.
  */
 
@@ -16,6 +16,7 @@ import { AttachmentViewer } from '@/components/accounting/AttachmentViewer';
 import { canDownload, previewKind, safeDownloadName } from '@/components/accounting/attachmentPreview';
 import { formatMoney } from '@/lib/money/formatMoney';
 import { formatDisplayDate } from '@/utils/dateFormat';
+import { BankLineInvoices } from './BankLineInvoices';
 
 interface MatchedJournal {
   id: string;
@@ -25,6 +26,8 @@ interface MatchedJournal {
   lines: { id: string; accountCode?: string; accountName?: string; debit: number; credit: number }[];
 }
 
+/** The statuses in which a line can have paid an invoice (the server's SETTLING_LINE_STATUSES). */
+const PAID_STATUSES = new Set(['allocated', 'matched', 'reconciled']);
 const MUTED = 'text-sm text-[var(--ff-text-secondary)]';
 const FAILED = 'text-sm text-red-600 dark:text-red-400';
 const HEADING = 'mb-1 text-sm font-semibold text-[var(--ff-text-primary)]';
@@ -132,6 +135,7 @@ export function BankLineDrawerBody({ tx }: { tx: BankTx }) {
           {tx.status === 'excluded' && <Field label="Excluded because" value={tx.excludeReason} />}
         </dl>
       </div>
+      {PAID_STATUSES.has(tx.status) && <BankLineInvoices txId={tx.id} received={tx.amount > 0} />}
       <section>
         <h3 className={HEADING}>Attachments</h3>
         <Attachments txId={tx.id} total={tx.attachmentCount} />

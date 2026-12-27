@@ -88,7 +88,7 @@ export async function updateRecurringJournalTemplate(
         WHEN (template_name, frequency, next_run_date, description) IS DISTINCT FROM
              (COALESCE(${templateName || null}, template_name), COALESCE(${frequency || null}, frequency),
               COALESCE(${next}::DATE, next_run_date), COALESCE(${description || null}, description))
-        THEN approval_add_author(content_authors, ${userId}::UUID) ELSE content_authors END,
+        THEN approval_add_author(content_authors, ${userId}) ELSE content_authors END,
       template_name = COALESCE(${templateName || null}, template_name),
       frequency = COALESCE(${frequency || null}, frequency),
       next_run_date = COALESCE(${next}::DATE, next_run_date),

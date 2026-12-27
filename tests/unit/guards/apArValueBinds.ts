@@ -25,26 +25,26 @@ export const AP_AR_VALUE_BINDS: Readonly<Record<string, Readonly<Record<number, 
     215: "${inv.reference ?? null}, ${userId},",
   },
   "src/modules/accounting/services/ap/provisionalInvoiceSettlement.ts": {
-    115: "${claim.journalEntryId}::UUID, ${createdBy}, ${createdBy}, NOW(), NOW()",
+    113: "${claim.journalEntryId}::UUID, ${userId}, ${userId}, NOW(), NOW()",
   },
   "src/modules/accounting/services/ap/purchaseOrderBillLink.ts": {
     76: "${p.ref?.system ?? null}, ${p.ref?.ref ?? null}, ${opts.userId}",
     118: "updated_at = NOW(), updated_by = ${opts.userId}",
   },
   "src/modules/accounting/services/ap/supplierAutoAllocate.ts": {
-    152: "${createdBy}, ${createdBy}, NOW(), NOW()",
+    147: "${userId}, ${userId}, NOW(), NOW()",
   },
   "src/modules/accounting/services/ap/supplierBankPaymentService.ts": {
-    256: "${createdBy}, ${createdBy}, NOW(), NOW()",
+    250: "${userId}, ${userId}, NOW(), NOW()",
   },
   "src/modules/accounting/services/ap/supplierInvoiceService.ts": {
-    174: "${input.notes || null}, ${userId},",
+    178: "${input.notes || null}, ${userId},",
   },
   "src/modules/accounting/services/ap/supplierPaymentService.ts": {
     222: "${input.reference || null}, ${input.description || null}, ${userId}",
   },
   "src/modules/accounting/services/ap/supplierRefundDocument.ts": {
-    237: "${createdBy}, ${createdBy}, NOW(), NOW()",
+    233: "${userId}, ${userId}, NOW(), NOW()",
   },
   "src/modules/accounting/services/ar/creditNoteService.ts": {
     172: "${projectId}, ${userId},",
@@ -56,7 +56,7 @@ export const AP_AR_VALUE_BINDS: Readonly<Record<string, Readonly<Record<number, 
     165: "${input.projectId || null}, ${userId}",
   },
   "src/modules/accounting/services/ar/customerRefundDocument.ts": {
-    164: "${journalEntryId}::UUID, ${createdBy}, ${createdBy}, NOW()",
+    160: "${journalEntryId}::UUID, ${userId}, ${userId}, NOW()",
   },
   "src/modules/accounting/services/ar/gatewayInvoiceReceiptService.ts": {
     197: "${description}, ${actorId}",
@@ -66,7 +66,7 @@ export const AP_AR_VALUE_BINDS: Readonly<Record<string, Readonly<Record<number, 
   },
   "src/modules/accounting/services/ar/recurringInvoiceService.ts": {
     108: "${taxAmount}, ${totalAmount}, ${input.paymentTerms || null}, ${userId},",
-    109: "ARRAY[${userId}::UUID]",
+    109: "ARRAY[lower(${userId})]",
   },
   "src/modules/accounting/services/ar/writeOffService.ts": {
     108: "${userId}",
@@ -82,7 +82,7 @@ export const AP_AR_VALUE_BINDS: Readonly<Record<string, Readonly<Record<number, 
     195: "${reversalJournalEntryId}::UUID, ${userId})",
   },
   "src/modules/accounting/services/gl/manualJournalAuthors.ts": {
-    71: "SET content_authors = approval_add_author(je.content_authors, ${editedBy}::UUID)",
+    67: "SET content_authors = approval_add_author(je.content_authors, ${editedBy})",
   },
   "src/modules/accounting/services/gl/recurringJournalService.ts": {
     93: "${JSON.stringify(input.lines)}::JSONB, ${totalDebit}, ${userId}, ${recurringJournalAutoPosts(input.autoPost)}",

@@ -2,7 +2,7 @@
  * #1656 round 6 (breaker H1): routes OUTSIDE pages/api/payroll that return one person's pay asked only canWrite(companyRole), so a
  * manager with Payroll unticked, or whose Approve is withheld, read per-employee pay through them. Each now asks Payroll read from the
  * database: the EMP201 drill and the EMP201 return versions answer 403, the EMP201 breakdown drops its per-payment rows (the totals stay,
- * they are the filing), and the natural-language query is neither shown the payroll tables nor allowed to read them.
+ * they are the filing).
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { NextApiRequest, NextApiResponse } from 'next';
@@ -14,8 +14,7 @@ vi.mock('@/lib/auth/withCsrf', () => ({ withCsrf: (h: unknown) => h }));
 vi.mock('@/lib/auth/withNoStore', () => ({ withNoStore: (h: unknown) => h }));
 vi.mock('@/lib/api-error-handler', () => ({ withErrorHandler: (h: unknown) => h }));
 vi.mock('@/lib/neon', () => ({ sql: vi.fn(async () => []), withTransaction: vi.fn(async () => []) }));
-vi.mock('@/lib/rateLimit', () => ({ checkReportRateLimit: vi.fn(async () => true), INTERACTIVE_REPORT_LIMIT: {}, checkAiRateLimit: vi.fn(async () => true) }));
-vi.mock('@/lib/quotaUse', () => ({ markAnthropicUsedForStatus: vi.fn(), markQuotaUsed: vi.fn(), markQuotaUsedUnlessNoWork: vi.fn() }));
+vi.mock('@/lib/rateLimit', () => ({ checkReportRateLimit: vi.fn(async () => true), INTERACTIVE_REPORT_LIMIT: {} }));
 vi.mock('@/lib/auth/impersonationGuard', () => ({ assertNotImpersonating: vi.fn(), respondIfImpersonationForbidden: () => false }));
 vi.mock('@/lib/auth/impersonationSessions', () => ({ currentSessionActor: vi.fn(async () => 'person') }));
 vi.mock('@/modules/accounting/services/reports/emp201FieldDrill', () => ({ emp201FieldDrill: vi.fn(async () => ({ rows: [] })), isEmp201DrillField: () => true }));
@@ -32,7 +31,6 @@ import { listVersions } from '@/modules/accounting/services/returns/returnDrift'
 import returnDrill from '../../../pages/api/accounting/sars/return-drill';
 import versions from '../../../pages/api/accounting/sars/returns/[form]/versions';
 import sarsEmp201 from '../../../pages/api/accounting/sars/sars-emp201';
-import nlQuery from '../../../pages/api/accounting/nl-query';
 
 const C = '11111111-1111-4111-8111-111111111111';
 const U = '99999999-9999-4999-8999-999999999999';
@@ -89,38 +87,5 @@ describe('EMP201 breakdown (sars/sars-emp201)', () => {
     payrollRead = true;
     const res = await call(sarsEmp201, 'GET', WINDOW);
     expect((res.sent as { data: { directivePayments: unknown[] } }).data.directivePayments).toHaveLength(1);
-  });
-});
-
-describe('nl-query', () => {
-  const asked = (sqlText: string) => {
-    process.env.ANTHROPIC_API_KEY = 'test';
-    const fetchMock = vi.fn(async () => new Response(JSON.stringify({ content: [{ text: JSON.stringify({ sql: sqlText, explanation: 'x' }) }] }), { status: 200 }));
-    vi.stubGlobal('fetch', fetchMock);
-    return fetchMock;
-  };
-  const SQL = `SELECT e.first_name, e.basic_salary FROM employees e WHERE e.company_id = '${C}'`;
-
-  it('without Payroll read a query over employees / payslips is refused 403, and the model was not shown those tables', async () => {
-    const fetchMock = asked(SQL);
-    const res = await call(nlQuery, 'POST', {}, { question: 'what do we pay each employee' });
-    expect(res.statusCode, JSON.stringify(res.sent)).toBe(403);
-    const prompt = String((JSON.parse(String(fetchMock.mock.calls[0]![1]!.body)) as { messages: Array<{ content: string }> }).messages[0]!.content);
-    expect(prompt).not.toMatch(/payslips|basic_salary/);
-    expect(prompt).toMatch(/customer_invoices/);
-  });
-
-  it('with Payroll read the model is shown them', async () => {
-    payrollRead = true;
-    const fetchMock = asked(SQL);
-    await call(nlQuery, 'POST', {}, { question: 'what do we pay each employee' });
-    const prompt = String((JSON.parse(String(fetchMock.mock.calls[0]![1]!.body)) as { messages: Array<{ content: string }> }).messages[0]!.content);
-    expect(prompt).toMatch(/payslips/);
-  });
-
-  it('a query over invoices needs no Payroll read', async () => {
-    asked(`SELECT invoice_number FROM customer_invoices WHERE company_id = '${C}'`);
-    const res = await call(nlQuery, 'POST', {}, { question: 'list my invoices please' });
-    expect(res.statusCode).not.toBe(403);
   });
 });

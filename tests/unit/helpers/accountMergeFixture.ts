@@ -168,8 +168,17 @@ async function createTenant(
   return { companyId, open, closed };
 }
 
+export interface MergeFixtureOptions {
+  /**
+   * Post the source's "no period at all" entry into the open period instead. A posted journal keeps its date
+   * (migration 1018), so a test whose source must be fully movable is built that way and never re-dated. The
+   * closed-period entry stays where it is: the test reopens that period.
+   */
+  everySourceEntryInAPeriod?: boolean;
+}
+
 /** Build the whole fixture on a company of its own. */
-export async function createMergeFixture(client: PoolClient): Promise<MergeFixture> {
+export async function createMergeFixture(client: PoolClient, opts: MergeFixtureOptions = {}): Promise<MergeFixture> {
   const { companyId, ...periods } = await createTenant(client);
 
   const suffix = Math.random().toString(36).slice(2, 8).toUpperCase();
@@ -201,11 +210,11 @@ export async function createMergeFixture(client: PoolClient): Promise<MergeFixtu
     [companyId, bankSourceId],
   );
 
-  // Source: 100 + 200 open, 50 closed, 25 in no period at all.
+  // Source: 100 + 200 open, 50 closed, 25 in no period at all (or open, see MergeFixtureOptions).
   await insertEntry(client, companyId, periods.open, 'posted', sourceId, contraId, 100);
   await insertEntry(client, companyId, periods.open, 'posted', sourceId, contraId, 200);
   await insertEntry(client, companyId, periods.closed, 'posted', sourceId, contraId, 50);
-  await insertEntry(client, companyId, null, 'posted', sourceId, contraId, 25);
+  await insertEntry(client, companyId, opts.everySourceEntryInAPeriod ? periods.open : null, 'posted', sourceId, contraId, 25);
   // Target's own history, so its "before" figure is not zero.
   await insertEntry(client, companyId, periods.open, 'posted', targetId, contraId, 40);
   // The clean source: nothing but open-period postings.

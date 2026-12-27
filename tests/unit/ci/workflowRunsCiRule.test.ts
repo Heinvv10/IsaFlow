@@ -25,8 +25,18 @@ const APT_FN_REST = `            2) printf '%s\\n' http://archive.ubuntu.com/ubu
 /** The start of the required install loop (3 attempts, each rotating the mirror, bounded and repeating the update), up to the package list. */
 const APT_LOOP = `          for i in 1 2 3; do apt_mirror "$i"; sudo timeout 90 apt-get update -q -o Acquire::Retries=3 -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20 || echo '::warning::apt-get update failed; installing from the cache and existing lists'; { sudo timeout 240 apt-get install -y -q --no-install-recommends -o Acquire::Retries=3 -o Dir::Cache::Archives="$HOME/apt-debs" `;
 
-/** The hosted playwright step's run line as ci.yml writes it (bounded, one retry). */
-const PW_RUN = `        run: 'for i in 1 2; do timeout 900 bunx playwright install --with-deps chromium && break; [ "$i" = 2 ] && exit 1; echo ''::warning::playwright install stalled or failed; retrying once''; sudo dpkg --configure -a; done'`;
+/** The hosted playwright step's run block as ci.yml writes it (bounded, one retry after waiting for the apt/dpkg locks). */
+const PW_RUN = `        run: |
+          for i in 1 2; do
+            timeout 900 bunx playwright install --with-deps chromium && break
+            [ "$i" = 2 ] && exit 1
+            echo '::warning::playwright install stalled or failed; waiting for the apt/dpkg locks, then retrying once'
+            for w in $(seq 30); do
+              ! sudo fuser -s /var/lib/apt/lists/lock && sudo dpkg --configure -a && break
+              [ "$w" = 30 ] && { echo '::error::apt/dpkg still locked, or dpkg --configure -a still failing, after 5 minutes; not retrying playwright install'; exit 1; }
+              sleep 10
+            done
+          done`;
 
 function edit(from: string, to: string): string {
   expect(REAL.split(from).length - 1, `fixture anchor must occur once: ${from}`).toBe(1);

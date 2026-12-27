@@ -31,10 +31,10 @@ import { resetMemberPermissions, setMemberApproveWithheld, setMemberModulePermis
 import { PayRunApproverProtectedError } from '@/modules/accounting/services/core/payRunApproverGuard';
 
 const C = '11111111-1111-4111-8111-111111111111';
-const REQUESTER = 'requester-1';
-const TARGET = 'target-1';
-const OTHER = 'other-1';
-const ACTOR = 'actor-1';
+const REQUESTER = '00000000-0000-4000-8000-000000000001';
+const TARGET = '00000000-0000-4000-8000-000000000002';
+const OTHER = '00000000-0000-4000-8000-000000000003';
+const ACTOR = '00000000-0000-4000-8000-000000000004';
 const member = (user_id: string, over: Partial<M> = {}): M => ({
   user_id, role: 'manager', in_good_standing: true, approve_withheld: false, has_row: false, can_approve: null, ...over,
 });
@@ -51,6 +51,9 @@ describe('the guard counts only members with effective Payroll Approve', () => {
     db.members[2] = member(OTHER, { has_row: true, can_approve: false });
     await expect(updateCompanyUserRole(C, TARGET, 'viewer', ACTOR)).rejects.toBeInstanceOf(PayRunApproverProtectedError);
     db.members[2] = member(OTHER, { approve_withheld: true });
+    await expect(updateCompanyUserRole(C, TARGET, 'viewer', ACTOR)).rejects.toBeInstanceOf(PayRunApproverProtectedError);
+    expect(wrote()).toBe(false);
+    db.members[2] = member('import-bot-1', { role: 'owner' }); // an id that may decide nothing (idMayDecide)
     await expect(updateCompanyUserRole(C, TARGET, 'viewer', ACTOR)).rejects.toBeInstanceOf(PayRunApproverProtectedError);
     expect(wrote()).toBe(false);
     db.members[2] = member(OTHER); // the default: Approve

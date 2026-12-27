@@ -83,7 +83,8 @@ describe('request body is unchanged by the kit', () => {
       clientId: 'c-1', invoiceDate: '2026-10-01', dueDate: '2026-10-31', billingPeriodStart: '2026-09-01', billingPeriodEnd: '2026-09-30',
       // Per-line VAT: the line its type (the customer has none: standard, the default chain's end), no header rate.
       amountsAre: 'exclusive', notes: 'Thanks', currencyCode: 'USD', exchangeRate: 18.5, projectId: '',
-      items: [{ key: '1', description: 'Work', quantity: 1, unitPrice: 50, incomeType: 'other', discount: 0, glAccountId: '', projectId: '', cc2Id: '', buId: '', vatType: 'standard' }],
+      // No line `key`: the server never reads it, and the same content must be the same request (the Idempotency-Key).
+      items: [{ description: 'Work', quantity: 1, unitPrice: 50, incomeType: 'other', discount: 0, glAccountId: '', projectId: '', cc2Id: '', buId: '', vatType: 'standard' }],
     });
   });
 

@@ -6,7 +6,6 @@
 //   inviteEmailService.ts — conflicts: InviteEmailOptions, sendInviteEmail
 //   migrationValidationService.ts — conflicts: ValidationResult
 //   multiCurrencyService.ts — conflicts: ExchangeRate, ValidationResult, convertAmount
-//   nlQueryValidationService.ts — conflicts: SQLValidation, validateGeneratedSQL
 //   payrollPdfService.ts — conflicts: PdfCompany, fmtDate, fmtPeriod
 //   pdfShared.ts — conflicts: fmtDate
 //   sageMigrationService.ts — conflicts: MigrationStatus, autoMapAccounts, generateComparison...
@@ -41,7 +40,6 @@ export * from './migrationImportService';
 export * from './migrationParserService';
 export * from './migrationService';
 export * from './migrationTemplateService';
-export * from './nlQueryService';
 export * from './ocrExtractionService';
 export * from './ocrService';
 export * from './paymentGatewayPortalService';

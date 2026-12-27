@@ -17,8 +17,8 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
 
   try {
     const companyId = (req as CompanyAuthedRequest).companyId;
-    const from = (req.query.from as string) || new Date(new Date().getFullYear(), new Date().getMonth(), 1).toISOString().split('T')[0];
-    const to = (req.query.to as string) || new Date().toISOString().split('T')[0];
+    const from = (req.query.from as string) || fmtDate(new Date(new Date().getFullYear(), new Date().getMonth(), 1));
+    const to = (req.query.to as string) || fmtDate(new Date());
     // An empty item_id ("all items") is no filter: ''::uuid would throw (review of c2110f585e, L1).
     const itemId = (req.query.item_id as string | undefined) || null;
     const format = req.query.format as string;

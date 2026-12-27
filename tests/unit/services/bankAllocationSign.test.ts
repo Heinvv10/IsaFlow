@@ -371,6 +371,25 @@ describe('allocateTransaction — customer lines follow the sign', () => {
     expect(inserts.some((q) => /UPDATE bank_transactions/.test(q))).toBe(true);
   });
 
+  it("mints the receipt under the caller's own id, whatever its shape", async () => {
+    const binds: unknown[][] = [];
+    setup('customer', 500);
+    mockWithTx.mockImplementation(async (fn) => {
+      await fn(vi.fn().mockImplementation((strings: TemplateStringsArray, ...values: unknown[]) => {
+        if (strings.join('').includes('INSERT INTO customer_payments')) binds.push(values);
+        return Promise.resolve([{ id: 'cp-1' }]);
+      }));
+    });
+    const { allocateTransaction } = await import(
+      '@/modules/accounting/services/bank/bankAllocationService'
+    );
+    await allocateTransaction(
+      COMPANY_ID, BANK_TX_ID, null, 'Import-Bot', undefined, 'customer', CUSTOMER_ID,
+    );
+    expect(binds).toHaveLength(1);
+    expect(binds[0]!.filter((v) => v === 'Import-Bot')).toHaveLength(2); // created_by and confirmed_by
+  });
+
   it('still mints one for a receipt in', async () => {
     const inserts: string[] = [];
     setup('customer', 500);

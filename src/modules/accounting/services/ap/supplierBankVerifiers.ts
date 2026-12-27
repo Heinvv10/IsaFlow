@@ -26,7 +26,7 @@
 import { sql } from '@/lib/neon';
 import { isActiveUserAccount } from '@/lib/auth/userAccountStatus';
 import { SUPPLIER_BANK_VERIFIER_FLOOR } from '../gl/approvalEnforcement';
-import { actorRank, requiredRank } from '../gl/approvalRank';
+import { actorRank, ID_MAY_NOT_DECIDE, idMayDecide, requiredRank } from '../gl/approvalRank';
 import { isVerifyingSession, ownCompanyRole, SupplierBankVerificationError } from './supplierBankBaseline';
 import { bankDetailsSetters } from './supplierPaymentAuthors';
 
@@ -35,24 +35,26 @@ type Member = { user_id: string; role: string; is_active: boolean | null; status
 /** The role a verifier who did NOT set the details needs, and the facts behind it. */
 async function facts(companyId: string, supplierId: string, userId: string, ownRole: string, verifierRole: string) {
   const floor = SUPPLIER_BANK_VERIFIER_FLOOR;
-  const setters = await bankDetailsSetters(companyId, supplierId);
+  // Ids compared lowered on both sides (AAb, 1065: ids are TEXT in any case; breaker R1, a setter's case twin).
+  const setters = (await bankDetailsSetters(companyId, supplierId)).map((id) => id.toLowerCase());
+  const isSetter = (id: string) => setters.includes(id.toLowerCase());
   const others = ((await sql`
     SELECT m.user_id, m.role, m.is_active, m.status, m.suspended_at
     FROM approval_company_other_members(${companyId}::UUID, ${userId}::TEXT) m
-  `) as Member[]).filter((m) => isActiveUserAccount(m));
+  `) as Member[]).filter((m) => idMayDecide(String(m.user_id)) && isActiveUserAccount(m));
   const everyone = [...others.map((m) => ({ id: String(m.user_id), role: String(m.role) })), { id: userId, role: ownRole }];
   const holds = (role: string | undefined, level: string) => role !== undefined && actorRank(role) >= requiredRank(level);
-  const nonSetterHoldsRole = everyone.some((m) => !setters.includes(m.id) && holds(m.role, verifierRole));
+  const nonSetterHoldsRole = everyone.some((m) => !isSetter(m.id) && holds(m.role, verifierRole));
   // Every setter holds the raised role (one who left the company holds nothing).
-  const whollyRaisedRoles = setters.length > 0 && setters.every((id) => holds(everyone.find((m) => m.id === id)?.role, verifierRole));
+  const whollyRaisedRoles = setters.length > 0 && setters.every((id) => holds(everyone.find((m) => m.id.toLowerCase() === id)?.role, verifierRole));
   const atFloor = others.filter((m) => holds(String(m.role), floor));
   const required = requiredRank(verifierRole) > requiredRank(floor) && !nonSetterHoldsRole && whollyRaisedRoles ? floor : verifierRole;
   return {
     required,
-    setter: setters.includes(userId),
+    setter: isSetter(userId),
     othersAtFloor: atFloor.length,
     /** Some other active member who did not set the details holds the role a verifier needs. */
-    someoneElseCan: others.some((m) => !setters.includes(String(m.user_id)) && holds(String(m.role), required)),
+    someoneElseCan: others.some((m) => !isSetter(String(m.user_id)) && holds(String(m.role), required)),
   };
 }
 
@@ -73,6 +75,7 @@ export async function assertMayVerify(companyId: string, supplierId: string, use
 }
 
 async function judge(companyId: string, userId: string, ownRole: string, f: Facts): Promise<{ roster: unknown } | null> {
+  if (!idMayDecide(userId)) throw new SupplierBankVerificationError('VERIFIER_ROLE_REQUIRED', ID_MAY_NOT_DECIDE);
   if (actorRank(ownRole) < requiredRank(f.required)) {
     throw new SupplierBankVerificationError('VERIFIER_ROLE_REQUIRED',
       `Verifying these bank details needs the ${f.required} role or above — the role that approves supplier payments.`);

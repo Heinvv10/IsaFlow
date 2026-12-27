@@ -13,6 +13,7 @@ import { normaliseVatType } from './taxMode';
 export interface ContactDefaults {
   /** False when the customer could not be read (or the answer was not a customer): nothing is known, so no terms are applied. */
   known: boolean;
+  name: string | null;
   terms: number | null;
   termsType: string | null;
   /** The company's default terms: what a customer with none is dated by. */
@@ -25,7 +26,7 @@ export interface ContactDefaults {
   /** A stored default that can no longer be used (deactivated, re-typed, given sub-accounts): its label and why. */
   unusableRevenueAccount: { label: string; inactive: boolean } | null;
 }
-const NO_DEFAULTS: ContactDefaults = { known: false, terms: null, termsType: null, companyDefault: FALLBACK_COMPANY_TERMS, discount: 0, vatType: null, revenueAccountId: null, unusableRevenueAccount: null };
+const NO_DEFAULTS: ContactDefaults = { known: false, name: null, terms: null, termsType: null, companyDefault: FALLBACK_COMPANY_TERMS, discount: 0, vatType: null, revenueAccountId: null, unusableRevenueAccount: null };
 const LOOKUP_TIMEOUT_MS = 15_000; // Save waits on this: a server that never answers must not leave it grey for good
 
 /** The GET's `default_revenue_account` view: used only while `usable`; otherwise named, so the page can say why not. */
@@ -40,11 +41,12 @@ function revenueAccountOf(view: unknown): Pick<ContactDefaults, 'revenueAccountI
 function readDefaults(row: unknown): ContactDefaults {
   if (typeof row !== 'object' || row === null || Array.isArray(row)) return NO_DEFAULTS;
   const r = row as {
-    payment_terms?: unknown; payment_terms_type?: unknown; default_discount?: unknown; default_vat_type?: unknown;
+    name?: unknown; payment_terms?: unknown; payment_terms_type?: unknown; default_discount?: unknown; default_vat_type?: unknown;
     company_default_payment_terms?: unknown; company_default_payment_terms_type?: unknown; default_revenue_account?: unknown;
   };
   return {
     known: true,
+    name: typeof r.name === 'string' && r.name ? r.name : null,
     terms: r.payment_terms === null || r.payment_terms === undefined ? null : Number(r.payment_terms),
     termsType: typeof r.payment_terms_type === 'string' ? r.payment_terms_type : null,
     companyDefault: companyTermsFromFields(r.company_default_payment_terms, r.company_default_payment_terms_type),

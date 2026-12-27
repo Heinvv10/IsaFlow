@@ -10,6 +10,7 @@ import Link from 'next/link';
 import { Building2, UserCheck, LogIn, UserPlus, AlertTriangle, Loader2 } from 'lucide-react';
 import { LoadingSpinner } from '@/components/ui/LoadingSpinner';
 import { apiFetch, apiErrorMessage, assertOk } from '@/lib/apiFetch';
+import { clearInvoiceDrafts } from '@/lib/invoiceDrafts';
 import { maskInviteEmail } from '@/lib/auth/maskInviteEmail';
 
 interface InviteData {
@@ -114,6 +115,7 @@ export default function InvitePage() {
     try {
       const res = await apiFetch('/api/auth/logout', { method: 'POST' });
       await assertOk(res, 'Could not sign you out - please try again');
+      clearInvoiceDrafts(); // a chosen sign-out: nothing of this user's stays
       window.location.reload();
     } catch (e) {
       setErrorMsg(apiErrorMessage(e, 'Could not sign you out - please try again'));

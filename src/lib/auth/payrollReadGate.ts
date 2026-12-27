@@ -1,6 +1,6 @@
 /**
  * Payroll READ for a route that is not under pages/api/payroll but returns one person's pay (the EMP201 drill and its versions, the
- * EMP201 breakdown, the natural-language query over payslips / employees): canWrite alone is not enough, because a manager whose Payroll
+ * EMP201 breakdown): canWrite alone is not enough, because a manager whose Payroll
  * read is unticked, or whose Approve is withheld (a former accountant / bookkeeper), must not see per-employee pay (#1656, round 6).
  * The same question withPayrollDetailAccess asks, from the database through checkPermission. tests/unit/auth/payrollModuleCensus.test.ts
  * fails on a route outside pages/api/payroll that reads those tables without it.

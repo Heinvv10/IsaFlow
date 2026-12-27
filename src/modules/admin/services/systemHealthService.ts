@@ -15,6 +15,7 @@ import { sql } from '@/lib/neon';
 import type { DbRow } from '@/lib/neon';
 import { getTrialStats } from '@/modules/admin/services/trialQueries';
 import { percentOrNull } from '@/modules/admin/services/metrics/revenueMath';
+import { failedChecks, type FailedCheck } from '@/modules/admin/services/healthAlertChecks';
 import {
   DELIVERED_KEY, DELIVERY_FAILED_KEY, SCHEDULED_RUN_KEY, lastDeliveryFailed, settingText,
 } from '@/modules/admin/services/healthAlertState';
@@ -36,7 +37,7 @@ export interface JobQueueHealth {
 }
 
 export interface EmailHealth {
-  /** Accepted by the SMTP server: not proof of delivery. */
+  /** Accepted by the SMTP server: not proof of delivery. The health alert's own mail is in none of these. */
   sent_24h: number;
   failed_24h: number;
   bounced_24h: number;
@@ -115,11 +116,11 @@ async function getScalarHealthMetrics(): Promise<ScalarHealthMetrics> {
         (SELECT EXTRACT(EPOCH FROM (NOW() - MIN(created_at) FILTER (WHERE status = 'pending'))) / 60
          FROM background_jobs)                                                          AS oldest_pending_age_minutes,
         (SELECT COUNT(*) FILTER (WHERE status = 'sent')
-         FROM email_log WHERE sent_at >= NOW() - INTERVAL '24 hours')::int             AS sent_24h,
+         FROM email_log WHERE sent_at >= NOW() - INTERVAL '24 hours' AND email_type <> 'health_alert')::int AS sent_24h,
         (SELECT COUNT(*) FILTER (WHERE status = 'failed')
-         FROM email_log WHERE sent_at >= NOW() - INTERVAL '24 hours')::int             AS failed_24h,
+         FROM email_log WHERE sent_at >= NOW() - INTERVAL '24 hours' AND email_type <> 'health_alert')::int AS failed_24h,
         (SELECT COUNT(*) FILTER (WHERE status = 'bounced')
-         FROM email_log WHERE sent_at >= NOW() - INTERVAL '24 hours')::int             AS bounced_24h,
+         FROM email_log WHERE sent_at >= NOW() - INTERVAL '24 hours' AND email_type <> 'health_alert')::int AS bounced_24h,
         (SELECT COUNT(*)::int FROM users
          WHERE last_login >= NOW() - INTERVAL '24 hours')                               AS users_signed_in_24h
     `;
@@ -193,16 +194,10 @@ async function getRecentErrors(): Promise<RecentError[]> {
 
 // ─── Overall Status ───────────────────────────────────────────────────────────
 
-function deriveOverallStatus(
-  db: DbHealth,
-  jobs: JobQueueHealth,
-  email: EmailHealth,
-): SystemHealthResponse['overall_status'] {
-  if (db.status === 'error') return 'critical';
-  const rate = email.success_rate_percent ?? 100; // nothing attempted: nothing failed
-  if (jobs.failed > 50 || rate < 80) return 'degraded';
-  if (db.latency_ms > 2000 || jobs.failed > 10 || rate < 95) return 'degraded';
-  return 'healthy';
+/** The worst of the failing checks; the checks and their thresholds are in healthAlertChecks.ts. */
+function deriveOverallStatus(failed: FailedCheck[]): SystemHealthResponse['overall_status'] {
+  if (failed.some((c) => c.status === 'critical')) return 'critical';
+  return failed.length > 0 ? 'degraded' : 'healthy';
 }
 
 // ─── Scheduled check ──────────────────────────────────────────────────────────
@@ -241,7 +236,7 @@ export async function buildSystemHealth(): Promise<SystemHealthResponse> {
     users_signed_in_24h,
     trials,
     recent_errors,
-    overall_status: deriveOverallStatus(db, job_queue, email),
+    overall_status: deriveOverallStatus(failedChecks({ db, job_queue, email })),
     checked_at: new Date().toISOString(),
     scheduled_check,
   };

@@ -137,6 +137,22 @@ describe('buildSchedule', () => {
 });
 
 describe('createLoan', () => {
+  it('interest_free: stores rate 0 and schedules no interest, whatever rate was sent', async () => {
+    mockImpl = (strings) => {
+      const q = strings.join('?');
+      if (q.includes('FROM payroll_employees')) return Promise.resolve([{ id: EMPLOYEE_ID }]);
+      if (q.includes('INSERT INTO payroll_loans')) return Promise.resolve([{ id: LOAN_ID }]);
+      return Promise.resolve([]);
+    };
+    await createLoan({
+      companyId: COMPANY_ID, employeeId: EMPLOYEE_ID, loanNumber: 'L-2', description: 'Free', principal: 1200,
+      annualInterestRate: 0.15, termMonths: 2, method: 'interest_free', startDate: new Date('2026-01-01'),
+      firstPeriodYear: 2026, firstPeriodMonth: 1, userId: USER_ID,
+    });
+    const insert = sqlCalls.find((c) => c.sql.includes('INSERT INTO payroll_loans'))!;
+    expect(insert.values[5]).toBe(0);
+  });
+
   it('inserts loan + schedule rows inside a transaction', async () => {
     const loanRow = {
       id: LOAN_ID,

@@ -103,7 +103,7 @@
   "pages/payroll/batches/[id].tsx": 3,
   "pages/payroll/batches/new.tsx": 2,
   "pages/payroll/cost-centres/index.tsx": 4,
-  "pages/payroll/loans/new.tsx": 6,
+  "pages/payroll/loans/new.tsx": 4,
   "pages/payroll/pay-packages/[id].tsx": 1,
   "pages/payroll/pay-packages/index.tsx": 3,
   "pages/payroll/pay-scales/index.tsx": 6,

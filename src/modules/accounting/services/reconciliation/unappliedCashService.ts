@@ -11,8 +11,8 @@
  *      `customer_payments` row exists with nothing allocated against it.
  *
  *   2. Control-account movement that NO subledger document references at all.
- *      `allocateTransaction` SKIPS its payment INSERT when it cannot resolve a
- *      uuid-shaped user (FINDINGS B24), so cash reaches the control account by
+ *      Before 1065 `allocateTransaction` could skip its payment INSERT for a non-
+ *      uuid-shaped user (FINDINGS B24), so cash reached the control account by
  *      plain journal with no payment row behind it — nothing else in this
  *      programme can see that state, because every other tool reads payment
  *      rows and there is no row to read. The same query also catches the

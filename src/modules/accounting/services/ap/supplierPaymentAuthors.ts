@@ -133,14 +133,14 @@ export async function recordBankDetailsSetter(companyId: string, supplierId: str
   await sql`
     UPDATE suppliers
     SET bank_details_setters = approval_add_author(CASE WHEN ${change === 'repointed'} THEN NULL ELSE bank_details_setters END,
-                                                   ${userId}::UUID)
+                                                   ${userId})
     WHERE id = ${supplierId}::UUID AND company_id = ${companyId}::UUID
   `;
   const batches = await lockBatchesPayingSupplier(companyId, supplierId, STAMPED_BATCH_STATUSES);
   if (batches.length > 0) {
     await sql`
       UPDATE supplier_payment_batches
-      SET content_authors = approval_add_author(content_authors, ${userId}::UUID), content_edited_at = NOW()
+      SET content_authors = approval_add_author(content_authors, ${userId}), content_edited_at = NOW()
       WHERE company_id = ${companyId}::UUID AND id = ANY(${batches}::UUID[])
         AND id IN (SELECT sp.batch_id FROM supplier_payments sp
                    WHERE sp.company_id = ${companyId}::UUID AND sp.supplier_id = ${supplierId}::UUID
@@ -157,7 +157,7 @@ export async function recordBankDetailsSetter(companyId: string, supplierId: str
   `;
   await sql`
     UPDATE supplier_payments
-    SET content_authors = approval_add_author(content_authors, ${userId}::UUID), content_edited_at = NOW()
+    SET content_authors = approval_add_author(content_authors, ${userId}), content_edited_at = NOW()
     WHERE company_id = ${companyId}::UUID AND supplier_id = ${supplierId}::UUID AND status IN ('draft', 'approved')
   `;
 }
@@ -174,7 +174,7 @@ export async function stampBatchesOfMovedPayments(companyId: string, batchIds: r
   if (batchIds.length === 0) return;
   await sql`
     UPDATE supplier_payment_batches
-    SET content_authors = approval_add_author(content_authors, ${userId}::UUID), content_edited_at = NOW()
+    SET content_authors = approval_add_author(content_authors, ${userId}), content_edited_at = NOW()
     WHERE company_id = ${companyId}::UUID AND id = ANY(${batchIds}::UUID[])
   `;
 }
@@ -183,11 +183,12 @@ export async function stampBatchesOfMovedPayments(companyId: string, batchIds: r
  * Whether `userId` set the supplier's CURRENT bank details — is in
  * `bank_details_setters` since the account was last re-pointed. Supplier bank
  * verification (decision 5) refuses such a person, as payment approval does;
- * read here so this module stays the only one naming the column.
+ * read here so this module stays the only one naming the column. Compared
+ * lowered: on TEXT (1065) a setter's id is stored in whatever case it was written.
  */
 export async function isBankDetailsSetter(companyId: string, supplierId: string, userId: string): Promise<boolean> {
   const rows = (await sql`
-    SELECT (${userId} = ANY (COALESCE(bank_details_setters::TEXT[], '{}'))) AS setter
+    SELECT EXISTS (SELECT 1 FROM unnest(bank_details_setters::TEXT[]) x WHERE lower(x) = lower(${userId})) AS setter
     FROM suppliers WHERE id = ${supplierId}::UUID AND company_id = ${companyId}::UUID
   `) as DbRow[];
   return rows[0]?.setter === true;
@@ -197,7 +198,8 @@ export async function isBankDetailsSetter(companyId: string, supplierId: string,
 export async function suppliersWithBankDetailsSetBy(companyId: string, userId: string): Promise<string[]> {
   const rows = (await sql`
     SELECT id::TEXT AS id FROM suppliers
-    WHERE company_id = ${companyId}::UUID AND ${userId} = ANY (COALESCE(bank_details_setters::TEXT[], '{}'))
+    WHERE company_id = ${companyId}::UUID
+      AND EXISTS (SELECT 1 FROM unnest(bank_details_setters::TEXT[]) x WHERE lower(x) = lower(${userId}))
   `) as DbRow[];
   return rows.map((r) => String(r.id));
 }

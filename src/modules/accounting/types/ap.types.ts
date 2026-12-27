@@ -95,6 +95,8 @@ export interface SupplierInvoiceItem {
   cc1Id?: string;
   cc2Id?: string;
   buId?: string;
+  /** Code and name of each dimension, on reads of one bill (getSupplierInvoiceById). */
+  dimensions?: import('../services/shared/documentLineDimensions').LineDimensions;
   createdAt: string;
 }
 

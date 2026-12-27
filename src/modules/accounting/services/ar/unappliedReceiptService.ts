@@ -22,9 +22,9 @@
  *
  * WHAT THIS DOES NOT SEE, and the limit is real rather than defensive: cash
  * credited to the AR control account by a plain journal, with no
- * `customer_payments` row behind it. `allocateTransaction` skips its payment
- * INSERT when it cannot resolve a uuid-shaped user, and a hand-written journal
- * never creates one at all. Those postings move the control account and are
+ * `customer_payments` row behind it. Before 1065 `allocateTransaction` could skip
+ * its payment INSERT for a user id that was not uuid-shaped, and a hand-written
+ * journal never creates one at all. Those postings move the control account and are
  * invisible here. Finding them is a control-account-versus-subledger
  * reconciliation (`reconcile_subledger`), not a receipt listing.
  */

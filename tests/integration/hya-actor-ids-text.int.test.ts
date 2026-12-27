@@ -13,8 +13,8 @@
  *     wave 7), and the header keeps its preparer.
  *  4. A UUID-shaped id still works through the same binds, including a pay run approved through the real route by a
  *     member other than its preparer.
- *  5. approval_document_authors (still uuid[]) names a UUID preparer and fails closed (22P02) on a non-UUID one; it never
- *     drops the preparer from the authors.
+ *  5. approval_document_authors names the preparer, UUID-shaped or not (text[] since 1065, wave 7 AAb; it failed closed
+ *     with 22P02 on a non-UUID one before); it never drops the preparer from the authors.
  */
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { PoolClient } from 'pg';
@@ -177,7 +177,7 @@ describe('HYa + HYb: actor ids are bound as text, into TEXT columns', () => {
     expect(await rolledBack(r.admin, () => actAs(r.admin, 3))).toEqual(everyColumn(r.admin));
   }, 90000);
 
-  it('approval_document_authors names a UUID preparer and fails closed on a non-UUID one (never drops it)', async () => {
+  it('approval_document_authors names a UUID preparer and a non-UUID one (never drops it)', async () => {
     // A non-UUID preparer cannot be recorded under the rule any more (above), so it is written directly.
     const authors = (user: string) => rolledBack(user, async () => {
       const run = await createPayrollRun(r.company, { month: 5, year: 2026 }, r.admin);
@@ -186,7 +186,7 @@ describe('HYa + HYb: actor ids are bound as text, into TEXT columns', () => {
       return ((await sql`SELECT public.approval_document_authors(${r.company}::uuid, 'pay_run', ${run.id}::uuid)::text[] AS a`) as Row[])[0]!.a;
     }).then((a) => a, (e: { code?: string }) => e.code);
     expect(await authors(r.admin)).toEqual([r.admin]);
-    expect(await authors(NON_UUID)).toBe('22P02');
+    expect(await authors(NON_UUID)).toEqual([NON_UUID]);
   }, 90000);
 
   it('a non-UUID member executes the approval of a run through the route; the header records preparer and decider', async () => {

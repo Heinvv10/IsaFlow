@@ -58,6 +58,13 @@ beforeAll(async () => {
   c = new pg.Client({ connectionString: process.env.DATABASE_URL });
   await c.connect();
   await c.query('BEGIN');
+  // Keeps autovacuum off every table for this long transaction (it blocks no read or write). A worker that comes while
+  // the rows here are uncommitted records 0 rows over many pages (it cannot shorten a locked table), the planner then
+  // takes these rows for one, and this suite runs for minutes (277 s, not 15-45).
+  await c.query(`DO $$ DECLARE t regclass; BEGIN
+    FOR t IN SELECT oid FROM pg_class WHERE relkind = 'r' AND relnamespace = 'public'::regnamespace AND has_table_privilege(oid, 'UPDATE')
+    LOOP EXECUTE format('LOCK TABLE %s IN SHARE UPDATE EXCLUSIVE MODE', t); END LOOP;
+  END $$`);
   await c.query('CREATE ROLE lcf_reseed_nosuper NOSUPERUSER INHERIT BYPASSRLS');
   await c.query('GRANT postgres TO lcf_reseed_nosuper');
   await companies(c);

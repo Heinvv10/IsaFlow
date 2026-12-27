@@ -98,6 +98,7 @@ export function useContactDefaults<L extends InvoiceLine>({ clientId, invoiceDat
   }, [forget]);
 
   return {
+    name: defaults?.name ?? null,
     /** What a new line starts on. */
     lineDiscount: discount,
     /** The revenue account a new line starts on ('' = the company default sales account). */

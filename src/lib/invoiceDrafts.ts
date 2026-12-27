@@ -86,20 +86,45 @@ export function removeInvoiceDraft(key: string): boolean {
   }
 }
 
-/** One mark per create sent and not yet answered, under its draft's key, so a clear removes them too. */
+/** One mark per create sent and not yet answered, under its draft's key. */
 export const sentCreatePrefix = (draftKey: string): string => `${draftKey}:sent:`;
-export interface SentCreate { id: string; sentAt: number }
+/** `key` is the create's Idempotency-Key and `what` names the invoice for the warning; a mark kept before keys has neither. */
+export interface SentCreate { id: string; sentAt: number; key?: string; what?: string }
+
+type SentMark = true | { key: string; what?: unknown };
+const isSentMark = (v: unknown): v is SentMark =>
+  v === true || (typeof v === 'object' && v !== null && typeof (v as { key?: unknown }).key === 'string');
+
+/** A mark with no `what` is one a forced sign-out kept (or one from before keys): it lasts as long as the server keeps its key. */
+const expired = (data: SentMark, savedAt: number) =>
+  (data === true || data.what === undefined) && Date.now() - savedAt >= 24 * 60 * 60 * 1000;
+
+/** The mark under `k` cut down to its time and key, or nothing when there is none to keep. */
+function bareMark(k: string): [string, string][] {
+  const mark = readInvoiceDraft(k, isSentMark);
+  if (!mark) return [];
+  const data = mark.data === true ? true : { key: mark.data.key };
+  return expired(data, mark.savedAt) ? [] : [[k, JSON.stringify({ data, savedAt: mark.savedAt })]];
+}
+
+const storageKeys = (): string[] =>
+  Array.from({ length: window.localStorage.length }, (_, i) => window.localStorage.key(i) ?? '');
 
 export function readSentCreates(draftKey: string): SentCreate[] {
   if (typeof window === 'undefined') return [];
   const prefix = sentCreatePrefix(draftKey);
   const found: SentCreate[] = [];
   try {
-    for (let i = 0; i < window.localStorage.length; i++) {
-      const k = window.localStorage.key(i);
-      if (!k?.startsWith(prefix)) continue;
-      const mark = readInvoiceDraft(k, (v): v is true => v === true);
-      if (mark) found.push({ id: k.slice(prefix.length), sentAt: mark.savedAt });
+    for (const k of storageKeys()) {
+      if (!k.startsWith(prefix)) continue;
+      const mark = readInvoiceDraft(k, isSentMark);
+      if (!mark) continue;
+      if (expired(mark.data, mark.savedAt)) {
+        removeInvoiceDraft(k);
+        continue;
+      }
+      const { key, what } = mark.data === true ? {} as { key?: string; what?: unknown } : mark.data;
+      found.push({ id: k.slice(prefix.length), sentAt: mark.savedAt, ...(key && { key }), ...(typeof what === 'string' && { what }) });
     }
   } catch {
     return found; // unreadable storage: what was read so far
@@ -107,18 +132,36 @@ export function readSentCreates(draftKey: string): SentCreate[] {
   return found;
 }
 
-/** Every invoice draft on this device, whoever's: on sign-out and on a company switch. */
-export function clearInvoiceDrafts(): boolean {
+/**
+ * A session has begun for `userId`, in `companyId` once that is known: a mark of anyone else, or of another company,
+ * leaves this browser.
+ */
+export function dropOtherSentCreates(userId: string, companyId?: string): void {
+  if (typeof window === 'undefined') return;
+  try {
+    for (const k of storageKeys()) {
+      if (!k.startsWith(INVOICE_DRAFT_PREFIX)) continue;
+      const [company, user, sent] = k.slice(INVOICE_DRAFT_PREFIX.length).split(':');
+      if (sent === 'sent' && (user !== userId || (companyId && company !== companyId))) window.localStorage.removeItem(k);
+    }
+  } catch (err) {
+    log.warn('Could not remove other sessions\' invoice warnings from this browser', { err }, 'invoiceDrafts');
+  }
+}
+
+/**
+ * Every invoice draft and mark on this device, whoever's: on sign-out and on a company switch. With `keepUnanswered`
+ * (a sign-out the user may not have chosen) the marks of unanswered creates stay, cut down to their time and key.
+ */
+export function clearInvoiceDrafts({ keepUnanswered = false } = {}): boolean {
   if (typeof window === 'undefined') return true;
   localGeneration++;
   try {
-    const keys: string[] = [];
-    for (let i = 0; i < window.localStorage.length; i++) {
-      const k = window.localStorage.key(i);
-      if (k?.startsWith(INVOICE_DRAFT_PREFIX)) keys.push(k);
-    }
-    for (const k of keys) window.localStorage.removeItem(k);
+    const keys = storageKeys().filter((k) => k.startsWith(INVOICE_DRAFT_PREFIX));
+    const kept = keepUnanswered ? keys.filter((k) => k.includes(':sent:')).flatMap(bareMark) : [];
+    for (const k of keys) window.localStorage.removeItem(k); // all gone before anything is put back
     window.localStorage.setItem(GENERATION_KEY, String(storedGeneration() + 1)); // every other tab's writers stop too
+    for (const [k, mark] of kept) window.localStorage.setItem(k, mark);
     return true;
   } catch (err) {
     log.warn('Could not clear the invoice drafts from this browser', { err }, 'invoiceDrafts');

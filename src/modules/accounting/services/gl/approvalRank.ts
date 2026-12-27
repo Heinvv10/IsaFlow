@@ -1,3 +1,5 @@
+import { isValidUUID } from '@/lib/validation';
+
 /**
  * The approver rank ladder (moved out of approvalAuthority.ts, R-035 follow-up
  * PR A). Pure: no database, no server import, so the rule form can offer the
@@ -48,6 +50,18 @@ export const requiredRank = (role: string): number =>
 /** An unrecognised actor role carries no authority. */
 export const actorRank = (role: string): number =>
   isApproverRole(role) ? APPROVER_RANK[role]! : 0;
+
+/**
+ * Whether this user id may approve at all: the app's half of migration 1065's approval_id_may_decide, one rule for every
+ * document type. A user whose id is not UUID-shaped creates and edits, but approves nothing, is nobody's eligible
+ * approver and never uses the sole-approver exception. A rejection or a withdrawal releases nothing: the role checks
+ * alone govern it. Every reader that judges or counts approvers asks this (tests/unit/guards/approvalDeciderRule.test.ts).
+ */
+export const idMayDecide = (userId: string): boolean => isValidUUID(userId);
+
+/** The refusal, in 1065's words. */
+export const ID_MAY_NOT_DECIDE = 'This account can create and edit documents but cannot approve; '
+  + 'another member with the approver role must approve.';
 
 /**
  * May `actorRole` set a rule to demand `ruleRole`? The predicate behind

@@ -67,12 +67,9 @@ describe('approval_request_raise', () => {
     expect(await outcome(raise(f.c, f.bill.id, f.ownerRule, u.a, { sub: u.b }))).toBe('RA009');
   });
 
-  it('compares the subject as a uuid: the same id in upper case may raise', async () => {
-    // Enforcement off: the roster snapshot (Q2, enforced types only) matches
-    // the subject as text, through approval_company_other_members (708).
+  it('takes the member from the subject exactly: the same id in upper case is no member (RA006, 1065)', async () => {
     const f = await freshBill();
-    await pool.query("DELETE FROM approval_enforcement WHERE document_type <> 'pay_run' AND company_id = $1", [f.c]);
-    expect(await raise(f.c, f.bill.id, f.ownerRule, u.b, { sub: u.b.toUpperCase() })).toHaveLength(1);
+    expect(await outcome(raise(f.c, f.bill.id, f.ownerRule, u.b, { sub: u.b.toUpperCase() }))).toBe('RA006');
   });
 
   it('refuses a document of another company, or none (RA006), and writes nothing for an inactive rule', async () => {

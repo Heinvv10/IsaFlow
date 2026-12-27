@@ -5,7 +5,7 @@
  *
  * `q` is the caller's tag: `allocateTransaction` writes it inside its
  * `withTransaction` block, the split inside the request transaction.
- * `createdBy` is a uuid (created_by / confirmed_by are uuid-typed, NOT NULL).
+ * `createdBy` is the caller's own id (created_by / confirmed_by are TEXT since 1065, NOT NULL).
  */
 import type { DbRow, TxSql } from '@/lib/neon';
 

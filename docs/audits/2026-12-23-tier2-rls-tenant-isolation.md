@@ -7,7 +7,7 @@ All database figures come from read-only queries on `isaflow_dev` on 2026-12-23.
 
 - Every table with a `company_id` is protected: all 287 have RLS enabled, FORCE RLS and at least one policy.
 - 59 base tables have neither a `company_id` nor RLS. `app_user`, the role every company request runs as, can read 52 of them. 29 of those hold tenant data.
-- For those 29 tables the only barrier is the SQL the application writes. Two code paths got it wrong; both are fixed in this branch.
+- For those 29 tables the only barrier is the SQL the application writes. Two code paths got it wrong: the loan rate curve is fixed in this branch, and the natural-language query endpoint has since been removed (#2089).
 - Recommended next step: parent-join RLS on the 29 tables. **Deferred: waiting on Hein's decision.** This branch contains no migration or policy.
 
 ## Evidence
@@ -46,15 +46,11 @@ A further 27 base tables have RLS but no `company_id`. They are outside the 59 a
 
 `createLoan` is the only application path that sets `curve_id`: `updateLoan` does not write it, and there is no loan-creating MCP tool or import. On dev no loan has a curve, so there is nothing to repair there.
 
+## Removed on master
+
 ### 2. The natural-language query guard accepted predicates that scope nothing
 
-`nlQueryScopeGuard` is the only barrier between model-written SQL and the child tables without RLS. It accepted a `company_id` predicate, or a join key, that did not refer to the table it appeared to scope:
-
-- an unqualified `company_id` that binds to an outer query, a CTE or a derived table, because the child table has no such column;
-- a quoted alias or column that differs from the real one only by case (`"C"` and `c`, `"COMPANY_ID"` and `company_id`);
-- a table column list, such as `customer_invoices ci(id, ...)`, that renames an amount to the join key.
-
-The guard now never treats a table without `company_id` as scoped by itself, compares aliases and columns with their case kept, and refuses table column lists. On a disposable database, four such queries through the API route are refused; against the previous guard the same four tests fail. Its list of tables without `company_id` matches the live schema (13 of 13). Joins to global reference tables and upper-case unquoted names still work.
+`nlQueryScopeGuard` was the only barrier between model-written SQL and the child tables without RLS. It accepted a `company_id` predicate, or a join key, that did not refer to the table it appeared to scope. #2089 removed `POST /api/accounting/nl-query`, the guard and their tests before this branch merged, so this branch no longer changes the guard.
 
 ## Open
 

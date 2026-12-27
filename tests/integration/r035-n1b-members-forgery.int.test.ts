@@ -17,6 +17,9 @@ import { asRole, outcome } from './r035-n1.helpers';
 import {
   acceptAsInvitee, cleanupMembers, company, emailOf, people, roleOf, tokenHash, type People,
 } from './r035-n1b-members.helpers';
+import { allowCapitalUserIds } from './caseTwinIndex.helpers';
+
+allowCapitalUserIds();
 
 assertDisposable();
 const pool = new Pool({ connectionString: process.env.DATABASE_URL });

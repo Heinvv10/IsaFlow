@@ -21,6 +21,7 @@ import { clearPayRunApproval } from './helpers/payRunApproval';
 import { findOrCreateSandbox, switchApiCompany, switchBrowserCompany } from './_migrationSandbox';
 import { seedTheme, settle, THEMES } from '../helpers/themeSpec';
 import { guardDevTarget } from '../helpers/devTarget';
+import { fetchRoute } from './helpers/connectionEvidence';
 
 guardDevTarget(test);
 
@@ -77,7 +78,7 @@ async function interceptMarkPaid(page: Page, runId: string): Promise<{ bodies: u
     return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ success: true, data: { runId, status: 'paid' } }) });
   });
   await page.route(`**/api/payroll/runs/${runId}`, async (route) => {
-    const res = await route.fetch();
+    const res = await fetchRoute(route);
     if (!seen.paid || route.request().method() !== 'GET') return route.fulfill({ response: res });
     const json = await res.json();
     json.data = { ...json.data, status: 'paid', paidAt: '2026-11-25T08:30:00.000Z', paidOn: '2026-11-25', paidReference: 'FNB EFT Z35', paidByName: 'Golden Admin' };

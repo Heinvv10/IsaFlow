@@ -39,6 +39,7 @@ import { dueDateSourceOf } from '../shared/dueDateSource';
 import { resolveDocumentCurrency } from '../shared/documentCurrency';
 import { resolveBillLineDimensions } from '../gl/dimensions/supplierDimensionDefaults';
 import { SUPPLIER_INVOICE_LINE_ORDER_BY } from './supplierInvoiceLineOrder';
+import { lineDimensionSql, mapLineDimensions } from '../shared/documentLineDimensions';
 import {
   assertSupplierInvoiceLines,
   computeSupplierInvoiceTotals,
@@ -71,10 +72,13 @@ export async function getSupplierInvoiceById(
     `) as Row[];
     if (rows.length === 0) return null;
 
+    const dims = lineDimensionSql('sii', 'si');
     const itemRows = (await sql`
-      SELECT sii.*, a.account_code, a.account_name
+      SELECT sii.*, a.account_code, a.account_name, ${sql.unsafe(dims.columns)}
       FROM supplier_invoice_items sii
+      JOIN supplier_invoices si ON si.id = sii.supplier_invoice_id AND si.company_id = ${companyId}::UUID
       LEFT JOIN gl_accounts a ON a.id = sii.gl_account_id
+      ${sql.unsafe(dims.joins)}
       WHERE sii.supplier_invoice_id = ${id}
       ${sql.unsafe(SUPPLIER_INVOICE_LINE_ORDER_BY)}
     `) as Row[];
@@ -261,6 +265,7 @@ function mapItemRow(row: Row): SupplierInvoiceItem {
     cc2Id: row.cc2_id ? String(row.cc2_id) : undefined,
     buId: row.bu_id ? String(row.bu_id) : undefined,
     vatClassification: row.vat_classification ? String(row.vat_classification) as VatType : undefined,
+    dimensions: mapLineDimensions(row),
     createdAt: String(row.created_at),
   };
 }

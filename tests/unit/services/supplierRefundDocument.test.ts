@@ -147,6 +147,20 @@ describe('recordSupplierRefund — the document it writes', () => {
     expect(params).toContain(TX);
   });
 
+  it("records the caller's own id as the author, never a stand-in for one that is not UUID-shaped", async () => {
+    mockSql
+      .mockResolvedValueOnce([{ id: SUP, credit: '5000.00', credit_all_dates: '5000.00', lowest_from_date: '5000.00', supplier_name: 'ACME' }])
+      .mockResolvedValueOnce([{ id: 'pay-1' }]);
+    await recordSupplierRefund({
+      companyId: CO, supplierId: SUP, bankTxId: TX, bankAccountId: BANK,
+      journalEntryId: JE, amount: 1500, paymentDate: '2026-09-19',
+      description: 'Refund from ACME', userId: 'Import-Bot',
+    });
+    const params = mockSql.mock.calls[1]!.slice(1);
+    expect(params.filter((v) => v === 'Import-Bot')).toHaveLength(2); // created_by and approved_by
+    expect(params).not.toContain('11111111-1111-4111-8111-111111111111');
+  });
+
   it('re-checks the ceiling and writes NOTHING when it is exceeded', async () => {
     mockSql.mockResolvedValueOnce([{ id: SUP, credit: '100.00', credit_all_dates: '100.00', lowest_from_date: '100.00', supplier_name: 'ACME' }]);
     await expect(recordSupplierRefund({

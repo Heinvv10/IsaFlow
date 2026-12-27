@@ -30,11 +30,6 @@
  * When this test fails on a new file: read what it does, add ONE line below,
  * classified honestly. Do not add '*' or a blanket reason — every entry
  * documents a specific file.
- *
- * EXTRA_FILES: a small allowlist of files classified explicitly even though
- * their SQL text does not literally match FROM/JOIN bank_transactions (e.g.
- * a table name that only appears in a runtime-built or LLM-generated query).
- * Round 2 finding C added the first one, nl-query.ts.
  */
 import { describe, expect, it } from 'vitest';
 import { execFileSync } from 'node:child_process';
@@ -55,17 +50,6 @@ function sourceFiles(): string[] {
 const READS_BANK_TRANSACTIONS = /\b(FROM|JOIN)\s+bank_transactions\b/;
 
 /**
- * Files classified explicitly even though the regex above does not match
- * them — e.g. dynamic/LLM-generated SQL where "bank_transactions" never
- * appears literally as a FROM/JOIN target in this file's own source text.
- * Round 2 finding C: nl-query.ts hands the LLM a schema hint naming the
- * table, and the actual SQL text is generated at request time, not present
- * here to grep. Listed here so it still gets a REAL classification instead
- * of silently falling outside the ratchet's reach.
- */
-const EXTRA_FILES: readonly string[] = ['pages/api/accounting/nl-query.ts'];
-
-/**
  * The classification map. One entry per file that reads bank_transactions —
  * see the header for what each value means. Built by reading every file in
  * Task 4 fix round 1 (findings item 6).
@@ -83,7 +67,6 @@ const CLASSIFICATION: Readonly<Record<string, string>> = {
   'src/modules/accounting/services/bank/bankTxAttachmentExtraction.ts': 'exempt: tenant fence of the extraction UPDATE on one named attachment (moved out of the bank-tx-attachments route), not a total',
   'pages/api/accounting/dashboard-stats.ts': 'filtered',
   'pages/api/accounting/dashboard-todos.ts': 'filtered',
-  'pages/api/accounting/nl-query.ts': "filtered (final review A-15: bank lines are exposed to the LLM only as the bank_transactions_posted view from migration 675; the base table is off nlQueryValidationService's ALLOWED_TABLES, so generated SQL cannot read a pending/removed row)",
   'pages/api/accounting/provisional/outstanding.ts': "exempt: non-posted rows cannot carry provisional_je_id (trigger 675)",
   'pages/api/accounting/reports/cash-movement.ts': 'filtered',
   'src/modules/accounting/services/core/externalRefService.ts': "filtered (find_by_external_ref / idempotent creates: a feed_state = 'removed' line is never the live match, only listed as superseded); a lookup by the company's own external ref, not a total or queue",
@@ -187,6 +170,7 @@ const CLASSIFICATION: Readonly<Record<string, string>> = {
   'src/modules/accounting/services/core/costCentreUsageGuard.ts': 'exempt: FK/usage guard before delete/merge — must see every feed_state',
   'src/modules/accounting/services/core/unsupportedTransactionsQuery.ts': 'filtered',
   'src/modules/accounting/services/bank/settledDocumentSql.ts': 'exempt: settled-document evidence of a line reached through matched_journal_line_id / provisional_je_id (columns only a posted row carries) in a settling status; a per-line evidence fragment, not a total or the review queue',
+  'src/modules/accounting/services/bank/bankLineInvoiceService.ts': 'exempt: one named bank line\'s paid invoices (id + company), through the settledDocumentSql chain (a matched / provisional leg only a posted row carries, settling status); not a total',
   'src/modules/accounting/services/bank/settledDocumentService.ts': 'exempt: one named bank line\'s settled-document evidence (id + company) and the captured-file gate, through the settledDocumentSql chain; not a total',
   'src/modules/accounting/services/core/bankAttachmentSummaryService.ts': 'exempt: MCP list_documents summary — counts the same documents-on-bank-lines set as bankAttachmentQuery (it reads bank_transactions only for the line\'s transaction_date), not a total or the review queue',
   'src/modules/accounting/services/core/bankAttachmentQuery.ts': 'exempt: MCP list_documents — documents on bank lines by date (an evidence listing moved unchanged out of documentQueryService), not a total or the review queue',
@@ -235,18 +219,9 @@ describe('bank feed_state reader census (ratchet)', () => {
     const expected = Object.keys(CLASSIFICATION);
 
     const unclassified = actual.filter((f) => !expected.includes(f));
-    // A file in EXTRA_FILES is expected to be ABSENT from `actual` — that is
-    // the whole reason it needed an explicit entry — so it must not count as
-    // stale.
-    const stale = expected.filter((f) => !actual.includes(f) && !EXTRA_FILES.includes(f));
+    const stale = expected.filter((f) => !actual.includes(f));
 
     expect({ unclassified, stale }).toEqual({ unclassified: [], stale: [] });
-
-    // Every EXTRA_FILES entry must actually be classified — otherwise the
-    // tolerance above silently hides a typo'd or removed extra file.
-    for (const f of EXTRA_FILES) {
-      expect(expected, `EXTRA_FILES entry ${f} has no CLASSIFICATION`).toContain(f);
-    }
 
     // Every classification is either exactly 'filtered' or starts with 'exempt: '
     // (or is the one mixed filtered+exempt entry, prefixed 'filtered').

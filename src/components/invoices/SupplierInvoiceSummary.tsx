@@ -6,6 +6,7 @@ import { formatCurrency } from '@/utils/formatters';
 import type { SupplierInvoiceItem } from '@/modules/accounting/types/ap.types';
 import { formatDisplayDate } from '@/utils/dateFormat';
 import { DateField } from '@/components/ui';
+import { lineDimensionText } from './lineDimensionText';
 
 interface EditForm {
   invoiceNumber: string;
@@ -90,7 +91,10 @@ export function SupplierInvoiceSummary({
           <tbody className="divide-y divide-[var(--ff-border-light)]">
             {(items || []).map(item => (
               <tr key={item.id} className="hover:bg-[var(--ff-bg-tertiary)]">
-                <td className="px-4 py-3 text-sm text-[var(--ff-text-primary)]">{item.description}</td>
+                <td className="px-4 py-3 text-sm text-[var(--ff-text-primary)]">
+                  {item.description}
+                  {item.dimensions && <span className="block text-xs text-[var(--ff-text-secondary)]">{lineDimensionText(item.dimensions)}</span>}
+                </td>
                 <td className="px-4 py-3 text-sm text-right tabular-nums text-[var(--ff-text-secondary)]">{item.quantity}</td>
                 <td className="px-4 py-3 text-sm text-right tabular-nums text-[var(--ff-text-secondary)]">{formatCurrency(item.unitPrice)}</td>
                 <td className="px-4 py-3 text-sm text-right tabular-nums text-[var(--ff-text-secondary)]">{formatCurrency(item.taxAmount)}</td>

@@ -6,7 +6,7 @@
 import {
   NON_SUPPLY_ADVICE, NON_SUPPLY_LABEL, shouldWarnOnNonSupply,
 } from '@/modules/accounting/services/gl/nonSupplyAccounts';
-import { useMemo } from 'react';
+import { useMemo, type ReactNode } from 'react';
 import { formatMoney } from '@/lib/money/formatMoney';
 import { Select, type SelectOption as KitOption } from '@/components/ui/Select';
 import { DimensionValue } from '../bank-transactions/BankTxDimensionValue';
@@ -43,6 +43,21 @@ function vatClass(warn: boolean, standard: boolean): string {
   return standard ? '[&_[role=combobox]]:!text-cyan-700 dark:[&_[role=combobox]]:!text-cyan-700 dark:text-cyan-400' : '';
 }
 
+/** The tooltip of a narrow dimension box: the whole label of what is chosen, nothing when nothing is. */
+function chosenLabel(value: string | undefined, opts: KitOption[], stored: KitOption | null): string | undefined {
+  return value ? (opts.find(o => o.value === value) ?? stored)?.label : undefined;
+}
+
+/** A CC1 / CC2 / BU cell: a fixed narrow box on desktop, so the description keeps the width (#1658). */
+function DimensionCell({ name, title, children }: { name: string; title?: string; children: ReactNode }) {
+  return (
+    <td data-label={name} className="py-1 px-2">
+      {/* 80px, with the trigger padded tighter so a cost centre code still reads. */}
+      <div data-dim-cell title={title} className="max-lg:min-w-0 lg:w-20 lg:[&_[role=combobox]]:px-1.5 lg:[&_[role=combobox]]:gap-1">{children}</div>
+    </td>
+  );
+}
+
 function fmtCurrency(n: number): string {
   return formatMoney(n);
 }
@@ -58,7 +73,7 @@ interface Props {
 }
 
 export function BankTxDimensionCells({ tx, sel, rowType, isNew, label, table }: Props) {
-  const selectSize = useBankTxSelectSize();
+  const selectSize = useBankTxSelectSize(table.compact);
   const { cc1Options, cc2Options, buOptions, showCC, showBU, onRowVatChange, onRowDimensionChange } = table;
   const cc1Kit = useMemo(() => dimensionOptions(cc1Options, true), [cc1Options]);
   // #1653: the CC2s on offer are the chosen CC1's own (by the FNO each CC2's chain reaches).
@@ -86,6 +101,9 @@ export function BankTxDimensionCells({ tx, sel, rowType, isNew, label, table }: 
       )
     : null;
   const warnId = `bank-tx-vat-warn-${tx.id}`;
+  const cc1Stored = storedOption(sel?.cc1Id, cc1Kit, 'Inactive cost centre', tx.cc1Id, tx.cc1Code, tx.cc1Name);
+  const cc2Stored = storedOption(sel?.cc2Id, cc2Kit, 'Inactive cost centre', tx.cc2Id, tx.cc2Code, tx.cc2Name);
+  const buStored = storedOption(sel?.buId, buKit, 'Inactive business unit', tx.buId, undefined, tx.buName);
 
   return (
     <>
@@ -137,12 +155,12 @@ export function BankTxDimensionCells({ tx, sel, rowType, isNew, label, table }: 
       </td>
       {/* CC1 */}
       {showCC && (
-      <td data-label="CC1" className="py-1 px-2">
+      <DimensionCell name="CC1" title={isNew ? chosenLabel(sel?.cc1Id, cc1Kit, cc1Stored) : undefined}>
         {isNew ? (
           <Select
             label={`Cost centre 1, ${label}`} labelClassName="sr-only" size={selectSize} touchTarget searchable
             options={cc1Kit} value={toKit(sel?.cc1Id)}
-            valueOption={storedOption(sel?.cc1Id, cc1Kit, 'Inactive cost centre', tx.cc1Id, tx.cc1Code, tx.cc1Name)}
+            valueOption={cc1Stored}
             onChange={v => {
               const cc1Id = fromKit(v);
               onRowDimensionChange(tx.id, cc1Id, cc2AfterCc1Change(sel?.cc2Id || '', cc1Id, cc2Options, cc1Options), sel?.buId || '');
@@ -151,37 +169,37 @@ export function BankTxDimensionCells({ tx, sel, rowType, isNew, label, table }: 
         ) : (
           <DimensionValue code={tx.cc1Code} name={tx.cc1Name} source={tx.dimensionSource} />
         )}
-      </td>
+      </DimensionCell>
       )}
       {/* CC2 */}
       {showCC && (
-      <td data-label="CC2" className="py-1 px-2">
+      <DimensionCell name="CC2" title={isNew ? chosenLabel(sel?.cc2Id, cc2Kit, cc2Stored) : undefined}>
         {isNew ? (
           <Select
             label={`Cost centre 2, ${label}`} labelClassName="sr-only" size={selectSize} touchTarget searchable
             options={cc2Kit} value={toKit(sel?.cc2Id)}
-            valueOption={storedOption(sel?.cc2Id, cc2Kit, 'Inactive cost centre', tx.cc2Id, tx.cc2Code, tx.cc2Name)}
+            valueOption={cc2Stored}
             onChange={v => onRowDimensionChange(tx.id, sel?.cc1Id || '', fromKit(v), sel?.buId || '')}
           />
         ) : (
           <DimensionValue code={tx.cc2Code} name={tx.cc2Name} source={tx.dimensionSource} />
         )}
-      </td>
+      </DimensionCell>
       )}
       {/* BU */}
       {showBU && (
-      <td data-label="BU" className="py-1 px-2">
+      <DimensionCell name="BU" title={isNew ? chosenLabel(sel?.buId, buKit, buStored) : undefined}>
         {isNew ? (
           <Select
             label={`Business unit, ${label}`} labelClassName="sr-only" size={selectSize} touchTarget searchable
             options={buKit} value={toKit(sel?.buId)}
-            valueOption={storedOption(sel?.buId, buKit, 'Inactive business unit', tx.buId, undefined, tx.buName)}
+            valueOption={buStored}
             onChange={v => onRowDimensionChange(tx.id, sel?.cc1Id || '', sel?.cc2Id || '', fromKit(v))}
           />
         ) : (
           <DimensionValue code={tx.buCode} name={tx.buName} source={tx.dimensionSource} />
         )}
-      </td>
+      </DimensionCell>
       )}
     </>
   );
