@@ -11,6 +11,10 @@
 -- The error names each table and policy: decide what protects the table without 1069, remove the policy, run again.
 -- No data is touched, and no application code depends on the policies, so no code rollback is needed.
 --
+-- LOCKS all 28 tables ACCESS EXCLUSIVE, in name order, before that check, and holds them to the end of the transaction.
+-- CREATE POLICY locks its table, so a policy still uncommitted is waited for and then seen. Any table not free within
+-- 5 s aborts the rollback with nothing changed: run it again.
+--
 -- Run as postgres, in one transaction:
 --   psql -v ON_ERROR_STOP=1 --single-transaction -f scripts/rollback/1069_child_table_parent_join_rls.sql
 -- The schema_migrations row stays, so the next deploy does not re-apply 1069. To re-apply it, delete the row
@@ -34,6 +38,11 @@ DECLARE
   p text;
   v text;
 BEGIN
+  -- Lock first (see LOCKS above): the check below cannot see an uncommitted policy.
+  FOR t IN SELECT name FROM unnest(tables) AS name ORDER BY name LOOP
+    EXECUTE format('LOCK TABLE public.%I IN ACCESS EXCLUSIVE MODE', t);
+  END LOOP;
+
   SELECT string_agg(format('%s on %s', pol.polname, c.relname), ', ' ORDER BY c.relname, pol.polname) INTO v
     FROM pg_catalog.pg_policy pol
     JOIN pg_catalog.pg_class c ON c.oid = pol.polrelid

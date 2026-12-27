@@ -242,3 +242,28 @@ describe('1069: the rollback beside a policy 1069 did not create', () => {
     expect(await state()).toEqual(before);
   });
 });
+
+describe('1069: the rollback beside a policy still being created', () => {
+  it('waits for the uncommitted CREATE POLICY, then refuses it', async () => {
+    const two = new Pool({ connectionString: process.env.DATABASE_URL, max: 2 });
+    const writer = await two.connect();
+    const roller = await two.connect();
+    try {
+      const { pid } = (await roller.query('SELECT pg_backend_pid() AS pid')).rows[0];
+      await writer.query('BEGIN; CREATE POLICY zz_concurrent ON public.webhook_deliveries FOR SELECT TO app_user USING (true)');
+      await roller.query('BEGIN');
+      const outcome = roller.query(ROLLBACK).then(() => 'rolled back', (e: Error) => e.message);
+      await expect.poll(async () => (await writer.query('SELECT 1 FROM pg_locks WHERE pid = $1 AND NOT granted', [pid]))
+        .rowCount, { timeout: 4000, interval: 20 }).toBe(1);
+      await writer.query('COMMIT');
+      expect(await outcome).toBe('1069 rollback: policies 1069 did not create: zz_concurrent on webhook_deliveries');
+    } finally {
+      await writer.query('ROLLBACK');
+      await roller.query('ROLLBACK');
+      await writer.query('DROP POLICY IF EXISTS zz_concurrent ON public.webhook_deliveries');
+      writer.release();
+      roller.release();
+      await two.end();
+    }
+  });
+});
