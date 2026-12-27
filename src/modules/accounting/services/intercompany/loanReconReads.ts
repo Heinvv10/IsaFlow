@@ -5,8 +5,9 @@
  * own message rows and documents, its unsent payments and unlinked partner bills, the pair's cut-over and `statement_timestamp()`. withAuth's
  * transaction is READ COMMITTED and already started, so REPEATABLE READ cannot be set; but a STABLE function runs on its calling statement's
  * snapshot, so the partner's figures, the message states and the own rows are all as of the same instant (migration 1030 halts if b0-b4 or a
- * callee is not STABLE). Every app-side read runs as app_user under RLS and names company_id = S; `payment_allocations` has no RLS and no
- * company_id, so its tenant scope is ONLY the INNER join to `supplier_payments` (company_id = S). The `unsent` and `unlinked` lists are cut
+ * callee is not STABLE). Every app-side read runs as app_user under RLS and names company_id = S; `payment_allocations` has no
+ * company_id and its RLS (1069) admits every company the user belongs to, so S's scope is ONLY the INNER join to `supplier_payments`
+ * (company_id = S). The `unsent` and `unlinked` lists are cut
  * at MAX_RECON_LIST_ROWS (oldest first) and read one row more, so the service can say a list was cut; `unsent` is read only on a connection
  * whose settlement mode is loan (the sender sends nothing on a cash one: 1025 `not_loan`).
  */
@@ -102,7 +103,7 @@ export async function readReconStatement(companyId: string, connectionId: string
       SELECT a.id AS allocation_id, a.amount_allocated AS amount, a.created_at, p.id AS payment_id, p.payment_number, p.payment_date,
              p.status AS payment_status, p.reference, bl.id AS bill_id, bl.invoice_number AS bill_number
         FROM payment_allocations a
-        -- the ONLY tenant scope of payment_allocations (no RLS, no company_id): this INNER join to S's own payments
+        -- the ONLY scope of payment_allocations to S (no company_id; RLS admits every company of the user): this INNER join to S's own payments
         JOIN supplier_payments p ON p.id = a.payment_id AND p.company_id = ${companyId}::UUID AND p.status IN ('processed', 'reconciled')
         JOIN supplier_invoices bl ON bl.id = a.invoice_id AND bl.company_id = ${companyId}::UUID AND bl.deleted_at IS NULL
         JOIN intercompany_document_links l ON l.connection_id = ${connectionId}::UUID AND l.status = 'active'
