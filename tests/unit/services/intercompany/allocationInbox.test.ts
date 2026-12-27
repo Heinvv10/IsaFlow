@@ -1,7 +1,7 @@
 /**
  * Intercompany P4-C: the receiver's allocation inbox service (read only). One row becomes one item: the payload's facts (display text only),
- * the receiver's OWN issuer invoice (looked up under the session company), the definer's liveness answer (one call per item, each in its own
- * savepoint; a failure is `check_failed`, never a throw) and a derived, unstored mismatch. A malformed payload lists with its blocker and no figure.
+ * the receiver's OWN issuer invoice (looked up under the session company), the definer's liveness answer (one statement for the
+ * page's open rows; row by row, each in its own savepoint, when that statement fails; a failure is `check_failed`, never a throw) and a derived, unstored mismatch. A malformed payload lists with its blocker and no figure.
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -47,12 +47,16 @@ const row = (id: string, over: Record<string, unknown> = {}) => ({
 });
 const invoice = { id: INV, invoice_number: 'INV-9', open: 1150, status: 'approved', currency: 'ZAR', date: '2026-09-01' };
 
-interface World { rows: unknown[]; invoices: unknown[]; live: (id: string) => unknown[] | Promise<unknown[]>; count: number; total?: number }
+interface World { rows: unknown[]; invoices: unknown[]; live: (id: string) => unknown[] | Promise<unknown[]>; batch?: (ids: string[]) => unknown[] | Promise<unknown[]>; count: number; total?: number }
 let world: World;
 const serve = (w: Partial<World> = {}) => {
   world = { rows: [row('m-1')], invoices: [invoice], live: () => [{ live: true, reason: 'ok' }], count: 1, ...w };
   m.answer = (text, values) => {
-    if (text.includes('intercompany_allocation_message_live')) return world.live(String(values[0]));
+    if (text.includes('intercompany_allocation_message_live')) {
+      const asked = values[0];
+      if (!Array.isArray(asked)) return world.live(String(asked));
+      return world.batch ? world.batch(asked as string[]) : batchOf(asked as string[]);
+    }
     if (text.includes('FROM customer_invoices')) return world.invoices;
     if (text.includes('AS open_count')) return [{ total: world.total ?? world.rows.length, open_count: world.count }];
     if (text.includes("set_config('lock_timeout'")) return [{ prev: '0' }];
@@ -60,6 +64,11 @@ const serve = (w: Partial<World> = {}) => {
     return [];
   };
 };
+/** The page's one statement: each id with its own answer; one that fails fails the statement, as in the database. */
+const batchOf = async (ids: string[]) =>
+  (await Promise.all(ids.map(async (id) => ((await world.live(id)) as object[]).map((a) => ({ id, ...a }))))).flat();
+const failing = (code: string | null) => Promise.reject(Object.assign(new Error('names ids'), code ? { code } : {}));
+const liveAsks = () => callsTo('intercompany_allocation_message_live').map((c) => c.values[0]);
 const callsTo = (needle: string) => m.calls.filter((c) => c.text.includes(needle));
 
 beforeEach(() => {
@@ -114,14 +123,14 @@ describe('listAllocationInbox', () => {
     serve({ rows: [row('m-1', { status: 'rejected', reason: 'no' }), row('m-2'), row('m-3', { status: 'dismissed' }), row('m-4', { status: 'failed' })] });
     const items = (await listAllocationInbox(CO, 'handled', 25, 0)).items;
     expect(items.map((i) => [i.id, i.live, i.liveReason])).toEqual([['m-1', false, 'not_pending'], ['m-2', true, 'ok'], ['m-3', false, 'not_pending'], ['m-4', true, 'ok']]);
-    expect(callsTo('intercompany_allocation_message_live').map((c) => c.values[0])).toEqual(['m-2', 'm-4']);
+    expect(liveAsks()).toEqual([['m-2', 'm-4']]);
   });
 
   it('the page\'s lock wait is bounded once (tighten-only, 2 s) around the checks and put back after them, outside every savepoint', async () => {
     serve({ rows: [row('m-1'), row('m-2')] });
     await listAllocationInbox(CO, 'open', 25, 0);
     const order = m.calls.map((c) => (c.text.includes("set_config('lock_timeout'") ? `lock:${c.inSavepoint}` : c.text.includes('message_live') ? 'live' : null)).filter(Boolean);
-    expect(order).toEqual(['lock:false', 'live', 'live', 'lock:false']);
+    expect(order).toEqual(['lock:false', 'live', 'lock:false']);
     const [tighten, restore] = callsTo("set_config('lock_timeout'");
     expect(tighten!.text).toMatch(/2s/);
     expect(restore!.values).toContain('0');                                  // the value it found
@@ -134,24 +143,55 @@ describe('listAllocationInbox', () => {
     expect(callsTo('intercompany_allocation_message_live')).toHaveLength(0);
   });
 
-  it('one definer call per item, each inside its own savepoint', async () => {
-    serve({ rows: [row('m-1'), row('m-2'), row('m-3')] });
-    await listAllocationInbox(CO, 'open', 25, 0);
-    const live = callsTo('intercompany_allocation_message_live');
-    expect(live.map((c) => c.values[0])).toEqual(['m-1', 'm-2', 'm-3']);
-    expect(live.every((c) => c.inSavepoint)).toBe(true);
+  it('a page of open rows is ONE definer statement in ONE savepoint, each row matched to its own answer by id (not by order)', async () => {
+    const reasons: Record<string, string> = { 'm-1': 'ok', 'm-2': 'changed', 'm-3': 'journal_reversed' };
+    serve({
+      rows: [row('m-1'), row('m-2'), row('m-3')],
+      batch: (ids) => [...ids].reverse().map((id) => ({ id, live: reasons[id] === 'ok', reason: reasons[id] })),
+    });
+    const items = (await listAllocationInbox(CO, 'open', 25, 0)).items;
+    expect(items.map((i) => [i.id, i.live, i.liveReason])).toEqual([['m-1', true, 'ok'], ['m-2', false, 'changed'], ['m-3', false, 'journal_reversed']]);
+    expect(liveAsks()).toEqual([['m-1', 'm-2', 'm-3']]);
+    expect(callsTo('intercompany_allocation_message_live')[0]!.inSavepoint).toBe(true);
+    expect(m.savepoint).toHaveBeenCalledTimes(1);
+  });
+
+  it.each<[string, unknown[]]>([
+    ['no row for it', []],
+    ['two rows for it', [{ id: 'm-1', live: true, reason: 'ok' }, { id: 'm-1', live: true, reason: 'ok' }]],
+    ['an unknown reason', [{ id: 'm-1', live: true, reason: 'maybe' }]],
+    ['live with a reason other than ok', [{ id: 'm-1', live: true, reason: 'changed' }]],
+    ['ok but not live', [{ id: 'm-1', live: false, reason: 'ok' }]],
+  ])('in the page\'s statement, %s is check_failed for that row only, without asking again', async (_n, bad) => {
+    serve({ rows: [row('m-1'), row('m-2')], batch: () => [...bad, { id: 'm-2', live: true, reason: 'ok' }] });
+    const items = (await listAllocationInbox(CO, 'open', 25, 0)).items;
+    expect(items.map((i) => i.liveReason)).toEqual(['check_failed', 'ok']);
+    expect(liveAsks()).toHaveLength(1);
+  });
+
+  it('one open row (the detail) is asked once, never twice when it fails', async () => {
+    serve({ live: () => failing('42501') });
+    expect((await loadAllocationDetail(CO, 'm-1')).item.liveReason).toBe('check_failed');
+    expect(liveAsks()).toEqual(['m-1']);
+  });
+
+  it('a timeout while asking row by row stops there: the rows after it are check_failed without a call', async () => {
+    serve({ rows: [row('m-1'), row('m-2'), row('m-3')], batch: () => failing('22P02'), live: (id) => (id === 'm-2' ? failing('55P03') : [{ live: true, reason: 'ok' }]) });
+    const items = (await listAllocationInbox(CO, 'open', 25, 0)).items;
+    expect(items.map((i) => i.liveReason)).toEqual(['ok', 'check_failed', 'check_failed']);
+    expect(liveAsks()).toEqual([['m-1', 'm-2', 'm-3'], 'm-1', 'm-2']);
     expect(m.savepoint).toHaveBeenCalledTimes(3);
   });
 
-  it('a failed check is check_failed (logged by SQLSTATE only, never thrown), and the rest of the page is check_failed WITHOUT another call (one wait per page)', async () => {
+  it('a statement that runs out of time makes every open row check_failed WITHOUT another call (one wait per page), logged by SQLSTATE only, never thrown', async () => {
     serve({
       rows: [row('m-1'), row('m-2'), row('m-3', { status: 'rejected' })],
       live: (id) => (id === 'm-1' ? Promise.reject(Object.assign(new Error('lock on "payment_allocations" names ids'), { code: '55P03' })) : [{ live: true, reason: 'ok' }]),
     });
     const page = await listAllocationInbox(CO, 'open', 25, 0);
     expect(page.items.map((i) => [i.id, i.live, i.liveReason])).toEqual([['m-1', false, 'check_failed'], ['m-2', false, 'check_failed'], ['m-3', false, 'not_pending']]);
-    expect(callsTo('intercompany_allocation_message_live').map((c) => c.values[0])).toEqual(['m-1']);
-    expect(m.log.warn).toHaveBeenCalledWith(expect.stringMatching(/allocation/i), { companyId: CO, messageId: 'm-1', code: '55P03' }, 'intercompany');
+    expect(liveAsks()).toEqual([['m-1', 'm-2']]);
+    expect(m.log.warn).toHaveBeenCalledWith(expect.stringMatching(/allocation/i), { companyId: CO, rows: 2, code: '55P03' }, 'intercompany');
     expect(JSON.stringify(m.log.warn.mock.calls)).not.toMatch(/names ids/);
   });
 
@@ -170,17 +210,14 @@ describe('listAllocationInbox', () => {
     expect(callsTo('intercompany_allocation_message_live')).toHaveLength(1);
   });
 
-  it.each(['42501', '22P02', null])('any other failure (%s) marks only its row check_failed and the next row is still asked', async (code) => {
+  it.each(['42501', '22P02', null])('any other failure (%s) of the page\'s statement asks row by row: only the bad row is check_failed', async (code) => {
     serve({ rows: [row('m-1'), row('m-2')], live: (id) => (id === 'm-1' ? Promise.reject(Object.assign(new Error('x'), code ? { code } : {})) : [{ live: true, reason: 'ok' }]) });
     const items = (await listAllocationInbox(CO, 'open', 25, 0)).items;
     expect(items.map((i) => i.liveReason)).toEqual(['check_failed', 'ok']);
-    expect(callsTo('intercompany_allocation_message_live')).toHaveLength(2);
-  });
-
-  it('an unreadable answer (no exception) is check_failed for that row only: the next row is still asked', async () => {
-    serve({ rows: [row('m-1'), row('m-2')], live: (id) => (id === 'm-1' ? [] : [{ live: true, reason: 'ok' }]) });
-    const items = (await listAllocationInbox(CO, 'open', 25, 0)).items;
-    expect(items.map((i) => i.liveReason)).toEqual(['check_failed', 'ok']);
+    expect(liveAsks()).toEqual([['m-1', 'm-2'], 'm-1', 'm-2']);
+    expect(callsTo('intercompany_allocation_message_live').every((c) => c.inSavepoint)).toBe(true);
+    expect(m.savepoint).toHaveBeenCalledTimes(3);
+    expect(JSON.stringify(m.log.warn.mock.calls)).not.toMatch(/names ids/);
   });
 
   it.each<[string, unknown[]]>([

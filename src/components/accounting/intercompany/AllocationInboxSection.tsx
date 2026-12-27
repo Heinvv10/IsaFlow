@@ -5,13 +5,15 @@
  * Restore of a dismissed one; P4-D: Accept from the detail drawer (its preview, a posting date, a confirm), which clears the payment against the
  * invoice; a refusal shows its sentence and reloads. Every action button and notice names its row by payment and invoice. A failed reload keeps
  * the list (and any open dialog) with an alert above it; a 409 reloads the list. Accept (and the words about it) only while the dark flag
- * intercompany_loan_clearing is on for this company (the list's `loanClearingEnabled`; a missing answer is off).
+ * intercompany_loan_clearing is on for this company (the list's `loanClearingEnabled`; a missing answer is off). Pages of 100, newest first:
+ * Previous / Next under the table; the rows shown stay until the next page is in, and another filter starts at its first page.
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { AlertCircle } from 'lucide-react';
+import { Button } from '@/components/ui/Button';
 import { ConfirmDialog } from '@/components/ui/ConfirmDialog';
 import { ApiRequestError, apiErrorMessage, apiJson } from '@/lib/apiFetch';
-import type { InboxFilter } from '@/modules/accounting/services/intercompany/inboxTypes';
+import { INBOX_MAX_OFFSET, type InboxFilter } from '@/modules/accounting/services/intercompany/inboxTypes';
 import type { AllocationItem, AllocationPage } from '@/modules/accounting/services/intercompany/allocationInboxTypes';
 import type { AllocationClearingPreview } from '@/modules/accounting/services/intercompany/allocationClearTypes';
 import { AllocationDetailDrawer } from './AllocationDetailDrawer';
@@ -37,7 +39,12 @@ const keep = (byId: Map<string, AllocationItem>, still: (i: AllocationItem) => b
   (cur: AllocationItem | null): AllocationItem | null => { const now = cur ? byId.get(cur.id) : undefined; return now && still(now) ? now : null; };
 
 export function AllocationInboxSection({ filter, canWrite, onNotice, onCount }: Props) {
-  const [page, setPage] = useState<AllocationPage | null>(null);
+  // `from`: the offset the rows shown were loaded at. `offset` is the one asked for; they differ while (or after a failure when) a page loads.
+  const [page, setPage] = useState<(AllocationPage & { from: number }) | null>(null);
+  const [offset, setOffset] = useState(0);
+  const [offsetFilter, setOffsetFilter] = useState(filter);
+  // Another filter: back to the first page during this render, so the old offset is never asked of the new filter.
+  if (offsetFilter !== filter) { setOffsetFilter(filter); setOffset(0); }
   const [error, setError] = useState('');
   const [open, setOpen] = useState<AllocationItem | null>(null);
   const [rejecting, setRejecting] = useState<AllocationItem | null>(null);
@@ -51,9 +58,15 @@ export function AllocationInboxSection({ filter, canWrite, onNotice, onCount }: 
   const load = useCallback(async () => {
     const mine = ++latest.current;
     try {
-      const result = await apiJson(`/api/accounting/intercompany/allocations?filter=${filter}&limit=${LIMIT}&offset=0`, undefined, LOAD_ERROR);
+      const result = await apiJson(`/api/accounting/intercompany/allocations?filter=${filter}&limit=${LIMIT}&offset=${offset}`, undefined, LOAD_ERROR);
       if (mine !== latest.current) return;
-      setPage(result);
+      // the list shrank below this page: straight to its last page, never an empty one; always an earlier offset, so it ends even if total disagrees
+      if (result.items.length === 0 && offset > 0) {
+        const last = Math.floor((result.total - 1) / LIMIT) * LIMIT;
+        setOffset(Math.max(0, Math.min(last, offset - LIMIT)));
+        return;
+      }
+      setPage({ ...result, from: offset });
       setError('');
       // no drawer or dialog outlives its row: one on a message this answer no longer lists (or no longer open, for an action) is closed
       const byId = new Map(result.items.map((i) => [i.id, i]));
@@ -65,9 +78,10 @@ export function AllocationInboxSection({ filter, canWrite, onNotice, onCount }: 
       // the last list stays (and so does any open dialog): the alert says the reload failed
       if (mine === latest.current) setError(apiErrorMessage(err, LOAD_ERROR));
     }
-  }, [filter]);
+  }, [filter, offset]);
 
-  useEffect(() => { setPage(null); setError(''); void load(); }, [load]);
+  useEffect(() => { setPage(null); setError(''); }, [filter]);
+  useEffect(() => { void load(); }, [load]);
   // An action finishing after a tab switch reloads the tab now shown (the newest `load`), never the one it started on.
   const loadNow = useRef(load);
   useEffect(() => { loadNow.current = load; }, [load]);
@@ -134,8 +148,17 @@ export function AllocationInboxSection({ filter, canWrite, onNotice, onCount }: 
             ))}
           </tbody>
         </table>
-        {page && page.total > items.length && (
-          <p className="px-5 py-3 border-t border-slate-200 dark:border-slate-800 text-sm text-ink-muted">Showing the latest {items.length} of {page.total}.</p>
+        {/* rows and total are read separately: a later page keeps its way back even when the total no longer reaches it */}
+        {page && (page.total > items.length || page.from > 0) && (
+          <div className="flex items-center justify-between px-5 py-3 border-t border-slate-200 dark:border-slate-800 text-sm text-ink-muted">
+            <span>Showing {page.from + 1}-{page.from + items.length} of {Math.max(page.total, page.from + items.length)}</span>
+            <div className="flex gap-2">
+              <Button variant="secondary" size="sm" aria-label="Previous payments from your group" disabled={page.from !== offset || offset === 0}
+                onClick={() => setOffset(offset - LIMIT)}>Previous</Button>
+              <Button variant="secondary" size="sm" aria-label="Next payments from your group" disabled={page.from !== offset || offset + items.length >= page.total || offset + LIMIT > INBOX_MAX_OFFSET}
+                onClick={() => setOffset(offset + LIMIT)}>Next</Button>
+            </div>
+          </div>
         )}
         <AllocationDetailDrawer item={open} label={open ? labelOf(open) : ''} canWrite={canWrite} clearingEnabled={clearingEnabled} busy={open !== null && busy.has(open.id)} onClose={() => setOpen(null)}
           onReject={(i) => { setOpen(null); setRejecting(i); }} onDismiss={(i) => { setOpen(null); setConfirming(i); }}

@@ -4,6 +4,8 @@ import type { MirrorKind } from './mirrorPayload';
 export type InboxStatus = 'pending' | 'accepted' | 'rejected' | 'dismissed' | 'failed' | 'withdrawn';
 /** `open` = messages that need a person (pending, and failed ones to retry); `handled` = accepted, rejected, dismissed, withdrawn (the sender cancelled it). */
 export type InboxFilter = 'open' | 'handled';
+/** The largest offset the list routes accept (parseInboxQuery takes at most six digits): a pager must not ask for more. */
+export const INBOX_MAX_OFFSET = 999_999;
 
 export interface InboxItem {
   id: string;
