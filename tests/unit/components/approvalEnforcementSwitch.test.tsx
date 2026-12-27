@@ -8,6 +8,7 @@ import { useApiJsonOverMock } from '../helpers/apiJsonOverMock';
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import ApprovalsPage from '@/../pages/accounting/approvals';
+import { ApprovalEnforcementPanel } from '@/components/accounting/approvals/ApprovalEnforcementPanel';
 import { apiFetch } from '@/lib/apiFetch';
 
 vi.mock('@/lib/apiFetch', async () => (await import('../helpers/apiJsonOverMock')).mockedApiFetchModule());
@@ -116,4 +117,21 @@ it('a refused switch shows the reason and stays as it was', async () => {
   fireEvent.click(toggle);
   expect(await screen.findByText(/weakens an active owner-level rule/)).toBeDefined();
   expect(screen.getByRole('checkbox', { name: /enforce supplier invoice approvals/i })).toBeChecked();
+});
+
+it.each([
+  ['off (before switching it on)', false],
+  ['on', true],
+])('#1661: the supplier bank-detail switch, %s, says what it covers and what it does not', async (_, on) => {
+  vi.mocked(apiFetch).mockReset().mockImplementation(async () => json({ data: {
+    items: on ? [{ documentType: 'supplier_bank_details' }] : [],
+    enforceable: ['supplier_bank_details'], preview: { supplier_bank_details: 2 },
+  } }));
+  render(<ApprovalEnforcementPanel />);
+  await screen.findByRole('checkbox', { name: /verification of supplier bank details/i });
+  expect(screen.getByText(/covers EFT files and Netcash submissions only\. A payment recorded by hand is not checked\./)).toBeDefined();
+  // A sole owner or admin may approve their own change, and a baseline can accept details no setter was recorded for.
+  expect(screen.getByText(on
+    ? /by someone who did not set them\. Only where no other admin or owner is active may the person who set them verify them\./
+    : /not details recorded as set by you/)).toBeDefined();
 });
