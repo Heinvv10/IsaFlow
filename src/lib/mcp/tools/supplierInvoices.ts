@@ -15,6 +15,7 @@ import {
 } from '@/modules/accounting/services/ap/supplierInvoiceService';
 import type { SupplierInvoice } from '@/modules/accounting/types/ap.types';
 import { purchaseOrderIdsByBill } from '@/modules/accounting/services/ap/billPurchaseOrderLinks';
+import { invoiceVatRefusals } from '@/modules/accounting/services/capture/capturedVatEvidence';
 import { readThreeWayMatchState } from '@/modules/accounting/services/ap/threeWayMatchState';
 import {
   SUPPLIER_INVOICE_GROUP_BY,
@@ -42,7 +43,7 @@ const STATUSES = [
  * amount and is a stored column here (unlike customer invoices, which have no
  * balance_due column and need total - amount_paid computed).
  */
-function compact(inv: SupplierInvoice, purchaseOrderIds: readonly string[] = []): Record<string, unknown> {
+function compact(inv: SupplierInvoice, purchaseOrderIds: readonly string[] = [], needsPerson: string | null = null): Record<string, unknown> {
   return {
     id: inv.id,
     invoice_number: inv.invoiceNumber,
@@ -68,15 +69,25 @@ function compact(inv: SupplierInvoice, purchaseOrderIds: readonly string[] = [])
     purchase_order_ids: [...purchaseOrderIds],
     // The PO the bill's HEADER names (purchase_order_id), which may have no link row: unlink_bill_from_purchase_order clears it.
     purchase_order_id: inv.purchaseOrderId ?? null,
+    approval_needs_a_person: needsPerson,
   };
 }
+
+/** The bills still waiting that the approve tools would refuse, with the reason they would give (the same read as theirs). */
+function personChecks(companyId: string, invoices: readonly SupplierInvoice[]): Promise<Map<string, string>> {
+  const waiting = invoices.filter((i) => i.status === 'draft' || i.status === 'pending_approval');
+  return invoiceVatRefusals(companyId, waiting.map((i) => i.id));
+}
+
+const PERSON_CHECK_DOC = ' approval_needs_a_person: for a draft or pending bill raised from a captured document, why an assistant may not '
+  + 'approve it (a person must), else null.';
 
 export const listSupplierInvoicesTool: McpTool = {
   name: 'list_supplier_invoices',
   description:
     'List supplier invoices (accounts payable / bills). Filter by status, supplier_id, date range, or a free-text search over invoice number, supplier name and reference. ' +
     'Returns {invoices, total, offset} — total is the pre-limit match count, so a truncated page is visible rather than assumed complete. Page with offset. ' +
-    'A page of 200 can pass 90 KB: to total a large book use detail="summary" (count, total_amount, amount_paid and balance over the WHOLE filter set, no rows) and group_by=supplier|status|month (groups sum to the totals; at most 200 groups, the rest summed in other). A summary takes no offset.',
+    'A page of 200 can pass 90 KB: to total a large book use detail="summary" (count, total_amount, amount_paid and balance over the WHOLE filter set, no rows) and group_by=supplier|status|month (groups sum to the totals; at most 200 groups, the rest summed in other). A summary takes no offset.' + PERSON_CHECK_DOC,
   scope: 'read:invoices',
   write: false,
   inputSchema: {
@@ -136,7 +147,8 @@ export const listSupplierInvoicesTool: McpTool = {
     });
 
     const poIds = await purchaseOrderIdsByBill(ctx.companyId, invoices.map((i) => i.id));
-    return ok({ invoices: invoices.map((i) => compact(i, poIds.get(i.id.toLowerCase()))), total, offset });
+    const checks = await personChecks(ctx.companyId, invoices);
+    return ok({ invoices: invoices.map((i) => compact(i, poIds.get(i.id.toLowerCase()), checks.get(i.id.toLowerCase()) ?? null)), total, offset });
   },
 };
 
@@ -145,7 +157,8 @@ export const getSupplierInvoiceTool: McpTool = {
   description:
     'Fetch one supplier invoice by id, including its line items and the gl_account_id each line posts to (resolve codes with list_gl_accounts). '
     + 'purchase_order_ids lists the purchase orders it is linked to, each line\'s po_item_id its purchase order line, and three_way the match as the bill page shows it: '
-    + 'status (fully_matched / po_matched / grn_matched / unmatched), a summary and per-line quantity and price variances against the PO and goods received note.',
+    + 'status (fully_matched / po_matched / grn_matched / unmatched), a summary and per-line quantity and price variances against the PO and goods received note.'
+    + PERSON_CHECK_DOC,
   scope: 'read:invoices',
   write: false,
   inputSchema: {
@@ -170,7 +183,8 @@ export const getSupplierInvoiceTool: McpTool = {
     const linked = (match?.itemResults ?? []).filter((l) => withPoLine.has(l.invoiceItemId));
 
     return ok({
-      ...compact(invoice, poIds.get(invoice.id.toLowerCase())),
+      ...compact(invoice, poIds.get(invoice.id.toLowerCase()),
+        (await personChecks(ctx.companyId, [invoice])).get(invoice.id.toLowerCase()) ?? null),
       three_way: match && {
         status: match.matchStatus, has_purchase_order: match.hasPurchaseOrder, payment_matched: match.paymentMatched, summary: match.summary,
         tolerances: { quantity_percent: match.tolerancesApplied.qtyTolerancePct, price_percent: match.tolerancesApplied.priceTolerancePct },

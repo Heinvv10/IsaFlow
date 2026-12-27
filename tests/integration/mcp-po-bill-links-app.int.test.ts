@@ -122,7 +122,7 @@ describe('line-only bills, linkable statuses, the create transaction and the dra
     const stalePo = await seedPo(pool, f, { lines: [10] });
     await pool.query(`INSERT INTO purchase_order_bill_links (company_id, purchase_order_id, supplier_invoice_id, amount, source) VALUES ($1, $2, $3, 3, 'backfill')`, [f.co, stalePo.po, bill]);
 
-    const edit = await callTool(pool, f, updateBill, { invoice_id: bill, lines: [{ description: 'smaller', quantity: 1, unit_price: 50, tax_rate: 0, gl_account_id: f.acc.opex }] });
+    const edit = await callTool(pool, f, updateBill, { invoice_id: bill, change_total: true, lines: [{ description: 'smaller', quantity: 1, unit_price: 50, tax_rate: 0, gl_account_id: f.acc.opex }] });
     expect(edit.isError, edit.text).toBe(false);
     const after = await linkRows(pool, f, `l.supplier_invoice_id = '${bill}'`);
     // 50 subtotal: the mcp link holds 5, the header PO gets the rest (45): the bill's links never pass its subtotal.

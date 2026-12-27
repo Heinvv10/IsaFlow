@@ -5,6 +5,9 @@
  */
 
 import type { ExtractedDocument } from '@/modules/accounting/types/documentCapture.types';
+import { CHECK_LINE_VAT_NOTE, VAT_PER_LINE_UNREAD_NOTE, readNote, scannedBillLines, type ScannedClass } from './scannedBillLines';
+import { formatMoney } from '@/lib/money/formatMoney';
+import { headerMiss } from '../ap/billHeaderAdds';
 
 // ---------------------------------------------------------------------------
 // Types
@@ -33,9 +36,27 @@ export interface PipelineInvoiceInput {
   totalAmount: number;
   taxAmount: number;
   taxRate: number;
-  items: Array<{ description: string; quantity: number; unitPrice: number; taxRate: number }>;
-  /** Set when the extraction read no VAT: the draft says so to the person approving it. */
+  items: Array<{
+    description: string; quantity: number; unitPrice: number; taxRate: number;
+    /** Set where the scan's lines were made to add up to the header (scannedBillLines): stored as they are. */
+    taxAmount?: number; lineTotal?: number; vatClassification?: ScannedClass | null;
+  }>;
+  /** What the person approving the draft is told: no VAT read, or lines or amounts to check. */
   notes?: string;
+  /** The lines or the amounts read cannot be relied on: no route may approve this bill by itself. */
+  needsVatReview?: boolean;
+  /** The header's net and VAT do not make its total: the draft is created with no line, for a person to enter. */
+  withoutLines?: boolean;
+  /** The net read from the document, kept on such a draft so that it cannot be approved. Else the net is total less VAT. */
+  subtotal?: number;
+}
+
+/** Why a header's own figures cannot be used: net and VAT, both read, that do not make the total. Else null. */
+function headerDoesNotAdd(subtotal: number | null | undefined, vat: number | null | undefined, total: number | null | undefined): string | null {
+  if (subtotal == null || vat == null || total == null) return null;
+  if (headerMiss(subtotal, vat, total) === null) return null;
+  return `The net and VAT read from the scan do not add up to the total (net ${formatMoney(subtotal)}, VAT ${formatMoney(vat)}, `
+    + `total ${formatMoney(total)}). Enter the bill's lines.`;
 }
 
 /**
@@ -173,6 +194,17 @@ export function buildInvoiceFromExtraction(
   // is no VAT on the draft, at a 0% rate, flagged for the person approving it.
   const vatRead = extracted.vatAmount !== null && extracted.vatAmount !== undefined;
   const taxRate = vatRead ? (extracted.vatRate ?? 15) : 0;
+  const header = headerDoesNotAdd(extracted.subtotal, extracted.vatAmount, extracted.totalAmount);
+  const scanned = header === null && extracted.lineItems.length > 0
+    ? scannedBillLines(extracted.lineItems, { total: extracted.totalAmount ?? 0, vat: vatRead ? extracted.vatAmount! : 0, rate: taxRate })
+    : null;
+  // Lines that were read and could not be reconciled at all are checked too, not only those replaced by one line.
+  const checkLines = header === null && extracted.lineItems.length > 0 && (scanned === null || scanned.checkVat);
+  const needsVatReview = header !== null || checkLines;
+  const vatUnread = scanned?.vatUnread === true;
+  const perLine = vatUnread ? VAT_PER_LINE_UNREAD_NOTE : CHECK_LINE_VAT_NOTE;
+  const said = [vatRead ? null : VAT_UNREAD_NOTE, header, checkLines ? perLine : null].filter(Boolean).join(' ');
+  const notes = [said, needsVatReview && extracted.lineItems.length > 0 ? readNote(extracted.lineItems, vatUnread) : ''].filter(Boolean).join('\n');
 
   return {
     supplierId,
@@ -184,15 +216,18 @@ export function buildInvoiceFromExtraction(
     totalAmount: extracted.totalAmount ?? 0,
     taxAmount: vatRead ? extracted.vatAmount! : 0,
     taxRate,
-    notes: vatRead ? undefined : VAT_UNREAD_NOTE,
-    items: extracted.lineItems.length > 0
+    notes: notes || undefined,
+    needsVatReview,
+    withoutLines: header !== null,
+    ...(header !== null ? { subtotal: extracted.subtotal! } : {}),
+    items: header !== null ? [] : scanned?.lines ?? (extracted.lineItems.length > 0
       ? extracted.lineItems.map(li => ({
           description: li.description,
           quantity: li.quantity ?? 1,
           unitPrice: li.unitPrice ?? li.total ?? 0,
           taxRate,
         }))
-      : [{ description: 'As per invoice', quantity: 1, unitPrice: (vatRead ? extracted.subtotal : null) ?? extracted.totalAmount ?? 0, taxRate }],
+      : [{ description: 'As per invoice', quantity: 1, unitPrice: (vatRead ? extracted.subtotal : null) ?? extracted.totalAmount ?? 0, taxRate }]),
   };
 }
 

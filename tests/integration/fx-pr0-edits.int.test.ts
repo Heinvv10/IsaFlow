@@ -132,6 +132,7 @@ describe('a NULL or 0 stored rate converts at 1', () => {
       await client.query('BEGIN');
       await als.run({ client, userId: owner, companyId: c, claims: {} } as never, async () => {
         const plan = await lockAndPlanSupplierInvoiceDraftUpdate(c, bill.id, {
+          changeTotal: true,
           items: [{ description: 'Fibre build', quantity: 1, unitPrice: 2000, taxRate: 15, glAccountId: bill.accountA }],
         });
         await applySupplierInvoiceDraftUpdate(c, plan, owner);

@@ -61,6 +61,11 @@ export async function plantBill(db: Db, companyId: string, createdBy: string, op
   const supplierId = crypto.randomUUID();
   const accountA = crypto.randomUUID();
   const accountB = crypto.randomUUID();
+  // A bill that adds up at any total: net + VAT make it, and line B carries what line A (600 + 90) does not.
+  const total = opts.total ?? 1150;
+  const cents = (n: number) => Math.round(n * 100) / 100;
+  const vat = cents((total * 15) / 115);
+  const net = cents(total - vat);
   await db.query('INSERT INTO suppliers(id,company_id,name) VALUES($1,$2,$3)', [supplierId, companyId, `r035 ${id.slice(0, 6)}`]);
   for (const [account, code] of [[accountA, `A${id.slice(0, 6)}`], [accountB, `B${id.slice(0, 6)}`]]) {
     await db.query(
@@ -70,13 +75,14 @@ export async function plantBill(db: Db, companyId: string, createdBy: string, op
   await db.query(
     `INSERT INTO supplier_invoices(id,company_id,invoice_number,supplier_id,invoice_date,due_date,subtotal,tax_rate,
        tax_amount,total_amount,functional_total,currency,currency_code,exchange_rate,status,created_by)
-     VALUES($1,$2,$3,$4,DATE '2026-09-01',DATE '2026-10-01',1000,15,150,$5,$6,'ZAR',$7,$8,'draft',$9)`,
-    [id, companyId, `R035-${id.slice(0, 8)}`, supplierId, opts.total ?? 1150,
+     VALUES($1,$2,$3,$4,DATE '2026-09-01',DATE '2026-10-01',$10,15,$11,$5,$6,'ZAR',$7,$8,'draft',$9)`,
+    [id, companyId, `R035-${id.slice(0, 8)}`, supplierId, total,
       opts.functionalTotal === undefined ? null : opts.functionalTotal, opts.currencyCode ?? 'ZAR',
-      opts.exchangeRate ?? 1, createdBy]);
+      opts.exchangeRate ?? 1, createdBy, net, vat]);
   await db.query(
     `INSERT INTO supplier_invoice_items(supplier_invoice_id,description,quantity,unit_price,tax_rate,tax_amount,line_total,gl_account_id)
-     VALUES($1,'Line A',2,300,15,90,600,$2),($1,'Line B',1,400,15,60,400,$3)`, [id, accountA, accountB]);
+     VALUES($1,'Line A',2,300,15,90,600,$2),($1,'Line B',1,$4,15,$5,$4,$3)`,
+    [id, accountA, accountB, cents(net - 600), cents(vat - 90)]);
   return { id, supplierId, accountA, accountB };
 }
 

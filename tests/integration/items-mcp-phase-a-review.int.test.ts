@@ -384,7 +384,7 @@ describe('item VAT on the lines', () => {
 
   it('a draft edit gives a NEW item line the item\'s rate; PO POST and quote lines too', async () => {
     const bill = String((await A.ok('create_supplier_invoice', { supplier_id: w.a.supplier, invoice_number: 'VAT-3', invoice_date: '2026-11-10', lines: [{ description: 'p', quantity: 1, unit_price: 10 }] })).id);
-    await A.ok('update_supplier_invoice', { invoice_id: bill, lines: [{ description: 'z', quantity: 1, unit_price: 100, item_id: zero }] });
+    await A.ok('update_supplier_invoice', { change_total: true, invoice_id: bill, lines: [{ description: 'z', quantity: 1, unit_price: 100, item_id: zero }] });
     expect((await billLines(bill))[0]).toMatchObject({ tax_rate: '0.00', vat_classification: 'zero_rated' });
 
     const po = await callRoute(purchaseOrders, w.a.u, { supplierId: w.a.supplier, items: [{ description: 'z', quantity: 1, unitPrice: 100, itemId: zero }, { description: 's', quantity: 1, unitPrice: 100, itemId: standard }] }, '/api/accounting/purchase-orders');
@@ -482,7 +482,7 @@ describe('round 2 breaker: VAT on resent lines, merged refs, header-FK trigger, 
     await upsert([{ code: 'R2-ZR', description: 'zero', vat_on_purchases: 'zero', vat_on_sales: 'zero', purchases_account_id: w.a.expense }]);
     const zeroItem = await idOf('R2-ZR');
     const bill = String((await A.ok('create_supplier_invoice', { supplier_id: w.a.supplier, invoice_number: 'R2-1', invoice_date: '2026-11-10', lines: [{ description: 'x', quantity: 1, unit_price: 100, item_id: zeroItem }] })).id);
-    await A.ok('update_supplier_invoice', { invoice_id: bill, lines: [{ description: 'x', quantity: 1, unit_price: 100 }] });
+    await A.ok('update_supplier_invoice', { change_total: true, invoice_id: bill, lines: [{ description: 'x', quantity: 1, unit_price: 100 }] });
     expect((await pool.query('SELECT item_id, tax_rate, vat_classification FROM supplier_invoice_items WHERE supplier_invoice_id = $1', [bill])).rows)
       .toEqual([{ item_id: zeroItem, tax_rate: '0.00', vat_classification: 'zero_rated' }]);
   });
@@ -496,14 +496,14 @@ describe('round 2 breaker: VAT on resent lines, merged refs, header-FK trigger, 
       lines: [{ description: 'a', quantity: 1, unit_price: 100, item_id: std }] })).id);
     expect(await rows(bill)).toEqual([{ description: 'a', tax_rate: '0.00', tax_amount: '0.00' }]);
     // the same line again, and a second line naming the item: no rate anywhere in the edit
-    await A.ok('update_supplier_invoice', { invoice_id: bill, lines: [{ description: 'a', quantity: 1, unit_price: 100 }, { description: 'b', quantity: 1, unit_price: 50, item_id: std }] });
+    await A.ok('update_supplier_invoice', { change_total: true, invoice_id: bill, lines: [{ description: 'a', quantity: 1, unit_price: 100 }, { description: 'b', quantity: 1, unit_price: 50, item_id: std }] });
     expect(await rows(bill)).toEqual([{ description: 'a', tax_rate: '0.00', tax_amount: '0.00' }, { description: 'b', tax_rate: '0.00', tax_amount: '0.00' }]);
     expect(await header(bill)).toEqual({ tax_rate: '0.00', tax_amount: '0.00' });
 
     // a bill written with NO rate, whose line named 0 itself: the line keeps its own stored rate on a resend
     const own = String((await A.ok('create_supplier_invoice', { supplier_id: w.a.supplier, invoice_number: 'R2-LINE0', invoice_date: '2026-11-10',
       lines: [{ description: 'a', quantity: 1, unit_price: 100, item_id: std, tax_rate: 0 }] })).id);
-    await A.ok('update_supplier_invoice', { invoice_id: own, lines: [{ description: 'a', quantity: 1, unit_price: 100 }, { description: 'b', quantity: 1, unit_price: 50 }] });
+    await A.ok('update_supplier_invoice', { change_total: true, invoice_id: own, lines: [{ description: 'a', quantity: 1, unit_price: 100 }, { description: 'b', quantity: 1, unit_price: 50 }] });
     expect(await rows(own)).toEqual([{ description: 'a', tax_rate: '0.00', tax_amount: '0.00' }, { description: 'b', tax_rate: '15.00', tax_amount: '7.50' }]);
   });
 

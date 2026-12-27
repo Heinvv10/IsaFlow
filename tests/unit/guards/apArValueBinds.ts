@@ -9,7 +9,7 @@ export const AP_AR_VALUE_BINDS: Readonly<Record<string, Readonly<Record<number, 
     213: "${userId}, ${invoiceInput.notes ?? null},",
   },
   "pages/api/accounting/capture/[id]/post.ts": {
-    243: "${approval.status}, ${userId}, ${invoiceInput.notes ?? null},",
+    244: "${approval.status}, ${userId}, ${invoiceInput.notes ?? null},",
   },
   "pages/api/accounting/supplier-returns.ts": {
     101: "'draft', NOW(), ${userId}, NOW()",

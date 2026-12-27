@@ -40,6 +40,8 @@ export const updateSupplierInvoiceTool: McpTool = {
     'Edit a DRAFT supplier invoice (bill). Posts nothing. Send only the fields to change; `lines`, when sent, '
     + 'REPLACES every line and the subtotal, VAT and total are recomputed exactly as create_supplier_invoice '
     + 'computes them (amounts NET of VAT; tax_rate defaults the lines\' rate and is accepted only with lines). '
+    + 'By default the lines must add up to the bill\'s present total and VAT (get_supplier_invoice shows both); when the total or '
+    + 'VAT is meant to change, send change_total: true in the same call, or the call is refused and nothing changes. '
     + 'Refused, with the reason, when: the bill is not a draft (a posted bill is corrected beside it; '
     + 'the refusal says how); a posted journal (e.g. DRC VAT) is sourced from it; the total, supplier or number would '
     + 'change while a payment, credit note, approval request or matched statement line names the bill, or '
@@ -90,6 +92,11 @@ export const updateSupplierInvoiceTool: McpTool = {
           required: ['description', 'quantity', 'unit_price'],
           additionalProperties: false,
         },
+      },
+      change_total: {
+        type: 'boolean',
+        description: 'Send true together with lines when the bill\'s total or VAT is meant to change. Without it, lines that do not add up '
+          + 'to the present total and VAT are refused.',
       },
       idempotency_key: { type: 'string' },
     },
@@ -213,6 +220,7 @@ function parsePatch(
     if (typeof parsed === 'string') return parsed;
     patch.items = parsed.items;
     dimensionRefs = parsed.dimensionRefs;
+    if (args.change_total === true) patch.changeTotal = true;
   }
 
   if (Object.keys(patch).length === 0) {

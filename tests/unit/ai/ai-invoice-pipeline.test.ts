@@ -215,6 +215,7 @@ describe('Pipeline Confidence Computation', () => {
 describe('Invoice Building — line items (PRD-05 Phase 2)', () => {
   it('items.length equals extracted.lineItems.length when lineItems non-empty', () => {
     const extracted = makeExtracted({
+      subtotal: 1050, vatAmount: 157.5, totalAmount: 1207.5,
       lineItems: [
         { description: 'Widget A', quantity: 5, unitPrice: 100, total: 500, vatAmount: null, vatClassification: null, glAccountSuggestion: null },
         { description: 'Widget B', quantity: 2, unitPrice: 250, total: 500, vatAmount: null, vatClassification: null, glAccountSuggestion: null },
@@ -230,6 +231,7 @@ describe('Invoice Building — line items (PRD-05 Phase 2)', () => {
 
   it('maps each line item description, quantity, and unitPrice from extraction', () => {
     const extracted = makeExtracted({
+      subtotal: 1499.97, vatAmount: 225, totalAmount: 1724.97,
       lineItems: [
         { description: 'Laptop stand', quantity: 3, unitPrice: 499.99, total: 1499.97, vatAmount: null, vatClassification: null, glAccountSuggestion: null },
       ],
@@ -298,6 +300,7 @@ describe('Invoice Building — line items (PRD-05 Phase 2)', () => {
 
   it('uses line total as unitPrice when unitPrice is null on a line item', () => {
     const extracted = makeExtracted({
+      subtotal: 750, vatAmount: 112.5, totalAmount: 862.5,
       lineItems: [
         { description: 'Lump sum', quantity: 1, unitPrice: null as unknown as number, total: 750, vatAmount: null, vatClassification: null, glAccountSuggestion: null },
       ],
@@ -306,5 +309,51 @@ describe('Invoice Building — line items (PRD-05 Phase 2)', () => {
     const inv = buildInvoiceFromExtraction(extracted, 'sup-001');
 
     expect(inv.items[0]!.unitPrice).toBeCloseTo(750, 2);
+  });
+
+  it('lines that do not add up to the header are one "As per invoice" line, and the bill says to check the VAT', () => {
+    const inv = buildInvoiceFromExtraction(makeExtracted({ subtotal: 2000, vatAmount: 300, totalAmount: 2300 }), 'sup-001');
+
+    expect(inv.items).toEqual([expect.objectContaining({ description: 'As per invoice', lineTotal: 2000, taxAmount: 300 })]);
+    expect(inv.notes).toMatch(/^Check the VAT per line\.\nRead from the scan, does not add up to the bill total:\n/);
+    expect(inv.needsVatReview).toBe(true);
+  });
+
+  it('lines that were read but cannot be reconciled at all say to check the VAT: a line total below nil', () => {
+    const inv = buildInvoiceFromExtraction(makeExtracted({
+      subtotal: 700, vatAmount: 105, totalAmount: 805,
+      lineItems: [
+        { description: 'Work', quantity: 1, unitPrice: 750, total: 750, vatAmount: null, vatClassification: null, glAccountSuggestion: null },
+        { description: 'Discount', quantity: 1, unitPrice: 0, total: -50, vatAmount: null, vatClassification: null, glAccountSuggestion: null },
+      ],
+    }), 'sup-001');
+
+    expect(inv.needsVatReview).toBe(true);
+    expect(inv.notes).toMatch(/^Check the VAT per line\.\nRead from the scan, does not add up to the bill total:\n/);
+  });
+
+  it('lines that add up but whose VAT per line cannot be read say that, not that they do not add up', () => {
+    const line = (description: string, amount: number, vatClassification: 'standard' | null) =>
+      ({ description, quantity: 1, unitPrice: amount, total: amount, vatAmount: null, vatClassification, glAccountSuggestion: null });
+    const inv = buildInvoiceFromExtraction(makeExtracted({
+      subtotal: 1500, vatAmount: 150, totalAmount: 1650, lineItems: [line('Taxed', 1000, 'standard'), line('Other', 500, null)],
+    }), 'sup-001');
+
+    expect(inv.notes).toMatch(/^Amounts add up, but the VAT per line could not be read\. Check the VAT per line\.\nRead from the scan:\nTaxed: /);
+    expect(inv.notes).not.toContain('does not add up');
+    expect(inv.needsVatReview).toBe(true);
+  });
+
+  it('a header whose net and VAT do not make its total gets no line, and says so', () => {
+    const inv = buildInvoiceFromExtraction(makeExtracted({ subtotal: 2000, vatAmount: 300, totalAmount: 2500 }), 'sup-001');
+
+    expect([inv.items, inv.withoutLines, inv.needsVatReview]).toEqual([[], true, true]);
+    expect(inv.notes).toContain('do not add up to the total');
+  });
+
+  it('one cent between them is already a header to re-enter: the journal refuses one cent', () => {
+    const inv = buildInvoiceFromExtraction(makeExtracted({ subtotal: 2000, vatAmount: 300, totalAmount: 2300.01 }), 'sup-001');
+    expect([inv.withoutLines, inv.subtotal]).toEqual([true, 2000]);
+    expect(buildInvoiceFromExtraction(makeExtracted({ subtotal: 2000, vatAmount: 300, totalAmount: 2300 }), 'sup-001').subtotal).toBeUndefined();
   });
 });
