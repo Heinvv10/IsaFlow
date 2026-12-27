@@ -15,6 +15,8 @@ export interface Served {
   run?: Record<string, unknown>;
   inputs?: Record<string, unknown>;
   preview?: unknown;
+  /** GET …/external-hours; without it the fetch fails as any unexpected one does. */
+  externalHours?: unknown;
   /** GET …/inputs, when a test needs it to change or fail. */
   read?: () => Response;
 }
@@ -26,6 +28,7 @@ export function serve(put: Handler, opts: Served = {}) {
     if (url === INPUTS_URL) return opts.read?.() ?? ok(inputsBody(run, opts.inputs));
     if (url === RUN_URL) return ok(run);
     if (url === PLAN_URL) return ok(opts.preview ?? planBody());
+    if (opts.externalHours && url === `${RUN_URL}/external-hours`) return ok(opts.externalHours);
     throw new Error(`unexpected fetch ${url}`);
   });
 }

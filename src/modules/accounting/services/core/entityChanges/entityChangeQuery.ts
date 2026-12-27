@@ -173,19 +173,8 @@ const PAYROLL_TERMS = [
 /** The termination details: they count only for an employee whose end date is on or before the run's last day. */
 const TERMINATION_TERMS = PAYROLL_TERMS.filter(t => t.startsWith('termination_'));
 
-/**
- * For the payroll approval gate (payrollRunRecalcGate): the employees among `employeeIds` whose end date,
- * termination details or s18A receipt tick changed after run `runId` was calculated (both stamps compared in SQL: the capture's
- * clock_timestamp() against the run's calculated_at). An end-date change counts only when the earlier of the old and
- * the new date (empty = no end) is on or before the run's last day; a termination-detail change only for an employee
- * whose end date is on or before it; an s18A receipt tick or a work term (tax status, pay basis, hours, rates, employment type) always. NULL when this caller may not read the history: without SELECT on the columns
- * read (migration_admin has none), or neither bypassing RLS nor app_user (a member of it) acting as an owner / admin /
- * manager of the request's company.
- * The gate then fails closed rather than read "no change".
- */
-export async function payrollTermsChangedSinceCalculation(
-  companyId: string, runId: string, employeeIds: string[],
-): Promise<string[] | null> {
+/** Whether this caller may read the company's change history; callers fail closed on false. */
+async function mayReadEntityChanges(companyId: string): Promise<boolean> {
   // The privilege on every column read below (app_user holds column grants only, so a table-level check would say no;
   // migration_admin bypasses RLS but holds none), AND either an RLS bypass or the 888 policy's own terms for this
   // company: the request's company and a payroll-reading role.
@@ -210,7 +199,23 @@ export async function payrollTermsChangedSinceCalculation(
         ELSE false END
     ) AS can_read
   `) as Array<{ can_read: boolean }>;
-  if (access[0]?.can_read !== true) return null;
+  return access[0]?.can_read === true;
+}
+
+/**
+ * For the payroll approval gate (payrollRunRecalcGate): the employees among `employeeIds` whose end date,
+ * termination details or s18A receipt tick changed after run `runId` was calculated (both stamps compared in SQL: the capture's
+ * clock_timestamp() against the run's calculated_at). An end-date change counts only when the earlier of the old and
+ * the new date (empty = no end) is on or before the run's last day; a termination-detail change only for an employee
+ * whose end date is on or before it; an s18A receipt tick or a work term (tax status, pay basis, hours, rates, employment type) always. NULL when this caller may not read the history: without SELECT on the columns
+ * read (migration_admin has none), or neither bypassing RLS nor app_user (a member of it) acting as an owner / admin /
+ * manager of the request's company.
+ * The gate then fails closed rather than read "no change".
+ */
+export async function payrollTermsChangedSinceCalculation(
+  companyId: string, runId: string, employeeIds: string[],
+): Promise<string[] | null> {
+  if (!(await mayReadEntityChanges(companyId))) return null;
   if (employeeIds.length === 0) return [];
   const rows = (await sql`
     SELECT DISTINCT c.entity_id
@@ -239,4 +244,19 @@ export async function payrollTermsChangedSinceCalculation(
       )
   `) as Array<{ entity_id: string }>;
   return rows.map((r) => String(r.entity_id));
+}
+
+/**
+ * For "Link again" (#1662): whether the employee's ID or passport number changed after `since` (a timestamptz as text,
+ * against the capture's clock_timestamp()). True too when this caller may not read the history.
+ */
+export async function payrollIdentityChangedSince(companyId: string, employeeId: string, since: string): Promise<boolean> {
+  if (!(await mayReadEntityChanges(companyId))) return true;
+  const rows = (await sql`
+    SELECT 1 FROM entity_changes c
+    WHERE c.company_id = ${companyId}::uuid AND c.entity_type = 'payroll_employee' AND c.entity_id = ${employeeId}::uuid
+      AND c.recorded_at > ${since}::timestamptz AND c.changed && ARRAY['id_number', 'passport_number']::text[]
+    LIMIT 1
+  `) as unknown[];
+  return rows.length > 0;
 }

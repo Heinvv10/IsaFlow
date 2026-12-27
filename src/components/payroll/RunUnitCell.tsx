@@ -15,7 +15,7 @@ type Kind = 'overtime' | 'travel';
 const MAX: Record<Kind, number> = { overtime: 744, travel: 99_999.99 };
 const NOUN: Record<Kind, string> = { overtime: 'hours', travel: 'km' };
 
-function parseQuantity(text: string, kind: Kind): ParseOutcome<number, Code> {
+export function parseQuantity(text: string, kind: Kind): ParseOutcome<number, Code> {
   const t = text.trim();
   if (t === '') return { ok: true, value: null };
   if (!/^\d{1,6}([.,]\d{1,2})?$/.test(t)) return { ok: false, code: 'unreadable', reason: `Enter ${NOUN[kind]} as a number, like 7.5.` };
@@ -35,6 +35,8 @@ interface Props {
   /** Overtime: the hourly rate it is priced at (null: it cannot be priced) and the multiplier. */
   hourlyRate?: number | null;
   multiplier?: number;
+  /** Said under the rate, e.g. "Sunday only" for salaried staff at 2x. */
+  note?: string;
   resetKey: number;
   /** Travel: km recorded this tax year to this month (shown only; tax does not turn on distance). */
   kmThisTaxYear?: number | null;
@@ -43,7 +45,7 @@ interface Props {
   onRefuse: () => void;
 }
 
-export function RunUnitCell({ id, kind, label, quantity, amount, hourlyRate, multiplier, resetKey, kmThisTaxYear, onCommit, onRefuse }: Props) {
+export function RunUnitCell({ id, kind, label, quantity, amount, hourlyRate, multiplier, note, resetKey, kmThisTaxYear, onCommit, onRefuse }: Props) {
   const stored = quantity == null ? null : Math.round(quantity * 100);
   const storedRate = quantity != null && quantity > 0 && amount != null ? Math.round((amount / quantity) * 100) : null;
   const [rateCents, setRateCents] = useState<number | null>(storedRate);
@@ -61,7 +63,7 @@ export function RunUnitCell({ id, kind, label, quantity, amount, hourlyRate, mul
   // a new figure is refused by the server until the rate is set (post-merge review of #1580, L1).
   const helper = amount != null && quantity != null
     ? (kind === 'overtime' && hourlyRate == null ? `${formatCurrency(amount)} paid; no hourly rate: empty to remove, or set the rate to change it` : `${formatCurrency(amount)} paid`)
-    : kind === 'overtime' ? (hourlyRate == null ? 'No hourly rate: set it on the employee page' : `${formatCurrency(hourlyRate)} an hour x ${multiplier}`)
+    : kind === 'overtime' ? (hourlyRate == null ? 'No hourly rate: set it on the employee page' : `${formatCurrency(hourlyRate)} an hour x ${multiplier}${note ? `. ${note}` : ''}`)
       : 'Enter km and the rate a km';
   return (
     <div className="w-40 min-w-40 space-y-1 [&_label]:sr-only">

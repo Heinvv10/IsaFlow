@@ -115,8 +115,9 @@ export async function postPayrollRunJournal(
     throw new Error(render ? render(blocker.detail) : blocker.detail);
   }
 
-  for (const advisory of plan.advisories) {
-    log.warn('Payroll journal advisory', { runId, ...advisory }, 'payrollJournal');
+  // The code only: an advisory's detail can name employees and their days, which a server log must not hold.
+  for (const { code } of plan.advisories) {
+    log.warn('Payroll journal advisory', { runId, code }, 'payrollJournal');
   }
 
   const lines: JournalLineInput[] = plan.lines.map((l) => ({

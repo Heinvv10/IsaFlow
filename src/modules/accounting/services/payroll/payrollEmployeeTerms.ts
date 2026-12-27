@@ -15,21 +15,26 @@ const MAX_RATE = 9_999_999_999.99; // NUMERIC(12,2)
 
 export type EmployeeTerms = Pick<
   PayrollEmployee, 'taxStatus' | 'payBasis' | 'hoursPerWeek' | 'hoursPerDay' | 'hourlyRate' | 'dailyRate' | 'occupation' | 'etiIdDocument'
-  | 'pspEntityType'
+  | 'pspEntityType' | 'ordinarilyWorksSundays'
 >;
 export const DEFAULT_TERMS: EmployeeTerms = {
   taxStatus: 'employee', payBasis: 'monthly', hoursPerWeek: null, hoursPerDay: null, hourlyRate: null, dailyRate: null, occupation: null,
-  etiIdDocument: null, pspEntityType: null,
+  etiIdDocument: null, pspEntityType: null, ordinarilyWorksSundays: false,
 };
-export const TERM_KEYS = ['taxStatus', 'payBasis', 'hoursPerWeek', 'hoursPerDay', 'hourlyRate', 'dailyRate', 'occupation', 'etiIdDocument', 'pspEntityType'] as const;
+export const TERM_KEYS = [
+  'taxStatus', 'payBasis', 'hoursPerWeek', 'hoursPerDay', 'hourlyRate', 'dailyRate', 'occupation', 'etiIdDocument', 'pspEntityType', 'ordinarilyWorksSundays',
+] as const;
 
 type Body = Record<string, unknown>;
 
 /** A route's request-log mask (withErrorHandler maskBodyKeys): the terms are pay detail, never logged. */
 export const EMPLOYEE_TERM_LOG_KEYS: readonly string[] = [...TERM_KEYS];
 
-/** Status, hours and rates decide what an employee costs and how they are taxed (hours classify the employment, G21 p. 28): only the roles that may redirect net pay may move them. */
-export const PRICED_KEYS = ['taxStatus', 'payBasis', 'hoursPerWeek', 'hoursPerDay', 'hourlyRate', 'dailyRate', 'etiIdDocument', 'pspEntityType'] as const;
+/** Status, hours and rates decide what an employee costs and how they are taxed (hours classify the employment, G21 p. 28): only the roles that may redirect net pay may move them.
+ * `ordinarilyWorksSundays` (#1662, migration 1080) decides whether FibreFlow's Sunday hours are paid 1.5x or 2x (BCEA s16). */
+export const PRICED_KEYS = [
+  'taxStatus', 'payBasis', 'hoursPerWeek', 'hoursPerDay', 'hourlyRate', 'dailyRate', 'etiIdDocument', 'pspEntityType', 'ordinarilyWorksSundays',
+] as const;
 
 /** Whether a judged patch changes one of the priced terms from `current` (an unchanged value is no change). */
 export function movesPricedTerm(patch: Partial<EmployeeTerms>, current: EmployeeTerms): boolean {
@@ -71,6 +76,11 @@ function rate(value: unknown, key: string, refuse: Refuse): number | null {
   return value;
 }
 
+function flagOf(value: unknown, key: string, refuse: Refuse): boolean {
+  if (typeof value !== 'boolean') throw refuse(`${key} must be true or false`);
+  return value;
+}
+
 function occupationOf(value: unknown, refuse: Refuse): string | null {
   if (isBlank(value)) return null;
   if (typeof value !== 'string') throw refuse('occupation must be text');
@@ -92,6 +102,7 @@ export function termsOfCreate(body: Body, refuse: Refuse): EmployeeTerms {
     occupation: occupationOf(body.occupation, refuse),
     etiIdDocument: isBlank(body.etiIdDocument) ? null : oneOf(body.etiIdDocument, ETI_ID_DOCUMENTS, 'etiIdDocument', refuse),
     pspEntityType: pspEntityOf(body.pspEntityType, 'pspEntityType', refuse),
+    ordinarilyWorksSundays: body.ordinarilyWorksSundays === undefined ? false : flagOf(body.ordinarilyWorksSundays, 'ordinarilyWorksSundays', refuse),
   }, refuse);
 }
 
@@ -124,6 +135,7 @@ export function termsOfPatch(body: Body, refuse: Refuse, current: EmployeeTerms 
   if (body.dailyRate !== undefined) out.dailyRate = rate(body.dailyRate, 'dailyRate', refuse);
   if (body.occupation !== undefined) out.occupation = occupationOf(body.occupation, refuse);
   if (body.etiIdDocument !== undefined) out.etiIdDocument = isBlank(body.etiIdDocument) ? null : oneOf(body.etiIdDocument, ETI_ID_DOCUMENTS, 'etiIdDocument', refuse);
+  if (body.ordinarilyWorksSundays !== undefined) out.ordinarilyWorksSundays = flagOf(body.ordinarilyWorksSundays, 'ordinarilyWorksSundays', refuse);
   Object.assign(out, pspEntityOfPatch(body, out.taxStatus, refuse));
   // The cross-column rules judge the terms as they would stand after the patch.
   if (Object.keys(out).length > 0) judgeTerms({ ...current, ...out }, refuse);
@@ -149,13 +161,14 @@ export function termsFromRow(r: Record<string, unknown>): EmployeeTerms {
     occupation: r.occupation == null ? null : String(r.occupation),
     etiIdDocument: r.eti_id_document == null ? null : oneOf(r.eti_id_document, ETI_ID_DOCUMENTS, 'eti_id_document', (m) => new Error(`Stored ${m}`)),
     pspEntityType: pspEntityOf(r.psp_entity_type, 'psp_entity_type', (m) => new Error(`Stored ${m}`)),
+    ordinarilyWorksSundays: r.ordinarily_works_sundays === true,
   };
 }
 
 const COLUMN_OF: Record<(typeof TERM_KEYS)[number], string> = {
   taxStatus: 'tax_status', payBasis: 'pay_basis', hoursPerWeek: 'hours_per_week', hoursPerDay: 'hours_per_day',
   hourlyRate: 'hourly_rate', dailyRate: 'daily_rate', occupation: 'occupation', etiIdDocument: 'eti_id_document',
-  pspEntityType: 'psp_entity_type',
+  pspEntityType: 'psp_entity_type', ordinarilyWorksSundays: 'ordinarily_works_sundays',
 };
 
 /** The terms a patch moved, as history rows (old and new as text), for the change log; `only`: the keys the patch carried. */

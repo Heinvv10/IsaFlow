@@ -14,6 +14,8 @@
  * `onExplain` adds "How was this calculated?" to each statutory cell (PAYE, UIF, SDL, ETI; wave 5 EX-core).
  */
 import type { ReactNode } from 'react';
+import type { RunRowMarks } from '@/components/payroll/ExternalHoursBanner';
+import { Badge } from '@/components/ui/Badge';
 import { formatCurrency } from '@/utils/formatters';
 import { splitRunTotals } from '@/modules/accounting/services/payroll/payrollRunTotalsSplit';
 import type { ExplainedFigure } from '@/modules/accounting/services/payroll/payrollExplainTypes';
@@ -148,9 +150,12 @@ function StatutoryCell({ line, figure, amount, onExplain, className = '' }: {
   );
 }
 
-/** `onPayslip` adds a last column with a "Payslip" action per row (wave 4 PS). */
-export function PayrollRunLinesTable({ lines, edit, onPayslip, onExplain }: {
+const FULL_TIME_WHY = 'Treated as full-time: no weekly hours';
+
+/** `onPayslip` adds a last column with a "Payslip" action per row (wave 4 PS). `marks` flags rows for checking (#1662). */
+export function PayrollRunLinesTable({ lines, edit, onPayslip, onExplain, marks }: {
   lines: RunLineAmounts[]; edit?: RunLinesEdit; onPayslip?: (line: RunLineAmounts) => void; onExplain?: OnExplain;
+  marks?: RunRowMarks;
 }) {
   const t = sumRunLines(lines);
   const extra = (edit?.hours ? 1 : 0) + (edit?.units?.length ?? 0);
@@ -187,7 +192,16 @@ export function PayrollRunLinesTable({ lines, edit, onPayslip, onExplain }: {
           // By employee, not line id: a recalculation re-inserts every line, and the grid's cells must survive it.
           <tr key={l.employeeId} className="border-t border-[var(--ff-border-primary)]">
             <td className="py-2 px-4 font-id text-xs text-[var(--ff-text-secondary)]">{l.employeeNumber}</td>
-            <td className="py-2 px-4 text-[var(--ff-text-primary)]">{l.employeeName}{edit?.statusCell(l)}</td>
+            <td className="py-2 px-4 text-[var(--ff-text-primary)]">
+              {l.employeeName}
+              {marks?.idNotChecked.has(l.employeeId) && (
+                <span className="block"><Badge variant="warning" size="sm" className="whitespace-nowrap">ID not checked</Badge></span>
+              )}
+              {marks?.fullTime.has(l.employeeId) && (
+                <span className="block"><Badge variant="warning" size="sm" className="whitespace-nowrap" title={FULL_TIME_WHY}>Full-time assumed<span className="sr-only">: no weekly hours</span></Badge></span>
+              )}
+              {edit?.statusCell(l)}
+            </td>
             {edit?.hours && <td className={num}>{edit.hours.cell(l, row)}</td>}
             {edit?.units?.map((u) => <td key={u.head} className={num}>{u.cell(l, row)}</td>)}
             {edit && <td className={num}>{edit.earning.cell(l, row)}</td>}

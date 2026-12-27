@@ -83,7 +83,7 @@ export async function lockPaidRows(tx: TxSql, companyId: string, employeeId: str
   const { from, to } = monthBounds(period);
   const ids = (await paidByRun(companyId, [employeeId], period, [componentId])).filter((p) => !p.recurring).map((p) => p.id);
   return (await tx`
-    SELECT pec.id, pec.amount, pec.quantity, (pec.effective_from = ${from}::date AND pec.effective_to = ${to}::date) AS on_key
+    SELECT pec.id, pec.amount, pec.quantity, pec.quantity_unit, (pec.effective_from = ${from}::date AND pec.effective_to = ${to}::date) AS on_key
     FROM payroll_employee_components pec
     JOIN payroll_employees e ON e.id = pec.employee_id AND e.company_id = ${companyId}::uuid
     WHERE pec.id = ANY(${ids}::uuid[])

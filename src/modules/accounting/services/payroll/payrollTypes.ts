@@ -54,6 +54,8 @@ export interface PayrollEmployee extends Partial<PspParticulars> {
   etiIdDocument?: EtiIdDocument | null;
   /** Months employed by this employer before the current start date, under the same ID number (ET: a rehire continues the ETI window). */
   etiPriorMonths?: number;
+  /** BCEA s16 (#1662, migration 1080): FibreFlow's Sunday hours are paid 1.5x when true, 2x when false. */
+  ordinarilyWorksSundays?: boolean;
   /** How often they are paid (migration 999a); a run pays only employees of its own frequency ('unsupported': in none). */
   payFrequency: PayFrequency | UnsupportedValue;
 }
@@ -102,6 +104,8 @@ export interface EmployeeComponent {
   quantityUnit?: QuantityUnit | null;
   /** RI (1017): overtime hours at 1.5 or 2.0 (BCEA s10(2), s16(1)); amount = hours x hourly rate x this. Null on other rows. */
   rateMultiplier?: number | null;
+  /** A salaried employee's work on a public holiday (1082): what `quantity`, the hours owed on top at 1x, was worked out from. */
+  holiday?: HolidayWork;
   /** RI: a row splitTravelRows made from a km row (3702 / 3703 within the prescribed rate, 3722 above it); only these are certified. */
   reimbursiveTravel?: true;
   /** The assignment costs this fraction of the line's RFI (migration 975; rfi.ts costs `amount` from it). Absent or null = a plain amount. */
@@ -131,6 +135,7 @@ export interface EmployeeComponent {
 
 import type { MonthEarlierLines } from './payrollOffCycleMonth';
 export type { EtiMonthParts, LineCadence, OffCycleReason, PayFrequency, PayrollPeriod, RunKind, UnsupportedValue } from './payrollTypesRun';
+import type { HolidayWork } from './payrollHolidayPay';
 import type { EtiMonthParts, LineCadence, PayFrequency, PayrollPeriod, UnsupportedValue } from './payrollTypesRun';
 
 export type { PayeInput, PayeResult, UifResult } from './payrollTypesTax';

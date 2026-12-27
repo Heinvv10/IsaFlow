@@ -4,6 +4,7 @@
  * after it), marked superseded_at (migration 953) and audited, in the apply's transaction under the company lock.
  * Refused (EmployeeComponentRefused, nothing written) when a cut would change what a paid run read.
  */
+import { holidayRowIsThePanels } from './payrollHolidayPay';
 import { judgeFundAssignment } from './payrollComponentRfi';
 import { formatPercent } from './rfi';
 import type { DbRow, TxSql } from '@/lib/neon';
@@ -188,14 +189,11 @@ export async function supersedeForPackage(tx: TxSql, input: SupersedeInput): Pro
   const { companyId, packageId, employeeId, componentId, effectiveFrom, paid, actor } = input;
   const cutTo = dayBefore(effectiveFrom);
   await judgeFundAssignment(tx, companyId, componentId); // RF: the apply inserts a row of this component next
-  // Supersede every assignment this apply overlaps, not only the
-  // open-ended ones. A once-off row is inserted already closed, so an
-  // `effective_to IS NULL` predicate would step over the previous apply's
-  // row and leave two overlapping windows — getEmployeeComponents returns
-  // both and the run pays the component twice.
+  // Supersede every assignment this apply overlaps, not only the open-ended ones. A once-off row is inserted already closed, so an
+  // `effective_to IS NULL` predicate would leave two overlapping windows and the run would pay the component twice.
   const all = (await tx`
     SELECT c.id, c.amount, c.effective_from, c.effective_to, c.is_recurring, c.superseded_at, c.supersede_inferred, e.end_date AS employee_end, e.start_date AS employee_start,
-           c.employer_fund_as_cash, c.percent_of_rfi, c.db_member_category_factor
+           c.employer_fund_as_cash, c.percent_of_rfi, c.db_member_category_factor, c.holiday_date
       FROM payroll_employee_components c
       JOIN payroll_employees e ON e.id = c.employee_id AND e.company_id = ${companyId}::uuid
      WHERE c.employee_id = ${employeeId}::uuid
@@ -203,6 +201,8 @@ export async function supersedeForPackage(tx: TxSql, input: SupersedeInput): Pro
      ORDER BY c.id FOR UPDATE OF c
   `) as DbRow[];
   const overlapped = all.filter((row) => row.effective_to == null || isoDate(row.effective_to) >= effectiveFrom);
+  const holidayRow = overlapped.find((row) => row.holiday_date != null && row.superseded_at == null);
+  if (holidayRow) throw new EmployeeComponentRefused(`${holidayRowIsThePanels(isoDate(holidayRow.holiday_date))} Or apply the package from a later date.`);
   // RF (migration 975): a package writes a plain amount, so replacing a pre-RF row kept as cash would silently make it the
   // employer's non-cash deemed contribution, and replacing a percent_of_rfi row would freeze it at a fixed amount. Refused
   // before any write; the employee's own profile does both changes deliberately.

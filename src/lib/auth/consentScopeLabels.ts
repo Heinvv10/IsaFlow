@@ -54,6 +54,8 @@ export const SCOPE_LABELS: Record<OAuthScope, string> = {
   // and staff pay is not what anyone expects "read your reports" to cover.
   'read:payroll': 'Read your payroll — employees, pay runs, and PAYE, UIF and SDL totals',
   'write:payroll': 'Open payroll runs and post the payroll journal to your ledger',
+  // #1662: hours only, on a run not yet approved. Keep in step with PAT_SCOPE_META['write:payroll-inputs'].
+  'write:payroll-inputs': 'Put locked hours and overtime on a pay run not yet approved (cannot approve or post it)',
   // Copy tracks what the grant actually permits: it now also unlocks automated
   // bank allocation, which posts AP/AR journals, records customer payments as
   // confirmed, and marks supplier invoices paid. Keep in step with

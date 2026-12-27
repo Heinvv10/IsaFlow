@@ -17,7 +17,9 @@ vi.mock('@/lib/neon', () => {
   const tx = async (strings: TemplateStringsArray, ...values: unknown[]) => {
     const text = strings.join('?');
     bound.push(values);
-    if (text.includes('JOIN payroll_employees e')) return [{ id: selfRow.id, employee_id: 'e-1', component_id: 'c-1' }];
+    if (text.includes('JOIN payroll_employees e')) {
+      return [{ id: selfRow.id, employee_id: 'e-1', component_id: 'c-1', rate_multiplier: selfRow.rate_multiplier ?? null, overtime_split: selfRow.overtime_split ?? null }];
+    }
     if (text.includes('AS employee_end')) return [selfRow, ...(siblingRow ? [siblingRow] : [])];
     if (text.includes('FROM payroll_run_headers h')) return paidMonths;
     return [];
@@ -80,5 +82,25 @@ describe('no pay in logs, audit rows or refusals', () => {
     expect(refused).toMatch(/2026-03 .*already paid/);
     expect(String(refused)).not.toContain(String(AMOUNT));
     expect(payTravelled()).toEqual([]);
+  });
+});
+
+/** Overtime hours are priced for their pay period, so their dates are not edited here (migration 1086). */
+describe('Edit dates on overtime hours', () => {
+  const once = { id: ID, amount: AMOUNT, effective_from: '2026-03-01', effective_to: '2026-03-31', is_recurring: false };
+  const edit = () => changeAssignmentDates('co-1', ID, { kind: 'edit', from: '2026-03-02', to: '2026-03-31' }, actor);
+
+  it.each([
+    ['a multiplier', { rate_multiplier: '1.50' }],
+    ['a split', { overtime_split: [{ from: '2026-03-01', to: '2026-03-31', basic: 1, hours: 1 }] }],
+  ])('is refused on a row with %s, and nothing is written', async (_case, over) => {
+    selfRow = { ...once, ...over };
+    await expect(edit()).rejects.toThrow(/overtime hours.*dates cannot be changed.*enter the hours on the pay run/i);
+    expect(bound.flat()).not.toContain('2026-03-02');
+  });
+
+  it('cancelling such a row still works: it is how it is cleared', async () => {
+    selfRow = { ...once, rate_multiplier: '1.50' };
+    expect(await changeAssignmentDates('co-1', ID, { kind: 'end', to: '2026-03-20', cancel: true }, actor)).toBe(true);
   });
 });

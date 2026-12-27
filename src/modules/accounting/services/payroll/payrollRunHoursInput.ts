@@ -15,7 +15,7 @@ import { getEmployeeComponents } from './payrollComponentService';
 import { payrollRunReadDate } from './payrollRunReadDate';
 import type { ComponentChangeActor } from './payrollComponentAudit';
 import { lockCompanyPayrollApprovals, lockPayrollRunHeader, withBoundedLockWait } from './payrollRunLock';
-import { hoursAmountCents, maxQuantity, rateOf, unitOf } from './payrollRunHours';
+import { hoursAmountCents, maxQuantity, rateOf, unitOf, type PayUnit } from './payrollRunHours';
 import { isRunInputUnitRow } from './payrollRunInputUnits';
 import { anchorOf, hoursComponentOf } from './payrollRunHoursRead';
 import { PayrollRunInputRefusedError } from './payrollRunInputRefused';
@@ -37,9 +37,12 @@ export interface HoursExpectation { quantity: number | null; amount?: number | n
  * amount of this month (not hours) is replaced only when `expected.amount` names it, the same check as an amount edit; with
  * `quantity` null and that amount named it is DELETED (the cell was emptied: the amount goes with it, as intended).
  * A monthly employee's stale hours row (kept from an earlier pay basis) can be cleared here, nothing else.
+ * `meant`: the unit a caller that computed the quantity meant (#1662). Hours are never written as days, or days as hours, when
+ * the pay basis or the row says otherwise; clearing stays allowed. The grid leaves it out: what a person types is in their unit.
  */
 export async function setRunHours(
   companyId: string, runId: string, employeeId: string, quantity: number | null, expected: HoursExpectation, actor: ComponentChangeActor,
+  meant?: PayUnit,
 ): Promise<RunInputsState> {
   await assertNotImpersonating(); // R-032 L5: first, before any read or write
   if (quantity !== null && (!Number.isFinite(quantity) || quantity < 0 || Math.abs(quantity * 100 - hundredths(quantity)) > 1e-6)) {
@@ -66,6 +69,8 @@ export async function setRunHours(
   const component = 'component' in found ? found.component : null;
   if (unit == null && quantity !== null) throw refuse(`${name} is paid monthly: there are no hours or days to enter. Clear any old hours with an empty entry.`);
   if (!component) throw refuse('problem' in found ? found.problem : 'No hours component.');
+  const wrongUnit = (held: unknown) => quantity !== null && meant !== undefined && held != null && held !== meant;
+  if (wrongUnit(unit)) throw refuse(`${name} is now paid by the ${unit}, so ${meant}s cannot be entered for them.`);
   const noun = unit === 'hour' ? 'hours' : 'days';
   let cents = 0;
   if (quantity !== null && unit != null) {
@@ -85,6 +90,9 @@ export async function setRunHours(
   if (JSON.stringify(await anchorNow()) !== JSON.stringify(anchor)) throw new PayrollRunInputRefusedError(409, CHANGED);
   const row = matches[0];
   if (matches.length > 1 || (row && row.on_key !== true)) throw new PayrollRunInputRefusedError(409, CONFLICTING_ROWS);
+  if (wrongUnit(row?.quantity_unit)) {
+    throw new PayrollRunInputRefusedError(409, `${name}'s row on this run records ${String(row!.quantity_unit)}s, so ${meant}s cannot replace it. Clear it first.`);
+  }
   const plain = row != null && row.quantity == null;
   if (plain) {
     // Pre-HD basic pay typed as an amount: replaced by hours only when the caller names that amount (it saw it).

@@ -29,6 +29,11 @@ export const PAT_SCOPE_META: Record<PatScope, PatScopeMeta> = {
     label: 'Write payroll',
     desc: 'Open a payroll run for a month, and post an approved run\'s journal to the general ledger. Posting also needs write:post.',
   },
+  'write:payroll-inputs': {
+    label: 'Write payroll hours',
+    // Narrow on purpose (#1662): a time-and-attendance system feeding hours needs nothing else of payroll.
+    desc: 'Put locked hours from a time-and-attendance system (FibreFlow) on a pay run that is not yet approved: hours, overtime, Sunday and public-holiday overtime, priced at each employee\'s own rate. Cannot open, calculate, approve or post a run, or change an employee.',
+  },
   'read:reports': {
     label: 'Read reports',
     desc: 'Trial balance, income statement, balance sheet, etc.',

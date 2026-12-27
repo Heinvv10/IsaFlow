@@ -2,6 +2,7 @@
  * A payroll line's stored component breakdown item (payroll_run_lines.component_breakdown), moved out of payrollTypes.ts
  * to keep it under the file cap; re-exported there unchanged.
  */
+import type { HolidayWork } from './payrollHolidayPay';
 import type { DirectiveFigures, QuantityUnit } from './payrollTypes';
 
 /**
@@ -34,6 +35,8 @@ export interface ComponentBreakdownItem {
   rate?: number;
   /** RI: the overtime multiplier the hours were priced at. */
   rateMultiplier?: number;
+  /** A salaried employee's work on a public holiday (payrollHolidayPay): `quantity` is the hours paid on top of the salary. */
+  holiday?: HolidayWork;
   /** RI: made by splitTravelRows from a km row; the certificate certifies 3702 / 3703 / 3722 only from these (payrollAllowanceFiling). */
   reimbursiveTravel?: true;
   /**
