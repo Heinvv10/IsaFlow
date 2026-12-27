@@ -91,7 +91,7 @@ describe('withTransaction — request tx in flight (integration)', async () => {
     }
   });
 
-  it.skipIf(!reachable)('SET LOCAL inside withTransaction outlives the savepoint; set_config(...,true) restores it (nl-query pattern)', async () => {
+  it.skipIf(!reachable)('SET LOCAL inside withTransaction outlives the savepoint; set_config(...,true) restores it', async () => {
     const client = await getPoolForTests().connect();
     try {
       await client.query('BEGIN');

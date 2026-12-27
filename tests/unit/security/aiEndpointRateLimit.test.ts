@@ -1,12 +1,14 @@
 /**
  * Pentest re-run H8 — Anthropic-backed endpoints need a per-company DAILY budget cap.
  *
- * ai-narrative / ai-forecast / nl-query previously used checkRateLimit (per-IP + per-company,
+ * ai-narrative / ai-forecast previously used checkRateLimit (per-IP + per-company,
  * 15-min windows only) — no daily cap, so a company could sustain thousands of Anthropic
  * calls/day. They now use checkAiRateLimit (adds the 24h per-company counter). These tests
  * assert each endpoint returns 429 (and never reaches the AI call) when the limiter says over.
  */
 
+import { existsSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import type { NextApiRequest, NextApiResponse } from 'next';
 
@@ -41,9 +43,6 @@ vi.mock('@/modules/accounting/services/reports/cashFlowAIService', () => ({
   buildForecastScenario: vi.fn(), calculateWeeklyForecast: vi.fn(),
   buildForecastNarrativePrompt: vi.fn(), parseForecastNarrative: vi.fn(),
 }));
-vi.mock('@/modules/accounting/services/core/nlQueryService', () => ({
-  buildTextToSQLPrompt: vi.fn(), validateGeneratedSQL: vi.fn(), detectIntent: vi.fn(),
-}));
 vi.mock('@/modules/accounting/services/afs/noteAiService', () => ({ generateNoteNarrative: vi.fn() }));
 
 vi.mock('@/lib/apiResponse', () => ({
@@ -60,9 +59,6 @@ import aiNarrative from '../../../pages/api/accounting/ai-narrative';
 // eslint-disable-next-line @typescript-eslint/ban-ts-comment
 // @ts-ignore
 import aiForecast from '../../../pages/api/accounting/ai-forecast';
-// eslint-disable-next-line @typescript-eslint/ban-ts-comment
-// @ts-ignore
-import nlQuery from '../../../pages/api/accounting/nl-query';
 // eslint-disable-next-line @typescript-eslint/ban-ts-comment
 // @ts-ignore
 import afsNarrative from '../../../pages/api/accounting/afs/[documentId]/sections/[sectionId]/ai-narrative';
@@ -86,9 +82,12 @@ function req(query: Record<string, unknown> = {}): NextApiRequest {
 const CASES: Array<[string, Handler, Record<string, unknown>]> = [
   ['ai-narrative', aiNarrative as Handler, {}],
   ['ai-forecast', aiForecast as Handler, {}],
-  ['nl-query', nlQuery as Handler, {}],
   ['afs ai-narrative', afsNarrative as Handler, { documentId: 'd1', sectionId: 's1' }],
 ];
+
+it('there is no route file for /api/accounting/nl-query', () => {
+  expect(['.ts', '/index.ts'].filter((end) => existsSync(resolve(__dirname, `../../../pages/api/accounting/nl-query${end}`)))).toEqual([]);
+});
 
 describe('AI endpoints H8 — daily budget cap via checkAiRateLimit', () => {
   beforeEach(() => vi.clearAllMocks());

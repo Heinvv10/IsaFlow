@@ -18,7 +18,7 @@
  * NAMED LIMITS (what a source-text rule cannot see; each is why the reader table in
  * g01-every-reader.int.test.ts exists): SQL assembled by string concatenation or a function that returns
  * text; SQL in a database view or function (migrations); `sql.unsafe`/`pool.query` over a variable; SQL a
- * model writes (nl-query); a figure read through another table (the gl_account_balances cache, bank
+ * model writes; a figure read through another table (the gl_account_balances cache, bank
  * transaction amounts); `count(*)` (a number of rows, not a balance, so deliberately not a figure); a
  * JavaScript regex literal that looks like a string to the scanner (the scanner knows the common shapes).
  * Also not seen: an uncorrelated EXISTS / IN subselect carrying the marker (it gates nothing in the outer

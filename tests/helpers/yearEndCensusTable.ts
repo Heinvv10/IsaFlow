@@ -164,12 +164,9 @@ export const COMPOSED: Array<[string, Category]> = [
 
 /** Quoted strings (not sql/tx templates) that name the journal tables: the cheap census for SQL that is not a tagged statement. */
 export const STRINGS: Array<[string, Category]> = [
-  ['core/nlQuerySchemaTables.ts', 'RAW'],
   ['lib/mcp/tools/reclassificationPropose.ts', 'PROSE'],
   ['lib/mcp/tools/writeDimensionTags.ts', 'PROSE'],
   ['ar/portalChatbotService.ts', 'TABLE_NAME'],
-  ['core/nlQueryFkPairs.ts', 'TABLE_NAME'],
-  ['core/nlQueryValidationService.ts', 'TABLE_NAME'],
   ['gl/accountMergeReferences.ts', 'TABLE_NAME'],
   ['gl/closeRun/closeRunProposalBuilder.ts', 'PROSE'],
   ['gl/journalReinstateRefusal.ts', 'TABLE_NAME'], // matches 1018's error-message prefix, not SQL

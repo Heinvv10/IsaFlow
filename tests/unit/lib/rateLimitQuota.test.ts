@@ -18,7 +18,7 @@ import { checkAiRateLimit, checkSendRateLimit, clearRateLimitCache } from '@/lib
 import { settleQuotaCharges } from '@/lib/rateLimitQuota';
 
 const CO = 'company-1';
-const AI_DAY = `ai:nl-query:co:${CO}:day`;
+const AI_DAY = `ai:ai-forecast:co:${CO}:day`;
 const SEND_DAY = `send:bulk:co:${CO}:day`;
 const req = { headers: {}, socket: { remoteAddress: '10.0.0.9' } } as unknown as NextApiRequest;
 
@@ -55,7 +55,7 @@ describe('usage-quota: charged minus used comes back (R-175)', () => {
   it('notes the daily bucket only, and only when the caller asks for refundUnused', async () => {
     const ctx = request();
     await als.run(ctx, async () => {
-      expect(await checkAiRateLimit(req, CO, 'nl-query', { refundUnused: true })).toBe(true);
+      expect(await checkAiRateLimit(req, CO, 'ai-forecast', { refundUnused: true })).toBe(true);
       expect(await checkSendRateLimit(req, CO, 'bulk', { count: 7, refundUnused: true })).toBe(true);
       expect(await checkAiRateLimit(req, CO, 'document-validation')).toBe(true);
       expect(await checkSendRateLimit(req, CO, 'other', { count: 3 })).toBe(true);
@@ -68,14 +68,14 @@ describe('usage-quota: charged minus used comes back (R-175)', () => {
   });
 
   it('AI: no provider answer, then a 200 with a fallback, gives the unit back', async () => {
-    await asRequest(async () => { await checkAiRateLimit(req, CO, 'nl-query', { refundUnused: true }); });
+    await asRequest(async () => { await checkAiRateLimit(req, CO, 'ai-forecast', { refundUnused: true }); });
 
     expect(refunds()).toEqual([[AI_DAY, 1, WINDOW]]);
   });
 
   it('AI: the provider answered, then the request threw, keeps the unit', async () => {
     await asRequest(async () => {
-      await checkAiRateLimit(req, CO, 'nl-query', { refundUnused: true });
+      await checkAiRateLimit(req, CO, 'ai-forecast', { refundUnused: true });
       markQuotaUsed('ai');
       throw new Error('saving the answer failed');
     });
@@ -145,7 +145,7 @@ describe('usage-quota: charged minus used comes back (R-175)', () => {
 
   it('use of one kind does not spend the other kind', async () => {
     await asRequest(async () => {
-      await checkAiRateLimit(req, CO, 'nl-query', { refundUnused: true });
+      await checkAiRateLimit(req, CO, 'ai-forecast', { refundUnused: true });
       await checkSendRateLimit(req, CO, 'bulk', { count: 2, refundUnused: true });
       markQuotaUsed('send');
       markQuotaUsed('send');
@@ -168,7 +168,7 @@ describe('usage-quota: charged minus used comes back (R-175)', () => {
     queryMock.mockImplementation(async (text: string) =>
       (isCharge(text) ? { rows: [{ admitted: false, count: 300, window_start: WINDOW, remaining_ms: 60_000 }] } : { rows: [] }));
     const ctx = await asRequest(async () => {
-      expect(await checkAiRateLimit(req, CO, 'nl-query', { refundUnused: true })).toBe(false);
+      expect(await checkAiRateLimit(req, CO, 'ai-forecast', { refundUnused: true })).toBe(false);
     });
 
     expect(ctx.quotaCharges).toEqual([]);
@@ -176,7 +176,7 @@ describe('usage-quota: charged minus used comes back (R-175)', () => {
   });
 
   it('settles once: a second settle gives nothing back', async () => {
-    const ctx = await asRequest(async () => { await checkAiRateLimit(req, CO, 'nl-query', { refundUnused: true }); });
+    const ctx = await asRequest(async () => { await checkAiRateLimit(req, CO, 'ai-forecast', { refundUnused: true }); });
     await settleQuotaCharges(ctx);
 
     expect(refunds()).toEqual([[AI_DAY, 1, WINDOW]]);
@@ -185,9 +185,9 @@ describe('usage-quota: charged minus used comes back (R-175)', () => {
 
   it('outside a request that keeps the list (bearer, cron, platform admin) nothing is noted, marked or given back', async () => {
     const bare = { client: {} as RequestContext['client'], userId: 'u', claims: {} };
-    expect(await checkAiRateLimit(req, CO, 'nl-query', { refundUnused: true })).toBe(true);
+    expect(await checkAiRateLimit(req, CO, 'ai-forecast', { refundUnused: true })).toBe(true);
     await als.run(bare, async () => {
-      expect(await checkAiRateLimit(req, CO, 'nl-query', { refundUnused: true })).toBe(true);
+      expect(await checkAiRateLimit(req, CO, 'ai-forecast', { refundUnused: true })).toBe(true);
       markQuotaUsed('ai');
     });
     markQuotaUsed('send');
@@ -220,9 +220,9 @@ describe('usage-quota: charged minus used comes back (R-175)', () => {
     });
     const ctx = request();
     expect(await als.run(ctx, () => checkSendRateLimit(req, CO, 'bulk', { count: 7, companyMax: 50, refundUnused: true }))).toBe(false);
-    expect(await als.run(ctx, () => checkAiRateLimit(req, CO, 'nl-query', { refundUnused: true }))).toBe(false);
+    expect(await als.run(ctx, () => checkAiRateLimit(req, CO, 'ai-forecast', { refundUnused: true }))).toBe(false);
 
-    expect(refunds()).toEqual([[`send:bulk:co:${CO}`, 7, WINDOW], [`ai:nl-query:co:${CO}`, 1, WINDOW]]);
+    expect(refunds()).toEqual([[`send:bulk:co:${CO}`, 7, WINDOW], [`ai:ai-forecast:co:${CO}`, 1, WINDOW]]);
     expect(ctx.quotaCharges).toEqual([]);
   });
 
@@ -262,7 +262,7 @@ describe('usage-quota: charged minus used comes back (R-175)', () => {
   describe('a provider call that threw', () => {
     const afterThrow = async (err: unknown) => {
       await asRequest(async () => {
-        await checkAiRateLimit(req, CO, 'nl-query', { refundUnused: true });
+        await checkAiRateLimit(req, CO, 'ai-forecast', { refundUnused: true });
         markQuotaUsedUnlessNoWork('ai', err);
       });
       return refunds();

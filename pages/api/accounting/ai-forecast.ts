@@ -16,7 +16,7 @@ import {
 } from '@/modules/accounting/services/reports/cashFlowAIService';
 
 // A withAuth route holds a pool connection (idle in transaction) for the whole provider call, so
-// the call is bounded (R-188). max_tokens 512 matches nl-query's 20 s; undici's default is ~300 s.
+// the call is bounded (R-188). max_tokens 512 takes 20 s; undici's default is ~300 s.
 const AI_TIMEOUT_MS = 20_000;
 
 async function handler(req: AuthenticatedNextApiRequest, res: NextApiResponse) {
