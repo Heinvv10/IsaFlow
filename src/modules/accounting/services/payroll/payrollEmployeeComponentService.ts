@@ -44,6 +44,8 @@ export type EmployeeComponentAssignmentWithMeta = EmployeeComponentAssignment & 
   componentActive: boolean;
   /** From the component: only a taxable recurring earning is a salary for the readiness check. */
   isTaxable: boolean;
+  /** A cancelled once-off (migration 1084): no later run reads it. */
+  cancelled: boolean;
 };
 
 function mapAssignment(r: Row): EmployeeComponentAssignment {
@@ -207,6 +209,18 @@ export async function endEmployeeComponent(
   );
 }
 
+/** The once-off `assignmentId` names, when it is cancelled (voided, never paid): what the writer is told. Else null. */
+export async function cancelledOnceOff(companyId: string, assignmentId: string): Promise<{ componentName: string; amount: number } | null> {
+  const row = ((await sql`
+    SELECT pc.name, pec.amount
+      FROM payroll_employee_components pec
+      JOIN payroll_employees e ON e.id = pec.employee_id AND e.company_id = ${companyId}::uuid
+      JOIN payroll_components pc ON pc.id = pec.component_id
+     WHERE pec.id = ${assignmentId}::uuid AND pec.is_recurring = FALSE AND pec.effective_to < pec.effective_from
+  `) as DbRow[])[0];
+  return row ? { componentName: String(row.name), amount: Number(row.amount) } : null;
+}
+
 export async function listEmployeeComponentAssignments(
   companyId: string,
   employeeId: string,
@@ -217,7 +231,7 @@ export async function listEmployeeComponentAssignments(
     SELECT
       pec.id, pec.employee_id, pec.component_id, pec.amount,
       pec.effective_from, pec.effective_to, pec.is_recurring, pec.percent_of_rfi, pec.employer_fund_as_cash,
-      pec.db_member_category_factor, pec.db_member_retired, pec.db_fund_member_contribution,
+      pec.db_member_category_factor, pec.db_member_retired, pec.db_fund_member_contribution, pec.cancelled_after,
       pc.name AS component_name, btrim(pc.sars_source_code) AS sars_source_code,
       pc.component_type,
       pc.is_active AS component_active,
@@ -234,6 +248,7 @@ export async function listEmployeeComponentAssignments(
     componentType: String(r.component_type),
     sarsSourceCode: String(r.sars_source_code),
     componentActive: Boolean(r.component_active),
+    cancelled: r.cancelled_after != null,
     isTaxable: Boolean(r.is_taxable),
   }));
 }

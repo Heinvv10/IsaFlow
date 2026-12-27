@@ -98,6 +98,7 @@ export const listEmployeeComponentsTool: McpTool = {
         effective_from: a.effectiveFrom,
         effective_to: a.effectiveTo,
         is_recurring: a.isRecurring,
+        ...(a.cancelled ? { cancelled: true } : {}),
       })),
     });
   },

@@ -7,6 +7,7 @@
  * approval take. The wait itself is in tests/integration/payrun-period-inputs-loans.int.test.ts
  * and payroll-breaker-final-writers.int.test.ts.
  */
+import { mockUnsafe } from '../../helpers/sqlFragmentMock';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 
 const trail = vi.hoisted(() => ({ log: [] as string[], rows: (_q: string): unknown[] => [] }));
@@ -17,7 +18,7 @@ vi.mock('@/lib/neon', () => {
     trail.log.push(q);
     return trail.rows(q);
   };
-  return { sql: run, withTransaction: async (fn: (tx: typeof run) => Promise<unknown>) => fn(run) };
+  return { sql: Object.assign(run, { unsafe: mockUnsafe }), withTransaction: async (fn: (tx: typeof run) => Promise<unknown>) => fn(run) };
 });
 vi.mock('@/lib/auth/impersonationGuard', () => ({ assertNotImpersonating: async () => undefined }));
 // The audit row each writer leaves goes through the audit service, not this trail.

@@ -26,7 +26,7 @@ export async function auditComponentChange(
   kind: ComponentChangeKind,
   actor: ComponentChangeActor,
   /** The package a package_assign row came from: what makes the once-off the package's own on a re-apply. */
-  extra: { packageId?: string; removed?: { employeeId: string } } = {},
+  extra: { packageId?: string; removed?: { employeeId: string }; reason?: 'unclear match' } = {},
 ): Promise<void> {
   await logAuditOrThrow({
     companyId, userId: actor.userId, userEmail: actor.userEmail,
@@ -43,7 +43,7 @@ export async function auditComponentChange(
       ],
       metadata: {
         kind, channel: actor.channel, recurring: String(after.recurring), ...(extra.packageId ? { packageId: extra.packageId } : {}),
-        ...(extra.removed ? { employeeId: extra.removed.employeeId } : {}),
+        ...(extra.removed ? { employeeId: extra.removed.employeeId } : {}), ...(extra.reason ? { reason: extra.reason } : {}),
       },
     },
   }, tx);

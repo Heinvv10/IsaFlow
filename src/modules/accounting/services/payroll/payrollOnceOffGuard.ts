@@ -10,6 +10,7 @@ import type { TxSql } from '@/lib/neon';
 import { EmployeeComponentRefused } from './payrollEmployeeComponentRefused';
 import { paidNote, paidPeriodsOf, paidRemedyInline, periodLabel, type PaidPeriod } from './payrollComponentPaidMonths';
 import { payrollRunReadDate } from './payrollRunReadDate';
+import { periodEmployeeOf, refuseOnceOffNoRunPays } from './payrollOnceOffRun';
 
 /** A once-off must start and end in one month. */
 export function refuseOnceOffSpan(from: string, to: string | null): void {
@@ -40,15 +41,36 @@ async function newPaidMonth(
 /** "2026-02", "2026-02 and 2026-06", "2026-02, 2026-04 and 2026-06". */
 const joinedLabels = (parts: string[]): string => (parts.length < 2 ? parts.join('') : `${parts.slice(0, -1).join(', ')} and ${parts[parts.length - 1]}`);
 
-/** A once-off dated in a month a paid run already read: refused, since that run will never pay it. `before`: an edit. */
-export async function refuseOnceOffInPaidMonth(
-  tx: TxSql, companyId: string, from: string, to: string | null, before: Window | null = null, paid?: PaidPeriod[],
-): Promise<void> {
-  const hit = await newPaidMonth(tx, companyId, before, { from, to }, paid);
-  if (hit) {
-    throw new EmployeeComponentRefused(
-      `${periodLabel(hit)} is already paid ${paidNote(hit)}: a once-off dated in it would never be paid. Date it in an open month.`);
+/** The first month after `from` that no run of `paid` covers. */
+function firstOpenMonth(from: PaidPeriod, paid: PaidPeriod[]): PaidPeriod {
+  let { year, month } = from;
+  while (paid.some((p) => p.year === year && p.month === month)) {
+    [year, month] = month === 12 ? [year + 1, 1] : [year, month + 1];
   }
+  return { ...from, year, month };
+}
+
+/**
+ * A once-off no run would pay: refused. `before`: an edit. A monthly employee's is judged on the calendar month the
+ * company has paid; a weekly or fortnightly employee's on whether any run can still pay it (payrollOnceOffRun).
+ */
+export async function refuseOnceOffInPaidMonth(
+  tx: TxSql, companyId: string, employeeId: string, from: string, to: string | null, before: Window | null = null,
+  paid?: PaidPeriod[],
+): Promise<void> {
+  const employee = await periodEmployeeOf(tx, companyId, employeeId);
+  // Weekly and fortnightly: only the employee's own monthly lines (from before a frequency change) hold a whole month.
+  const months = employee
+    ? (await paidPeriodsOf(tx, companyId, employeeId)).filter((p) => p.frequency === undefined)
+    : paid;
+  const hit = await newPaidMonth(tx, companyId, before, { from, to }, months);
+  if (hit) {
+    const open = firstOpenMonth(hit, months ?? await paidPeriodsOf(tx, companyId, null));
+    throw new EmployeeComponentRefused(
+      `${periodLabel(hit)} is already paid ${paidNote(hit)}: a once-off dated in it would never be paid. `
+      + `The first open month is ${periodLabel(open)}: date it there or later.`);
+  }
+  if (employee) await refuseOnceOffNoRunPays(tx, companyId, employee, { from, to }, before, paid ?? await paidPeriodsOf(tx, companyId, null));
 }
 
 /**

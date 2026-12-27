@@ -16,6 +16,8 @@ export interface RunLineWarning {
   message: string;
   field?: string;
   deepLink?: string;
+  /** Who it is about, when that is not the employee of the line carrying it. */
+  subject?: { id: string; name: string };
 }
 
 interface WarningLine {
@@ -43,8 +45,8 @@ function groupRunWarnings(lines: WarningLine[], canBlock: boolean): Group[] {
         groups.set(w.code, g);
       }
       g.employees.push({
-        id: line.employeeId,
-        name: line.employeeName,
+        id: w.subject?.id ?? line.employeeId,
+        name: w.subject?.name ?? line.employeeName,
         href: w.deepLink ?? `/payroll/employees/${line.employeeId}`,
         message: w.message,
       });

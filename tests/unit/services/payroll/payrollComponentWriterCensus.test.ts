@@ -32,6 +32,13 @@ const WRITERS: Record<string, [number, string]> = {
   [`${SERVICES}payrollComponentDateEdit.ts`]: [1, 'Edit dates / End: paid months and recurring overlap under the company lock'],
   [`${SERVICES}definedBenefitAssignment.ts`]: [1, 'DBF: marks a 4001 / 4003 as the defined-benefit fund contribution (C) by id, under the company lock; Login-as refused; audited (dates unchanged)'],
   [`${SERVICES}payrollRunRowWrite.ts`]: [3, "pay-run grid: its unapproved run month's once-off only, under the company lock; refuseAssignmentWrite on insert; audited"],
+  [`${SERVICES}payrollOnceOffUnclearCancel.ts`]: [1, 'unclear cancel: cancelled_after/by/at only, under the company lock; Approve + confirm; audited'],
+};
+
+/** Writers that change or remove rows but need no refuseUnclearChange: why. */
+const NO_UNCLEAR_CHECK: Record<string, string> = {
+  [`${SERVICES}definedBenefitAssignment.ts`]: 'sets the fund-contribution mark only: no date or amount changes',
+  [`${SERVICES}payrollOnceOffUnclearCancel.ts`]: 'it is the one way such a row changes',
 };
 
 /** file -> [indirect forms it holds, why]. Files that name the table without (or besides) a statement of their own. */
@@ -92,6 +99,13 @@ describe('writers of payroll_employee_components', () => {
   it('direct statements: exactly the listed files, each with its pinned count', () => {
     const found = Object.fromEntries(sources.map((f) => [f, statementsIn(read(f))]).filter(([, n]) => (n as number) > 0));
     expect(found).toEqual(Object.fromEntries(Object.entries(WRITERS).map(([f, [n]]) => [f, n])));
+  });
+
+  // A once-off a closed run may have paid changes only by its cancel (payrollOnceOffUnclearCancel): a file that can
+  // change or remove a row asks first, or says here why it need not. A new writer fails the count above until listed.
+  it('every file that changes or removes a row refuses a once-off a run may have paid', () => {
+    const changes = sources.filter((f) => /\b(UPDATE(\s+ONLY)?|DELETE\s+FROM(\s+ONLY)?|MERGE\s+INTO)\s+(?:"?public"?\.)?"?payroll_employee_components\b/i.test(code(read(f))));
+    expect(changes.filter((f) => !/await refuseUnclearChange\(/.test(code(read(f)))).sort()).toEqual(Object.keys(NO_UNCLEAR_CHECK).sort());
   });
 
   it('indirect forms (string literal, sql.unsafe, interpolated table), in ALL files: exactly the listed files, each counted', () => {

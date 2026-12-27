@@ -264,7 +264,8 @@
   ],
   "src/modules/accounting/services/payroll/payrollEmployeeComponentService.ts": [
    {"line":135,"text":"INSERT INTO payroll_employee_components (","class":"S","owner":"FQb1","why":"assignment insert"},
-   {"line":193,"text":"FROM payroll_employee_components pec","class":"S","owner":"FQb1","why":"assignment list"}
+   {"line":193,"text":"FROM payroll_employee_components pec","class":"S","owner":"FQb1","why":"assignment list"},
+   {"line":239,"text":"FROM payroll_employee_components pec","class":"S","owner":"FQb1","why":"a cancel's own answer: one row by id"}
   ],
   "src/modules/accounting/services/payroll/payrollExternalImportService.ts": [
    {"line":57,"text":"INSERT INTO payroll_external_imports","class":"S","owner":"FQb1","why":"external import (not a run)"},
@@ -451,6 +452,26 @@
    {"line":11,"text":"SELECT 1 FROM payroll_employee_components nxt","class":"S","owner":"PRA","why":"W29 review #1901 round 3: the one leaver-successor predicate (the next day, by date, no month), used by both readers"},
    {"line":26,"text":"SELECT 1 FROM payroll_employee_components nxt","class":"S","owner":"PRA","why":"W29 review #1901 R6-M2: a once-off replaced the next day by an apportioned recurring row of its component is still read (by date, no month)"}
   ],
+  "src/modules/accounting/services/payroll/payrollOnceOffGate.ts": [
+   {"line":88,"text":"EXISTS (SELECT 1 FROM payroll_employee_components pec WHERE pec.employee_id = e.id AND pec.is_recurring = FALSE) AS has_once_offs,","class":"S","owner":"FQc","why":"whether an employee on the approved run has any once-off, of any date"},
+   {"line":91,"text":"JOIN payroll_run_headers h ON h.id = l.run_id","class":"S","owner":"FQc","why":"the lines of the run being approved, by run id"}
+  ],
+  "src/modules/accounting/services/payroll/payrollOnceOffPackage.ts": [
+   {"line":16,"text":"FROM payroll_employee_components pec","class":"S","owner":"FQc","why":"a package's standing once-off, by the month of its start date"}
+  ],
+  "src/modules/accounting/services/payroll/payrollOnceOffUnpaid.ts": [
+   {"line":28,"text":"FROM payroll_employee_components pec","class":"S","owner":"FQc","why":"once-offs dated in the run's month and the one before, up to its last day"},
+   {"line":74,"text":"FROM payroll_run_headers h","class":"S","owner":"FQc","why":"the run being approved and its lines, by run id"}
+  ],
+  "src/modules/accounting/services/payroll/payrollOnceOffHold.ts": [
+   {"line":46,"text":"JOIN payroll_run_headers h ON h.id = l.run_id AND h.company_id = ${companyId}::uuid","class":"S","owner":"FQc","why":"every regular run's line of one employee, each with its own dates; no month key"},
+   {"line":76,"text":"FROM payroll_employee_components pec","class":"S","owner":"FQc","why":"the employee's once-off rows, matched by id or by component, amount and date"}
+  ],
+  "src/modules/accounting/services/payroll/payrollOnceOffUnclearCancel.ts": [
+   {"line":37,"text":"SELECT pec.id, pc.name FROM payroll_employee_components pec","class":"S","owner":"FQb1","why":"the once-off rows a writer asks about, by id"},
+   {"line":59,"text":"FROM payroll_employee_components pec","class":"S","owner":"FQb1","why":"the once-off being cancelled, by id"},
+   {"line":72,"text":"UPDATE payroll_employee_components","class":"S","owner":"FQb1","why":"records the cancel on that row"}
+  ],
   "src/modules/accounting/services/payroll/payrollRecurringOverlap.ts": [
    {"line":19,"text":"FROM payroll_employee_components a","class":"S","owner":"PRA","why":"W29 review #1901 round 4: overlapping recurring rows touching the run's own period (periodStart..last), by date"},
    {"line":20,"text":"JOIN payroll_employee_components b ON b.employee_id = a.employee_id AND b.component_id = a.component_id AND b.id <> a.id","class":"S","owner":"PRA","why":"W29 round 4: the other row of the pair, same employee and component"}
@@ -504,7 +525,7 @@
   ],
   "src/modules/accounting/services/payroll/payrollRunUnitsRead.ts": [
    {"line":49,"text":"FROM payroll_employee_components pec","class":"S","owner":"FQc","why":"FQc converted (F2): RI's overtime and km rows are keyed by monthBounds of runPeriodOf, the run's own dates"},
-   {"line":57,"text":"await db`SELECT id FROM payroll_employee_components WHERE id = ANY(${rows.map((r) => String(r.id))}::uuid[]) ORDER BY id FOR UPDATE`;","class":"S","owner":"FQb1","why":"row lock by id"},
+   {"line":57,"text":"await db`SELECT id FROM payroll_employee_components WHERE id = ANY(${shown.map((r) => String(r.id))}::uuid[]) ORDER BY id FOR UPDATE`;","class":"S","owner":"FQb1","why":"row lock by id"},
    {"line":68,"text":"FROM payroll_employee_components pec","class":"S","owner":"FQc","why":"a sum of the tax year's km rows to the month's end, shown only (tax never reads it)"}
   ],
   "src/modules/accounting/services/payroll/payrollSdlMonthGate.ts": [

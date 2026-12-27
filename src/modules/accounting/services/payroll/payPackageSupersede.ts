@@ -12,11 +12,13 @@ import { fmtDate } from '@/lib/fmtDate';
 import { endOfMonthIso } from './leaveAccrualService';
 import { auditComponentChange, type ComponentChangeActor } from './payrollComponentAudit';
 import { EmployeeComponentRefused } from './payrollEmployeeComponentRefused';
-import { paidNote, paidPeriodChanged, paidPeriodsOf, paidRemedy, paidRemedyInline, periodLabel, windowOf, type PaidPeriod } from './payrollComponentPaidMonths';
+import { paidNote, paidPeriodsOf, paidRemedy, paidRemedyInline, periodLabel, windowOf, type PaidPeriod } from './payrollComponentPaidMonths';
 import { legacyFlips, legacyLeaverSuccessorLost, type Sibling } from './payrollComponentLegacySupersede';
+import { refuseUnclearChange } from './payrollOnceOffUnclearCancel';
+import { paidChange, periodRunsHolding } from './payrollOnceOffChange';
+import { RUNS_TO_COME, stillReadAt } from './payrollCancelledOnceOff';
 
 const isoDate = (v: unknown): string => fmtDate(v);
-
 /** The last day of an ISO date's month: the close the package gives its own once-off rows. */
 const endOfMonth = (iso: string): string => endOfMonthIso(Number(iso.slice(0, 4)), Number(iso.slice(5, 7)));
 
@@ -168,7 +170,7 @@ export async function foreignOnceOffsOf(
       SELECT c.id, c.amount, c.effective_from, c.effective_to, c.is_recurring, c.superseded_at, c.supersede_inferred, e.end_date AS employee_end, e.start_date AS employee_start
         FROM payroll_employee_components c
         JOIN payroll_employees e ON e.id = c.employee_id AND e.company_id = ${companyId}::uuid
-       WHERE c.employee_id = ${employeeId}::uuid AND c.component_id = ${componentId}::uuid
+       WHERE c.employee_id = ${employeeId}::uuid AND c.component_id = ${componentId}::uuid AND ${stillReadAt('c', RUNS_TO_COME)}
     `) as DbRow[];
     const rows = componentRows.filter((row) => row.is_recurring === false && row.superseded_at == null);
     const siblings: Sibling[] = componentRows.map((row) => ({ ...windowOf(row), id: String(row.id) }));
@@ -188,18 +190,15 @@ export async function supersedeForPackage(tx: TxSql, input: SupersedeInput): Pro
   const { companyId, packageId, employeeId, componentId, effectiveFrom, paid, actor } = input;
   const cutTo = dayBefore(effectiveFrom);
   await judgeFundAssignment(tx, companyId, componentId); // RF: the apply inserts a row of this component next
-  // Supersede every assignment this apply overlaps, not only the
-  // open-ended ones. A once-off row is inserted already closed, so an
-  // `effective_to IS NULL` predicate would step over the previous apply's
-  // row and leave two overlapping windows — getEmployeeComponents returns
-  // both and the run pays the component twice.
+  // Supersede every assignment this apply overlaps, not only the open-ended ones: a once-off row is inserted already
+  // closed, so `effective_to IS NULL` would step over the previous apply's row and the run would pay the component twice.
   const all = (await tx`
     SELECT c.id, c.amount, c.effective_from, c.effective_to, c.is_recurring, c.superseded_at, c.supersede_inferred, e.end_date AS employee_end, e.start_date AS employee_start,
            c.employer_fund_as_cash, c.percent_of_rfi, c.db_member_category_factor
       FROM payroll_employee_components c
       JOIN payroll_employees e ON e.id = c.employee_id AND e.company_id = ${companyId}::uuid
      WHERE c.employee_id = ${employeeId}::uuid
-       AND c.component_id = ${componentId}::uuid
+       AND c.component_id = ${componentId}::uuid AND ${stillReadAt('c', RUNS_TO_COME)}
      ORDER BY c.id FOR UPDATE OF c
   `) as DbRow[];
   const overlapped = all.filter((row) => row.effective_to == null || isoDate(row.effective_to) >= effectiveFrom);
@@ -231,8 +230,10 @@ export async function supersedeForPackage(tx: TxSql, input: SupersedeInput): Pro
   const toCut = overlapped;
   // Never cut what a paid run read: that run would no longer agree with the rows (security review, 2026-11-02). Checked
   // first: a month already paid is the stronger reason, and its remedy leads.
+  const onceOffIds = toCut.filter((row) => row.is_recurring === false).map((row) => String(row.id));
+  const holding = await periodRunsHolding(companyId, employeeId, onceOffIds, tx);
   for (const row of toCut) {
-    const changed = paidPeriodChanged(paid, windowOf(row), { ...windowOf(row), to: cutTo });
+    const changed = paidChange(paid, windowOf(row), { ...windowOf(row), to: cutTo }, holding.get(String(row.id)));
     if (changed) {
       if (foreignIds.has(String(row.id))) {
         const companyPaid = await paidPeriodsOf(tx, companyId, null);
@@ -266,6 +267,7 @@ export async function supersedeForPackage(tx: TxSql, input: SupersedeInput): Pro
       `Applying this package from ${effectiveFrom} would cancel ${foreign.length === 1 ? 'a once-off' : 'once-offs'} this package did not write `
       + `(entered by hand, posted by a batch, or written by another package) on this component: ${named.join(', ')}. End or move ${foreign.length === 1 ? 'it' : 'them'} first, or apply the package from ${applyFrom ?? 'a later date'}.`);
   }
+  await refuseUnclearChange(tx, companyId, employeeId, toCut.map((row) => String(row.id)));
   const endResult = (await tx`
     UPDATE payroll_employee_components
        SET effective_to = ${cutTo}::date,
@@ -279,12 +281,10 @@ export async function supersedeForPackage(tx: TxSql, input: SupersedeInput): Pro
   }
   await recordRevivedLegacyOnceOffs(tx, all, new Set(toCut.map((row) => String(row.id))), cutTo, companyId, actor);
 
-  // A row starting on or after effectiveFrom is not shortened by the
-  // supersede, it is cancelled outright: the new effective_to lands before
-  // its effective_from, leaving an empty window the reader never selects.
-  // That is the intended outcome and the idiom already used for open-ended
-  // rows, but it is silent — a future-dated assignment disappears from a
-  // period nobody is looking at yet — so name the rows it happened to.
+  // A row starting on or after effectiveFrom is not shortened by the supersede, it is cancelled outright: the new
+  // effective_to lands before its effective_from, leaving an empty window the reader never selects. That is the
+  // intended outcome, but it is silent (a future-dated assignment disappears from a period nobody is looking at
+  // yet), so name the rows it happened to.
   const cancelled = endResult.filter(row => isoDate(row.effective_from) >= effectiveFrom);
   if (cancelled.length > 0) {
     log.warn(

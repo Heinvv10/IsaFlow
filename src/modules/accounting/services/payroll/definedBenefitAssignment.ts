@@ -17,6 +17,7 @@ import { auditComponentChange, type ComponentChangeActor } from './payrollCompon
 import { lockCompanyPayrollForComponentChange } from './payrollComponentPaidMonths';
 import { EmployeeComponentRefused } from './payrollEmployeeComponentRefused';
 import { DEFINED_BENEFIT_CODES } from './definedBenefitFund';
+import { RUNS_TO_COME, stillReadAt } from './payrollCancelledOnceOff';
 
 /** A second live factor row of the same fund kind for the employee: the route answers 409. */
 export class DbFactorConflict extends Error {
@@ -50,7 +51,7 @@ export async function refuseSecondDbFactorRow(
       FROM payroll_employee_components c
       JOIN payroll_components pc ON pc.id = c.component_id AND pc.company_id = ${companyId}::uuid
       JOIN payroll_components me ON me.id = ${a.componentId}::uuid AND me.company_id = ${companyId}::uuid
-     WHERE c.employee_id = ${a.employeeId}::uuid AND c.db_member_category_factor IS NOT NULL
+     WHERE c.employee_id = ${a.employeeId}::uuid AND c.db_member_category_factor IS NOT NULL AND ${stillReadAt('c', RUNS_TO_COME)}
        AND btrim(pc.sars_source_code) = btrim(me.sars_source_code)
      ORDER BY c.id FOR UPDATE OF c
   `) as DbRow[];
@@ -76,7 +77,7 @@ async function refuseSecondTick(
     SELECT pc.name, o.effective_from, o.effective_to
       FROM payroll_employee_components o
       JOIN payroll_components pc ON pc.id = o.component_id AND pc.company_id = ${companyId}::uuid AND btrim(pc.sars_source_code) = ${a.code}
-     WHERE o.employee_id = ${a.employeeId}::uuid AND o.id <> ${a.assignmentId}::uuid AND o.db_fund_member_contribution
+     WHERE o.employee_id = ${a.employeeId}::uuid AND o.id <> ${a.assignmentId}::uuid AND o.db_fund_member_contribution AND ${stillReadAt('o', RUNS_TO_COME)}
        AND (o.effective_to IS NULL OR o.effective_to >= o.effective_from)
        AND o.effective_from <= COALESCE(${a.to}::date, 'infinity'::date) AND COALESCE(o.effective_to, 'infinity'::date) >= ${a.from}::date
      ORDER BY o.id FOR UPDATE OF o
