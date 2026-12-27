@@ -6,8 +6,8 @@
 # stdout is all there is on GitHub: the job uploads nothing. So the report is
 # compact for a passing database and specific for a failing one:
 #   - every database: vitest's totals, its failing files (result-lines.ts, the
-#     reader shard.sh uses), vitest's failure section (capped) and the gate's
-#     own [integration] notes (report_shard_results);
+#     reader shard.sh uses), vitest's failure section (capped, masked) and the
+#     gate's own [integration] notes (report_shard_results);
 #   - a failed shard: named, always; then the bounded tail of each of its
 #     databases' logs that did not pass (a hang, or an error before vitest's
 #     summary, is in no excerpt), and a database with no log or no summary
@@ -27,13 +27,28 @@ report_shard_results() {
       [ -f "$log" ] || continue
       echo ""
       echo "----- [integration] shard $i/$shards, $db -----"
-      grep -E '^ +(Test Files|Tests) ' "$log"
+      print_masked "shard $i/$shards $db: the totals" 100000 masked_lines '^ +(Test Files|Tests) ' "$log"
       bun scripts/ci/integration/result-lines.ts failed "$log" "$work/c$i/$db.started"
-      awk '/⎯ Failed (Tests|Suites) /{on=1} on && n < 300 {print; n++} /^ +Test Files /{on=0}' "$log"
-      grep -E '^\[integration\]' "$log"
+      print_masked "shard $i/$shards $db: the failure excerpt" 100000 masked_excerpt "$log"
+      print_masked "shard $i/$shards $db: the gate's notes" 100000 masked_lines '^\[integration\]' "$log"
     done
   done
   return 0
+}
+
+# masker <script> [args]: a masking script under a time limit (CI_INT_MASK_SECONDS, default 60); past it, a failure.
+masker() {
+  timeout -k 5 "$(bound_from_env CI_INT_MASK_SECONDS 60)" bun "$@"
+}
+
+# masked_lines <pattern> <log>: the log's matching lines, masked. No match is not a failure.
+masked_lines() {
+  { grep -E "$1" "$2" || true; } | masker scripts/ci/integration/mask-log.ts
+}
+
+# masked_excerpt <log>: vitest's failure section (capped at 300 lines), masked.
+masked_excerpt() {
+  awk '/⎯ Failed (Tests|Suites) /{on=1} on && n < 300 {print; n++} /^ +Test Files /{on=0}' "$1" | masker scripts/ci/integration/mask-log.ts
 }
 
 # database_logs <work dir> <shard count>: each database's vitest log, as
@@ -107,11 +122,32 @@ bound_from_env() {
   echo "$default"
 }
 
+# print_masked <what> <columns> <command...>: the output of a command that
+# masks what it reads (mask.ts), each line cut to width, and only when it ends
+# well. When it fails, nothing it wrote on either stream is printed, and that is
+# said: never the raw text. The verdict is the shards' and does not change.
+print_masked() {
+  local what=$1 columns=$2 out
+  shift 2
+  if out=$("$@" 2> /dev/null); then
+    [ -z "$out" ] || printf '%s\n' "$out" | cut_columns "$columns"
+  else
+    echo "[integration] $what NOT PRINTED: the masker failed"
+  fi
+  return 0
+}
+
+# masked_tail <lines> <log>: the log's last lines, masked.
+masked_tail() {
+  tail -n "$1" "$2" | masker scripts/ci/integration/mask-log.ts
+}
+
 # report_integration_failure_logs <work dir> <shard count> <failed shard ids>
 # Every failed shard is named, even one that left nothing behind. For each of
 # its databases: the last CI_INT_FAILURE_LOG_LINES lines (default 400) of its
-# log, each cut to CI_INT_FAILURE_LOG_COLUMNS characters (default 400; a JSON
-# log line can be far longer). A database stays quiet only when its shard
+# log, masked (mask.ts), each cut to CI_INT_FAILURE_LOG_COLUMNS characters
+# (default 400; a JSON log line can be far longer), then the server's
+# error-level lines, masked and capped (error-lines.ts). A database stays quiet only when its shard
 # summary says it passed (exit 0); one with no log, or no summary line, is
 # named as such.
 report_integration_failure_logs() {
@@ -142,10 +178,12 @@ report_integration_failure_logs() {
       esac
       echo "----- [integration] shard $i/$shards, $db (failed; last $lines lines, $columns columns max) -----"
       if [ -s "$log" ]; then
-        tail -n "$lines" "$log" | cut_columns "$columns"
+        print_masked "shard $i/$shards $db: the log tail" "$columns" masked_tail "$lines" "$log"
       else
         echo "(log empty)"
       fi
+      echo "----- [integration] shard $i/$shards, $db: error lines, masked -----"
+      print_masked "shard $i/$shards $db: the error lines" "$columns" masker scripts/ci/integration/error-lines.ts "$log"
     done
   done
   return 0
