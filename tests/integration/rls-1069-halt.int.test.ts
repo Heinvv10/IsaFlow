@@ -65,6 +65,21 @@ describe('1069: the final check on a parent\'s own SELECT policy', () => {
     await expect(c.query(MIGRATION)).rejects.toThrow(refused);
   });
 
+  /** A role whose privileges app_user inherits: its policies apply to app_user too. */
+  const inheritedRole = () => c.query('CREATE ROLE zz_1069_inherited NOLOGIN; GRANT zz_1069_inherited TO app_user');
+
+  it('a permissive USING (true) on a parent, granted to a role app_user inherits, stops the migration', async () => {
+    await inheritedRole();
+    await c.query('CREATE POLICY zz_open ON public.purchase_orders FOR SELECT TO zz_1069_inherited USING (true)');
+    await expect(c.query(MIGRATION)).rejects.toThrow(refused);
+  });
+
+  it('a stray policy on a child table, granted to a role app_user inherits, stops the migration', async () => {
+    await inheritedRole();
+    await stray('customer_invoice_items', 'SELECT', 'zz_1069_inherited');
+    await expect(c.query(MIGRATION)).rejects.toThrow('1069: unexpected policy system_curve_points_read on customer_invoice_items');
+  });
+
   it('a parent with no app_user SELECT policy stops the migration', async () => {
     const r = await c.query(`SELECT policyname FROM pg_policies WHERE schemaname = 'public'
       AND tablename = 'purchase_orders' AND cmd IN ('SELECT', 'ALL') AND roles && ARRAY['app_user', 'public']::name[]`);

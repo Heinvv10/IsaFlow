@@ -277,13 +277,18 @@ describe('1069: applying again and rolling back', () => {
       .map((r) => r.relname as string);
     const before = await secured();
     await c.query("SET LOCAL session_replication_role = 'origin'");
+    // The rollback drops only the indexes 1069 built: one that was there before it has no such comment and stays.
+    const indexes = async () => (await c.query(`SELECT name, to_regclass('public.' || name) IS NOT NULL AS present,
+        obj_description(to_regclass('public.' || name), 'pg_class') IS NOT DISTINCT FROM 'built by migration 1069' AS ours
+      FROM unnest(ARRAY['idx_customer_invoice_items_invoice', 'idx_customer_quote_lines_quote',
+                        'idx_customer_sales_order_items_order']) AS name ORDER BY 1`)).rows;
+    const built = await indexes();
     await c.query(readFileSync(ROLLBACK, 'utf8'));
+    expect((await indexes()).map((i) => [i.name, i.present])).toEqual(built.map((i) => [i.name, i.present && !i.ours]));
     expect(before.filter((t) => !TABLES.includes(t))).toEqual(await secured());
     expect((await c.query('SELECT 1 FROM pg_policies WHERE tablename = ANY($1)', [TABLES])).rowCount).toBe(0);
     expect((await c.query('SELECT * FROM public.app_service_policy_drift()')).rows).toEqual([]);
-    expect((await c.query(`SELECT to_regprocedure('public.loan_system_rate_curve_ids()') AS fn, to_regclass('public.idx_customer_invoice_items_invoice') AS i1,
-      to_regclass('public.idx_customer_quote_lines_quote') AS i2, to_regclass('public.idx_customer_sales_order_items_order') AS i3`)).rows)
-      .toEqual([{ fn: null, i1: null, i2: null, i3: null }]);
+    expect((await c.query("SELECT to_regprocedure('public.loan_system_rate_curve_ids()') AS fn")).rows).toEqual([{ fn: null }]);
     await become(null, null);
     expect(await counts()).toEqual(all(5));
   });

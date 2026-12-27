@@ -231,6 +231,8 @@ SELECT public.app_service_sync_policies();
 -- pg_depend names every table a policy sits on or reads. Each table read must have a permissive app_user SELECT policy,
 -- and none that is plainly USING (true). That does not prove what a condition enforces. system_curve_points_read is allowed only on loan_rate_points,
 -- for SELECT: under that name anywhere else it stops the migration, for a person to judge, rather than being dropped.
+-- A policy applies to app_user when it names PUBLIC, app_user or a role whose privileges app_user inherits ('USAGE', the
+-- test row security itself makes; 'MEMBER' would also count a grant WITH INHERIT FALSE, whose policies do not apply).
 
 DO $$
 DECLARE
@@ -271,7 +273,8 @@ BEGIN
        SELECT count(*) AS n, bool_or(pg_get_expr(p.polqual, p.polrelid) = 'true') AS open
          FROM pg_catalog.pg_policy p
         WHERE p.polrelid = c.oid AND p.polpermissive AND p.polcmd IN ('r', '*')
-          AND p.polroles && ARRAY[0::oid, 'app_user'::regrole::oid]
+          AND EXISTS (SELECT 1 FROM unnest(p.polroles) AS ro(role_oid)
+                       WHERE ro.role_oid = 0::oid OR pg_has_role('app_user', ro.role_oid, 'USAGE'))
      ) s
      WHERE c.oid NOT IN (SELECT polrelid FROM mine) AND (s.n = 0 OR s.open)
     UNION
@@ -281,7 +284,8 @@ BEGIN
                              'tenant_isolation_via_parent_update', 'tenant_isolation_via_parent_delete')
        AND NOT (p.polname = 'system_curve_points_read' AND p.polcmd = 'r'
                 AND p.polrelid = 'public.loan_rate_points'::regclass)
-       AND p.polroles && ARRAY[0::oid, 'app_user'::regrole::oid]
+       AND EXISTS (SELECT 1 FROM unnest(p.polroles) AS ro(role_oid)
+                       WHERE ro.role_oid = 0::oid OR pg_has_role('app_user', ro.role_oid, 'USAGE'))
   ) x;
   IF v IS NOT NULL THEN
     RAISE EXCEPTION '1069: %', v;
