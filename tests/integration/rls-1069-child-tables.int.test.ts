@@ -292,4 +292,21 @@ describe('1069: applying again and rolling back', () => {
     await become(null, null);
     expect(await counts()).toEqual(all(5));
   });
+
+  it('the rollback leaves row security on for a table with a policy that predates 1069', async () => {
+    await c.query("SET LOCAL session_replication_role = 'origin'");
+    await c.query(readFileSync(ROLLBACK, 'utf8'));
+    await c.query(`CREATE ROLE zz_1069_reader NOLOGIN;
+      ALTER TABLE public.customer_invoice_items ENABLE ROW LEVEL SECURITY;
+      CREATE POLICY zz_earlier ON public.customer_invoice_items FOR SELECT TO zz_1069_reader USING (true)`);
+    await c.query(readFileSync(MIGRATION, 'utf8'));
+    await c.query(readFileSync(ROLLBACK, 'utf8'));
+    expect((await c.query('SELECT tablename, policyname FROM pg_policies WHERE tablename = ANY($1)', [TABLES])).rows)
+      .toEqual([{ tablename: 'customer_invoice_items', policyname: 'zz_earlier' }]);
+    const flags = (await c.query(`SELECT relname, relrowsecurity AS on, relforcerowsecurity AS forced FROM pg_class
+      WHERE relnamespace = 'public'::regnamespace AND relname = ANY($1)`, [TABLES])).rows;
+    expect(flags).toHaveLength(28);
+    expect(flags.filter((f) => f.on || f.forced).map((f) => [f.relname, f.on])).toEqual([['customer_invoice_items', true]]);
+    expect((await c.query('SELECT * FROM public.app_service_policy_drift()')).rows).toEqual([]);
+  });
 });
