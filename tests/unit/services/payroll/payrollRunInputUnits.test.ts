@@ -121,6 +121,10 @@ describe('OVERTIME_ABOVE_BCEA_THRESHOLD (BCEA s6(3)): a warning, never a refusal
     expect(line.validationResults.map((v) => v.code)).not.toContain('OVERTIME_ABOVE_BCEA_THRESHOLD');
   });
 
+  it.each(['3810', '3860', '3817', '3867', '3825', '3875', '3828', '3878'])('the employer contribution %s is not earnings: R21 000 with R3 000 of it does not warn', (code) => {
+    expect(overtimeThresholdWarnings([comp('b', '3601', 21000), comp('er', code, 3000), ot], '2026-11-28', 12)).toEqual([]);
+  });
+
   it('a 3605 bonus is not annualised; a weekly employee is annualised over 52 weeks (review #1580 L2)', () => {
     expect(overtimeThresholdWarnings([comp('b', '3601', 15000), comp('bonus', '3605', 15000), ot], '2026-12-28', 12)).toEqual([]);
     expect(overtimeThresholdWarnings([comp('b', '3601', 5200), ot], '2026-11-28', 52).map((w) => w.code)).toEqual(['OVERTIME_ABOVE_BCEA_THRESHOLD']);

@@ -1,0 +1,122 @@
+/**
+ * Overtime of a salaried employee is priced on the basic of the days worked (migration 1086): one rate while the basic is the
+ * same on every day they were employed, the hours of each part where it starts, ends or changes.
+ */
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+
+const { sqlMock, componentsMock } = vi.hoisted(() => ({ sqlMock: vi.fn(), componentsMock: vi.fn() }));
+vi.mock('@/lib/neon', () => ({ sql: sqlMock, withTransaction: vi.fn() }));
+vi.mock('@/modules/accounting/services/payroll/payrollComponentService', () => ({ getEmployeeComponents: componentsMock }));
+
+import { priceOvertime } from '@/modules/accounting/services/payroll/payrollRunOvertimePrice';
+import { overtimeBasisOf, splitFits } from '@/modules/accounting/services/payroll/payrollOvertimeBasis';
+import type { PayrollEmployee } from '@/modules/accounting/services/payroll/payrollTypes';
+
+interface Row { id: string; name: string; from: string; to: string | null; amount: number; code?: string }
+
+/** The employee's recurring 3601 rows, served to both reads: the period's rows, and the rows in force on one day. */
+function salary(rows: Row[]) {
+  sqlMock.mockImplementation(async () => rows.map((r) => ({
+    id: r.id, name: r.name, sarsSourceCode: r.code ?? '3601', componentType: 'earning', effectiveFrom: r.from, effectiveTo: r.to,
+  })));
+  componentsMock.mockImplementation(async (_e: string, _c: string, day: string) => rows
+    .filter((r) => r.from <= day && (r.to === null || r.to >= day))
+    .map((r) => ({ amount: r.amount, isRecurring: true, component: { id: r.id, name: r.name } })));
+}
+const person = (over: Partial<PayrollEmployee> = {}) => ({
+  id: 'e1', firstName: 'Thandi', lastName: 'Mokoena', employeeNumber: 'E1', payBasis: 'monthly', payFrequency: 'monthly',
+  hoursPerWeek: 45, startDate: '2020-01-01', endDate: null, ...over,
+}) as unknown as PayrollEmployee;
+const december = { year: 2026, month: 12 };
+const basic = (from: string, to: string | null, amount = 20000): Row => ({ id: 'basic', name: 'Basic Salary', from, to, amount });
+const allowance: Row = { id: 'allow', name: 'Shift Allowance', from: '2020-01-01', to: null, amount: 1950 };
+const price = (quantity: number, split?: Parameters<typeof priceOvertime>[3]['split']) =>
+  priceOvertime('c1', person(), december, { quantity, multiplier: 1.5, split });
+
+beforeEach(() => { sqlMock.mockReset(); componentsMock.mockReset(); });
+
+describe('overtime priced on the basic of the days worked', () => {
+  it('a month with one unchanged basic takes a total, to the cent, with no split', async () => {
+    salary([basic('2020-01-01', null), allowance]);
+    // 20 000 / (45 x 52 / 12) = 102.5641 -> R102.56; 10 h x 1.5 = R1 538.40
+    await expect(price(10)).resolves.toEqual({ cents: 153840, split: null });
+  });
+
+  it('a basic that ends mid-month beside a longer allowance asks for the hours of each part, and never prices on the allowance', async () => {
+    salary([basic('2020-01-01', '2026-12-15'), allowance]);
+    await expect(price(10)).rejects.toThrow(/starts, ends or changes in this pay period.*01.*15/);
+    const basis = await overtimeBasisOf('c1', person(), december);
+    expect(basis).toEqual({ split: true, stretches: [
+      { from: '2026-12-01', to: '2026-12-15', basic: 20000, hourlyRate: 102.56 },
+      { from: '2026-12-16', to: '2026-12-31', basic: null, hourlyRate: null },
+    ] });
+    await expect(price(10, [{ from: '2026-12-01', to: '2026-12-15', basic: 20000, hours: 10 }]))
+      .resolves.toMatchObject({ cents: 153840 });
+  });
+
+  it('a basic that starts mid-month prices the days it was in force', async () => {
+    salary([basic('2026-12-16', null), allowance]);
+    await expect(price(4, [{ from: '2026-12-16', to: '2026-12-31', basic: 20000, hours: 4 }])).resolves.toMatchObject({ cents: 61536 });
+  });
+
+  it('a raise with overtime on both sides prices each side at its own rate', async () => {
+    salary([basic('2020-01-01', '2026-12-14'), basic('2026-12-15', null, 25000)]);
+    const split = [
+      { from: '2026-12-01', to: '2026-12-14', basic: 20000, hours: 6 },
+      { from: '2026-12-15', to: '2026-12-31', basic: 25000, hours: 4 },
+    ];
+    // 6 x 102.56 x 1.5 = 923.04; 4 x 128.21 x 1.5 = 769.26
+    await expect(price(10, split)).resolves.toEqual({ cents: 92304 + 76926, split });
+  });
+
+  it('refuses a split once the salary has changed, and a total that is not the sum of its parts', async () => {
+    salary([basic('2020-01-01', '2026-12-14'), basic('2026-12-15', null, 26000)]);
+    const old = [
+      { from: '2026-12-01', to: '2026-12-14', basic: 20000, hours: 6 },
+      { from: '2026-12-15', to: '2026-12-31', basic: 25000, hours: 4 },
+    ];
+    await expect(price(10, old)).rejects.toThrow(/salary changed/i);
+    await expect(price(9, old.map((s) => (s.basic === 25000 ? { ...s, basic: 26000 } : s)))).rejects.toThrow(/together they are the total/);
+    expect(splitFits(await overtimeBasisOf('c1', person(), december), old)).toBe(false);
+  });
+
+  it('refuses a split sent for a month that has one basic', async () => {
+    salary([basic('2020-01-01', null)]);
+    await expect(price(1, [{ from: '2026-12-01', to: '2026-12-31', basic: 20000, hours: 1 }])).rejects.toThrow(/salary changed/i);
+  });
+
+  it('days they were not employed cut nothing: a joiner whose basic starts with them is not asked', async () => {
+    salary([basic('2026-12-10', null)]);
+    await expect(overtimeBasisOf('c1', person({ startDate: '2026-12-10' }), december)).resolves.toEqual({ split: false, rate: 102.56, problem: null, blocks: false });
+  });
+
+  it('a joiner whose basic starts later than the employment does is asked for a split', async () => {
+    salary([basic('2026-12-10', null)]);
+    const joiner = person({ startDate: '2026-12-05' });
+    await expect(overtimeBasisOf('c1', joiner, december)).resolves.toMatchObject({ split: true, stretches: [
+      { from: '2026-12-05', to: '2026-12-09', basic: null }, { from: '2026-12-10', to: '2026-12-31', basic: 20000 },
+    ] });
+    await expect(priceOvertime('c1', joiner, december, { quantity: 1, multiplier: 1.5 })).rejects.toThrow(/starts, ends or changes/);
+  });
+
+  it.each(['Salary', 'Monthly pay'])('the only salary earning, named "%s", is priced as before', async (name) => {
+    salary([{ id: 'only', name, from: '2020-01-01', to: null, amount: 20000 }]);
+    await expect(price(10)).resolves.toEqual({ cents: 153840, split: null });
+  });
+
+  it('two rows of one amount back to back are one basic', async () => {
+    salary([basic('2020-01-01', '2026-12-14'), basic('2026-12-15', null)]);
+    await expect(overtimeBasisOf('c1', person(), december)).resolves.toEqual({ split: false, rate: 102.56, problem: null, blocks: false });
+  });
+
+  it('no basic on any day worked is refused with the reason, not priced on the allowance', async () => {
+    salary([basic('2026-12-20', null), allowance]);
+    await expect(priceOvertime('c1', person({ endDate: '2026-12-15' }), december, { quantity: 1, multiplier: 1.5 }))
+      .rejects.toThrow(/Overtime for Thandi Mokoena cannot be priced: Basic Salary is not in force on/);
+  });
+
+  it('staff paid by the hour are priced on their own rate, without reading a salary', async () => {
+    await expect(overtimeBasisOf('c1', person({ payBasis: 'hourly', hourlyRate: 80 }), december)).resolves.toEqual({ split: false, rate: 80, problem: null, blocks: false });
+    expect(sqlMock).not.toHaveBeenCalled();
+  });
+});

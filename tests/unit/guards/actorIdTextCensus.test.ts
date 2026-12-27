@@ -62,6 +62,8 @@ const NON_ACTOR_UUID_BINDS: ReadonlySet<string> = new Set([
   'basis.version.id', 'version.id',
   // entity-change log cursors
   'opts.before ?? null', 'opts.changeId ?? null', 'opts.entityId ?? null', 'window.excludeId ?? null',
+  // the public holiday check: component rows a run's lines read
+  'readRowIds',
 ]);
 /** Non-actor uuid binds allowed in ONE file only (review L-b of 87708dc593): a generic name stays an actor suspect elsewhere. */
 const NON_ACTOR_UUID_BINDS_IN_FILE: Readonly<Record<string, ReadonlySet<string>>> = {
