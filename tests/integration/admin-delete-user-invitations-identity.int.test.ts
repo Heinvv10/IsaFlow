@@ -25,6 +25,9 @@ import {
 } from './admin-delete-user-invitations.helpers';
 import { Pool } from 'pg';
 import { adminCreateUser } from '@/lib/auth/gotrue';
+import { allowCapitalUserIds } from './caseTwinIndex.helpers';
+
+allowCapitalUserIds();
 
 const [A, B, C, D] = companies;
 beforeAll(setup, 60000);

@@ -187,6 +187,7 @@ const CLASSIFICATION: Readonly<Record<string, string>> = {
   'src/modules/accounting/services/core/costCentreUsageGuard.ts': 'exempt: FK/usage guard before delete/merge — must see every feed_state',
   'src/modules/accounting/services/core/unsupportedTransactionsQuery.ts': 'filtered',
   'src/modules/accounting/services/bank/settledDocumentSql.ts': 'exempt: settled-document evidence of a line reached through matched_journal_line_id / provisional_je_id (columns only a posted row carries) in a settling status; a per-line evidence fragment, not a total or the review queue',
+  'src/modules/accounting/services/bank/bankLineInvoiceService.ts': 'exempt: one named bank line\'s paid invoices (id + company), through the settledDocumentSql chain (a matched / provisional leg only a posted row carries, settling status); not a total',
   'src/modules/accounting/services/bank/settledDocumentService.ts': 'exempt: one named bank line\'s settled-document evidence (id + company) and the captured-file gate, through the settledDocumentSql chain; not a total',
   'src/modules/accounting/services/core/bankAttachmentSummaryService.ts': 'exempt: MCP list_documents summary — counts the same documents-on-bank-lines set as bankAttachmentQuery (it reads bank_transactions only for the line\'s transaction_date), not a total or the review queue',
   'src/modules/accounting/services/core/bankAttachmentQuery.ts': 'exempt: MCP list_documents — documents on bank lines by date (an evidence listing moved unchanged out of documentQueryService), not a total or the review queue',

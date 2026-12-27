@@ -44,7 +44,9 @@ const INVOICE = (status: string, extra: object = {}) => ({
 describe('supplier-invoices/[invoiceId]', () => {
   const script = (inv: () => Response, write: () => Response) => vi.mocked(apiFetch).mockImplementation(async (_u, init) =>
     isWrite(init) ? write() : inv());
-  const detailLoads = () => vi.mocked(apiFetch).mock.calls.filter(([, i]) => !isWrite(i)).length;
+  // The invoice's own URL only: the page's other GETs arrive when they arrive, not because of the action.
+  const detailLoads = () => vi.mocked(apiFetch).mock.calls
+    .filter(([u, i]) => !isWrite(i) && u === '/api/accounting/supplier-invoices-detail?id=inv-1').length;
 
   it('a refused load shows the server message and no stale invoice', async () => {
     vi.mocked(apiFetch).mockImplementation(async () => envelope());

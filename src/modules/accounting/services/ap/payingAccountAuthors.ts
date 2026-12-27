@@ -77,20 +77,20 @@ export async function recordPayingAccountEdit(companyId: string, accountId: stri
   const repointed = digits(locked.before.bank_account_number) !== digits(after.bank_account_number);
   await sql`
     UPDATE gl_accounts
-    SET bank_details_setters = approval_add_author(CASE WHEN ${repointed} THEN NULL ELSE bank_details_setters END, ${userId}::UUID)
+    SET bank_details_setters = approval_add_author(CASE WHEN ${repointed} THEN NULL ELSE bank_details_setters END, ${userId})
     WHERE id = ${accountId}::UUID AND company_id = ${companyId}::UUID
   `;
   if (locked.batchIds.length > 0) {
     await sql`
       UPDATE supplier_payment_batches
-      SET content_authors = approval_add_author(content_authors, ${userId}::UUID), content_edited_at = NOW()
+      SET content_authors = approval_add_author(content_authors, ${userId}), content_edited_at = NOW()
       WHERE company_id = ${companyId}::UUID AND id = ANY(${locked.batchIds}::UUID[])
     `;
   }
   if (locked.paymentIds.length > 0) {
     await sql`
       UPDATE supplier_payments
-      SET content_authors = approval_add_author(content_authors, ${userId}::UUID), content_edited_at = NOW()
+      SET content_authors = approval_add_author(content_authors, ${userId}), content_edited_at = NOW()
       WHERE company_id = ${companyId}::UUID AND id = ANY(${locked.paymentIds}::UUID[])
     `;
   }

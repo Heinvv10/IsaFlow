@@ -22,6 +22,7 @@ import { sql } from '@/lib/neon';
 import type { DbRow } from '@/lib/neon';
 import { EMP201_DECLARABLE_STATUSES } from '@/lib/constants/payrollRunStatuses';
 import { logAuditOrThrow } from '@/modules/accounting/services/core/auditTrailService';
+import { ID_MAY_NOT_DECIDE, idMayDecide } from '@/modules/accounting/services/gl/approvalRank';
 import { anotherApproverBlocks, TaxDirectiveSelfApprovalError } from './taxDirectiveApprover';
 import { directiveCeiling, directiveEndsOn, TaxDirectiveWindowError } from './taxDirectiveOverlap';
 import { declarableRunInWindow } from './payrollRunRegularDirective';
@@ -127,6 +128,7 @@ async function approvedEndsOn(
 export async function judgeLeaverExitUndo(
   companyId: string, directive: { id: string; employeeId: string; effectiveDate: string; expiryDate: string | null }, requested: string, actorId: string,
 ): Promise<LeaverExitUndo> {
+  if (!idMayDecide(actorId)) throw new TaxDirectiveSelfApprovalError(ID_MAY_NOT_DECIDE);
   const exit = await exitInEffect(companyId, directive.id, directive.expiryDate);
   if (!exit) {
     throw new TaxDirectiveWindowError('An expiry date can only shorten the directive (SARS issues a new directive for a longer period). '

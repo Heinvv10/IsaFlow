@@ -1,7 +1,7 @@
 /**
- * Wave 7 AAb part 1 (W20, no migration): the author-array writes that could not survive AAb's migration 1064 (uuid[]
+ * Wave 7 AAb part 1 (W20, no migration): the author-array writes that could not survive AAb's migration 1065 (uuid[]
  * author arrays to text[]) are rewritten so the SAME SQL runs on both schemas. This is the code the old colour runs while
- * 1064 is applied, and the code a rollback returns to, so it must work on text[] before 1064 may be queued.
+ * 1065 is applied, and the code a rollback returns to, so it must work on text[] before 1065 may be queued.
  *
  * The three shapes that failed on text[] (proved on a throwaway PG16, see the PR body):
  *  - `CASE WHEN repointed THEN ARRAY[$1::UUID] ELSE approval_add_author(setters, $1::UUID) END`: CASE cannot unify
@@ -10,7 +10,7 @@
  *    operator. Now one approval_add_author per author, in sorted order.
  *  - `unnest(t.content_authors || ARRAY[…::UUID])`: text[] || uuid[] has no operator. Now read as text.
  *
- * Each test runs on today's schema and on 1064's shape (the arrays text[] and approval_add_author's text overloads),
+ * Each test runs on today's schema and on 1065's shape (the arrays text[] and approval_add_author's text overloads),
  * built inside the test's rolled-back transaction.
  */
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -38,30 +38,33 @@ async function rolledBack(user: string, fn: (c: PoolClient) => Promise<void>): P
   }
 }
 
-/** Migration 1064's shape for these writes: every uuid[] author array text[], and approval_add_author's text overloads. */
-async function as1064(c: PoolClient): Promise<void> {
+/** Migration 1065's shape for these writes: every uuid[] author array text[], and approval_add_author's text overloads. */
+async function as1065(c: PoolClient): Promise<void> {
   const cols = (await c.query(`SELECT table_name, column_name FROM information_schema.columns
     WHERE table_schema = 'public' AND column_name IN ('content_authors', 'bank_details_setters') AND udt_name = '_uuid'`)).rows as
     { table_name: string; column_name: string }[];
-  expect(cols.length).toBeGreaterThanOrEqual(15);
+  // After 1065 itself (AAb part 2) nothing is left to alter: the arrays are already text[].
   for (const { table_name: t, column_name: col } of cols) {
     await c.query(`ALTER TABLE ${t} ALTER COLUMN ${col} DROP DEFAULT, ALTER COLUMN ${col} TYPE text[] USING ${col}::text[],
       ALTER COLUMN ${col} SET DEFAULT '{}'::text[]`);
   }
-  await c.query(`CREATE FUNCTION public.approval_add_author(p_authors text[], p_user text) RETURNS text[] LANGUAGE sql IMMUTABLE
+  const left = await c.query(`SELECT 1 FROM information_schema.columns WHERE table_schema = 'public'
+    AND column_name IN ('content_authors', 'bank_details_setters') AND udt_name <> '_text'`);
+  expect(left.rows).toEqual([]);
+  await c.query(`CREATE OR REPLACE FUNCTION public.approval_add_author(p_authors text[], p_user text) RETURNS text[] LANGUAGE sql IMMUTABLE
     AS $$ SELECT CASE WHEN p_user IS NULL OR p_user = ANY (COALESCE(p_authors, '{}')) THEN COALESCE(p_authors, '{}')
                       ELSE pg_catalog.array_append(COALESCE(p_authors, '{}'), p_user) END $$`);
-  await c.query(`CREATE FUNCTION public.approval_add_author(p_authors text[], p_user uuid) RETURNS text[] LANGUAGE sql IMMUTABLE
+  await c.query(`CREATE OR REPLACE FUNCTION public.approval_add_author(p_authors text[], p_user uuid) RETURNS text[] LANGUAGE sql IMMUTABLE
     AS $$ SELECT public.approval_add_author(p_authors, p_user::text) $$`);
 }
 
 const ids = () => [crypto.randomUUID(), crypto.randomUUID(), crypto.randomUUID()].sort();
 
-describe.each(['uuid[]', 'text[] (1064)'] as const)('author arrays written by the old colour (%s)', (schema) => {
+describe.each(['uuid[]', 'text[] (1065)'] as const)('author arrays written by the old colour (%s; uuid[] is the schema as found)', (schema) => {
   it('a supplier bank-details setter: appended joins, re-pointed replaces', async () => {
     const [a, b] = ids();
     await rolledBack(a!, async (c) => {
-      if (schema !== 'uuid[]') await as1064(c);
+      if (schema !== 'uuid[]') await as1065(c);
       const supplier = crypto.randomUUID();
       await c.query("INSERT INTO suppliers (id, company_id, name) VALUES ($1, $2, 'AAb pre supplier')", [supplier, r.company]);
       const setters = async () => ((await sql`SELECT bank_details_setters::text[] AS s FROM suppliers
@@ -79,7 +82,7 @@ describe.each(['uuid[]', 'text[] (1064)'] as const)('author arrays written by th
   it("a generated journal gains its template's authors once each, in order, after its own", async () => {
     const [own, x, y] = ids();
     await rolledBack(own!, async (c) => {
-      if (schema !== 'uuid[]') await as1064(c);
+      if (schema !== 'uuid[]') await as1065(c);
       const je = (await c.query(`INSERT INTO gl_journal_entries (company_id, entry_number, entry_date, description, status, created_by, content_authors)
         VALUES ($1, $2, '2026-06-15', 'AAb pre', 'draft', $3, ARRAY[$3::uuid]) RETURNING id`, [r.company, `AABPRE-${Date.now()}`, own])).rows[0].id as string;
       await settleUnattendedJournal(r.company, je, own!, { enforced: false, held: false } as never, [y!, x!, y!, own!]);
@@ -88,10 +91,10 @@ describe.each(['uuid[]', 'text[] (1064)'] as const)('author arrays written by th
     });
   });
 
-  it("a template's authors read as text: the creator and every stamped editor, lower case, uuid-shaped only", async () => {
+  it("a template's authors read as text: the creator and every stamped editor, lower case (a non-UUID one too since 1065)", async () => {
     const [creator, editor] = ids();
     await rolledBack(creator!, async (c) => {
-      if (schema !== 'uuid[]') await as1064(c);
+      if (schema !== 'uuid[]') await as1065(c);
       await c.query("INSERT INTO users(id,email,role,is_active) VALUES($1,$2,'admin',true)", [creator, `${creator}@example.invalid`]);
       const journal = await createRecurringJournal(r.company, {
         templateName: 'AAb pre', frequency: 'monthly', nextRunDate: '2027-01-01',
@@ -101,9 +104,9 @@ describe.each(['uuid[]', 'text[] (1064)'] as const)('author arrays written by th
         [editor!.toUpperCase(), journal.id]);
       expect((await templateAuthors(r.company, { kind: 'recurring_journal', id: journal.id })).sort()).toEqual([creator, editor].sort());
       if (schema !== 'uuid[]') {
-        // On text[] a non-uuid entry can exist (AAb part 2 writes them); the old colour skips it rather than failing 22P02.
-        await c.query("UPDATE recurring_journals SET content_authors = content_authors || ARRAY['import-bot'] WHERE id = $1", [journal.id]);
-        expect((await templateAuthors(r.company, { kind: 'recurring_journal', id: journal.id })).sort()).toEqual([creator, editor].sort());
+        // On text[] a non-UUID author is an author (AAb part 2); part 1 skipped it rather than failing 22P02.
+        await c.query("UPDATE recurring_journals SET content_authors = content_authors || ARRAY['Import-Bot'] WHERE id = $1", [journal.id]);
+        expect((await templateAuthors(r.company, { kind: 'recurring_journal', id: journal.id })).sort()).toEqual([creator, editor, 'import-bot'].sort());
       }
     });
   });

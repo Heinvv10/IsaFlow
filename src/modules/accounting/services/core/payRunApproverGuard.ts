@@ -57,7 +57,7 @@ import type { PoolClient } from 'pg';
 import { sql } from '@/lib/neon';
 import { migrationAdminTx } from '@/lib/auth/migrationAdminPool';
 import { memberMay } from '@/lib/auth/permissionService';
-import { actorRank, requiredRank } from '../gl/approvalRank';
+import { actorRank, idMayDecide, requiredRank } from '../gl/approvalRank';
 
 /** The member write would leave a pending pay-run approval with no approver but its requester. Routes answer 409. */
 export class PayRunApproverProtectedError extends Error {
@@ -134,7 +134,7 @@ async function strandedRequestIds(client: PoolClient, companyId: string, userId:
     const authors = new Set(request.authors.map((a) => a.toLowerCase()));
     const eligible = (m: Member): boolean => {
       const id = m.user_id.toLowerCase();
-      return m.in_good_standing && id !== requester && !authors.has(id) && actorRank(m.role) >= demand
+      return idMayDecide(id) && m.in_good_standing && id !== requester && !authors.has(id) && actorRank(m.role) >= demand
         && memberMay(m, 'approve', 'payroll'); // the decide path asks Payroll Approve too: a role alone does not decide a pay run
     };
     if (!targetRows.some(eligible) || targetAfter.some(eligible)) continue;

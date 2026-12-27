@@ -205,8 +205,7 @@ export async function confirmReceiptMatch(
     ORDER BY created_at DESC LIMIT 1
   `) as DbRow[];
   if (paymentRows.length === 0) {
-    // allocateTransaction skips the customer_payments INSERT when it cannot
-    // resolve a uuid-shaped user. Without that row there is nothing to allocate
+    // Without the receipt row there is nothing to allocate
     // against and the receipt would post to the control account and vanish —
     // exactly the state this workstream exists to remove. Throw so the
     // savepoint unwinds the journal too.

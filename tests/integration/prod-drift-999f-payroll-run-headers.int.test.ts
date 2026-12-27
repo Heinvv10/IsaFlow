@@ -81,6 +81,13 @@ beforeAll(async () => {
       WHEN ${col} ~* '${UUID_RE}' THEN ${col}::uuid ELSE '00000000-0000-0000-0000-000000000000'::uuid END)`);
   }
   expect(await columnsOf('payroll_run_headers', ['posted_journal_entry_id', 'cancelled_by'])).toEqual({});
+  // Prod had not run 1065 (wave 7 AAb) either: the author helpers 999w replaces returned uuid[] there. Only their
+  // signatures matter to 999w (it re-creates approval_document_authors over _pre_payroll_951), so a uuid[] stand-in
+  // takes their place; the transaction is rolled back.
+  await client.query('DROP FUNCTION public.approval_document_authors(uuid,text,uuid)');
+  await client.query('DROP FUNCTION public.approval_document_authors_pre_payroll_951(uuid,text,uuid)');
+  await client.query(`CREATE FUNCTION public.approval_document_authors_pre_payroll_951(p_company_id uuid, p_document_type text,
+    p_document_id uuid) RETURNS uuid[] LANGUAGE sql STABLE AS $$ SELECT NULL::uuid[] $$`);
 
   const company = (await client.query("INSERT INTO companies (name) VALUES ('999f prod-drift Co') RETURNING id")).rows[0].id;
   journal = (await client.query(

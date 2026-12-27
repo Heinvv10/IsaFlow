@@ -6,6 +6,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { expect, request as pwRequest, type Browser, type BrowserContext, type Page, type Request, type Response, type Route } from '@playwright/test';
 import { GOLDEN_STATE_FILE } from '../_global-setup';
 import { readGoldenSlot } from './goldenSlot';
+import { fetchRoute } from './connectionEvidence';
 
 export const ADMIN_HOST = 'admin.isaflow.co.za';
 export const BASE_URL = process.env.BASE_URL || 'http://localhost:3200';
@@ -138,7 +139,7 @@ export const adminApiCallCount = (): number => adminApiCalls;
 async function serveDocument(route: Route, direct: string): Promise<void> {
   const req = route.request();
   const url = new URL(req.url());
-  const res = await route.fetch({
+  const res = await fetchRoute(route, {
     url: `${direct}${url.pathname}${url.search}`,
     headers: { ...(await req.allHeaders()), host: url.host },
     maxRedirects: 0,

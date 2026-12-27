@@ -24,7 +24,6 @@
  * sweep runs each line in its own savepoint: a refund refusal unwinds THAT line
  * and is counted as a skip (`autoPostSkippedRefundCeiling`), the rest stands.
  */
-import { resolveUserUuid } from '../gl/journalEntryCrudService';
 import { insertCustomerBankReceipt } from '../ar/customerBankReceipt';
 import { autoApplyCustomerReceipt } from '../ar/customerAutoAllocate';
 import { recordCustomerRefund } from '../ar/customerRefundDocument';
@@ -63,7 +62,7 @@ export async function recordRuleCustomerDocument(args: RuleCustomerDocumentArgs)
   }
   const paymentId = await insertCustomerBankReceipt(sql, {
     companyId, customerId, paymentDate, amount, bankReference: args.bankReference, bankAccountId, description,
-    journalEntryId, createdBy: await resolveUserUuid(userId),
+    journalEntryId, createdBy: userId,
   });
   if (!paymentId) throw new Error(`Rule receipt for bank line ${bankTxId} was not recorded`);
   await autoApplyCustomerReceipt({

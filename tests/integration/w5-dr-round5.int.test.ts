@@ -11,7 +11,9 @@ import { Pool } from 'pg';
 import { assertDisposable } from './mfa-impersonation-postgres.helpers';
 import employeeRoute from '../../pages/api/payroll/employees/[id]';
 import calculateRoute from '../../pages/api/payroll/runs/[id]/calculate';
-import type { Route } from './w3-01-payroll.helpers';
+import { ID_MAY_NOT_DECIDE } from '@/modules/accounting/services/gl/approvalRank';
+import { routeCaller, type Route } from './w3-01-payroll.helpers';
+import { sign } from './r035-approval.helpers';
 import {
   approveRun, calculateRun, cleanSeveranceFixtures, createRunFor, reopenRun, runLine, type SeveranceFixture,
 } from './p3-severance.helpers';
@@ -20,10 +22,12 @@ import { drFixture, patchDirective, PCT, postDirective } from './w5-dr.helpers';
 assertDisposable();
 const pool = new Pool({ connectionString: process.env.DATABASE_URL, max: 3 });
 const made: SeveranceFixture[] = [];
+const BOT = `w5dr-import-bot-${Date.now()}`; // an id that is not UUID-shaped approves nothing (idMayDecide)
 afterAll(async () => {
   try {
     await pool.query("DELETE FROM audit_log WHERE company_id = ANY($1) AND entity_type = 'tax_directive'", [made.map(f => f.company)]);
     await cleanSeveranceFixtures(pool, made);
+    await pool.query('DELETE FROM users WHERE id = $1', [BOT]);
   } finally { await pool.end(); }
 });
 
@@ -122,6 +126,23 @@ describe('the narrow undo of a leaver exit', () => {
     const { f, d } = await exitTaken('DR r5 four eyes');
     await refused(f, d, '2027-02-28', 403, f.admin);
   });
+
+  it.each(["another person's exit", 'their own exit, as the only other approver'])(
+    'a user whose id is not UUID-shaped restores neither: %s: 403, nothing written; a UUID-shaped approver still does', async (whose) => {
+      const { f, d } = await exitTaken(`DR r5 id shape ${whose.length}`);
+      await pool.query("INSERT INTO users(id,email,role,is_active) VALUES($1,$2,'admin',true) ON CONFLICT DO NOTHING", [BOT, `${BOT}@example.invalid`]);
+      await pool.query("INSERT INTO company_users(company_id,user_id,role) VALUES($1,$2,'owner')", [f.company, BOT]);
+      if (whose.startsWith('their own')) {
+        await pool.query("UPDATE audit_log SET user_id = $2, changes = jsonb_set(changes, '{metadata,approversAtExit}', '\"\"') WHERE entity_id = $1 AND changes->'metadata'->>'leaverExit' = 'true'", [d, BOT]);
+        await pool.query("UPDATE company_users SET role = 'viewer' WHERE company_id = $1 AND user_id <> $2", [f.company, BOT]);
+      }
+      const asBot = { ...f, call: routeCaller({ [BOT]: await sign(BOT) }, { user: BOT, company: f.company }) };
+      const r = await refused(asBot, d, '2027-02-28', 403, BOT);
+      expect(r.body.error?.message).toBe(ID_MAY_NOT_DECIDE);
+      await pool.query("UPDATE company_users SET role = 'owner' WHERE company_id = $1 AND user_id = $2", [f.company, f.approver]);
+      expect((await patchDirective(f, d, { expiry_date: '2027-02-28' }, f.approver)).statusCode).toBe(200);
+      expect(await undoRows(d)).toHaveLength(1);
+    });
 
   it('the exit in effect follows the expiry, and an undone exit is spent (forged states no route reaches): 400 each', async () => {
     // The expiry is no longer the exit's.

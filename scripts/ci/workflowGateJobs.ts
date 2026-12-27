@@ -94,7 +94,7 @@ type HostedStep = { uses: string; with: Record<string, unknown> } | { run: strin
 /**
  * The hosted-only steps before install, in order, exactly; setup-bun pinned to a commit (third-party). Then the
  * group's apt steps: what velo has and the group spawns (static: gs, qpdf; velo: PostgreSQL 16 + pgvector, LibreOffice, poppler, qpdf). Each install
- * is bounded with retries (apt: update 90 s + install 240 s per attempt, 3 attempts; playwright 15 min, one retry): a slow-but-alive mirror
+ * is bounded with retries (apt: update 90 s + install 240 s per attempt, 3 attempts; playwright 15 min, one retry after a bounded wait for the apt/dpkg locks): a slow-but-alive mirror
  * stalled Browser & integration 37-46 min three times on 6 Nov, and a 600 s x 2 bound still failed 7+ jobs on 18 Nov, which the Acquire
  * timeouts (dead connections only) do not catch. The apt steps: the week (cache rotation), actions/cache of the downloaded .debs
  * (a hit skips the mirror; apt verifies every .deb against the signed index, so a poisoned cache cannot install anything), the required install,
@@ -166,8 +166,23 @@ function hostedApt(group: string): HostedStep[] {
   return steps;
 }
 const HOSTED_APT: Record<string, HostedStep[]> = { static: hostedApt('static'), velo: hostedApt('velo') };
-/** Hosted-only, between install and the gate: Chromium at the locked playwright's revision. */
-const HOSTED_AFTER_INSTALL: HostedStep[] = [{ run: 'for i in 1 2; do timeout 900 bunx playwright install --with-deps chromium && break; [ "$i" = 2 ] && exit 1; echo \'::warning::playwright install stalled or failed; retrying once\'; sudo dpkg --configure -a; done' }];
+/**
+ * Hosted-only, between install and the gate: Chromium at the locked playwright's revision. A stalled first try leaves its root apt-get
+ * running (timeout cannot end it), so the retry waits, at most 30 x 10 s, until the apt lists lock is free and dpkg repairs cleanly.
+ */
+const PLAYWRIGHT_INSTALL = [
+  'for i in 1 2; do',
+  '  timeout 900 bunx playwright install --with-deps chromium && break',
+  '  [ "$i" = 2 ] && exit 1',
+  "  echo '::warning::playwright install stalled or failed; waiting for the apt/dpkg locks, then retrying once'",
+  '  for w in $(seq 30); do',
+  '    ! sudo fuser -s /var/lib/apt/lists/lock && sudo dpkg --configure -a && break',
+  "    [ \"$w\" = 30 ] && { echo '::error::apt/dpkg still locked, or dpkg --configure -a still failing, after 5 minutes; not retrying playwright install'; exit 1; }",
+  '    sleep 10',
+  '  done',
+  'done',
+].join('\n');
+const HOSTED_AFTER_INSTALL: HostedStep[] = [{ run: PLAYWRIGHT_INSTALL }];
 
 const QUALITY_NEEDS = ['route', 'static', 'velo'];
 const QUALITY_IF = '${{ always() }}';

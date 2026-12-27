@@ -36,7 +36,10 @@ const ATTACHMENTS = [
   { id: 'a2', file_name: 'evil.html', file_url: 'data:text/html;base64,PHNjcmlwdD4=' },
 ];
 function serve(attachments: () => Response = () => ok(ATTACHMENTS), journal: () => Response = () => ok(JOURNAL)) {
-  vi.mocked(apiFetch).mockImplementation(async (url) => (String(url).includes('bank-tx-attachments') ? attachments() : journal()));
+  vi.mocked(apiFetch).mockImplementation(async (url) => {
+    if (String(url).includes('bank-line-invoices')) return ok({ lineAmount: -115, truncated: false, invoices: [] });
+    return String(url).includes('bank-tx-attachments') ? attachments() : journal();
+  });
 }
 const urls = () => vi.mocked(apiFetch).mock.calls.map(([u]) => String(u));
 

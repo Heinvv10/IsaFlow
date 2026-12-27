@@ -161,10 +161,11 @@ export async function newManualJournalGate(companyId: string,
  */
 export async function settleUnattendedJournal(companyId: string, entryId: string, runBy: string,
   gate: NewJournalGate, upstreamAuthors: readonly string[] = []): Promise<void> {
-  // One approval_add_author per author, sorted: the same SQL whether content_authors is uuid[] or text[] (AAb, 1064).
-  for (const author of [...new Set(upstreamAuthors)].sort()) {
+  // One approval_add_author per author, lowered (a uuid's canonical spelling) before the de-duplication and sort: the
+  // same SQL whether content_authors is uuid[] or text[] (AAb, 1065); 1 to 3 authors, so a loop, not an array union.
+  for (const author of [...new Set(upstreamAuthors.map((a) => a.toLowerCase()))].sort()) {
     await sql`
-      UPDATE gl_journal_entries SET content_authors = approval_add_author(content_authors, ${author}::UUID)
+      UPDATE gl_journal_entries SET content_authors = approval_add_author(content_authors, ${author})
       WHERE id = ${entryId}::UUID AND company_id = ${companyId}::UUID
     `;
   }

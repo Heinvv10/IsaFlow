@@ -106,7 +106,7 @@ export async function repointDocumentRows(
       RETURNING i.id, i.supplier_invoice_id
     ), authored AS (
       UPDATE supplier_invoices si
-         SET content_authors = approval_add_author(si.content_authors, ${editedBy ?? null}::UUID), content_edited_at = NOW()
+         SET content_authors = approval_add_author(si.content_authors, ${editedBy ?? null}), content_edited_at = NOW()
        WHERE si.company_id = ${companyId}::UUID AND si.id IN (SELECT supplier_invoice_id FROM moved)
       RETURNING si.id
     )
@@ -123,7 +123,7 @@ export async function repointDocumentRows(
       RETURNING i.id, i.invoice_id
     ), authored AS (
       UPDATE customer_invoices ci
-         SET content_authors = approval_add_author(ci.content_authors, ${editedBy ?? null}::UUID), content_edited_at = NOW()
+         SET content_authors = approval_add_author(ci.content_authors, ${editedBy ?? null}), content_edited_at = NOW()
        WHERE ci.company_id = ${companyId}::UUID AND ci.id IN (SELECT invoice_id FROM moved)
       RETURNING ci.id
     )

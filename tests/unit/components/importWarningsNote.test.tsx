@@ -14,6 +14,13 @@ describe('ImportWarningsNote', () => {
     expect(render(<ImportWarningsNote warnings={[]} />).container.textContent).toBe('');
   });
 
+  it('shows what a later, shorter reading says, though the long list before it was closed', () => {
+    const { rerender } = render(<ImportWarningsNote warnings={msgs(4)} />);
+    expect(screen.queryAllByRole('listitem')).toHaveLength(0);
+    rerender(<ImportWarningsNote warnings={msgs(1)} />);
+    expect(screen.getAllByRole('listitem')).toHaveLength(1);
+  });
+
   it('a short list is open', () => {
     render(<ImportWarningsNote warnings={msgs(3)} />);
     expect(screen.getByText('Imported with problems')).toBeTruthy();

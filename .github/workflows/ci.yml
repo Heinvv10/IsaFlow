@@ -146,8 +146,20 @@ jobs:
 
       # Chromium for the unit tests that launch it, at the revision the locked
       # playwright expects. Velo's runners already have it.
+      # timeout ends playwright but not the root apt-get it started with sudo, which keeps the apt/dpkg locks
+      # until it finishes (or hangs): the retry waits for them, at most 5 min.
       - if: ${{ runner.environment == 'github-hosted' }}
-        run: 'for i in 1 2; do timeout 900 bunx playwright install --with-deps chromium && break; [ "$i" = 2 ] && exit 1; echo ''::warning::playwright install stalled or failed; retrying once''; sudo dpkg --configure -a; done'
+        run: |
+          for i in 1 2; do
+            timeout 900 bunx playwright install --with-deps chromium && break
+            [ "$i" = 2 ] && exit 1
+            echo '::warning::playwright install stalled or failed; waiting for the apt/dpkg locks, then retrying once'
+            for w in $(seq 30); do
+              ! sudo fuser -s /var/lib/apt/lists/lock && sudo dpkg --configure -a && break
+              [ "$w" = 30 ] && { echo '::error::apt/dpkg still locked, or dpkg --configure -a still failing, after 5 minutes; not retrying playwright install'; exit 1; }
+              sleep 10
+            done
+          done
 
       # The gate list lives in ONE place: scripts/ci/run-ci.sh (R-052); this
       # job runs its static group, `velo` below runs the rest, and
@@ -280,7 +292,17 @@ jobs:
 
       # As in static: Chromium for browser-tests.
       - if: ${{ runner.environment == 'github-hosted' }}
-        run: 'for i in 1 2; do timeout 900 bunx playwright install --with-deps chromium && break; [ "$i" = 2 ] && exit 1; echo ''::warning::playwright install stalled or failed; retrying once''; sudo dpkg --configure -a; done'
+        run: |
+          for i in 1 2; do
+            timeout 900 bunx playwright install --with-deps chromium && break
+            [ "$i" = 2 ] && exit 1
+            echo '::warning::playwright install stalled or failed; waiting for the apt/dpkg locks, then retrying once'
+            for w in $(seq 30); do
+              ! sudo fuser -s /var/lib/apt/lists/lock && sudo dpkg --configure -a && break
+              [ "$w" = 30 ] && { echo '::error::apt/dpkg still locked, or dpkg --configure -a still failing, after 5 minutes; not retrying playwright install'; exit 1; }
+              sleep 10
+            done
+          done
 
       - name: CI gate (scripts/ci/run-ci.sh velo)
         run: bun run ci velo ${{ matrix.part }}
@@ -515,7 +537,17 @@ jobs:
 
       # Hosted only: Chromium and the system libraries it needs (velo has them).
       - if: ${{ runner.environment == 'github-hosted' && steps.mq.outputs.skip != 'true' }}
-        run: 'for i in 1 2; do timeout 900 bunx playwright install --with-deps chromium && break; [ "$i" = 2 ] && exit 1; echo ''::warning::playwright install stalled or failed; retrying once''; sudo dpkg --configure -a; done'
+        run: |
+          for i in 1 2; do
+            timeout 900 bunx playwright install --with-deps chromium && break
+            [ "$i" = 2 ] && exit 1
+            echo '::warning::playwright install stalled or failed; waiting for the apt/dpkg locks, then retrying once'
+            for w in $(seq 30); do
+              ! sudo fuser -s /var/lib/apt/lists/lock && sudo dpkg --configure -a && break
+              [ "$w" = 30 ] && { echo '::error::apt/dpkg still locked, or dpkg --configure -a still failing, after 5 minutes; not retrying playwright install'; exit 1; }
+              sleep 10
+            done
+          done
 
       # Hosted only: the database, GoTrue and Demo company this run owns, and
       # the generated .env.local. Fails the job if any of it cannot be built.

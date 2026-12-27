@@ -114,3 +114,31 @@ describe('generateCipcFilingGuide — CIPC annual return checklist item', () => 
     expect(guide.yearEnd).toBe('2027-02-28');
   });
 });
+
+describe('generateCipcFilingGuide — the filing deadline is the end of the sixth month after the year end (#2032)', () => {
+  beforeEach(() => {
+    sqlMock.mockReset();
+    computePisScoreForDocument.mockReset();
+    computePisScoreForDocument.mockResolvedValue({ total: 10, requiredAudit: 'voluntary', requiredCipcFiling: 'fas_only', dataUnavailable: [] });
+    routeSql([
+      { match: /FROM afs_documents/, rows: [{ ...BASE_DOC_ROW, cipc_annual_return_submitted: false, cipc_annual_return_submitted_at: null }] },
+      { match: /FROM afs_sections/, rows: [] },
+    ]);
+  });
+
+  it.each([
+    ['2026-08-31', '2027-02-28'], // setMonth(+6) read 3 March
+    ['2027-08-31', '2028-02-29'],
+    ['2026-12-31', '2027-06-30'], // read 1 July
+    ['2027-02-28', '2027-08-31'], // read 28 August, three days early
+    ['2028-02-29', '2028-08-31'],
+    ['2026-03-31', '2026-09-30'], // read 1 October
+    ['2026-06-30', '2026-12-31'], // read 30 December, a day early
+    ['2026-09-30', '2027-03-31'], // read 30 March
+    ['2028-02-28', '2028-08-31'], // a leap year's 28 February is not its month end; the month is what counts
+    ['2099-08-31', '2100-02-28'], // 2100 is not a leap year
+  ])('year end %s is due %s', async (endDate, due) => {
+    requireFiscalYear.mockReset().mockResolvedValue({ fiscalYear: 2025, startDate: '2025-01-01', endDate });
+    expect((await generateCipcFilingGuide('co-1', 'doc-1')).filingDeadline).toBe(due);
+  });
+});

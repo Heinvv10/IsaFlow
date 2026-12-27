@@ -15,6 +15,7 @@ import {
   useRef,
   useCallback,
   KeyboardEvent as ReactKeyboardEvent,
+  type RefObject,
 } from 'react';
 import { createPortal } from 'react-dom';
 import { useRouter } from 'next/router';
@@ -72,12 +73,13 @@ function isTextTarget(target: EventTarget | null): boolean {
 
 interface DropdownProps {
   anchorRect: DOMRect;
+  menuRef: RefObject<HTMLDivElement>;
   focusedIndex: number;
   onSelect: (route: string) => void;
   onFocusChange: (index: number) => void;
 }
 
-function Dropdown({ anchorRect, focusedIndex, onSelect, onFocusChange }: DropdownProps) {
+function Dropdown({ anchorRect, menuRef, focusedIndex, onSelect, onFocusChange }: DropdownProps) {
   const itemRefs = useRef<(HTMLButtonElement | null)[]>([]);
 
   useEffect(() => {
@@ -86,6 +88,7 @@ function Dropdown({ anchorRect, focusedIndex, onSelect, onFocusChange }: Dropdow
 
   return createPortal(
     <div
+      ref={menuRef}
       role="menu"
       aria-label="Create new"
       style={anchoredMenuStyle(anchorRect, 256)}
@@ -140,6 +143,7 @@ export function CreateNewMenu() {
   const [focusedIndex, setFocusedIndex] = useState(0);
   const [anchorRect, setAnchorRect] = useState<DOMRect | null>(null);
   const buttonRef = useRef<HTMLButtonElement>(null);
+  const menuRef = useRef<HTMLDivElement>(null);
 
   const openMenu = useCallback(() => {
     if (buttonRef.current) {
@@ -211,7 +215,8 @@ export function CreateNewMenu() {
   useEffect(() => {
     if (!open) return;
     const handler = (e: MouseEvent) => {
-      if (buttonRef.current?.contains(e.target as Node)) return;
+      // The menu is portalled to <body>: closing on its own mousedown unmounts the row before its click.
+      if (buttonRef.current?.contains(e.target as Node) || menuRef.current?.contains(e.target as Node)) return;
       setOpen(false);
     };
     // Delay one tick so the button click that opened the menu doesn't immediately close it
@@ -271,6 +276,7 @@ export function CreateNewMenu() {
       {open && anchorRect && (
         <Dropdown
           anchorRect={anchorRect}
+          menuRef={menuRef}
           focusedIndex={focusedIndex}
           onSelect={navigate}
           onFocusChange={setFocusedIndex}

@@ -20,6 +20,7 @@
  */
 import { test, expect, type Page } from '@playwright/test';
 import { guardDevTarget } from './helpers/devTarget';
+import { fetchRoute } from './golden-paths/helpers/connectionEvidence';
 
 guardDevTarget(test);
 
@@ -46,7 +47,7 @@ const ok = (data: unknown) => ({ status: 200, contentType: 'application/json', b
 async function mockApi(page: Page, vatRequests: string[]): Promise<void> {
   await page.route(/\/api\/accounting\/companies\?id=/, async (route) => {
     await new Promise((r) => setTimeout(r, SETTINGS_DELAY_MS));
-    const res = await route.fetch();
+    const res = await fetchRoute(route);
     const json = await res.json();
     await route.fulfill(ok({ ...json.data, vatPeriod: 'monthly', vatSystemType: 'invoice', vatPeriodAlignment: 'even' }));
   });

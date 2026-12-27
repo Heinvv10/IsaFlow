@@ -138,7 +138,7 @@ async function mergeSuppliers(
   const batchIds = await lockBatchesPayingSupplier(companyId, duplicateId, null);
   const r1 = await sql`
     UPDATE supplier_payments SET supplier_id = ${primaryId}::UUID,
-      content_authors = approval_add_author(content_authors, ${userId}::UUID), content_edited_at = NOW()
+      content_authors = approval_add_author(content_authors, ${userId}), content_edited_at = NOW()
     WHERE company_id = ${companyId}::UUID AND supplier_id = ${duplicateId}::UUID
     RETURNING id
   `;
@@ -149,7 +149,7 @@ async function mergeSuppliers(
   // supplier_id is approval content (R-035): the merging user becomes an author of every moved bill.
   const r2 = await sql`
     UPDATE supplier_invoices SET supplier_id = ${primaryId}::UUID,
-      content_authors = approval_add_author(content_authors, ${userId}::UUID), content_edited_at = NOW()
+      content_authors = approval_add_author(content_authors, ${userId}), content_edited_at = NOW()
     WHERE company_id = ${companyId}::UUID AND supplier_id = ${duplicateId}::UUID
     RETURNING id, invoice_number, grn_id, deleted_at, status
   `;
@@ -168,7 +168,7 @@ async function mergeSuppliers(
 
   const r5 = await sql`
     UPDATE credit_notes SET supplier_id = ${primaryId}::UUID,
-      content_authors = approval_add_author(content_authors, ${userId}::UUID), content_edited_at = NOW()
+      content_authors = approval_add_author(content_authors, ${userId}), content_edited_at = NOW()
     WHERE company_id = ${companyId}::UUID AND supplier_id = ${duplicateId}::UUID
     RETURNING id
   `;

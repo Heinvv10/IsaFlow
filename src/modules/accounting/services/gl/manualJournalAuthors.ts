@@ -21,6 +21,7 @@
  *     merging user on every draft whose lines it moved.
  */
 import { sql } from '@/lib/neon';
+import { recurringTransactionTemplateAuthors } from '../core/recurringTemplateAuthors';
 
 export type JournalTemplate =
   | { kind: 'recurring_journal'; id: string }
@@ -30,10 +31,10 @@ type Row = Record<string, unknown>;
 
 /**
  * The template's authors, company-scoped and de-duplicated: its creator and
- * its stamped editors, read as lower-case text (a uuid's canonical spelling). An author is kept only when it is a
- * canonical uuid (compared as text, so the same SQL runs whether the columns
- * are uuid/uuid[], VARCHAR or, after AAb, TEXT/text[]): a non-uuid author adds
- * nobody while the stamp casts to uuid.
+ * its stamped editors, read as lower-case text (a uuid's canonical spelling), so the
+ * same SQL runs whether the columns are uuid/uuid[], VARCHAR or, after AAb, TEXT/text[].
+ * A NULL author is dropped. The stamp (settleUnattendedJournal) passes each one untyped to
+ * approval_add_author: on text[] (1065) any id is kept as text; nothing casts it to uuid.
  */
 export async function templateAuthors(companyId: string, template: JournalTemplate): Promise<string[]> {
   let rows: Row[];
@@ -42,16 +43,11 @@ export async function templateAuthors(companyId: string, template: JournalTempla
       rows = (await sql`
         SELECT lower(a) AS author FROM recurring_journals rj, unnest(rj.content_authors::TEXT[] || ARRAY[rj.created_by::TEXT]) a
         WHERE rj.id = ${template.id}::UUID AND rj.company_id = ${companyId}::UUID
-          AND a ~* '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
+          AND a IS NOT NULL
       `) as Row[];
       break;
     case 'recurring_transaction_template':
-      rows = (await sql`
-        SELECT lower(a) AS author FROM recurring_transaction_templates t, unnest(t.content_authors::TEXT[] || ARRAY[t.created_by::TEXT]) a
-        WHERE t.id = ${template.id}::UUID AND t.company_id = ${companyId}::UUID
-          AND a ~* '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
-      `) as Row[];
-      break;
+      return recurringTransactionTemplateAuthors(companyId, template.id);
   }
   return [...new Set(rows.map((r) => r.author).filter((a): a is string => typeof a === 'string'))];
 }
@@ -68,7 +64,7 @@ export async function stampMergedDraftJournals(companyId: string, movedLineIds: 
   if (!editedBy || movedLineIds.length === 0) return;
   await sql`
     UPDATE gl_journal_entries je
-    SET content_authors = approval_add_author(je.content_authors, ${editedBy}::UUID)
+    SET content_authors = approval_add_author(je.content_authors, ${editedBy})
     WHERE je.company_id = ${companyId}::UUID AND je.status = 'draft'
       AND je.id IN (SELECT jl.journal_entry_id FROM gl_journal_lines jl
                     WHERE jl.company_id = ${companyId}::UUID AND jl.id = ANY(${[...movedLineIds]}::UUID[]))

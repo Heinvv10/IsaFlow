@@ -34,7 +34,6 @@
 import { sql } from '@/lib/neon';
 import type { DbRow } from '@/lib/neon';
 import { log } from '@/lib/logger';
-import { resolveUserUuid } from '../gl/journalEntryCrudService';
 import { lockContactForRefund } from '../core/paymentLock';
 import { REFUND_PAYMENT_METHOD, SupplierRefundRefusal } from '../ap/supplierRefundDocument';
 import { creditAsAt, customerCreditDays, judgeCreditDays, lowersBelowZero, withDatedRemovals } from './customerRunningCredit';
@@ -127,9 +126,7 @@ export async function planCustomerRefund(
 /**
  * Write the refund document. The journal must already be posted.
  *
- * `created_by` / `confirmed_by` go through `resolveUserUuid` for the reason the
- * customer insert in `allocateTransaction` works around by hand: the column is
- * uuid-typed and NOT NULL, and a GoTrue user id is not always uuid-shaped.
+ * `created_by` / `confirmed_by` are TEXT (1065): the caller's own id, whatever its shape.
  */
 export async function recordCustomerRefund(args: {
   companyId: string;
@@ -149,7 +146,6 @@ export async function recordCustomerRefund(args: {
 
   // Re-checked here and not only in the planner — see the AP twin's header.
   const plan = await planCustomerRefund(companyId, customerId, amount, paymentDate);
-  const createdBy = await resolveUserUuid(userId);
   const total = round2(-plan.amount);
 
   const rows = (await sql`
@@ -161,7 +157,7 @@ export async function recordCustomerRefund(args: {
       ${companyId}::UUID, ${customerId}::UUID, ${paymentDate}::DATE,
       ${total}, ${REFUND_PAYMENT_METHOD},
       ${bankTxId}, ${bankAccountId}::UUID, ${description}, ${'confirmed'},
-      ${journalEntryId}::UUID, ${createdBy}, ${createdBy}, NOW()
+      ${journalEntryId}::UUID, ${userId}, ${userId}, NOW()
     )
     RETURNING id
   `) as DbRow[];

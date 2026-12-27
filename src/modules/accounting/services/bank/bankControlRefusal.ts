@@ -9,7 +9,7 @@
 import { sql } from '@/lib/neon';
 import { currentSessionActor } from '@/lib/auth/impersonationSessions';
 import { isActiveUserAccount } from '@/lib/auth/userAccountStatus';
-import { actorRank, requiredRank } from '../gl/approvalRank';
+import { actorRank, idMayDecide, requiredRank } from '../gl/approvalRank';
 
 /** The floor of every bank control's role: R-035's default approver role. */
 export const BANK_CONTROL_FLOOR = 'admin';
@@ -62,7 +62,7 @@ export async function isHumanSession(): Promise<boolean> {
 type Member = { user_id: string; role: string; is_active: boolean | null; status: string | null; suspended_at: string | null };
 
 /**
- * The OTHER active members of the company (the roster R-035 Q2 judges on),
+ * The OTHER active members of the company who may approve (idMayDecide; the roster R-035 Q2 judges on),
  * through the SECURITY DEFINER approval_company_other_members, which answers
  * only for the request's own user and company.
  */
@@ -71,11 +71,12 @@ export async function otherActiveMembers(companyId: string, userId: string): Pro
     SELECT m.user_id, m.role, m.is_active, m.status, m.suspended_at
     FROM approval_company_other_members(${companyId}::UUID, ${userId}::TEXT) m
   `) as Member[];
-  return rows.filter((m) => isActiveUserAccount(m)).map((m) => ({ userId: String(m.user_id), role: String(m.role) }));
+  return rows.filter((m) => idMayDecide(String(m.user_id)) && isActiveUserAccount(m)).map((m) => ({ userId: String(m.user_id), role: String(m.role) }));
 }
 
-/** R-035 Q2 on the admin floor: no OTHER active member of the company reaches admin. */
+/** R-035 Q2 on the admin floor: no OTHER active member of the company reaches admin. Never for an id that may not approve. */
 export async function isSoleAtFloor(companyId: string, userId: string): Promise<boolean> {
+  if (!idMayDecide(userId)) return false;
   const others = await otherActiveMembers(companyId, userId);
   return !others.some((m) => actorRank(m.role) >= requiredRank(BANK_CONTROL_FLOOR));
 }

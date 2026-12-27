@@ -8,7 +8,8 @@
  * Centralized here so adding a new tenant-scoped localStorage key only needs
  * one edit instead of five. That includes every unsaved invoice draft
  * (src/lib/invoiceDrafts.ts): a session that ends by expiry must not leave a
- * customer's invoice in this browser for the next user either.
+ * customer's invoice in this browser for the next user either. Only an unanswered
+ * create's time and request key stay, for that user and company.
  *
  * It also purges Cache Storage (clearTenantCacheStorage): an older service
  * worker cached tenant API responses and authenticated HTML keyed by URL only
@@ -49,7 +50,8 @@ export async function clearTenantCacheStorage(): Promise<void> {
 export function clearTenantClientState(): void {
   if (typeof window === 'undefined') return;
   void clearTenantCacheStorage(); // fire-and-forget: never throws, and must not delay the redirect
-  clearInvoiceDrafts(); // best-effort on its own: a storage that throws is reported, never raised
+  // Best-effort on its own: a storage that throws is reported, never raised. A chosen sign-out also wipes what this keeps.
+  clearInvoiceDrafts({ keepUnanswered: true });
   try {
     localStorage.removeItem('isaflow_active_company');
     localStorage.removeItem('isaflow_impersonation');

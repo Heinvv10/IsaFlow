@@ -33,8 +33,12 @@ const stubFetch = (fn: (url: string) => Response) => vi.stubGlobal('fetch', vi.f
 const plant = () => {
   localStorage.setItem(invoiceDraftKey('co-1', 'u1'), '{"savedAt":1,"data":{}}');
   localStorage.setItem(invoiceDraftKey('co-2', 'u2'), '{"savedAt":1,"data":{}}');
+  localStorage.setItem(KEPT, JSON.stringify({ savedAt: Date.now(), data: { key: 'k' } }));
   localStorage.setItem('isaflow_theme', 'dark');
 };
+/** A warning kept across an earlier forced sign-out. */
+const KEPT = 'isaflow:invoice-draft:co-1:u1:sent:earlier';
+const NOW = 'isaflow:invoice-draft:co-1:u1:sent:now';
 const drafts = () => Object.keys(localStorage).filter((k) => k.startsWith('isaflow:invoice-draft:'));
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); localStorage.clear(); authState.value = null; });
 
@@ -71,7 +75,7 @@ describe('sign-out', () => {
     const { user, logout } = useAuth();
     return <div><span data-testid="who">{user?.id ?? 'nobody'}</span><button onClick={() => { void logout(); }}>sign out</button></div>;
   }
-  it('logout clears the invoice drafts', async () => {
+  it('logout clears the invoice drafts and the kept warnings', async () => {
     vi.stubGlobal('location', { ...window.location, href: '' });
     stubFetch((u) => (u === '/api/auth/me' ? json(200, { success: true, data: { user: { id: 'u1', email: 'a@b.c', role: 'owner' } } }) : json(200, {})));
     render(<AuthProvider><Probe /></AuthProvider>);
@@ -79,20 +83,24 @@ describe('sign-out', () => {
     plant();
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'sign out' })); });
     await waitFor(() => expect(drafts()).toEqual([]));
+    expect(localStorage.getItem(KEPT)).toBeNull();
     expect(localStorage.getItem('isaflow_theme')).toBe('dark');
   });
 });
 
 describe('session expiry', () => {
-  it('a refused session refresh, on its way to /login, clears the invoice drafts', async () => {
+  it('a refused session refresh, on its way to /login, clears the drafts and keeps only an unanswered create\'s time and key', async () => {
     const location = { ...window.location, pathname: '/accounting/customer-invoices/new', href: '/accounting/customer-invoices/new' };
     vi.stubGlobal('location', location);
     stubFetch(() => json(401, { success: false, error: { code: 'UNAUTHORIZED', message: 'expired' } }));
     plant();
+    localStorage.setItem(NOW,
+      JSON.stringify({ data: { key: 'k', what: 'Acme, R 98765.43' }, savedAt: Date.now() }));
     const res = await apiFetch('/api/accounting/customers');
     expect(res.status).toBe(401);
     expect(location.href).toBe('/login?reason=session-expired');
-    expect(drafts()).toEqual([]);
+    expect(drafts().sort()).toEqual([KEPT, NOW]);
+    expect(localStorage.getItem(NOW)).toMatch(/^\{"data":\{"key":"k"\},"savedAt":\d+\}$/);
     expect(localStorage.getItem('isaflow_theme')).toBe('dark');
   });
 });
@@ -139,6 +147,7 @@ describe('company switch', () => {
     const reload = await run(() => json(200, { success: true, data: {} }));
     await waitFor(() => expect(reload).toHaveBeenCalled());
     expect(drafts()).toEqual([]);
+    expect(localStorage.getItem(KEPT)).toBeNull();
     expect(localStorage.getItem('isaflow_theme')).toBe('dark');
     expect(cache.entries).toEqual(['/offline']);
   });
@@ -148,7 +157,7 @@ describe('company switch', () => {
     await run(() => json(403, { success: false, error: { code: 'FORBIDDEN', message: 'no' } }));
     await waitFor(() => expect(document.body.getAttribute('data-refused')).toBe('1'));
     document.body.removeAttribute('data-refused');
-    expect(drafts()).toHaveLength(2);
+    expect(drafts()).toHaveLength(3);
     expect(cache.del).not.toHaveBeenCalled();
   });
 });

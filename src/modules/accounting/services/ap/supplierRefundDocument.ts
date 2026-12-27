@@ -89,7 +89,6 @@
 import { sql } from '@/lib/neon';
 import type { DbRow } from '@/lib/neon';
 import { log } from '@/lib/logger';
-import { resolveUserUuid } from '../gl/journalEntryCrudService';
 import { lockContactForRefund } from '../core/paymentLock';
 import { isSupplierLive, SUPPLIER_NOT_LIVE_REFUSAL } from '../core/supplierLiveLock';
 import { lockSupplierCredit } from './supplierCreditLock';
@@ -195,9 +194,7 @@ export async function planSupplierRefund(
  * Write the refund document. The journal must already be posted.
  *
  * No allocation, no `amount_paid`, no `payment_allocations` row — see the
- * header. `created_by` is resolved the same way `recordSupplierBankPayment`
- * resolves it: the column is uuid-typed and NOT NULL, and a GoTrue user id is
- * not always uuid-shaped.
+ * header. `created_by` / `approved_by` are TEXT (1065): the caller's own id, whatever its shape.
  */
 export async function recordSupplierRefund(args: {
   companyId: string;
@@ -220,7 +217,6 @@ export async function recordSupplierRefund(args: {
   // this writer without one, and an invariant that lives in a caller is not an
   // invariant. See the header for why this throw is deliberately NOT a 4xx.
   const plan = await planSupplierRefund(companyId, supplierId, amount, paymentDate);
-  const createdBy = await resolveUserUuid(userId);
   const total = round2(-plan.amount);
 
   // R-035 PR5: a refund is money IN, never an instruction to pay — the 867 backstop passes it by content.
@@ -234,7 +230,7 @@ export async function recordSupplierRefund(args: {
       ${total}, ${REFUND_PAYMENT_METHOD},
       ${bankAccountId}::UUID, ${bankTxId}, ${description}, ${'processed'},
       ${journalEntryId}::UUID,
-      ${createdBy}, ${createdBy}, NOW(), NOW()
+      ${userId}, ${userId}, NOW(), NOW()
     )
     RETURNING id
   `) as DbRow[];

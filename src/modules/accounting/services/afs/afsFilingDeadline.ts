@@ -35,7 +35,7 @@ export class FilingDeadlineUnknownError extends Error {
  * Arithmetic on the numbers of a 'YYYY-MM-DD' string, never a local Date: see
  * `gl/fiscalYearRegistry.ts` for why dates stay strings on a UTC+2 host.
  */
-function sixMonthsAfterYearEnd(yearEnd: string): string {
+export function sixMonthsAfterYearEnd(yearEnd: string): string {
   const [year, month] = yearEnd.split('-').map(Number);
   const monthIndex = year! * 12 + (month! - 1) + 6;
   const dueYear = Math.floor(monthIndex / 12);

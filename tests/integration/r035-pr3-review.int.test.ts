@@ -118,12 +118,13 @@ describe.each(['customer', 'supplier'] as const)('N2 — a pending %s credit-not
     await expect(asAppUser(u.b, c, (cl) => insertPending(cl, c, note.id, u.a))).rejects.toThrow(DENIED);
   });
 
-  it('compares the subject as a uuid: the same id in upper case may still raise (round 3)', async () => {
+  it('takes the member from the subject exactly: the same id in upper case is no member (1065)', async () => {
     const c = await company();
     const note = await plantNote(pool, c, u.a, type);
-    await asAppUser(u.a, c, (cl) => raisePending(cl, c, approvalTypeOf(type), note.id, u.a), u.a.toUpperCase());
+    await expect(asAppUser(u.a, c, (cl) => raisePending(cl, c, approvalTypeOf(type), note.id, u.a), u.a.toUpperCase()))
+      .rejects.toThrow(/exists for this company/);
     const { rows } = await pool.query('SELECT requested_by FROM approval_requests WHERE document_id = $1', [note.id]);
-    expect(rows).toEqual([{ requested_by: u.a }]);
+    expect(rows).toEqual([]);
   });
 
   it.each(['not-a-uuid', ''])(

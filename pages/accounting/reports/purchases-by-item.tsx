@@ -14,7 +14,10 @@ import { useGatedReportLoad, type ReportLoad } from '@/components/reports/useGat
 
 const fmt = (n: number) => formatMoney(n);
 
-interface Row { id: string; itemCode: string; name: string; category: string; poCount: number; qtyOrdered: number; totalCost: number; avgCost: number; }
+interface Row { id: string; kind: 'product' | 'item' | 'unlinked'; itemCode: string; name: string; category: string; poCount: number; qtyOrdered: number; totalCost: number; avgCost: number; }
+
+// A product and a catalogue item can share a code and a name.
+const KIND_LABEL: Partial<Record<Row['kind'], string>> = { product: 'Product', item: 'Catalogue item' };
 
 export default function PurchasesByItemReport() {
   const [rows, setRows] = useState<Row[]>([]);
@@ -62,7 +65,7 @@ export default function PurchasesByItemReport() {
               <div className="p-2 rounded-lg bg-orange-500/10"><ShoppingCart className="h-6 w-6 text-orange-500" /></div>
               <div>
                 <h1 className="text-2xl font-bold text-[var(--ff-text-primary)]">Purchases by Item</h1>
-                <p className="text-sm text-[var(--ff-text-secondary)]">Purchase analysis per stock item</p>
+                <p className="text-sm text-[var(--ff-text-secondary)]">Ordered per product or item, excl. VAT. Draft, unapproved and cancelled orders are not counted. Closed orders count at their full ordered quantity, even if not everything was delivered. Purchase orders only: bills without an order, supplier credit notes and returns are not included.</p>
               </div>
             </div>
             <div className="flex items-center gap-3 max-lg:flex-wrap">
@@ -97,20 +100,20 @@ export default function PurchasesByItemReport() {
                   </tr></thead>
                   <tbody className="divide-y divide-[var(--ff-border-light)]">
                     {rows.map(r => (
-                      <tr key={r.id} className="hover:bg-teal-500/[0.04]">
-                        <td className="px-4 py-3 font-mono text-xs text-[var(--ff-text-tertiary)]">{r.itemCode}</td>
-                        <td data-label="Item" className="px-4 py-3 text-[var(--ff-text-primary)] font-medium">{r.name}</td>
-                        <td data-label="Category" className="px-4 py-3 text-[var(--ff-text-secondary)]">{r.category}</td>
+                      <tr key={`${r.kind}-${r.id}`} className="hover:bg-teal-500/[0.04]">
+                        <td className="px-4 py-3 font-mono text-xs text-[var(--ff-text-tertiary)]">{r.kind === 'unlinked' ? <span className="lg:hidden">Unlinked lines</span> : r.itemCode}</td>
+                        <td data-label="Item" className="px-4 py-3 text-[var(--ff-text-primary)] font-medium"><span>{r.name}{KIND_LABEL[r.kind] && <span className="text-xs font-normal text-[var(--ff-text-tertiary)]"> {KIND_LABEL[r.kind]}</span>}</span></td>
+                        <td data-label="Category" className={`px-4 py-3 text-[var(--ff-text-secondary)]${r.category ? '' : ' max-lg:!hidden'}`}>{r.category}</td>
                         <td data-label="POs" className="px-4 py-3 text-right tabular-nums text-[var(--ff-text-secondary)]">{r.poCount}</td>
                         <td data-label="Qty Ordered" className="px-4 py-3 text-right tabular-nums text-[var(--ff-text-primary)]">{r.qtyOrdered}</td>
                         <td data-label="Total Cost" className="px-4 py-3 text-right tabular-nums text-orange-400">{fmt(r.totalCost)}</td>
-                        <td data-label="Avg Cost" className="px-4 py-3 text-right tabular-nums text-[var(--ff-text-secondary)]">{fmt(r.avgCost)}</td>
+                        <td data-label="Avg Cost" className={`px-4 py-3 text-right tabular-nums text-[var(--ff-text-secondary)]${r.kind === 'unlinked' ? ' max-lg:!hidden' : ''}`}>{r.kind === 'unlinked' ? '' : fmt(r.avgCost)}</td>
                       </tr>
                     ))}
                   </tbody>
                   <tfoot><tr className="border-t-2 border-[var(--ff-border-medium)] bg-[var(--ff-bg-tertiary)] font-bold">
                     <td className="px-4 py-3" colSpan={4}>TOTAL</td>
-                    <td data-label="Qty Ordered" className="px-4 py-3 text-right text-[var(--ff-text-primary)]">{totals.qtyOrdered}</td>
+                    <td data-label="Qty Ordered" className="px-4 py-3 text-right text-[var(--ff-text-primary)]">{Math.round(totals.qtyOrdered * 100) / 100}</td>
                     <td data-label="Total Cost" className="px-4 py-3 text-right tabular-nums text-orange-400">{fmt(totals.totalCost)}</td>
                     <td className="px-4 py-3 max-lg:!hidden"></td>
                   </tr></tfoot>

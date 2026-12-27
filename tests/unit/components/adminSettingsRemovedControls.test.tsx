@@ -26,6 +26,18 @@ describe('admin settings page', () => {
     expect(screen.queryByRole('switch')).toBeNull();
     expect(screen.queryByRole('button', { name: /^save settings$/i })).toBeNull();
     expect(screen.getByRole('button', { name: /save alert settings/i })).toBeTruthy();
-    expect(screen.getByText(/only when an admin has the System Health page open/i)).toBeTruthy();
+  });
+
+  it('says what the health alert does: a scheduled job checks it, and where a blank field falls back to', async () => {
+    vi.mocked(apiFetch).mockImplementation(async (url) => (String(url).includes('alert-settings')
+      ? ok({ health_alert_email: 'a@b.co', health_alert_webhook_url: '' })
+      : ok({ smtp_configured: true })));
+    render(<AdminSettings />);
+    const note = (await screen.findByText(/alerts are checked/i)).textContent;
+    expect(note).toBe(
+      'Alerts are checked every 5 minutes by a scheduled job, and when an admin opens the System Health page. '
+      + 'They fire on transition to degraded/critical, or every hour while unhealthy. Clearing a field removes the setting: '
+      + 'a blank email falls back to the ADMIN_ALERT_EMAIL environment variable, and with neither set no alert email is sent; '
+      + 'a blank Webhook URL falls back to the ADMIN_ALERT_WEBHOOK_URL environment variable, and with neither set no webhook is called.');
   });
 });

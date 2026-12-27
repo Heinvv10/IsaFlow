@@ -85,7 +85,7 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
       const movedPayments = await tx`
         UPDATE supplier_payments
         SET supplier_id = ${target_id},
-            content_authors = approval_add_author(content_authors, ${user.id}::UUID), content_edited_at = NOW()
+            content_authors = approval_add_author(content_authors, ${user.id}), content_edited_at = NOW()
         WHERE supplier_id = ${source_id}
           AND company_id = ${companyId}
         RETURNING id
@@ -101,7 +101,7 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
       const movedBills = await tx`
         UPDATE supplier_invoices
         SET supplier_id = ${target_id},
-            content_authors = approval_add_author(content_authors, ${user.id}::UUID), content_edited_at = NOW()
+            content_authors = approval_add_author(content_authors, ${user.id}), content_edited_at = NOW()
         WHERE supplier_id = ${source_id}
           AND company_id = ${companyId}
         RETURNING id, invoice_number, grn_id, deleted_at, status
@@ -122,7 +122,7 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
       const movedNotes = await tx`
         UPDATE credit_notes
         SET supplier_id = ${target_id},
-            content_authors = approval_add_author(content_authors, ${user.id}::UUID), content_edited_at = NOW()
+            content_authors = approval_add_author(content_authors, ${user.id}), content_edited_at = NOW()
         WHERE supplier_id = ${source_id}
           AND company_id = ${companyId}
         RETURNING id

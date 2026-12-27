@@ -23,7 +23,7 @@ vi.mock('@/modules/accounting/services/core/requestTransaction', () => ({
 }));
 vi.mock('@/lib/logger', () => ({ log: { info: vi.fn(), error: vi.fn(), warn: vi.fn() } }));
 vi.mock('@/modules/accounting/services/gl/journalEntryCrudService', () => ({
-  resolveUserUuid: vi.fn(async (id: string) => id),
+  resolveUserUuid: vi.fn(async () => 'stand-in-id'),
 }));
 vi.mock('@/modules/accounting/services/ap/supplierPaymentApplicationService', () => ({
   planSupplierPaymentApplication: vi.fn(),
@@ -124,6 +124,14 @@ describe('recordSupplierBankPayment', () => {
     expect(values).toContain(JE_ID);
     expect(values).toContain(BANK_TX_ID);
     expect(values).toContain(COMPANY_ID);
+  });
+
+  it("records the caller's own id as the author, never a stand-in for one that is not UUID-shaped", async () => {
+    mockSql.mockResolvedValueOnce([{ id: PAYMENT_ID }]).mockResolvedValue([]);
+    await recordSupplierBankPayment({ ...ARGS, userId: 'Import-Bot' });
+    const [, ...values] = mockSql.mock.calls[0]!;
+    expect(values.filter((v) => v === 'Import-Bot')).toHaveLength(2);
+    expect(values).not.toContain('stand-in-id');
   });
 
   it('applies FIFO even when the supplier column says "off"', async () => {

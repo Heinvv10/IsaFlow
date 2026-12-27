@@ -149,7 +149,7 @@ export const importBankStatementTool: McpTool = {
             new_lines: result.uncheckedFile.newLines,
             total_in: result.uncheckedFile.totalIn,
             total_out: result.uncheckedFile.totalOut,
-            ...(args.confirm_unchecked === true ? {} : { next_step: agentNextStep(result.uncheckedFile) }),
+            ...(args.confirm_unchecked === true ? {} : { next_step: agentNextStep(result.uncheckedFile, result.duplicates, result.parseErrors.length) }),
           },
         } : {}),
       });

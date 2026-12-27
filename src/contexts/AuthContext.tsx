@@ -9,6 +9,7 @@ import {
 } from 'react';
 import type { AuthRole } from '@/lib/auth/types';
 import { clearTenantClientState } from '@/lib/auth/clearTenantClientState';
+import { clearInvoiceDrafts } from '@/lib/invoiceDrafts';
 import { markSignedIn } from '@/lib/auth/sessionHeartbeat';
 import { log } from '@/lib/logger';
 import { apiErrorMessage, assertOk } from '@/lib/apiFetch';
@@ -214,6 +215,7 @@ export function AuthProvider({ children, skipFetch = false }: AuthProviderProps)
     } finally {
       setUser(null);
       clearTenantClientState();
+      clearInvoiceDrafts(); // this sign-out was chosen: nothing is kept
       if (typeof window !== 'undefined') {
         window.location.href = '/login';
       }

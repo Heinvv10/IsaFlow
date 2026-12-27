@@ -31,7 +31,7 @@ const HAS_ENV = Boolean(JWT_SECRET && DATABASE_URL && !DATABASE_URL.includes('du
 // Fixed ids so a crashed run leaves exactly one recognisable row to clean up
 // rather than accumulating fresh ones.
 const COMPANY_ID = '00000000-0000-0000-0000-00000000c5f1';
-const USER_ID = 'csrf-bl22-test-user';
+const USER_ID = '00000000-0000-4000-8000-0000000bc22a';
 const CSRF_TOKEN = 'x'.repeat(48);
 
 let pool: Pool | null = null;
