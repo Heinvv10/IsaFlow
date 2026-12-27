@@ -27,7 +27,7 @@ BEGIN
   ] LOOP
     FOREACH p IN ARRAY ARRAY[
       'tenant_isolation_via_parent_select', 'tenant_isolation_via_parent_insert', 'tenant_isolation_via_parent_update',
-      'tenant_isolation_via_parent_delete', 'system_curve_points_read',
+      'tenant_isolation_via_parent_delete',
       'app_service_select', 'app_service_insert', 'app_service_update', 'app_service_delete'
     ] LOOP
       EXECUTE format('DROP POLICY IF EXISTS %I ON public.%I', p, t);
@@ -36,6 +36,9 @@ BEGIN
     EXECUTE format('ALTER TABLE public.%I DISABLE ROW LEVEL SECURITY', t);
   END LOOP;
 END $$;
+
+-- 1069 creates this one on loan_rate_points only.
+DROP POLICY IF EXISTS system_curve_points_read ON public.loan_rate_points;
 
 -- Only the indexes 1069 built, told by the comment it puts on them. One that was there before, under any name, stays.
 DO $$
