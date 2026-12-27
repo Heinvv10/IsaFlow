@@ -228,8 +228,8 @@ SELECT public.app_service_sync_policies();
 
 -- ── the halt ─────────────────────────────────────────────────────────────────
 -- A policy is only as strong as its parent's row security, and a stray permissive policy beside it would OR it away.
--- pg_depend names every table a policy sits on or reads. Each table read must have a permissive app_user SELECT policy,
--- and none that is plainly USING (true). That does not prove what a condition enforces. system_curve_points_read is allowed only on loan_rate_points,
+-- pg_depend names every table a policy sits on or reads. Each table read must have a permissive app_user SELECT policy
+-- with a USING clause (one without it shows no rows), and none that is plainly USING (true). That does not prove what a condition enforces. system_curve_points_read is allowed only on loan_rate_points,
 -- for SELECT: under that name anywhere else it stops the migration, for a person to judge, rather than being dropped.
 -- A policy applies to app_user when it names PUBLIC, app_user or a role whose privileges app_user inherits ('USAGE', the
 -- test row security itself makes; 'MEMBER' would also count a grant WITH INHERIT FALSE, whose policies do not apply).
@@ -272,7 +272,7 @@ BEGIN
      CROSS JOIN LATERAL (
        SELECT count(*) AS n, bool_or(pg_get_expr(p.polqual, p.polrelid) = 'true') AS open
          FROM pg_catalog.pg_policy p
-        WHERE p.polrelid = c.oid AND p.polpermissive AND p.polcmd IN ('r', '*')
+        WHERE p.polrelid = c.oid AND p.polpermissive AND p.polcmd IN ('r', '*') AND p.polqual IS NOT NULL
           AND EXISTS (SELECT 1 FROM unnest(p.polroles) AS ro(role_oid)
                        WHERE ro.role_oid = 0::oid OR pg_has_role('app_user', ro.role_oid, 'USAGE'))
      ) s

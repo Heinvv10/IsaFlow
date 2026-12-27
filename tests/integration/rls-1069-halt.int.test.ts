@@ -80,11 +80,23 @@ describe('1069: the final check on a parent\'s own SELECT policy', () => {
     await expect(c.query(MIGRATION)).rejects.toThrow('1069: unexpected policy system_curve_points_read on customer_invoice_items');
   });
 
-  it('a parent with no app_user SELECT policy stops the migration', async () => {
+  const dropParentReadPolicies = async () => {
     const r = await c.query(`SELECT policyname FROM pg_policies WHERE schemaname = 'public'
       AND tablename = 'purchase_orders' AND cmd IN ('SELECT', 'ALL') AND roles && ARRAY['app_user', 'public']::name[]`);
     expect(r.rows.length).toBeGreaterThan(0);
     for (const { policyname } of r.rows) await c.query(`DROP POLICY "${policyname}" ON public.purchase_orders`);
+  };
+
+  it('a parent with no app_user SELECT policy stops the migration', async () => {
+    await dropParentReadPolicies();
     await expect(c.query(MIGRATION)).rejects.toThrow(refused);
+  });
+
+  it('a parent whose only app_user SELECT policy has no USING clause stops the migration', async () => {
+    await dropParentReadPolicies();
+    // PostgreSQL shows no rows through such a policy, so it is not a read predicate.
+    await c.query('CREATE POLICY zz_no_using ON public.purchase_orders FOR SELECT TO app_user');
+    await expect(c.query(MIGRATION)).rejects.toThrow(refused);
+    await expect(c.query('SELECT 1')).rejects.toThrow('current transaction is aborted');
   });
 });
