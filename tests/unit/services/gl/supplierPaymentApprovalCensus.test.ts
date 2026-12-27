@@ -234,6 +234,7 @@ describe('batch membership', () => {
     [`${AP}payingAccountAuthors.ts`]: 'locks single payments (batch_id IS NULL); stamping writes content_authors only',
     [`${AP}provisionalSettlementClaim.ts`]: 'bt.import_batch_id (bank_transactions); the substring matches',
     [`${AP}supplierBatchAllocationPlan.ts`]: READS,
+    [`${AP}supplierLedgerRule.ts`]: 'what is owed to a supplier: a batch member\'s journal is its batch\'s (a SELECT); writes nothing',
     [`${AP}supplierPaymentAuthors.ts`]: 'reads the batch set of a supplier (stamping authors writes content_authors only)',
     [`${AP}supplierPaymentCancel.ts`]: READS,
     [`${AP}supplierPaymentRow.ts`]: 'row mapper',

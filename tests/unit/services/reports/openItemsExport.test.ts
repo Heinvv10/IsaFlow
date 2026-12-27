@@ -22,7 +22,9 @@ const fx = vi.hoisted(() => ({
   ap: [] as unknown[], ar: [] as unknown[], apDocs: [] as unknown[], arDocs: [] as unknown[],
 }));
 
-vi.mock('@/lib/neon', () => ({ sql: vi.fn().mockResolvedValue([]), withTransaction: vi.fn() }));
+vi.mock('@/lib/neon', () => ({
+  sql: Object.assign(vi.fn().mockResolvedValue([]), { unsafe: (text: string) => text }), withTransaction: vi.fn(),
+}));
 vi.mock('@/lib/logger', () => ({ log: { info: vi.fn(), error: vi.fn(), warn: vi.fn(), debug: vi.fn() } }));
 vi.mock('@/modules/accounting/services/ap/apAgingInvoices', () => ({
   fetchAPAgingInvoices: vi.fn(async () => fx.ap),

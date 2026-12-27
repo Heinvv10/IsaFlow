@@ -191,14 +191,19 @@ describeIfDb('party_ledger_check edges', () => {
   it('statements: only a cancellation reversed AFTER as_at stands at as_at; an unreversed or earlier-reversed one stays off, and TODAY is unchanged', async () => {
     const today = fmtDate(new Date());
     const at = (await fetchSupplierStatementData(COMPANY, voidSupplier, AS_AT))!;
-    expect(at.transactions.filter((t) => t.type === 'payment').map((t) => t.reference.replace(TAG, ''))).toEqual(['PZ']);
+    const shown = (s: typeof at, type: string) => s.transactions.filter((t) => t.type === type).map((t) => t.reference.replace(TAG, '')).sort();
+    expect(shown(at, 'payment')).toEqual(['PY', 'PZ']);
+    // PY was reversed before AS_AT: it shows with its reversal and the two come to nothing.
+    expect(shown(at, 'reversal')).toEqual(['Payment reversed: PY']);
     expect(at.summary.balance).toBe(600);
-    expect(at.excluded.map((e) => e.documentNumber?.replace(TAG, '')).sort()).toEqual(['PW', 'PX', 'PY']);
+    expect(at.excluded.map((e) => e.documentNumber?.replace(TAG, '')).sort()).toEqual(['PW', 'PX']);
     // Today: all three cancelled payments are off, exactly as the statement always had them.
     const now = (await fetchSupplierStatementData(COMPANY, voidSupplier, today))!;
-    expect(now.transactions.filter((t) => t.type === 'payment')).toEqual([]);
+    // Today every reversal is in force: each reversed payment shows with its reversal line, so none moves the balance.
+    expect(shown(now, 'reversal')).toEqual(shown(now, 'payment').map((n) => `Payment reversed: ${n}`));
     expect(now.summary.balance).toBe(1000);
-    expect(now.excluded.map((e) => e.reason)).toEqual(Array(4).fill('payment_not_processed'));
+    expect(now.excluded.map((e) => e.reason)).toEqual(Array(now.excluded.length).fill('payment_not_processed'));
+    expect(shown(now, 'payment').length + now.excluded.length).toBe(4);
     // Customer: a cancelled receipt whose journal was never reversed stays off at both dates.
     for (const date of [AS_AT, today]) {
       const c = (await fetchStatementData(COMPANY, voidCustomer, date))!;

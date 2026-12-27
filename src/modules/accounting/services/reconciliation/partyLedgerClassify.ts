@@ -50,6 +50,8 @@ export interface DocumentInput {
   checkTrail: boolean;
   attribution?: PartyDocument['gl']['attribution'];
   sharedWith?: string[];
+  /** A supplier document its status counts: not cancelled, deleted, draft or awaiting processing. */
+  active?: boolean;
 }
 
 const MONEY_EPSILON = 0.005;
@@ -125,6 +127,23 @@ function statementVsGl(input: DocumentInput, diff: number): PartyFlag {
   return flag('journal_amount_differs', 'The journal reached the control account for a different amount than the statement counts.');
 }
 
+const ACTIVE_NOUN: Partial<Record<PartyDocKind, string>> = { invoice: 'Bill', credit_note: 'Credit note', payment: 'Payment' };
+
+/**
+ * An active document whose journal was reversed, named even where statement and ledger agree. Its amount is the
+ * document's own, signed as the statement signs it; it is no part of any difference.
+ */
+function statusFlags(input: DocumentInput, named: readonly PartyFlag[]): PartyFlag[] {
+  if (!input.active || input.journal.reversalsInForce % 2 === 0) return [];
+  if (named.some((f) => f.class === 'reversed_journal_live_document')) return [];
+  return [{
+    class: 'reversed_journal_live_document',
+    bridge: 'document_status',
+    amount: round2(input.kind === 'invoice' ? input.total : -input.total),
+    detail: `${ACTIVE_NOUN[input.kind]} ${input.number ?? '(no number)'} is active but its journal was reversed.`,
+  }];
+}
+
 function trailFlags(input: DocumentInput): PartyFlag[] {
   const out: PartyFlag[] = [];
   const j = input.journal;
@@ -171,7 +190,7 @@ export function buildDocument(input: DocumentInput): PartyDocument {
       detail: `Journal ${j.journalId} is carried by ${sharedWith.length + 1} documents and its control lines cannot be matched to them one to one (or to one batch total), so this document's own leg is unknown. It is left out of the statement-versus-GL comparison; sharing documents: ${sharedWith.join(', ')}.`,
     });
   }
-  flags.push(...trailFlags(input));
+  flags.push(...statusFlags(input, flags), ...trailFlags(input));
   return {
     kind: input.kind,
     id: input.id,

@@ -8,7 +8,7 @@
 
 export interface StatementTransaction {
   date: string;
-  type: 'invoice' | 'payment' | 'credit_note' | 'opening_balance';
+  type: 'invoice' | 'payment' | 'credit_note' | 'reversal' | 'opening_balance';
   reference: string;
   description: string;
   debit: number;
@@ -193,6 +193,7 @@ export async function generateStatementPdf(data: StatementData): Promise<Blob> {
     invoice:     'Invoice',
     payment:     'Payment',
     credit_note: 'Credit Note',
+    reversal:    'Reversal',
     opening_balance: 'Opening',
   };
 

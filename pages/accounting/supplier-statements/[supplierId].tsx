@@ -9,12 +9,12 @@ import { formatCurrency, formatDate } from '@/utils/formatters';
 import { formatDateISO } from '@/utils/dateFormat';
 import { apiFetch, assertOk, apiErrorMessage } from '@/lib/apiFetch';
 import { notify } from '@/utils/toast';
-import { TypeBadge, getTransactionUrl, type SupplierInfo, type Summary } from '@/components/accounting/supplierStatementParts';
+import { ApprovedNotPaid, TypeBadge, getTransactionUrl, type SupplierInfo, type Summary } from '@/components/accounting/supplierStatementParts';
 
 interface Transaction {
   id: number | string;
   date: string;
-  type: 'invoice' | 'payment' | 'debit_note';
+  type: 'invoice' | 'payment' | 'debit_note' | 'reversal';
   reference: string;
   description: string;
   debit: number;
@@ -201,6 +201,8 @@ export default function SupplierStatementDetailPage() {
                   ))}
                 </div>
               )}
+
+              {summary && (summary.approvedNotPaid ?? 0) > 0 && <ApprovedNotPaid amount={summary.approvedNotPaid!} />}
 
               {transactions.length === 0 ? (
                 <div className="text-center py-12 text-[var(--ff-text-secondary)]">

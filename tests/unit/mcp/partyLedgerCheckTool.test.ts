@@ -51,7 +51,7 @@ function check(over: Partial<PartyLedgerCheck> = {}): PartyLedgerCheck {
     totals: {
       statementBalance: 500, agedNet: 500, glControlNet: 200, statementMinusGl: 300, classifiedDifference: 300,
       unexplainedResidual: 0, agedMinusStatement: 0,
-      agedBridge: { unappliedCash: 0, unappliedCredit: 0, writeOffs: 0, amountPaidWithoutAllocation: 0, unexplained: 0 },
+      agedBridge: { unappliedCash: 0, unappliedCredit: 0, writeOffs: 0, amountPaidWithoutAllocation: 0, reversedJournal: 0, unexplained: 0 },
       documents: { total: 5, flagged: 3 }, byClass: [{ class: 'journal_amount_differs', count: 3, amount: 300 }],
     },
     documents, invariants: [], unattributed: { scope: 'company', count: 0, net: 0 },
