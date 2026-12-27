@@ -63,8 +63,11 @@
 -- platform_admin bypass RLS.
 --
 -- STARTING STATE. A child table must have no row security (neither ENABLE nor FORCE) and no policy for any role, or
--- already carry this migration's own policies (all four, or the first draft's one). Anything else stops the migration:
--- the rollback does not record what was there, so it could not put it back. A second run finds its own policies.
+-- already carry this migration's own policies (all four, or the first draft's one) and nothing foreign beside them.
+-- A policy is 1069's own only if its name, command, permissiveness and role all match: the draft's is FOR ALL, each of
+-- the four is for its own command, all permissive and TO app_user. Beside them only the app_service mirrors and, on
+-- loan_rate_points, system_curve_points_read (TO app_user; any command, it is replaced below) are expected. Anything else
+-- stops the migration: the rollback does not record what was there, so it could not put it back.
 --
 -- Idempotent. Runs as the non-superuser owner, postgres. Rollback: scripts/rollback/1069_child_table_parent_join_rls.sql.
 
@@ -205,16 +208,34 @@ BEGIN
 
     -- See STARTING STATE. Before this table is touched; the exception undoes the whole transaction.
     IF EXISTS (
-      SELECT 1 FROM pg_catalog.pg_class c
+      SELECT 1
+        FROM pg_catalog.pg_class c
+       CROSS JOIN LATERAL (
+         SELECT count(*) AS total,
+                count(*) FILTER (WHERE own.kind = 'draft') AS draft,
+                count(*) FILTER (WHERE own.kind = 'current') AS current,
+                count(*) FILTER (WHERE own.kind IS NULL AND NOT (
+                  c.oid = 'public.loan_rate_points'::regclass AND p.polname = 'system_curve_points_read'
+                  AND p.polpermissive AND p.polroles = ARRAY['app_user'::regrole::oid])) AS foreign_policies
+           FROM pg_catalog.pg_policy p
+           LEFT JOIN (VALUES
+             ('tenant_isolation_via_parent',        '*', 'app_user',    'draft'),
+             ('tenant_isolation_via_parent_select', 'r', 'app_user',    'current'),
+             ('tenant_isolation_via_parent_insert', 'a', 'app_user',    'current'),
+             ('tenant_isolation_via_parent_update', 'w', 'app_user',    'current'),
+             ('tenant_isolation_via_parent_delete', 'd', 'app_user',    'current'),
+             ('app_service_select',                 'r', 'app_service', 'mirror'),
+             ('app_service_insert',                 'a', 'app_service', 'mirror'),
+             ('app_service_update',                 'w', 'app_service', 'mirror'),
+             ('app_service_delete',                 'd', 'app_service', 'mirror')
+           ) AS own(name, cmd, role_name, kind)
+             ON p.polname = own.name AND p.polcmd = own.cmd::"char" AND p.polpermissive
+            AND p.polroles = ARRAY[own.role_name::regrole::oid]
+          WHERE p.polrelid = c.oid
+       ) s
        WHERE c.oid = format('public.%I', r.child)::regclass
-         AND (c.relrowsecurity OR c.relforcerowsecurity
-              OR EXISTS (SELECT 1 FROM pg_catalog.pg_policy p WHERE p.polrelid = c.oid))
-         AND NOT EXISTS (SELECT 1 FROM pg_catalog.pg_policy p
-                          WHERE p.polrelid = c.oid AND p.polname = 'tenant_isolation_via_parent')
-         AND (SELECT count(*) FROM pg_catalog.pg_policy p
-               WHERE p.polrelid = c.oid
-                 AND p.polname IN ('tenant_isolation_via_parent_select', 'tenant_isolation_via_parent_insert',
-                                   'tenant_isolation_via_parent_update', 'tenant_isolation_via_parent_delete')) < 4
+         AND (c.relrowsecurity OR c.relforcerowsecurity OR s.total > 0)
+         AND (s.foreign_policies > 0 OR (s.draft = 0 AND s.current < 4))
     ) THEN
       RAISE EXCEPTION '1069: % already has row security or a policy that 1069 did not create', r.child;
     END IF;

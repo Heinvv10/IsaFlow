@@ -1,5 +1,6 @@
 /**
- * Migration 1069's halts. A child table in a state 1069 did not create is refused before it is touched. The final check
+ * Migration 1069's halts. A child table in a state 1069 did not create is refused before it is touched: a policy counts as
+ * 1069's own by name, command, permissiveness and role, and nothing else may sit beside it. The final check
  * allows system_curve_points_read on loan_rate_points for SELECT and nowhere else, and requires that each parent keeps a
  * conditional app_user SELECT policy.
  * PostgreSQL ORs permissive policies, so a stray one under that name would undo the tenant policies beside it.
@@ -38,9 +39,9 @@ const command = async () => (await c.query(`SELECT cmd FROM pg_policies
 
 describe('1069: the final check on system_curve_points_read', () => {
   it.each([['SELECT', 'app_user'], ['ALL', 'app_user'], ['SELECT', 'PUBLIC']])(
-    'a stray one on another child table, FOR %s TO %s, stops the migration', async (cmd, role) => {
+    'on another child table, FOR %s TO %s, the check refuses it', async (cmd, role) => {
       await stray('customer_invoice_items', cmd, role);
-      await expect(c.query(MIGRATION)).rejects.toThrow('1069: unexpected policy system_curve_points_read on customer_invoice_items');
+      await expect(c.query(HALT)).rejects.toThrow('1069: unexpected policy system_curve_points_read on customer_invoice_items');
     });
 
   it.each(['ALL', 'UPDATE', 'DELETE'])('on loan_rate_points FOR %s, the check refuses it', async (cmd) => {
@@ -76,10 +77,10 @@ describe('1069: the final check on a parent\'s own SELECT policy', () => {
     await expect(c.query(MIGRATION)).rejects.toThrow(refused);
   });
 
-  it('a stray policy on a child table, granted to a role app_user inherits, stops the migration', async () => {
+  it('a stray policy on a child table, granted to a role app_user inherits, is refused by the check', async () => {
     await inheritedRole();
     await stray('customer_invoice_items', 'SELECT', 'zz_1069_inherited');
-    await expect(c.query(MIGRATION)).rejects.toThrow('1069: unexpected policy system_curve_points_read on customer_invoice_items');
+    await expect(c.query(HALT)).rejects.toThrow('1069: unexpected policy system_curve_points_read on customer_invoice_items');
   });
 
   const dropParentReadPolicies = async () => {
@@ -136,6 +137,39 @@ describe('1069: a child table in a state it did not create', () => {
 
   it('only some of 1069\'s four policies: refused, nothing changed', async () => {
     await c.query(`DROP POLICY tenant_isolation_via_parent_delete ON ${T}`);
+    await expectRefusal();
+  });
+
+  it.each([
+    ['FOR SELECT TO another role', 'FOR SELECT TO zz_1069_reader'],
+    ['FOR SELECT TO app_user', 'FOR SELECT TO app_user'],
+    ['FOR ALL TO another role', 'FOR ALL TO zz_1069_reader'],
+    ['FOR ALL TO app_user and another role', 'FOR ALL TO app_user, zz_1069_reader'],
+    ['restrictive', 'AS RESTRICTIVE FOR ALL TO app_user'],
+  ])('the first draft\'s name on a policy %s: refused, nothing changed', async (_name, shape) => {
+    await c.query(ROLLBACK);
+    await c.query(`CREATE ROLE zz_1069_reader NOLOGIN; ALTER TABLE ${T} ENABLE ROW LEVEL SECURITY;
+      CREATE POLICY tenant_isolation_via_parent ON ${T} ${shape} USING (true)`);
+    await expectRefusal();
+  });
+
+  it.each([
+    ['FOR ALL', 'FOR ALL TO app_user'],
+    ['TO another role', 'FOR SELECT TO zz_1069_reader'],
+    ['restrictive', 'AS RESTRICTIVE FOR SELECT TO app_user'],
+  ])('one of the four names on a policy %s: refused, nothing changed', async (_name, shape) => {
+    await c.query(`CREATE ROLE zz_1069_reader NOLOGIN; DROP POLICY tenant_isolation_via_parent_select ON ${T};
+      CREATE POLICY tenant_isolation_via_parent_select ON ${T} ${shape} USING (true)`);
+    await expectRefusal();
+  });
+
+  it.each([
+    ['for another role', 'zz_earlier', 'zz_1069_reader'],
+    ['named as a service mirror, for another role', 'app_service_select', 'zz_1069_reader'],
+    ['named as the system curve policy, for app_user', 'system_curve_points_read', 'app_user'],
+  ])('1069\'s four policies and one %s: refused, nothing changed', async (_name, policy, role) => {
+    await c.query(`CREATE ROLE zz_1069_reader NOLOGIN; DROP POLICY IF EXISTS ${policy} ON ${T};
+      CREATE POLICY ${policy} ON ${T} FOR SELECT TO ${role} USING (true)`);
     await expectRefusal();
   });
 
