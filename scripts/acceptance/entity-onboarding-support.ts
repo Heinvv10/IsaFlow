@@ -4,7 +4,7 @@
 import { chromium, type Page, type BrowserContext, type Browser } from 'playwright';
 import { execFileSync } from 'node:child_process';
 import { appendFileSync, mkdirSync, readFileSync } from 'node:fs';
-import { assertDevOrCiBaseUrl, DEV_DB_PORT } from '../../tests/e2e/helpers/devTarget';
+import { assertDevOrCiBaseUrl, DEV_DB_PORT, devOnlyBrowserArgs } from '../../tests/e2e/helpers/devTarget';
 
 export const WIZ = process.cwd();
 // The run reads and writes relative to the repo root (evidence dir, signer): refuse to start anywhere else.
@@ -141,12 +141,12 @@ export async function closeWithin(target: { close(): Promise<void> }, ms = 20000
  * One browser per attempt, with a hard time limit and a death watch. On this shared box a Chromium has been seen to vanish
  * mid-run (a pending Playwright call then never settles), so an attempt that times out or loses its browser is retried
  * on a fresh browser: 3 attempts in all (2 retries). The failed attempts are returned in `attempts` and the caller writes
- * them into the scenario's notes as RETRY lines.
+ * them into the scenario's notes as RETRY lines. The browser can connect to nothing but BASE, also under the host name `alias`.
  */
-export async function withBrowser<T>(label: string, launchArgs: string[], limitMs: number, run: (b: Browser) => Promise<T>): Promise<{ value: T; attempts: string[] }> {
+export async function withBrowser<T>(label: string, alias: string | undefined, limitMs: number, run: (b: Browser) => Promise<T>): Promise<{ value: T; attempts: string[] }> {
   const attempts: string[] = [];
   for (let i = 1; ; i++) {
-    const b = await chromium.launch({ args: launchArgs });
+    const b = await chromium.launch({ args: devOnlyBrowserArgs(BASE, alias) });
     let timer: ReturnType<typeof setTimeout> | undefined;
     let idle: ReturnType<typeof setInterval> | undefined;
     const lost = new Promise<never>((_, reject) => {
@@ -169,5 +169,3 @@ export async function withBrowser<T>(label: string, launchArgs: string[], limitM
     }
   }
 }
-
-export { chromium };

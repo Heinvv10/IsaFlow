@@ -73,7 +73,7 @@ describe('assertAppUsesSeedDatabase', () => {
     const main = readFileSync(path.resolve(__dirname, '../../../scripts/acceptance/entity-onboarding.ts'), 'utf8');
     const proof = main.indexOf('await assertAppUsesSeedDatabase()');
     expect(proof).toBeGreaterThan(main.indexOf('seedThrowawayDb();'));
-    for (const later of ['fetch(`${BASE}${path}`', 'results.push(...await attempt(', 'await writeReport(']) {
+    for (const later of ['fetch(`${BASE}/${path}`', 'results.push(...await attempt(', 'await writeReport(']) {
       expect(main.indexOf(later), later).toBeGreaterThan(proof);
     }
   });

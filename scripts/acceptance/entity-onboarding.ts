@@ -18,7 +18,7 @@ import { assertAppUsesSeedDatabase } from './entity-onboarding-identity';
 import { CASES, type Case, type Person } from './entity-onboarding-cases';
 import { REFUSAL_ALLOW, expectRefusal, runProbes, runRefusals } from './entity-onboarding-server';
 import type { Body } from './entity-onboarding-refusals';
-import { ADMIN_LAUNCH_ARGS, runAdmin } from './entity-onboarding-admin';
+import { ADMIN_ALIAS, runAdmin } from './entity-onboarding-admin';
 import { writeReport } from './entity-onboarding-report';
 
 // extract-id has no VLM in this setup: the wizard keeps the typed name and ID number and says so. That outcome is the expectation.
@@ -200,10 +200,10 @@ async function runOnboarding(browser: Browser, c: Case): Promise<Result> {
 }
 
 /** Runs a scenario on its own browser; up to 2 retries if the browser dies or the scenario hangs (see withBrowser), disclosed in the notes. */
-async function attempt(n: number, kind: Result['kind'], name: string, launchArgs: string[], run: (b: Browser) => Promise<Result[]>): Promise<Result[]> {
+async function attempt(n: number, kind: Result['kind'], name: string, alias: string | undefined, run: (b: Browser) => Promise<Result[]>): Promise<Result[]> {
   try {
     trace(`#${n} start`);
-    const { value, attempts } = await withBrowser(`#${n}`, launchArgs, 900000, run);
+    const { value, attempts } = await withBrowser(`#${n}`, alias, 900000, run);
     value[0]?.notes.unshift(...attempts.map(a => `RETRY ${a}`));
     return value;
   } catch (e) {
@@ -228,12 +228,12 @@ async function main() {
   await assertAppUsesSeedDatabase(); // before any sign-in or write through the app
   // The dev server compiles pages on first hit, and a compile that lands mid-run has twice corrupted its chunk cache
   // ("Cannot find module './77500.js'", every page then 500s). Compile the public pages up front.
-  for (const path of ['/offline', '/login']) await fetch(`${BASE}${path}`, { redirect: 'manual', signal: AbortSignal.timeout(180000) }).then(r => trace(`warm-up ${path}: HTTP ${r.status}`), e => trace(`warm-up ${path}: ${(e as Error).message}`));
+  for (const path of ['offline', 'login']) await fetch(`${BASE}/${path}`, { redirect: 'manual', signal: AbortSignal.timeout(180000) }).then(r => trace(`warm-up /${path}: HTTP ${r.status}`), e => trace(`warm-up /${path}: ${(e as Error).message}`));
   const results: Result[] = [];
-  for (const c of cases) results.push(...await attempt(c.n, 'onboarding', `${c.typeLabel} (user onb${c.n})`, [], async b => [await runOnboarding(b, c)]));
-  if (want(12)) results.push(...await attempt(12, 'server', 'Server refusals', [], async b => [await runRefusals(b, 12)]));
-  if (want(13)) results.push(...await attempt(13, 'server', 'Server probes', [], async b => [await runProbes(b, 13)]));
-  if (admin) results.push(...await attempt(9, 'admin', 'Admin scenarios', ADMIN_LAUNCH_ARGS, b => runAdmin(b, 9)));
+  for (const c of cases) results.push(...await attempt(c.n, 'onboarding', `${c.typeLabel} (user onb${c.n})`, undefined, async b => [await runOnboarding(b, c)]));
+  if (want(12)) results.push(...await attempt(12, 'server', 'Server refusals', undefined, async b => [await runRefusals(b, 12)]));
+  if (want(13)) results.push(...await attempt(13, 'server', 'Server probes', undefined, async b => [await runProbes(b, 13)]));
+  if (admin) results.push(...await attempt(9, 'admin', 'Admin scenarios', ADMIN_ALIAS, b => runAdmin(b, 9)));
   await writeReport(results, only === null);
   for (const r of results) console.log(`${r.status} #${r.n} ${r.name}\n  ${r.notes.join('\n  ')}`);
   console.log(`${allShots.length} screenshots`);

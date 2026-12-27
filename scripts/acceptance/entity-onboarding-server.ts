@@ -16,7 +16,7 @@ export const REFUSAL_ALLOW = { url: /\/api\/onboarding\/complete-setup/, status:
 export async function postSetup(page: Page, body: Body | Record<string, unknown>): Promise<{ status: number; text: string }> {
   const csrf = (await page.context().cookies()).find(c => c.name === 'isaflow_csrf')?.value ?? '';
   const res = await page.request.post(`${BASE}/api/onboarding/complete-setup`, {
-    data: body, headers: { 'X-CSRF-Token': csrf, Origin: BASE }, timeout: 180000,
+    data: body, headers: { 'X-CSRF-Token': csrf, Origin: BASE }, timeout: 180000, maxRedirects: 0,
   });
   return { status: res.status(), text: await res.text() };
 }

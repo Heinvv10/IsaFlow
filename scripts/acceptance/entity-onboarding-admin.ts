@@ -2,7 +2,7 @@
 // Reached as admin.isaflow.co.za mapped to the dev server: on localhost the middleware redirects /admin/* to a path that 404s.
 import type { Browser, Page } from 'playwright';
 import {
-  BASE_URL, attachLogs, check, cookieFor, finish, newResult, psql, type AllowedError, type Result,
+  attachLogs, check, cookieFor, finish, newResult, psql, type AllowedError, type Result,
 } from './entity-onboarding-support';
 import { shot } from './entity-onboarding-visual';
 import { ADMIN_ID, DEMO_COMPANY, SOLO_COMPANY, THANDI_ID } from './entity-onboarding-seed';
@@ -31,8 +31,8 @@ async function probeNoActiveCompany(ap: Page, r: Result) {
   check(r, res.status === 400 && res.text.includes('NO_ACTIVE_COMPANY'), `user-companies without an active company: HTTP ${res.status} ${res.text.slice(0, 120)}`);
 }
 
-/** Chromium must be launched with this to reach the admin host name on the local dev server. */
-export const ADMIN_LAUNCH_ARGS = [`--host-resolver-rules=MAP admin.isaflow.co.za ${BASE_URL.hostname}:${BASE_URL.port || '80'}`];
+/** The browser must be started with this alias (withBrowser) to reach the admin host name on the local dev server. */
+export const ADMIN_ALIAS = new URL(ADMIN_HOST).hostname;
 
 export async function runAdmin(abrowser: Browser, firstN: number): Promise<Result[]> {
   const actx = await abrowser.newContext({ viewport: { width: 1440, height: 900 } });
