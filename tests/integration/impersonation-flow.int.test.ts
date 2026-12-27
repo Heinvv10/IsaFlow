@@ -52,12 +52,17 @@ function mkRes() {
   return { res, get status() { return status; }, get body() { return body; }, get cookies() { return setCookies; } };
 }
 
+/**
+ * The value the browser keeps: the LAST Set-Cookie for `name`. setAuthCookies clears the Login-as cookies before
+ * the start route writes the real ones (cookies.ts), so the first match is the empty clearing one.
+ */
 function cookieValue(setCookies: string[], name: string): string | null {
+  let value: string | null = null;
   for (const c of setCookies) {
     const m = new RegExp(`^${name}=([^;]*)`).exec(c);
-    if (m) return m[1]!;
+    if (m) value = m[1]!;
   }
-  return null;
+  return value;
 }
 
 // ci-integration-skip: needs a live GoTrue at GOTRUE_URL (real sign-in, TOTP enrolment or the admin user API); the CI gate starts none.
